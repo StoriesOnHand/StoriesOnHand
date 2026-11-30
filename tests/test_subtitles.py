@@ -12,7 +12,7 @@ import test_video_workflows as fixtures
 from storiesonhand_core.accounts import Accounts
 from storiesonhand_core.community import Community
 from storiesonhand_web.subtitles import Subtitles
-from storiesonhand_web.subtitle_providers import SubtitleProviders,SubtitleProviderError,clean_srt,movie_hash
+from storiesonhand_web.subtitle_providers import SubtitleProviders,SubtitleProviderError,clean_srt,movie_hash,remote
 
 SRT=b'1\n00:00:01,000 --> 00:00:03,000\nA fictional caption.\n'
 
@@ -65,6 +65,31 @@ class SubtitleProviderTests(unittest.TestCase):
             with patch('storiesonhand_web.subtitle_providers.document',return_value={'link':url}),patch('storiesonhand_web.subtitle_providers.remote') as remote,self.assertRaises(SubtitleProviderError):p.download(candidate)
             remote.assert_not_called()
 
+    def test_only_credential_free_file_redirects_may_use_the_two_download_hosts(self):
+        def response(status,location=None):
+            value=Mock(status_code=status,headers={'Location':location} if location else {})
+            value.iter_content.return_value=[SRT];return value
+        for target,allowed in [('https://dl.opensubtitles.com/file',True),('https://www.opensubtitles.com/file',True),('https://attacker.invalid/file',False),('http://dl.opensubtitles.com/file',False),('https://dl.opensubtitles.com:444/file',False),('https://user@dl.opensubtitles.com/file',False)]:
+            with self.subTest(target=target),patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+                session=make.return_value.__enter__.return_value
+                session.request.side_effect=[response(302,target),response(200)]
+                if allowed:self.assertEqual(remote('GET','https://www.opensubtitles.com/download/fictional',file_download=True),SRT)
+                else:
+                    with self.assertRaises(SubtitleProviderError):remote('GET','https://www.opensubtitles.com/download/fictional',file_download=True)
+                    self.assertEqual(session.request.call_count,1)
+                for call in session.request.call_args_list:self.assertNotIn('Api-Key',call.kwargs['headers'])
+        with patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+            session=make.return_value.__enter__.return_value;session.request.return_value=response(302,'https://dl.opensubtitles.com/file')
+            with self.assertRaises(SubtitleProviderError):remote('GET','https://api.opensubtitles.com/api/v1/subtitles',headers={'Api-Key':'fictional'})
+            self.assertEqual(session.request.call_count,1)
+        with patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+            session=make.return_value.__enter__.return_value;session.request.return_value=response(302,'https://dl.opensubtitles.com/loop')
+            with self.assertRaises(SubtitleProviderError):remote('GET','https://www.opensubtitles.com/download/fictional',file_download=True)
+            self.assertEqual(session.request.call_count,3)
+        with patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+            with self.assertRaises(SubtitleProviderError):remote('GET','https://www.opensubtitles.com/download/fictional',headers={'Api-Key':'fictional'},file_download=True)
+            make.assert_not_called()
+
     def test_gestdown_accepts_only_verified_tvdb_and_safe_relative_download(self):
         responses=[{'shows':[{'id':'fictional-show','tvDbId':88}]},{'matchingSubtitles':[
             {'subtitleId':'subtitle-one','version':'Fictional.S01E02-GROUP','completed':True,'downloadUri':'/subtitles/download/subtitle-one','hearingImpaired':False},
@@ -72,6 +97,18 @@ class SubtitleProviderTests(unittest.TestCase):
         with patch('storiesonhand_web.subtitle_providers.document',side_effect=responses):
             rows=SubtitleProviders.gestdown({'tvdbId':88,'season':1,'episode':2,'release':'Fictional.S01E02-GROUP'},'en',hearing='any')
         self.assertEqual(len(rows),1);self.assertTrue(rows[0]['exact'])
+
+    def test_gestdown_cataloged_pack_entries_are_individual_srt_files(self):
+        ids=['sp_Abc123_entry_Def456','sp_Abc123_ep_2','sp_Abc123','sp_Abc123_entry_../outside']
+        data=[{'shows':[{'id':'fictional-show','tvDbId':88}]},{'matchingSubtitles':[
+            {'subtitleId':identity,'version':'Fictional.S01E02-GROUP','completed':True,'downloadUri':'/subtitles/download/'+identity}
+            for identity in ids]+[{'subtitleId':ids[0],'version':'Fictional','completed':True,'downloadUri':'/subtitles/download/'+ids[1]}]}]
+        with patch('storiesonhand_web.subtitle_providers.document',side_effect=data):
+            rows=SubtitleProviders.gestdown({'tvdbId':88,'season':1,'episode':2,'release':'Fictional.S01E02-GROUP'},'en',hearing='any')
+        self.assertEqual([r['fileId'] for r in rows],ids[:2])
+        with patch('storiesonhand_web.subtitle_providers.remote',return_value=SRT) as remote:
+            self.assertEqual(SubtitleProviders({}).download(rows[0]),SRT)
+        self.assertTrue(remote.call_args.args[1].endswith('/subtitles/download/'+ids[0]))
 
 
 class SubtitleWorkTests(unittest.TestCase):
