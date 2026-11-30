@@ -24,7 +24,7 @@ class WorkerConcurrencyTests(unittest.TestCase):
             nonlocal calls
             calls+=1
             if calls==3:
-                with sqlite3.connect(self.root/'gather.sqlite3') as other:other.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+                with closing(sqlite3.connect(self.root/'gather.sqlite3')) as other,other:other.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
             return dict(item,usRatingChecked=True,usRatingCheckedAt=time.time(),certification='PG',usRatings=['PG'])
         with patch.object(self.engine.catalog,'details',side_effect=rated),patch.object(self.engine.services,'search',return_value=([dict(self.release_data,assessment=assess(self.release_data,self.item,{}))],1)),patch.object(self.engine.services,'submit') as submit:
             response=self.post('/api/admin/jobs/'+str(self.identity)+'/search',{})
