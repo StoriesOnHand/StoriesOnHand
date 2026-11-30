@@ -82,3 +82,22 @@ class PackReservationTests(unittest.TestCase):
             space.return_value.free=1024**4;SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
         paths=list(self.library.rglob('*.mkv'));self.assertEqual(len(paths),2)
         self.assertTrue(all('S01E' in path.name for path in paths));self.assertEqual(len(list(source.glob('*S02E*.mkv'))),2)
+
+    def test_canonical_adoption_retains_global_alternate_scheme_for_unmapped_episode(self):
+        from storiesonhand_core.episode_numbering import save
+        from storiesonhand_core.episode_identity import matches
+        from storiesonhand_web.video_library_actions import VideoLibraryActions
+        item,parent,children,source=self.fixture();self.jobs.update(parent,state='failed')
+        identity=self.db.execute('SELECT catalog_id FROM acquisition_job WHERE id=?',(parent,)).fetchone()[0]
+        request=self.db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(parent,)).fetchone()[0]
+        with self.db:save(self.db,identity,1,[{'episode':1,'sceneSeason':1,'sceneEpisode':2,'absolute':None}],{1:1001,2:1002},'default')
+        path=self.library/'TV'/'Fictional.Show.S01E02.mkv';path.write_bytes(b'fictional existing video')
+        self.inventory.entries.return_value=[{'paths':[str(path)],'refs':[item['ref']+':s1e2']}]
+        actions=VideoLibraryActions(self.engine,self.db)
+        with patch.object(self.engine,'validate_file',return_value=self.record):
+            preview=actions.adoption_preview(self.admin,identity,item,request)
+            self.assertEqual(len(preview['files']),1)
+            actions.adopt(self.admin,identity,item,preview['planId'],item['title'],[{'fileId':0,'quality':'WEBDL-1080p'}])
+        unit=json.loads(self.db.execute('SELECT unit FROM acquisition_job WHERE id=?',(children[1],)).fetchone()[0])
+        self.assertEqual(unit['_numberingScheme'],'alternate');self.assertFalse(matches('Fictional.Show.S01E02',unit))
+        self.assertEqual(path.read_bytes(),b'fictional existing video')
