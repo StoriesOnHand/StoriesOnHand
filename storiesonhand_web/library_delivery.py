@@ -87,6 +87,10 @@ class LibraryDelivery:
             if item['kind'] in ('movie', 'tv', 'anime'):
                 field = 'movieFolder' if item['kind']=='movie' else 'seriesFolder'
                 title = render(self.naming[field],values(item,unit),self.naming)[0]
+                if item['kind']=='movie':
+                    from storiesonhand_core.video_editions import marker
+                    tag=marker(item)
+                    if tag and '{edition-' not in title.casefold():title=title[:200-len(tag)]+tag
             if item['kind'] in ('book', 'audiobook') and item.get('authors'):
                 base = base / component(item['authors'][0], 'Unknown author')
             path = base / title
@@ -110,6 +114,10 @@ class LibraryDelivery:
             rename=self.naming['renameMovies' if item['kind']=='movie' else 'renameEpisodes']
             field='movieFile' if item['kind']=='movie' else 'animeFile' if item['kind']=='anime' else 'dailyFile' if (unit.get('daily') or self.naming['tvFormat']=='daily') and unit.get('airDate') else 'episodeFile'
             stem=render(self.naming[field],values(item,unit,original),self.naming)[0] if rename else clean(original.stem,self.naming)
+            if item['kind']=='movie':
+                from storiesonhand_core.video_editions import marker
+                tag=marker(item)
+                if tag and '{edition-' not in stem.casefold():stem=stem[:200-len(tag)]+tag
             subtitle=''
             if source.suffix.lower() in ('.srt','.vtt','.ass'):
                 from storiesonhand_core.languages import language

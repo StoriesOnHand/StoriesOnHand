@@ -24,6 +24,7 @@ CONNECTIONS = {
     'tmdb': ('TMDB', 'Catalogs', 'api_key'),
     'hardcover': ('Hardcover', 'Catalogs', 'api_key'),
     'opensubtitles': ('OpenSubtitles', 'Subtitles', 'api_key'),
+    'subdl': ('SubDL', 'Subtitles', 'api_key'),
     'plex': ('Plex', 'Accounts & libraries', 'api_key'),
     'emby': ('Emby', 'Accounts & libraries', 'api_key'),
     'jellyfin': ('Jellyfin', 'Accounts & libraries', 'api_key'),
@@ -53,6 +54,7 @@ class ConnectionSettings:
         if key=='tmdb':return {'url':'https://api.themoviedb.org','api_key':self.config.get('tmdb_key','')}
         if key=='hardcover':return {'url':'https://api.hardcover.app','api_key':self.config.get('hardcover_key','')}
         if key=='opensubtitles':return dict({'url':'https://api.opensubtitles.com'},**self.config.get('services',{}).get(key,{}))
+        if key=='subdl':return dict({'url':'https://api.subdl.com'},**self.config.get('services',{}).get(key,{}))
         value=dict(self.config.get('services',{}).get(key,{}))
         if key in ('plex','emby','jellyfin'):
             directory=self.config.get('user_directory',{}).get(key,{})
@@ -90,6 +92,7 @@ class ConnectionSettings:
         if not isinstance(body,dict) or set(body)-allowed:raise ValueError('Check the connection fields.')
         url=valid_url(body.get('url',current.get('url','')))
         if key=='opensubtitles' and url!='https://api.opensubtitles.com':raise ValueError('OpenSubtitles uses its official API address.')
+        if key=='subdl' and url!='https://api.subdl.com':raise ValueError('SubDL uses its official API address.')
         if key=='tmdb' and url!='https://api.themoviedb.org':raise ValueError('TMDB uses its official server address.')
         if key=='hardcover' and url!='https://api.hardcover.app':raise ValueError('Hardcover uses its official server address.')
         credential=body.get('credential','')
@@ -158,6 +161,11 @@ class ConnectionSettings:
             if key=='opensubtitles':
                 from .subtitle_providers import document,API
                 document('GET',API+'/subtitles',params={'imdb_id':1,'languages':'en','type':'movie'},headers={'Api-Key':value['api_key'],'User-Agent':'StoriesOnHand/0.3','Accept':'application/json'})
+                return {}
+            if key=='subdl':
+                from .subtitle_providers import document
+                reply=document('GET','https://api.subdl.com/api/v2/subtitles/search',params={'imdb_id':'tt0000001','type':'movie','languages':'en','unpack':1},headers={'Authorization':'Bearer '+value['api_key'],'Accept':'application/json'})
+                if reply.get('status') is not True:raise ServiceError()
                 return {}
             if key=='hardcover':
                 response=requests.post('https://api.hardcover.app/v1/graphql',headers={'Authorization':'Bearer '+value['api_key']},json={'query':'query { me { id } }'},timeout=(3,8),allow_redirects=False)
@@ -238,7 +246,7 @@ class ConnectionSettings:
             elif key=='tmdb':updated['tmdb_key']=candidate['api_key']
             elif key=='hardcover':updated['hardcover_key']=candidate['api_key']
             else:
-                public={k:v for k,v in candidate.items() if k!='api_key' or key in ('kavita','opensubtitles','audiobookshelf')}
+                public={k:v for k,v in candidate.items() if k!='api_key' or key in ('kavita','opensubtitles','subdl','audiobookshelf')}
                 public.setdefault('name',CONNECTIONS[key][0]);updated.setdefault('services',{})[key]=public
                 if key=='suwayomi':
                     updated['illustrated_sources']=verified['illustrated_sources']

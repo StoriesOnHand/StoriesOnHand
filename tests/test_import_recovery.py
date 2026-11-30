@@ -218,6 +218,7 @@ class SampleExtrasTests(unittest.TestCase):
             item={'title':'Sampleton','kind':'tv','provider':'tmdb','providerId':'123','ref':'tmdb:tv:123','destination':'TV Shows'}
             identity=lib.catalog(kind='tv',provider='tmdb',provider_id='123',title=item['title'],metadata=item);request=lib.request(Principal(1,True),identity)
             episodes=[{'episode':n} for n in (1,2)];pack=jobs.enqueue(request,identity,{'key':'season-pack:1','season':1,'_pack':episodes})
+            jobs.update(pack,state='importing')
             for n in (1,2):jobs.enqueue(request,identity,{'key':f's01e{n:02}','season':1,'episode':n})
             with patch('storiesonhand_web.engine.shutil.disk_usage') as disk:
                 disk.return_value.free=1024**4;SeasonPacks(self.engine).import_pack(db,db.execute('SELECT * FROM acquisition_job WHERE id=?',(pack,)).fetchone(),'/data/downloads/season',item)

@@ -28,7 +28,9 @@ SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
  state TEXT NOT NULL,message TEXT NOT NULL,candidates TEXT NOT NULL DEFAULT '[]',
  selected TEXT,attempts INTEGER NOT NULL DEFAULT 0,due REAL NOT NULL,updated REAL NOT NULL,
  UNIQUE(catalog_id,media,policy));
- CREATE INDEX IF NOT EXISTS subtitle_due ON subtitle_job(state,due);'''
+ CREATE INDEX IF NOT EXISTS subtitle_due ON subtitle_job(state,due);
+ CREATE TABLE IF NOT EXISTS subtitle_preview(job_id TEXT PRIMARY KEY,identity TEXT NOT NULL,signature TEXT NOT NULL,
+ content BLOB NOT NULL,before_sample TEXT NOT NULL,after_sample TEXT NOT NULL,expires REAL NOT NULL);'''
 DEFAULTS={'enabled':False,'languages':['en'],'hearing':'any','forced':False}
 VIDEO_SUFFIXES={'.mkv','.mp4','.m4v','.avi','.mov','.webm'}
 
@@ -88,7 +90,7 @@ class Subtitles:
 
     def signature(self,db):
         cfg=self.engine.config
-        data=[self.settings(db),cfg.get('engine',{}),cfg.get('services',{}).get('opensubtitles',{}),cfg.get('services',{}).get('gestdown',{})]
+        data=[self.settings(db),cfg.get('engine',{}),cfg.get('services',{}).get('opensubtitles',{}),cfg.get('services',{}).get('subdl',{}),cfg.get('services',{}).get('gestdown',{})]
         return hashlib.sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
 
     def authorize(self,db,row,*,guard=None,actions=None):
@@ -104,7 +106,7 @@ class Subtitles:
         if self.engine.video_operation_busy(db,row['catalog_id']):raise ServiceError('A library file operation is active. Subtitle work will retry later.')
         if db.execute("SELECT 1 FROM acquisition_job WHERE catalog_id=? AND detached=0 AND state IN ('submitting','uncertain','downloading','importing')",(row['catalog_id'],)).fetchone():raise ServiceError('Wait for this title’s active import to finish.')
         live=db.execute('SELECT identity,signature,state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()
-        if not live or live['identity']!=row['identity'] or live['signature']!=row['signature'] or live['state'] in ('cancelled','blocked','available'):raise ServiceError('This subtitle job changed. No further work was authorized.')
+        if not live or live['identity']!=row['identity'] or live['signature']!=row['signature'] or live['state'] in ('cancelled','blocked','available','preview'):raise ServiceError('This subtitle job changed. No further work was authorized.')
         identity=json.loads(row['identity']);guard=guard or LibraryRemoval(self.engine.config,db,self.engine.inventory)
         path=guard.safe(guard.root/row['media'])
         # _path checks every parent component and the current approved write roots.
@@ -268,7 +270,30 @@ class Subtitles:
                     return
             self.authorize(db,row)
             with db:db.execute("UPDATE subtitle_job SET state='downloading',message='Downloading and checking subtitle timing.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
-            content=self.providers.download(candidate);self.authorize(db,row);self.publish(db,row,candidate,content)
+            timing=json.loads(row['identity']).get('timing')
+            confirmed=json.loads(row['identity']).get('timingConfirmed') is True
+            preview=db.execute('SELECT * FROM subtitle_preview WHERE job_id=?',(row['id'],)).fetchone() if timing else None
+            if timing and confirmed:
+                if not preview:raise ValueError('This timing preview is no longer cached. Request a new preview before saving.')
+                if preview['identity']!=row['identity'] or preview['signature']!=row['signature'] or preview['expires']<time.time():raise ValueError('This timing preview expired. Search again before adjusting subtitles.')
+                content=preview['content']
+            else:
+                content=self.providers.download(candidate)
+                if timing:
+                    from .subtitle_timing import adjust,sample
+                    adjusted=adjust(content,timing)
+                    actions=VideoLibraryActions(self.engine,db);guard=actions.guard
+                    with db:
+                        db.execute('BEGIN IMMEDIATE');self.authorize(db,row,guard=guard,actions=actions)
+                        live=db.execute('SELECT selected,state FROM subtitle_job WHERE id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone()
+                        if not db.in_transaction or not live or live['state']!='downloading' or live['selected']!=row['selected']:raise ServiceError('The subtitle preview changed. Request it again.')
+                        db.execute('DELETE FROM subtitle_preview WHERE expires<?',(time.time(),))
+                        if db.execute('SELECT count(*) FROM subtitle_preview').fetchone()[0]>=20:raise ServiceError('There are too many timing previews. Finish or cancel one first.')
+                        db.execute('INSERT OR REPLACE INTO subtitle_preview VALUES(?,?,?,?,?,?,?)',(row['id'],row['identity'],row['signature'],adjusted,json.dumps(sample(content)),json.dumps(sample(adjusted)),time.time()+900))
+                        db.execute("UPDATE subtitle_job SET state='preview',message='Review the adjusted timing, then save the new subtitle. Existing files are kept.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
+                    return
+            self.authorize(db,row);self.publish(db,row,candidate,content)
+            with db:db.execute('DELETE FROM subtitle_preview WHERE job_id=?',(row['id'],))
         except PermissionError:
             self.fail(db,row,'Access changed. Subtitle work was stopped.',86400,state='blocked')
         except (ValueError,ServiceError) as error:

@@ -20,6 +20,7 @@ def register(app,engine,db,account,admin,catalog_item):
     def subtitle_settings():
         return jsonify(**work.settings(db()),languagesAvailable=LANGUAGES,
             providers=[{'id':'gestdown','name':'Gestdown','configured':True,'scope':'TV with verified TVDB identities'},
+                {'id':'subdl','name':'SubDL','configured':bool(engine.config.get('services',{}).get('subdl',{}).get('api_key')),'scope':'Movies and television · free API key'},
                 {'id':'opensubtitles','name':'OpenSubtitles','configured':bool(engine.config.get('services',{}).get('opensubtitles',{}).get('api_key')),'scope':'Movies and television'}],
             acquisitionPaused=not Jobs(db()).enabled())
 
@@ -33,7 +34,7 @@ def register(app,engine,db,account,admin,catalog_item):
     @admin
     def subtitle_list():
         page=max(1,min(100000,request.args.get('page',1,type=int)));status=request.args.get('status','all')
-        if status not in ('all','queued','searching','downloading','missing','review','available','failed','blocked','cancelled'):raise ValueError('Choose a subtitle status filter.')
+        if status not in ('all','queued','searching','downloading','missing','review','preview','available','failed','blocked','cancelled'):raise ValueError('Choose a subtitle status filter.')
         policies=ContentPolicies(db());policy=policies.get(account().id)
         db().execute('CREATE TEMP TABLE IF NOT EXISTS subtitle_visible_catalog(id INTEGER PRIMARY KEY)')
         db().execute('DELETE FROM subtitle_visible_catalog')
@@ -49,8 +50,10 @@ def register(app,engine,db,account,admin,catalog_item):
         def public(row):
             from pathlib import Path
             choice=json.loads(row['policy'])
+            preview=db().execute('SELECT before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone() if row['state']=='preview' and row['actor_id']==account().id else None
             return {'id':row['id'],'catalogId':row['catalog_id'],'title':row['title'],'file':Path(row['media']).name,'state':row['state'],'message':row['message'],
                 'language':choice['language'],'forced':choice['forced'],'updated':row['updated'],'attempts':row['attempts'],
+                'timingPreview':{'before':json.loads(preview[0]),'after':json.loads(preview[1]),'expired':preview[2]<time.time()} if preview else None,
                 'candidates':[{key:c[key] for key in ('id','provider','release','language','hearingImpaired','forced','exact','hashMatch')} for c in json.loads(row['candidates'])]}
         return jsonify(items=[public(row) for row in rows],total=total,page=page,totalPages=pages,perPage=20)
 
@@ -65,23 +68,35 @@ def register(app,engine,db,account,admin,catalog_item):
     @routes.post('/api/admin/subtitles/<identity>/<action>')
     @admin
     def subtitle_action(identity,action):
-        if not re.fullmatch(r'[0-9a-f]{32}',identity) or action not in ('retry','choose','cancel'):raise ValueError('Choose an existing subtitle job.')
+        if not re.fullmatch(r'[0-9a-f]{32}',identity) or action not in ('retry','choose','preview','confirm','cancel'):raise ValueError('Choose an existing subtitle job.')
         body=request.get_json(silent=True)
-        if not isinstance(body,dict) or set(body)!=({'candidateId'} if action=='choose' else set()):raise ValueError('Check the subtitle action.')
+        if not isinstance(body,dict) or set(body)!=({'candidateId','timing'} if action=='preview' else {'candidateId'} if action=='choose' else set()):raise ValueError('Check the subtitle action.')
+        if action=='preview':
+            from .subtitle_timing import validate
+            timing=validate(body['timing'])
         row=db().execute('SELECT * FROM subtitle_job WHERE id=?',(identity,)).fetchone()
         if not row:raise ValueError('This subtitle job is unavailable.')
         catalog_item(row['catalog_id'])
         with db():
             db().execute('BEGIN IMMEDIATE');administrator(db(),account())
             row=db().execute('SELECT * FROM subtitle_job WHERE id=?',(identity,)).fetchone()
-            if action!='cancel' and row['state'] not in ('review','missing','failed','blocked','cancelled'):raise ValueError('Wait for current subtitle work to finish.')
-            selected=None
-            if action=='choose':
-                selected=body['candidateId']
-                if not isinstance(selected,str) or not any(c['id']==selected for c in json.loads(row['candidates'])) or time.time()-row['updated']>3600:raise ValueError('These subtitle choices expired. Search again.')
-            media=json.loads(row['identity']);media['scan']=secrets.token_hex(12)
-            db().execute('UPDATE subtitle_job SET actor_id=?,identity=?,signature=?,state=?,message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?',
-                (account().id,json.dumps(media),work.signature(db()),'cancelled' if action=='cancel' else 'queued','Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.',selected,time.time(),time.time(),identity))
+            if action=='confirm':
+                preview=db().execute('SELECT identity,signature,expires FROM subtitle_preview WHERE job_id=?',(identity,)).fetchone()
+                if row['actor_id']!=account().id or row['state']!='preview' or not preview or preview['identity']!=row['identity'] or preview['signature']!=row['signature'] or preview['expires']<time.time():raise ValueError('This timing preview expired or belongs to another administrator. Search again.')
+                media=json.loads(row['identity']);media['timingConfirmed']=True;media['scan']=secrets.token_hex(12);encoded=json.dumps(media)
+                db().execute('UPDATE subtitle_preview SET identity=? WHERE job_id=?',(encoded,identity))
+                db().execute("UPDATE subtitle_job SET state='queued',identity=?,message='Saving the reviewed subtitle preview.',due=?,updated=? WHERE id=?",(encoded,time.time(),time.time(),identity))
+            else:
+                if action!='cancel' and row['state'] not in ('review','preview','missing','failed','blocked','cancelled'):raise ValueError('Wait for current subtitle work to finish.')
+                selected=None
+                if action in ('choose','preview'):
+                    selected=body['candidateId']
+                    if not isinstance(selected,str) or not any(c['id']==selected for c in json.loads(row['candidates'])) or time.time()-row['updated']>3600:raise ValueError('These subtitle choices expired. Search again.')
+                media=json.loads(row['identity']);media['scan']=secrets.token_hex(12);media.pop('timing',None);media.pop('timingConfirmed',None)
+                if action=='preview':media.update(timing=timing,timingConfirmed=False)
+                db().execute('DELETE FROM subtitle_preview WHERE job_id=?',(identity,))
+                db().execute('UPDATE subtitle_job SET actor_id=?,identity=?,signature=?,state=?,message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?',
+                    (account().id,json.dumps(media),work.signature(db()),'cancelled' if action=='cancel' else 'queued','Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.',selected,time.time(),time.time(),identity))
         if action!='cancel':work.start()
         work.wake.set();return jsonify(ok=True,message='Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.')
 

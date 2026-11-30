@@ -12,7 +12,7 @@ def register(app,db,account,authenticated,catalog_item,engine):
         if not administrator:choices={key:value for key,value in choices.items() if key=='variants'}
         if request_id is not None:
             saved=options.get(request_id)
-            choices['options']=saved if administrator else {'variant':saved['variant'],'advancedConfigured':bool(saved['profileId'] is not None or saved['folderId'] is not None)}
+            choices['options']=saved if administrator else {'variant':saved['variant'],'advancedConfigured':bool(saved['profileId'] is not None or saved['folderId'] is not None or saved.get('edition','any')!='any')}
         choices['canConfigure']=administrator
         return choices
     def authorized(identity):

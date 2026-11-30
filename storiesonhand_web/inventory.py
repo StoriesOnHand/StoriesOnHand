@@ -68,6 +68,9 @@ class LibraryInventory:
   ref=item['ref'];unit=unit or {}
   if unit.get('episode'):ref+=f":s{unit['season']:02}e{unit['episode']:02}"
   entries=list(self.index.get(ref,[]))
+  if item['kind']=='movie':
+   from storiesonhand_core.video_editions import matches as edition_matches,wanted
+   if wanted(item)!='any':entries=[dict(entry,paths=[path for path in entry['paths'] if edition_matches(Path(path).stem,item,declared=entry.get('edition'))]) for entry in entries]
   for isbn in item.get('isbn',[]):entries.extend(self.reading.get('isbn',{}).get((item['kind'],str(isbn).replace('-','')),[]))
   for entry in self.reading.get('title',{}).get((item['kind'],normalize(item['title'])),[]):
    authors={normalize(a) for a in item.get('authors',[]) if normalize(a)}

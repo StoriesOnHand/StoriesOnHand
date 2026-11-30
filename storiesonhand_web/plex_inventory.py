@@ -174,7 +174,8 @@ class PlexInventory:
                         paths, video = self.paths(row)
                         if paths:
                             result.append((str(row['ratingKey']), {'kind': 'movie',
-                                'refs': ['tmdb:movie:' + identifier], 'paths': paths, 'video': video}))
+                                'refs': ['tmdb:movie:' + identifier], 'paths': paths, 'video': video,
+                                'edition':str(row.get('editionTitle') or '')[:160]}))
                 if kind != 'show':
                     continue
                 for row in self.pages('/library/sections/' + key + '/allLeaves'):

@@ -55,7 +55,7 @@ class SubtitleRouteTests(unittest.TestCase):
                 identity=('b' if action=='retry' else 'c')*32
                 with self.db:
                     self.insert(identity,'review',time.time())
-                    self.db.execute('UPDATE subtitle_job SET candidates=? WHERE id=?',(json.dumps([{'id':'fictional-candidate'}]),identity))
+                    self.db.execute('UPDATE subtitle_job SET candidates=? WHERE id=?',(json.dumps([{'id':'fictional-candidate','provider':'gestdown','release':'Fictional release','language':'en','hearingImpaired':False,'forced':False,'exact':False,'hashMatch':False}]),identity))
                 called=threading.Event()
                 def tick():called.set();work.stop.set()
                 work.stop.clear();work.thread=None
@@ -64,3 +64,27 @@ class SubtitleRouteTests(unittest.TestCase):
                     self.assertEqual(result.status_code,200);self.assertTrue(called.wait(2),'Accepted manual work never started its worker.')
                     work.wake.set();work.thread.join(2);self.assertFalse(work.thread.is_alive())
                 self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(identity,)).fetchone()[0],'queued')
+
+    def test_timing_preview_requires_csrf_and_confirmation_is_owned_unexpired_and_single_use(self):
+        identity='d'*32;route='/api/admin/subtitles/'+identity
+        with self.db:
+            self.insert(identity,'review',time.time())
+            self.db.execute('UPDATE subtitle_job SET candidates=? WHERE id=?',(json.dumps([{'id':'fictional-candidate','provider':'gestdown','release':'Fictional release','language':'en','hearingImpaired':False,'forced':False,'exact':False,'hashMatch':False}]),identity))
+        body={'candidateId':'fictional-candidate','timing':{'offsetMs':1500,'fromFps':'same','toFps':'same'}}
+        self.assertEqual(self.client.post(route+'/preview',json=body,base_url=self.url).status_code,403)
+        self.assertEqual(self.post(route+'/preview',dict(body,timing=dict(body['timing'],offsetMs=True))).status_code,400)
+        self.assertEqual(self.post(route+'/preview',body).status_code,200)
+        row=self.db.execute('SELECT * FROM subtitle_job WHERE id=?',(identity,)).fetchone()
+        self.assertEqual(json.loads(row['identity'])['timing']['offsetMs'],1500)
+        with self.db:
+            self.db.execute("UPDATE subtitle_job SET state='preview' WHERE id=?",(identity,))
+            self.db.execute('INSERT INTO subtitle_preview VALUES(?,?,?,?,?,?,?)',(identity,row['identity'],row['signature'],b'Fictional content','[]','[]',0))
+        self.assertEqual(self.post(route+'/confirm',{}).status_code,400)
+        with self.db:self.db.execute('UPDATE subtitle_preview SET expires=?',(time.time()+900,));self.db.execute('UPDATE subtitle_job SET actor_id=2')
+        self.assertEqual(self.post(route+'/confirm',{}).status_code,400)
+        self.assertIsNone(self.client.get('/api/admin/subtitles?status=preview',base_url=self.url).json['items'][0]['timingPreview'])
+        with self.db:self.db.execute('UPDATE subtitle_job SET actor_id=1')
+        self.assertEqual(self.post(route+'/confirm',{}).status_code,200)
+        self.assertEqual(self.post(route+'/confirm',{}).status_code,400)
+        self.assertEqual(self.post(route+'/cancel',{}).status_code,200)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_preview').fetchone()[0],0)

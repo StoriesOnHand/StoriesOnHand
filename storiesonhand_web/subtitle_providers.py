@@ -123,11 +123,16 @@ class SubtitleProviders:
         if settings.get('api_key'):
             try:results.extend(self.opensubtitles(identity,language,settings,hearing=hearing,forced=forced));responded=True
             except SubtitleProviderError as error:errors.append(error)
+        subdl=self.config.get('services',{}).get('subdl',{})
+        if subdl.get('api_key'):
+            from .subdl import search
+            try:results.extend(search(identity,language,subdl,hearing=hearing,forced=forced));responded=True
+            except SubtitleProviderError as error:errors.append(error)
         if identity.get('tvdbId') and not forced:
             try:results.extend(self.gestdown(identity,language,hearing=hearing));responded=True
             except SubtitleProviderError as error:errors.append(error)
         if not responded and errors:raise errors[0]
-        if not responded:raise SubtitleProviderError('Connect OpenSubtitles for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
+        if not responded:raise SubtitleProviderError('Connect OpenSubtitles or SubDL for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
         results.sort(key=lambda r:(not r['exact'],not r['hashMatch'],r['hearingImpaired']!=(hearing=='prefer'),-r['downloads']))
         return results[:100],bool(errors)
 
@@ -190,6 +195,10 @@ class SubtitleProviders:
         return results
 
     def download(self,candidate):
+        if candidate['provider']=='subdl':
+            from .subdl import download
+            if not self.config.get('services',{}).get('subdl',{}).get('api_key'):raise SubtitleProviderError('Connect SubDL before downloading this result.')
+            return download(candidate)
         if candidate['provider']=='gestdown':
             uri=candidate.get('uri','')
             if not re.fullmatch('/subtitles/download/'+GEST_FILE_ID,uri):raise ValueError('Search again before downloading this subtitle.')

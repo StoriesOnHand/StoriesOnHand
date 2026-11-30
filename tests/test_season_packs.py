@@ -36,7 +36,7 @@ class SeasonPackTests(unittest.TestCase):
             db=sqlite3.connect(root/'gather.sqlite3');lib=Library(db);jobs=Jobs(db)
             item={'kind':'tv','title':'Fictional Show','provider':'tmdb','providerId':'1','ref':'tmdb:tv:1','destination':'TV'}
             identity=lib.catalog(kind='tv',provider='tmdb',provider_id='1',title=item['title'],metadata=item);request=lib.request(Principal(1,True),identity)
-            pack=jobs.enqueue(request,identity,self.unit)
+            pack=jobs.enqueue(request,identity,self.unit);jobs.update(pack,state='importing')
             if _selected:
                 jobs.releases(pack,[{'provider':'fixture','guid':'fixture-pack','title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}])
                 jobs.update(pack,selected_release=db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(pack,)).fetchone()[0])
@@ -50,6 +50,7 @@ class SeasonPackTests(unittest.TestCase):
             self.assertEqual(jobs.summary(request)['ready'],2);self.assertEqual(jobs.summary(request)['state'],'available')
             # No partial publication when the pack manifest is incomplete.
             (folder/'Fictional.S01E02.mkv').unlink()
+            jobs.update(pack,state='importing')
             with patch.object(engine,'import_files') as publish,self.assertRaises(InvalidDownload):SeasonPacks(engine).import_pack(db,job,'/data/downloads/pack',item)
             publish.assert_not_called();db.close()
     def test_path_escape_cannot_be_imported(self):

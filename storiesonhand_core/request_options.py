@@ -33,7 +33,9 @@ class RequestOptions:
         if not row or row[0] not in ('movie','tv','anime'):raise ValueError('Choose a video title.')
         from .profiles import Profiles
         profiles=Profiles(self.db)
+        from .video_editions import EDITIONS
         return {'variants':[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],
+                'editions':[{'id':key,'name':name} for key,name in EDITIONS.items()] if row[0]=='movie' else [],
                 'profiles':[{'id':p['id'],'name':p['name']} for p in profiles.all() if row[0] in p['mediaTypes']],
                 'folders':[{'id':f['id'],'name':f['name']} for f in profiles.folders() if f['kind']==row[0]]}
 
@@ -50,11 +52,16 @@ class RequestOptions:
             return allowed(self.db,principal,'requests.manage')
         if not authorized(row[0]):raise PermissionError('This request belongs to another account or access was revoked.')
         if row[2] not in ('movie','tv','anime'):raise ValueError('Request options apply to video titles.')
-        if not isinstance(body,dict) or set(body)-{'variant','profileId','folderId'}:raise ValueError('Choose supported request options.')
+        if not isinstance(body,dict) or set(body)-{'variant','profileId','folderId','edition'}:raise ValueError('Choose supported request options.')
         previous=self.get(request_id)
         value={'variant':body.get('variant',row[1]),'profileId':body.get('profileId',previous['profileId']),'folderId':body.get('folderId',previous['folderId'])}
+        edition=body.get('edition',previous.get('edition','any'))
+        from .video_editions import EDITIONS
+        if not isinstance(edition,str) or edition not in EDITIONS or (row[2]!='movie' and edition!='any'):raise ValueError('Choose a supported movie edition.')
+        # Omitted/default intent preserves legacy option fingerprints exactly.
+        if edition!='any':value['edition']=edition
         def advanced_allowed():
-            if not any(k in body for k in ('profileId','folderId')):return True
+            if not any(k in body for k in ('profileId','folderId','edition')):return True
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='gather_user'").fetchone():
                 user=self.db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(principal.id,)).fetchone()
                 return bool(user and user[0] and not user[1] and not user[2])

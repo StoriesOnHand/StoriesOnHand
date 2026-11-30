@@ -662,8 +662,51 @@ Only approved writable video folders are used. Configure folder access under
 **Library folders** first. Settings changes, changed files, revoked access,
 cancellation and server restart checks prevent stale work from publishing.
 Downloads and seeding files remain untouched. Separate Bazarr management is not
-required for these supported providers. Subtitle synchronization/offset editing,
-OCR, archive packs and the full Bazarr provider catalog are not implemented.
+required for these supported providers. OpenSubtitles and SubDL use your own API
+keys saved under **Connections**. SubDL supports individual SRT files, including
+verified episode files inside packs; forced-only results are not inferred. Its
+[official API documentation](https://subdl.com/developers) describes provider limits.
+Paid AI translation is not used.
+
+For a result awaiting a manual choice, expand **Adjust timing before saving**.
+A positive delay displays captions later; a negative delay displays them earlier.
+Only convert frame rates when you know both rates. **Preview adjusted subtitle**
+downloads and validates a new SRT, then shows the first three cues before and
+after. **Save reviewed subtitle** saves that cached file beside the video. The
+preview expires after 15 minutes; cancel or search again to discard it. At most
+20 previews are retained, each bounded to 4 MB. Existing subtitle files, video
+files and provider sources are kept. Editing existing sidecars, OCR and the full
+Bazarr provider catalog are not implemented.
+
+## Episode numbering
+
+Administrators open a show, then **More → Episode numbering**. Choose the canonical
+season. Review a catalog episode group or enter alternate season/episode numbers
+and anime absolute numbers individually. Catalog group previews do not change
+matching until you save the reviewed page.
+
+An alternate season order applies to release names throughout that show. Episodes
+without a reviewed alternate pair will not match pair-numbered releases until
+mapped. Separate reviewed absolute numbers or daily dates can still match their
+own releases. Save each episode page you need; duplicate source numbers or dates
+are rejected. Daily releases require selecting the catalog air date explicitly:
+one season's unique date cannot prove uniqueness across the whole show.
+
+Folders, delivered filenames, requests and episode history retain canonical
+numbers. Existing library adoption checks canonical names. Finish active work
+before changing numbers, then refresh cached versions. Ambiguous ranges or files
+containing multiple episodes are not silently renamed as a single episode.
+
+## Movie cuts
+
+For an administrator's movie request, **Request options → Movie cut** chooses an
+extended, theatrical, director's or other supported edition. **Any edition** keeps
+the ordinary matching behavior. A specific cut requires matching release or
+filename evidence; an unlabeled release does not prove a theatrical cut. Options
+lock once acquisition starts. Delivered folders and files include a Plex-style
+`{edition-…}` marker so connected media servers can distinguish the selected cut.
+Independent HD/4K requests remain supported; several parallel cuts within one
+request are not automatically managed.
 
 ## Audiobook libraries
 

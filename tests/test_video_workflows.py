@@ -318,8 +318,8 @@ class VideoWorkflowTests(unittest.TestCase):
         identity=self.lib.catalog(kind='anime',provider='tmdb',provider_id='44',title=item['title'],metadata=item);request=self.lib.request(self.admin,identity)
         target=self.library/'Anime';target.mkdir();folder=self.profiles.save_folder(self.admin,name='Anime',path='/anime-fixture',kind='anime')
         with self.db:self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(target),folder))
-        unit={'key':'season-pack:1-2','season':1,'_anime':True,'_pack':[{'season':s,'episode':e,'absolute':(s-1)*2+e,'runtime':24} for s in (1,2) for e in (1,2)]}
-        pack=self.jobs.enqueue(request,identity,unit);children=[]
+        unit={'key':'season-pack:1-2','season':1,'_anime':True,'_pack':[{'season':s,'episode':e,'absolute':(s-1)*2+e,'absoluteVerified':True,'runtime':24} for s in (1,2) for e in (1,2)]}
+        pack=self.jobs.enqueue(request,identity,unit);self.jobs.update(pack,state='importing');children=[]
         for entry in unit['_pack']:children.append(self.jobs.enqueue(request,identity,dict(entry,key=f"s{entry['season']:02}e{entry['episode']:02}")))
         source=self.downloads/'absolute-pack';source.mkdir();originals={}
         for number in range(1,5):
@@ -388,7 +388,7 @@ class VideoWorkflowTests(unittest.TestCase):
 
 class PackWorkflowTests(unittest.TestCase):
     def test_multi_season_manifest_rejects_scope_expansion_and_absolute_duplicates(self):
-        unit={'season':1,'_anime':True,'_pack':[{'season':s,'episode':e,'absolute':(s-1)*2+e} for s in (1,2) for e in (1,2)]}
+        unit={'season':1,'_anime':True,'_pack':[{'season':s,'episode':e,'absolute':(s-1)*2+e,'absoluteVerified':True} for s in (1,2) for e in (1,2)]}
         self.assertTrue(pack_identity('Fictional.S01-S02.1080p',unit));self.assertFalse(pack_identity('Fictional.S01-S03.1080p',unit))
         files=[Path(f'Fictional.S{s:02}E{e:02}.mkv') for s in (1,2) for e in (1,2)]
         self.assertEqual(set(reconcile(files,unit)),{(1,1),(1,2),(2,1),(2,2)})
@@ -414,7 +414,8 @@ class PackWorkflowTests(unittest.TestCase):
                 for _ in range(3):engine.process(db,db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone())
             packs={r[0]:json.loads(r[1]) for r in db.execute("SELECT unit_key,unit FROM acquisition_job WHERE unit_key LIKE 'season-pack:%'")}
             self.assertIn('season-pack:1-2',packs);self.assertNotIn('season-pack:3',packs)
-            self.assertEqual({(e['season'],e['episode'],e['absolute']) for e in packs['season-pack:1-2']['_pack']},{(1,1,1),(1,2,2),(2,1,3),(2,2,4)})
+            self.assertEqual({(e['season'],e['episode']) for e in packs['season-pack:1-2']['_pack']},{(1,1),(1,2),(2,1),(2,2)})
+            self.assertTrue(all('absolute' not in e for e in packs['season-pack:1-2']['_pack']))
             db.close()
 
 

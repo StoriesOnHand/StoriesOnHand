@@ -916,7 +916,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             # Validate choices before creating or charging the request.
             choices=RequestOptions(db()).choices(identity)
             options=body['options']
-            if not isinstance(options,dict) or set(options)-{'profileId','folderId'}:raise ValueError('Choose approved request options.')
+            if not isinstance(options,dict) or set(options)-{'profileId','folderId','edition'}:raise ValueError('Choose approved request options.')
+            if 'edition' in options and options['edition'] not in [row['id'] for row in choices['editions']]:raise ValueError('Choose a listed movie edition.')
             if options:
                 live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
                 if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
@@ -936,6 +937,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if previous and 'options' in body:
                 from storiesonhand_core.request_options import RequestOptions
                 chosen={'variant':variant,'profileId':body['options'].get('profileId'),'folderId':body['options'].get('folderId')}
+                if body['options'].get('edition','any')!='any':chosen['edition']=body['options']['edition']
                 if RequestOptions(db()).get(previous['id'])!=chosen:raise ValueError('This variant already has a request. Edit its request options under Requests.')
             request_id = g.library.request(account(), identity,variant=variant)
             if previous is None:engine.remember_start_mode(db(),request_id,manual)
@@ -1826,6 +1828,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_video_actions(app,engine,db,account,administrator,catalog_item)
     from .subtitle_routes import register as register_subtitles
     register_subtitles(app,engine,db,account,administrator,catalog_item)
+    from .episode_numbering import register as register_numbering
+    register_numbering(app,engine,catalogs,db,account,administrator,catalog_item)
     from .audiobookshelf_routes import register as register_audiobookshelf
     register_audiobookshelf(app,engine,db,account,administrator)
     from .operations import register as register_operations
