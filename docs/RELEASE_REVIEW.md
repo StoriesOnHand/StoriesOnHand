@@ -57,6 +57,10 @@ Audiobook metadata reads are checked against the deployed Audiobookshelf 2.38
 and [book model](https://github.com/advplyr/audiobookshelf/blob/v2.38.0/server/models/Book.js).
 Contract fixtures include minified library pages, unordered expanded-item batches,
 playable and excluded tracks, and changed or incomplete remote inventories.
+Gestdown's [download controller](https://github.com/Belphemur/AddictedProxy/blob/dfd2b171e4bd677bb8e9f7bcb15d4bae1bcf52fd/AddictedProxy/Controllers/Rest/SubtitlesController.cs)
+also defines individual cataloged season-pack entries. Whole archive packs remain
+excluded. Credential-free OpenSubtitles file redirects are limited to the two
+supported HTTPS download hosts; credentialed API requests cannot cross origins.
 
 ## Performance and limitations
 

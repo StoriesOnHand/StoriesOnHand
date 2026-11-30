@@ -13,6 +13,8 @@ from .services import ServiceError
 
 API='https://api.opensubtitles.com/api/v1'
 GEST='https://api.gestdown.info'
+GEST_FILE_ID=r'(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5}|sp_[A-Za-z0-9]{1,80}_entry_[A-Za-z0-9]{1,80})'
+FILE_HOSTS=frozenset(('dl.opensubtitles.com','www.opensubtitles.com'))
 MAX_FILE=4_000_000
 
 
@@ -35,8 +37,12 @@ def response_bytes(response,limit):
     finally:response.close()
 
 
-def remote(method,url,*,headers=None,params=None,body=None,limit=2_000_000):
+def remote(method,url,*,headers=None,params=None,body=None,limit=2_000_000,file_download=False):
     try:
+        if file_download:
+            parsed=urlsplit(url)
+            if method!='GET' or headers or params or body or parsed.scheme!='https' or parsed.hostname not in FILE_HOSTS or parsed.port not in (None,443) or parsed.username or parsed.password:
+                raise SubtitleProviderError('The provider returned an unsupported download address.')
         with requests.Session() as session:
             session.trust_env=False;origin=urlsplit(url)
             for attempt in range(3):
@@ -44,7 +50,9 @@ def remote(method,url,*,headers=None,params=None,body=None,limit=2_000_000):
                     timeout=(3,12),allow_redirects=False,stream=True)
                 if response.status_code in (301,302,303,307,308):
                     location=response.headers.get('Location','');response.close();target=urlsplit(urljoin(url,location))
-                    if method!='GET' or attempt==2 or not location or (target.scheme,target.hostname,target.port)!=(origin.scheme,origin.hostname,origin.port) or target.username or target.password:
+                    same_origin=(target.scheme,target.hostname,target.port)==(origin.scheme,origin.hostname,origin.port)
+                    public_file=file_download and target.scheme=='https' and target.hostname in FILE_HOSTS and target.port in (None,443)
+                    if method!='GET' or attempt==2 or not location or not (same_origin or public_file) or target.username or target.password:
                         raise SubtitleProviderError('The subtitle provider returned an unsupported redirect.')
                     url=target.geturl();params=None;continue
                 return response_bytes(response,limit)
@@ -172,8 +180,8 @@ class SubtitleProviders:
             data=document('GET',f'{GEST}/subtitles/get/{sid}/{season}/{episode}/'+quote(LANGUAGES[language],safe=''))
             for row in data.get('matchingSubtitles',[])[:200]:
                 uri=row.get('downloadUri');rid=row.get('subtitleId')
-                if row.get('completed') is not True or not isinstance(uri,str) or not re.fullmatch(r'/subtitles/download/(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5})',uri):continue
-                if not isinstance(rid,str) or not re.fullmatch(r'(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5})',rid):continue
+                if row.get('completed') is not True or not isinstance(uri,str) or not re.fullmatch('/subtitles/download/'+GEST_FILE_ID,uri):continue
+                if not isinstance(rid,str) or not re.fullmatch(GEST_FILE_ID,rid):continue
                 if uri!='/subtitles/download/'+rid:continue
                 if hearing=='exclude' and row.get('hearingImpaired'):continue
                 release=str(row.get('version') or '')[:500]
@@ -184,13 +192,13 @@ class SubtitleProviders:
     def download(self,candidate):
         if candidate['provider']=='gestdown':
             uri=candidate.get('uri','')
-            if not re.fullmatch(r'/subtitles/download/(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5})',uri):raise ValueError('Search again before downloading this subtitle.')
+            if not re.fullmatch('/subtitles/download/'+GEST_FILE_ID,uri):raise ValueError('Search again before downloading this subtitle.')
             return clean_srt(remote('GET',GEST+uri,limit=MAX_FILE))
         if candidate['provider']!='opensubtitles' or type(candidate.get('fileId')) is not int:raise ValueError('Choose a supported subtitle result.')
         settings=self.config.get('services',{}).get('opensubtitles',{})
         if not settings.get('api_key'):raise SubtitleProviderError('Connect OpenSubtitles before downloading this result.')
         data=document('POST',API+'/download',headers={'Api-Key':settings['api_key'],'User-Agent':'StoriesOnHand/0.3','Accept':'application/json'},body={'file_id':candidate['fileId'],'sub_format':'srt'})
         link=data.get('link','');parsed=urlsplit(link)
-        if parsed.scheme!='https' or parsed.hostname not in ('dl.opensubtitles.com','www.opensubtitles.com') or parsed.port not in (None,443) or parsed.username or parsed.password:raise SubtitleProviderError('The provider returned an unsupported download address. Existing files were kept.')
+        if parsed.scheme!='https' or parsed.hostname not in FILE_HOSTS or parsed.port not in (None,443) or parsed.username or parsed.password:raise SubtitleProviderError('The provider returned an unsupported download address. Existing files were kept.')
         # Credentials are sent to the API only, never to the file download host.
-        return clean_srt(remote('GET',link,limit=MAX_FILE))
+        return clean_srt(remote('GET',link,limit=MAX_FILE,file_download=True))
