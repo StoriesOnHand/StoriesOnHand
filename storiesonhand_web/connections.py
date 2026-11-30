@@ -23,13 +23,14 @@ CONNECTIONS = {
     'qbittorrent': ('qBittorrent', 'Downloads', 'password'),
     'tmdb': ('TMDB', 'Catalogs', 'api_key'),
     'hardcover': ('Hardcover', 'Catalogs', 'api_key'),
+    'opensubtitles': ('OpenSubtitles', 'Subtitles', 'api_key'),
     'plex': ('Plex', 'Accounts & libraries', 'api_key'),
     'emby': ('Emby', 'Accounts & libraries', 'api_key'),
     'jellyfin': ('Jellyfin', 'Accounts & libraries', 'api_key'),
     'suwayomi': ('Suwayomi', 'Reading sources', None),
     'grimmory': ('Grimmory', 'Library apps', 'password'),
     'kavita': ('Kavita', 'Library apps', 'api_key'),
-    'audiobookshelf': ('Audiobookshelf', 'Library apps', None),
+    'audiobookshelf': ('Audiobookshelf', 'Library apps', 'api_key'),
     'bazarr': ('Bazarr', 'Library apps', None),
 }
 OVERRIDE_KEYS = ('indexer_connector','download_clients','tmdb_key','hardcover_key','services','media_providers','user_directory','illustrated_sources')
@@ -51,6 +52,7 @@ class ConnectionSettings:
         if key in ('sabnzbd','qbittorrent'):return dict(self.config.get('download_clients',{}).get(key,{}))
         if key=='tmdb':return {'url':'https://api.themoviedb.org','api_key':self.config.get('tmdb_key','')}
         if key=='hardcover':return {'url':'https://api.hardcover.app','api_key':self.config.get('hardcover_key','')}
+        if key=='opensubtitles':return dict({'url':'https://api.opensubtitles.com'},**self.config.get('services',{}).get(key,{}))
         value=dict(self.config.get('services',{}).get(key,{}))
         if key in ('plex','emby','jellyfin'):
             directory=self.config.get('user_directory',{}).get(key,{})
@@ -62,7 +64,7 @@ class ConnectionSettings:
         for key,(name,group,secret) in CONNECTIONS.items():
             current=self.current(key)
             fields={'url':current.get('url','')}
-            if key in ('kavita','grimmory'):
+            if key in ('kavita','grimmory','audiobookshelf'):
                 fields['public_url']=current.get('public_url',current.get('url',''))
             if key=='grimmory':fields['username']=current.get('username','')
             if key=='qbittorrent':
@@ -82,11 +84,12 @@ class ConnectionSettings:
     def candidate(self,key,body):
         current=self.current(key);secret=CONNECTIONS[key][2]
         allowed={'url','username','credential','save_path'}
-        if key in ('kavita','grimmory'):allowed.add('public_url')
+        if key in ('kavita','grimmory','audiobookshelf'):allowed.add('public_url')
         if key=='kavita':allowed.add('invitation_logging_safe')
         if key in ('sabnzbd','qbittorrent'):allowed.update(('remote_download_root','local_download_root'))
         if not isinstance(body,dict) or set(body)-allowed:raise ValueError('Check the connection fields.')
         url=valid_url(body.get('url',current.get('url','')))
+        if key=='opensubtitles' and url!='https://api.opensubtitles.com':raise ValueError('OpenSubtitles uses its official API address.')
         if key=='tmdb' and url!='https://api.themoviedb.org':raise ValueError('TMDB uses its official server address.')
         if key=='hardcover' and url!='https://api.hardcover.app':raise ValueError('Hardcover uses its official server address.')
         credential=body.get('credential','')
@@ -99,7 +102,7 @@ class ConnectionSettings:
         if secret:candidate[secret]=credential or current.get(secret,'')
         if secret and not candidate[secret]:raise ValueError('Enter the API key or password for this service.')
         if key=='hardcover':candidate['api_key']=candidate['api_key'].removeprefix('Bearer ').strip()
-        if key in ('kavita','grimmory'):
+        if key in ('kavita','grimmory','audiobookshelf'):
             candidate['public_url']=valid_url(body.get('public_url',current.get('public_url',url)))
         if key=='kavita':
             safe=body.get('invitation_logging_safe',current.get('invitation_logging_safe',False))
@@ -147,6 +150,14 @@ class ConnectionSettings:
             if key=='tmdb':
                 response=requests.get('https://api.themoviedb.org/3/configuration',params={'api_key':value['api_key']},timeout=(3,8),allow_redirects=False)
                 if response.status_code!=200 or 'images' not in response.json():raise ServiceError()
+                return {}
+            if key=='audiobookshelf':
+                from .audiobookshelf import Audiobookshelf
+                Audiobookshelf({'services':{'audiobookshelf':value}}).libraries()
+                return {}
+            if key=='opensubtitles':
+                from .subtitle_providers import document,API
+                document('GET',API+'/subtitles',params={'imdb_id':1,'languages':'en','type':'movie'},headers={'Api-Key':value['api_key'],'User-Agent':'StoriesOnHand/0.3','Accept':'application/json'})
                 return {}
             if key=='hardcover':
                 response=requests.post('https://api.hardcover.app/v1/graphql',headers={'Authorization':'Bearer '+value['api_key']},json={'query':'query { me { id } }'},timeout=(3,8),allow_redirects=False)
@@ -227,7 +238,7 @@ class ConnectionSettings:
             elif key=='tmdb':updated['tmdb_key']=candidate['api_key']
             elif key=='hardcover':updated['hardcover_key']=candidate['api_key']
             else:
-                public={k:v for k,v in candidate.items() if k!='api_key' or key=='kavita'}
+                public={k:v for k,v in candidate.items() if k!='api_key' or key in ('kavita','opensubtitles','audiobookshelf')}
                 public.setdefault('name',CONNECTIONS[key][0]);updated.setdefault('services',{})[key]=public
                 if key=='suwayomi':
                     updated['illustrated_sources']=verified['illustrated_sources']

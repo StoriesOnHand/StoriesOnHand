@@ -4,12 +4,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 import hashlib,json,logging,re,secrets,sqlite3,time,traceback
 
-COMPONENTS={'app':'Application','engine':'Requests & downloads','catalog':'Catalog search','reading':'Chapter downloads','free':'Free books & films','inventory':'Library matching','readers':'Reader accounts','notifications':'Notifications','backups':'Backups','lists':'Import lists',
+COMPONENTS={'subtitles':'Subtitles','opensubtitles':'OpenSubtitles','app':'Application','engine':'Requests & downloads','catalog':'Catalog search','reading':'Chapter downloads','free':'Free books & films','inventory':'Library matching','readers':'Reader accounts','notifications':'Notifications','backups':'Backups','lists':'Import lists',
             'prowlarr':'Prowlarr','sabnzbd':'SABnzbd','qbittorrent':'qBittorrent','plex':'Plex','emby':'Emby','jellyfin':'Jellyfin','tmdb':'TMDB','hardcover':'Hardcover','kavita':'Kavita','grimmory':'Grimmory','audiobookshelf':'Audiobookshelf','suwayomi':'Suwayomi'}
-ACTIONS={'request':'Use the application','save_connection':'Save a connection','test_connection':'Test a connection','search':'Search for a title','discover':'Load recommendations','import':'Import a completed download','reader':'Prepare a reader account','inventory':'Match the library','backup':'Create a scheduled backup','list':'Sync an import list','notification':'Send a notification'}
+ACTIONS={'audiobookshelf':'Sync or rescan audiobook libraries','subtitles':'Find or save subtitles','request':'Use the application','save_connection':'Save a connection','test_connection':'Test a connection','search':'Search for a title','discover':'Load recommendations','import':'Import a completed download','reader':'Prepare a reader account','inventory':'Match the library','backup':'Create a scheduled backup','list':'Sync an import list','notification':'Send a notification'}
 ACTIONS.update(create_folder='Add a library folder',update_folder='Change a library folder',setup_apply='Prepare library folders',setup_preview='Preview library folders',storage_save='Change library storage',setup_status='Inspect library folders')
 # level, area, plain-language explanation, effect, next step
 PROBLEMS={
+ 'audiobook.failed':('warning','audiobookshelf','Audiobook library work could not finish.','Existing audio files and listening accounts were kept.','Open Settings → Audiobooks, check its status and selected libraries, then retry.'),
+ 'subtitle.failed':('warning','subtitles','Subtitle work could not finish.','The video and existing subtitles were kept.','Open Settings → Subtitles, check the job message and provider connection, then retry.'),
  'engine.paused':('info','engine','Automatic downloads were paused.','New downloads will wait; existing files are kept.','Resume acquisition in Connections when you are ready.'),
  'engine.resumed':('info','engine','Automatic downloads were resumed.','Eligible pending requests can be searched and downloaded.','Follow their progress in Activity.'),
  'service.saved':('info','app','A connection was saved and verified.','The saved connection is available to the app.','No action needed.'),

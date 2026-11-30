@@ -1,0 +1,46 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {test}=require('node:test');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
+function fixture(kind,api){
+ const nodes=new Map(),timers=new Map(),state={authEpoch:1,renderId:1,user:{id:1},demo:false};let nextTimer=0;
+ function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',value:'',listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
+ const root=node('#'+(kind==='subtitles'?'subtitle':'audiobook')+'-page');
+ const context={state,api,$:node,settingsPage:()=>'',escape:String,URLSearchParams,document:{addEventListener(){}},toast:()=>{},setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);}};
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/'+kind+'-ui.js'),'utf8')+';this.mount=mount'+(kind==='subtitles'?'Subtitles':'Audiobooks')+';',context);
+ return {context,state,nodes,node,root,timers,start:()=>context.mount({innerHTML:''},1)};
+}
+const preferences={enabled:false,languages:['en'],hearing:'any',forced:false,languagesAvailable:{en:'English'},providers:[]};
+const subPage=(title,state='searching')=>({items:[{id:'abc',title,file:'Fictional.mkv',state,message:'Working',language:'en',candidates:[]}],page:1,totalPages:1,total:1});
+const info={configured:true,settings:{enabled:true,libraries:['fictional'],notifyImports:false},libraries:[{id:'fictional',name:'Fictional books'}],operation:{state:'running',message:'Syncing'}};
+const books=title=>({items:[{title,authors:['Fictional author'],mapped:true,audioTracks:1}],page:1,totalPages:1,total:1});
+
+test('subtitle filters ignore older responses and retain one polling timer',async()=>{
+ const old=deferred(),fresh=deferred();let calls=0;
+ const f=fixture('subtitles',url=>url.endsWith('/settings')?Promise.resolve(preferences):(++calls===1?old.promise:fresh.promise));
+ const mounted=f.start();await tick();
+ f.node('#subtitle-status').listeners.change({target:{value:'available'}});
+ fresh.resolve(subPage('Newest release'));await tick();old.resolve(subPage('Old release'));await mounted;
+ assert.match(f.node('#subtitle-jobs').innerHTML,/Newest release/);assert.doesNotMatch(f.node('#subtitle-jobs').innerHTML,/Old release/);assert.equal(f.timers.size,1);
+});
+test('subtitle account changes suppress late rows, errors and polling',async()=>{
+ for(const fail of [false,true]){
+  const pending=deferred();const f=fixture('subtitles',url=>url.endsWith('/settings')?Promise.resolve(preferences):pending.promise);
+  const mounted=f.start();await tick();f.state.authEpoch++;f.state.user={id:2};
+  if(fail)pending.reject(new Error('Old account error'));else pending.resolve(subPage('Private old account title'));
+  await mounted;assert.equal(f.node('#subtitle-jobs').innerHTML,'');assert.equal(f.node('#subtitle-jobs').textContent,'');assert.equal(f.timers.size,0);
+ }
+});
+test('audiobook refresh ignores older rows and keeps one active poll',async()=>{
+ const old=deferred(),fresh=deferred();let n=0;
+ const f=fixture('audiobookshelf',url=>url.includes('/books?')?(++n===1?old.promise:fresh.promise):Promise.resolve(info));
+ const mounted=f.start();await tick();const refresh=f.node('#audiobook-refresh').listeners.click();
+ fresh.resolve(books('Newest audiobook'));await refresh;old.resolve(books('Old audiobook'));await mounted;
+ assert.match(f.node('#audiobook-rows').innerHTML,/Newest audiobook/);assert.doesNotMatch(f.node('#audiobook-rows').innerHTML,/Old audiobook/);assert.equal(f.timers.size,1);
+});
+test('leaving audiobook settings prevents a late response from rendering or polling',async()=>{
+ const pending=deferred();const f=fixture('audiobookshelf',url=>url.includes('/books?')?pending.promise:Promise.resolve(info));
+ const mounted=f.start();await tick();f.root.isConnected=false;f.state.renderId++;
+ pending.resolve(books('Old audiobook'));await mounted;assert.equal(f.node('#audiobook-rows').innerHTML,'');assert.equal(f.timers.size,0);
+});

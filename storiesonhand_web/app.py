@@ -443,6 +443,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/setup')
     @app.get('/setup')
     @app.get('/settings/libraries')
+    @app.get('/settings/subtitles')
+    @app.get('/settings/audiobooks')
     @app.get('/settings/users')
     @app.get('/settings/migration')
     @app.get('/settings/activity')
@@ -1309,6 +1311,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             searches.clear()
         directory.sources=config.get('user_directory',{});directory.start();directory.refresh()
         reader_worker.start();reader_worker.trigger.set()
+        inventory.reload();inventory.trigger.set()
         engine.wake.set()
         items=connection_settings.describe();authorize()
         engine.events.record('service.saved',component=key,action='save_connection')
@@ -1821,6 +1824,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_request_options(app,db,account,authenticated,catalog_item,engine)
     from .video_library_action_routes import register as register_video_actions
     register_video_actions(app,engine,db,account,administrator,catalog_item)
+    from .subtitle_routes import register as register_subtitles
+    register_subtitles(app,engine,db,account,administrator,catalog_item)
+    from .audiobookshelf_routes import register as register_audiobookshelf
+    register_audiobookshelf(app,engine,db,account,administrator)
     from .operations import register as register_operations
     register_operations(app,config,db,account,authenticated,administrator,engine,catalogs)
     from .updates import register as register_updates

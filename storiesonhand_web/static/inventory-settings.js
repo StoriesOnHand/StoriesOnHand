@@ -8,7 +8,7 @@ window.mountInventorySettings = async function(container) {
   const status=container.querySelector('#refresh-inventory')?.closest('section');
   if(status)(status.closest('.mobile-settings-section')||status).after(holder);else container.append(holder);
   const e = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const mediaNames = {plex:'Plex',emby:'Emby',jellyfin:'Jellyfin'};
+  const mediaNames = {plex:'Plex',emby:'Emby',jellyfin:'Jellyfin',audiobookshelf:'Audiobookshelf'};
   const readingNames = {book:'Books',audiobook:'Audiobooks',manga:'Manga',manhwa:'Manhwa',comic:'Comics',webtoon:'Webtoons'};
   const choices = (names, selected) => Object.entries(names).map(([key,name]) => `<option value="${key}"${key===selected?' selected':''}>${name}</option>`).join('');
   const mappingRow = (provider='plex', pair={}) => `<div class="folder-form inventory-map-row" data-inventory-mapping><label>Server<select name="provider">${choices(mediaNames,provider)}</select></label><label>Folder on that server<input name="serverPath" required maxlength="1000" placeholder="/media/movies" value="${e(pair.serverPath)}"></label><label>Same folder mounted here<input name="localPath" required maxlength="1000" placeholder="/library/video/movies" value="${e(pair.localPath)}"></label><div><button type="button" class="text-button" data-remove-mapping>Remove</button></div></div>`;

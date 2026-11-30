@@ -1,0 +1,196 @@
+"""Original, bounded subtitle adapters. No Bazarr or Servarr service is used."""
+from pathlib import Path
+import hashlib
+import json
+import re
+import struct
+import time
+from urllib.parse import urlsplit, urljoin, quote
+
+import requests
+from storiesonhand_core.languages import LANGUAGES
+from .services import ServiceError
+
+API='https://api.opensubtitles.com/api/v1'
+GEST='https://api.gestdown.info'
+MAX_FILE=4_000_000
+
+
+class SubtitleProviderError(ServiceError):
+    def __init__(self,message,*,retry_after=900):
+        super().__init__(message);self.retry_after=retry_after
+
+
+def response_bytes(response,limit):
+    try:
+        if response.status_code in (423,429):raise SubtitleProviderError('The subtitle provider is busy or rate-limited. A later retry is scheduled.',retry_after=3600)
+        if response.status_code in (401,403):raise SubtitleProviderError('The subtitle provider rejected access. Check its connection and download allowance.',retry_after=86400)
+        if response.status_code!=200:raise SubtitleProviderError('The subtitle provider is unavailable. Existing files were kept.')
+        chunks=[];size=0;started=time.monotonic()
+        for chunk in response.iter_content(65536):
+            size+=len(chunk)
+            if size>limit or time.monotonic()-started>25:raise SubtitleProviderError('The subtitle response exceeded its size or time limit.')
+            chunks.append(chunk)
+        return b''.join(chunks)
+    finally:response.close()
+
+
+def remote(method,url,*,headers=None,params=None,body=None,limit=2_000_000):
+    try:
+        with requests.Session() as session:
+            session.trust_env=False;origin=urlsplit(url)
+            for attempt in range(3):
+                response=session.request(method,url,headers=headers or {'User-Agent':'StoriesOnHand/0.3'},params=dict(sorted(params.items())) if params else None,json=body,
+                    timeout=(3,12),allow_redirects=False,stream=True)
+                if response.status_code in (301,302,303,307,308):
+                    location=response.headers.get('Location','');response.close();target=urlsplit(urljoin(url,location))
+                    if method!='GET' or attempt==2 or not location or (target.scheme,target.hostname,target.port)!=(origin.scheme,origin.hostname,origin.port) or target.username or target.password:
+                        raise SubtitleProviderError('The subtitle provider returned an unsupported redirect.')
+                    url=target.geturl();params=None;continue
+                return response_bytes(response,limit)
+    except requests.RequestException:raise SubtitleProviderError('The subtitle provider could not be reached. Check its connection and try again later.') from None
+    except ValueError:raise SubtitleProviderError('The subtitle provider returned an invalid address.') from None
+
+
+def document(method,url,**kwargs):
+    try:
+        value=json.loads(remote(method,url,**kwargs))
+        if not isinstance(value,dict):raise ValueError()
+        return value
+    except (ValueError,UnicodeError):raise SubtitleProviderError('The subtitle provider returned an unreadable response.') from None
+
+
+def movie_hash(stream,size):
+    """OpenSubtitles' public file-hash protocol, from an already verified fd."""
+    if size<131072:return None
+    stream.seek(0);first=stream.read(65536);stream.seek(size-65536);last=stream.read(65536)
+    if len(first)!=65536 or len(last)!=65536:raise SubtitleProviderError('The video changed while checking its subtitle identity.')
+    return f'{(size+sum(struct.unpack("<8192Q",first))+sum(struct.unpack("<8192Q",last)))&0xffffffffffffffff:016x}'
+
+
+def release_key(value):
+    return re.sub(r'[^a-z0-9]+','',re.sub(r'\.(?:mkv|mp4|avi|srt)$','',str(value),flags=re.I).casefold())
+
+
+def clean_srt(content):
+    if not content or len(content)>MAX_FILE:raise SubtitleProviderError('The subtitle file is empty or too large.')
+    try:text=content.decode('utf-8-sig')
+    except UnicodeError:raise SubtitleProviderError('This subtitle is not a supported UTF-8 SRT file. Choose another result.') from None
+    text=text.replace('\r\n','\n').replace('\r','\n').strip()
+    if '\0' in text or re.search(r'<\s*(?:html|script|iframe|svg|body)\b',text,re.I):raise SubtitleProviderError('The provider returned a webpage instead of a subtitle file.')
+    blocks=re.split(r'\n\s*\n',text);output=[];previous=-1
+    if len(blocks)>20000:raise SubtitleProviderError('This subtitle contains too many cues.')
+    def stamp(value):
+        hour,minute,second,milli=map(int,re.split('[:,]',value))
+        if hour>47 or minute>59 or second>59:raise ValueError()
+        return ((hour*60+minute)*60+second)*1000+milli
+    try:
+        for block in blocks:
+            if len(block)>11000:raise ValueError()
+            lines=block.split('\n')
+            if len(lines)<3 or not lines[0].strip().isdigit():raise ValueError()
+            match=re.fullmatch(r'(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+(\d{2}:\d{2}:\d{2},\d{3})',lines[1].strip())
+            if not match:raise ValueError()
+            start,end=map(stamp,match.groups())
+            if start<previous or end<=start:raise ValueError()
+            previous=start
+            # Keep timing, discard active/renderer-specific markup and controls.
+            raw_caption='\n'.join(lines[2:])
+            if len(raw_caption)>10000:raise ValueError()
+            caption=re.sub(r'<[^<>]*>','',raw_caption)
+            caption=''.join(c for c in caption if c in '\n\t' or ord(c)>=32).strip()
+            if not caption or len(caption)>10000:raise ValueError()
+            output.append(f'{len(output)+1}\n{match[1]} --> {match[2]}\n{caption}')
+    except (ValueError,TypeError):raise SubtitleProviderError('The subtitle timing or text is invalid. Choose another result.') from None
+    return ('\n\n'.join(output)+'\n').encode('utf-8')
+
+
+class SubtitleProviders:
+    def __init__(self,config):self.config=config
+
+    def search(self,identity,language,*,hearing='any',forced=False):
+        if language not in LANGUAGES:raise ValueError('Choose a supported subtitle language.')
+        settings=self.config.get('services',{}).get('opensubtitles',{})
+        results=[];errors=[];responded=False
+        if settings.get('api_key'):
+            try:results.extend(self.opensubtitles(identity,language,settings,hearing=hearing,forced=forced));responded=True
+            except SubtitleProviderError as error:errors.append(error)
+        if identity.get('tvdbId') and not forced:
+            try:results.extend(self.gestdown(identity,language,hearing=hearing));responded=True
+            except SubtitleProviderError as error:errors.append(error)
+        if not responded and errors:raise errors[0]
+        if not responded:raise SubtitleProviderError('Connect OpenSubtitles for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
+        results.sort(key=lambda r:(not r['exact'],not r['hashMatch'],r['hearingImpaired']!=(hearing=='prefer'),-r['downloads']))
+        return results[:100],bool(errors)
+
+    @staticmethod
+    def opensubtitles(identity,language,settings,*,hearing,forced):
+        params={'languages':language,'type':'episode' if identity.get('episode') else 'movie','foreign_parts_only':'only' if forced else 'exclude'}
+        if hearing=='exclude':params['hearing_impaired']='exclude'
+        imdb=identity.get('imdbId');tmdb=identity.get('tmdbId')
+        if imdb and re.fullmatch(r'tt\d{5,12}',str(imdb)):params['parent_imdb_id' if identity.get('episode') else 'imdb_id']=int(str(imdb)[2:])
+        elif type(tmdb) is int and tmdb>0:params['parent_tmdb_id' if identity.get('episode') else 'tmdb_id']=tmdb
+        else:return []
+        if identity.get('episode'):params.update(season_number=identity['season'],episode_number=identity['episode'])
+        if identity.get('hash'):params['moviehash']=identity['hash']
+        headers={'Api-Key':settings['api_key'],'User-Agent':'StoriesOnHand/0.3','Accept':'application/json'}
+        data=document('GET',API+'/subtitles',headers=headers,params=params)
+        rows=data.get('data',[])
+        if type(data.get('total_pages')) is int and data['total_pages']>1 and isinstance(rows,list):
+            second=document('GET',API+'/subtitles',headers=headers,params=dict(params,page=2)).get('data',[])
+            if isinstance(second,list):rows=rows[:100]+second[:100]
+        if not isinstance(rows,list):raise SubtitleProviderError('The subtitle provider returned an invalid result list.')
+        results=[]
+        for row in rows[:200]:
+            a=row.get('attributes',{});feature=a.get('feature_details',{})
+            if a.get('language')!=language or bool(a.get('foreign_parts_only'))!=forced or (hearing=='exclude' and a.get('hearing_impaired')):continue
+            expected=identity.get('episode')
+            if expected:
+                if feature.get('season_number')!=identity['season'] or feature.get('episode_number')!=expected:continue
+                matches=(params.get('parent_tmdb_id') and feature.get('parent_tmdb_id')==params['parent_tmdb_id']) or (params.get('parent_imdb_id') and feature.get('parent_imdb_id')==params['parent_imdb_id'])
+            else:matches=(params.get('tmdb_id') and feature.get('tmdb_id')==params['tmdb_id']) or (params.get('imdb_id') and feature.get('imdb_id')==params['imdb_id'])
+            if not matches:continue
+            files=a.get('files',[])
+            # One SRT alongside one video; multipart subtitles require review elsewhere.
+            if not isinstance(files,list) or len(files)!=1 or type(files[0].get('file_id')) is not int or not 0<files[0]['file_id']<2**63:continue
+            release=str(a.get('release') or files[0].get('file_name') or '')[:500]
+            exact=bool(identity.get('release') and release_key(release)==release_key(identity['release']))
+            hashed=bool(identity.get('hash') and a.get('moviehash_match') is True)
+            results.append(dict(provider='opensubtitles',fileId=files[0]['file_id'],release=release,language=language,
+                hearingImpaired=bool(a.get('hearing_impaired')),forced=forced,exact=exact or hashed,hashMatch=hashed,downloads=min(10**9,max(0,int(a.get('download_count') or 0)))))
+        return results
+
+    @staticmethod
+    def gestdown(identity,language,*,hearing):
+        tvdb=identity['tvdbId'];season=identity.get('season');episode=identity.get('episode')
+        if type(tvdb) is not int or tvdb<1 or type(season) is not int or type(episode) is not int or episode<1:return []
+        shows=document('GET',GEST+'/shows/external/tvdb/'+str(tvdb)).get('shows',[])
+        results=[]
+        for show in shows[:3]:
+            sid=show.get('id')
+            if show.get('tvDbId')!=tvdb or not isinstance(sid,str) or not re.fullmatch(r'[A-Za-z0-9-]{1,80}',sid):continue
+            data=document('GET',f'{GEST}/subtitles/get/{sid}/{season}/{episode}/'+quote(LANGUAGES[language],safe=''))
+            for row in data.get('matchingSubtitles',[])[:200]:
+                uri=row.get('downloadUri');rid=row.get('subtitleId')
+                if row.get('completed') is not True or not isinstance(uri,str) or not re.fullmatch(r'/subtitles/download/(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5})',uri):continue
+                if not isinstance(rid,str) or not re.fullmatch(r'(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5})',rid):continue
+                if uri!='/subtitles/download/'+rid:continue
+                if hearing=='exclude' and row.get('hearingImpaired'):continue
+                release=str(row.get('version') or '')[:500]
+                exact=bool(identity.get('release') and release_key(identity['release']) in [release_key(v) for v in release.split(',')])
+                results.append(dict(provider='gestdown',fileId=rid,uri=uri,release=release,language=language,hearingImpaired=bool(row.get('hearingImpaired')),forced=False,exact=exact,hashMatch=False,downloads=0))
+        return results
+
+    def download(self,candidate):
+        if candidate['provider']=='gestdown':
+            uri=candidate.get('uri','')
+            if not re.fullmatch(r'/subtitles/download/(?:[A-Za-z0-9-]{1,100}|sp_[A-Za-z0-9-]{1,80}_ep_\d{1,5})',uri):raise ValueError('Search again before downloading this subtitle.')
+            return clean_srt(remote('GET',GEST+uri,limit=MAX_FILE))
+        if candidate['provider']!='opensubtitles' or type(candidate.get('fileId')) is not int:raise ValueError('Choose a supported subtitle result.')
+        settings=self.config.get('services',{}).get('opensubtitles',{})
+        if not settings.get('api_key'):raise SubtitleProviderError('Connect OpenSubtitles before downloading this result.')
+        data=document('POST',API+'/download',headers={'Api-Key':settings['api_key'],'User-Agent':'StoriesOnHand/0.3','Accept':'application/json'},body={'file_id':candidate['fileId'],'sub_format':'srt'})
+        link=data.get('link','');parsed=urlsplit(link)
+        if parsed.scheme!='https' or parsed.hostname not in ('dl.opensubtitles.com','www.opensubtitles.com') or parsed.port not in (None,443) or parsed.username or parsed.password:raise SubtitleProviderError('The provider returned an unsupported download address. Existing files were kept.')
+        # Credentials are sent to the API only, never to the file download host.
+        return clean_srt(remote('GET',link,limit=MAX_FILE))

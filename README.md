@@ -16,7 +16,7 @@ manhwa, comics and webtoons from one self-hosted app.
 - **Find your next story.** Search across reading and watching, get personal recommendations, and browse completely free public-domain and openly licensed titles.
 - **Request what you want.** Choose individual seasons, movie collections or book series. Follow progress and see what is already in your library.
 - **Bring your existing setup.** Connect Plex, Emby or Jellyfin for sign-in and library matching; connect Kavita or Grimmory for reading and automatic reader accounts.
-- **Manage acquisition in one place.** Use Prowlarr with SABnzbd or qBittorrent, native quality profiles, naming, folder setup and monitored requests.
+- **Manage acquisition in one place.** Use Prowlarr with SABnzbd or qBittorrent, native quality profiles, naming, folder setup, monitored requests and matched subtitle sidecars.
 - **Keep administration separate.** Control approvals and permissions, protect requester identities, and diagnose problems with plain-language error reports.
 
 <details>
@@ -74,8 +74,10 @@ Stories on Hand manages discovery, requests and acquisition. **Keep Prowlarr,
 your download clients, Plex/Emby/Jellyfin and your reading servers.** It does not
 include those services or provide media subscriptions.
 
-This is an early release, with gaps in advanced edition/numbering workflows,
-full audiobook-server management and automated subtitle acquisition. Provider
+Native subtitle management supports Gestdown and OpenSubtitles. Audiobookshelf
+supports selected-library sync, verified file matching, direct item links and
+optional rescan notices. Advanced edition/numbering rules, additional subtitle
+providers and broader audiobook account/metadata management still have gaps. Provider
 coverage and identifiers affect matching; ambiguous records may need review.
 See the [current replacement scope and limitations](REPLACEMENT_REVIEW.md).
 
