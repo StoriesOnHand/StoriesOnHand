@@ -473,3 +473,5 @@ body.cine:not(.cine-rail-pinned) .sidebar:not(:hover):not(:focus-within) .sideba
 @media(max-width:640px){.subtitle-timing-fields{grid-template-columns:1fr}.subtitle-timing-fields>label{margin:0}}
 
 .library-import-access{padding:16px;border:1px solid var(--cine-line);border-radius:12px;margin-bottom:24px}.library-access-actions{display:flex;gap:12px;flex-wrap:wrap}.library-write-warning{padding:14px;border:1px solid var(--cine-line);border-radius:10px;margin:12px 0}.library-matching-help{margin-top:18px}.library-matching-help summary{cursor:pointer}
+
+.onboarding-catalog{padding:1.25rem;margin:0 0 1.5rem;border:1px solid rgba(125,166,244,.35);border-radius:14px;background:rgba(94,138,222,.07)}.onboarding-catalog h3{margin:.45rem 0 .8rem}.onboarding-catalog-status{font-weight:700;color:var(--text,#edf3ff)}.onboarding-catalog ol{padding-left:1.3rem;line-height:1.7}.onboarding-catalog li+li{margin-top:.4rem}.onboarding-skip{margin:1rem 0 1.5rem}

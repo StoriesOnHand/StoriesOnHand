@@ -31,7 +31,10 @@ class FirstRunTests(unittest.TestCase):
   self.login();state=self.client.get('/api/session',base_url='https://setup.test').json;self.assertTrue(state['setupRequired']);self.assertFalse(state['downloadsEnabled'])
   self.assertEqual(self.client.get('/api/admin/setup',base_url='https://setup.test').status_code,200)
   for step in range(5):self.assertEqual(self.client.post('/api/admin/setup/progress',json={'step':step},base_url='https://setup.test',headers={'X-CSRF-Token':self.csrf}).status_code,200)
-  self.assertEqual(self.client.post('/api/admin/setup/finish',json={'confirm':True},base_url='https://setup.test',headers={'X-CSRF-Token':self.csrf}).status_code,200)
+  self.assertEqual(self.client.post('/api/admin/setup/finish',json={'confirm':True},base_url='https://setup.test',headers={'X-CSRF-Token':self.csrf}).status_code,400)
+  self.assertTrue(self.client.get('/api/session',base_url='https://setup.test').json['setupRequired'])
+  self.assertEqual(self.client.post('/api/admin/setup/finish',json={'confirm':True,'skipVideoCatalog':True},base_url='https://setup.test',headers={'X-CSRF-Token':self.csrf}).status_code,200)
+  self.assertTrue(self.client.get('/api/admin/setup',base_url='https://setup.test').json['videoCatalogSkipped'])
   state=self.client.get('/api/session',base_url='https://setup.test').json;self.assertFalse(state['setupRequired']);self.assertFalse(state['downloadsEnabled'])
  def test_wrong_code_csrf_and_origin_fail(self):
   self.assertEqual(self.claim(code='wrong').status_code,403)
@@ -80,6 +83,19 @@ class OnboardingAccessTests(unittest.TestCase):
  login=fixtures.WebTests.login
  def test_existing_install_is_not_forced_through_setup(self):
   self.login();self.assertFalse(self.get('/api/session').json['setupRequired']);self.assertTrue(self.get('/api/admin/setup').json['completed'])
+ def test_video_setup_finishes_without_skip_when_tmdb_is_configured(self):
+  self.login();self.app.extensions['library_setup'].config['tmdb_key']='fictional-configured-key'
+  self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True}).status_code,200)
+  self.assertFalse(self.get('/api/admin/setup').json['videoCatalogSkipped'])
+ def test_video_skip_requires_a_boolean_and_does_not_enable_downloads(self):
+  self.login();self.app.extensions['library_setup'].config.pop('tmdb_key',None)
+  before=self.get('/api/session').json['downloadsEnabled']
+  missing=self.post('/api/admin/setup/finish',{'confirm':True})
+  self.assertEqual(missing.status_code,400);self.assertIn('TMDB',missing.json['message']);self.assertTrue(missing.json['requiresTmdb'])
+  for value in (1,'true',None,False):
+   self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True,'skipVideoCatalog':value}).status_code,400)
+  self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True,'skipVideoCatalog':True}).status_code,200)
+  self.assertEqual(before,self.get('/api/session').json['downloadsEnabled'])
  def test_member_and_stale_admin_cannot_change_setup(self):
   self.assertEqual(self.get('/api/admin/setup').status_code,401);self.login()
   self.assertEqual(self.post('/api/admin/setup/progress',{'step':True}).status_code,400);self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':1}).status_code,400)

@@ -47,6 +47,11 @@ docker compose up -d
 
 Open **[localhost:18187](http://localhost:18187)**. Read the one-time code in
 `./data/setup-code.txt`, then follow the guided setup. Acquisition starts paused.
+For **movies, TV and anime**, the guide asks you to connect **TMDB** using an API
+key or API Read Access Token from [your TMDB API settings](https://www.themoviedb.org/settings/api).
+The guide shows where to get it and tests it before saving. For reading only,
+explicitly choose to finish without video search; TMDB can be added later.
+
 Use an HTTPS reverse proxy for access from other devices.
 
 The Compose file pulls **`ghcr.io/storiesonhand/storiesonhand:latest`**. No source
