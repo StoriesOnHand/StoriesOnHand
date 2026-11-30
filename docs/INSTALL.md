@@ -18,6 +18,11 @@ docker compose up -d
 
 Open `http://localhost:18187` (or your HTTPS address). Read the one-time code in
 private `./data/setup-code.txt`, then create your administrator in the browser.
+Choose the media types your instance will show: movies and shows, reading, or a
+custom selection. This is an administrator setting for everyone, available later
+under **Settings → Instance & diagnostics → Media types**. Existing requests,
+downloads and files are kept when types are hidden.
+
 The guide continues through services, download paths, library folders, readers,
 language and a final review. Steps can be skipped and resumed in Settings.
 The code is consumed after account creation and is never printed to logs.

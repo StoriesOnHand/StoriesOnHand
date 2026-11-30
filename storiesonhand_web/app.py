@@ -34,6 +34,7 @@ from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.languages import LanguagePreferences,LANGUAGES,MODES
 from .availability import Availability
 from storiesonhand_core.content_policy import ContentPolicies
+from storiesonhand_core.media_types import MediaTypes,type_visible
 from .directory import UserDirectory
 from .connections import ConnectionSettings
 from .collections import Collections
@@ -492,7 +493,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return jsonify(user={'id':user['id'],'name':user['display_name'],'username':user['username'],'admin':bool(user['is_admin']),
                             'capabilities':capabilities(db(),account())}
                        if user else None, providers=media.enabled(),csrf=session['csrf'],testing=False,downloadsEnabled=downloads_enabled(),
-                       setupRequired=bool(user and user['is_admin'] and onboarding_required(db(),config)),sharedLibrary=config.get('engine',{}).get('import_mode')=='shared-library',readingLibraries=public_readers(config) if user else [],nativeReadingSources=config.get('native_reading_sources',[]) if user else [],contentPolicy=g.content_policies.get(user['id']) if user else None,instance=instance_settings.public())
+                       setupRequired=bool(user and user['is_admin'] and onboarding_required(db(),config)),sharedLibrary=config.get('engine',{}).get('import_mode')=='shared-library',readingLibraries=public_readers(config) if user else [],nativeReadingSources=config.get('native_reading_sources',[]) if user else [],contentPolicy=g.content_policies.get(user['id']) if user else None,visibleMediaKinds=MediaTypes(db()).get() if user else None,instance=instance_settings.public())
 
     @app.post('/api/login')
     def login():
@@ -643,13 +644,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         query = request.args.get('q', '').strip()
         if not 2 <= len(query) <= 150:
             return jsonify(message='Enter at least two characters to search.'), 400
+        visible=MediaTypes(db()).get()
+        options={'enabled_kinds':visible} if set(visible)!=ALL_KINDS else {}
         if request.args.get('progressive')=='1' and searches is not None:
             flow=request.args.get('flow','')
             if not re.fullmatch(r'[A-Za-z0-9-]{0,64}',flow):raise ValueError('Refresh search and try again.')
-            result=searches.snapshot(account().id,query,request.args.get('kind','all'),allow_mature=mature_allowed(),since=request.args.get('since'),flow=flow)
+            result=searches.snapshot(account().id,query,request.args.get('kind','all'),allow_mature=mature_allowed(),since=request.args.get('since'),flow=flow,**options)
         else:
-            result = catalogs.search(query, request.args.get('kind', 'all'), allow_mature=mature_allowed())
-        result['items'] = remember(filter_content(result['items'])) if result['items'] else []
+            result = catalogs.search(query, request.args.get('kind', 'all'), allow_mature=mature_allowed(),**options)
+        current=MediaTypes(db()).get()
+        if current!=visible and request.args.get('progressive')=='1':result.update(unchanged=False,pending=True,retryAfterMs=350)
+        result['items'] = remember(filter_content([item for item in result['items'] if type_visible(item,current)])) if result['items'] else []
         return jsonify(result)
 
     @app.get('/api/discover')
@@ -658,6 +663,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         kind = request.args.get('kind', 'movie')
         if kind not in ALL_KINDS:
             return jsonify(message='Choose a media type.'), 400
+        if kind not in MediaTypes(db()).get():return jsonify(items=[],personalized=False,hidden=True,hasMore=False,total=0,page=1,message='This media type is hidden by the administrator.')
         principal=account();connection=db()
         history=[json.loads(row[0]) for row in connection.execute('''SELECT c.metadata FROM catalog c JOIN request r
                   ON r.catalog_id=c.id WHERE r.owner_id=? ORDER BY r.id''',(principal.id,))]
@@ -684,6 +690,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             items,personalized=catalogs.recommend(principal.id,history,kind,hide_requested=preferences.get('hideRequested',True),allow_mature=mature_allowed())
         else:
             items=catalogs.cached(('discover-api',kind,mature_allowed()),lambda:catalogs.discover(kind,allow_mature=mature_allowed()),ttl=1800)
+        if kind not in MediaTypes(db()).get():return jsonify(items=[],personalized=False,hidden=True,hasMore=False,total=0,page=1,message='This media type is hidden by the administrator.')
         label={'movie':'movies','tv':'shows','anime':'anime','book':'books','audiobook':'audiobooks','manga':'manga','manhwa':'manhwa','comic':'comics','webtoon':'webtoons'}[kind]
         def matches(saved):
             # Explanations are per member and per response; they are never
@@ -697,6 +704,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not 1<=page<=20 or not 12<=size<=60:raise ValueError('Choose a valid catalog page.')
             pool=browsing.expanded(kind,history if preferences.get('recommendationsEnabled',True) else [],principal.id,items,
                 hide_requested=preferences.get('hideRequested',True),allow_mature=mature_allowed())
+            if kind not in MediaTypes(db()).get():return jsonify(items=[],personalized=False,hidden=True,hasMore=False,total=0,page=page,message='This media type is hidden by the administrator.')
             allowed=filter_content(pool);offset=(page-1)*size;saved=remember(allowed[offset:offset+size])
             return jsonify(items=saved,matches=matches(saved),personalized=personalized,page=page,
                 hasMore=offset+size<len(allowed),total=len(allowed),title='Picked for you' if personalized else 'Popular '+label)
@@ -715,7 +723,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def charts():
         kind=request.args.get('kind','movie');region=request.args.get('region','world')
         if kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+        if kind not in MediaTypes(db()).get():return jsonify(items=[],hidden=True,limit=50,message='This media type is hidden by the administrator.')
         data=browsing.chart(kind,region)
+        if kind not in MediaTypes(db()).get():return jsonify(items=[],hidden=True,limit=50,message='This media type is hidden by the administrator.')
         ranked=filter_content([dict(item,chartRank=index+1) for index,item in enumerate(data['items'][:50])])
         # Rankings belong to this chart response, never shared catalog metadata.
         saved=remember([{key:value for key,value in item.items() if key!='chartRank'} for item in ranked])
@@ -1583,6 +1593,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def get_preferences():
         preferences=LanguagePreferences(db());identity=account().id
         return jsonify(**preferences.settings(identity),requestLanguage=preferences.policy(identity),languages=LANGUAGES)
+
+    @app.get('/api/media-types')
+    @authenticated
+    def media_types():return jsonify(visibleKinds=MediaTypes(db()).get())
+
+    @app.put('/api/admin/media-types')
+    @administrator
+    def save_media_types():
+        try:kinds=MediaTypes(db()).save(account(),request.get_json(silent=True))
+        except ValueError as error:return jsonify(message=str(error)),400
+        return jsonify(ok=True,visibleKinds=kinds,message='Media types updated for everyone. Existing requests, downloads and files were kept.')
 
     @app.post('/api/preferences')
     @authenticated

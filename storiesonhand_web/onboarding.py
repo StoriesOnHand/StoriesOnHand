@@ -2,6 +2,7 @@
 from flask import jsonify,request
 from .library_setup import LibrarySetup
 from storiesonhand_core.acquisition import Jobs
+from storiesonhand_core.media_types import MediaTypes
 
 def setting(db,key,default=None):
     row=db.execute('SELECT value FROM engine_setting WHERE key=?',(key,)).fetchone()
@@ -15,7 +16,7 @@ def register(app,config,db,account,administrator,connections):
     def status():
         database=db();LibrarySetup.admin(database,account())
         result={'step':int(setting(database,'onboarding-step','0')),'required':required(database,config),'completed':not required(database,config),
-                'videoCatalogSkipped':setting(database,'onboarding-video-skipped')=='1',
+                'videoCatalogSkipped':setting(database,'onboarding-video-skipped')=='1','visibleKinds':MediaTypes(database).get(),
                 'downloadsEnabled':Jobs(database).enabled(),'importMode':config.get('engine',{}).get('import_mode','isolated'),'connections':connections.describe(),
                 'folders':[dict(id=row[0],name=row[1],kind=row[2],path=row[3]) for row in database.execute('SELECT id,name,kind,path FROM library_folder ORDER BY id')] if database.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone() else []}
         LibrarySetup.admin(database,account());return jsonify(result)
@@ -42,7 +43,8 @@ def register(app,config,db,account,administrator,connections):
         with database:
             database.execute('BEGIN IMMEDIATE');LibrarySetup.admin(database,account())
             skipped=not bool(config.get('tmdb_key'))
-            if skipped and body.get('skipVideoCatalog') is not True:return jsonify(message='Connect TMDB for movie, TV and anime search, or explicitly choose to continue without video search for now.',requiresTmdb=True),400
+            needs_video=bool(set(MediaTypes(database).get())&{'movie','tv','anime'})
+            if skipped and needs_video and body.get('skipVideoCatalog') is not True:return jsonify(message='Connect TMDB for movie, TV and anime search, or explicitly choose to continue without video search for now.',requiresTmdb=True),400
             for key,value in (('onboarding-complete','1'),('onboarding-video-skipped','1' if skipped else '0')):
                 database.execute('INSERT INTO engine_setting VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
-        return jsonify(ok=True,message='Setup complete. Movie, TV and anime search stays unavailable until you connect TMDB. Downloads were not changed.' if skipped else 'Setup complete. Your acquisition setting was kept; review Connections before resuming downloads.')
+        return jsonify(ok=True,message='Setup complete. Video browsing is hidden by your media-type settings. Downloads were not changed.' if not needs_video else 'Setup complete. Movie, TV and anime search stays unavailable until you connect TMDB. Downloads were not changed.' if skipped else 'Setup complete. Your acquisition setting was kept; review Connections before resuming downloads.')
