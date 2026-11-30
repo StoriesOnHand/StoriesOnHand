@@ -3,7 +3,7 @@
 ## First run
 
 Use current Docker Compose with Linux containers. The standard installation pulls
-the prebuilt `storiesonhand.com/storiesonhand/storiesonhand:latest` image.
+the prebuilt `ghcr.io/storiesonhand/storiesonhand:latest` image.
 The starter uses three private host folders: `./config`, `./data` and `./testing`.
 Its two optional media mounts are a completed-download parent at `/downloads`
 and a library parent at `/library`. Category folders are chosen inside the app.
@@ -45,7 +45,7 @@ in the `ports:` line; keep the container port `8080`. To choose a different
 reviewed prebuilt release, change the tag on both `image:` lines. Use `latest` for
 the current public beta. The application displays **Beta** with its installed
 version; the `beta` image tag is optional and reserved for experimental previews.
-Use a numbered tag such as `0.2.3-alpha.1` to pin an older build.
+Use a numbered tag such as `0.2.4-beta.10` to pin an older build.
 `pull_policy: always` checks the selected tag on startup; a
 numbered tag still stays on its immutable build. The starter needs no `.env`
 file. Never put credentials in Compose or commit your runtime configuration.

@@ -46,3 +46,19 @@ identifies integrations and does not imply affiliation or endorsement.
 
 Review [replacement boundaries](../REPLACEMENT_REVIEW.md), [security](../SECURITY.md)
 and the [release checklist](../PUBLIC_RELEASE.md) before proposing a release.
+
+## Prebuilt GitHub images
+
+Successful checks on the official repository's main branch trigger the public
+GitHub Container Registry build. Standard public Linux runners build amd64 and
+arm64 images, verify startup and the corresponding-source archive, run the offline
+Linux suite, then promote `ghcr.io/storiesonhand/storiesonhand:latest`. No paid
+review service, uploaded build artifact or external Actions cache is used. The
+registry sign-in is GitHub's temporary job token; do not add personal keys.
+
+Bump `APP_VERSION` in Dockerfile for a new numbered release. Existing numbered
+builds are never intentionally replaced; a conflicting version stops publication.
+The manual publisher can select `beta` for an experimental channel or `candidate`
+to verify an image without moving either channel. Official installs use `latest`.
+New GHCR packages initially require Public visibility in package settings; verify
+an anonymous pull before recommending a new package to installers.
