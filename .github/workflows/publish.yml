@@ -92,9 +92,15 @@ jobs:
           REVISION: ${{ steps.source.outputs.revision }}
         run: |
           set -euo pipefail
-          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
-            --build-arg "APP_VERSION=$VERSION" --build-arg "APP_REVISION=$REVISION" \
-            --tag "$IMAGE:build-$REVISION" --push .
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" --raw > /tmp/reusable-version.json 2>/dev/null; then
+            # Retries reuse the numbered image. Labels and exact source are checked below.
+            docker buildx imagetools create --tag "$IMAGE:build-$REVISION" "$IMAGE:$VERSION"
+          else
+            # Lookup errors only permit a candidate build, never numbered-tag creation.
+            docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+              --build-arg "APP_VERSION=$VERSION" --build-arg "APP_REVISION=$REVISION" \
+              --tag "$IMAGE:build-$REVISION" --push .
+          fi
       - name: Check architecture, startup and exact source offer
         id: images
         env:

@@ -216,3 +216,13 @@ Signed-in users can download a sanitized corresponding-source archive through
 Your account → Source for this build. It excludes Git, credentials and runtime
 data. The license is available at `/license`. Regenerate the offer from the exact
 reviewed source whenever deploying a modified build.
+
+## Moving an existing install to GHCR
+
+If your stack still uses the older `storiesonhand.com/storiesonhand/storiesonhand`
+image address, change only its image address to
+`ghcr.io/storiesonhand/storiesonhand:latest` on each Stories on Hand service.
+Keep the existing private configuration, data and media mounts, environment and
+port mappings. Do not replace them with fresh-install folder defaults. Pull and
+redeploy through your existing container manager, such as Dockge. This registry
+change does not require creating another administrator or importing your data again.
