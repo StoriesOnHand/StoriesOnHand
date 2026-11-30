@@ -1,0 +1,85 @@
+from pathlib import Path
+import json,secrets,sqlite3,tempfile,unittest
+from unittest.mock import patch
+from storiesonhand_core.accounts import Accounts,AuthSessions
+from storiesonhand_core.content_policy import ContentPolicies
+from storiesonhand_core.library import Library,Principal
+from storiesonhand_web.app import create_app
+from storiesonhand_web.availability import Availability
+from test_web import FakeCatalog,FakeMedia
+from owner_fixture import owner_proof
+
+class VisibilityTests(unittest.TestCase):
+ def setUp(self):
+  self.temp=tempfile.TemporaryDirectory();self.config={'data_dir':self.temp.name,'public_url':'https://gather.test','session_secret':secrets.token_urlsafe(40),'owner':{'username':'owner'}}
+  self.app=create_app(self.config,catalog=FakeCatalog(),media_auth=FakeMedia());self.app.config['TESTING']=True
+  self.admin=self.app.test_client();self.member=self.app.test_client();self.db=sqlite3.connect(Path(self.temp.name)/'gather.sqlite3');self.db.row_factory=sqlite3.Row
+  users=Accounts(self.db,self.config['owner']);self.member_id=users.external('emby','server','member','Member')['id']
+  proof=AuthSessions(self.db,self.config['session_secret']).create(self.member_id,{'provider':'emby','server_id':'server','remote_id':'member'})
+  with self.admin.session_transaction(base_url='https://gather.test') as session:session.update(owner_session=owner_proof(self.config),user_id=1,csrf='fixture')
+  with self.member.session_transaction(base_url='https://gather.test') as session:session.update(user_id=self.member_id,media_session=proof,csrf='fixture')
+  catalog=FakeCatalog().item;self.identity=Library(self.db).catalog(kind='book',provider=catalog['provider'],provider_id=catalog['providerId'],title=catalog['title'],metadata=catalog)
+  self.owner_request=Library(self.db).request(Principal(1,True),self.identity);self.member_request=Library(self.db).request(Principal(self.member_id,True),self.identity)
+ def tearDown(self):self.db.close();self.temp.cleanup()
+ def get(self,path,admin=False):return (self.admin if admin else self.member).get(path,base_url='https://gather.test')
+ def test_member_payload_has_no_other_names_or_requester_roster(self):
+  data=self.get('/api/requests?scope=all').json
+  self.assertEqual([v['id'] for v in data['items']],[self.member_request]);self.assertNotIn('requesters',data)
+  self.assertNotIn('owner',data['items'][0]);self.assertNotIn('owner_id',data['items'][0])
+ def test_owner_filter_is_admin_only_and_effective(self):
+  self.assertEqual(self.get('/api/requests?owner=1').status_code,403)
+  data=self.get('/api/requests?scope=all&owner='+str(self.member_id),True).json
+  self.assertEqual([v['id'] for v in data['items']],[self.member_request]);self.assertEqual(data['items'][0]['owner'],'Member')
+  self.assertEqual(len(data['requesters']),2)
+ def test_automatic_browser_language_is_returned_and_saved_per_account(self):
+  data=self.member.get('/api/preferences',base_url='https://gather.test',headers={'Accept-Language':'fr-CA,en;q=0.8'}).json
+  self.assertEqual(data['requestLanguage']['language'],'fr');self.assertEqual(self.get('/api/preferences',True).json['requestLanguage']['language'],'en')
+ def test_manhwa_hidden_below_thirteen_and_reviewed_at_thirteen(self):
+  p=ContentPolicies(self.db);p.save(self.member_id,{'age':12})
+  self.assertNotIn('manhwa',self.get('/api/session').json['contentPolicy']['visibleKinds'])
+  item={'kind':'webtoon','categories':['webtoon','manhwa'],'ref':'anilist:manhwa:1'}
+  p.audience(item['ref'],0);self.assertFalse(p.permits(p.get(self.member_id),item))
+  p.save(self.member_id,{'age':13});self.assertIn('manhwa',self.get('/api/session').json['contentPolicy']['visibleKinds']);self.assertTrue(p.permits(p.get(self.member_id),item))
+ def test_pg_cap_without_age_also_hides_manhwa(self):
+  p=ContentPolicies(self.db);p.save(self.member_id,{'movieRating':'PG'})
+  self.assertNotIn('manhwa',p.get(self.member_id)['visibleKinds'])
+ def test_pg13_without_age_never_exposes_adult_or_unreviewed_manhwa(self):
+  p=ContentPolicies(self.db);p.save(self.member_id,{'movieRating':'PG-13','matureSources':True});policy=p.get(self.member_id)
+  item={'kind':'manhwa','ref':'anilist:manhwa:42'}
+  self.assertFalse(policy['matureSources']);self.assertFalse(p.permits(policy,item))
+  p.audience(item['ref'],18);self.assertFalse(p.permits(policy,item))
+  p.audience(item['ref'],13);self.assertTrue(p.permits(policy,item))
+ def test_inventory_checkmark_requires_a_real_file(self):
+  root=Path(self.temp.name)/'library';root.mkdir();item=FakeCatalog().item
+  config={'engine':{'existing_root':str(root)},'existing_inventory':{item['ref']:['missing.epub']}}
+  self.assertFalse(Availability(config,self.db).get(item,self.identity)['inLibrary'])
+  (root/'missing.epub').write_bytes(b'existing test file')
+  self.assertEqual(Availability(config,self.db).get(item,self.identity),{'inLibrary':True,'availability':'available','requestedGlobally':True})
+ def test_global_request_marker_has_no_requester_identity(self):
+  data=self.get('/api/search?q=book').json['items'][0]
+  self.assertTrue(data['requestedGlobally']);self.assertNotIn('owner',data);self.assertNotIn('owner_id',data)
+  stored=json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(self.identity,)).fetchone()[0]);self.assertNotIn('requestedGlobally',stored)
+ def test_shared_feed_exposes_status_but_not_other_request_ids(self):
+  with self.db:self.db.execute('DELETE FROM request WHERE id=?',(self.member_request,))
+  data=self.get('/api/requests/shared').json
+  self.assertEqual(len(data['items']),1);row=data['items'][0]
+  self.assertIsNone(row['id']);self.assertFalse(row['canManage']);self.assertTrue(row['requestedGlobally'])
+  for key in ('owner','owner_id','requesters','username','email'):self.assertNotIn(key,row)
+  details=self.get('/api/catalog/'+str(self.identity)).json
+  self.assertFalse(details['requested']);self.assertIsNone(details['requestId']);self.assertIsNone(details['requestSummary'])
+ def test_shared_feed_keeps_own_manageable_request(self):
+  row=self.get('/api/requests/shared').json['items'][0]
+  self.assertTrue(row['canManage']);self.assertEqual(row['id'],self.member_request)
+ def test_shared_status_does_not_bypass_age_controls(self):
+  ContentPolicies(self.db).save(self.member_id,{'age':12})
+  self.assertEqual(self.get('/api/requests/shared').json['items'],[])
+ def test_shared_page_counts_exclude_titles_hidden_by_content_policy(self):
+  ContentPolicies(self.db).save(self.member_id,{'age':12})
+  data=self.get('/api/requests/shared?page=1').json
+  self.assertEqual((data['total'],data['totalPages'],data['items']),(0,1,[]))
+ def test_source_offer_requires_signin_and_is_available_to_members(self):
+  source=Path(self.temp.name)/'source-offer.tar.gz';source.write_bytes(b'Fictional source archive')
+  with patch('storiesonhand_web.app.ROOT',Path(self.temp.name)/'storiesonhand_web'):
+   self.assertEqual(self.app.test_client().get('/api/source',base_url='https://gather.test').status_code,401)
+   for admin in (False,True):
+    response=self.get('/api/source',admin);self.assertEqual(response.status_code,200);self.assertEqual(response.data,b'Fictional source archive');response.close()

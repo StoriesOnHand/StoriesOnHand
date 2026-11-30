@@ -1,0 +1,60 @@
+# Testing and release validation
+
+Stories on Hand is a public beta. Tests and AI-assisted review reduce known risks;
+they are not a claim of independent human penetration testing, full feature parity,
+or compatibility with every external provider and version.
+
+## Current release checks
+
+Each release is checked with fictional accounts, offline transports and temporary
+media. The suite covers permissions, request ownership, language and content rules,
+identity matching, naming, folder containment, download recovery, cancellation,
+no-overwrite imports, restart behavior, reader provisioning and demo isolation.
+Browser checks cover account-state races, updates, library pagination, cover
+recovery, navigation and help. Settings are checked at phone, tablet and desktop
+widths. The release checklist also requires both image architectures, an anonymous
+prebuilt Compose installation/restart, secret scanning and a matching source offer.
+Exact counts and results belong to the release notes and CI run for that revision.
+
+The diagnostic-report changes received separate correctness and security reviews.
+Reproduced failures included stale-account clipboard fallback, hidden last-page
+reports, missing error references, intentional chapter cancellations reported as
+failures, and a failed feed interrupting a healthy cached-book feed. Corrections
+have focused regression tests. Reports retain fixed explanations, allowlisted
+exception types and relative code locations; raw messages and private values are
+excluded. History is bounded by age and group count.
+
+## Controlled integration acceptance
+
+Separately authorized isolated checks have completed native public chapter
+retrieval, JPEG/CBZ validation and import for Toonily and WEBTOON. Repeated imports
+kept existing targets and fetched nothing again. Disposable Kavita and Grimmory
+instances scanned sample archives and served their first and last pages; chapter
+navigation was checked in Kavita. Source restrictions and reader-version privacy
+limits remain documented in the relevant feature guides.
+
+A complete SABnzbd transfer of Blender's freely licensed Big Buck Bunny passed
+repair/unpack, native audio/video validation and import into an isolated library.
+Source and import hashes matched. A repeated import preserved the same file without
+a duplicate. A small permitted public-file fixture checked qBittorrent submission,
+transfer and piece hashes without external peers or trackers. Only owned test
+jobs and temporary files were removed.
+
+Connector checks cover supported catalog/search operations, media-server library
+reads, reader library lists and download-client queues/categories. A reachable
+service link is not a full management integration: Audiobookshelf management and
+native subtitle acquisition remain incomplete. Routine automated tests do not
+contact real queues or download live media.
+
+## Performance and limitations
+
+An offline 5,000-file inventory and 3,200-release-cache benchmark used about 67 MiB
+peak process memory on Windows. An illustrated-source sample produced a verified
+33 MB JPEG archive from 66 source images in 32 seconds with 229 MB peak memory in a
+one-CPU, 1 GB container. These are measured examples, not universal resource bounds.
+Archive work, scans, retries and concurrency have explicit limits. External source
+latency, challenges, incomplete metadata and large libraries can still cause delays.
+
+See [replacement boundaries](../REPLACEMENT_REVIEW.md), [reader accounts](READER_ACCOUNTS.md),
+[native reading](NATIVE_READING.md) and the [release checklist](../PUBLIC_RELEASE.md).
+Keep existing managers and their data until the workflows you use are verified.

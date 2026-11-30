@@ -1,0 +1,59 @@
+# Video quality, upgrades and packs
+
+Open **Settings → Quality profiles → View profile** for selection policies.
+Administrators can choose a profile and approved destination for an individual
+request. HD and 4K are independent requests, with separate job identities and
+file-backed resolution checks. Ordinary members cannot override administrator
+folder/profile choices.
+
+## Quality and size
+
+Quality order, enabled tiers and supported custom-format scores determine the
+best eligible copy. Minimum scores and quality/format cutoffs remain enforced.
+Guide qualities can have minimum, preferred and maximum MB/min values. Runtime
+comes from verified catalog metadata; missing runtime is not guessed. Downloaded
+bytes and actual streams are checked again before import.
+
+## Better copies and resource use
+
+**Monitor better copies** needs an activated upgrade-enabled profile. Attainable
+cutoffs stop further searches. Healthy optional Prowlarr RSS supplies upgrade
+candidates without a full provider search for every satisfied title. If feeds
+are unavailable, fallback search is bounded globally and per title.
+
+Only a known, verified baseline can be upgraded. Native imports already have
+that baseline. For an existing library copy, an administrator can review measured
+resolution and source-quality evidence, choose one copy per movie/episode and
+confirm its adoption. Unknown source quality requires an explicit choice; height
+alone does not establish WEB-DL versus Blu-ray. The request language, profile,
+folder, season scope and current permissions are checked again. Reviews are paged
+in twenty-file batches, and monitoring is a separate explicit option.
+
+Earlier files remain by default. **Settings → Library folders → Video file
+handling → Replace earlier SOH copies** separately permits retirement after a
+verified new copy is ready. Changed files, active playback, shared baselines,
+revoked permissions and changed folders prevent retirement. A recovery journal
+protects interrupted file work. Failed upgrades retain the fulfilled copy; an
+uncertain client submission waits for administrator reconciliation. Download
+and seeding files are never removed by this policy.
+
+**Prefer hardlinks** is another optional setting. Video imports can avoid another
+data copy on compatible filesystems with sufficient source permissions. Otherwise
+the validated-copy path is used. Sources are not renamed or edited in place.
+
+## Season and anime packs
+
+**Try complete season packs** can select fully aired seasons of ended or returning
+shows, and exact multi-season batches matching the requested scope. Absolute-only
+anime packs require a complete verified absolute-to-season/episode mapping.
+No filename can invent a missing catalog mapping.
+
+Every file must identify exactly one requested episode. Duplicate, unrequested,
+missing, future and ambiguous files fail validation. Individual episode jobs keep
+their language, variant, profile and selected-season scope; all pack videos are
+checked before publication. Failed or unavailable packs release the individual
+episode searches. Imported files use the native episode/season naming rules.
+
+See [library layout and file handling](LIBRARY_LAYOUT.md) and the
+[replacement boundaries](../REPLACEMENT_REVIEW.md). Operator acceptance and remote
+source availability remain separate from automated fictional tests.

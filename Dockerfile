@@ -1,0 +1,24 @@
+FROM python:3.13-slim@sha256:2d44738ebf4ce5f63b9d9ea871e9c7cfdc0426f7b0c97cac915fd88ded1d86bb
+ARG APP_VERSION=0.2.4-beta.8
+ARG APP_REVISION=unknown
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STORIESONHAND_VERSION=${APP_VERSION} STORIESONHAND_REVISION=${APP_REVISION}
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt requirements-server.txt ./
+RUN pip install --no-cache-dir -r requirements-server.txt
+COPY storiesonhand_core ./storiesonhand_core
+COPY storiesonhand_web ./storiesonhand_web
+COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md /app/legal/
+COPY licenses ./licenses
+COPY Dockerfile compose.yaml compose.build.yaml compose.public.example.yaml compose.libraries.example.yaml .env.example .dockerignore README.md LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md SECURITY.md CONTRIBUTING.md PUBLIC_RELEASE.md REPLACEMENT_REVIEW.md DEVELOPMENT_STATUS.md source-provenance.json ./
+COPY scripts ./scripts
+COPY tests ./tests
+COPY docs ./docs
+RUN python scripts/package_source.py && chmod 444 /app/source-offer.tar.gz
+LABEL org.opencontainers.image.title="Stories on Hand" org.opencontainers.image.description="Self-hosted reading and watching discovery, requests and library management" org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.version="${APP_VERSION}" org.opencontainers.image.revision="${APP_REVISION}" \
+      org.opencontainers.image.url="https://storiesonhand.com" org.opencontainers.image.source="https://storiesonhand.com/source"
+USER 1000:1000
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=4s --start-period=10s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+CMD ["gunicorn", "storiesonhand_web.app:create_app()", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "40", "--error-logfile", "-", "--log-level", "warning"]

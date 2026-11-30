@@ -1,0 +1,98 @@
+from pathlib import Path
+from contextlib import closing
+from zipfile import ZipFile
+import json,secrets,sqlite3,tempfile,unittest,tarfile,importlib.util
+from unittest.mock import patch
+from storiesonhand_web.inventory import LibraryInventory,bibliographic
+from storiesonhand_web.bootstrap import settings
+from storiesonhand_web.app import create_app
+
+class InventoryTests(unittest.TestCase):
+ def setUp(self):
+  self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);self.library=self.root/'library';(self.library/'video').mkdir(parents=True)
+  self.config={'public_url':'https://app.example.invalid','data_dir':self.temp.name,'engine':{'library_root':str(self.library)},'library_inventory':{'path_mappings':{'jellyfin':{'/media':str(self.library/'video')}},'reading_roots':[]}}
+  self.inventory=LibraryInventory(self.config)
+ def tearDown(self):self.temp.cleanup()
+ def test_path_mapping_requires_a_real_file_inside_approved_mount(self):
+  path=self.library/'video/film.mkv';path.write_bytes(b'fixture')
+  self.assertEqual(self.inventory.local_path('jellyfin','/media/film.mkv'),str(path))
+  self.assertIsNone(self.inventory.local_path('jellyfin','/media/missing.mkv'))
+  self.assertIsNone(self.inventory.local_path('jellyfin','/media/../../outside.mkv'))
+ def test_provider_ids_and_episode_paths_match_without_title_guessing(self):
+  movie=self.library/'video/film.mkv';movie.write_bytes(b'fixture');series=self.library/'video/Series';series.mkdir();episode=series/'Series.S01E02.mkv';episode.write_bytes(b'fixture')
+  self.config.update(media_providers={'jellyfin':{'url':'https://server.example.invalid'}},user_directory={'jellyfin':{'api_key':secrets.token_urlsafe(20)}})
+  parents=[{'Id':'m','Type':'Movie','Path':'/media/film.mkv','ProviderIds':{'Tmdb':'12'}},{'Id':'s','Type':'Series','Path':'/media/Series','ProviderIds':{'Tmdb':'34'}}]
+  episodes=[{'Id':'e','Path':'/media/Series/Series.S01E02.mkv','ProviderIds':{}}]
+  class Response:
+   status_code=200;content=b'fixture'
+   def __init__(self,items):self.items=items
+   def json(self):return {'Items':self.items,'TotalRecordCount':len(self.items)}
+  with patch('storiesonhand_web.inventory.requests.get',side_effect=[Response(parents),Response(episodes)]):rows=self.inventory.media('jellyfin')
+  self.assertEqual(len(rows),2);self.assertIn('tmdb:movie:12',rows[0][1]['refs']);self.assertIn('tmdb:anime:34:s01e02',rows[1][1]['refs'])
+ def test_failed_refresh_retains_previous_snapshot_without_diagnostics(self):
+  with closing(sqlite3.connect(self.inventory.database)) as db,db:db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('jellyfin','old',json.dumps({'kind':'movie','refs':['tmdb:movie:1'],'paths':[]})))
+  with patch.object(self.inventory,'media',side_effect=ValueError('Private diagnostic')):self.inventory.sync()
+  with closing(sqlite3.connect(self.inventory.database)) as db,db:
+   self.assertEqual(db.execute('SELECT count(*) FROM inventory_item').fetchone()[0],1);self.assertEqual(db.execute('SELECT ok FROM inventory_status').fetchone()[0],0)
+ def test_manifest_rejects_outside_files_and_discards_owner_fields(self):
+  inside=self.library/'book.epub';inside.write_bytes(b'fixture');outside=self.root/'outside.epub';outside.write_bytes(b'fixture')
+  manifest=self.root/'manifest.json';self.config['library_inventory']['manifest_file']=str(manifest)
+  manifest.write_text(json.dumps([{'kind':'book','title':'Sample','authors':['Example Author'],'owner':'Private user','paths':[str(inside),str(outside)]}]),encoding='utf-8')
+  rows=self.inventory.manifest();self.assertEqual(rows[0][1]['paths'],[str(inside)]);self.assertNotIn('owner',rows[0][1])
+ def test_reading_match_requires_isbn_or_title_and_author(self):
+  p=self.library/'sample.epub';p.write_bytes(b'fixture')
+  entry={'kind':'book','title':'Sample Book','authors':['Example Author'],'isbn':['9780000000002'],'refs':[],'paths':[str(p)]}
+  with closing(sqlite3.connect(self.inventory.database)) as db,db:db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('reading','1',json.dumps(entry)))
+  self.inventory.reload();base={'ref':'hardcover:book:1','kind':'book','title':'Sample Book','authors':['Different Author']}
+  self.assertFalse(self.inventory.matches(base));self.assertEqual(self.inventory.matches(dict(base,authors=['Example Author'])),[str(p)])
+  self.assertEqual(self.inventory.matches(dict(base,title='Another edition',isbn=['9780000000002'])),[str(p)])
+  p.unlink();self.assertFalse(self.inventory.matches(dict(base,isbn=['9780000000002'])))
+ def test_epub_series_metadata_is_used_for_illustrated_series(self):
+  p=self.library/'volume.epub'
+  with ZipFile(p,'w') as z:
+   z.writestr('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>')
+   z.writestr('content.opf','<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Sample Series, Vol. 1</dc:title><dc:creator>Example Author</dc:creator><meta name="calibre:series" content="Sample Series"/></metadata></package>')
+  self.assertEqual(bibliographic(p,'manga')['title'],'Sample Series')
+ def test_registered_reading_folder_is_scanned_automatically(self):
+  category=self.library/'Books';category.mkdir();book=category/'sample.epub'
+  with ZipFile(book,'w') as archive:
+   archive.writestr('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>')
+   archive.writestr('content.opf','<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>A Fixture Book</dc:title><dc:creator>A Fixture Author</dc:creator></metadata></package>')
+  original=book.read_bytes()
+  with closing(sqlite3.connect(self.inventory.database)) as db,db:
+   db.execute('CREATE TABLE library_folder(id INTEGER PRIMARY KEY,name TEXT,path TEXT,kind TEXT,profile_id INTEGER)')
+   db.execute('INSERT INTO library_folder VALUES(1,?,?,?,NULL)',('Books',str(category),'book'))
+  self.assertTrue(self.inventory.sync());self.assertEqual(book.read_bytes(),original)
+  with closing(sqlite3.connect(self.inventory.database)) as db:
+   rows=db.execute("SELECT payload FROM inventory_item WHERE source='reading'").fetchall()
+  self.assertEqual(len(rows),1);self.assertEqual(json.loads(rows[0][0])['title'],'A Fixture Book')
+
+class BootstrapTests(unittest.TestCase):
+ def test_initializer_hashes_password_and_pauses_downloads(self):
+  password=secrets.token_urlsafe(24);config=settings('owner',password,'http://localhost:18187')
+  self.assertNotEqual(config['owner']['password_hash'],password);self.assertNotIn(password,json.dumps(config));self.assertTrue(config['engine']['configured']);self.assertEqual(config['download_clients'],{})
+ def test_initializer_rejects_remote_plain_http_and_secret_bearing_urls(self):
+  for url in ('http://host.example.invalid','https://user:pass@example.invalid','https://example.invalid/?key=value'):
+   with self.assertRaises(ValueError):settings('owner',secrets.token_urlsafe(24),url)
+ def test_loopback_http_cookie_is_local_only(self):
+  with tempfile.TemporaryDirectory() as folder:
+   config=settings('owner',secrets.token_urlsafe(24),'http://localhost:18187');config['data_dir']=folder;config['library_inventory']['enabled']=False;config['engine']['configured']=False
+   self.assertFalse(create_app(config).config['SESSION_COOKIE_SECURE'])
+   config['public_url']='https://app.example.invalid';self.assertTrue(create_app(config).config['SESSION_COOKIE_SECURE'])
+ def test_bootstrap_refuses_existing_configuration(self):
+  from storiesonhand_web.bootstrap import main
+  with tempfile.TemporaryDirectory() as folder:
+   p=Path(folder)/'settings.json';p.write_text('Existing settings',encoding='utf-8')
+   with patch.dict('os.environ',{'STORIESONHAND_CONFIG':str(p)}),self.assertRaises(SystemExit):main()
+   self.assertEqual(p.read_text(encoding='utf-8'),'Existing settings')
+ def test_source_offer_excludes_runtime_git_keys_and_environment(self):
+  source=Path(__file__).resolve().parents[1]/'scripts/package_source.py'
+  spec=importlib.util.spec_from_file_location('source_packager',source);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);module.ROOT=root
+   for name in ('compose.build.yaml','storiesonhand_core/a.py','storiesonhand_web/app.py','scripts/start.py','tests/test_app.py','docs/example.md','runtime/settings.json','.env','private.key','.git/config'):
+    p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('fictional sample',encoding='utf-8')
+   out=root/'source.tar.gz';module.package(out)
+   with tarfile.open(out) as archive:
+    names=archive.getnames();self.assertEqual(len(names),6);self.assertIn('storiesonhand/compose.build.yaml',names)
+    self.assertFalse(any(name.endswith(('.key','.env','.json')) or '/.git/' in name or '/runtime/' in name for name in names))

@@ -1,0 +1,289 @@
+"""Native request jobs and release decisions; no dependency on another manager."""
+from datetime import datetime, timezone
+import json
+import re
+import time
+import unicodedata
+from .languages import LanguagePreferences,policy_key,assess_language
+from .seasons import SCHEMA as SEASON_SCHEMA,SeasonRequests,fingerprint
+
+SCHEMA='''
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS acquisition_job(
+ id INTEGER PRIMARY KEY, request_id INTEGER, catalog_id INTEGER NOT NULL,
+ unit_key TEXT NOT NULL, unit TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
+ message TEXT NOT NULL DEFAULT '', selected_release INTEGER, client_id TEXT,
+ progress REAL NOT NULL DEFAULT 0, imported TEXT, updated TEXT NOT NULL,
+ detached INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS acquisition_release(
+ id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+ payload TEXT NOT NULL,rejected INTEGER NOT NULL DEFAULT 0, failed_at REAL, UNIQUE(job_id,fingerprint));
+CREATE TABLE IF NOT EXISTS engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS job_subscription(request_id INTEGER NOT NULL,job_id INTEGER NOT NULL,
+ PRIMARY KEY(request_id,job_id));
+CREATE TABLE IF NOT EXISTS release_selection(job_id INTEGER PRIMARY KEY,release_id INTEGER NOT NULL,replace_active INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS request_language(request_id INTEGER PRIMARY KEY REFERENCES request(id) ON DELETE CASCADE,policy TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS acquisition_upgrade(job_id INTEGER PRIMARY KEY,next_check REAL NOT NULL DEFAULT 0,
+ previous TEXT,message TEXT NOT NULL DEFAULT '');
+'''
+
+def now():return datetime.now(timezone.utc).isoformat()
+
+def normalize(value):
+    value=unicodedata.normalize('NFKD',str(value)).encode('ascii','ignore').decode().casefold()
+    return ' '.join(re.findall(r'[a-z0-9]+',value))
+
+def assess(release,item,unit):
+    """Strict identity before preference. Rejected results remain visible to admins."""
+    name=normalize(release['title'])
+    titles=[normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
+    reasons=[];identity=True;reading={'evidence':{}};quality_details={}
+    # Match a bounded token phrase, not a substring like It / Little Women.
+    if not any(title and re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) for title in titles):
+        reasons.append('Title does not match');identity=False
+    kind=item['kind'];video=kind in ('movie','tv','anime')
+    if unit.get('_pack'):
+        from .season_packs import pack_identity
+        if kind not in ('tv','anime') or not pack_identity(release['title'],unit):
+            reasons.append('Season pack does not match the requested season');identity=False
+    if kind=='movie' and item.get('year') and not re.search(r'\b'+re.escape(str(item['year']))+r'\b',name):
+        reasons.append('Movie year is missing or different');identity=False
+    if unit.get('episode'):
+        token=f"s{unit['season']:02}e{unit['episode']:02}"
+        absolute=unit.get('absolute')
+        absolute_match=kind=='anime' and type(absolute) is int and re.search(r'(?<!\w)(?:e|ep)?0*'+str(absolute)+r'(?!\w)',name)
+        alternate=rf"(?<!\w){unit['season']}x{unit['episode']:02}(?!\d)"
+        if not re.search(r'(?<!\w)'+token+r'(?!\d)',name) and not re.search(alternate,name) and not absolute_match:
+            reasons.append('Episode does not match');identity=False
+        if re.search(r'\b(?:s\d{2}e\d{2}|\d{1,2}x\d{2})\s*(?:e\d|x\d|\d{2}(?![0-9p]))',name):
+            reasons.append('Multi-episode release needs manual inspection');identity=False
+    if kind in ('book','audiobook'):
+        # A series label is not the requested book title. E.g. a later volume
+        # named "Series Name 06 - Another Title" must not satisfy "Series Name".
+        for title in titles:
+            if not title:continue
+            match=re.search(r'(?<!\w)'+re.escape(title)+r'\s+(?:(?:book|vol|volume)\s+)?(\d{1,3})(?!\d)\b',name)
+            if match and int(match[1])>1 and item.get('seriesPosition')!=int(match[1]):
+                reasons.append('This is a different numbered book in the series');identity=False;break
+    if re.search(r'\b(?:cam|hdcam|telesync|hdts|workprint|password|exe)\b',name):reasons.append('Unsafe or low-quality release')
+    safe=not bool(re.search(r'\b(?:cam|hdcam|telesync|hdts|workprint|password|exe)\b',name))
+    if re.search(r'\b(?:password|exe)\b',name):identity=False
+    size=int(release.get('size') or 0);resolution=next((n for n in (2160,1080,720,480) if re.search(r'\b'+str(n)+r'p?\b',name)),None)
+    score=0
+    variant=unit.get('_requestOptions',item.get('_requestOptions',{})).get('variant') if video else None
+    if variant and (resolution!=2160 if variant=='4k' else resolution not in (480,720,1080)):
+        reasons.append('This release does not match the requested HD/4K variant');identity=False
+    if video and not identity:
+        # A new-release feed can contain hundreds of unrelated titles. Never
+        # spend the regex profile budget on a known identity mismatch.
+        return {'eligible':False,'identityMatches':False,'selectable':False,'reasons':reasons,
+                'score':0,'language':{},'resolution':resolution,'size':size}
+    if release.get('protocol')=='chapters':
+        valid=kind in ('manga','manhwa','webtoon') and type(unit.get('chapterId')) is int and unit['chapterId']>0 and type(release.get('chapterId')) is int and release['chapterId']==unit['chapterId'] and type(unit.get('sourceMangaId')) is int and unit['sourceMangaId']>0 and type(release.get('sourceMangaId')) is int and release['sourceMangaId']==unit['sourceMangaId']
+        if not valid:reasons.append('Chapter source identity is not verified');identity=False;safe=False
+        # Validate the bounded CBZ after download, without inventing a byte size
+        # or requiring the source's chapter name to look like a book release.
+    elif video:
+        profile=item.get('_quality',{})
+        if profile.get('source'):
+            from .custom_formats import evaluate,EvaluationUnavailable
+            if profile.get('acquisitionReady') is not True or profile.get('implementationStatus')!='custom-formats-v1':
+                reasons.append('The selected guide profile has not been reviewed and activated');safe=False
+            else:
+                try:
+                    quality_details=evaluate(profile,release,item)
+                    if not quality_details['qualityRank']:reasons.append('Quality is not enabled in this guide profile')
+                    if not quality_details['meetsMinimum']:reasons.append('Custom format score is below this profile’s minimum')
+                    maximum=quality_details['maximumSizeGB']*(len(unit['_pack']) if unit.get('_pack') else 1)
+                    quality_details['maximumSizeGB']=maximum
+                    if not 0<size<=maximum*1024**3:reasons.append(f'Outside the {maximum:g} GB file limit')
+                    score+=quality_details['customFormatScore']
+                except (EvaluationUnavailable,KeyError,TypeError,ValueError):
+                    reasons.append('The guide profile could not verify its required rules or metadata');safe=False
+        elif kind=='movie':
+            preferred=profile.get('preferredResolution',2160)
+            allowed=list(profile.get('allowedResolutions') or [preferred])
+            variant=item.get('_variant') or item.get('_requestOptions',{}).get('variant')
+            if variant=='4k':allowed=[2160]
+            elif variant=='standard':allowed=[value for value in allowed if value!=2160] or [1080]
+            fallback=resolution!=preferred
+            target=profile.get('fallbackTargetSizeGB',[6,14]) if fallback else profile.get('targetSizeGB',[18,20]);maximum=target[-1]
+            if resolution not in allowed:
+                reasons.append(('Requires 4K' if allowed==[2160] else 'Requires '+' or '.join('4K' if value==2160 else f'{value}p' for value in allowed)))
+            if not 0<size<=maximum*1024**3:reasons.append(f'Outside the {maximum} GB movie limit')
+            # Prefer the profile's preferred resolution; a fallback is chosen only when no preferred copy qualifies.
+            score+=max(0,100-abs(size/(1024**3)-sum(target)/len(target))*4)+(0 if fallback else 200)
+        else:
+            if resolution not in profile.get('allowedResolutions',[720,1080,480]):reasons.append('Quality is outside the selected profile')
+            limit=(20 if resolution==2160 else 3 if resolution==1080 else 1.8)*1024**3*(len(unit['_pack']) if unit.get('_pack') else 1)
+            if not 0<size<=limit:reasons.append('Too large for a single episode')
+            score+=100 if resolution==profile.get('preferredResolution',720) else {1080:50,720:50,480:25}.get(resolution,0)
+        if not profile.get('source'):
+            if re.search(r'\b(?:webrip|web dl|webdl|bluray|blu ray)\b',name):score+=10
+            if re.search(r'\b(?:x265|h265|hevc)\b',name):score+=5
+    elif kind in ('book','audiobook'):
+        from .reading_identity import assess_reading
+        reading=assess_reading(release,item)
+        reasons.extend(reading['reasons']);identity=identity and reading['identity'];safe=safe and reading['safe'];score+=reading['score']
+        if kind=='book' and not re.search(r'\b(?:epub|pdf|ebook)\b',name):reasons.append('Reading format is not confirmed')
+        if kind=='book' and re.search(r'\b(?:boxset|box set|complete collection|complete series|omnibus|books \d+ \d+)\b',name):
+            reasons.append('A collection cannot fulfill a single-book request');safe=False
+    if kind=='audiobook':
+        if not re.search(r'\b(?:audiobook|m4b|mp3|unabridged)\b',name):reasons.append('Not confirmed as an audiobook')
+    elif kind not in ('movie','tv','anime','book') and release.get('protocol')!='chapters':
+        if not re.search(r'\b(?:epub|cbz|cbr|pdf|mobi|ebook|comics?)\b',name):reasons.append('Reading format is not confirmed')
+        if not 0<size<=2*1024**3:reasons.append('Outside the reading size limit')
+        if re.search(r'\b(?:mobi|azw3?|cbr)\b',name) and not re.search(r'\b(?:epub|pdf|cbz)\b',name):
+            reasons.append('This reading format is not supported yet');safe=False
+        score+=30 if re.search(r'\bepub\b',name) else 10 if re.search(r'\bcbz\b',name) else 0
+    if release.get('protocol')=='torrent' and int(release.get('seeders') or 0)<1:reasons.append('No known seeders')
+    if video:
+        from .quality_policy import limits
+        from .custom_formats import media_quality
+        definition=item.get('_quality',{})
+        bound=limits(definition,quality_details.get('quality') or media_quality(release['title'],'radarr' if kind=='movie' else 'sonarr')['name'],item,unit)
+        if bound is not None:
+            if not bound['verified']:
+                reasons.append('Verified runtime is required for this quality size definition');safe=False
+            else:
+                if not bound['minimum']<=size<=bound['maximum']:reasons.append('Outside this quality’s MB/min size limits');safe=False
+                score+=max(0,20-abs(size-bound['preferred'])/max(1,bound['preferred'])*20)
+                quality_details['sizeLimits']={k:v for k,v in bound.items() if k!='verified'}
+                quality_details['maximumSizeGB']=min(quality_details.get('maximumSizeGB',500),bound['maximum']/1024**3)
+    language_reasons,language_score,language_info=assess_language(release,item,unit)
+    reasons.extend(language_reasons);score+=language_score
+    return {'eligible':not reasons,'identityMatches':identity,'selectable':identity and safe and not language_reasons,'reasons':reasons,'score':round(score),'language':language_info,
+            'resolution':resolution,'size':size,**quality_details,**({'reading':reading['evidence']} if kind in ('book','audiobook') else {})}
+
+class Jobs:
+    def __init__(self,db):
+        self.db=db;db.executescript(SCHEMA+SEASON_SCHEMA)
+        if 'scope_key' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_job)')}:
+            with db:db.execute("ALTER TABLE acquisition_job ADD COLUMN scope_key TEXT NOT NULL DEFAULT ''")
+        if 'language_key' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_job)')}:
+            with db:db.execute("ALTER TABLE acquisition_job ADD COLUMN language_key TEXT NOT NULL DEFAULT ''")
+        if 'rejected' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_release)')}:
+            with db:db.execute('ALTER TABLE acquisition_release ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0')
+        if 'failed_at' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_release)')}:
+            with db:db.execute('ALTER TABLE acquisition_release ADD COLUMN failed_at REAL')
+
+    def preference(self):
+        row=self.db.execute("SELECT value FROM engine_setting WHERE key='download-preference'").fetchone()
+        return row[0] if row and row[0] in ('usenet-first','torrent-first') else 'usenet-first'
+
+    def set_preference(self,value):
+        if value not in ('usenet-first','torrent-first'):raise ValueError('Choose Usenet first or torrents first.')
+        with self.db:self.db.execute("INSERT INTO engine_setting VALUES('download-preference',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(value,))
+
+    def reject(self,job_id,release_id):
+        with self.db:self.db.execute('UPDATE acquisition_release SET rejected=1,failed_at=? WHERE id=? AND job_id=?',(time.time(),release_id,job_id))
+        return self.db.execute('SELECT count(*) FROM acquisition_release WHERE job_id=? AND failed_at>=?',(job_id,time.time()-21600)).fetchone()[0]
+
+    def enabled(self):
+        row=self.db.execute("SELECT value FROM engine_setting WHERE key='enabled'").fetchone()
+        return bool(row and row[0]=='true')
+
+    def set_enabled(self,enabled):
+        with self.db:self.db.execute("INSERT INTO engine_setting VALUES('enabled',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(enabled),))
+
+    def feed_enabled(self):
+        row=self.db.execute("SELECT value FROM engine_setting WHERE key='release-feed-enabled'").fetchone()
+        return bool(row and row[0]=='true')
+
+    def set_feed_enabled(self,enabled):
+        if type(enabled) is not bool:raise ValueError('Choose whether to monitor new releases.')
+        with self.db:self.db.execute("INSERT INTO engine_setting VALUES('release-feed-enabled',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(enabled),))
+
+    def language_policy(self,request_id):
+        row=self.db.execute('SELECT policy FROM request_language WHERE request_id=?',(request_id,)).fetchone()
+        if row:return json.loads(row[0])
+        owner=self.db.execute('SELECT owner_id FROM request WHERE id=?',(request_id,)).fetchone()
+        if not owner:return {}
+        policy=LanguagePreferences(self.db).policy(owner[0])
+        with self.db:self.db.execute('INSERT INTO request_language VALUES(?,?) ON CONFLICT DO NOTHING',(request_id,json.dumps(policy)))
+        return policy
+
+    def enqueue(self,request_id,catalog_id,unit=None,*,expected_parent=None):
+        from .request_policy import allowed
+        if not allowed(self.db,request_id):raise PermissionError('This request is waiting for administrator approval or was declined.')
+        from .reading_identity import EditionRequests
+        from .request_options import RequestOptions
+        unit=dict(unit or {});key=unit.get('key','title')
+        scope=SeasonRequests(self.db).get(request_id) if key=='title' else None
+        scope_key=fingerprint(scope)
+        editions=EditionRequests(self.db);edition=editions.get(request_id)
+        if edition:
+            scope_key=editions.scope(request_id);unit['_edition']=edition
+        if scope:unit['_tvScope']=scope
+        options=RequestOptions(self.db);snapshot=options.snapshot(request_id)
+        scope_key=options.scope(request_id,scope_key)
+        if snapshot:unit['_requestOptions']=snapshot
+        policy=self.language_policy(request_id);language_key=policy_key(policy)
+        if policy:unit['_language']=policy
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            if not self.db.execute('SELECT 1 FROM request WHERE id=? AND catalog_id=?',(request_id,catalog_id)).fetchone() or not allowed(self.db,request_id):raise PermissionError('This request no longer permits scheduling.')
+            current_scope=editions.scope(request_id) or fingerprint(SeasonRequests(self.db).get(request_id) if key=='title' else None)
+            language=self.db.execute('SELECT policy FROM request_language WHERE request_id=?',(request_id,)).fetchone()
+            if options.scope(request_id,current_scope)!=scope_key or not language or json.loads(language[0])!=policy:raise ValueError('Request options changed before scheduling. Retry with the current request.')
+            if expected_parent is not None:
+                parent=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(expected_parent['id'],)).fetchone()
+                if not parent or parent['detached'] or any(parent[k]!=expected_parent[k] for k in ('unit','scope_key','language_key','client_id','selected_release')) or not self.db.execute('SELECT 1 FROM job_subscription WHERE job_id=? AND request_id=?',(parent['id'],request_id)).fetchone():raise ValueError('The parent request changed before its children were scheduled.')
+            attached=self.db.execute('SELECT j.id FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.catalog_id=? AND j.unit_key=? AND j.scope_key=? AND j.detached=0 ORDER BY j.id LIMIT 1',(request_id,catalog_id,key,scope_key)).fetchone()
+            if attached:self.db.commit();return attached[0]
+            row=self.db.execute('SELECT id FROM acquisition_job WHERE catalog_id=? AND unit_key=? AND language_key=? AND scope_key=? AND detached=0 ORDER BY id LIMIT 1',(catalog_id,key,language_key,scope_key)).fetchone()
+            identity=row[0] if row else self.db.execute('INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,updated,language_key,scope_key) VALUES(?,?,?,?,?,?,?)',
+                            (request_id,catalog_id,key,json.dumps(unit),now(),language_key,scope_key)).lastrowid
+            self.db.execute('INSERT INTO job_subscription VALUES(?,?) ON CONFLICT DO NOTHING',(request_id,identity))
+            self.db.commit();return identity
+        except Exception:self.db.rollback();raise
+
+    def update(self,identity,**values):
+        allowed={'state','message','selected_release','client_id','progress','imported','detached'}
+        if not values or set(values)-allowed:raise ValueError('Invalid job update')
+        with self.db:
+            self.db.execute('UPDATE acquisition_job SET '+','.join(k+'=?' for k in values)+',updated=? WHERE id=?',(*values.values(),now(),identity))
+            if 'state' in values:
+                from .notifications import job_event
+                job_event(self.db,identity,values['state'])
+
+    def summary(self,request_id):
+        rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
+        if not rows:return {'state':'saved','progress':0,'message':'Saved before downloads were enabled. Use Start request to begin.','total':0,'ready':0}
+        states=[row['state'] for row in rows];units=[row for row in rows if row['unit_key']!='title'] or rows
+        pack=self.db.execute("""SELECT j.state,j.progress FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
+            WHERE s.request_id=? AND j.detached=0 AND j.unit_key LIKE 'season-pack:%'
+            AND j.state IN ('downloading','importing','submitting','uncertain') ORDER BY j.id LIMIT 1""",(request_id,)).fetchone()
+        if pack:states.append(pack['state'])
+        if all(state=='removed' for state in states):return {'state':'removed','progress':0,'message':'Removed from library. Automatic acquisition is off; history and recommendations are kept.','total':len(units),'ready':0}
+        ready=sum(row['state']=='available' for row in units)
+        state='available' if ready==len(states) else next((s for s in ('downloading','importing','retrying','queued','searching','expanding','manual','waiting','blocked','failed','uncertain','submitting','monitoring','paused','removed') if s in states),'waiting')
+        if ready and state!='available':state='partial'
+        label='chapters' if units[0]['unit_key'].startswith('chapter:') else 'episodes'
+        return {'state':state,'progress':round(pack['progress'] if pack else sum(row['progress'] for row in units)/len(units),1),
+                'message':(rows[0]['message'] if len(rows)==1 else f'{ready} of {len(units)} {label} ready'+(' · series is still monitored' if 'monitoring' in states else ''))+(' · season pack in progress' if pack else ''), 'total':len(units),'ready':ready}
+
+    def releases(self,job_id,releases):
+        import hashlib
+        with self.db:
+            for release in releases:
+                fingerprint=hashlib.sha256((release['provider']+'\0'+release['guid']).encode()).hexdigest()
+                self.db.execute('INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload',
+                                (job_id,fingerprint,json.dumps(release)))
+
+    def choices(self,job_id):
+        import time
+        result=[]
+        for row in self.db.execute('SELECT id,payload,rejected FROM acquisition_release WHERE job_id=?',(job_id,)):
+            r=json.loads(row['payload'])
+            if r.get('baselineOnly'):continue
+            if r.get('fetched') and r['fetched']<time.time()-3600:continue
+            if row['rejected']:r['assessment']=dict(r['assessment'],eligible=False,selectable=False,reasons=r['assessment']['reasons']+['This copy previously failed; skipped automatically'])
+            result.append({key:r.get(key) for key in ('title','provider','protocol','size','seeders','assessment')}|{'id':row['id']})
+        preferred='torrent' if self.preference()=='torrent-first' else 'usenet'
+        return sorted(result,key=lambda r:(not r['assessment']['eligible'],not r['assessment'].get('selectable',r['assessment']['identityMatches']),r['protocol']!=preferred,-r['assessment'].get('qualityRank',0),-r['assessment'].get('customFormatScore',0),-r['assessment']['score']))
+
+    def detach(self,request_id):
+        with self.db:
+            self.db.execute('DELETE FROM job_subscription WHERE request_id=?',(request_id,))
+            self.db.execute('UPDATE acquisition_job SET detached=1 WHERE NOT EXISTS(SELECT 1 FROM job_subscription WHERE job_id=acquisition_job.id)')

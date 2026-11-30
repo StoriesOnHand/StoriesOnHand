@@ -1,0 +1,59 @@
+# Delegated management and instance preferences
+
+Administrators can assign individual permissions under **Users & access →
+Delegated management**. Request permissions cover queue visibility, approval
+decisions and retries/version selection separately. Issue permissions cover
+visibility, replies and resolution separately. Approve/manage permissions include
+the necessary queue visibility; reply/resolve permissions include issue visibility.
+
+Delegates retain their own content restrictions. They cannot grant permissions,
+change service connections, edit instance settings, remove library files, inspect
+diagnostics or see requester names. The request queue omits requester identities
+and user filters for delegates. File access remains restricted to the request
+owner and administrators. Revoking a permission takes effect on the next request.
+Account linking keeps the target profile's permissions; it never inherits the
+other profile's administrator or delegated access.
+
+## Individual video requests
+
+Choose **Request HD / 4K** from a video title to create an independent HD or 4K
+request. Administrators can select an approved quality profile and destination
+folder for each request; these advanced controls are hidden from members and
+delegates. Both
+variants count toward the requesting member's budget. Different variants and
+different request options do not share acquisition jobs. Normal content checks,
+language preferences, profile validation, file validation and approved writable
+mounts continue to apply.
+
+Under Requests, administrators use **Request options** before downloading begins.
+The variant is immutable: create a separate request for another variant. Saving
+options detaches obsolete queued work and leaves acquisition awaiting an explicit
+start. Active downloads and existing files are kept. Linking duplicate requests
+with conflicting option identities requires review instead of combining their
+active jobs silently.
+
+## Instance and diagnostics
+
+**Instance & diagnostics** provides a plain-text name/welcome message, catalog
+language and region, cache lifetime, bounded catalog connection/response timeouts,
+an optional outbound catalog proxy, and trusted reverse-proxy networks/hop counts.
+Catalog operations retain a bounded retry budget. Metadata preferences affect
+future provider queries and clear the application's catalog cache.
+
+Outbound proxy passwords are encrypted in the private data volume and write-only.
+A blank password retains it only for the same proxy server and username; changing
+either requires re-entering the password. Clearing every proxy field disables it.
+Download clients, readers and native reading adapters retain their own transport
+settings. The proxy does not change their addresses or bypass source restrictions.
+
+Forwarded client/protocol headers are trusted only when the immediate peer belongs
+to an explicitly selected IP network. Entire-Internet networks are rejected, hop
+counts are bounded, and forwarded host headers remain ignored. Keep the actual
+application URL in the private installation configuration; this screen does not
+change sign-in origins or session secrets.
+
+The authenticated version screen links to the exact build's packaged source and
+license. Administrator diagnostics return fixed aggregate counts, job-state
+totals and dependency/build versions. They never include private configuration,
+service addresses, filesystem paths, title records, account identities, raw
+exceptions or logs. Inspection does not export a file or contact a provider.

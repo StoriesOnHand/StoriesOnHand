@@ -1,0 +1,134 @@
+"""Explicitly enabled delivery into administrator-configured shared libraries."""
+from pathlib import Path
+from contextlib import closing
+import json
+import re
+import sqlite3
+
+from .services import ServiceError
+from storiesonhand_core.naming import Naming, render, values, clean
+
+
+def component(value, fallback='Title'):
+    return re.sub(r'[^\w .()\[\]-]', '_', str(value))[:140].strip('. ') or fallback
+
+
+class LibraryDelivery:
+    def __init__(self, config):
+        self.config = config
+        self.options = config.get('engine', {})
+        self.enabled = self.options.get('import_mode') == 'shared-library'
+        database = Path(config.get('data_dir', '/data')) / 'gather.sqlite3'
+        with closing(sqlite3.connect(database)) as db:
+            self.naming = Naming(db).get()
+
+    @property
+    def root(self):
+        if self.enabled:
+            value = self.options.get('library_root')
+            if not value or not Path(value).is_absolute():
+                raise ServiceError('Configure the shared library mount before importing.')
+            return Path(value).resolve()
+        return Path(self.options.get('test_library', '/testing')).resolve()
+
+    def folder(self, item):
+        if not self.enabled:
+            return self.root
+        database = Path(self.config.get('data_dir', '/data')) / 'gather.sqlite3'
+        with closing(sqlite3.connect(database)) as db:
+            from storiesonhand_core.profiles import library_folder
+            folder=library_folder(db,item)
+        if folder is None:
+            raise ServiceError('Configure one matching library folder in Settings before importing.')
+        path = Path(folder['path']).resolve()
+        approved = [Path(value).resolve() for value in self.options.get('library_write_roots', [])]
+        if not path.is_relative_to(self.root) or not any(path.is_relative_to(root) for root in approved):
+            raise ServiceError('The library folder is outside the approved writable mounts.')
+        if not self.root.is_dir() or not any(root.is_dir() and path.is_relative_to(root) for root in approved):
+            raise ServiceError('The writable library mount is unavailable. No folders were created.')
+        if not path.is_dir():
+            if path.exists() or not self.naming['createMissingFolders']:
+                raise ServiceError('The configured library folder is not available. Check its mount and permissions.')
+            path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def request_library(self, db, request_id, item):
+        """Label existing deliveries from their actual folders, never expose paths."""
+        fallback=item.get('destination')
+        if not self.enabled or not request_id:return fallback
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_subscription'").fetchone():return fallback
+        folders=[(name,Path(path).resolve()) for name,path in db.execute('SELECT name,path FROM library_folder WHERE kind=?',(item['kind'],))]
+        labels=set()
+        for encoded, in db.execute('''SELECT j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
+                WHERE s.request_id=? AND j.detached=0 AND j.state='available' AND j.imported IS NOT NULL''',(request_id,)):
+            try:data=json.loads(encoded)
+            except (ValueError,TypeError):continue
+            if data.get('existing'):root=Path(self.options.get('existing_root','/existing')).resolve()
+            elif data.get('root')=='library':root=self.root
+            else:root=Path(self.options.get('test_library','/testing')).resolve()
+            for relative in data.get('files',[]):
+                if not isinstance(relative,str):continue
+                path=(root/relative.lstrip('/')).resolve()
+                if not path.is_relative_to(root) or not path.is_file():continue
+                matches=[(name,folder) for name,folder in folders if path.is_relative_to(folder)]
+                if matches:labels.add(max(matches,key=lambda pair:len(pair[1].parts))[0])
+        return ' · '.join(sorted(labels)) if labels else fallback
+
+    def destination(self, item, job, *, chapter=False):
+        root = self.root
+        if not self.enabled:
+            path = root / str(item['destination']) / (component(item['title'])+'-'+str(job['catalog_id']))
+            if not chapter:
+                path = path / ('release-'+str(job['selected_release']))
+        else:
+            base = self.folder(item)
+            title = component(item['title'])
+            unit = json.loads(job.get('unit') or '{}')
+            if item['kind'] in ('movie', 'tv', 'anime'):
+                field = 'movieFolder' if item['kind']=='movie' else 'seriesFolder'
+                title = render(self.naming[field],values(item,unit),self.naming)[0]
+            if item['kind'] in ('book', 'audiobook') and item.get('authors'):
+                base = base / component(item['authors'][0], 'Unknown author')
+            path = base / title
+            if item['kind'] in ('tv', 'anime'):
+                if type(unit.get('season')) is not int or unit['season']<0:
+                    raise ServiceError('A verified season is required before creating television folders.')
+                field = 'specialsFolder' if unit['season']==0 else 'seasonFolder'
+                path = path / render(self.naming[field],values(item,unit),self.naming)[0]
+        if not path.resolve().is_relative_to(root):
+            raise ServiceError('The import destination is outside the configured library.')
+        return path
+
+    def filename(self, source, item, job, *, video_source=None):
+        unit = json.loads(job.get('unit') or '{}')
+        preferred=unit.get('_language',{}).get('language')
+        language_suffix='.'+preferred if preferred and preferred!='en' else ''
+        if self.enabled and item['kind'] in ('movie','tv','anime'):
+            if item['kind']!='movie' and any(type(unit.get(n)) is not int or unit[n]<0 for n in ('season','episode')):
+                raise ServiceError('A verified season and episode are required before importing television.')
+            original=video_source or source
+            rename=self.naming['renameMovies' if item['kind']=='movie' else 'renameEpisodes']
+            field='movieFile' if item['kind']=='movie' else 'animeFile' if item['kind']=='anime' else 'dailyFile' if (unit.get('daily') or self.naming['tvFormat']=='daily') and unit.get('airDate') else 'episodeFile'
+            stem=render(self.naming[field],values(item,unit,original),self.naming)[0] if rename else clean(original.stem,self.naming)
+            subtitle=''
+            if source.suffix.lower() in ('.srt','.vtt','.ass'):
+                from storiesonhand_core.languages import language
+                tokens=source.stem[len(original.stem):].strip('.').split('.') if video_source else source.stem.split('.')
+                code=next((code for token in tokens if (code:=language(token))),None)
+                subtitle='.'+code if code else ''
+                subtitle+=''.join('.'+flag for flag in ('forced','sdh','cc','default') if flag in tokens)
+            variant=item.get('_variant') or unit.get('_requestOptions',{}).get('variant')
+            version=('.soh-4k' if variant=='4k' else '.soh-hd' if variant=='standard' else '')
+            version+='.soh-v'+str(job['selected_release']) if unit.get('_upgrade') else ''
+            return stem+language_suffix+version+subtitle+source.suffix.lower()
+        if source.suffix.lower() in ('.srt','.vtt','.ass') and language_suffix:
+            # Keep sidecars paired with the video name after its language suffix.
+            stem,separator,sub=source.stem.rpartition('.')
+            return stem+language_suffix+separator+sub+source.suffix.lower()
+        if item.get('provider')=='free-source':return component(item['title'])+language_suffix+source.suffix.lower()
+        if self.enabled and item['kind']=='book' and self.naming.get('renameBooks',True) and source.suffix.lower() in ('.epub','.pdf'):
+            # Downloaded book names are often obfuscated; name them like Readarr
+            # ("Title - Author"). Audiobook tracks keep their order-bearing names.
+            author=(item.get('authors') or [''])[0]
+            return component(item['title']+(' - '+str(author) if author else ''))+language_suffix+source.suffix.lower()
+        return source.stem+language_suffix+source.suffix

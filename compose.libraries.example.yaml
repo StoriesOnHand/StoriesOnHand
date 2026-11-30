@@ -1,0 +1,36 @@
+# Legacy layout override: mount existing media READ-ONLY using paths from .env
+# instead of editing compose.yaml.
+# Fresh installs should use the starter's two parent mounts instead. This layout
+# keeps an older engine.existing_root=/existing configuration; preserve it.
+#
+#   cp .env.example .env   # then set the three paths
+#   docker compose -f compose.yaml -f compose.libraries.example.yaml up -d storiesonhand
+#
+# VIDEO_LIBRARY and DOWNLOADS_LIBRARY retain the original override variable names.
+# EXISTING_LIBRARY optionally selects a broader existing-media root.
+# /existing  = what your media server sees (map its paths here in Settings)
+# /library/reading = existing books/manga (reading matching only scans /library)
+# Folders must already exist; Docker will not create them.
+services:
+  storiesonhand:
+    volumes:
+      - type: bind
+        source: ${VIDEO_LIBRARY:?Set VIDEO_LIBRARY to an existing absolute video folder}
+        target: /library/video
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${EXISTING_LIBRARY:-${VIDEO_LIBRARY:?Set VIDEO_LIBRARY or EXISTING_LIBRARY to an existing absolute folder}}
+        target: /existing
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${READING_LIBRARY:?Set READING_LIBRARY in .env to an existing absolute folder}
+        target: /library/reading
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DOWNLOADS_FOLDER:-${DOWNLOADS_LIBRARY:?Set DOWNLOADS_LIBRARY to an existing absolute folder}}
+        target: /downloads
+        read_only: true
+        bind: {create_host_path: false}

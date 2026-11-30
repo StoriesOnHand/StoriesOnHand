@@ -1,0 +1,1 @@
+Provider brand assets reused unchanged from Seerr service artwork. See licenses/Seerr-MIT.txt and source-provenance.json for the retained notice and import provenance. Plex, Emby and Jellyfin names and logos belong to their respective owners and identify supported sign-in providers. These assets are not Stories on Hand branding.

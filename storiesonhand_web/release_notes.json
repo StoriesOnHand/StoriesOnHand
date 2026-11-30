@@ -1,0 +1,102 @@
+{
+  "channel": "latest",
+  "releases": [
+    {
+      "version": "0.2.4-beta.8",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Plain-language administrator problem history explains failures, effects and next steps, groups repeats, and links reports to affected Activity jobs.",
+        "Safe error references connect on-screen messages, container logs and copyable reports without retaining raw exception messages or private service details.",
+        "Reports have status, severity and area filters, paginated history, reviewed markers and bounded 30-day retention.",
+        "Removed unused reference application trees, retained third-party attribution and included original license texts in the image and source offer."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.7",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Guided first launch creates the administrator using a private one-time code, then walks through services, folders, readers, language and review. Existing installs keep their setup; new downloads stay paused.",
+        "Separate SABnzbd and qBittorrent completed-download path mappings support Linux, Windows and network-share paths with containment checks.",
+        "The starter uses two optional media parents; registered reading folders join automatic library matching.",
+        "Connection saves recheck administrator permissions after remote probes. Season-pack matching preserves resolution tokens such as 720p.",
+        "Recovery instructions distinguish guided-install data/settings.json from older config/settings.json; preserve the original private key configuration separately from database archives."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.6",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "The full-name sidebar logo now matches the approved SH mark’s blue.",
+        "A visible reveal plays when pinned navigation first loads and when it is opened, including cold artwork loads.",
+        "Collapse works immediately while the pointer is over navigation; keyboard access and reduced-motion preferences are respected."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.5",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Compact animated SH-to-full-name sidebar logo, with keyboard and reduced-motion support.",
+        "Guided library setup previews existing category folders or creates selected new folders inside approved mounts.",
+        "Folder aliases and single-category defaults use consistent routing and quality rules; existing files, overrides, mounts and job fingerprints are preserved.",
+        "Bounded scans, expiring administrator previews and atomic mapping saves with fresh permissions and folder identity checks."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.4",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Library page totals, entry ranges and a direct page selector, with complete collection-aware paging.",
+        "Automatic cover recovery for imported books and audiobooks, verified author/ISBN evidence, safe public-catalog fallback and bounded retries.",
+        "Current content restrictions are rechecked after metadata lookups before returning artwork or page totals.",
+        "Collapsible Watch, Read & listen and Library tools sections, compact reader shortcuts and Settings pinned at the bottom."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.3",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Update status beside the installed version, with green, yellow and red indicators.",
+        "An Updates settings page with available changes and release history.",
+        "A clearer phone header with an unclipped category selector."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.2",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Separate collection cards and individual library titles, with clean poster labels and correct chapter readiness.",
+        "Restored legacy book artwork, reader JPEG cover support and readable missing-cover fallbacks.",
+        "Cover access is rechecked after remote reads.",
+        "Compact member permissions with grouped switches and accurate saved settings.",
+        "Website styling and screenshots now match the application."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.1",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Updated glass interface, Wanted and Calendar views, manual imports and public import lists.",
+        "Stronger sign-in sessions, private account-state cleanup and live permission checks for imports and upgrades.",
+        "Automatic backups are opt-in. Saved requests resume in bounded background batches.",
+        "Visible Beta and installed-version labels, with latest as the default image channel."
+      ]
+    },
+    {
+      "version": "0.2.3-alpha.1",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Prebuilt latest images, simpler Compose installation and explicit media mount examples.",
+        "Private-folder permissions and guidance for preserving existing installations."
+      ]
+    }
+  ]
+}

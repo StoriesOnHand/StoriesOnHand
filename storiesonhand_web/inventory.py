@@ -1,0 +1,299 @@
+"""Read-only library matching using provider IDs and bounded book metadata."""
+from pathlib import Path,PurePosixPath,PureWindowsPath
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime,timezone
+from math import isfinite
+from zipfile import ZipFile
+import json,re,sqlite3,threading,time
+import requests
+from defusedxml import ElementTree as ET
+from storiesonhand_core.acquisition import normalize
+from .media_auth import MediaAuth
+
+SCHEMA='''CREATE TABLE IF NOT EXISTS inventory_item(source TEXT NOT NULL,identity TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,identity));
+CREATE TABLE IF NOT EXISTS inventory_status(source TEXT PRIMARY KEY,ok INTEGER NOT NULL,checked_at TEXT NOT NULL,count INTEGER NOT NULL);'''
+
+def bibliographic(path,kind):
+ """Read only OPF/ComicInfo metadata, never book pages or image contents."""
+ with ZipFile(path) as archive:
+  if path.suffix.lower()=='.epub':
+   if archive.getinfo('META-INF/container.xml').file_size>65536:return None
+   container=ET.fromstring(archive.read('META-INF/container.xml'))
+   node=container.find('.//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile')
+   if node is None:return None
+   name=node.get('full-path','')
+  else:
+   names=[n for n in archive.namelist() if Path(n).name.casefold()=='comicinfo.xml']
+   name=names[0] if len(names)==1 else None
+  if not name or archive.getinfo(name).file_size>2*1024**2:return None
+  root=ET.fromstring(archive.read(name));dc='{http://purl.org/dc/elements/1.1/}'
+  title=root.findtext('.//'+dc+'title') if path.suffix.lower()=='.epub' else root.findtext('Series') or root.findtext('Title')
+  if not title:return None
+  if kind in ('manga','manhwa','webtoon') and path.suffix.lower()=='.epub':
+   series=next((n.get('content') or n.text for n in root.iter() if n.get('name')=='calibre:series' or n.get('property')=='belongs-to-collection'),None)
+   title=series or re.sub(r'(?i)[ ,:;-]+(?:vol(?:ume)?|book|tome)\.?\s*\d+\s*$','',title)
+  authors=[v.text or '' for v in root.findall('.//'+dc+'creator')] if path.suffix.lower()=='.epub' else [root.findtext('Writer') or '']
+  ids=[v.text or '' for v in root.findall('.//'+dc+'identifier')]
+  isbn=[re.sub('[^0-9X]','',v.upper().removeprefix('URN:ISBN:')) for v in ids if 'isbn' in v.casefold() or re.fullmatch('[0-9X -]{10,20}',v)]
+  return {'kind':kind,'title':title,'authors':authors,'isbn':[v for v in isbn if len(v) in (10,13)],'paths':[str(path)],'refs':[],
+          'sourceUrl':root.findtext('Web') if path.suffix.lower()!='.epub' else None}
+
+class LibraryInventory:
+ def __init__(self,config):
+  self.config=config;self.database=Path(config.get('data_dir','/data'))/'gather.sqlite3'
+  config.setdefault('library_inventory',{}).setdefault('primary_source','auto')
+  self.lock=threading.Lock();self.trigger=threading.Event();self.index={};self.reading={};self.started=False
+  with closing(self.connection()) as db:db.executescript(SCHEMA)
+  from .inventory_settings import InventoryConfiguration
+  InventoryConfiguration(self).load()
+  self.reload()
+
+ def connection(self):return sqlite3.connect(self.database,timeout=20)
+
+ def reload(self):
+  by_ref={};by_title={};by_isbn={}
+  with closing(self.connection()) as db:
+   for encoded, in db.execute('SELECT payload FROM inventory_item'):
+    entry=json.loads(encoded)
+    for ref in entry.get('refs',[]):by_ref.setdefault(ref,[]).append(entry)
+    if entry['kind'] not in ('movie','tv','anime'):
+     by_title.setdefault((entry['kind'],normalize(entry['title'])),[]).append(entry)
+     for isbn in entry.get('isbn',[]):by_isbn.setdefault((entry['kind'],isbn),[]).append(entry)
+  self.index=by_ref;self.reading={'title':by_title,'isbn':by_isbn}
+
+ def entries(self,item,unit=None):
+  ref=item['ref'];unit=unit or {}
+  if unit.get('episode'):ref+=f":s{unit['season']:02}e{unit['episode']:02}"
+  entries=list(self.index.get(ref,[]))
+  for isbn in item.get('isbn',[]):entries.extend(self.reading.get('isbn',{}).get((item['kind'],str(isbn).replace('-','')),[]))
+  for entry in self.reading.get('title',{}).get((item['kind'],normalize(item['title'])),[]):
+   authors={normalize(a) for a in item.get('authors',[]) if normalize(a)}
+   existing={normalize(a) for a in entry.get('authors',[]) if normalize(a)}
+   if authors and existing and authors==existing or item['kind'] in ('manga','manhwa','webtoon'):entries.append(entry)
+  return entries
+
+ def matches(self,item,unit=None):
+  entries=self.entries(item,unit);found=[]
+  for entry in entries:
+   for value in entry['paths']:
+    path=Path(value)
+    if path.is_file() and str(path) not in found:found.append(str(path))
+  return found
+
+ def local_path(self,provider,value):
+  if not isinstance(value,str) or len(value)>2000 or any(ord(c)<32 for c in value):return None
+  approved=[Path(self.config.get('engine',{}).get('existing_root','/existing')).resolve(),Path(self.config.get('engine',{}).get('library_root','/library')).resolve()]
+  mappings=self.config.get('library_inventory',{}).get('path_mappings',{}).get(provider,{})
+  # Identical container paths need no translation, but still must be inside
+  # an approved mount. No arbitrary media-server path can authorize a file read.
+  if not mappings:
+   raw=Path(value)
+   if raw.is_absolute() and '..' not in raw.parts:
+    path=raw.resolve()
+    if any(path.is_relative_to(root) for root in approved) and path.is_file():return str(path)
+  for source,target in sorted(mappings.items(),key=lambda pair:len(pair[0]),reverse=True):
+   flavor=PureWindowsPath if PureWindowsPath(source).is_absolute() and not source.startswith('/') else PurePosixPath
+   raw=flavor(value);base=flavor(source)
+   if not raw.is_absolute() or '..' in raw.parts or not raw.is_relative_to(base):continue
+   destination=Path(target).resolve();relative=raw.relative_to(base);path=destination.joinpath(*relative.parts).resolve()
+   if path.is_relative_to(destination) and any(path.is_relative_to(root) for root in approved) and path.is_file():return str(path)
+  return None
+
+ def media(self,provider):
+  if provider=='plex':
+   from .plex_inventory import PlexInventory
+   return PlexInventory(self).fetch()
+  cfg=self.config.get('media_providers',{}).get(provider,{})
+  key=self.config.get('user_directory',{}).get(provider,{}).get('api_key')
+  if not cfg.get('url') or not key:raise ValueError('Connection unavailable')
+  headers=MediaAuth(self.config).header('storiesonhand-library-inventory',key);base=cfg['url'].rstrip('/')
+  def read(types):
+   rows=[];offset=0
+   while True:
+    r=requests.get(base+'/Items',headers=headers,params={'Recursive':'true','IncludeItemTypes':types,'Fields':'ProviderIds,Path','EnableUserData':'false','StartIndex':offset,'Limit':500},timeout=(3,20),allow_redirects=False)
+    if r.status_code!=200 or len(r.content)>12_000_000:raise ValueError('Inventory unavailable')
+    data=r.json();page=data.get('Items',[])
+    if not isinstance(page,list):raise ValueError('Inventory unavailable')
+    rows.extend(page);offset+=len(page)
+    if offset>=int(data.get('TotalRecordCount',offset)) or not page:break
+    if offset>50000:raise ValueError('Inventory page limit')
+   return rows
+  parents=read('Movie,Series');series={};result=[]
+  for row in parents:
+   ids={k.casefold():str(v) for k,v in row.get('ProviderIds',{}).items()};identity=ids.get('tmdb')
+   if not identity or not identity.isdigit():continue
+   if row['Type']=='Series':series[row['Id']]=(identity,row.get('Path',''));continue
+   path=self.local_path(provider,row.get('Path'))
+   if path:result.append((str(row['Id']),{'kind':'movie','refs':['tmdb:movie:'+identity],'paths':[path]}))
+  # A series directory alone is never evidence that an episode exists.
+  for row in read('Episode'):
+   path=self.local_path(provider,row.get('Path'))
+   if not path:continue
+   parent=series.get(row.get('SeriesId'))
+   if not parent:
+    candidates=[v for v in series.values() if v[1] and Path(row.get('Path','')).is_relative_to(Path(v[1]))]
+    if len(candidates)!=1:continue
+    parent=candidates[0]
+   season=row.get('ParentIndexNumber');episode=row.get('IndexNumber')
+   if type(season) is not int or type(episode) is not int:
+    match=re.search(r'(?i)(?<![a-z0-9])s(\d{1,3})e(\d{1,4})(?!\d|[ ._-]*e\d|[-_]\d)',Path(path).stem)
+    if match:season,episode=map(int,match.groups())
+   if type(season) is not int or type(episode) is not int:continue
+   refs=[f'tmdb:{kind}:{parent[0]}{suffix}' for kind in ('tv','anime') for suffix in ('',f':s{season:02}e{episode:02}')]
+   result.append((str(row['Id']),{'kind':'tv','refs':refs,'paths':[path]}))
+  return result
+
+ def active_paths(self):
+  """Current video sessions only, for refusing file operations during playback."""
+  providers=[p for p in ('plex','emby','jellyfin') if self.config.get('media_providers',{}).get(p,{}).get('server_id')]
+  def check(provider):
+   if provider=='plex':
+    from .plex_inventory import PlexInventory
+    client=PlexInventory(self)
+    try:
+     if client.read('/identity',authenticated=False).get('machineIdentifier')!=client.server_id:raise ValueError('The Plex identity needs review.')
+     rows=client.read('/status/sessions').get('Metadata',[])
+     if not isinstance(rows,list) or len(rows)>1000:raise ValueError('Playback status is unavailable.')
+     active=set()
+     for row in rows:
+      if not isinstance(row,dict):raise ValueError('Playback status is unavailable.')
+      if row.get('type') not in ('movie','episode'):continue
+      paths,_=client.paths(row)
+      if not paths:
+       identity=str(row.get('ratingKey',''))
+       if not re.fullmatch(r'\d{1,20}',identity):raise ValueError('An active Plex video needs a folder mapping.')
+       detail=client.read('/library/metadata/'+identity).get('Metadata',[])
+       if not isinstance(detail,list) or len(detail)!=1:raise ValueError('Playback status is unavailable.')
+       paths,_=client.paths(detail[0])
+      if not paths:raise ValueError('An active Plex video needs a folder mapping.')
+      active.update(paths)
+     return active
+    finally:client.session.close()
+   config=self.config['media_providers'][provider];key=self.config.get('user_directory',{}).get(provider,{}).get('api_key')
+   if not key:raise ValueError('Configure media-server access before organizing library files.')
+   from .addresses import valid_url
+   base=valid_url(config.get('url'));session=requests.Session();session.trust_env=False
+   def read(path,headers):
+    with session.get(base+path,headers=headers,timeout=(3,8),allow_redirects=False,stream=True) as response:
+     if response.status_code!=200:raise ValueError('Playback status is unavailable.')
+     chunks=[];size=0
+     for chunk in response.iter_content(65536):
+      size+=len(chunk)
+      if size>4_000_000:raise ValueError('Playback status is unavailable.')
+      chunks.append(chunk)
+     return json.loads(b''.join(chunks))
+   try:
+    identity=read('/System/Info/Public',{})
+    if not isinstance(identity,dict) or identity.get('Id')!=config['server_id']:raise ValueError('The media-server identity needs review.')
+    rows=read('/Sessions',MediaAuth(self.config).header('storiesonhand-playback-check',key))
+    if not isinstance(rows,list) or len(rows)>1000:raise ValueError('Playback status is unavailable.')
+    active=set()
+    for row in rows:
+     if not isinstance(row,dict):raise ValueError('Playback status is unavailable.')
+     item=row.get('NowPlayingItem')
+     if not item:continue
+     if not isinstance(item,dict):raise ValueError('Playback status is unavailable.')
+     if item.get('Type') not in ('Movie','Episode','Video'):continue
+     path=self.local_path(provider,item.get('Path'))
+     if not path:raise ValueError('An active video needs a folder mapping before organizing files.')
+     active.add(path)
+    return active
+   finally:session.close()
+  with ThreadPoolExecutor(max_workers=3) as pool:sets=list(pool.map(check,providers))
+  return set().union(*sets)
+
+ def reading_roots(self):
+  roots=[dict(entry) for entry in self.config.get('library_inventory',{}).get('reading_roots',[])]
+  with closing(self.connection()) as db:
+   if db.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():
+    for kind,path in db.execute("SELECT kind,path FROM library_folder WHERE kind IN ('book','audiobook','manga','manhwa','comic','webtoon') ORDER BY id LIMIT 60"):
+     if not Path(path).is_symlink() and {'kind':kind,'path':path} not in roots:roots.append({'kind':kind,'path':path})
+  return roots
+
+ def books(self):
+  result=[];seen=set();visited=0;deadline=time.monotonic()+45
+  for entry in self.reading_roots():
+   root=Path(entry['path']).resolve();approved=Path(self.config.get('engine',{}).get('library_root','/library')).resolve()
+   if not root.is_relative_to(approved) or not root.is_dir():continue
+   for path in root.rglob('*'):
+    visited+=1
+    if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
+    if len(seen)>=30000:raise ValueError('Reading inventory limit')
+    if path.is_symlink() or not path.is_file():continue
+    if entry['kind']=='audiobook' and path.name=='metadata.json' and path.stat().st_size<512000:
+     try:
+      data=json.loads(path.read_text(encoding='utf-8'));data=data.get('metadata',data)
+      files=[str(p) for p in path.parent.iterdir() if p.suffix.lower() in ('.m4b','.mp3','.flac','.m4a') and p.is_file() and not p.is_symlink()]
+      if files and data.get('title'):result.append((str(path),{'kind':'audiobook','title':data['title'],'authors':data.get('authors',[]),'isbn':[str(data['isbn'])] if data.get('isbn') else [],'refs':[],'paths':files}))
+     except Exception:pass
+     continue
+    if path.suffix.lower() not in ('.epub','.cbz'):continue
+    path=path.resolve()
+    if not path.is_relative_to(root) or str(path) in seen:continue
+    seen.add(str(path))
+    try:record=bibliographic(path,entry['kind'])
+    except Exception:continue
+    if record:result.append((str(path),record))
+  return result
+
+ def sync(self):
+  if not self.lock.acquire(blocking=False):return False
+  try:
+   options=self.config.get('library_inventory',{});selection=options.get('primary_source','auto')
+   video=[p for p in ('jellyfin','emby','plex') if p in options.get('path_mappings',{}) or self.config.get('media_providers',{}).get(p,{}).get('server_id')]
+   if selection not in ('auto','all'):video=[p for p in video if p==selection]
+   sources=list(video);video_done=False
+   if self.reading_roots():sources.append('reading')
+   if options.get('manifest_file'):sources.append('manifest')
+   for source in sources:
+    if source in video and video_done and selection!='all':continue
+    try:rows=self.manifest() if source=='manifest' else self.books() if source=='reading' else self.media(source);ok=True
+    except Exception as error:
+     rows=[];ok=False
+     from .diagnostics import Diagnostics
+     Diagnostics(self.database).record('inventory.failed',error,component=source if source in ('plex','emby','jellyfin') else 'inventory',action='inventory')
+    with closing(self.connection()) as db,db:
+     if ok:
+      db.execute('DELETE FROM inventory_item WHERE source=?',(source,))
+      db.executemany('INSERT INTO inventory_item VALUES(?,?,?)',[(source,identity,json.dumps(record)) for identity,record in rows])
+      if source in video and selection!='all':
+       for other in ('plex','emby','jellyfin'):
+        if other!=source:db.execute('DELETE FROM inventory_item WHERE source=?',(other,))
+     db.execute('INSERT INTO inventory_status VALUES(?,?,?,?) ON CONFLICT(source) DO UPDATE SET ok=excluded.ok,checked_at=excluded.checked_at,count=excluded.count',(source,int(ok),datetime.now(timezone.utc).isoformat(),len(rows)))
+    if ok and source in video:video_done=True
+   self.reload();return True
+  finally:self.lock.release()
+
+ def manifest(self):
+  file=Path(self.config['library_inventory']['manifest_file'])
+  if file.stat().st_size>16*1024**2:raise ValueError('Inventory manifest exceeds limit')
+  rows=json.loads(file.read_text(encoding='utf-8'))
+  if not isinstance(rows,list) or len(rows)>30000:raise ValueError('Invalid inventory manifest')
+  approved=[Path(self.config.get('engine',{}).get('library_root','/library')).resolve(),Path(self.config.get('engine',{}).get('existing_root','/existing')).resolve()]
+  result=[]
+  for index,row in enumerate(rows):
+   if row.get('kind') not in ('movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon'):continue
+   paths=[]
+   for value in row.get('paths',[]):
+    if not isinstance(value,str) or not Path(value).is_absolute():continue
+    path=Path(value).resolve()
+    if any(path.is_relative_to(root) for root in approved) and path.is_file():paths.append(str(path))
+   if not paths:continue
+   entry={'kind':row['kind'],'title':str(row.get('title',''))[:500],'authors':[str(a)[:200] for a in row.get('authors',[])[:20]],
+          'isbn':[str(v).replace('-','') for v in row.get('isbn',[])[:20]],'refs':[str(v)[:200] for v in row.get('refs',[])[:20]],'paths':paths}
+   reader=row.get('reader')
+   if isinstance(reader,dict) and reader.get('provider')=='grimmory' and type(reader.get('bookId')) is int and reader['bookId']>0:
+    entry['reader']={'provider':'grimmory','bookId':reader['bookId'],'title':str(reader.get('title',''))[:500],
+                     'position':reader.get('position') if type(reader.get('position')) in (int,float) and isfinite(reader['position']) else None}
+   result.append((str(index),entry))
+  return result
+
+ def start(self):
+  if self.started or self.config.get('disable_background') or not self.config.get('library_inventory',{}).get('enabled'):return
+  self.started=True
+  def run():
+   while True:
+    if self.config.get('library_inventory',{}).get('enabled'):self.sync()
+    self.trigger.wait(max(300,self.config['library_inventory'].get('interval_seconds',600)));self.trigger.clear()
+  threading.Thread(target=run,name='storiesonhand-library-inventory',daemon=True).start()

@@ -1,0 +1,11 @@
+# Optional source-development override; run from a reviewed source checkout.
+# docker compose -f compose.yaml -f compose.build.yaml build
+services:
+  storiesonhand:
+    image: storiesonhand:local
+    build: .
+    pull_policy: never
+  setup:
+    image: storiesonhand:local
+    build: .
+    pull_policy: never

@@ -1,0 +1,70 @@
+import copy,json,sqlite3,tempfile,threading,time,unittest
+from pathlib import Path
+from storiesonhand_core.library import Library,Principal
+from storiesonhand_core.accounts import Accounts
+from storiesonhand_core.acquisition import Jobs
+from storiesonhand_core import request_policy as policy
+
+
+class RequestPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.db=sqlite3.connect(':memory:');self.library=Library(self.db)
+        Accounts(self.db,{'username':'owner'})
+        with self.db:self.db.execute("INSERT INTO gather_user(id,username,display_name) VALUES(2,'member','Member')")
+        self.member=Principal(2,True);self.admin=Principal(1,True,True)
+        self.items=[self.library.catalog(kind='book',provider='fixture',provider_id=str(i),title='Fictional '+str(i),metadata={'kind':'book'}) for i in range(5)]
+    def tearDown(self):self.db.close()
+    def configure(self,limit=0,approval=False):
+        value=copy.deepcopy(policy.DEFAULT);value['weeklyLimits']['book']=limit;value['approvalRequired']=approval
+        policy.save(self.db,self.admin,0,value)
+    def test_collection_budget_is_atomic(self):
+        self.configure(2);collection=self.library.collection(title='Fictional series',members=self.items[:3],expected_count=3,source_complete=True)
+        with self.assertRaises(ValueError):self.library.request_collection(self.member,collection)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request_budget').fetchone()[0],0)
+    def test_group_budget_rolls_back_members_and_ledger(self):
+        self.configure(2)
+        with self.assertRaises(ValueError):self.library.request_group(self.member,root_catalog_id=self.items[0],source_ref='fixture:series:1',title='Fictional',members=self.items,expected_count=5,source_complete=True)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM collection_request').fetchone()[0],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request_budget').fetchone()[0],0)
+    def test_repeat_does_not_spend_twice_deletion_does_not_refund(self):
+        self.configure(1);r=self.library.request(self.member,self.items[0]);self.library.request(self.member,self.items[0])
+        self.assertEqual(policy.usage(self.db,2)['used']['book'],1)
+        with self.db:self.db.execute('DELETE FROM request WHERE id=?',(r,))
+        with self.assertRaises(ValueError):self.library.request(self.member,self.items[1])
+    def test_old_events_expire_and_administrators_are_exempt(self):
+        self.configure(1);self.library.request(self.member,self.items[0])
+        with self.db:self.db.execute('UPDATE request_budget SET created=?',(time.time()-604801,))
+        self.library.request(self.member,self.items[1]);self.library.request_collection(self.admin,self.library.collection(title='All',members=self.items,expected_count=5,source_complete=True))
+    def test_approval_blocks_all_enqueue_and_cannot_be_self_approved(self):
+        self.configure(approval=True);r=self.library.request(self.member,self.items[0]);jobs=Jobs(self.db)
+        with self.assertRaises(PermissionError):jobs.enqueue(r,self.items[0])
+        with self.assertRaises(PermissionError):policy.decide(self.db,self.member,r,'approved')
+        policy.decide(self.db,self.admin,r,'approved');self.assertIsInstance(jobs.enqueue(r,self.items[0]),int)
+        with self.assertRaises(ValueError):policy.decide(self.db,self.admin,r,'declined')
+    def test_declined_stays_declined_and_existing_requests_are_grandfathered(self):
+        old=self.library.request(self.member,self.items[0]);self.configure(approval=True)
+        self.assertTrue(policy.allowed(self.db,old))
+        new=self.library.request(self.member,self.items[1]);policy.decide(self.db,self.admin,new,'declined')
+        Library(self.db);self.library.request(self.member,self.items[1]);self.assertEqual(policy.state(self.db,new),'declined')
+    def test_per_user_override_and_invalid_limits(self):
+        self.configure(1,True);settings=copy.deepcopy(policy.DEFAULT)
+        policy.save(self.db,self.admin,2,settings);r=self.library.request(self.member,self.items[0]);self.assertTrue(policy.allowed(self.db,r))
+        for bad in (-1,True,1.5,10001):
+            settings['weeklyLimits']['book']=bad
+            with self.assertRaises(ValueError):policy.save(self.db,self.admin,2,settings)
+    def test_concurrent_requests_cannot_overspend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'db.sqlite';seed=sqlite3.connect(path);lib=Library(seed)
+            ids=[lib.catalog(kind='book',provider='fixture',provider_id=str(i),title='Fictional') for i in range(2)]
+            value=copy.deepcopy(policy.DEFAULT);value['weeklyLimits']['book']=1
+            policy.save(seed,self.admin,0,value);seed.close();barrier=threading.Barrier(2);results=[]
+            def request(identity):
+                db=sqlite3.connect(path,timeout=5);lib=Library(db);barrier.wait()
+                try:lib.request(self.member,identity);results.append(True)
+                except ValueError:results.append(False)
+                finally:db.close()
+            threads=[threading.Thread(target=request,args=(i,)) for i in ids]
+            for thread in threads:thread.start()
+            for thread in threads:thread.join(10)
+            self.assertEqual(sorted(results),[False,True])

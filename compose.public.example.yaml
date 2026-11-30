@@ -1,0 +1,33 @@
+# Optional project website and a completely separate, read-only fictional demo.
+# Pull the prebuilt release: docker compose -f compose.public.example.yaml pull
+# Set PROJECT_REPOSITORY_URL to its public corresponding-source repository.
+# Attach your HTTPS reverse proxy to the stories-on-hand-preview network.
+# Route to project-site:8080 and demo:8080; do not publish their ports.
+services:
+  project-site:
+    image: ${STORIESONHAND_IMAGE:-storiesonhand.com/storiesonhand/storiesonhand:latest}
+    command: [gunicorn, 'storiesonhand_web.public_site:app', --bind, '0.0.0.0:8080', --workers, '1', --threads, '2', --timeout, '20']
+    environment:
+      PROJECT_REPOSITORY_URL: ${PROJECT_REPOSITORY_URL:?Set your public HTTPS source repository URL}
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=16m']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 128m
+    restart: unless-stopped
+    networks: [public-preview]
+  demo:
+    image: ${STORIESONHAND_IMAGE:-storiesonhand.com/storiesonhand/storiesonhand:latest}
+    command: [gunicorn, 'storiesonhand_web.demo:app', --bind, '0.0.0.0:8080', --workers, '1', --threads, '4', --timeout, '20']
+    # Deliberately no volumes, credentials or production configuration.
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=16m']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 192m
+    restart: unless-stopped
+    networks: [public-preview]
+networks:
+  public-preview:
+    name: stories-on-hand-preview
+    internal: true

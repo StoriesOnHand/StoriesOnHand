@@ -1,0 +1,69 @@
+from contextlib import closing
+from pathlib import Path
+import json,secrets,sqlite3,tempfile,unittest
+from unittest.mock import patch
+from werkzeug.security import generate_password_hash
+
+from storiesonhand_web.app import create_app
+from storiesonhand_core.acquisition import Jobs
+from test_web import FakeCatalog,FakeMedia
+
+
+class GuideAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.password=secrets.token_urlsafe(24)
+        self.url='https://stories.example.invalid'
+        self.config={'data_dir':self.temp.name,'public_url':self.url,'session_secret':secrets.token_urlsafe(40),'disable_background':True,
+            'owner':{'username':'owner','password_hash':generate_password_hash(self.password,method='pbkdf2:sha256:1000')}}
+        self.app=create_app(self.config,catalog=FakeCatalog(),media_auth=FakeMedia());self.client=self.app.test_client()
+        self.csrf=self.get('/api/session').json['csrf']
+
+    def tearDown(self):self.temp.cleanup()
+    def get(self,path):return self.client.get(path,base_url=self.url)
+    def post(self,path,body,csrf=True):return self.client.post(path,json=body,headers={'X-CSRF-Token':self.csrf} if csrf else {},base_url=self.url)
+    def login(self):
+        result=self.post('/api/login',{'username':'owner','password':self.password});self.assertEqual(result.status_code,200);self.csrf=result.json['csrf']
+    def reviewed(self):
+        listing=self.get('/api/admin/guides').json
+        body={'path':'docs/json/radarr/quality-profiles/hd-bluray-web.json','revision':listing['revision']}
+        first=self.post('/api/admin/guides/preview',body);self.assertEqual(first.status_code,200)
+        body['scores']={row['id']:0 for row in first.json['customFormats'] if row['score'] is None}
+        review=self.post('/api/admin/guides/preview',body);self.assertEqual(review.status_code,200);self.assertTrue(review.json['ready'])
+        return dict(body,digest=review.json['digest'],maxSizeGB=review.json['maxSizeGB'])
+
+    def test_browse_and_preview_are_offline_and_do_not_change_profiles(self):
+        self.login()
+        before=self.get('/api/admin/profiles').json['profiles']
+        with patch('requests.sessions.Session.request',side_effect=AssertionError('Guide browsing must be offline')):
+            body=self.reviewed()
+        self.assertEqual(len(before),len(self.get('/api/admin/profiles').json['profiles']))
+        self.assertEqual(len(body['digest']),64)
+
+    def test_only_admin_can_review_or_activate(self):
+        self.assertEqual(self.get('/api/admin/guides').status_code,401)
+        signed=self.post('/api/auth/media/emby',{'username':'Fictional Member','password':'fixture-only'})
+        self.assertEqual(signed.status_code,200);self.csrf=signed.json['csrf']
+        self.assertEqual(self.get('/api/admin/guides').status_code,403)
+        self.assertEqual(self.post('/api/admin/guides/preview',{}).status_code,403)
+        self.assertEqual(self.post('/api/admin/profiles/import',{}).status_code,403)
+
+    def test_activation_requires_current_review_and_csrf(self):
+        self.login();body=self.reviewed()
+        self.assertEqual(self.post('/api/admin/profiles/import',body,csrf=False).status_code,403)
+        self.assertEqual(self.post('/api/admin/profiles/import',dict(body,maxSizeGB=body['maxSizeGB']+1)).status_code,400)
+        self.assertEqual(self.post('/api/admin/profiles/import',dict(body,digest='0'*64)).status_code,400)
+        self.assertEqual(self.post('/api/admin/profiles/import',body).status_code,201)
+        self.assertEqual(self.post('/api/admin/profiles/import',body).status_code,201)
+        profiles=self.get('/api/admin/profiles').json['profiles'];active=[p for p in profiles if p['definition'].get('source')]
+        self.assertEqual(len(active),1);self.assertTrue(active[0]['definition']['acquisitionReady'])
+        self.assertTrue(all('specifications' not in row for row in active[0]['definition']['formats']))
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            self.assertFalse(Jobs(db).enabled());self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+    def test_invalid_snapshot_paths_scores_and_oversized_limits_fail(self):
+        self.login();body=self.reviewed()
+        cases=[dict(body,path='https://outside.example.invalid/private'),dict(body,path='../private.json'),
+               dict(body,revision='master'),dict(body,scores={'f'*32:0}),dict(body,maxSizeGB=True),dict(body,maxSizeGB=501)]
+        for invalid in cases:
+            invalid.pop('digest',None)
+            with self.subTest(invalid=invalid):self.assertEqual(self.post('/api/admin/guides/preview',invalid).status_code,400)

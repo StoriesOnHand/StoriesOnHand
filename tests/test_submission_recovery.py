@@ -1,0 +1,148 @@
+"""Fictional read-only reconciliation; recovery must never send another add."""
+import json,secrets,sqlite3,tempfile,time,unittest
+from pathlib import Path
+from unittest.mock import Mock,MagicMock,patch
+from storiesonhand_core.library import Library,Principal
+from storiesonhand_core.acquisition import Jobs,assess
+from storiesonhand_web.engine import Engine
+from storiesonhand_web.services import Services,ServiceError
+from owner_fixture import owner_proof
+
+
+class ClientRecoveryTests(unittest.TestCase):
+    def test_sab_queue_and_history_are_checked_by_exact_owned_name(self):
+        service=Services({})
+        with patch.object(service,'sab',side_effect=[{'queue':{'slots':[]}},{'history':{'slots':[{'name':'Stories on Hand-1-2','category':'gather','nzo_id':'fixture'}]}}]) as read:
+            self.assertEqual(service.recover_submission({'protocol':'usenet'},'1-2'),'sabnzbd:fixture')
+        self.assertEqual([c.args[0] for c in read.call_args_list],['queue','history'])
+        self.assertTrue(all(c.kwargs=={'search':'Stories on Hand-1-2','limit':1000} for c in read.call_args_list))
+
+    def test_sab_absence_requires_two_valid_empty_reads(self):
+        service=Services({})
+        with patch.object(service,'sab',side_effect=[{'queue':{'slots':[]}},{'history':{'slots':[]}}]):
+            self.assertIsNone(service.recover_submission({'protocol':'usenet'},'1-2'))
+        for reply in ({},{'queue':{}},{'queue':{'slots':None}},{'queue':{'slots':[{}]}},{'queue':{'slots':[{}]*1000}}):
+            with self.subTest(replyType=type(reply).__name__),patch.object(service,'sab',return_value=reply),self.assertRaises(ServiceError):service.recover_submission({'protocol':'usenet'},'1-2')
+
+    def test_sab_wrong_category_duplicate_or_missing_identity_stays_uncertain(self):
+        good={'name':'Stories on Hand-1-2','category':'gather','nzo_id':'fixture'}
+        for rows in ([dict(good,category='other')],[dict(good,nzo_id=None)],[good,dict(good,nzo_id='second')]):
+            with self.subTest(rows=rows),patch.object(Services,'sab',side_effect=[{'queue':{'slots':[]}},{'history':{'slots':rows}}]),self.assertRaises(ServiceError):Services({}).recover_submission({'protocol':'usenet'},'1-2')
+
+    def qb(self,rows,status=200):
+        session=MagicMock();session.__enter__.return_value=session;session.get.return_value=Mock(status_code=status);session.get.return_value.json.return_value=rows
+        service=Services({})
+        with patch.object(service,'qb',return_value=(session,'https://fictional.invalid')):
+            result=service.recover_submission({'protocol':'torrent','infoHash':'a'*40},'1-2')
+        session.post.assert_not_called();return result
+
+    def test_qb_recovery_requires_owned_unique_tag_category_and_hash(self):
+        good={'category':'gather','tags':'gather-1-2','hash':'a'*40}
+        self.assertEqual(self.qb([good]),'qbittorrent:gather-1-2');self.assertIsNone(self.qb([]))
+        for rows in ([dict(good,category='other')],[dict(good,tags='gather-11-2')],[dict(good,hash='b'*40)],[good,good],None,{}):
+            with self.subTest(rows=rows),self.assertRaises(ServiceError):self.qb(rows)
+        with self.assertRaises(ServiceError):self.qb([],503)
+        service=Services({});session=MagicMock();session.__enter__.return_value=session;session.get.return_value.status_code=200;session.get.return_value.json.return_value=[{'category':'gather','tags':'gather-1-2'}]
+        with patch.object(service,'qb',return_value=(session,'https://fictional.invalid')),self.assertRaises(ServiceError):service.recover_submission({'protocol':'torrent'},'1-2')
+
+    def test_chapter_recovery_reads_queue_or_completed_chapter(self):
+        service=Services({});release={'protocol':'chapters','chapterId':7}
+        for complete,queue,expected in ((True,[],'suwayomi:7'),(False,[{'chapter':{'id':7}}],'suwayomi:7'),(False,[],None)):
+            with patch.object(service,'illustrated_graphql',return_value={'chapter':{'id':7,'isDownloaded':complete},'downloadStatus':{'queue':queue}}):self.assertEqual(service.recover_submission(release,'1-2'),expected)
+        for stored,queue in (({'id':7},[]),({'id':7,'isDownloaded':'false'},[]),({'id':7,'isDownloaded':False},[{}])):
+            with patch.object(service,'illustrated_graphql',return_value={'chapter':stored,'downloadStatus':{'queue':queue}}),self.assertRaises(ServiceError):service.recover_submission(release,'1-2')
+
+
+class JobFixture:
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.config={'data_dir':self.temp.name,'engine':{'test_library':self.temp.name}}
+        self.engine=Engine(self.config,None);self.db=self.engine.connection();self.item={'kind':'movie','title':'Fictional Film','year':'2024','provider':'tmdb','providerId':'1','ref':'tmdb:movie:1','destination':'Movies'}
+        lib=Library(self.db);cid=lib.catalog(kind='movie',provider='tmdb',provider_id='1',title=self.item['title'],metadata=self.item);self.request=lib.request(Principal(1,True,True),cid);self.jobs=Jobs(self.db);self.job=self.jobs.enqueue(self.request,cid)
+        release={'protocol':'usenet','provider':'Fixture','providerId':1,'guid':'fictional','title':'Fictional.Film.2024.2160p','size':19*1024**3,'fetched':time.time()};release['assessment']=assess(release,self.item,{})
+        self.jobs.releases(self.job,[release]);self.selected=self.jobs.choices(self.job)[0]['id'];self.jobs.update(self.job,state='uncertain',selected_release=self.selected)
+
+    def tearDown(self):self.db.close();self.temp.cleanup()
+    def state(self):return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
+
+class JobRecoveryTests(JobFixture,unittest.TestCase):
+    def test_found_download_is_tracked_without_submit_even_with_downloads_paused(self):
+        with patch.object(self.engine.services,'recover_submission',return_value='sabnzbd:fixture') as read,patch.object(self.engine.services,'submit') as submit:
+            self.assertTrue(self.engine.recover_submission(self.job)['recovered']);submit.assert_not_called()
+        self.assertEqual(self.state()['state'],'downloading');self.assertEqual(self.state()['client_id'],'sabnzbd:fixture');self.assertEqual(self.state()['selected_release'],self.selected)
+
+    def test_absence_does_not_release_slot_until_admin_explicitly_confirms(self):
+        with patch.object(self.engine.services,'recover_submission',return_value=None),patch.object(self.engine.services,'submit') as submit:
+            self.assertTrue(self.engine.recover_submission(self.job)['needsConfirmation']);self.assertEqual(self.state()['state'],'uncertain')
+            self.engine.recover_submission(self.job,True);submit.assert_not_called()
+        self.assertEqual(self.state()['state'],'manual');self.assertIsNone(self.state()['selected_release']);self.assertIsNone(self.state()['client_id'])
+
+    def test_client_failure_detach_and_content_revocation_cannot_clear_submission(self):
+        with patch.object(self.engine.services,'recover_submission',side_effect=ServiceError()),self.assertRaises(ServiceError):self.engine.recover_submission(self.job,True)
+        self.assertEqual(self.state()['state'],'uncertain')
+        with patch.object(self.engine,'permitted',return_value=False),patch.object(self.engine.services,'recover_submission') as read,self.assertRaises(ValueError):self.engine.recover_submission(self.job,True)
+        read.assert_not_called();self.assertEqual(self.state()['state'],'uncertain')
+        self.jobs.update(self.job,detached=1)
+        with self.assertRaises(ValueError):self.engine.recover_submission(self.job,True)
+
+    def test_changed_request_during_client_read_cannot_resume(self):
+        def changed(*args):
+            other=sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')
+            with other:other.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(self.job,))
+            other.close();return 'sabnzbd:fixture'
+        with patch.object(self.engine.services,'recover_submission',side_effect=changed),self.assertRaises(ValueError):self.engine.recover_submission(self.job,True)
+        self.assertEqual(self.state()['state'],'uncertain')
+
+    def test_worker_overlap_during_client_read_keeps_submission_quarantined(self):
+        def busy(*args):
+            other=sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')
+            with other:other.execute("INSERT INTO engine_setting VALUES('worker-lease',?)",(str(time.time()+300),))
+            other.close();return 'sabnzbd:fixture'
+        with patch.object(self.engine.services,'recover_submission',side_effect=busy),self.assertRaises(ValueError):self.engine.recover_submission(self.job,True)
+        self.assertEqual(self.state()['state'],'uncertain');self.assertIsNone(self.state()['client_id'])
+
+    def test_clearing_an_uncertain_season_pack_holds_episode_fallback(self):
+        self.jobs.set_enabled(True);item=dict(self.item,kind='tv',ref='tmdb:tv:1',destination='TV Shows')
+        with self.db:
+            self.db.execute('UPDATE catalog SET kind=?,metadata=?',(item['kind'],json.dumps(item)))
+            self.db.execute("UPDATE acquisition_job SET unit_key='season-pack:1',unit=? WHERE id=?",(json.dumps({'season':1,'_pack':[{'episode':1},{'episode':2}]}),self.job))
+        self.jobs.enqueue(self.request,self.state()['catalog_id'],{'key':'s01e01','season':1,'episode':1})
+        with patch.object(self.engine.services,'recover_submission',return_value=None):self.engine.recover_submission(self.job,True)
+        self.assertEqual(self.state()['state'],'manual');self.assertTrue(json.loads(self.state()['unit'])['_submissionReviewHold'])
+        with patch.object(self.engine,'process') as process,patch.object(self.engine.services,'submit') as submit:
+            self.engine.tick();process.assert_not_called();submit.assert_not_called()
+
+
+class RecoveryApiTests(JobFixture,unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        from storiesonhand_web.app import create_app
+        from storiesonhand_core.accounts import Accounts,AuthSessions
+        self.config.update(public_url='https://fictional.invalid',session_secret=secrets.token_urlsafe(40),disable_background=True,owner={'username':'owner'})
+        class Catalog:
+            def cached(self,key,operation,**kwargs):return operation()
+            def details(self,item):return item
+        self.app=create_app(self.config,catalog=Catalog());self.app.config['TESTING']=True
+        self.admin=self.app.test_client();self.member=self.app.test_client()
+        users=Accounts(self.db,self.config['owner']);member=users.external('emby','fixture-server','member','Member')['id']
+        proof=AuthSessions(self.db,self.config['session_secret']).create(member,{'provider':'emby','server_id':'fixture-server','remote_id':'member'})
+        with self.admin.session_transaction(base_url=self.config['public_url']) as session:session.update(owner_session=owner_proof(self.config),user_id=1,csrf='fixture')
+        with self.member.session_transaction(base_url=self.config['public_url']) as session:session.update(user_id=member,media_session=proof,csrf='fixture')
+
+    def post(self,client,body,csrf=True):
+        return client.post('/api/admin/jobs/'+str(self.job)+'/recover',base_url=self.config['public_url'],json=body,headers={'X-CSRF-Token':'fixture'} if csrf else {})
+
+    def test_recovery_api_is_admin_only_csrf_protected_and_confirmation_is_typed(self):
+        with patch.object(Services,'recover_submission') as read:
+            self.assertEqual(self.post(self.member,{}).status_code,403)
+            self.assertEqual(self.post(self.admin,{},False).status_code,403)
+            self.assertEqual(self.post(self.admin,{'confirmAbsent':'true'}).status_code,400)
+            read.assert_not_called()
+        self.assertEqual(self.state()['state'],'uncertain')
+
+    def test_recovery_api_requires_explicit_absence_review_and_never_adds(self):
+        with patch.object(Services,'recover_submission',return_value=None),patch.object(Services,'submit') as submit:
+            response=self.post(self.admin,{});self.assertEqual(response.status_code,200);self.assertTrue(response.json['needsConfirmation']);self.assertEqual(self.state()['state'],'uncertain')
+            response=self.post(self.admin,{'confirmAbsent':True});self.assertEqual(response.status_code,200);self.assertEqual(self.state()['state'],'manual');submit.assert_not_called()
+
+
+if __name__=='__main__':unittest.main()

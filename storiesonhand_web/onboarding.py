@@ -1,0 +1,40 @@
+"""Administrator-only, resumable setup without enabling acquisition."""
+from flask import jsonify,request
+from .library_setup import LibrarySetup
+from storiesonhand_core.acquisition import Jobs
+
+def setting(db,key,default=None):
+    row=db.execute('SELECT value FROM engine_setting WHERE key=?',(key,)).fetchone()
+    return row[0] if row else default
+
+def required(db,config):return bool(config.get('initial_setup_required') and setting(db,'onboarding-complete')!='1')
+
+def register(app,config,db,account,administrator,connections):
+    @app.get('/api/admin/setup')
+    @administrator
+    def status():
+        database=db();LibrarySetup.admin(database,account())
+        result={'step':int(setting(database,'onboarding-step','0')),'required':required(database,config),'completed':not required(database,config),
+                'downloadsEnabled':Jobs(database).enabled(),'importMode':config.get('engine',{}).get('import_mode','isolated'),'connections':connections.describe(),
+                'folders':[dict(id=row[0],name=row[1],kind=row[2],path=row[3]) for row in database.execute('SELECT id,name,kind,path FROM library_folder ORDER BY id')] if database.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone() else []}
+        LibrarySetup.admin(database,account());return jsonify(result)
+
+    def save(key,value):
+        database=db()
+        with database:
+            database.execute('BEGIN IMMEDIATE');LibrarySetup.admin(database,account())
+            database.execute('INSERT INTO engine_setting VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
+
+    @app.post('/api/admin/setup/progress')
+    @administrator
+    def progress():
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict) or set(body)!={'step'} or type(body['step']) is not int or not 0<=body['step']<=4:raise ValueError('Choose a setup step.')
+        save('onboarding-step',str(body['step']));return jsonify(ok=True)
+
+    @app.post('/api/admin/setup/finish')
+    @administrator
+    def finish():
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict) or body!={'confirm':True} or type(body['confirm']) is not bool:raise ValueError('Review your setup before finishing.')
+        save('onboarding-complete','1');return jsonify(ok=True,message='Setup complete. Your acquisition setting was kept; review Connections before resuming downloads.')

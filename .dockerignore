@@ -1,0 +1,17 @@
+.git
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+runtime
+secrets
+**/secrets
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+*.sqlite*
+*.db
+.env*
+!.env.example
+*.log

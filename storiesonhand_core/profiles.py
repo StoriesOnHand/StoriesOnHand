@@ -1,0 +1,141 @@
+"""Quality preferences and folder inheritance, independent of live media paths."""
+from pathlib import PurePosixPath
+from .library import KINDS
+import json
+
+MEDIA = ('movie', 'tv', 'anime')
+DEFAULTS = (
+    ('gather:movie-balanced', '4K Balanced', 'Prefers 4K movies around 18–20 GB within your chosen download-protocol preference; supports 1080p fallback around 6–14 GB.', ['movie'],
+     {'preferredResolution':2160,'allowedResolutions':[2160,1080],'targetSizeGB':[18,20],'fallbackTargetSizeGB':[6,14]}),
+    ('gather:tv-balanced', '720p Balanced', 'Prefers 720p shows, with 1080p or good 480p as a fallback.', ['tv','anime'],
+     {'preferredResolution':720,'allowedResolutions':[480,720,1080]}),
+    ('gather:anime-720p', '720p Anime', 'A separate 720p preference for anime, kept independent from your regular TV profile.', ['anime','tv'],
+     {'preferredResolution':720,'allowedResolutions':[480,720,1080]}),
+)
+
+
+def library_folder(db,item):
+    """Resolve routing once for delivery, quality and post-provider checks."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():return None
+    options=item.get('_requestOptions',{})
+    columns='id,path,name,kind,profile_id'
+    rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=? AND '+('id=?' if options.get('folderId') else 'name=?'),
+                    (item.get('kind'),options.get('folderId') or item.get('destination'))).fetchall()
+    if not rows and not options.get('folderId'):
+        rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=?',(item.get('kind'),)).fetchall()
+    return dict(zip(columns.split(','),rows[0])) if len(rows)==1 else None
+
+
+class Profiles:
+    def __init__(self, connection):
+        self.db=connection
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS quality_profile(
+          id INTEGER PRIMARY KEY,source_key TEXT NOT NULL UNIQUE,name TEXT NOT NULL,
+          description TEXT NOT NULL,media_types TEXT NOT NULL,definition TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS profile_default(
+          kind TEXT PRIMARY KEY,profile_id INTEGER NOT NULL REFERENCES quality_profile(id));
+        CREATE TABLE IF NOT EXISTS library_folder(
+          id INTEGER PRIMARY KEY,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,
+          kind TEXT NOT NULL,profile_id INTEGER REFERENCES quality_profile(id));
+        ''')
+        with self.db:
+            for key,name,description,kinds,definition in DEFAULTS:
+                self.db.execute('INSERT INTO quality_profile(source_key,name,description,media_types,definition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
+                                (key,name,description,json.dumps(kinds),json.dumps(dict(definition,acquisitionReady=False))))
+            # The first movie default accepted only 4K, so HD-only titles never
+            # downloaded. Upgrade that exact, unedited definition; keep any edits.
+            stored=self.db.execute("SELECT definition FROM quality_profile WHERE source_key='gather:movie-balanced'").fetchone()
+            if stored and json.loads(stored[0])=={'preferredResolution':2160,'targetSizeGB':[18,20],'acquisitionReady':False}:
+                movie=next(row for row in DEFAULTS if row[0]=='gather:movie-balanced')
+                self.db.execute("UPDATE quality_profile SET description=?,definition=? WHERE source_key='gather:movie-balanced'",(movie[2],json.dumps(dict(movie[4],acquisitionReady=False))))
+            for kind,key in zip(MEDIA,('gather:movie-balanced','gather:tv-balanced','gather:anime-720p')):
+                profile=self.db.execute('SELECT id FROM quality_profile WHERE source_key=?',(key,)).fetchone()[0]
+                self.db.execute('INSERT INTO profile_default VALUES(?,?) ON CONFLICT DO NOTHING',(kind,profile))
+
+    @staticmethod
+    def admin(principal):
+        if not principal.is_admin:
+            raise PermissionError('Only administrators can manage quality profiles or library folders')
+
+    def all(self):
+        return [{'id':row['id'],'name':row['name'],'description':row['description'],
+                 'mediaTypes':json.loads(row['media_types']),'definition':json.loads(row['definition'])}
+                for row in self.db.execute('SELECT * FROM quality_profile ORDER BY id')]
+
+    def validate(self, kind, profile_id):
+        if kind not in MEDIA or type(profile_id) is not int:
+            raise ValueError('Choose a media type and a quality profile')
+        row=self.db.execute('SELECT * FROM quality_profile WHERE id=?',(profile_id,)).fetchone()
+        if row is None or kind not in json.loads(row['media_types']):
+            raise ValueError('This profile does not support the selected media type')
+
+    def defaults(self):
+        return {row['kind']:row['profile_id'] for row in self.db.execute('SELECT * FROM profile_default')}
+
+    def set_default(self, principal, kind, profile_id):
+        self.admin(principal)
+        self.validate(kind,profile_id)
+        with self.db:
+            self.db.execute('UPDATE profile_default SET profile_id=? WHERE kind=?',(profile_id,kind))
+
+    def folder_values(self,principal,*,name,path,kind,profile_id=None):
+        self.admin(principal)
+        if kind not in KINDS or not isinstance(name,str) or not 1<=len(name.strip())<=100:
+            raise ValueError('A folder name and media type are required')
+        if (not isinstance(path,str) or not 2<=len(path)<=500 or not path.startswith('/')
+                or any(character in path for character in ('\0','\n','\r')) or '..' in PurePosixPath(path).parts):
+            raise ValueError('Enter an absolute library folder path')
+        if profile_id is not None:
+            self.validate(kind,profile_id)
+        return name.strip(),str(PurePosixPath(path)),kind,profile_id
+
+    def save_folder(self, principal, *, name, path, kind, profile_id=None, identity=None):
+        name,normalized,kind,profile_id=self.folder_values(principal,name=name,path=path,kind=kind,profile_id=profile_id)
+        with self.db:
+            if identity is None:
+                return self.db.execute('INSERT INTO library_folder(name,path,kind,profile_id) VALUES(?,?,?,?)',
+                                       (name.strip(),normalized,kind,profile_id)).lastrowid
+            result=self.db.execute('UPDATE library_folder SET name=?,path=?,kind=?,profile_id=? WHERE id=?',
+                                   (name.strip(),normalized,kind,profile_id,identity))
+            if not result.rowcount:
+                raise ValueError('Unknown library folder')
+            return identity
+
+    def folders(self):
+        return [dict(row,profileMode='default' if row['profile_id'] is None else 'custom') for row in self.db.execute('''
+          SELECT f.*,coalesce(f.profile_id,d.profile_id) AS effectiveProfileId,coalesce(p.name,'Original format') AS effectiveProfile
+          FROM library_folder f LEFT JOIN profile_default d ON d.kind=f.kind
+          LEFT JOIN quality_profile p ON p.id=coalesce(f.profile_id,d.profile_id) ORDER BY f.id''')]
+
+    def save_guide_draft(self, principal, *, application, path, revision, profile):
+        self.admin(principal)
+        kinds=['movie'] if application=='radarr' else ['tv','anime']
+        key='trash:'+path+'@'+revision
+        definition={'source':'TRaSH-Guides/Guides','revision':revision,'profile':profile,
+                    'acquisitionReady':False,'implementationStatus':'configuration-preview'}
+        from html import unescape
+        import re
+        description=unescape(re.sub('<[^>]+>',' ',profile.get('trash_description') or '')).strip()[:500]
+        with self.db:
+            self.db.execute('INSERT INTO quality_profile(source_key,name,description,media_types,definition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
+                            (key,profile['name'],description or 'Imported official quality profile.',json.dumps(kinds),json.dumps(definition)))
+        return self.db.execute('SELECT id FROM quality_profile WHERE source_key=?',(key,)).fetchone()[0]
+
+    def save_reviewed_guide(self,principal,*,path,definition):
+        self.admin(principal)
+        from .custom_formats import validate_formats
+        validate_formats(definition['formats'],definition['application'])
+        if definition.get('acquisitionReady') is not True or definition.get('implementationStatus')!='custom-formats-v1':
+            raise ValueError('Review a supported guide profile before activating it.')
+        kinds=['movie'] if definition['application']=='radarr' else ['tv','anime']
+        key='trash:'+path+'@'+definition['revision'];profile=definition['profile']
+        from html import unescape
+        import re
+        description=unescape(re.sub('<[^>]+>',' ',profile.get('trash_description') or '')).strip()[:500]
+        with self.db:
+            self.db.execute('''INSERT INTO quality_profile(source_key,name,description,media_types,definition)
+                VALUES(?,?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET name=excluded.name,description=excluded.description,
+                media_types=excluded.media_types,definition=excluded.definition''',
+                (key,profile['name'],description or 'Official guide rules evaluated natively.',json.dumps(kinds),json.dumps(definition)))
+        return self.db.execute('SELECT id FROM quality_profile WHERE source_key=?',(key,)).fetchone()[0]

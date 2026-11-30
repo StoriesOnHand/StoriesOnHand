@@ -1,0 +1,53 @@
+name: Stories on Hand checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # Standard runners are free for public repositories. Skip private copies.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Redacted secret scan
+        uses: docker://ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+        with:
+          args: git . --log-opts=--all --redact=100 --no-banner --config=.gitleaks.toml
+      - name: Source safety
+        run: python scripts/check_repository.py
+      - name: Test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Application and browser behavior
+        run: python -m unittest discover -s tests -q
+      - name: Browser script syntax
+        run: |
+          for script in storiesonhand_web/static/*.js; do
+            node --check "$script"
+          done
+      - name: Known dependency vulnerabilities
+        run: |
+          python -m pip install --disable-pip-version-check -q pip-audit==2.10.1
+          python -m pip_audit --strict -r requirements-server.txt --progress-spinner off

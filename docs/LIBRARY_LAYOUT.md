@@ -1,0 +1,108 @@
+# Library folders and existing files
+
+Plex, Emby, Jellyfin and Stories on Hand can use the same media folders. A
+folder mapping translates container paths; it does not create another library,
+copy files or move your collection.
+
+## Guided folder setup
+
+Open **Settings → Library folders → Set up your library**. On phones, open that
+section's dropdown first. Choose an available mounted parent, then:
+
+- **Use my existing folders** recognizes names such as Movies, films, TV, Books,
+  ebooks, Manga and Kids/Movies. Review the category and physical path for each
+  proposed library, uncheck anything you do not want, then choose **Add selected
+  libraries**. Existing files, folder names and saved quality overrides stay intact.
+- **Create category folders** previews standard subfolders for your selected
+  categories. They are created only after you approve the preview. No media is
+  moved, renamed or removed.
+
+The scan checks directory names only, to three levels, with limits of 1,000
+entries, 60 recognized folders and two seconds of scan work. Large or unusual
+layouts may need individual folder entries below the guide. Linked directories
+are skipped; mount them explicitly instead. A preview expires after 15 minutes.
+
+Creating folders or registering writable import destinations requires an approved
+library mount. **Import destination** controls isolated testing versus connected
+libraries; changing write access requires paused requests and no active transfers
+or library file operations. The app checks mounts and permissions rather than
+changing their ownership. A read-only existing-media view needs the same physical
+folders mounted in the approved writable library view before it can be a destination.
+
+An exact library label or explicit request override wins. When a category has
+only one configured folder, that folder is its default, including aliases such as
+films and regional catalog labels. Its quality override is retained. Multiple
+possible folders require a matching label or explicit selection; the app does not
+guess where a title belongs. Adding a folder is separate from translating your
+media server's container paths under **Match existing libraries**.
+
+Upgrades preserve existing Compose mounts, folder mappings and import mode. The
+guide does not silently enable shared-library writes or replace your setup.
+
+For example, a movie can be the same physical file at both of these addresses:
+
+| Application | Example path |
+| --- | --- |
+| Plex | `/media/Movies/Example (2024)/Example (2024).mkv` |
+| Stories on Hand | `/library/video/movies/Example (2024)/Example (2024).mkv` |
+
+Under **Settings → Library folders → Match existing libraries**, map `/media/Movies`
+to `/library/video/movies`. If both applications already use the identical path
+and it is inside an approved SOH mount, no translation is required. Windows Plex
+paths can also map to Linux container paths.
+
+The destination for **new downloads** is a separate setting: choose the approved
+category folder and its quality profile. Existing matching is read-only; importing
+new media requires deliberately enabled writable library mounts. Mapping a folder
+does not grant write access. Download and seeding paths remain protected.
+
+## One library, several servers
+
+Automatic library matching reads one healthy media server and falls back if that
+server is unavailable. This avoids fetching and keeping three copies of identical
+library metadata. Select an individual server if it is authoritative, or **All
+servers** if the servers contain different collections.
+
+Plex uses verified server identity, checked TMDB GUIDs, episode numbers and actual
+media-part paths. Emby/Jellyfin use provider IDs and real episode paths. A similar
+title, a show folder or an empty season directory is insufficient evidence.
+An incomplete or failed refresh retains the previous snapshot. Changing a mapping
+invalidates its old cached paths; it does not change any media file.
+
+Book matching reads bounded ISBN, author and series metadata from the selected
+reading folders. No viewing/listening progress or other users' records are imported.
+
+## Organize or manage existing copies
+
+Administrators can open a video title's **More → Organize existing video files**
+action. Filename changes require a background preview and the exact title as
+confirmation. The preview includes paired subtitles. Existing target names,
+symbolic links, unapproved folders, changed files, active playback and concurrent
+downloads cause refusal. Work is serialized, and interrupted operations have a
+durable recovery journal. History, request identities and recommendation signals
+are preserved.
+
+An existing copy's source quality is not inferred from resolution alone. Review
+the measurements and suggested filename quality before adopting an upgrade
+baseline. Adoption is metadata-only, requires an approved request and exact title
+confirmation, and leaves monitoring off unless explicitly selected.
+
+**Replace earlier SOH copies** and **Prefer hardlinks** are separate, optional
+policies under Video file handling. Replacement validates the new copy before
+retiring verified earlier managed files; it does not remove download sources.
+Hardlinks can avoid a duplicate video data copy when filesystem layout and source
+permissions permit them. Other layouts use validated-copy fallback. Neither
+setting permits editing seeding-file contents in place.
+
+## Resource behavior
+
+Inventory refresh is periodic, paginated and bounded. Background organization
+has one worker and at most four queued operations; previews cover at most twenty
+files per batch. File hashes stream through a small buffer. Browsing and status
+requests do not wait for a long file hash. Large libraries and remote storage
+still affect the time needed for a complete verification.
+
+Run `python scripts/benchmark_resources.py --items 5000` to measure a disposable,
+offline metadata workload on your machine. It reports process memory, CPU time,
+inventory/cache timings and local response times, then removes its fictional
+files. It never scans a real library or measures provider latency/video encoding.

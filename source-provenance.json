@@ -1,0 +1,31 @@
+{
+  "purpose": "Attribution and historical import fingerprints; unused reference trees are not distributed. No runtime configuration or user data.",
+  "sources": {
+    "media": {
+      "image": "seerr-custom:3.5.0-webtoon-progress-r6",
+      "archiveSha256": "627bff1af9b5db1a48a89f13dbbe4e65a4910be9d41dc9a32f8d7e652ab45b04",
+      "fileCount": 800,
+      "runtimeDataImported": false,
+      "referenceTreeIncluded": false,
+      "retainedLicense": "licenses/Seerr-MIT.txt",
+      "retainedMaterial": "Unmodified media-provider artwork"
+    },
+    "reading": {
+      "image": "shelfmark-custom:1.6.1-webtoon-progress-r23",
+      "archiveSha256": "b2ec120dc87e55e3f21eec84d341a33a201e5ab3b5a0b1880468b60f641f00e4",
+      "fileCount": 229,
+      "runtimeDataImported": false,
+      "referenceTreeIncluded": false,
+      "retainedLicense": "licenses/Shelfmark-MIT.txt",
+      "retainedMaterial": "Hardcover query material"
+    },
+    "guide_data": {
+      "repository": "https://github.com/TRaSH-Guides/Guides",
+      "revision": "1b0f1de51f85f7fcd6abdbf60f788d3f3cf9edfd",
+      "license": "MIT",
+      "snapshotSha256": "0d8a8ec573f8a3ddee2c5953db3461995a751addee0eef9c2aa952f8e4b29706",
+      "fileCount": 617,
+      "runtimeDataImported": false
+    }
+  }
+}

@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Installed dependencies are not repository source"
+paths = ['''(^|/)\.venv/''', '''(^|/)node_modules/''']

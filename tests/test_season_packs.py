@@ -1,0 +1,60 @@
+import copy,json,sqlite3,tempfile,time,unittest
+from pathlib import Path
+from unittest.mock import patch
+from storiesonhand_core.acquisition import Jobs,assess
+from storiesonhand_core.library import Library,Principal
+from storiesonhand_core.season_packs import pack_identity,reconcile
+from storiesonhand_web.engine import Engine
+from storiesonhand_web.season_packs import SeasonPacks
+from storiesonhand_web.services import InvalidDownload
+
+
+class SeasonPackTests(unittest.TestCase):
+    def setUp(self):
+        self.unit={'key':'season-pack:1','season':1,'_pack':[{'season':1,'episode':1,'runtime':24},{'season':1,'episode':2,'runtime':24}],'runtime':48}
+    def test_only_exact_single_season_identity(self):
+        self.assertTrue(pack_identity('Fictional.Show.S01.COMPLETE.720p',self.unit))
+        self.assertTrue(pack_identity('Fictional Show Season 1 720p',self.unit))
+        for title in ('Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
+            self.assertFalse(pack_identity(title,self.unit))
+    def test_files_must_exactly_cover_requested_episodes(self):
+        files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
+        self.assertEqual(set(reconcile(files,self.unit)),{1,2})
+        for bad in (files[:1],files+[Path('Fictional.S01E03.mkv')],files+[files[0]],files[:1]+[Path('Fictional.S02E02.mkv')],[Path('Fictional.S01E01-E02.mkv')],files[:1]+[Path('Fictional.S01E02-03.mkv')]):
+            with self.assertRaises(ValueError):reconcile(bad,self.unit)
+    def test_single_episode_cannot_be_fulfilled_by_pack(self):
+        item={'kind':'tv','title':'Fictional Show'};release={'title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}
+        self.assertTrue(assess(release,item,self.unit)['eligible'])
+        self.assertFalse(assess(release,item,{'season':1,'episode':1})['identityMatches'])
+    def test_pack_import_with_selected_baseline(self):
+        self.test_pack_import_maps_episode_paths_and_preserves_downloads(_selected=True)
+
+    def test_pack_import_maps_episode_paths_and_preserves_downloads(self,_selected=False):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);folder=root/'downloads'/'pack';folder.mkdir(parents=True)
+            for n in (1,2):(folder/f'Fictional.S01E{n:02}.mkv').write_bytes(b'fictional video'*20)
+            db=sqlite3.connect(root/'gather.sqlite3');lib=Library(db);jobs=Jobs(db)
+            item={'kind':'tv','title':'Fictional Show','provider':'tmdb','providerId':'1','ref':'tmdb:tv:1','destination':'TV'}
+            identity=lib.catalog(kind='tv',provider='tmdb',provider_id='1',title=item['title'],metadata=item);request=lib.request(Principal(1,True),identity)
+            pack=jobs.enqueue(request,identity,self.unit)
+            if _selected:
+                jobs.releases(pack,[{'provider':'fixture','guid':'fixture-pack','title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}])
+                jobs.update(pack,selected_release=db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(pack,)).fetchone()[0])
+            for n in (1,2):jobs.enqueue(request,identity,{'key':f's01e{n:02}','season':1,'episode':n,'runtime':24})
+            engine=Engine({'data_dir':directory,'engine':{'downloads_root':str(root/'downloads'),'test_library':str(root/'library')}},None)
+            job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(pack,)).fetchone();calls=[]
+            def copy(job,source,item,**kwargs):
+                unit=json.loads(job['unit']);calls.append((unit['episode'],str(kwargs['local_source'])));return [f'Fictional/Season 01/S01E{unit["episode"]:02}.mkv']
+            with patch.object(engine,'validate_file'),patch.object(engine,'import_files',side_effect=copy):SeasonPacks(engine).import_pack(db,job,'/data/downloads/pack',item)
+            self.assertEqual([n for n,_ in calls],[1,2]);self.assertTrue(all(f'S01E{n:02}' in path for n,path in calls));self.assertEqual(len(list(folder.iterdir())),2)
+            self.assertEqual(jobs.summary(request)['ready'],2);self.assertEqual(jobs.summary(request)['state'],'available')
+            # No partial publication when the pack manifest is incomplete.
+            (folder/'Fictional.S01E02.mkv').unlink()
+            with patch.object(engine,'import_files') as publish,self.assertRaises(InvalidDownload):SeasonPacks(engine).import_pack(db,job,'/data/downloads/pack',item)
+            publish.assert_not_called();db.close()
+    def test_path_escape_cannot_be_imported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db=sqlite3.connect(':memory:');Library(db);Jobs(db)
+            engine=Engine({'data_dir':directory,'engine':{'downloads_root':directory}},None)
+            with self.assertRaises(Exception):SeasonPacks(engine).import_pack(db,{'unit':json.dumps(self.unit)},'/etc',{})
+            db.close()

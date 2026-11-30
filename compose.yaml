@@ -1,0 +1,76 @@
+# Stories on Hand — prebuilt Docker Compose starter
+# Guide: https://storiesonhand.com/help#administrator-setup-checklist
+#
+# FIRST INSTALL:
+#   docker compose up -d                # pulls the image and prepares private folders
+#   Open http://localhost:18187          # guided setup starts in your browser
+#   Read the one-time code in ./data/setup-code.txt; it is consumed after setup.
+#
+# UPDATING: docker compose pull && docker compose up -d storiesonhand
+#   (keep ./config, ./data and ./testing; existing configuration is never overwritten)
+#
+# This file runs Stories on Hand only. Run Prowlarr, download clients and
+# Plex/Jellyfin/Emby separately and connect them in Settings.
+
+name: storiesonhand
+
+# Use latest for the current public beta. Pinned numbered builds are also available.
+
+services:
+  storiesonhand:
+    image: storiesonhand.com/storiesonhand/storiesonhand:latest
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:18187:8080"   # localhost only; use an HTTPS reverse proxy for other devices
+    volumes:
+      - ./config:/config:ro      # private configuration for older/CLI installs
+      - ./data:/data             # database, saved connections and guided-install settings
+      - ./testing:/testing       # sandbox where imports land by default
+
+      # ── YOUR MEDIA: two parent folders ────────────────────────────────
+      # Uncomment and change the host paths when ready. Private settings,
+      # the database and isolated testing above stay separate from media.
+      # The container user (1000:1000) needs read access to completed files
+      # and write access to your library parent.
+      # - /path/to/downloads:/downloads:ro
+      # - /path/to/library:/library:rw
+      #
+      # Settings → Library folders: recognize existing category folders or
+      # preview/create Movies, TV Shows, Books, Manga, etc. beneath /library.
+      # Imports remain isolated until an admin approves library writes.
+      # Settings → Connections: map each client's completed-download parent
+      # to /downloads. Plex/Emby/Jellyfin/readers use these same physical files.
+      # Updating an existing install? Keep all its existing mounts and data.
+      # Guide: https://storiesonhand.com/help#folders-and-existing-library-matching
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Automatic private-folder initializer; exits before the app starts. Only touches these folders;
+  # never add your media mounts here.
+  setup:
+    image: storiesonhand.com/storiesonhand/storiesonhand:latest
+    pull_policy: always
+    user: "0:0"
+    command: [python, -m, storiesonhand_web.bootstrap, --prepare]
+    network_mode: none
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - ./testing:/testing

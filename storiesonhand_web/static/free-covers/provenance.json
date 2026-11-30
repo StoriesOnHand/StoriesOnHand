@@ -1,0 +1,84 @@
+[
+  {
+    "id": "standard:jane-austen/pride-and-prejudice",
+    "file": "jane-austen_pride-and-prejudice.jpg",
+    "source": "https://standardebooks.org/images/covers/jane-austen_pride-and-prejudice/495dd49502f1fd5609a27a16f5af2f0a387accb4/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:mary-shelley/frankenstein",
+    "file": "mary-shelley_frankenstein.jpg",
+    "source": "https://standardebooks.org/images/covers/mary-shelley_frankenstein/a2a4d948cd6d7eaa6bd1ce223fe17e4380689b5a/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/mary-shelley/frankenstein",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:bram-stoker/dracula",
+    "file": "bram-stoker_dracula.jpg",
+    "source": "https://standardebooks.org/images/covers/bram-stoker_dracula/a02c17aca72aec342c861065c62cd25559a6d960/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/bram-stoker/dracula",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:h-g-wells/the-time-machine",
+    "file": "h-g-wells_the-time-machine.jpg",
+    "source": "https://standardebooks.org/images/covers/h-g-wells_the-time-machine/974914346ad9e79cf998605783ecd534716ce12c/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/h-g-wells/the-time-machine",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:h-g-wells/the-war-of-the-worlds",
+    "file": "h-g-wells_the-war-of-the-worlds.jpg",
+    "source": "https://standardebooks.org/images/covers/h-g-wells_the-war-of-the-worlds/12d577609d522c5326c06924c1540c00b7dd687d/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/h-g-wells/the-war-of-the-worlds",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:arthur-conan-doyle/a-study-in-scarlet",
+    "file": "arthur-conan-doyle_a-study-in-scarlet.jpg",
+    "source": "https://standardebooks.org/images/covers/arthur-conan-doyle_a-study-in-scarlet/44a3935fc9a56519dc626a81da840514406d8542/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/arthur-conan-doyle/a-study-in-scarlet",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:lewis-carroll/alices-adventures-in-wonderland",
+    "file": "lewis-carroll_alices-adventures-in-wonderland.jpg",
+    "source": "https://standardebooks.org/images/covers/lewis-carroll_alices-adventures-in-wonderland_john-tenniel/6646aa82efefe0c673971c9df73c778c6f87d383/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "standard:l-frank-baum/the-wonderful-wizard-of-oz",
+    "file": "l-frank-baum_the-wonderful-wizard-of-oz.jpg",
+    "source": "https://standardebooks.org/images/covers/l-frank-baum_the-wonderful-wizard-of-oz/c6d49ca7b4fa06dc810af9d820593612cc05df4d/cover.jpg",
+    "sourcePage": "https://standardebooks.org/ebooks/l-frank-baum/the-wonderful-wizard-of-oz",
+    "rights": "https://standardebooks.org/uncopyright",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "blender:big-buck-bunny",
+    "file": "big-buck-bunny.jpg",
+    "source": "https://peach.blender.org/wp-content/uploads/poster_bunny_big.jpg",
+    "sourcePage": "https://peach.blender.org/2007/12/fluffy-puffy-peach-posters/",
+    "rights": "https://creativecommons.org/licenses/by/3.0/",
+    "attribution": "Blender Foundation",
+    "retrieved": "2026-11-28"
+  },
+  {
+    "id": "blender:sintel",
+    "file": "sintel.jpg",
+    "source": "https://durian.blender.org/wp-content/uploads/2010/09/sintel_poster.jpg",
+    "sourcePage": "https://durian.blender.org/news/movie-poster/",
+    "rights": "https://creativecommons.org/licenses/by/3.0/",
+    "attribution": "Blender Foundation",
+    "retrieved": "2026-11-28"
+  }
+]

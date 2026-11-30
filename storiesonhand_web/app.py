@@ -1,0 +1,1830 @@
+"""Native Stories on Hand application with owner-authorized, isolated test acquisition."""
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from datetime import datetime,timedelta,timezone
+from functools import wraps
+from io import BytesIO
+import hmac
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from urllib.parse import urlsplit
+
+from flask import Flask, g, jsonify, request, session, send_file, redirect
+from werkzeug.exceptions import HTTPException
+import traceback
+from werkzeug.security import check_password_hash
+
+from storiesonhand_core.library import Library, Principal
+from storiesonhand_core.profiles import Profiles
+from storiesonhand_core.naming import Naming, TOKENS as NAMING_TOKENS
+from storiesonhand_core.accounts import Accounts,AuthSessions
+from .catalog import ALL_KINDS, Catalog, CatalogUnavailable, plain
+from .media_auth import MediaAuth,MediaAuthError
+from .engine import Engine
+from .services import ServiceError
+from storiesonhand_core.acquisition import Jobs
+from storiesonhand_core.languages import LanguagePreferences,LANGUAGES,MODES
+from .availability import Availability
+from storiesonhand_core.content_policy import ContentPolicies
+from .directory import UserDirectory
+from .connections import ConnectionSettings
+from .collections import Collections
+from .browse import Browse
+from .inventory import LibraryInventory
+from .search import ProgressiveSearch
+from .library_delivery import LibraryDelivery
+from .library_removal import LibraryRemoval,SCHEMA as REMOVAL_SCHEMA,retired
+from .migration import HistoryMigration
+from storiesonhand_core.history import imported_summary
+from storiesonhand_core.reading_history import summary as reading_history_summary
+from storiesonhand_core.seasons import SeasonRequests,includes as season_included
+from storiesonhand_core.community import Community,SCHEMA as COMMUNITY_SCHEMA,ISSUE_TYPES
+from .readers import public_readers,reading_targets
+from .reader_accounts import ReaderAccounts,ReaderWorker,PROVIDERS as READER_PROVIDERS,SCHEMA as READER_ACCOUNT_SCHEMA
+from .addresses import valid_url
+from storiesonhand_core.privileges import initialize as initialize_privileges,allows as privilege,capabilities
+from .instance_settings import InstanceSettings
+
+ROOT = Path(__file__).resolve().parent
+OWNER_SESSION_SECONDS = 7 * 24 * 3600
+
+
+def owner_token_hash(token):
+    return hashlib.sha256(('storiesonhand-owner-session\0'+token).encode()).hexdigest()
+
+
+def create_app(configuration=None, *, catalog=None, media_auth=None):
+    if configuration is None:
+        path=Path(os.environ.get('STORIESONHAND_CONFIG','/config/settings.json'))
+        data=Path(os.environ.get('STORIESONHAND_DATA_DIR','/data'))
+        if not path.is_file():path=data/'settings.json'
+        if not path.is_file():
+            from .first_run import FirstRun
+            return FirstRun(data,lambda config:create_app(config,catalog=catalog,media_auth=media_auth))
+        configuration=json.loads(path.read_text(encoding='utf-8'))
+    config=configuration
+    data = Path(config.get('data_dir', '/data'))
+    data.mkdir(parents=True, exist_ok=True)
+    connection_settings=ConnectionSettings(config,data)
+    instance_settings=InstanceSettings(config)
+    app = Flask(__name__, static_folder=str(ROOT / 'static'), static_url_path='/assets')
+    public_origins = {value.rstrip('/') for value in [config['public_url'], *config.get('public_url_aliases', [])]}
+    public_hosts = {urlsplit(value).hostname for value in public_origins}
+    public_https = urlsplit(config['public_url']).scheme == 'https'
+    alias_hosts = {urlsplit(value).hostname for value in config.get('public_url_aliases', [])} - {urlsplit(config['public_url']).hostname}
+    app.config.update(SECRET_KEY=config['session_secret'], SESSION_COOKIE_NAME='gather_session',
+                      SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=not (urlsplit(config['public_url']).scheme=='http' and urlsplit(config['public_url']).hostname in ('localhost','127.0.0.1')),
+                      SESSION_COOKIE_SAMESITE='Lax', PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+                      MAX_CONTENT_LENGTH=65536, TRUSTED_HOSTS=[*public_hosts,'localhost', '127.0.0.1', *config.get('trusted_hosts',[])])
+    owner = config['owner']
+    catalogs = catalog or Catalog(config)
+    searches = ProgressiveSearch(catalogs) if isinstance(catalogs,Catalog) else None
+    browsing=Browse(config,catalogs)
+    collection_catalog=Collections(config,catalogs)
+    media=media_auth or MediaAuth(config)
+    pending_pins={}
+    attempts, attempt_lock = defaultdict(deque), threading.Lock()
+    database = data / 'gather.sqlite3'
+    with closing(sqlite3.connect(database)) as connection:
+        Library(connection)
+        Accounts(connection,owner)
+        initialize_privileges(connection)
+        Jobs(connection)
+        connection.executescript(COMMUNITY_SCHEMA)
+        connection.executescript(REMOVAL_SCHEMA)
+        connection.executescript(READER_ACCOUNT_SCHEMA)
+        ContentPolicies(connection)
+        connection.execute('CREATE TABLE IF NOT EXISTS taste_feedback(user_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,value INTEGER NOT NULL CHECK(value IN (-1,1)),PRIMARY KEY(user_id,catalog_id))')
+        connection.execute('CREATE TABLE IF NOT EXISTS request_state(request_id INTEGER PRIMARY KEY REFERENCES request(id),state TEXT NOT NULL,origin TEXT NOT NULL)')
+        connection.execute('CREATE TABLE IF NOT EXISTS owner_session(token_hash TEXT PRIMARY KEY,created REAL NOT NULL,seen REAL NOT NULL)')
+        # Changing the owner password in settings signs out every owner session.
+        fingerprint=hashlib.sha256(('storiesonhand-owner-password\0'+str(owner.get('password_hash',''))).encode()).hexdigest()
+        stored=connection.execute("SELECT value FROM engine_setting WHERE key='owner-password-fingerprint'").fetchone()
+        if not stored or stored[0]!=fingerprint:
+            connection.execute('DELETE FROM owner_session')
+            connection.execute("INSERT INTO engine_setting(key,value) VALUES('owner-password-fingerprint',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(fingerprint,))
+        connection.execute('DELETE FROM owner_session WHERE created<?',(time.time()-OWNER_SESSION_SECONDS,))
+        connection.commit()  # journal_mode cannot change inside an open transaction
+        connection.execute('PRAGMA journal_mode=WAL')
+        connection.commit()
+        native_sources=connection.execute("SELECT value FROM engine_setting WHERE key='native-reading-sources'").fetchone()
+        if native_sources:
+            selected=json.loads(native_sources[0]);config['native_reading_sources']=[v for v in selected if v in ('webtoon','toonily','mangadex')]
+    from .library_setup import LibrarySetup,register as register_library_setup
+    library_setup=LibrarySetup(config)
+    inventory=LibraryInventory(config)
+    inventory.start()
+    engine=Engine(config,catalogs,inventory)
+    library_setup.engine=engine
+    engine.start()
+    directory=UserDirectory(config)
+    directory.start()
+    reader_worker=ReaderWorker(config)
+    reader_worker.start()
+    migration=HistoryMigration(config,catalogs)
+
+    def downloads_enabled():return bool(config.get('engine',{}).get('configured') and Jobs(db()).enabled())
+
+    def owned_request(identity,*,manage=False):
+        principal=account()
+        row=db().execute('SELECT * FROM request WHERE id=?',(identity,)).fetchone()
+        if row is None:return None
+        if row['owner_id']!=principal.id and not (principal.is_admin or manage and privilege(db(),principal,'requests.manage')):
+            raise MediaAuthError('This request belongs to another account.',403)
+        item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
+        if not filter_content([item]):raise PermissionError('Content is unavailable for this account')
+        return row
+
+    def db():
+        if 'db' not in g:
+            g.db = sqlite3.connect(database, timeout=10)
+            g.library = Library(g.db)
+            g.accounts = Accounts(g.db,owner)
+            g.auth_sessions = AuthSessions(g.db,config['session_secret'])
+            g.content_policies=ContentPolicies(g.db)
+        return g.db
+
+    def job_service():
+        if not hasattr(g,'jobs'):g.jobs=Jobs(db())
+        return g.jobs
+
+    def reader_accounts():return ReaderAccounts(config,db())
+
+    def service_links():
+        result=[]
+        for key,value in config.get('services',{}).items():
+            try:url=valid_url(value.get('public_url'))
+            except ValueError:continue
+            result.append({'name':value.get('name',key.replace('_',' ').title()),'url':url})
+        return result
+
+    def request_summary(identity,item):
+        from storiesonhand_core.request_policy import state as approval_state
+        approval=approval_state(db(),identity)
+        if approval!='approved':return {'state':approval,'approval':approval,'progress':0,'message':'Waiting for administrator approval.' if approval=='pending' else 'An administrator declined this request.','total':0,'ready':0}
+        summary=job_service().summary(identity)
+        summary['retryImport']=bool(engine.import_retry_jobs(db(),identity))
+        if summary['state']=='saved':
+            historical=imported_summary(db(),identity,item,inventory)
+            if historical is None:historical=reading_history_summary(db(),identity,item,inventory)
+            if historical is not None:return historical
+        return summary
+
+    def history_paths(row):
+        if not db().execute('SELECT 1 FROM history_import WHERE request_id=? UNION ALL SELECT 1 FROM reading_history_import WHERE request_id=?',(row['id'],row['id'])).fetchone():return []
+        item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
+        roots=[Path(config.get('engine',{}).get(key,default)).resolve() for key,default in (('existing_root','/existing'),('library_root','/library'))]
+        paths=[]
+        for value in inventory.matches(item):
+            path=Path(value).resolve()
+            if path.is_file() and any(path.is_relative_to(root) for root in roots):paths.append(path)
+        return sorted(set(paths),key=str)
+
+    def request_dates(identity,created):
+        dates=[created]
+        dates.extend(row[0] for row in db().execute('SELECT created_at FROM history_import WHERE request_id=? UNION ALL SELECT created_at FROM reading_history_import WHERE request_id=?',(identity,identity)))
+        return {'requested_at':min(dates),'last_requested_at':max(dates)}
+
+    def page_requests(rows,principal,kind,owner_filter=None):
+        if 'page' not in request.args:return rows,{},None
+        page=int(request.args.get('page',1));size=int(request.args.get('per_page',40))
+        if not 1<=page<=10000 or not 1<=size<=100:raise ValueError('Choose a valid request page.')
+        metadata={}
+        for start in range(0,len(rows),900):
+            ids=[row['id'] for row in rows[start:start+900]]
+            for row in db().execute('SELECT r.id,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id IN ('+','.join('?' for _ in ids)+')',ids):metadata[row['id']]=json.loads(row['metadata'])
+        allowed_refs={item['ref'] for item in filter_content(list(metadata.values()))}
+        rows=[row for row in rows if metadata[row['id']]['ref'] in allowed_refs]
+        by_id={row['id']:row for row in rows};grouped=set();units=[]
+        all_scope=(request.args.get('scope')=='all' or owner_filter is not None) and privilege(db(),principal,'requests.view')
+        for group in db().execute('''SELECT g.id,g.owner_id,c.metadata FROM collection_request g JOIN catalog c ON c.id=g.root_catalog_id
+                WHERE (? OR g.owner_id=?)''',(all_scope,principal.id)):
+            if owner_filter and group['owner_id']!=owner_filter:continue
+            root=json.loads(group['metadata'])
+            if kind and kind not in root.get('categories',[root['kind']]):continue
+            if not filter_content([root]):continue
+            members={r[0] for r in db().execute('SELECT request_id FROM collection_request_member WHERE group_id=?',(group['id'],))}&set(by_id)
+            if members:
+                grouped.update(members);units.append((max(by_id[i]['created_at'] for i in members),group['id'],members,True))
+        units.extend((row['created_at'],row['id'],{row['id']},False) for row in rows if row['id'] not in grouped)
+        units.sort(key=lambda unit:(unit[0],unit[1]),reverse=True)
+        pages=max(1,(len(units)+size-1)//size);page=min(page,pages);offset=(page-1)*size
+        selected=units[offset:offset+size];chosen=set().union(*(unit[2] for unit in selected))
+        selected_groups={unit[1] for unit in selected if len(unit)>3 and unit[3]}
+        return [row for row in rows if row['id'] in chosen],{'page':page,'perPage':size,'hasMore':offset+size<len(units),'total':len(units),'totalPages':pages},selected_groups
+
+    def filter_content(items):
+        db();policy=g.content_policies.get(account().id)
+        blocked=Community(db()).blocks()
+        candidates=[item for item in items if item.get('ref') not in blocked and g.content_policies.categories_allowed(policy,item)]
+        if policy['age'] is None and not policy['movieRating'] and not policy['tvRating']:
+            return [item for item in candidates if g.content_policies.permits(policy,item)]
+        # Fetch only public rating metadata in worker threads; all account and
+        # SQLite policy decisions stay in the request thread.
+        def rated(item):
+            if item['kind'] in ('movie','tv','anime') and (policy['movieRating'] if item['kind']=='movie' else policy['tvRating']) and (not item.get('usRatingChecked') or item.get('usRatingCheckedAt',0)<time.time()-3600):
+                try:return catalogs.details(item)
+                except CatalogUnavailable:return None
+            return item
+        with ThreadPoolExecutor(max_workers=8) as pool:enriched=list(pool.map(rated,candidates))
+        from storiesonhand_core.privileges import active
+        if not active(db(),account()):raise PermissionError()
+        policy=g.content_policies.get(account().id);blocked=Community(db()).blocks()
+        return [item for item in enriched if item is not None and item.get('ref') not in blocked and g.content_policies.categories_allowed(policy,item) and g.content_policies.permits(policy,item)]
+
+    def mature_allowed():
+        # Per-account grant that lets a family-only reading source (Toonily)
+        # return mature titles for this user only.
+        db();return bool(g.content_policies.get(account().id)['matureSources'])
+
+    def catalog_item(identity):
+        row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row:raise ValueError('Choose an existing title.')
+        item=json.loads(row[0])
+        if not filter_content([item]):raise PermissionError()
+        return item
+
+    def remember(items):
+        db()
+        if not hasattr(g,'availability'):g.availability=Availability(config,db(),inventory)
+        result = []
+        with db():
+            for item in items:
+                item={key:value for key,value in item.items() if key not in ('inLibrary','availability','requestedGlobally')}
+                identity = g.library.catalog(kind=item['kind'], provider=item['provider'],
+                                             provider_id=item['providerId'], title=item['title'], metadata=item,commit=False)
+                stored=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
+                if stored.get('provider')=='suwayomi':stored['cover']=f'/api/catalog/{identity}/cover'
+                result.append(dict(stored, catalogId=identity,**g.availability.get(stored,identity)))
+        return result
+
+    def account():
+        user=load_user()
+        if not user:raise MediaAuthError('Please sign in to Stories on Hand.',401)
+        return Principal(user['id'],can_request=bool(user['can_request']),is_admin=bool(user['is_admin']))
+
+    def load_user():
+        if hasattr(g,'current_user'):return g.current_user
+        identity=session.get('user_id')
+        if type(identity) is not int:return None
+        db()
+        user=g.accounts.get(identity)
+        if not user or user['disabled']:
+            session.clear();return None
+        proof=session.get('media_session')
+        if proof:
+            record=g.auth_sessions.get(proof,identity)
+            if not record:
+                session.clear();return None
+            if time.time()-record['checked']>=300:
+                try:
+                    if not media.validate(record['identity']):raise MediaAuthError()
+                except MediaAuthError as error:
+                    if error.status in (401,403):
+                        g.auth_sessions.delete(proof);session.clear();return None
+                    raise
+                g.auth_sessions.checked(proof)
+        elif identity!=1:
+            session.clear();return None
+        else:
+            token=session.get('owner_session')
+            row=db().execute('SELECT created,seen FROM owner_session WHERE token_hash=?',(owner_token_hash(token),)).fetchone() if isinstance(token,str) else None
+            now=time.time()
+            if not row or row[0]<now-OWNER_SESSION_SECONDS:
+                session.clear();return None
+            if now-row[1]>=300:
+                with db():db().execute('UPDATE owner_session SET seen=? WHERE token_hash=?',(now,owner_token_hash(token)))
+        g.current_user=user
+        LanguagePreferences(db()).detect(identity,request.headers.get('Accept-Language'))
+        return user
+
+    def complete_media(identity):
+        db()
+        user=g.accounts.external(identity['provider'],identity['server_id'],identity['remote_id'],identity['name'],
+                                 owner_bindings=config.get('owner_bindings',[]))
+        proof=g.auth_sessions.create(user['id'],identity)
+        session.clear();session['user_id']=user['id'];session['media_session']=proof
+        session['csrf']=secrets.token_urlsafe(24);session.permanent=True
+        return jsonify(ok=True,csrf=session['csrf'])
+
+    def authenticated(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            if not load_user():
+                return jsonify(message='Please sign in to Stories on Hand.'), 401
+            return view(*args, **kwargs)
+        return wrapper
+
+    def administrator(view):
+        @wraps(view)
+        @authenticated
+        def wrapper(*args, **kwargs):
+            live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
+            if not live or not live['is_admin'] or live['disabled'] or live['merged_into'] is not None:
+                return jsonify(message='Administrator access is required.'), 403
+            return view(*args, **kwargs)
+        return wrapper
+
+    def delegated(capability):
+        def decorate(view):
+            @wraps(view)
+            @authenticated
+            def wrapper(*args,**kwargs):
+                if not privilege(db(),account(),capability):raise PermissionError('This delegated permission is required.')
+                return view(*args,**kwargs)
+            return wrapper
+        return decorate
+
+    @app.before_request
+    def protect_changes():
+        if (request.method in ('GET', 'HEAD') and request.host.split(':')[0] in alias_hosts
+                and not request.path.startswith('/api/') and request.path != '/health'):
+            path = request.full_path if request.query_string else request.path
+            return redirect(config['public_url'].rstrip('/') + path, code=308)
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            origin = request.headers.get('Origin')
+            if origin and origin.rstrip('/') not in public_origins:
+                return jsonify(message='This request did not come from Stories on Hand.'), 403
+            expected = session.get('csrf', '')
+            provided = request.headers.get('X-CSRF-Token', '')
+            if not expected or not hmac.compare_digest(expected, provided):
+                return jsonify(message='Please refresh Stories on Hand and try again.'), 403
+            if not request.is_json:
+                return jsonify(message='A JSON request is required.'), 415
+            if not isinstance(request.get_json(silent=True),dict):
+                return jsonify(message='A JSON object is required.'),400
+
+    @app.after_request
+    def headers(response):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        if public_https:
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        cover_response=bool(re.fullmatch(r'/api/catalog/\d+/cover',request.path) and response.status_code in (200,304))
+        response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') else 'no-cache'
+        if cover_response:response.vary.add('Cookie')
+        return response
+
+    @app.teardown_appcontext
+    def close_database(error):
+        connection = g.pop('db', None)
+        if connection is not None:
+            connection.close()
+
+    @app.errorhandler(Exception)
+    def safe_error(error):
+        from .diagnostics import ACTIONS
+        action=request.endpoint if request.endpoint in ACTIONS else 'request'
+        component=(request.view_args or {}).get('key')
+        if isinstance(error,ServiceError):
+            code='storage.permission' if action in ('create_folder','update_folder','setup_apply','setup_preview','storage_save','setup_status') else 'service.failed' if action in ('save_connection','test_connection') else 'app.check_failed'
+            reference=engine.events.record(code,error,component=component,action=action)
+            return jsonify(message=str(error) or 'The connection is unavailable.',reference=reference),422
+        if isinstance(error,PermissionError):return jsonify(message='You do not have permission for this action.'),403
+        if isinstance(error,MediaAuthError):return jsonify(message=error.message),error.status
+        if isinstance(error, HTTPException):
+            if (error.code==404 and request.method in ('GET','HEAD')
+                    and not request.path.startswith(('/api','/assets'))
+                    and 'text/html' in request.headers.get('Accept','')):
+                # Saved links from the previous application are browser
+                # navigation, not JSON API calls. Never follow a supplied URL.
+                return redirect('/',code=302)
+            return jsonify(message='The requested page or operation is unavailable.'), error.code
+        if isinstance(error, (ValueError, TypeError)):
+            if isinstance(error, TypeError):
+                # Usually a programming error rather than bad input: record where
+                # it happened (never the values) so it is not silently hidden.
+                frame = traceback.extract_tb(error.__traceback__)[-1] if error.__traceback__ else None
+                app.logger.warning('Rejected request after TypeError at %s:%s in %s', Path(frame.filename).name if frame else '?', frame.lineno if frame else '?', frame.name if frame else '?')
+                reference=engine.events.record('app.invalid_type',error,action=action)
+                return jsonify(message='The app could not process this action. Refresh and try again; report the reference if it repeats.',reference=reference),400
+            return jsonify(message='Please check your selection and try again.'), 400
+        if isinstance(error, CatalogUnavailable):
+            reference=engine.events.record('catalog.failed',error,component='catalog',action=action)
+            return jsonify(message='This catalog is temporarily unavailable. Please try again.',reference=reference), 503
+        app.logger.error('Stories on Hand operation failed (%s); private diagnostic values suppressed', type(error).__name__)
+        reference=engine.events.record('app.failed',error,action=action)
+        return jsonify(message='Stories on Hand could not complete that operation. Refresh and check its status before trying again.',reference=reference), 500
+
+    @app.get('/')
+    @app.get('/login')
+    @app.get('/login/')
+    @app.get('/login/<path:legacy>')
+    @app.get('/discover')
+    @app.get('/discover/')
+    @app.get('/discover/<path:legacy>')
+    @app.get('/search')
+    @app.get('/free')
+    @app.get('/charts')
+    @app.get('/explore')
+    @app.get('/requests')
+    @app.get('/library')
+    @app.get('/watchlist')
+    @app.get('/notifications')
+    @app.get('/issues')
+    @app.get('/settings')
+    @app.get('/settings/updates')
+    @app.get('/settings/profiles')
+    @app.get('/settings/server')
+    @app.get('/settings/policies')
+    @app.get('/settings/notification-settings')
+    @app.get('/settings/notifications-admin')
+    @app.get('/settings/setup')
+    @app.get('/setup')
+    @app.get('/settings/libraries')
+    @app.get('/settings/users')
+    @app.get('/settings/migration')
+    @app.get('/settings/activity')
+    @app.get('/settings/blocklist')
+    @app.get('/settings/instance')
+    @app.get('/calendar')
+    @app.get('/wanted')
+    @app.get('/backups')
+    @app.get('/lists')
+    def index(legacy=None):
+        return app.send_static_file('index.html')
+
+    @app.get('/health')
+    def health():
+        return jsonify(ok=True, mode='shared-library-test' if config.get('engine',{}).get('import_mode')=='shared-library' else 'isolated-test')
+
+    @app.get('/license')
+    def license_text():
+        path=ROOT.parent/'legal/LICENSE'
+        if not path.is_file():path=ROOT.parent/'LICENSE'
+        return send_file(path,mimetype='text/plain') if path.is_file() else ('License unavailable in this build.',404)
+
+    @app.get('/api/source')
+    @authenticated
+    def source_offer():
+        path=ROOT.parent/'source-offer.tar.gz'
+        if not path.is_file():return jsonify(message='This development build has no packaged source. Ask its operator for the matching source.'),404
+        return send_file(path,mimetype='application/gzip',as_attachment=True,download_name='storiesonhand-source.tar.gz')
+
+    @app.get('/disclaimer')
+    def disclaimer_text():
+        path=ROOT.parent/'legal/DISCLAIMER.md'
+        if not path.is_file():path=ROOT.parent/'DISCLAIMER.md'
+        return send_file(path,mimetype='text/plain') if path.is_file() else ('Responsible-use notice unavailable in this build.',404)
+
+    @app.get('/api/session')
+    def get_session():
+        user=load_user()
+        if 'csrf' not in session:
+            session['csrf'] = secrets.token_urlsafe(24)
+        return jsonify(user={'id':user['id'],'name':user['display_name'],'username':user['username'],'admin':bool(user['is_admin']),
+                            'capabilities':capabilities(db(),account())}
+                       if user else None, providers=media.enabled(),csrf=session['csrf'],testing=False,downloadsEnabled=downloads_enabled(),
+                       setupRequired=bool(user and user['is_admin'] and onboarding_required(db(),config)),sharedLibrary=config.get('engine',{}).get('import_mode')=='shared-library',readingLibraries=public_readers(config) if user else [],nativeReadingSources=config.get('native_reading_sources',[]) if user else [],contentPolicy=g.content_policies.get(user['id']) if user else None,instance=instance_settings.public())
+
+    @app.post('/api/login')
+    def login():
+        body = request.get_json(silent=True) or {}
+        # Rate-limit by client address (the real client when trusted_proxy_hops
+        # is configured) and by username, so one noisy client cannot lock out
+        # every other visitor arriving through the same reverse proxy.
+        address = request.remote_addr or 'unknown'
+        name = body.get('username') if isinstance(body.get('username'), str) else ''
+        keys = ('login:'+address+':'+name.casefold()[:256], 'login-client:'+address)
+        now = time.monotonic()
+        with attempt_lock:
+            if len(attempts) > 1000:
+                for key in list(attempts):
+                    if not attempts[key] or attempts[key][-1] < now - 900:
+                        attempts.pop(key)
+            for key, limit in zip(keys, (10, 30)):
+                history = attempts[key]
+                while history and history[0] < now - 900:
+                    history.popleft()
+                if len(history) >= limit:
+                    return jsonify(message='Too many sign-in attempts. Please try again in 15 minutes.'), 429
+            for key in keys:attempts[key].append(now)
+        password = body.get('password')
+        if not isinstance(password, str) or len(password) > 256:
+            return jsonify(message='The username or password was not recognized.'), 401
+        valid = check_password_hash(owner['password_hash'], password)
+        username = body.get('username')
+        if not valid or not isinstance(username, str) or username.casefold() != owner['username'].casefold():
+            return jsonify(message='The username or password was not recognized.'), 401
+        with attempt_lock:
+            attempts.pop(keys[0], None)
+        token = secrets.token_urlsafe(32)
+        with db():
+            db().execute('DELETE FROM owner_session WHERE created<?', (time.time()-OWNER_SESSION_SECONDS,))
+            db().execute('INSERT INTO owner_session VALUES(?,?,?)', (owner_token_hash(token), time.time(), time.time()))
+        session.clear()
+        session['user_id'] = 1
+        session['owner_session'] = token
+        session['csrf'] = secrets.token_urlsafe(24)
+        session.permanent = True
+        return jsonify(ok=True, csrf=session['csrf'])
+
+    @app.post('/api/logout')
+    @authenticated
+    def logout():
+        if session.get('media_session'):
+            db();g.auth_sessions.delete(session['media_session'])
+        if isinstance(session.get('owner_session'),str):
+            with db():db().execute('DELETE FROM owner_session WHERE token_hash=?',(owner_token_hash(session['owner_session']),))
+        session.clear()
+        return jsonify(ok=True)
+
+    def media_rate_limit(scope='media',username=None):
+        address=request.remote_addr or 'unknown'
+        # Media sign-in is keyed by client and username so one client's typos
+        # cannot lock every other visitor out; other scopes keep one key.
+        keys=[(scope+'-client:'+address,30),(scope+':'+address+':'+username.strip().casefold()[:128],10)] if isinstance(username,str) else [(scope+':'+address,10)]
+        now=time.monotonic()
+        with attempt_lock:
+            for key,limit in keys:
+                history=attempts[key]
+                while history and history[0]<now-900:history.popleft()
+                if len(history)>=limit:raise MediaAuthError('Too many sign-in attempts. Please try again in 15 minutes.',429)
+            for key,_ in keys:attempts[key].append(now)
+
+    @app.post('/api/auth/media/<provider>')
+    def media_login(provider):
+        if session.get('user_id'):return jsonify(message='Sign out before switching accounts.'),409
+        body=request.get_json(silent=True) or {}
+        media_rate_limit(username=body.get('username'))
+        return complete_media(media.authenticate(provider,body.get('username'),body.get('password')))
+
+    @app.post('/api/auth/plex/start')
+    def plex_start():
+        if session.get('user_id'):return jsonify(message='Sign out before switching accounts.'),409
+        media_rate_limit()
+        now=time.monotonic()
+        for identity,value in list(pending_pins.items()):
+            if value['expires']<now:pending_pins.pop(identity,None)
+        if len(pending_pins)>=500:raise MediaAuthError('Please try signing in again shortly.',429)
+        proof=secrets.token_urlsafe(24)
+        pin=media.start_plex()
+        pending_pins[proof]={'pin_id':pin['pin_id'],'expires':now+300}
+        session['plex_flow']=proof
+        return jsonify(authorizationUrl=pin['authorization_url'])
+
+    @app.post('/api/auth/plex/complete')
+    def plex_complete():
+        flow=session.get('plex_flow')
+        record=pending_pins.get(flow)
+        if not record or record['expires']<time.monotonic():
+            raise MediaAuthError('Plex sign-in expired. Please try again.',401)
+        identity=media.finish_plex(record['pin_id'])
+        if identity is None:return jsonify(pending=True)
+        pending_pins.pop(flow,None)
+        return complete_media(identity)
+
+    @app.get('/api/free-sources')
+    @authenticated
+    def free_sources():
+        from storiesonhand_core.free_sources import catalog as free_catalog,response
+        rows=free_catalog(request.args.get('q','').strip(),request.args.get('kind','all'))
+        db();policy=g.content_policies.get(account().id);blocked=Community(db()).blocks()
+        return jsonify(response([row for row in rows if row['ref'] not in blocked and g.content_policies.permits(policy,row)]))
+
+    @app.get('/api/free-catalog')
+    @authenticated
+    def free_catalog_search():
+        from .free_catalog import FreeCatalog
+        data=FreeCatalog(catalogs).browse(request.args.get('source','standard'),request.args.get('q','').strip(),
+            int(request.args.get('page','1')),LanguagePreferences(db()).policy(account().id)['language'])
+        policy=g.content_policies.get(account().id);blocked=Community(db()).blocks()
+        data['items']=[row for row in data['items'] if row['ref'] not in blocked and g.content_policies.permits(policy,row)]
+        status=Availability(config,db(),inventory)
+        for item in data['items']:
+            stored=db().execute('SELECT id FROM catalog WHERE kind=? AND provider=? AND provider_id=?',(item['kind'],'free-source',item['providerId'])).fetchone()
+            if stored:item.update(status.get(item,stored[0]))
+        return jsonify(data)
+
+    @app.post('/api/free-catalog/request')
+    @authenticated
+    def request_free_edition():
+        from .free_catalog import FreeCatalog
+        from .catalog import destination
+        from storiesonhand_core.request_policy import allowed,state as approval_state
+        body=request.get_json(silent=True) or {}
+        if not isinstance(body,dict) or set(body)-{'id','rightsConfirmed'} or body.get('rightsConfirmed') is not True:
+            raise ValueError('Review the source’s rights and confirm permission for your country before downloading.')
+        item,_=FreeCatalog(catalogs).resolve(body.get('id'))
+        if not filter_content([item]):raise PermissionError('This edition is unavailable under your content settings.')
+        item['destination']=destination(item)
+        identity=g.library.catalog(kind=item['kind'],provider=item['provider'],provider_id=item['providerId'],title=item['title'],metadata=item)
+        with engine.lock:
+            request_id=g.library.request(account(),identity)
+            with db():db().execute('''INSERT INTO free_request_rights VALUES(?,?,?,?) ON CONFLICT(request_id)
+                DO UPDATE SET source_id=excluded.source_id,rights_url=excluded.rights_url,confirmed_at=excluded.confirmed_at''',
+                (request_id,item['providerId'],item['rightsUrl'],time.time()))
+            with db():db().execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING",(request_id,))
+            enabled=downloads_enabled();approved=allowed(db(),request_id)
+            if enabled and approved:engine.enqueue(request_id,dict(item,catalogId=identity))
+        return jsonify(id=request_id,status='queued' if enabled and approved else 'saved' if approved else approval_state(db(),request_id),
+                       message='Free edition queued from its publisher.' if enabled and approved else 'Free edition saved. Acquisition is paused.' if approved else 'Free edition is waiting for administrator approval.'),201
+
+    @app.get('/api/search')
+    @authenticated
+    def search():
+        query = request.args.get('q', '').strip()
+        if not 2 <= len(query) <= 150:
+            return jsonify(message='Enter at least two characters to search.'), 400
+        if request.args.get('progressive')=='1' and searches is not None:
+            flow=request.args.get('flow','')
+            if not re.fullmatch(r'[A-Za-z0-9-]{0,64}',flow):raise ValueError('Refresh search and try again.')
+            result=searches.snapshot(account().id,query,request.args.get('kind','all'),allow_mature=mature_allowed(),since=request.args.get('since'),flow=flow)
+        else:
+            result = catalogs.search(query, request.args.get('kind', 'all'), allow_mature=mature_allowed())
+        result['items'] = remember(filter_content(result['items'])) if result['items'] else []
+        return jsonify(result)
+
+    @app.get('/api/discover')
+    @authenticated
+    def discover():
+        kind = request.args.get('kind', 'movie')
+        if kind not in ALL_KINDS:
+            return jsonify(message='Choose a media type.'), 400
+        principal=account();connection=db()
+        history=[json.loads(row[0]) for row in connection.execute('''SELECT c.metadata FROM catalog c JOIN request r
+                  ON r.catalog_id=c.id WHERE r.owner_id=? ORDER BY r.id''',(principal.id,))]
+        # Legacy histories are linked only by verified provider/server/account IDs.
+        # The local owner may use its explicitly staged owner bindings too.
+        linked={tuple(row) for row in connection.execute('SELECT provider,server_id,remote_id FROM media_identity WHERE user_id=?',(principal.id,))}
+        if principal.id==1:
+            linked.update((entry['provider'],entry['server_id'],entry['remote_id']) for entry in config.get('owner_bindings',[]))
+        imported_reading_refs={json.loads(row[0]).get('sourceRef') for row in connection.execute('SELECT h.details FROM reading_history_import h JOIN request r ON r.id=h.request_id WHERE r.owner_id=?',(principal.id,))}
+        for legacy in config.get('legacy_histories',[]):
+            if (legacy['provider'],legacy['server_id'],legacy['remote_id']) in linked:
+                history.extend(entry for entry in legacy.get('items',[]) if entry.get('ref') not in imported_reading_refs)
+        unique_history=[];seen_history=set()
+        for entry in history:
+            key=(entry.get('provider'),'tv' if entry.get('kind')=='anime' else entry.get('kind'),entry.get('providerId')) if entry.get('providerId') else entry.get('ref')
+            if key not in seen_history:seen_history.add(key);unique_history.append(entry)
+        history=unique_history
+        for row in connection.execute('SELECT c.metadata,f.value FROM taste_feedback f JOIN catalog c ON c.id=f.catalog_id WHERE f.user_id=?',(principal.id,)):
+            history=[item for item in history if item.get('ref')!=json.loads(row[0]).get('ref')]
+            history.append(dict(json.loads(row[0]),feedback=row[1]))
+        preferences=g.accounts.preferences(principal.id)
+        personalized=False
+        if history and preferences.get('recommendationsEnabled',True) and hasattr(catalogs,'recommend'):
+            items,personalized=catalogs.recommend(principal.id,history,kind,hide_requested=preferences.get('hideRequested',True),allow_mature=mature_allowed())
+        else:
+            items=catalogs.cached(('discover-api',kind,mature_allowed()),lambda:catalogs.discover(kind,allow_mature=mature_allowed()),ttl=1800)
+        label={'movie':'movies','tv':'shows','anime':'anime','book':'books','audiobook':'audiobooks','manga':'manga','manhwa':'manhwa','comic':'comics','webtoon':'webtoons'}[kind]
+        def matches(saved):
+            # Explanations are per member and per response; they are never
+            # written into the shared catalog metadata.
+            if not personalized:return {}
+            from storiesonhand_core.taste import explain,identity as taste_identity
+            reasons=explain(saved,history)
+            return {str(item['catalogId']):reasons[taste_identity(item)] for item in saved if taste_identity(item) in reasons}
+        if 'page' in request.args:
+            page=int(request.args.get('page',1));size=int(request.args.get('per_page',48))
+            if not 1<=page<=20 or not 12<=size<=60:raise ValueError('Choose a valid catalog page.')
+            pool=browsing.expanded(kind,history if preferences.get('recommendationsEnabled',True) else [],principal.id,items,
+                hide_requested=preferences.get('hideRequested',True),allow_mature=mature_allowed())
+            allowed=filter_content(pool);offset=(page-1)*size;saved=remember(allowed[offset:offset+size])
+            return jsonify(items=saved,matches=matches(saved),personalized=personalized,page=page,
+                hasMore=offset+size<len(allowed),total=len(allowed),title='Picked for you' if personalized else 'Popular '+label)
+        saved=remember(filter_content(items))
+        return jsonify(items=saved,matches=matches(saved),personalized=personalized,
+                       title='Picked for you · '+label if personalized else 'Popular '+label,
+                       description='Based on your own requests and feedback.' if personalized else 'Explore the catalog.')
+
+    @app.get('/api/charts/regions')
+    @authenticated
+    def chart_regions():
+        return jsonify(items=browsing.regions())
+
+    @app.get('/api/charts')
+    @authenticated
+    def charts():
+        kind=request.args.get('kind','movie');region=request.args.get('region','world')
+        if kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+        data=browsing.chart(kind,region)
+        ranked=filter_content([dict(item,chartRank=index+1) for index,item in enumerate(data['items'][:50])])
+        # Rankings belong to this chart response, never shared catalog metadata.
+        saved=remember([{key:value for key,value in item.items() if key!='chartRank'} for item in ranked])
+        for item,ranking in zip(saved,ranked):item['chartRank']=ranking['chartRank']
+        return jsonify(**{key:value for key,value in data.items() if key!='items'},items=saved,limit=50)
+
+    @app.post('/api/feedback')
+    @authenticated
+    def taste_feedback():
+        body=request.get_json(silent=True) or {}
+        identity,value=body.get('catalogId'),body.get('value')
+        if type(identity) is not int or type(value) is not int or value not in (-1,1):
+            return jsonify(message='Choose a title and a preference.'),400
+        connection=db()
+        if not connection.execute('SELECT 1 FROM catalog WHERE id=?',(identity,)).fetchone():
+            return jsonify(message='Search for this title again.'),404
+        metadata=json.loads(connection.execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
+        if not filter_content([metadata]):raise PermissionError()
+        with connection:
+            connection.execute('INSERT INTO taste_feedback VALUES(?,?,?) ON CONFLICT(user_id,catalog_id) DO UPDATE SET value=excluded.value',
+                               (account().id,identity,value))
+        return jsonify(ok=True,message='Your recommendation preferences have been updated.')
+
+    @app.get('/api/catalog/<int:identity>')
+    @authenticated
+    def details(identity):
+        row = db().execute('SELECT metadata FROM catalog WHERE id=?', (identity,)).fetchone()
+        if row is None:
+            return jsonify(message='Search for this title again.'), 404
+        stored=json.loads(row[0]);metadata_unavailable=False
+        if not filter_content([stored]):raise PermissionError()
+        try:item=catalogs.details(stored,allow_mature=mature_allowed()) if isinstance(catalogs,Catalog) else catalogs.details(stored)
+        except CatalogUnavailable:item=stored;metadata_unavailable=True
+        if not filter_content([item]):raise PermissionError()
+        item = remember([item])[0]
+        variant=request.args.get('variant','standard')
+        if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
+        existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?', (account().id,identity,variant)).fetchone()
+        return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+                       requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
+                       seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
+                       collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
+
+    @app.get('/api/catalog/<int:identity>/readers')
+    @authenticated
+    def catalog_readers(identity):
+        item=catalog_item(identity)
+        return jsonify(items=reading_targets(config,inventory,item),libraries=public_readers(config))
+
+    @app.get('/api/catalog/<int:identity>/seasons')
+    @authenticated
+    def season_preview(identity):
+        item=catalog_item(identity)
+        if item['kind'] not in ('tv','anime'):raise ValueError('Choose a TV show or anime.')
+        item=catalogs.details(item)
+        if not filter_content([item]):raise PermissionError()
+        remember([item])
+        own=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=?',(account().id,identity)).fetchone()
+        scopes=SeasonRequests(db());own_scope=scopes.get(own[0]) if own else None
+        requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
+        rows=[]
+        for season in item.get('seasonList',[]):
+            n=season['number'];prefix=item['ref']+f':s{n:02}e'
+            # Provider-ID inventory, backed by an existing file, never a title match.
+            available={ref for ref,entries in inventory.index.items() if ref.startswith(prefix) and any(Path(p).is_file() for entry in entries for p in entry.get('paths',[]))}
+            job_rows=db().execute("SELECT unit_key,imported FROM acquisition_job WHERE catalog_id=? AND state='available' AND detached=0 AND unit_key LIKE ?",(identity,f's{n:02}e%')).fetchall()
+            for job in job_rows:
+                try:
+                    imported=json.loads(job['imported'] or '{}');root=Path(config.get('engine',{}).get('existing_root','/existing') if imported.get('existing') else config.get('engine',{}).get('library_root','/library') if imported.get('root')=='library' else config.get('engine',{}).get('test_library','/testing'))
+                    if any((root/p).resolve().is_relative_to(root.resolve()) and (root/p).is_file() for p in imported.get('files',[])):available.add(item['ref']+':'+job['unit_key'])
+                except (ValueError,TypeError):pass
+            rows.append(dict(season,availableEpisodes=len(available),requested=any(season_included(scope,n) for scope in requested),requestedByYou=bool(own and season_included(own_scope,n))))
+        return jsonify(items=rows,selection=own_scope,requestId=own[0] if own else None,ongoing=item.get('status') not in ('Ended','Canceled'))
+
+    @app.get('/api/catalog/<int:identity>/chapters')
+    @authenticated
+    def chapter_preview(identity):
+        item=catalog_item(identity)
+        if item['kind'] not in ('manga','manhwa','webtoon'):raise ValueError('Choose an illustrated series.')
+        page=int(request.args.get('page','1'))
+        if page<1:raise ValueError('Choose a valid chapter page.')
+        if item.get('nativeSource'):
+            from .native_reading import NativeReading,SOURCES
+            result=catalogs.cached(('native-chapter-preview',identity,page,mature_allowed()),lambda:NativeReading(config).chapters(item,page,mature_allowed()),ttl=300)
+            return jsonify(items=[{'number':row['number'],'name':row['name']} for row in result['items']],total=None,page=page,hasNext=result['hasMore'],source=SOURCES[item['nativeSource']['source']]['name'],completeCatalog=False,message='Public chapters are checked page by page. New chapters stay monitored; restricted episodes are never bypassed.')
+        chapters=catalogs.cached(('chapter-preview',identity,mature_allowed()),lambda:engine.services.illustrated_chapters(item,allow_mature=mature_allowed()),ttl=300)
+        source=next((row['name'] for row in item.get('sourceBindings',[]) if chapters and row['mangaId']==chapters[0].get('_mangaId')),'Reading source')
+        return jsonify(items=[{'number':row['chapterNumber'],'name':row['name']} for row in chapters[(page-1)*50:page*50]],
+                       total=len(chapters),page=page,hasNext=page*50<len(chapters),source=source,
+                       completeCatalog=False,message='All listed chapters are included when you add the series. New chapters stay monitored.')
+
+    @app.get('/api/catalog/<int:identity>/cover')
+    @authenticated
+    def reading_cover(identity):
+        item=catalog_item(identity)
+        from storiesonhand_core.privileges import active
+        def current_artwork():
+            if not active(db(),account()):raise PermissionError()
+            fresh=catalog_item(identity)
+            return fresh['provider']==item['provider'] and fresh['providerId']==item['providerId']
+        if item.get('kind') in ('book','audiobook'):
+            from .artwork import book_cover,COVER_HOSTS
+            def artwork():
+                return book_cover(item,collection_catalog,catalogs,authorize=current_artwork)
+            cover=catalogs.cached(('book-artwork',item['ref'],item['title'],tuple(item.get('authors',[])),tuple(item.get('isbn',[]))),artwork,ttl=3600,negative_ttl=60)
+            from .public_imports import allowed_url
+            if not current_artwork():return '',404
+            if not isinstance(cover,str) or not allowed_url(cover,COVER_HOSTS):return '',404
+            result=redirect(cover);result.headers['Cache-Control']='private, no-store';return result
+        if item.get('provider')!='suwayomi' or not str(item.get('providerId','')).isdigit():return '',404
+        base=config.get('services',{}).get('suwayomi',{}).get('url','').rstrip('/')
+        if not base:return '',404
+        response=engine.services.call('GET',base+'/api/v1/manga/'+item['providerId']+'/thumbnail',stream=True)
+        try:
+            mime=response.headers.get('Content-Type','').split(';')[0].strip().lower()
+            if mime=='image/jpg':mime='image/jpeg'
+            if mime not in ('image/jpeg','image/png','image/webp','image/gif'):return '',404
+            chunks=[];size=0
+            for chunk in response.iter_content(65536):
+                size+=len(chunk)
+                if size>3_000_000:return '',413
+                chunks.append(chunk)
+            content=b''.join(chunks)
+            if not current_artwork():return '',404
+            result=send_file(BytesIO(content),mimetype=mime)
+            result.set_etag(hashlib.sha256(content).hexdigest())
+            return result.make_conditional(request)
+        finally:response.close()
+
+    @app.get('/api/catalog/<int:identity>/collections')
+    @authenticated
+    def collection_options(identity):
+        item=catalog_item(identity)
+        return jsonify(items=collection_catalog.options(item))
+
+    @app.get('/api/catalog/<int:identity>/collections/preview')
+    @authenticated
+    def collection_preview(identity):
+        item=catalog_item(identity);plan=collection_catalog.resolve(item,request.args.get('ref',''),preferred_language=LanguagePreferences(db()).policy(account().id)['language'])
+        visible=filter_content(plan['members'])
+        return jsonify(**{key:plan[key] for key in ('ref','title','type','complete','expectedCount','reason')},
+                       missingPositions=plan.get('missingPositions',[]),conflictingPositions=plan.get('conflictingPositions',[]),
+                       bibliographySource=plan.get('bibliographySource'),
+                       confirmationSource=plan.get('confirmationSource'),
+                       reconciliation=plan.get('reconciliation',{}),
+                       diagnostics=plan.get('diagnostics',[]),sourceEvidence=plan.get('sourceEvidence'),unresolvedVolumes=plan.get('unresolvedVolumes',[]),
+                       description=plan.get('description',''),items=remember(visible),restricted=len(visible)!=len(plan['members']),knownCount=len(plan['members']))
+
+    @app.post('/api/catalog/<int:identity>/collections/request')
+    @authenticated
+    def collection_request(identity):
+        item=catalog_item(identity);key=request.json.get('ref')
+        if not isinstance(key,str):raise ValueError('Choose a collection.')
+        partial=request.json.get('knownOnly',False)
+        if type(partial) is not bool:raise ValueError('Confirm the collection scope.')
+        plan=collection_catalog.resolve(item,key,preferred_language=LanguagePreferences(db()).policy(account().id)['language'])
+        visible=filter_content(plan['members'])
+        if len(visible)!=len(plan['members']):raise PermissionError()
+        members=remember(visible)
+        group,request_ids=g.library.request_group(account(),root_catalog_id=identity,source_ref=key,title=plan['title'],
+            members=[member['catalogId'] for member in members],expected_count=plan['expectedCount'],source_complete=plan['complete'],allow_partial=partial)
+        engine.wake.set()
+        return jsonify(id=group,requests=len(request_ids),completeCatalog=plan['complete'],message=f"{len(request_ids)} titles requested. Stories on Hand will find matching copies automatically."),201
+
+    @app.delete('/api/collection-requests/<int:identity>')
+    @authenticated
+    def delete_collection_request(identity):
+        Jobs(db())
+        if not g.library.delete_group(account(),identity):return jsonify(message='Collection request not found.'),404
+        return jsonify(ok=True,message='Collection removed. Existing individual requests, files and client downloads were kept.')
+
+    @app.post('/api/collection-requests/<int:identity>/monitor')
+    @authenticated
+    def monitor_collection(identity):
+        group=db().execute('SELECT owner_id FROM collection_request WHERE id=?',(identity,)).fetchone()
+        if not group or (group['owner_id']!=account().id and not account().is_admin):raise PermissionError()
+        enabled=(request.get_json(silent=True) or {}).get('enabled')
+        if type(enabled) is not bool:raise ValueError('Choose whether to monitor this collection.')
+        if not db().execute('SELECT 1 FROM reading_collection_monitor WHERE group_id=?',(identity,)).fetchone():raise ValueError('This is not a monitored reading collection.')
+        with db():db().execute('UPDATE reading_collection_monitor SET enabled=?,next_check=0 WHERE group_id=?',(int(enabled),identity))
+        engine.wake.set()
+        return jsonify(ok=True,message='Collection monitoring '+('enabled.' if enabled else 'paused. Existing requests are kept.'))
+
+    @app.post('/api/requests')
+    @authenticated
+    def save_request():
+        body = request.get_json(silent=True) or {}
+        identity = body.get('catalogId')
+        manual=body.get('manual',False)
+        if type(manual) is not bool:raise ValueError('Choose a request mode.')
+        if manual and not account().is_admin:raise PermissionError()
+        if type(identity) is not int:
+            return jsonify(message='Choose a title from the catalog.'), 400
+        row = db().execute('SELECT id FROM catalog WHERE id=?', (identity,)).fetchone()
+        if row is None:
+            return jsonify(message='Search for this title again.'), 404
+        metadata=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
+        if not filter_content([metadata]):raise PermissionError()
+        variant=body.get('variant','standard')
+        if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
+        if 'options' in body:
+            from storiesonhand_core.request_options import RequestOptions
+            # Validate choices before creating or charging the request.
+            choices=RequestOptions(db()).choices(identity)
+            options=body['options']
+            if not isinstance(options,dict) or set(options)-{'profileId','folderId'}:raise ValueError('Choose approved request options.')
+            if options:
+                live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
+                if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
+            for key,collection in (('profileId','profiles'),('folderId','folders')):
+                if options.get(key) is not None and (type(options[key]) is not int or options[key] not in [row['id'] for row in choices[collection]]):raise ValueError('Choose an approved profile or folder.')
+        selection=body.get('seasonSelection');policy=None
+        if selection is not None:
+            try:metadata=catalogs.details(metadata)
+            except CatalogUnavailable:raise ValueError('Season information is unavailable. Try again before requesting.') from None
+            if not filter_content([metadata]):raise PermissionError()
+            policy=SeasonRequests.validate(selection,metadata)
+        with engine.lock:
+            if body.get('options'):
+                live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
+                if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
+            previous=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(account().id,identity,variant)).fetchone()
+            if previous and 'options' in body:
+                from storiesonhand_core.request_options import RequestOptions
+                chosen={'variant':variant,'profileId':body['options'].get('profileId'),'folderId':body['options'].get('folderId')}
+                if RequestOptions(db()).get(previous['id'])!=chosen:raise ValueError('This variant already has a request. Edit its request options under Requests.')
+            request_id = g.library.request(account(), identity,variant=variant)
+            if previous is None:engine.remember_start_mode(db(),request_id,manual)
+            if 'options' in body and previous is None:
+                from storiesonhand_core.request_options import RequestOptions
+                RequestOptions(db()).save(account(),request_id,dict(body['options'],variant=variant))
+            with db():
+                db().execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (request_id,))
+                if policy:
+                    whole=bool(previous and SeasonRequests(db()).get(request_id) is None)
+                    SeasonRequests(db()).merge(request_id,policy,existing_whole=whole)
+            enabled=downloads_enabled()
+            from storiesonhand_core.request_policy import allowed
+            approved=allowed(db(),request_id)
+            if enabled and approved:engine.enqueue(request_id,dict(metadata,catalogId=identity),manual=manual)
+        if not approved:
+            from storiesonhand_core.request_policy import state as approval_state
+            status=approval_state(db(),request_id)
+            return jsonify(id=request_id,status=status,downloadsEnabled=enabled,message='Waiting for administrator approval.' if status=='pending' else 'This request was declined by an administrator.'),201
+        return jsonify(id=request_id, status='queued' if enabled else 'saved', downloadsEnabled=enabled,
+                       message='Request queued. Stories on Hand will search your providers and choose a matching copy.' if enabled else 'Saved to Stories on Hand. Requests are currently paused.'), 201
+
+    @app.get('/api/requests')
+    @authenticated
+    def list_requests():
+        kind = request.args.get('kind') or None
+        db();principal=account();owner_filter=request.args.get('owner')
+        if owner_filter is not None:
+            if not principal.is_admin:raise PermissionError('Only administrators can filter other users.')
+            if not owner_filter.isdigit() or int(owner_filter)<1:raise ValueError('Choose a valid request owner.')
+            owner_filter=int(owner_filter)
+        if (request.args.get('scope')=='all' or owner_filter) and privilege(db(),principal,'requests.view'):
+            if kind and kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+            rows=[dict(row) for row in db().execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,c.kind,c.title,c.provider,c.provider_id,
+                u.display_name AS owner FROM request r JOIN catalog c ON c.id=r.catalog_id LEFT JOIN gather_user u ON u.id=r.owner_id
+                WHERE (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
+        else:rows = g.library.requests(account(), kind=kind)
+        if owner_filter:rows=[row for row in rows if row['owner_id']==owner_filter]
+        rows,page_info,selected_groups=page_requests(rows,principal,kind,owner_filter)
+        visible=[]
+        for row in rows:
+            metadata = db().execute('SELECT c.metadata,c.id FROM catalog c JOIN request r ON r.catalog_id=c.id WHERE r.id=?', (row['id'],)).fetchone()
+            item = json.loads(metadata[0])
+            if not filter_content([item]):continue
+            lazy_artwork=item.get('provider')=='suwayomi' or item.get('kind') in ('book','audiobook') and not item.get('cover')
+            row.update(cover=f'/api/catalog/{metadata[1]}/cover' if lazy_artwork else item.get('cover'), destination=LibraryDelivery(config).request_library(db(),row['id'],item),authors=item.get('authors', []),**request_summary(row['id'],item))
+            row.update(request_dates(row['id'],row['created_at']))
+            if item['kind'] in ('tv','anime'):row['seasonSelection']=SeasonRequests(db()).get(row['id'])
+            own=row.get('owner_id')==principal.id
+            if not principal.is_admin:
+                row.pop('owner',None);row.pop('owner_id',None)
+            row['canManage']=principal.is_admin or privilege(db(),principal,'requests.manage') or own
+            row['canOpenFiles']=principal.is_admin or own
+            row['canDelete']=principal.is_admin or own
+            row['catalogId']=metadata[1]
+            visible.append(row)
+        by_id={row['id']:row for row in visible};groups=[];grouped=set()
+        all_scope=(request.args.get('scope')=='all' or owner_filter is not None) and privilege(db(),principal,'requests.view')
+        for group in db().execute('''SELECT g.*,c.title,c.expected_count,c.source_complete,u.display_name AS owner
+                FROM collection_request g JOIN collection c ON c.id=g.collection_id
+                LEFT JOIN gather_user u ON u.id=g.owner_id WHERE (? OR g.owner_id=?) ORDER BY g.id DESC''',(all_scope,account().id)).fetchall():
+            if selected_groups is not None and group['id'] not in selected_groups:continue
+            if owner_filter and group['owner_id']!=owner_filter:continue
+            root=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(group['root_catalog_id'],)).fetchone()[0])
+            if kind and kind not in root.get('categories',[root['kind']]):continue
+            if not filter_content([root]):continue
+            identities=[row[0] for row in db().execute('''SELECT m.request_id FROM collection_request_member m JOIN request r ON r.id=m.request_id
+                JOIN collection_member c ON c.catalog_id=r.catalog_id WHERE m.group_id=? AND c.collection_id=? ORDER BY c.position''',(group['id'],group['collection_id']))]
+            members=[by_id[identity] for identity in identities if identity in by_id]
+            if not members:continue
+            grouped.update(member['id'] for member in members)
+            ready=sum(member['state']=='available' for member in members);total=group['expected_count'] or len(identities)
+            complete=bool(group['source_complete']) and ready==total and len(members)==total
+            message=f"{ready} of {total} {'titles' if group['source_complete'] else 'known titles'} ready"
+            pending=sum(member['state']=='pending' for member in members)
+            if pending:message+=f' · {pending} awaiting approval'
+            if not group['source_complete']:message+=' · complete catalog not verified'
+            if len(members)!=len(identities):message+=' · some titles hidden by content settings'
+            groups.append({'id':group['id'],'title':group['title'],'created_at':min(member['requested_at'] for member in members),**({'owner':group['owner']} if principal.is_admin else {}),'kind':root['kind'],'cover':root.get('cover'),
+                           'monitor':dict(db().execute('SELECT enabled,checked_at,message FROM reading_collection_monitor WHERE group_id=?',(group['id'],)).fetchone() or {}),
+                           'sourceComplete':bool(group['source_complete']),'ready':ready,'total':total,'message':message,
+                           'state':'available' if complete else 'partial' if ready else 'pending' if pending else 'queued','items':members,'canDelete':principal.is_admin or group['owner_id']==principal.id,'canManage':principal.is_admin or group['owner_id']==principal.id})
+        return jsonify(items=[row for row in visible if row['id'] not in grouped],collections=groups, downloadsEnabled=downloads_enabled(),**page_info,
+                       **({'requesters':[dict(row) for row in db().execute('SELECT DISTINCT u.id,u.display_name AS name FROM gather_user u JOIN request r ON r.owner_id=u.id ORDER BY u.display_name COLLATE NOCASE')]} if principal.is_admin else {}))
+
+    @app.get('/api/requests/shared')
+    @authenticated
+    def shared_requests():
+        principal=account();kind=request.args.get('kind');items=[]
+        if kind and kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+        rows=db().execute('SELECT c.id,c.metadata,max(r.created_at) AS created_at FROM catalog c JOIN request r ON r.catalog_id=c.id GROUP BY c.id ORDER BY max(r.created_at) DESC,c.id DESC').fetchall()
+        page_info={}
+        if 'page' in request.args:
+            page=int(request.args.get('page',1));size=int(request.args.get('per_page',40))
+            if not 1<=page<=10000 or not 1<=size<=100:raise ValueError('Choose a valid request page.')
+            if kind:rows=[row for row in rows if kind in json.loads(row['metadata']).get('categories',[json.loads(row['metadata'])['kind']])]
+            allowed_refs={item['ref'] for item in filter_content([json.loads(row['metadata']) for row in rows])}
+            rows=[row for row in rows if json.loads(row['metadata'])['ref'] in allowed_refs]
+            pages=max(1,(len(rows)+size-1)//size);page=min(page,pages)
+            offset=(page-1)*size;page_info={'page':page,'perPage':size,'hasMore':offset+size<len(rows),'total':len(rows),'totalPages':pages};rows=rows[offset:offset+size]
+        for row in rows:
+            item=json.loads(row['metadata'])
+            if kind and kind not in item.get('categories',[item['kind']]):continue
+            if not filter_content([item]):continue
+            displayed=remember([item])[0]
+            own=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=?',(principal.id,row['id'])).fetchone()
+            states={v[0] for v in db().execute('SELECT state FROM acquisition_job WHERE catalog_id=? AND detached=0',(row['id'],))}
+            public_state='available' if displayed['availability']=='available' else 'partial' if displayed['inLibrary'] else next((s for s in ('downloading','importing','searching','queued') if s in states),'requested')
+            public_message={'available':'In your library','partial':'Partly in your library','downloading':'A copy is downloading','importing':'Files are being checked','searching':'Finding a matching copy','queued':'Queued','requested':'Requested'}[public_state]
+            summary=request_summary(own['id'],item) if own else {'state':public_state,'message':public_message,'progress':0}
+            actual_request=own['id'] if own else db().execute('SELECT id FROM request WHERE catalog_id=? ORDER BY id DESC LIMIT 1',(row['id'],)).fetchone()[0]
+            items.append({'id':own['id'] if own else None,'catalogId':row['id'],'kind':item['kind'],'title':item['title'],'destination':LibraryDelivery(config).request_library(db(),actual_request,item),
+                          'cover':displayed.get('cover'),'created_at':row['created_at'],'canManage':bool(own),'requestedGlobally':True,**(request_dates(own['id'],row['created_at']) if own else {}),**summary})
+        return jsonify(items=items,collections=[],downloadsEnabled=downloads_enabled(),**page_info)
+
+    @app.get('/api/admin/library/inventory')
+    @administrator
+    def inventory_status():
+        return jsonify(items=[dict(zip(('source','ok','checkedAt','files'),row)) for row in db().execute('SELECT source,ok,checked_at,count FROM inventory_status ORDER BY source')],refreshing=inventory.lock.locked())
+
+    @app.post('/api/admin/library/inventory/refresh')
+    @administrator
+    def refresh_inventory():
+        if not config.get('library_inventory',{}).get('enabled'):raise ValueError('Library matching is not enabled in this deployment.')
+        inventory.trigger.set()
+        return jsonify(ok=True,message='Library matching refresh scheduled.'),202
+
+    @app.get('/api/library')
+    @authenticated
+    def owned_library():
+        data=list_requests().get_json();items=[]
+        for row in data['items']:
+            record=db().execute('SELECT c.id,c.metadata FROM catalog c JOIN request r ON r.catalog_id=c.id WHERE r.id=?',(row['id'],)).fetchone()
+            item=json.loads(record['metadata']);item.update(catalogId=record['id'],requestId=row['id'],state=row['state'],ready=row['ready'],total=row['total'],message=row['message'],cover=row['cover'])
+            ready=bool(row['ready'])
+            current_ready=ready and (row['state']=='available' or row['total']>0 and row['ready']>=row['total'])
+            item.update(inLibrary=ready,availability='available' if current_ready else 'partial' if ready else 'missing',requestedGlobally=True)
+            items.append(item)
+        return jsonify(items=items,collections=data['collections'],downloadsEnabled=data['downloadsEnabled'],**{k:data[k] for k in ('page','perPage','hasMore','total','totalPages') if k in data})
+
+    @app.delete('/api/requests/<int:identity>')
+    @authenticated
+    def delete_request(identity):
+        if owned_request(identity) is None:return jsonify(message='Request not found.'),404
+        # Never delete another user's copy, library files, or a downloader entry.
+        Jobs(db()).detach(identity)
+        with db():
+            db().execute('DELETE FROM request_state WHERE request_id=?',(identity,))
+            db().execute('DELETE FROM request WHERE id=?',(identity,))
+        return jsonify(ok=True,message='Request removed from Stories on Hand. Library files and active downloads were kept.')
+
+    @app.post('/api/requests/<int:identity>/start')
+    @authenticated
+    def start_request(identity):
+        row=owned_request(identity,manage=True)
+        if row is None:return jsonify(message='Request not found.'),404
+        if not downloads_enabled():raise ValueError('Requests are paused. Ask an administrator to resume them.')
+        if engine.import_retry_jobs(db(),identity):
+            count=engine.retry_import(db(),identity,actor_id=account().id)
+            return jsonify(ok=True,message=f'{count} completed download(s) queued for validation and import. No new download was started.')
+        item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
+        engine.remember_start_mode(db(),identity,False,pending=False)
+        engine.enqueue(identity,dict(item,catalogId=row['catalog_id']),manual=False)
+        with db():
+            for job in db().execute("SELECT j.id,j.unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state IN ('waiting','blocked','failed','paused','manual') AND j.detached=0",(identity,)).fetchall():
+                unit=json.loads(job['unit']);unit.pop('_pickedManually',None);unit.pop('_submissionReviewHold',None);unit['manual']=False
+                db().execute("UPDATE acquisition_job SET state='queued',unit=? WHERE id=?",(json.dumps(unit),job['id']))
+        engine.wake.set()
+        return jsonify(ok=True,message='Request queued for a fresh search.')
+
+    @app.get('/api/requests/<int:identity>/releases')
+    @delegated('requests.manage')
+    def request_releases(identity):
+        owned=owned_request(identity,manage=True)
+        if owned is None:return jsonify(message='Request not found.'),404
+        jobs=Jobs(db())
+        rows=[dict(row) for row in db().execute("SELECT j.id,j.unit_key,j.state,j.message,j.selected_release FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' ORDER BY j.id",(identity,))]
+        kind=db().execute('SELECT kind FROM catalog WHERE id=?',(owned['catalog_id'],)).fetchone()[0]
+        if kind in ('tv','anime'):rows=[row for row in rows if row['unit_key']!='title']
+        selected=request.args.get('jobId',type=int) or (rows[0]['id'] if rows else None)
+        if selected is not None and selected not in [r['id'] for r in rows]:return jsonify(message='Unknown episode or request.'),404
+        from storiesonhand_core.reading_identity import EditionRequests
+        return jsonify(jobs=rows,selectedJob=selected,items=jobs.choices(selected) if selected else [],preparing=not rows and kind in ('tv','anime'),downloadPreference=jobs.preference(),kind=kind,readingEdition=EditionRequests(db()).get(identity) if kind in ('book','audiobook') else None)
+
+    @app.post('/api/requests/<int:identity>/reading-edition')
+    @administrator
+    def request_reading_edition(identity):
+        from storiesonhand_core.reading_identity import EditionRequests
+        row=owned_request(identity,manage=True)
+        if not row:return jsonify(message='Request not found.'),404
+        item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
+        if item['kind'] not in ('book','audiobook'):raise ValueError('Choose a book or audiobook request.')
+        Jobs(db());editions=EditionRequests(db());db().execute('BEGIN IMMEDIATE')
+        try:
+            lease=db().execute("SELECT value FROM engine_setting WHERE key='worker-lease'").fetchone()
+            if lease and float(lease[0])>time.time():raise ValueError('The download worker is busy. Try saving the edition again in a moment.')
+            states=[r[0] for r in db().execute('SELECT j.state FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0',(identity,))]
+            if any(state in ('submitting','uncertain','downloading','importing','available') for state in states):raise ValueError('Edition preferences can change before downloading. Existing or active copies are kept.')
+            definition=editions.save(identity,request.get_json(silent=True) or {},commit=False)
+            db().execute('DELETE FROM job_subscription WHERE request_id=?',(identity,))
+            db().execute('UPDATE acquisition_job SET detached=1 WHERE NOT EXISTS(SELECT 1 FROM job_subscription WHERE job_id=acquisition_job.id)')
+            db().commit()
+        except Exception:db().rollback();raise
+        engine.remember_start_mode(db(),identity,True)
+        if downloads_enabled():engine.enqueue(identity,dict(item,catalogId=row['catalog_id']),manual=True)
+        return jsonify(ok=True,readingEdition=definition,message='Edition preference saved for this request. Search versions to compare matching copies.')
+
+    @app.post('/api/admin/jobs/<int:identity>/search')
+    @delegated('requests.manage')
+    def search_releases(identity):
+        job=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
+        if not job:raise ValueError('Choose an active request job.')
+        catalog_item(job['catalog_id'])
+        return jsonify(engine.search(identity))
+
+    @app.post('/api/admin/jobs/<int:identity>/select')
+    @delegated('requests.manage')
+    def select_release(identity):
+        job=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
+        if not job:raise ValueError('Choose an active request job.')
+        catalog_item(job['catalog_id'])
+        release=request.json.get('releaseId')
+        if type(release) is not int:raise ValueError('Choose a release from these search results.')
+        replace=request.json.get('replace',False)
+        if type(replace) is not bool:raise ValueError('Confirm whether to replace the active download.')
+        try:engine.select(identity,release,replace=replace)
+        except ValueError as error:
+            if str(error).startswith('Confirm that you want'):
+                return jsonify(message='A download is already running. Confirm the switch before continuing.',needsConfirmation=True),409
+            raise
+        return jsonify(ok=True,message='Release selection saved. Check the request for its download status.')
+
+    @app.post('/api/admin/jobs/<int:identity>/recover')
+    @delegated('requests.manage')
+    def recover_submission(identity):
+        job=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
+        if not job:raise ValueError('Choose an active request job.')
+        catalog_item(job['catalog_id'])
+        body=request.get_json(silent=True) or {};confirmed=body.get('confirmAbsent',False)
+        if type(confirmed) is not bool:raise ValueError('Confirm whether the download is absent.')
+        try:return jsonify(engine.recover_submission(identity,confirmed))
+        except ServiceError:raise ValueError('The client could not be checked reliably. Nothing was cleared or submitted.') from None
+
+    @app.get('/api/requests/<int:identity>/files')
+    @authenticated
+    def request_files(identity):
+        owned=owned_request(identity)
+        if owned is None:return jsonify(message='Request not found.'),404
+        files=[]
+        for row in db().execute("SELECT j.id,j.imported,j.unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state='available' AND j.detached=0 ORDER BY j.id",(identity,)):
+            data=json.loads(row['imported'] or '{}')
+            for index,path in enumerate(data.get('files',[])):
+                unit=json.loads(row['unit']);number=unit.get('number')
+                name=f'Chapter {number:g}' if isinstance(number,(int,float)) and 'chapterId' in unit else Path(path).name
+                files.append({'name':name,'existing':bool(data.get('existing')),'url':f"/api/requests/{identity}/files/{row['id']}/{index}"})
+        if not files:
+            files=[{'name':path.name,'existing':True,'url':f'/api/requests/{identity}/history-files/'+hashlib.sha256(str(path).encode()).hexdigest()} for path in history_paths(owned)]
+        return jsonify(items=files)
+
+    @app.get('/api/requests/<int:identity>/history-files/<fingerprint>')
+    @authenticated
+    def download_history_file(identity,fingerprint):
+        row=owned_request(identity)
+        if row is None:return jsonify(message='Request not found.'),404
+        for path in history_paths(row):
+            if hmac.compare_digest(hashlib.sha256(str(path).encode()).hexdigest(),fingerprint):
+                return send_file(path,as_attachment=True,conditional=True,download_name=path.name)
+        return jsonify(message='File unavailable.'),404
+
+    @app.get('/api/requests/<int:identity>/files/<int:job_id>/<int:position>')
+    @authenticated
+    def download_file(identity,job_id,position):
+        if owned_request(identity) is None:return jsonify(message='Request not found.'),404
+        row=db().execute("SELECT j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.id=? AND j.state='available' AND j.detached=0",(identity,job_id)).fetchone()
+        if not row:return jsonify(message='File not ready.'),404
+        data=json.loads(row[0] or '{}');files=data.get('files',[])
+        if position>=len(files):return jsonify(message='File not found.'),404
+        root=Path(config['engine']['existing_root'] if data.get('existing') else config['engine']['library_root'] if data.get('root')=='library' else config['engine']['test_library']).resolve()
+        path=(root/files[position]).resolve()
+        if not path.is_relative_to(root) or not path.is_file():return jsonify(message='File unavailable.'),404
+        return send_file(path,as_attachment=True,conditional=True,download_name=path.name)
+
+    @app.get('/api/admin/settings')
+    @administrator
+    def settings():
+        shared=config.get('engine',{}).get('import_mode')=='shared-library'
+        return jsonify(testing=False, sharedLibrary=shared,downloadsEnabled=downloads_enabled(),engineConfigured=bool(config.get('engine',{}).get('configured')),
+                       testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
+                       serviceLinks=service_links(),
+                       catalogs={'movies': bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
+                       searchConnector={'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
+                       downloadPreference=Jobs(db()).preference(),
+                       releaseFeedEnabled=Jobs(db()).feed_enabled(),
+                       releaseFeedStatus=json.loads((db().execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone() or ['{}'])[0]),
+                       profiles=config.get('profile_preferences', {}))
+
+    @app.post('/api/admin/migration/seerr/preview')
+    @administrator
+    def preview_history():
+        if set(request.json)-{'url','apiKey'}:raise ValueError('Check the old Seerr connection fields.')
+        return jsonify(migration.preview(account().id,request.json.get('url'),request.json.get('apiKey')))
+
+    @app.get('/api/admin/migration/seerr')
+    @administrator
+    def history_plans():
+        return jsonify(items=[{'planId':row['id'],**migration.status(account().id,row['id'])} for row in db().execute('SELECT id FROM history_plan WHERE actor=? AND expires>? ORDER BY rowid DESC LIMIT 5',(account().id,time.time()))])
+
+    @app.post('/api/admin/migration/seerr/<plan>/start')
+    @administrator
+    def import_history(plan):return jsonify(migration.start(account().id,plan)),202
+
+    @app.get('/api/admin/migration/seerr/<plan>')
+    @administrator
+    def history_status(plan):return jsonify(migration.status(account().id,plan))
+
+    @app.post('/api/admin/download-preference')
+    @administrator
+    def download_preference():
+        jobs=Jobs(db());jobs.set_preference(request.json.get('preference'))
+        engine.wake.set()
+        return jsonify(ok=True,downloadPreference=jobs.preference(),message='Download preference saved. Existing downloads keep running.')
+
+    @app.get('/api/admin/connections')
+    @administrator
+    def connections():return jsonify(items=catalogs.cached('connection-health',engine.services.health,ttl=20))
+
+    @app.post('/api/admin/release-feed')
+    @administrator
+    def release_feed_control():
+        if set(request.json)-{'enabled'}:raise ValueError('Check the release monitoring setting.')
+        Jobs(db()).set_feed_enabled(request.json.get('enabled'))
+        engine.release_feed.due.set()
+        return jsonify(ok=True,enabled=Jobs(db()).feed_enabled(),message='New-release monitoring enabled.' if Jobs(db()).feed_enabled() else 'New-release monitoring paused. Scheduled searches continue.')
+
+    @app.get('/api/admin/connections/configuration')
+    @administrator
+    def connection_configuration():
+        items=connection_settings.describe();library_setup.admin(db(),account());return jsonify(items=items)
+
+    @app.post('/api/admin/connections/<key>/test')
+    @administrator
+    def test_connection(key):
+        try:connection_settings.test(key,request.json)
+        except ValueError as error:return jsonify(message=str(error)),400
+        library_setup.admin(db(),account())
+        return jsonify(ok=True,message='Connection verified. No settings changed.')
+
+    @app.post('/api/admin/connections/<key>')
+    @administrator
+    def save_connection(key):
+        nonlocal media
+        principal=account()
+        def authorize():library_setup.admin(db(),principal)
+        @contextmanager
+        def authorization_guard():
+            with db():
+                db().execute('BEGIN IMMEDIATE');authorize();yield
+        try:connection_settings.save(key,request.json,authorize=authorize,authorization_guard=authorization_guard)
+        except ValueError as error:return jsonify(message=str(error)),400
+        media=MediaAuth(config)
+        if isinstance(catalogs,Catalog):
+            catalogs.tmdb_key=config.get('tmdb_key','')
+            catalogs.clear_cache()
+            searches.clear()
+        directory.sources=config.get('user_directory',{});directory.start();directory.refresh()
+        reader_worker.start();reader_worker.trigger.set()
+        engine.wake.set()
+        items=connection_settings.describe();authorize()
+        engine.events.record('service.saved',component=key,action='save_connection')
+        return jsonify(ok=True,message='Connection saved and verified.',items=items)
+
+    @app.post('/api/admin/engine')
+    @administrator
+    def engine_control():
+        enabled=request.json.get('enabled')
+        if type(enabled) is not bool:raise ValueError('Choose pause or resume.')
+        if enabled and not config.get('engine',{}).get('configured'):raise ValueError('Connections must be configured first.')
+        Jobs(db()).set_enabled(enabled)
+        engine.events.record('engine.resumed' if enabled else 'engine.paused')
+        if enabled:
+            with db():db().execute("UPDATE acquisition_job SET state='queued' WHERE state='paused' AND detached=0")
+        engine.wake.set()
+        message='New searches and downloads resumed. Saved requests are scheduled in background batches.' if enabled else 'New searches and downloads paused. Existing client downloads are kept.'
+        return jsonify(ok=True,downloadsEnabled=enabled,started=0,backfillPending=enabled,message=message)
+
+    @app.get('/api/admin/users')
+    @administrator
+    def all_users():
+        db();users=g.accounts.directory();matches={}
+        for user in users:
+            user['contentPolicy']=g.content_policies.get(user['id'])
+            for identity in user['accounts']:
+                email=(identity.get('email') or '').strip().casefold()
+                if email:matches.setdefault(email,{})[user['id']]=user['display_name']
+        suggestions=[{'users':[{'id':identity,'name':name} for identity,name in group.items()],
+                      'reason':'Matching account email. Confirm these belong to the same person.'}
+                     for group in matches.values() if len(group)>1]
+        return jsonify(items=users,suggestions=suggestions,
+                       sources=[dict(row) for row in db().execute('SELECT * FROM directory_status ORDER BY provider')],
+                       syncAvailable=bool(config.get('user_directory')),syncRunning=directory.lock.locked())
+
+    @app.post('/api/admin/users/<int:identity>/content-policy')
+    @administrator
+    def content_policy(identity):
+        db()
+        if not g.accounts.get(identity):return jsonify(message='User not found.'),404
+        body=dict(request.json);reader_libraries=body.pop('readerLibraries',None)
+        try:policy=reader_accounts().update_policy(account(),identity,body,reader_libraries)
+        except ValueError as error:return jsonify(message=str(error)),400
+        with db():g.accounts.audit(account().id,'content-policy-updated',{'userId':identity})
+        Jobs(db())
+        with db():db().execute("UPDATE acquisition_job SET state='queued' WHERE state='blocked' AND message LIKE 'Content restrictions%' AND id IN (SELECT s.job_id FROM job_subscription s JOIN request r ON r.id=s.request_id WHERE r.owner_id=?)",(identity,))
+        engine.wake.set()
+        return jsonify(ok=True,contentPolicy=policy,message='Content settings saved. They apply to discovery, requests and files.')
+
+    @app.get('/api/account/readers')
+    @authenticated
+    def own_readers():return jsonify(items=reader_accounts().own(account()))
+
+    @app.post('/api/account/readers/<provider>/credentials')
+    @authenticated
+    def reader_credentials(provider):
+        if set(request.json)-{'accountId'}:raise ValueError('Choose one of your reader accounts.')
+        return jsonify(**reader_accounts().credentials(account(),provider,request.json.get('accountId')))
+
+    @app.post('/api/account/readers/<provider>/link')
+    @authenticated
+    def link_reader(provider):
+        if provider not in READER_PROVIDERS:raise ValueError('Choose a supported reader.')
+        media_rate_limit('reader:'+str(account().id)+':'+provider)
+        body=request.json
+        if set(body)-{'username','password','accountId'} or not {'username','password'}.issubset(body):raise ValueError('Enter only your reader username and password.')
+        item=reader_accounts().link(account(),provider,body['username'],body['password'],body.get('accountId'))
+        return jsonify(item=item,message='Reader account linked. Its password was kept.')
+
+    @app.post('/api/account/readers/<provider>/create')
+    @authenticated
+    def create_reader(provider):
+        return jsonify(item=reader_accounts().provision(account().id,provider),message='Your reader account is ready.')
+
+    @app.get('/api/admin/readers')
+    @administrator
+    def reader_configuration():return jsonify(items=reader_accounts().configuration(account()))
+
+    @app.post('/api/admin/readers/<provider>/defaults')
+    @administrator
+    def reader_defaults(provider):
+        body=request.json
+        if set(body)!={'libraries'}:raise ValueError('Choose the default reader libraries.')
+        if body['libraries']==[]:reader_accounts().disable_default(account(),provider)
+        else:reader_accounts().default(account(),provider,body['libraries'])
+        reader_worker.trigger.set()
+        return jsonify(ok=True,message='Default libraries saved. Existing reader permissions were kept.')
+
+    @app.get('/api/admin/users/<int:identity>/readers')
+    @administrator
+    def user_reader_access(identity):
+        accounts=reader_accounts();accounts.active(identity)
+        return jsonify(items=accounts.summaries(identity),userIsAdmin=bool(g.accounts.get(identity)['is_admin']))
+
+    @app.post('/api/admin/users/<int:identity>/readers/<provider>')
+    @administrator
+    def user_reader_grant(identity,provider):
+        body=request.json
+        if set(body)!={'libraries'}:raise ValueError('Choose the reader libraries.')
+        reader_accounts().grant(account(),identity,provider,body['libraries'])
+        reader_worker.trigger.set()
+        return jsonify(ok=True,message='Reader libraries approved for this account.')
+
+    @app.post('/api/admin/catalog/<int:identity>/audience')
+    @administrator
+    def title_audience(identity):
+        row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row:return jsonify(message='Title not found.'),404
+        item=json.loads(row[0])
+        if item['kind'] in ('movie','tv','anime'):raise ValueError('Use the US video rating for movies and shows.')
+        reference=item['ref']
+        if request.json.get('scope')=='series':
+            reference=item.get('seriesRef')
+            if not reference or not any(option['ref']==reference and option['type']=='book_series' for option in collection_catalog.options(item)):
+                raise ValueError('This title has no verified book series.')
+        try:g.content_policies.audience(reference,request.json.get('minimumAge'))
+        except ValueError as error:return jsonify(message=str(error)),400
+        with db():g.accounts.audit(account().id,'title-audience-reviewed',{'catalogId':identity})
+        return jsonify(ok=True,message='Reading audience saved. This is an administrator review, not an official US video rating.')
+
+    @app.post('/api/admin/users/sync')
+    @administrator
+    def sync_users():
+        if not config.get('user_directory'):raise ValueError('Server user-directory connections need configuring.')
+        directory.refresh()
+        return jsonify(ok=True,message='Checking server users in the background. Existing accounts stay available.'),202
+
+    @app.post('/api/admin/users/merge')
+    @administrator
+    def merge_users():
+        if request.json.get('confirmed') is not True:raise ValueError('Review the accounts and confirm they are the same person.')
+        target,sources=request.json.get('targetId'),request.json.get('sourceIds')
+        if not isinstance(sources,list):raise ValueError('Choose the accounts to link.')
+        db();user=g.accounts.merge(account(),target_id=target,source_ids=sources)
+        return jsonify(ok=True,userId=user['id'],message='Accounts linked. Either service now opens the same Stories on Hand profile. The linked account may need to sign in again.')
+
+    @app.get('/api/account/sign-ins')
+    @authenticated
+    def account_signins():
+        db();return jsonify(items=[{'provider':row['provider'],'name':row['name'],'active':row['active']} for row in
+            db().execute('''SELECT i.provider,coalesce(m.display_name,'') AS name,coalesce(m.active,1) AS active
+            FROM media_identity i LEFT JOIN media_membership m USING(provider,server_id,remote_id) WHERE i.user_id=? ORDER BY i.provider''',(account().id,))])
+
+    @app.get('/api/watchlist')
+    @authenticated
+    def watchlist():
+        page=int(request.args.get('page',1))
+        if not 1<=page<=1000:raise ValueError('Choose a valid watchlist page.')
+        rows=db().execute('SELECT c.metadata FROM watchlist w JOIN catalog c ON c.id=w.catalog_id WHERE w.user_id=? ORDER BY w.created_at DESC LIMIT 49 OFFSET ?',(account().id,(page-1)*48)).fetchall()
+        return jsonify(items=remember(filter_content([json.loads(row[0]) for row in rows[:48]])),hasMore=len(rows)>48,page=page)
+
+    @app.post('/api/catalog/<int:identity>/watchlist')
+    @authenticated
+    def watchlist_update(identity):
+        catalog_item(identity);enabled=(request.get_json(silent=True) or {}).get('enabled')
+        if type(enabled) is not bool:raise ValueError('Choose save or remove.')
+        Community(db()).watch(account().id,identity,enabled)
+        return jsonify(ok=True,message='Saved to your watchlist.' if enabled else 'Removed from your watchlist.')
+
+    @app.get('/api/admin/blocklist')
+    @administrator
+    def blocked_titles():
+        rows=db().execute('SELECT c.id,c.title,c.kind,b.created_at FROM blocked_title b JOIN catalog c ON c.id=b.catalog_id ORDER BY b.created_at DESC LIMIT 1000').fetchall()
+        return jsonify(items=[dict(row) for row in rows])
+
+    @app.post('/api/admin/catalog/<int:identity>/block')
+    @administrator
+    def block_title(identity):
+        enabled=(request.get_json(silent=True) or {}).get('enabled')
+        if type(enabled) is not bool:raise ValueError('Choose block or unblock.')
+        row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row:raise ValueError('Choose a catalog title.')
+        item=json.loads(row[0])
+        with engine.lock,db():
+            if enabled:db().execute('INSERT INTO blocked_title VALUES(?,?,?) ON CONFLICT DO NOTHING',(item['ref'],identity,datetime.now(timezone.utc).isoformat()))
+            else:db().execute('DELETE FROM blocked_title WHERE ref=?',(item['ref'],))
+            g.accounts.audit(account().id,'title-blocked' if enabled else 'title-unblocked',{'catalogId':identity})
+        return jsonify(ok=True,message='Title hidden and new acquisition blocked. Existing files are kept.' if enabled else 'Title unblocked. Existing requests can be retried.')
+
+    @app.get('/api/issues')
+    @authenticated
+    def issues():
+        principal=account();state=request.args.get('state','open');page=int(request.args.get('page',1))
+        if state not in ('open','resolved','all') or not 1<=page<=1000:raise ValueError('Choose a valid issue filter.')
+        rows=db().execute('''SELECT i.*,c.title,c.kind,c.metadata,u.display_name AS owner FROM media_issue i JOIN catalog c ON c.id=i.catalog_id LEFT JOIN gather_user u ON u.id=i.owner_id
+            WHERE (? OR i.owner_id=?) AND (?='all' OR i.state=?) ORDER BY i.updated_at DESC LIMIT 41 OFFSET ?''',(privilege(db(),principal,'issues.view'),principal.id,state,state,(page-1)*40)).fetchall()
+        visible=[]
+        for row in rows[:40]:
+            if not filter_content([json.loads(row['metadata'])]):continue
+            value={k:row[k] for k in ('id','catalog_id','title','kind','type','state','body','created_at','updated_at')}
+            if principal.is_admin:value.update(owner=row['owner'],owner_id=row['owner_id'])
+            visible.append(value)
+        return jsonify(items=visible,page=page,hasMore=len(rows)>40,types=ISSUE_TYPES)
+
+    @app.post('/api/issues')
+    @authenticated
+    def create_issue():
+        body=request.get_json(silent=True) or {};identity=body.get('catalogId')
+        if type(identity) is not int:raise ValueError('Choose a title to report.')
+        catalog_item(identity)
+        identity=Community(db()).create(account(),identity,body.get('type'),body.get('body'))
+        return jsonify(id=identity,message='Issue reported. You can follow replies under Issues.'),201
+
+    @app.get('/api/issues/<int:identity>')
+    @authenticated
+    def issue_details(identity):
+        row=Community(db()).issue(account(),identity);item=catalog_item(row['catalog_id'])
+        can_reply=row['owner_id']==account().id or privilege(db(),account(),'issues.reply')
+        can_resolve=privilege(db(),account(),'issues.resolve')
+        comments=[]
+        for comment in db().execute('SELECT c.*,u.display_name FROM issue_comment c LEFT JOIN gather_user u ON u.id=c.author_id WHERE issue_id=? ORDER BY c.id',(identity,)):
+            comments.append({'body':comment['body'],'created_at':comment['created_at'],'byYou':comment['author_id']==account().id,**({'author':comment['display_name']} if account().is_admin else {})})
+        if not account().is_admin:row.pop('owner_id',None)
+        return jsonify(issue=row,title=item['title'],comments=comments,canReply=can_reply,canResolve=can_resolve)
+
+    @app.post('/api/issues/<int:identity>/comments')
+    @authenticated
+    def add_issue_comment(identity):
+        row=Community(db()).issue(account(),identity);catalog_item(row['catalog_id'])
+        Community(db()).comment(account(),identity,(request.get_json(silent=True) or {}).get('body'))
+        return jsonify(ok=True,message='Reply added.')
+
+    @app.post('/api/issues/<int:identity>/state')
+    @authenticated
+    def issue_state(identity):
+        row=Community(db()).issue(account(),identity);catalog_item(row['catalog_id'])
+        Community(db()).state(account(),identity,(request.get_json(silent=True) or {}).get('state'))
+        return jsonify(ok=True,message='Issue updated.')
+
+    @app.get('/api/admin/activity')
+    @administrator
+    def system_activity():
+        from storiesonhand_core.activity import activity_jobs
+        kind=request.args.get('kind','')
+        if kind and kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+        jobs=Jobs(db())
+        groups=activity_jobs(db(),status=request.args.get('status','current'),kind=kind,query=request.args.get('q',''),page=request.args.get('page','1'))
+        return jsonify(downloadsEnabled=jobs.enabled(),states=groups.pop('stateCounts'),jobGroups=groups,cacheEntries=len(getattr(catalogs,'cache',{})),
+            recentActions=[dict(row) for row in db().execute('SELECT event,created_at FROM account_audit ORDER BY id DESC LIMIT 40')])
+
+    @app.post('/api/admin/cache/clear')
+    @administrator
+    def clear_catalog_cache():
+        if hasattr(catalogs,'clear_cache'):catalogs.clear_cache()
+        return jsonify(ok=True,message='Catalog cache cleared. Library files and request history are kept.')
+
+    @app.post('/api/admin/users/<int:identity>/access')
+    @administrator
+    def account_access(identity):
+        body=request.get_json(silent=True) or {};keys={'isAdmin':'is_admin','canRequest':'can_request','disabled':'disabled'}
+        if not body or set(body)-set(keys) or any(type(v) is not bool for v in body.values()):raise ValueError('Choose valid access settings.')
+        if not g.accounts.get(identity):raise ValueError('Account not found.')
+        if identity==1 or identity==account().id:raise ValueError('Your current administrator and the owner must retain access.')
+        with db():
+            for key,value in body.items():db().execute('UPDATE gather_user SET '+keys[key]+'=? WHERE id=?',(int(value),identity))
+            if body.get('disabled'):db().execute('DELETE FROM media_auth_session WHERE user_id=?',(identity,))
+            g.accounts.audit(account().id,'account-access-updated',{'userId':identity,'fields':sorted(body)})
+        return jsonify(ok=True,message='Access updated. Linked server accounts and their passwords are kept.')
+
+    @app.get('/api/preferences')
+    @authenticated
+    def get_preferences():
+        preferences=LanguagePreferences(db());identity=account().id
+        return jsonify(**preferences.settings(identity),requestLanguage=preferences.policy(identity),languages=LANGUAGES)
+
+    @app.post('/api/preferences')
+    @authenticated
+    def set_preferences():
+        body=request.get_json(silent=True) or {}
+        if any(type(body.get(key)) is not bool for key in ('recommendationsEnabled','hideRequested')):
+            return jsonify(message='Check your recommendation preferences.'),400
+        if body.get('preferredLanguage','auto') not in ['auto',*LANGUAGES] or body.get('foreignAudio','dual') not in MODES:
+            return jsonify(message='Choose a supported language and foreign audio preference.'),400
+        preferences=LanguagePreferences(db());identity=account().id;settings=preferences.settings(identity)
+        settings.update({key:body[key] for key in ('recommendationsEnabled','hideRequested')})
+        for key in ('preferredLanguage','foreignAudio'):
+            if key in body:settings[key]=body[key]
+        preferences.save(identity,settings)
+        return jsonify(ok=True,message='Your preferences have been saved.')
+
+    @app.get('/api/admin/guides')
+    @administrator
+    def guide_profiles():
+        from storiesonhand_core.profile_sizes import size_estimate
+        from .guides import profiles as installed_profiles,plan as guide_plan,snapshot
+        def load():
+            revision,entries=installed_profiles();result=[]
+            for path,profile in entries:
+                review=guide_plan(account(),path,revision);resolved=json.loads(review.payload_json)
+                qualities=[item['name'] for item in profile['items'] if item['allowed']]
+                result.append({'path':path,'application':path.split('/')[2],'name':profile['name'],
+                    'description':plain(profile.get('trash_description'))[:260] or 'Prioritizes '+', '.join(qualities[:3])+'.',
+                    'qualities':qualities,'cutoff':profile['cutoff'],'sizeEstimate':size_estimate(profile,path.split('/')[2]),
+                    'formatCount':len(resolved['formats']),'available':True,'ready':review.ready})
+            return {'revision':revision,'snapshotDate':snapshot()['retrieved'],
+                    'profiles':sorted(result,key=lambda item:(item['application'],item['name']))}
+        return jsonify(catalogs.cached('guide-list-v4-native',load,ttl=3600))
+
+    @app.post('/api/admin/guides/preview')
+    @administrator
+    def guide_preview():
+        from storiesonhand_core.profile_sizes import size_estimate
+        from .guides import plan as guide_plan
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body,dict) or set(body)-{'path','revision','maxSizeGB','scores'}:raise ValueError('Check the guide review fields.')
+        path, revision = body.get('path', ''), body.get('revision', '')
+        plan=guide_plan(account(),path,revision,body.get('maxSizeGB'),body.get('scores'));resolved=json.loads(plan.payload_json);profile=resolved['profile']
+        return jsonify(name=profile['name'], qualities=profile['items'], cutoff=profile['cutoff'],sizeEstimate=size_estimate(profile,path.split('/')[2]),
+                       upgradeAllowed=profile.get('upgradeAllowed'), minFormatScore=profile.get('minFormatScore'),
+                       customFormats=[{'id':row['id'],'name':row['name'],'score':row['score'],'guideScore':row['guideScore'],'scoreSet':row['scoreSet']} for row in resolved['formats']],
+                       defaultGroups=profile.get('storiesAppliedGroups',[]),maxSizeGB=resolved['maxSizeGB'],scores=resolved['scoreOverrides'],blockers=plan.blockers,
+                       revision=revision,digest=plan.digest,ready=plan.ready,previewOnly=True,
+                       message='Review quality, scores and the file limit before activating. Existing files and in-progress downloads are kept.')
+
+    @app.get('/api/admin/profiles')
+    @administrator
+    def list_profiles():
+        profiles=Profiles(db())
+        from storiesonhand_core.reading_identity import ReadingProfiles
+        items=profiles.all()
+        for item in items:
+            definition=item['definition']
+            if definition.get('source') and isinstance(definition.get('formats'),list):
+                definition['formats']=[{key:row[key] for key in ('id','name','score') if key in row} for row in definition['formats']]
+        return jsonify(profiles=items,defaults=profiles.defaults(),folders=profiles.folders(),downloadsEnabled=downloads_enabled(),reading=ReadingProfiles(db()).all())
+
+    @app.post('/api/admin/profiles/<int:identity>/video-policy')
+    @administrator
+    def video_profile_policy(identity):
+        from storiesonhand_core.quality_policy import save
+        return jsonify(policy=save(db(),account(),identity,request.get_json(silent=True)),message='Video policy saved. Existing copies are kept.')
+
+    @app.get('/api/request-policy')
+    @authenticated
+    def own_request_policy():
+        from storiesonhand_core.request_policy import usage
+        return jsonify(usage(db(),account().id))
+
+    @app.get('/api/admin/request-policy')
+    @administrator
+    def admin_request_policy():
+        from storiesonhand_core.request_policy import settings
+        identity=int(request.args.get('userId','0'))
+        if identity<0:raise ValueError('Choose a policy scope.')
+        return jsonify(settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
+
+    @app.post('/api/admin/request-policy')
+    @administrator
+    def save_request_policy():
+        from storiesonhand_core.request_policy import save
+        body=request.get_json(silent=True) or {}
+        return jsonify(settings=save(db(),account(),body.get('userId',0),body.get('settings')),message='Request policy saved.')
+
+    @app.post('/api/admin/requests/<int:identity>/decision')
+    @delegated('requests.approve')
+    def decide_request(identity):
+        from storiesonhand_core.request_policy import decide
+        body=request.get_json(silent=True) or {}
+        row=db().execute('SELECT catalog_id FROM request WHERE id=?',(identity,)).fetchone()
+        if not row:raise ValueError('Choose an existing request.')
+        catalog_item(row['catalog_id'])
+        decide(db(),account(),identity,body.get('decision'))
+        if body.get('decision')=='approved' and downloads_enabled():
+            row=db().execute('SELECT catalog_id FROM request WHERE id=?',(identity,)).fetchone()
+            item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row[0],)).fetchone()[0])
+            engine.enqueue(identity,dict(item,catalogId=row[0]))
+        engine.wake.set()
+        return jsonify(ok=True,message='Request '+body['decision']+'.')
+
+    @app.post('/api/admin/collection-requests/<int:identity>/decision')
+    @delegated('requests.approve')
+    def decide_collection_request(identity):
+        decision=(request.get_json(silent=True) or {}).get('decision')
+        if decision not in ('approved','declined'):raise ValueError('Choose approve or decline.')
+        if not db().execute('SELECT 1 FROM collection_request WHERE id=?',(identity,)).fetchone():raise ValueError('This collection no longer exists.')
+        for member in db().execute('SELECT r.catalog_id FROM collection_request_member m JOIN request r ON r.id=m.request_id WHERE m.group_id=?',(identity,)).fetchall():catalog_item(member[0])
+        with db():
+            db().execute('BEGIN IMMEDIATE')
+            if not privilege(db(),account(),'requests.approve'):raise PermissionError('Request approval permission is required.')
+            from storiesonhand_core.request_policy import check_actor_content
+            check_actor_content(db(),account(),[r[0] for r in db().execute('SELECT r.catalog_id FROM collection_request_member m JOIN request r ON r.id=m.request_id WHERE m.group_id=?',(identity,)).fetchall()])
+            pending=[r[0] for r in db().execute("SELECT request_id FROM request_approval WHERE state='pending' AND request_id IN (SELECT request_id FROM collection_request_member WHERE group_id=?)",(identity,))]
+            changed=db().execute("UPDATE request_approval SET state=?,decided_by=?,decided_at=? WHERE state='pending' AND request_id IN (SELECT request_id FROM collection_request_member WHERE group_id=?)",(decision,account().id,time.time(),identity)).rowcount
+            from storiesonhand_core.notifications import request_event
+            for request_id in pending:request_event(db(),request_id,'approval','Your request was '+decision+'.',key='decision:'+str(request_id)+':'+str(time.time_ns()))
+        engine.wake.set()
+        return jsonify(ok=True,message=f'{changed} pending requests {decision}.')
+
+    @app.get('/api/admin/naming')
+    @administrator
+    def naming_settings():
+        settings=Naming(db()).get()
+        return jsonify(settings=settings,preview=Naming.preview(settings),tokens=NAMING_TOKENS)
+
+    def removal_item(identity):
+        row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row:raise ValueError('This title is no longer in the catalog.')
+        return json.loads(row[0])
+
+    @app.post('/api/admin/catalog/<int:identity>/removal-preview')
+    @administrator
+    def preview_library_removal(identity):
+        return jsonify(LibraryRemoval(config,db(),inventory).preview(account(),identity,removal_item(identity)))
+
+    @app.post('/api/admin/catalog/<int:identity>/remove-library')
+    @administrator
+    def remove_library_title(identity):
+        body=request.get_json(silent=True) or {}
+        if not engine.video_library_lock.acquire(blocking=False):raise ServiceError('Another library operation is finishing. Try removal again shortly.')
+        try:
+            from .video_library_actions import VideoLibraryActions
+            actions=VideoLibraryActions(engine,db())
+            try:
+                with actions._exclusive():
+                    result=actions.guard.execute(account(),identity,removal_item(identity),body.get('planId'),body.get('confirmation'))
+            except BlockingIOError:raise ServiceError('Another library operation is finishing. Try removal again shortly.') from None
+        finally:engine.video_library_lock.release()
+        inventory.trigger.set()
+        return jsonify(result)
+
+    @app.post('/api/admin/catalog/<int:identity>/resume-acquisition')
+    @administrator
+    def resume_title_acquisition(identity):
+        item=removal_item(identity)
+        body=request.get_json(silent=True) or {}
+        if body.get('confirmation')!=item['title']:raise ValueError('Confirm the title to resume automatic acquisition.')
+        with db():
+            ids=LibraryRemoval(config,db(),inventory).catalog_ids(identity,item)
+            for catalog_id in ids:
+                metadata=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()[0])
+                db().execute('DELETE FROM media_retirement WHERE ref=?',(metadata['ref'],))
+                db().execute("UPDATE acquisition_job SET state='queued',imported=NULL,message='Automatic acquisition resumed by an administrator.' WHERE catalog_id=? AND state='removed' AND detached=0",(catalog_id,))
+        return jsonify(ok=True,message='Automatic acquisition resumed for this title.')
+
+    @app.post('/api/admin/naming/preview')
+    @administrator
+    def preview_naming():
+        return jsonify(Naming.preview(request.get_json(silent=True) or {}))
+
+    @app.post('/api/admin/naming')
+    @administrator
+    def save_naming():
+        settings=Naming(db()).save(account(),request.get_json(silent=True) or {})
+        return jsonify(settings=settings,preview=Naming.preview(settings),message='Naming saved for new imports. Existing files and seeding sources are kept.')
+
+    @app.post('/api/admin/profiles/reading')
+    @administrator
+    def save_reading_profile():
+        from storiesonhand_core.reading_identity import ReadingProfiles
+        body=request.get_json(silent=True) or {};profiles=ReadingProfiles(db())
+        profiles.save(body.get('kind'),body.get('definition'))
+        return jsonify(ok=True,reading=profiles.all(),message='Reading preferences saved. Existing library files are kept.')
+
+    @app.post('/api/admin/profiles/defaults')
+    @administrator
+    def profile_defaults():
+        body=request.get_json(silent=True) or {}
+        profiles=Profiles(db())
+        profiles.set_default(account(),body.get('kind'),body.get('profileId'))
+        return jsonify(ok=True,defaults=profiles.defaults(),message='Default saved. New searches use this profile; existing files are kept.')
+
+    @app.post('/api/admin/folders')
+    @administrator
+    def create_folder():
+        return jsonify(library_setup.save_folder(db(),account(),request.get_json(silent=True))),201
+
+    @app.put('/api/admin/folders/<int:identity>')
+    @administrator
+    def update_folder(identity):
+        return jsonify(library_setup.save_folder(db(),account(),request.get_json(silent=True),identity=identity))
+
+    @app.post('/api/admin/profiles/import')
+    @administrator
+    def save_profile_draft():
+        from .guides import plan as guide_plan,definition as guide_definition
+        body=request.get_json(silent=True) or {}
+        if not isinstance(body,dict) or set(body)-{'path','revision','maxSizeGB','scores','digest'}:raise ValueError('Check the guide import fields.')
+        path,revision=body.get('path',''),body.get('revision','')
+        review=guide_plan(account(),path,revision,body.get('maxSizeGB'),body.get('scores'))
+        definition=guide_definition(account(),review,body.get('digest'))
+        identity=Profiles(db()).save_reviewed_guide(account(),path=path,definition=definition)
+        return jsonify(id=identity,message='Guide profile activated. Choose it as a default or folder override. Existing files are kept.'),201
+
+    from .notification_settings import NotificationSettings
+    from .notifications import Notifications
+    from .notification_routes import register as register_notifications
+    notification_settings=NotificationSettings(config)
+    notifications=Notifications(config,notification_settings)
+    register_notifications(app,db,account,authenticated,administrator,notification_settings,notifications)
+    notifications.start()
+    app.extensions['notifications']=notifications
+    from .video_routes import register as register_video_tools
+    register_video_tools(app,config,catalogs,db,account,authenticated,catalog_item,filter_content,remember,inventory)
+    from .plex_watchlist import PlexWatchlist,register as register_plex_watchlist
+    watchlist_sync=PlexWatchlist(config,catalogs,media,engine)
+    def watchlist_identity():
+        record=g.auth_sessions.get(session.get('media_session'),account().id)
+        return record['identity'] if record else None
+    register_plex_watchlist(app,watchlist_sync,account,authenticated,watchlist_identity)
+    watchlist_sync.start()
+    from .native_reading_routes import register as register_native_reading
+    register_native_reading(app,config,catalogs,searches,db,account,administrator,authenticated,filter_content,remember,mature_allowed)
+    from .administration import register as register_administration
+    register_administration(app,config,db,account,authenticated,administrator,instance_settings,catalogs)
+    from .webpush import register as register_webpush
+    register_webpush(app,db,account,authenticated,notifications)
+    from .inventory_settings import register as register_inventory_settings
+    register_inventory_settings(app,config,inventory,db,account,administrator)
+    from .request_option_routes import register as register_request_options
+    register_request_options(app,db,account,authenticated,catalog_item,engine)
+    from .video_library_action_routes import register as register_video_actions
+    register_video_actions(app,engine,db,account,administrator,catalog_item)
+    from .operations import register as register_operations
+    register_operations(app,config,db,account,authenticated,administrator,engine,catalogs)
+    from .updates import register as register_updates
+    register_updates(app,config,authenticated)
+    register_library_setup(app,config,db,account,administrator,library_setup)
+    from .onboarding import register as register_onboarding,required as onboarding_required
+    register_onboarding(app,config,db,account,administrator,connection_settings)
+    from .diagnostics import register as register_problems
+    register_problems(app,db,account,administrator,engine.events)
+    app.extensions['library_setup']=library_setup
+    app.extensions['engine']=engine
+    app.wsgi_app=instance_settings.middleware(app.wsgi_app)
+    from .help_pages import register as register_help
+    register_help(app)
+    return app

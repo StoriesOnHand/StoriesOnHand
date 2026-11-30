@@ -1,0 +1,145 @@
+import json
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+from storiesonhand_core.acquisition import Jobs
+from storiesonhand_core.library import Library,Principal
+from storiesonhand_core.seasons import SeasonRequests,includes
+from storiesonhand_web.engine import Engine
+import test_web as web_fixture
+
+
+def show():
+    return {'title':'An Example Show','kind':'tv','provider':'tmdb','sourceKind':'tv','providerId':'12','ref':'tmdb:tv:12','destination':'TV Shows',
+            'status':'Returning Series','seasonList':[{'number':n,'name':'Specials' if n==0 else 'Season '+str(n),'episodeCount':2,'airDate':'2024-01-01'} for n in range(4)]}
+
+
+class SeasonScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.db=sqlite3.connect(Path(self.tmp.name)/'gather.sqlite3');self.db.row_factory=sqlite3.Row
+        lib=Library(self.db);self.item=show();self.catalog=lib.catalog(kind='tv',provider='tmdb',provider_id='12',title=self.item['title'],metadata=self.item)
+        self.a=lib.request(Principal(1,True),self.catalog);self.b=lib.request(Principal(2,True),self.catalog)
+        self.jobs=Jobs(self.db);self.scope=SeasonRequests(self.db);self.engine=Engine({'data_dir':self.tmp.name},None)
+
+    def tearDown(self):self.db.close();self.tmp.cleanup()
+    def select(self,owner,seasons,future=False):
+        policy=self.scope.validate({'seasons':seasons,'futureSeasons':future},self.item)
+        with self.db:self.scope.merge(owner,policy)
+
+    def job(self,identity):return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(identity,)).fetchone()
+
+    def test_invalid_or_invented_seasons_cannot_create_scope(self):
+        for selection in ({'seasons':[]},{'seasons':[True]},{'seasons':[-1]},{'seasons':[4]},{'seasons':[1],'futureSeasons':1},{'seasons':[1],'mode':'all'}):
+            with self.assertRaises(ValueError):self.scope.validate(selection,self.item)
+        with self.assertRaises(ValueError):self.scope.validate({'seasons':[1]},dict(self.item,kind='movie'))
+
+    def test_specials_are_only_opted_in_explicitly(self):
+        self.select(self.a,[1,2,3],True);policy=self.scope.get(self.a)
+        self.assertTrue(includes(policy,4));self.assertFalse(includes(policy,0))
+        self.select(self.a,[0]);self.assertTrue(includes(self.scope.get(self.a),0))
+
+    def test_scope_survives_database_reopen_and_adds_without_dropping_previous_seasons(self):
+        self.select(self.a,[2]);self.select(self.a,[3]);self.db.close()
+        self.db=sqlite3.connect(Path(self.tmp.name)/'gather.sqlite3');self.db.row_factory=sqlite3.Row
+        self.assertEqual(SeasonRequests(self.db).get(self.a)['seasons'],[2,3])
+
+    def test_different_selections_have_distinct_title_jobs_but_share_same_episode(self):
+        self.select(self.a,[1]);self.select(self.b,[2])
+        a=self.jobs.enqueue(self.a,self.catalog);b=self.jobs.enqueue(self.b,self.catalog);self.assertNotEqual(a,b)
+        x=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1})
+        y=self.jobs.enqueue(self.b,self.catalog,{'key':'s01e01','season':1,'episode':1});self.assertEqual(x,y)
+
+    def test_same_selections_share_only_one_title_job(self):
+        self.select(self.a,[2]);self.select(self.b,[2])
+        self.assertEqual(self.jobs.enqueue(self.a,self.catalog),self.jobs.enqueue(self.b,self.catalog))
+
+    def test_attach_does_not_subscribe_member_to_another_members_unselected_episode(self):
+        self.select(self.a,[1]);self.select(self.b,[2])
+        one=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1})
+        two=self.jobs.enqueue(self.b,self.catalog,{'key':'s02e01','season':2,'episode':1})
+        self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
+        jobs={r[0] for r in self.db.execute('SELECT job_id FROM job_subscription WHERE request_id=?',(self.a,))}
+        self.assertIn(one,jobs);self.assertNotIn(two,jobs)
+
+    def test_add_season_detaches_only_old_expansion_and_keeps_shared_active_episode(self):
+        self.select(self.a,[1]);self.select(self.b,[1]);old=self.jobs.enqueue(self.a,self.catalog);self.jobs.enqueue(self.b,self.catalog)
+        episode=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1});self.jobs.enqueue(self.b,self.catalog,{'key':'s01e01','season':1,'episode':1})
+        self.jobs.update(episode,state='downloading',client_id='fixture-client')
+        self.select(self.a,[2]);new=self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
+        self.assertNotEqual(old,new);self.assertEqual(self.job(old)['detached'],0)
+        self.assertEqual(self.job(episode)['state'],'downloading');self.assertEqual(self.job(episode)['detached'],0)
+        self.assertFalse(self.db.execute('SELECT 1 FROM job_subscription WHERE request_id=? AND job_id=?',(self.a,old)).fetchone())
+        self.assertTrue(self.db.execute('SELECT 1 FROM job_subscription WHERE request_id=? AND job_id=?',(self.b,old)).fetchone())
+
+    def test_selected_season_expands_only_its_aired_episodes_and_keeps_specials_out(self):
+        self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog)
+        class Catalog:
+            def tmdb(_,path):
+                if path=='tv/12':return {'status':'Returning Series','seasons':[{'season_number':n,'episode_count':2,'air_date':'2024-01-01'} for n in range(4)]}
+                self.assertEqual(path,'tv/12/season/2')
+                return {'episodes':[{'episode_number':1,'name':'One','air_date':'2024-01-01'},{'episode_number':2,'name':'Future','air_date':'2099-01-01'}]}
+        self.engine.catalog=Catalog();self.engine.process(self.db,self.job(parent))
+        keys={r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")}
+        self.assertEqual(keys,{'s02e01'});self.assertEqual(self.job(parent)['state'],'monitoring')
+
+    def test_anime_absolute_number_keeps_offset_when_earlier_seasons_not_requested(self):
+        self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog)
+        self.item['kind']='anime'
+        with self.db:self.db.execute('UPDATE catalog SET metadata=?',(json.dumps(self.item),))
+        class Catalog:
+            def tmdb(_,path):
+                if path=='tv/12':return {'status':'Ended','seasons':[{'season_number':n,'episode_count':12,'air_date':'2024-01-01'} for n in (1,2,3)]}
+                return {'episodes':[{'episode_number':1,'air_date':'2024-01-01'}]}
+        self.engine.catalog=Catalog();self.engine.process(self.db,self.job(parent))
+        unit=json.loads(self.db.execute("SELECT unit FROM acquisition_job WHERE unit_key='s02e01'").fetchone()[0]);self.assertEqual(unit['absolute'],13)
+
+    def test_six_hour_monitor_retains_selected_scope(self):
+        self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog);self.jobs.set_enabled(True)
+        with self.db:self.db.execute("UPDATE acquisition_job SET state='monitoring',updated='2020-01-01' WHERE id=?",(parent,))
+        with patch.object(self.engine,'process') as process:self.engine.tick()
+        self.assertEqual(json.loads(process.call_args.args[1]['unit'])['_tvScope']['seasons'],[2])
+
+    def test_imported_request_uses_its_original_seasons_without_starting_any_jobs(self):
+        from storiesonhand_core.history import SCHEMA
+        self.db.executescript(SCHEMA)
+        with self.db:self.db.execute("INSERT INTO history_import VALUES('fixture','1',?,2,1,'2024','2024','[2]','{}',0)",(self.a,))
+        self.assertEqual(self.scope.get(self.a)['seasons'],[2])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+
+class SeasonApiTests(unittest.TestCase):
+    # Reuse the established authenticated, CSRF-protected web fixture.
+    get=web_fixture.WebTests.get
+    post=web_fixture.WebTests.post
+    login=web_fixture.WebTests.login
+    tearDown=web_fixture.WebTests.tearDown
+    def setUp(self):
+        web_fixture.WebTests.setUp(self);self.login()
+        self.item=show()
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            self.identity=Library(db).catalog(kind='tv',provider='tmdb',provider_id='12',title=self.item['title'],metadata=self.item)
+
+    def test_selected_scope_saved_while_paused_with_no_jobs(self):
+        with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:item):
+            result=self.post('/api/requests',{'catalogId':self.identity,'seasonSelection':{'seasons':[2],'futureSeasons':False}})
+        self.assertEqual(result.status_code,201)
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            self.assertEqual(SeasonRequests(db).get(result.json['id'])['seasons'],[2]);self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+    def test_tampered_selection_creates_neither_request_nor_job(self):
+        with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:item):
+            response=self.post('/api/requests',{'catalogId':self.identity,'seasonSelection':{'seasons':[999]}})
+        self.assertEqual(response.status_code,400)
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:self.assertEqual(db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+
+    def test_preview_has_own_selection_and_shared_status_without_other_requester_identity(self):
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            with db:db.execute("INSERT INTO gather_user(id,username,display_name,can_request) VALUES(22,'fictional-member','Fictional member',1)")
+            identity=Library(db).request(Principal(22,True),self.identity)
+            with db:SeasonRequests(db).merge(identity,{'mode':'selected','seasons':[2],'futureSeasons':False,'knownMax':3})
+        with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:item):response=self.get('/api/catalog/'+str(self.identity)+'/seasons')
+        self.assertEqual(response.status_code,200);self.assertTrue(response.json['items'][2]['requested'])
+        self.assertFalse(response.json['items'][1]['requested']);self.assertNotIn('owner',response.get_data(as_text=True));self.assertIsNone(response.json['requestId'])

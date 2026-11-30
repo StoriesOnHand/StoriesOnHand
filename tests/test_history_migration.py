@@ -1,0 +1,246 @@
+from contextlib import closing
+from pathlib import Path
+import json,secrets,sqlite3,tempfile,time,unittest
+from unittest.mock import Mock,patch
+from storiesonhand_core.accounts import Accounts,AuthSessions
+from storiesonhand_core.acquisition import Jobs
+from storiesonhand_core.history import SCHEMA,import_record,imported_summary,match_account
+from storiesonhand_core.library import Library,Principal
+from storiesonhand_web.migration import HistoryMigration,SeerrSource
+from storiesonhand_web.catalog import Catalog
+from storiesonhand_web.catalog import CatalogUnavailable
+from storiesonhand_web.services import ServiceError
+from storiesonhand_web.app import create_app
+from owner_fixture import owner_proof
+
+
+def item(kind='movie'):
+    return {'provider':'tmdb','providerId':'10','kind':kind,'ref':'tmdb:'+kind+':10','title':'Example title',
+            'destination':'Movies' if kind=='movie' else 'TV Shows','seasonCounts':{'1':2,'2':3}}
+
+
+def source(identity=1,kind='movie',**changes):
+    return {'id':identity,'userId':1,'type':kind,'tmdbId':'10','status':5,'mediaStatus':5,
+            'createdAt':'2025-01-02T03:04:05Z','updatedAt':'2025-02-01T00:00:00Z',
+            'is4k':False,'seasons':[{'seasonNumber':1,'status':5}],**changes}
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.db=sqlite3.connect(':memory:');self.addCleanup(self.db.close)
+        self.library=Library(self.db);Accounts(self.db,{'username':'owner'});self.jobs=Jobs(self.db)
+        self.db.executescript(SCHEMA+"CREATE TABLE request_state(request_id INTEGER PRIMARY KEY REFERENCES request(id),state TEXT,origin TEXT);")
+
+    def save(self,row=None,metadata=None):
+        with self.db:return import_record(self.library,'source-test',row or source(),metadata or item(),1)
+
+    def test_import_preserves_date_status_seasons_and_quality_without_jobs(self):
+        result=self.save(source(is4k=True));self.assertTrue(result['newRequest'])
+        row=self.db.execute('SELECT * FROM history_import').fetchone()
+        self.assertEqual(row['source_status'],5);self.assertEqual(row['is4k'],1)
+        self.assertEqual(json.loads(row['seasons'])[0]['seasonNumber'],1)
+        self.assertEqual(self.db.execute('SELECT created_at FROM request').fetchone()[0],'2025-01-02T03:04:05+00:00')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+    def test_repeat_import_and_4k_duplicate_do_not_duplicate_user_title(self):
+        self.save();self.assertFalse(self.save()['imported']);self.save(source(2,is4k=True))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM history_import').fetchone()[0],2)
+
+    def test_existing_native_request_metadata_and_jobs_are_not_overwritten(self):
+        cid=self.library.catalog(kind='movie',provider='tmdb',provider_id='10',title='Existing title',metadata={'destination':'Kids Movies'})
+        req=self.library.request(Principal(1,True),cid);job=self.jobs.enqueue(req,cid)
+        before=tuple(self.db.execute('SELECT * FROM acquisition_job').fetchone());date=self.db.execute('SELECT created_at FROM request').fetchone()[0]
+        self.assertFalse(self.save()['newRequest'])
+        self.assertEqual(tuple(self.db.execute('SELECT * FROM acquisition_job').fetchone()),before)
+        self.assertEqual(self.db.execute('SELECT created_at FROM request').fetchone()[0],date)
+        self.assertEqual(json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(cid,)).fetchone()[0])['destination'],'Kids Movies')
+
+    def test_tv_anime_alias_uses_existing_request(self):
+        cid=self.library.catalog(kind='tv',provider='tmdb',provider_id='10',title='Existing show')
+        self.library.request(Principal(1,True),cid)
+        self.assertFalse(self.save(source(kind='tv'),item('anime'))['newRequest'])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],1)
+
+    def test_deleted_import_does_not_reappear_on_retry(self):
+        self.save()
+        with self.db:self.db.execute('DELETE FROM request_state');self.db.execute('DELETE FROM request')
+        self.assertTrue(self.save()['deletedPreviously'])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+
+    def test_account_match_uses_server_and_remote_identity_not_name(self):
+        self.db.execute("INSERT INTO media_identity VALUES('plex','server-one','remote-one',1)");self.db.commit()
+        self.assertEqual(match_account(self.db,[{'provider':'plex','server_id':'server-one','remote_id':'remote-one'}]),1)
+        self.assertIsNone(match_account(self.db,[{'provider':'plex','server_id':'different','remote_id':'remote-one','name':'owner'}]))
+
+    def test_completed_source_status_does_not_prove_file_availability(self):
+        self.save();request=self.db.execute('SELECT id FROM request').fetchone()[0]
+        missing=Mock();missing.matches.return_value=[]
+        self.assertEqual(imported_summary(self.db,request,item(),missing)['state'],'imported')
+        missing.matches.return_value=['verified-local-file']
+        self.assertEqual(imported_summary(self.db,request,item(),missing)['state'],'available')
+
+    def test_season_requests_merge_and_only_available_episodes_count(self):
+        self.save(source(kind='tv'),item('tv'))
+        self.save(source(2,kind='tv',seasons=[{'seasonNumber':2,'status':5}]),item('tv'))
+        inventory=Mock();inventory.matches.side_effect=lambda title,unit=None:['file'] if unit is None or unit['season']==1 else []
+        request=self.db.execute('SELECT id FROM request').fetchone()[0]
+        status=imported_summary(self.db,request,item('tv'),inventory)
+        self.assertEqual((status['state'],status['ready'],status['total']),('partial',2,5))
+
+    def test_invalid_metadata_rolls_back_the_record(self):
+        with self.assertRaises(ValueError):self.save(metadata=dict(item(),providerId='wrong'))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+
+    def test_explicit_account_merge_preserves_import_provenance(self):
+        with self.db:self.db.execute("INSERT INTO gather_user(id,username,display_name) VALUES(2,'reader','Reader')")
+        self.save()
+        with self.db:import_record(self.library,'another-source',source(2),item(),2)
+        Accounts(self.db,{'username':'owner'}).merge(Principal(1,is_admin=True),target_id=1,source_ids=[2])
+        ids={row[0] for row in self.db.execute('SELECT request_id FROM history_import')}
+        self.assertEqual(len(ids),1);self.assertNotIn(None,ids)
+
+
+class SourceTests(unittest.TestCase):
+    def test_user_and_request_pagination_use_their_supported_sort_names(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        with patch.object(client,'get',return_value={'results':[],'pageInfo':{'results':0}}) as get:
+            client.pages('user');self.assertEqual(get.call_args.kwargs['sort'],'created')
+            client.pages('request');self.assertEqual(get.call_args.kwargs['sort'],'added')
+
+    def test_ip_address_gets_default_port_and_redirects_are_disabled(self):
+        source_client=SeerrSource('192.0.2.10',secrets.token_urlsafe(20));self.assertEqual(source_client.url,'http://192.0.2.10:5055')
+        response=Mock(status_code=200,content=b'{}');response.json.return_value={}
+        with patch('storiesonhand_web.migration.requests.get',return_value=response) as get:source_client.get('status')
+        self.assertFalse(get.call_args.kwargs['allow_redirects']);self.assertEqual(get.call_args.kwargs['timeout'],(3,15))
+
+    def test_source_key_and_sensitive_user_fields_never_enter_snapshot(self):
+        key=secrets.token_urlsafe(20);source_client=SeerrSource('https://old.example.invalid',key)
+        def get(path,**kwargs):return {'auth/me':{'permissions':2},'status':{},'settings/plex':{'machineId':'server'},'settings/jellyfin':{}}[path]
+        private_password=secrets.token_urlsafe(18)
+        users=[{'id':1,'plexId':42,'username':'Reader','password':private_password,'plexToken':key,'email':'ignored@example.invalid'}]
+        request=source();request.update(media={'tmdbId':10,'status':5},requestedBy={'id':1})
+        with patch.object(source_client,'get',side_effect=get),patch.object(source_client,'pages',side_effect=lambda path:users if path=='user' else [request]):snapshot=source_client.snapshot()
+        self.assertNotIn(key,json.dumps(snapshot));self.assertNotIn(private_password,json.dumps(snapshot));self.assertNotIn('ignored@example.invalid',json.dumps(snapshot))
+
+    def test_different_addresses_for_same_source_keep_one_fingerprint(self):
+        key=secrets.token_urlsafe(20);clients=[SeerrSource(url,key) for url in ('http://192.0.2.10:5055','https://old.example.invalid')]
+        sources=[]
+        for client in clients:
+            with patch.object(client,'get',side_effect=lambda path,**kw:{'permissions':2} if path=='auth/me' else {}),patch.object(client,'pages',return_value=[]):sources.append(client.snapshot()['source'])
+        self.assertEqual(sources[0],sources[1]);self.assertNotIn(key,sources[0])
+
+    def test_source_requires_admin_and_redacts_connection_errors(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        with patch.object(client,'get',side_effect=[{}, {'permissions':0}]):
+            with self.assertRaises(ServiceError):client.snapshot()
+        with patch('storiesonhand_web.migration.requests.get',side_effect=__import__('requests').ConnectionError('private detail')):
+            with self.assertRaises(ServiceError) as error:client.get('status')
+        self.assertNotIn('private detail',str(error.exception));self.assertIsNone(error.exception.__cause__)
+
+
+class MigrationWebTests(unittest.TestCase):
+    def test_original_shelfmark_time_is_visible_without_changing_native_date(self):
+        from storiesonhand_core.reading_history import metadata,import_record as reading_import
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            lib=Library(db);entry=metadata({'provider':'openlibrary','provider_id':'OL123W','title':'Example Book','author':'Example Author'},'ebook')
+            cid=lib.catalog(kind='book',provider='openlibrary',provider_id='OL123W',title=entry['title'],metadata=entry)
+            identity=lib.request(Principal(1,True),cid);created=db.execute('SELECT created_at FROM request WHERE id=?',(identity,)).fetchone()[0]
+            with db:reading_import(lib,'shelfmark:fixture',{'id':'request:1','item':entry,'createdAt':'2024-01-02T03:04:05Z','updatedAt':'2024-01-03T00:00:00Z','status':'fulfilled','deliveryState':'complete'},1)
+        self.login(1);response=self.client.get('/api/requests?page=1',base_url='https://gather.test');self.assertEqual(response.status_code,200)
+        row=response.json['items'][0];self.assertEqual(row['created_at'],created);self.assertEqual(row['requested_at'],'2024-01-02T03:04:05+00:00')
+        self.assertEqual(row['state'],'imported');self.assertNotIn('owner',self.client.get('/api/requests/shared?page=1',base_url='https://gather.test').json['items'][0])
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.config={'data_dir':self.temp.name,'public_url':'https://gather.test','session_secret':secrets.token_urlsafe(32),'owner':{'username':'owner','password_hash':'unused'},'tmdb_key':'configured'}
+        self.app=create_app(self.config);self.client=self.app.test_client()
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+            db.execute("INSERT INTO gather_user(id,username,display_name) VALUES(2,'member','Member')")
+
+    def login(self,identity):
+        proof=None
+        if identity!=1:
+            with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+                proof=AuthSessions(db,self.config['session_secret']).create(identity,{'provider':'verification','server_id':'test','remote_id':'member'})
+        with self.client.session_transaction(base_url='https://gather.test') as session:
+            session.update(user_id=identity,csrf='fixture')
+            if identity==1:session['owner_session']=owner_proof(self.config)
+            if proof:session['media_session']=proof
+
+    def test_members_cannot_preview_start_or_inspect_imports(self):
+        self.login(2)
+        for path,method in [('/api/admin/migration/seerr','get'),('/api/admin/migration/seerr/plan','get'),('/api/admin/migration/seerr/preview','post'),('/api/admin/migration/seerr/plan/start','post')]:
+            response=getattr(self.client,method)(path,base_url='https://gather.test',json={} if method=='post' else None,headers={'X-CSRF-Token':'fixture'})
+            self.assertEqual(response.status_code,403)
+
+    def test_paged_requests_are_date_ordered_and_owner_scoped(self):
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+            lib=Library(db)
+            for index in range(6):
+                cid=lib.catalog(kind='book',provider='example',provider_id=str(index),title='Book '+str(index),metadata={'kind':'book','provider':'example','providerId':str(index),'ref':'example:book:'+str(index),'title':'Book '+str(index),'destination':'Books'});req=lib.request(Principal(2,True),cid)
+                db.execute('UPDATE request SET created_at=? WHERE id=?',('2025-01-'+str(index+1).zfill(2)+'T00:00:00+00:00',req))
+        self.login(2)
+        response=self.client.get('/api/requests?page=2&per_page=2',base_url='https://gather.test')
+        self.assertEqual(response.status_code,200);self.assertEqual([row['title'] for row in response.json['items']],['Book 3','Book 2']);self.assertTrue(response.json['hasMore'])
+        self.assertTrue(all('owner' not in row for row in response.json['items']))
+        self.assertEqual(self.client.get('/api/requests?owner=1&page=1',base_url='https://gather.test').status_code,403)
+
+    def test_migration_preview_is_actor_bound_and_encrypted(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:db.execute("INSERT INTO media_identity VALUES('plex','server','remote',1)")
+        data={'source':'test','users':[{'id':1,'name':'Reader','identities':[{'provider':'plex','server_id':'server','remote_id':'remote'}]}],'rows':[source()]}
+        with patch('storiesonhand_web.migration.SeerrSource.snapshot',return_value=data):preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        self.assertEqual(preview['matchedRequests'],1)
+        with closing(service.connect()) as db:payload=db.execute('SELECT payload FROM history_plan').fetchone()[0]
+        self.assertNotIn(b'Reader',payload)
+        with self.assertRaises(ValueError):service.status(2,preview['planId'])
+
+    def test_background_import_can_be_repeated_without_jobs(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:db.execute("INSERT INTO media_identity VALUES('plex','server','remote',1)")
+        data={'source':'test','users':[{'id':1,'name':'Reader','identities':[{'provider':'plex','server_id':'server','remote_id':'remote'}]}],'rows':[source()]}
+        for attempt in range(2):
+            with patch('storiesonhand_web.migration.SeerrSource.snapshot',return_value=data):preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+            with patch.object(service,'metadata',return_value=item()):service.run(preview['planId'])
+            self.assertEqual(service.status(1,preview['planId'])['status'],'completed')
+        with closing(service.connect()) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM request').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+            self.assertEqual(service.cipher.decrypt(db.execute('SELECT payload FROM history_plan LIMIT 1').fetchone()[0]),b'{}')
+
+    def test_unavailable_metadata_is_reported_without_creating_placeholder_requests(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:db.execute("INSERT INTO media_identity VALUES('plex','server','remote',1)")
+        data={'source':'test','users':[{'id':1,'name':'Reader','identities':[{'provider':'plex','server_id':'server','remote_id':'remote'}]}],'rows':[source()]}
+        with patch('storiesonhand_web.migration.SeerrSource.snapshot',return_value=data):preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        with patch.object(service,'metadata',side_effect=CatalogUnavailable()):service.run(preview['planId'])
+        status=service.status(1,preview['planId']);self.assertEqual(status['status'],'completed');self.assertEqual(status['result']['metadataUnavailable'],1)
+        with closing(service.connect()) as db:self.assertEqual(db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+
+    def test_paginating_keeps_a_collection_together(self):
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            lib=Library(db);members=[]
+            for index in range(3):members.append(lib.catalog(kind='book',provider='example',provider_id=str(index),title='Book '+str(index),metadata={'kind':'book','provider':'example','providerId':str(index),'ref':'example:book:'+str(index),'title':'Book '+str(index)}))
+            lib.request_group(Principal(2,True),root_catalog_id=members[0],source_ref='example:series:1',title='Example trilogy',members=members,expected_count=3,source_complete=True)
+        self.login(2);response=self.client.get('/api/requests?page=1&per_page=1',base_url='https://gather.test')
+        self.assertEqual(response.status_code,200);self.assertEqual(len(response.json['collections']),1)
+        self.assertEqual(len(response.json['collections'][0]['items']),3);self.assertNotIn('owner',response.json['collections'][0])
+
+    def test_history_files_are_owner_scoped_and_cannot_escape_mounts(self):
+        root=Path(self.temp.name)/'allowed';root.mkdir();valid=root/'example.mkv';valid.write_bytes(b'fixture')
+        outside=Path(self.temp.name)/'outside.mkv';outside.write_bytes(b'outside')
+        self.config['engine']={'existing_root':str(root),'library_root':str(root)}
+        # create_app uses this configuration object for all per-request guards.
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            lib=Library(db)
+            with db:import_record(lib,'source',source(),item(),2)
+            identity=db.execute('SELECT id FROM request').fetchone()[0]
+            with db:db.execute("INSERT INTO gather_user(id,username,display_name) VALUES(3,'other','Other')")
+        self.login(2)
+        with patch('storiesonhand_web.inventory.LibraryInventory.matches',return_value=[str(valid),str(outside)]):
+            response=self.client.get(f'/api/requests/{identity}/files',base_url='https://gather.test')
+            self.assertEqual(response.status_code,200);self.assertEqual(len(response.json['items']),1)
+            url=response.json['items'][0]['url'];self.assertNotIn(str(root),json.dumps(response.json))
+            with self.client.get(url,base_url='https://gather.test') as response:self.assertEqual(response.data,b'fixture')
+            self.login(3);self.assertEqual(self.client.get(url,base_url='https://gather.test').status_code,403)

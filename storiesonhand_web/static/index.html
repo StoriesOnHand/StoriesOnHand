@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090a0f">
+  <meta name="color-scheme" content="dark">
+  <title>Stories on Hand</title>
+  <link rel="icon" href="/assets/stories-brand.svg#icon" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/product.css">
+  <link rel="stylesheet" href="/assets/stories.css">
+  <link rel="stylesheet" href="/assets/help.css">
+  <link rel="stylesheet" href="/assets/cinema.css">
+  <script src="/assets/help-ui.js" defer></script>
+  <script src="/assets/reader-settings.js" defer></script>
+  <script src="/assets/notifications-ui.js" defer></script>
+  <script src="/assets/video-tools.js" defer></script>
+  <script src="/assets/plex-watchlist.js" defer></script>
+  <script src="/assets/native-reading-ui.js" defer></script>
+  <script src="/assets/administration-ui.js" defer></script>
+  <script src="/assets/diagnostics-ui.js" defer></script>
+  <script src="/assets/browser-push-ui.js" defer></script>
+  <script src="/assets/inventory-settings.js" defer></script>
+  <script src="/assets/library-setup-ui.js" defer></script>
+  <script src="/assets/onboarding-ui.js" defer></script>
+  <script src="/assets/video-library-actions.js" defer></script>
+  <script src="/assets/mobile-sections.js" defer></script>
+  <script src="/assets/app.js" defer></script>
+  <script src="/assets/cinema.js" defer></script>
+  <script src="/assets/cinema-views.js" defer></script>
+</head>
+<body>
+  <svg class="cine-brand-filters" aria-hidden="true" width="0" height="0"><defs><filter id="cine-wordmark-blue" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 .31372549 0 0 0 0 .50980392 0 0 0 0 .99215686 0 0 0 1 0"/></filter></defs></svg>
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <a class="brand" href="/"><img class="stories-login-mark" src="/assets/stories-brand.svg#mark" alt="" width="105" height="70"><span class="stories-login-name">Stories <i>on Hand</i></span></a>
+      <h1>Sign in</h1>
+      <p>Choose how you want to connect.</p>
+      <p id="login-method-label" class="login-method-label">Sign in with your Stories on Hand account</p>
+      <p id="login-provider-note" class="login-provider-note" hidden></p>
+      <label id="username-label" for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" required autofocus>
+      <label id="password-label" for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button id="login-submit" class="primary" type="submit">Sign in</button>
+      <div id="media-login-options" class="media-login-options" hidden>
+        <div class="login-divider"><span>or continue with</span></div>
+        <div id="media-login-buttons" class="media-login-buttons" role="group" aria-label="Other sign-in options"></div>
+      </div>
+      <small>Your reading and watching, together.</small>
+      <small class="login-legal"><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a><span aria-hidden="true"> · </span><a href="/license" target="_blank" rel="noopener">License</a></small>
+    </form>
+  </section>
+  <div id="application" hidden>
+    <header class="topbar">
+      <a class="brand" href="/" data-nav="home"><img class="brand-symbol" src="/assets/stories-brand.svg#mark" alt="Stories on Hand" width="88" height="48"></a>
+      <form id="search-form" class="global-search" role="search">
+        <span data-icon="search"></span>
+        <input id="search-input" type="search" aria-label="Search all media" placeholder="Search everything" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="150">
+        <button id="search-clear" class="search-clear" type="button" aria-label="Clear search" hidden><span data-icon="close"></span></button>
+        <kbd>/</kbd>
+      </form>
+      <nav class="cine-switch" aria-label="Browse by">
+        <select id="cine-group-select" aria-label="Browse by"><option value="all">All</option><option value="watch">Watch</option><option value="read">Read</option><option value="listen">Listen</option></select>
+        <button type="button" data-cine-group="all" aria-pressed="false">All</button>
+        <button type="button" data-cine-group="watch" aria-pressed="false">Watch</button>
+        <button type="button" data-cine-group="read" aria-pressed="false">Read</button>
+        <button type="button" data-cine-group="listen" aria-pressed="false">Listen</button>
+      </nav>
+      <div class="cine-tools">
+        <button id="cine-search-trigger" class="cine-pillbtn" type="button" aria-haspopup="dialog" aria-label="Search (Ctrl+K)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span class="cine-search-label">Search everything</span><kbd>⌘K</kbd></button>
+        <div class="cine-queue">
+          <button id="cine-queue" class="cine-pillbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="cine-queue-pop" aria-label="Request queue"><span class="cine-dot-live" aria-hidden="true"></span><span class="cine-queue-label">Queue</span></button>
+          <div id="cine-queue-pop" class="cine-queue-pop" role="dialog" aria-label="Active requests" hidden>
+            <div class="cine-queue-head"><span>Live queue</span><a href="/requests" data-nav="requests">View all</a></div>
+            <ul id="cine-queue-list" class="cine-queue-list"></ul>
+          </div>
+        </div>
+      </div>
+    <button id="app-release" class="app-release" type="button" data-nav="updates" data-update-status="unknown" aria-label="Version and updates"><span class="update-dot" aria-hidden="true"></span><span data-app-version>Beta</span></button>
+      <div class="account"><button id="account-button" class="avatar" type="button" aria-label="Account menu" title="Account menu" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">T</button><div id="account-menu" class="account-menu" role="menu" aria-label="Account" hidden></div></div>
+    </header>
+    <aside id="sidebar" class="sidebar" aria-label="Main navigation"></aside>
+    <main id="main" tabindex="-1"></main>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Main navigation"></nav>
+    <dialog id="detail-dialog" aria-label="Title details"><button id="dialog-back" class="dialog-back" type="button" aria-label="Back" hidden><span aria-hidden="true">←</span> Back</button><div id="detail-content"></div></dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </div>
+  <button id="help-open" class="help-floating" type="button" aria-label="Help and guides" aria-haspopup="dialog" aria-expanded="false" aria-controls="help-dialog"><span class="help-question" aria-hidden="true">?</span><span>Help</span></button>
+  <dialog id="help-dialog" aria-labelledby="help-dialog-title"><div class="help-dialog-shell"><header class="help-dialog-header"><h2 id="help-dialog-title">Help & guides</h2><button class="help-close" type="button" data-help-close aria-label="Close help">×</button></header><div class="help-search-wrap"><label class="help-search-label" for="help-search">Search the guide</label><input id="help-search" type="search" data-help-search placeholder="Search help topics" maxlength="100" autocomplete="off"></div><p class="help-status" data-help-status role="status"></p><div class="help-dialog-layout"><select class="help-mobile-topics" data-help-mobile-topics aria-label="Choose a help topic"></select><nav class="help-topic-list" data-help-results aria-label="Help topics"></nav><article class="help-content" data-help-content></article></div><footer class="help-dialog-footer"><a href="/help" data-help-full target="_blank" rel="noopener">Open full guide ↗</a></footer></div></dialog>
+</body>
+</html>

@@ -1,0 +1,211 @@
+{
+  "harry_potter": {
+    "slots": {
+      "1": {
+        "id": "Q43361",
+        "titles": [
+          "Harry Potter and the Philosopher's Stone",
+          "first Harry Potter book",
+          "Sorcerer's Stone",
+          "Harry Potter and the Sorcerer's Stone",
+          "HP1",
+          "Harry Potter 1"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      },
+      "2": {
+        "id": "Q47209",
+        "titles": [
+          "Harry Potter and the Chamber of Secrets"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      },
+      "3": {
+        "id": "Q47598",
+        "titles": [
+          "Harry Potter and the Prisoner of Azkaban"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      },
+      "4": {
+        "id": "Q46751",
+        "titles": [
+          "Harry Potter and the Goblet of Fire"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      },
+      "5": {
+        "id": "Q80817",
+        "titles": [
+          "Harry Potter and the Order of the Phoenix",
+          "Order of the Phoenix",
+          "Harry Potter 5",
+          "Harry Potter V"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      },
+      "6": {
+        "id": "Q46887",
+        "titles": [
+          "Harry Potter and the Half-Blood Prince"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      },
+      "7": {
+        "id": "Q46758",
+        "titles": [
+          "Harry Potter and the Deathly Hallows",
+          "last Harry Potter book"
+        ],
+        "authors": [
+          "J. K. Rowling",
+          "Joanne Kathleen Rowling",
+          "Joanne K. Rowling",
+          "Joanne Rowling",
+          "Robert Galbraith",
+          "J.K. Rowling",
+          "J.K.Rowling",
+          "Joanne Murray",
+          "JK Rowling",
+          "Rowling",
+          "J K Rowling",
+          "JKR"
+        ]
+      }
+    },
+    "source": "https://www.wikidata.org/wiki/Q8337"
+  },
+  "lord_of_the_rings": {
+    "slots": {
+      "1": {
+        "id": "Q208002",
+        "titles": [
+          "The Fellowship of the Ring"
+        ],
+        "authors": [
+          "J. R. R. Tolkien",
+          "J.R.R Tolkien",
+          "John Tolkien",
+          "John R. R. Tolkien",
+          "John Ronald Reuel Tolkien",
+          "J.R.R. Tolkien",
+          "J-R-R Tolkien",
+          "Tolkien"
+        ]
+      },
+      "2": {
+        "id": "Q332388",
+        "titles": [
+          "The Two Towers",
+          "The Lord of the Rings: The Two Towers"
+        ],
+        "authors": [
+          "J. R. R. Tolkien",
+          "J.R.R Tolkien",
+          "John Tolkien",
+          "John R. R. Tolkien",
+          "John Ronald Reuel Tolkien",
+          "J.R.R. Tolkien",
+          "J-R-R Tolkien",
+          "Tolkien"
+        ]
+      },
+      "3": {
+        "id": "Q332581",
+        "titles": [
+          "The Return of the King",
+          "The Lord of the Rings: The Return of the King"
+        ],
+        "authors": [
+          "J. R. R. Tolkien",
+          "J.R.R Tolkien",
+          "John Tolkien",
+          "John R. R. Tolkien",
+          "John Ronald Reuel Tolkien",
+          "J.R.R. Tolkien",
+          "J-R-R Tolkien",
+          "Tolkien"
+        ]
+      }
+    },
+    "source": "https://www.wikidata.org/wiki/Q15228"
+  }
+}

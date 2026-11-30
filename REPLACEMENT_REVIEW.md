@@ -1,0 +1,66 @@
+# Replacement boundaries
+
+Stories on Hand provides native discovery, requests, acquisition and new-file
+library delivery. It is an early release with explicit compatibility limits,
+not a blanket claim of parity with every mature media manager.
+
+| Workflow | Implemented | Boundaries |
+| --- | --- | --- |
+| Seerr-style requests | Nine categories, personal discovery, media-server sign-in, linked identities, per-member quotas/approvals, selected seasons, collections, private issues/notifications, shared status with hidden owners, admin user filters, migration previews/history | Independent HD/4K requests, six delegated request/issue capabilities, browser Web Push, instance preferences and bounded diagnostics are implemented. Advanced folder/profile changes and deletion of others’ history stay administrator-only. |
+| Books and audiobooks | Work/edition/ISBN/author evidence, internal EPUB validation, M4B/recording preferences, complete paginated catalog series, future catalog monitoring, approved folders and native reader accounts | Catalog totals and translations depend on providers. Native reader permissions cover whole libraries, with explicit grants for restricted profiles. Stock Kavita versions that log invitation tokens require safe-version verification before automatic invitations. |
+| Television and anime | Aired-episode expansion, additive season scope, ongoing monitoring, per-episode library status, failed-copy handling, native custom-format scoring and runtime limits, optional RSS, upgrades and exact single-season packs | Single/multi-season and absolute-anime packs require an exact verified episode map and aired scope. Returning-show seasons can qualify. Earlier copies stay by default; replacement, hardlinks and existing-name changes require separate explicit controls and playback/permission checks. |
+| Movies | Identity/year checks, collection requests and monitoring, native client dispatch, guide profiles, automatic destinations/naming, runtime-size rules, manual versions and opt-in upgrades | Existing source quality can be reviewed and adopted as a measured, explicit baseline. Unreviewed source quality is never guessed from resolution alone. Upgrade monitoring and earlier-copy replacement are separate choices. |
+| Illustrated chapters | Existing connector integration plus original optional public-page adapters, incremental chapter lists, pinned identities, compact JPEG CBZs, canonical-source recognition and restart cleanup | Two public chapters per native source passed isolated download/import/JPEG/identity checks. Existing connector archives from both sources also passed cached retrieval/import. Access varies by chapter/client/installation. Existing connectors are retained. Restricted/paywalled/challenge-only pages are never bypassed. |
+| Free sources | Searchable Standard Ebooks and explicitly licensed Archive films; native supported EPUB/MP4 import, attribution and source confirmation; optional Gutenberg metadata | No ads, trials or subscriptions. Gutenberg EPUB imports recheck declared rights, book identity, language and an actually offered file on an official mirror. Provider availability and jurisdiction-specific rights still apply. |
+
+## Selection and import contract
+
+- Ordinary requests choose an approved destination and effective profile. Prowlarr
+  remains the indexer connector; native jobs dispatch directly to download clients.
+- Identity, language, quality, file limits and supported custom formats remain
+  enforced when trying alternate searches. A broader query never disables matching.
+- Confirmed failed copies are excluded and retried within bounds. Ambiguous client
+  submission is quarantined rather than automatically submitted again.
+- Single/multi-season and absolute-anime packs are validated as an exact episode
+  set before publication. Incomplete, extra or ambiguous episodes fall back to individual jobs.
+- Delivery starts paused on new installs, uses isolated folders by default and
+  requires explicit approved writable mounts for shared libraries. Source downloads
+  and seeding files are preserved. New library targets never overwrite existing files. Verified earlier managed copies may be retired only through the separately enabled upgrade policy; filename changes have a background preview, exact-title confirmation and recovery journal.
+- Administrator deletion requires a file preview and exact title confirmation.
+  It retains requests, recommendation history, unrelated files and download sources,
+  and suppresses reacquisition until an administrator deliberately resumes it.
+
+## Identity, privacy and connected readers
+
+Accounts originate from connected Plex, Emby or Jellyfin identities. Names/emails
+alone never merge people. Existing-account linking requires proof. There is no
+public account registration. Ordinary members never receive other requesters'
+identities or private issue conversations. Content restrictions apply on the server,
+including persisted catalog records, direct links, notifications and acquisition.
+
+Kavita/Grimmory are optional connected readers. Default grants create ordinary
+native members asynchronously; limited profiles require reviewed whole-library
+access. Native credentials are encrypted and write-only in ordinary settings.
+Existing native administrators retain independent privileges. See
+[reader accounts](docs/READER_ACCOUNTS.md) for tested version/privacy boundaries.
+
+Existing-library recognition uses native Plex, Emby and Jellyfin provider IDs,
+actual files and bounded bibliographic metadata. Identical approved container
+paths need no translation; different views of the same physical folder use an
+administrator mapping. Automatic mode uses one healthy server with fallback,
+reducing duplicate scans. Unidentified or ambiguous books and chapters remain
+unmatched; similar names are not sufficient evidence. Reader age-access
+improvements are explicitly on hold; existing reader restrictions are preserved.
+
+## Verification and release
+
+Automated checks use fictional accounts, generated images/media and temporary
+libraries. A separate demo contains fictional, read-only data. Clean installation,
+restart, authorization, file safety, source packaging and responsive UI checks are
+separate from real provider/operator acceptance. See the
+[release review](docs/RELEASE_REVIEW.md) and [release gate](PUBLIC_RELEASE.md).
+
+Keep existing application data until the owner has accepted the replacement.
+Testing never authorizes stopping, deleting or migrating connected services.
+Documented unsupported workflows and external-source access limits remain visible;
+a public source repository does not make them complete.

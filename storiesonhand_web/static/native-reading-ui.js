@@ -1,0 +1,15 @@
+'use strict';
+async function nativeReadingSettings(target,id){
+  try{const data=await api('/api/admin/native-reading');if(id!==state.renderId||!target.isConnected)return;
+    target.innerHTML=`<div class="panel-heading"><div><h2>Built-in reading sources</h2><p>Search public series pages and import permitted chapters without another download service.</p></div></div><form id="native-reading-settings" class="panel-body"><fieldset ${state.demo?'disabled':''}>${data.sources.map(source=>`<label class="inline-check"><input type="checkbox" name="sources" value="${source.id}" ${source.enabled?'checked':''}>${escape(source.name)}${source.matureGrantRequired?' · individual mature-reading grant required':''}</label>`).join('')}<p class="subtle">Some sites reject direct access. Restricted, paid and login-only chapters stay blocked; existing connector downloads continue to work. Only copy material you are permitted to download.</p><button class="secondary" type="submit">Save reading sources</button></fieldset><p role="status" id="native-reading-feedback"></p></form>`;
+    $('#native-reading-settings').onsubmit=async event=>{event.preventDefault();try{const sources=[...event.target.querySelectorAll('[name=sources]:checked')].map(e=>e.value);const data=await api('/api/admin/native-reading',{method:'POST',body:{sources}});state.nativeReadingSources=sources;$('#native-reading-feedback').textContent=data.message;}catch(error){$('#native-reading-feedback').textContent=error.message;}};
+  }catch(e){if(target.isConnected)target.innerHTML='<div class="panel-body"><p class="subtle">'+escape(e.message)+'</p></div>';}
+}
+
+function nativeSeriesLink(){
+  beginDialog({push:true});$('#detail-content').innerHTML=`<section class="connection-editor"><button class="close-dialog" data-close aria-label="Close series link">${icon('close')}</button><h2>Add a reading series</h2><p class="subtle">Paste a series or chapter link from an enabled reading source. This checks its metadata; it starts no download.</p><form id="native-series-link"><label>Series or chapter address<input name="url" type="url" required maxlength="1000" autocomplete="off" placeholder="https://www.webtoons.com/en/…"></label><button class="secondary" type="submit">Find series</button><p id="native-series-feedback" role="status"></p></form></section>`;
+
+}
+document.addEventListener('click',event=>{if(event.target.closest('[data-native-series-link]'))nativeSeriesLink();});
+
+document.addEventListener('submit',async event=>{if(event.target.id!=='native-series-link')return;event.preventDefault();const form=event.target,button=form.querySelector('button[type=submit]');button.disabled=true;try{const data=await api('/api/reading-source/resolve',{method:'POST',body:{url:form.elements.url.value}});state.cards.set(data.item.catalogId,data.item);form.elements.url.setAttribute('value',form.elements.url.value);button.disabled=false;await showDetails(data.item.catalogId,true);}catch(error){if(form.isConnected){$('#native-series-feedback').textContent=error.message;button.disabled=false;}}});

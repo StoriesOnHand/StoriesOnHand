@@ -1,0 +1,81 @@
+'use strict';
+
+function canManage(capability){return !!(state.user?.admin||state.user?.capabilities?.[capability]);}
+
+function applyInstanceBranding(value){
+  if(!value)return;document.title=value.name||'Stories on Hand';
+  const name=document.querySelector('.stories-login-name');if(name)name.textContent=value.name;
+  const welcome=document.querySelector('#login-card-welcome')||document.querySelector('#login-form>p');if(welcome)welcome.textContent=value.welcome;
+}
+
+async function mountDelegatedAccess(container){
+  const data=await api('/api/admin/privileges');if(!container.isConnected)return;
+  const section=document.createElement('section');section.className='setup-panel';
+  const users=data.users.filter(user=>!user.admin);
+  section.classList.add('member-permissions');
+  section.innerHTML=`<details><summary><span><strong>Member permissions</strong><small>Let members help with requests and issues</small></span><span aria-hidden="true">⌄</span></summary><div class="panel-body">${users.length?`<label class="permission-member">Member<select aria-label="Member permissions for"><option value="">Choose a member</option>${users.map(user=>`<option value="${Number(user.id)}">${escape(user.name)}</option>`).join('')}</select></label><div class="permission-editor"></div><p class="settings-note">Server settings and requester names stay administrator-only. Content restrictions still apply.</p>`:'<p class="subtle">Connect a member account to assign permissions.</p>'}</div></details>`;
+  container.append(section);
+  const select=section.querySelector('select');
+  if(!select)return;
+  select.onchange=()=>{
+    const user=users.find(row=>String(row.id)===select.value),editor=section.querySelector('.permission-editor');
+    if(!user){editor.replaceChildren();return;}
+    editor.innerHTML=`<form data-delegated-user="${Number(user.id)}"><div class="permission-groups">${[['requests','Requests'],['issues','Reported issues']].map(([prefix,title])=>`<fieldset><legend>${title}</legend>${Object.entries(data.capabilities).filter(([key])=>key.startsWith(prefix+'.')).map(([key,label])=>`<label class="permission-choice"><span>${escape(label)}</span><input type="checkbox" role="switch" name="${escape(key)}" ${user.capabilities[key]?'checked':''} ${state.demo?'disabled':''}></label>`).join('')}</fieldset>`).join('')}</div><button type="submit" class="secondary" ${state.demo?'disabled':''}>Save permissions</button></form>`;
+    const form=editor.querySelector('form');
+    form.onsubmit=async event=>{
+      event.preventDefault();if(state.demo)return;
+      const body=Object.fromEntries(Object.keys(data.capabilities).map(key=>[key,form.elements.namedItem(key).checked])),button=form.querySelector('button');button.disabled=true;
+      try{const result=await api('/api/admin/users/'+Number(user.id)+'/privileges',{method:'POST',body});user.capabilities=result.capabilities||body;if(form.isConnected)for(const key of Object.keys(data.capabilities))form.elements.namedItem(key).checked=!!user.capabilities[key];toast('Permissions saved.');}
+      catch(error){toast(error.message);}finally{if(form.isConnected)button.disabled=false;}
+    };
+  };
+}
+
+async function instanceSettings(main,id){
+  main.innerHTML=settingsPage('Instance & diagnostics','Recent problems, settings and help with troubleshooting.','<section class="setup-panel" id="admin-problems"></section><div id="instance-settings">Loading instance settings…</div>');
+  mountProblems($('#admin-problems'),id);
+  try{
+    const data=await api('/api/admin/instance');if(id!==state.renderId)return;const value=data.settings;
+    $('#instance-settings').innerHTML=`<section class="setup-panel"><div class="panel-heading"><h2>Instance preferences</h2></div><form id="instance-form" class="panel-body notification-form"><label>Instance name<input name="name" maxlength="60" required value="${escape(value.name)}"></label><label>Welcome message<input name="welcome" maxlength="240" required value="${escape(value.welcome)}"></label><label>Catalog language<input name="metadataLanguage" pattern="[a-z]{2}(-[A-Z]{2})?" required value="${escape(value.metadataLanguage)}"></label><label>Catalog region<input name="metadataRegion" pattern="[A-Z]{2}" required value="${escape(value.metadataRegion)}"></label>${[['cacheSeconds','Catalog cache (seconds)',60,86400],['connectTimeout','Catalog connection timeout (seconds)',1,5],['readTimeout','Catalog response timeout (seconds)',3,20],['proxyHops','Trusted reverse proxy hops',0,2]].map(([key,label,min,max])=>`<label>${label}<input type="number" name="${key}" min="${min}" max="${max}" value="${value[key]}" required></label>`).join('')}<label>Trusted proxy IP networks (one per line)<textarea name="trustedProxyCidrs" rows="3" placeholder="127.0.0.1/32">${escape(value.trustedProxyCidrs.join('\n'))}</textarea></label><p class="subtle">Forwarded addresses and HTTPS headers are used only when the immediate peer belongs to one of these networks. Host forwarding stays disabled. Keep the actual application URL in its private installation configuration.</p><fieldset><legend>Outbound catalog proxy (optional)</legend><label>Proxy server URL<input name="proxyUrl" type="url" value="${escape(value.outboundProxy.url)}" placeholder="http://proxy.example.invalid:8080"></label><label>Proxy username<input name="proxyUsername" autocomplete="off" value="${escape(value.outboundProxy.username)}"></label><label>Proxy password<input name="proxyPassword" type="password" autocomplete="off" placeholder="${value.outboundProxy.passwordConfigured?'Saved — leave blank to keep':''}"></label><p class="subtle">Applies to catalog HTTP requests. Credentials are encrypted and never returned. Clear all proxy fields to disable it.</p></fieldset><button class="primary" ${state.demo?'disabled':''}>Save instance preferences</button></form></section><section class="setup-panel"><div class="panel-body"><h2>Version</h2><p>${escape(data.release.version)} · ${escape(data.release.revision)}</p><a href="/api/source">Source for this build</a> · <a href="/license">License</a><h2>Private diagnostics</h2><p class="subtle">Inspect aggregate counts and package versions. No service addresses, paths, titles, account details, raw errors or logs are included.</p><button id="load-diagnostics" class="secondary">Inspect diagnostics</button><div id="instance-diagnostics" aria-live="polite"></div></div></section>`;
+    $('#instance-form').onsubmit=async event=>{
+      event.preventDefault();const body=Object.fromEntries(new FormData(event.target));
+      for(const key of ['cacheSeconds','connectTimeout','readTimeout','proxyHops'])body[key]=Number(body[key]);
+      body.trustedProxyCidrs=body.trustedProxyCidrs.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+      body.outboundProxy={url:body.proxyUrl,username:body.proxyUsername,password:body.proxyPassword};delete body.proxyUrl;delete body.proxyUsername;delete body.proxyPassword;
+      try{const result=await api('/api/admin/instance',{method:'POST',body});toast(result.message);document.title=result.settings.name;}catch(error){toast(error.message);}
+    };
+    $('#load-diagnostics').onclick=async()=>{try{const report=await api('/api/admin/diagnostics');$('#instance-diagnostics').innerHTML='<h3>Aggregate counts</h3><dl>'+Object.entries(report.counts||{}).map(([key,value])=>'<div><dt>'+escape(key)+'</dt><dd>'+Number(value)+'</dd></div>').join('')+'</dl><h3>Build and packages</h3><p>'+escape(report.runtime?.python||'Fictional runtime')+'</p><dl>'+Object.entries(report.packages||{}).map(([key,value])=>'<div><dt>'+escape(key)+'</dt><dd>'+escape(value)+'</dd></div>').join('')+'</dl><p class="subtle">'+escape(report.scope||'Fictional demonstration only.')+'</p>';}catch(error){toast(error.message);}};
+  }catch(error){if(id===state.renderId)sectionError($('#instance-settings'),error);}
+}
+
+async function showRequestOptions(catalogId,requestId=null){
+  beginDialog({push:true});const version=dialogVersion;
+  $('#detail-content').innerHTML='<section class="release-picker"><p>Loading approved profiles and folders…</p></section>';
+  try{
+    const data=await api(requestId?'/api/requests/'+requestId+'/options':'/api/request-options?catalogId='+catalogId);
+    const seasons=!requestId&&['tv','anime'].includes(data.kind)?await api('/api/catalog/'+catalogId+'/seasons'):null;
+    if(version!==dialogVersion)return;const value=data.options||{variant:'standard',profileId:null,folderId:null};
+    $('#detail-content').innerHTML=`<section class="release-picker"><button class="close-dialog" data-close aria-label="Close request options">${icon('close')}</button><h2>${requestId?'Request options':'Request HD or 4K'}</h2><p class="subtle">Each variant has its own request, profile and destination. Existing copies are kept. Options lock after a download starts.</p><form id="request-options-form" class="notification-form"><label>Variant<select name="variant" ${requestId?'disabled':''}>${data.variants.map(row=>`<option value="${row.id}" ${row.id===value.variant?'selected':''}>${escape(row.name)}</option>`).join('')}</select></label>${data.canConfigure?`<label>Quality profile<select name="profileId"><option value="">Use category / folder default</option>${data.profiles.map(row=>`<option value="${row.id}" ${row.id===value.profileId?'selected':''}>${escape(row.name)}</option>`).join('')}</select></label><label>Destination<select name="folderId"><option value="">Use automatic category folder</option>${data.folders.map(row=>`<option value="${row.id}" ${row.id===value.folderId?'selected':''}>${escape(row.name)}</option>`).join('')}</select></label>`:'<p class="subtle">The administrator selects the profile and destination. Members can choose HD or 4K.</p>'}<button class="primary" ${state.demo||requestId&&!data.canConfigure?'disabled':''}>${requestId?(data.canConfigure?'Save request options':'Configured by administrator'):'Add request'}</button><p id="request-options-status" role="status"></p></form></section>`;
+    if(seasons){
+      const fields=document.createElement('fieldset');fields.innerHTML='<legend>Seasons for this variant</legend>'+
+        seasons.items.filter(row=>row.episodeCount>0).map(row=>`<label class="inline-check"><input type="checkbox" name="requestedSeason" value="${Number(row.number)}" ${row.number>0?'checked':''}>${escape(row.name)}</label>`).join('')+
+        (seasons.ongoing?'<label class="inline-check"><input type="checkbox" name="futureSeasons" checked> Include future seasons</label>':'');
+      const form=$('#request-options-form');form.insertBefore(fields,form.querySelector('button'));
+    }
+    $('#request-options-form').onsubmit=async event=>{
+      event.preventDefault();const form=event.target,options=data.canConfigure?{profileId:form.elements.profileId.value?Number(form.elements.profileId.value):null,folderId:form.elements.folderId.value?Number(form.elements.folderId.value):null}:{};
+      const selection=seasons?{seasonSelection:{seasons:[...form.querySelectorAll('[name=requestedSeason]:checked')].map(input=>Number(input.value)),futureSeasons:!!form.elements.futureSeasons?.checked}}:{};
+      try{const result=requestId?await api('/api/requests/'+requestId+'/options',{method:'POST',body:{variant:value.variant,...options}}):await api('/api/requests',{method:'POST',body:{catalogId,variant:form.elements.variant.value,options,...selection}});toast(result.message);$('#detail-dialog').close();render();}catch(error){$('#request-options-status').textContent=error.message;}
+    };
+  }catch(error){if(version===dialogVersion)$('#detail-content').innerHTML='<section class="release-picker"><p>'+escape(error.message)+'</p></section>';}
+}
+
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-request-options]');if(button)showRequestOptions(Number(button.dataset.requestOptions),button.dataset.requestIdentity?Number(button.dataset.requestIdentity):null);
+});
+
+function collectionDiagnostics(plan){
+  const rows=plan.diagnostics||[],evidence=plan.sourceEvidence;
+  if(!rows.length&&!evidence)return '';
+  return `<details class="collection-warning"><summary>Catalog evidence and unresolved volumes</summary>${rows.length?'<ul>'+rows.map(row=>`<li>${escape(row.message)}${row.positions?.length?' · '+row.positions.map(Number).join(', '):''}</li>`).join('')+'</ul>':''}${evidence?`<p>${escape(evidence.provider)} · ${Number(evidence.pagesRead)||0} pages checked · ${evidence.paginationComplete?'pagination complete':'pagination incomplete'} · ${evidence.totalVerified?'total verified':'total unresolved'}</p>`:''}${plan.unresolvedVolumes?.length?'<p>Unresolved: '+plan.unresolvedVolumes.map(row=>`${Number(row.position)} (${escape(row.state)})`).join(', ')+'</p>':''}</details>`;
+}
