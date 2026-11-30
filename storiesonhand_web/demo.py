@@ -382,16 +382,15 @@ def create_demo():
 
     @app.get('/disclaimer')
     @app.get('/license')
+    @app.get('/ai-disclosure')
     def legal():
-        name='LICENSE' if request.path=='/license' else 'DISCLAIMER.md'
-        path=ROOT.parent/'legal'/name
-        if not path.exists():path=ROOT.parent/name
-        return send_file(path,mimetype='text/plain')
+        from .branding import legal_page
+        return legal_page(request.path.lstrip('/'))
 
     @app.get('/')
     @app.get('/<path:path>')
     def index(path=''):
-        if path.startswith(('api/','assets/')):return jsonify(message='This feature is not available in the read-only demo.'),404
+        if path.startswith(('api/','assets/','brand-assets/')):return jsonify(message='This feature is not available in the read-only demo.'),404
         return app.send_static_file('index.html')
 
     from .help_pages import register as register_help

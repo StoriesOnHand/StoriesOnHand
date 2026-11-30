@@ -64,12 +64,8 @@ def create_site():
     @app.get('/license')
     @app.get('/ai-disclosure')
     def legal():
-        name='LICENSE' if request.path=='/license' else 'AI_DISCLOSURE.md' if request.path=='/ai-disclosure' else 'DISCLAIMER.md'
-        path=ROOT.parent/'legal'/name
-        if not path.exists():path=ROOT.parent/name
-        text=path.read_text(encoding='utf-8')
-        return render_template_string((ROOT/'site/legal.html').read_text(encoding='utf-8'),text=text,
-          heading='Software license' if name=='LICENSE' else 'AI assistance disclosure' if name=='AI_DISCLOSURE.md' else 'Legal & responsible use')
+        from .branding import legal_page
+        return legal_page(request.path.lstrip('/'))
 
     @app.get('/robots.txt')
     def robots():return 'User-agent: *\nAllow: /\n',200,{'Content-Type':'text/plain'}

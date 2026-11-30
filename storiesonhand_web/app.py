@@ -461,9 +461,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
 
     @app.get('/license')
     def license_text():
-        path=ROOT.parent/'legal/LICENSE'
-        if not path.is_file():path=ROOT.parent/'LICENSE'
-        return send_file(path,mimetype='text/plain') if path.is_file() else ('License unavailable in this build.',404)
+        from .branding import legal_page
+        return legal_page('license')
 
     @app.get('/api/source')
     @authenticated
@@ -473,10 +472,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return send_file(path,mimetype='application/gzip',as_attachment=True,download_name='storiesonhand-source.tar.gz')
 
     @app.get('/disclaimer')
+    @app.get('/ai-disclosure')
     def disclaimer_text():
-        path=ROOT.parent/'legal/DISCLAIMER.md'
-        if not path.is_file():path=ROOT.parent/'DISCLAIMER.md'
-        return send_file(path,mimetype='text/plain') if path.is_file() else ('Responsible-use notice unavailable in this build.',404)
+        from .branding import legal_page
+        return legal_page(request.path.lstrip('/'))
 
     @app.get('/api/session')
     def get_session():

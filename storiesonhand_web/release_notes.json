@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.2.4-beta.12",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Shared SH and full-name artwork now brands Help, sign-in, first-run setup, the project site, legal notices and app help dialogs.",
+        "Compact local PNG assets and favicons replace oversized SVG requests on these pages. Existing sidebar logo transitions are preserved.",
+        "Legal pages have a consistent readable layout, with unchanged original documents available using Plain text."
+      ]
+    },
+    {
       "version": "0.2.4-beta.11",
       "date": "2026-11-29",
       "severity": "normal",

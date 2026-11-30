@@ -1,5 +1,7 @@
 # Stories on Hand
 
+![Stories on Hand](docs/images/stories-wordmark.png)
+
 **Your reading and watching, together.**
 
 Discover, request and organize movies, shows, anime, books, audiobooks, manga,
