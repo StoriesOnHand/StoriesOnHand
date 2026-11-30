@@ -330,7 +330,7 @@
   }
 
   function renderSuggestions() {
-    const jumps = [['home', 'Discover'], ['requests', 'Requests'], ['calendar', 'Calendar'], ...(typeof canManage === 'function' && canManage('requests.view') ? [['wanted', 'Wanted']] : []), ['library', 'My library'], ['watchlist', 'Watchlist'], ['free', 'Free books & films'], ['settings', 'Settings'], ...(state.user?.admin ? [['lists', 'Import lists'], ['backups', 'Backups']] : [])];
+    const jumps = [['home', 'Discover'], ['requests', 'Requests'], ['calendar', 'Calendar'], ...(typeof canManage === 'function' && canManage('requests.view') ? [['wanted', 'Wanted']] : []), ['library', 'My library'], ['watchlist', 'Watchlist'], ...(hasFree()?[['free',freeLabel()]]:[]), ['settings', 'Settings'], ...(state.user?.admin ? [['lists', 'Import lists'], ['backups', 'Backups']] : [])];
     const picks = hero.items.slice(0, 4);
     palette.results = [...picks.map((item) => ({type: 'title', item})), ...jumps.map(([view, label]) => ({type: 'nav', view, label}))];
     $('#cine-palette-heading').textContent = picks.length ? 'Featured & shortcuts' : 'Jump to';
@@ -523,6 +523,7 @@
     if(pinned && !railIntroPlayed)revealRailLogo(sidebar);
   }
 
+  document.addEventListener('storiesonhand:media-types-changed',()=>{palette.controller?.abort();if(palette.node?.open)palette.node.close();hero.items=[];hero.settled=false;});
   function onRender() {
     document.body.classList.toggle('cine-view-home', state.view === 'home');
     paintSwitch();

@@ -164,6 +164,8 @@
     if (!VIEWS[state.view]) return baseRender();
     clearTimeout(state.requestTimer);
     const id = ++state.renderId;
+    try{const media=await api('/api/media-types');if(id!==state.renderId)return;state.visibleMediaKinds=media.visibleKinds;renderNavigation();}
+    catch(error){if(id===state.renderId)sectionError($('#main'),error);return;}
     await VIEWS[state.view]($('#main'), id);
   };
 

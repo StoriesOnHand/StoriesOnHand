@@ -5,7 +5,7 @@ async function fixture(step,configured){
  const nodes=new Map(),calls=[],state={authEpoch:1,renderId:1,demo:false};let navigated;
  function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',disabled:false,checked:false,listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
  const holder=node('#onboarding'),content=node('[data-onboarding-content]');
- const context={state,window:{scrollTo(){}},document:{querySelector:node},settingsPage:()=>'',escape:String,toast(){},render(){},navigate(where){navigated=where;},api:async(url,options)=>{calls.push({url,options});return url==='/api/admin/setup'?{step,connections:[{id:'tmdb',name:'TMDB',configured},{id:'prowlarr',name:'Prowlarr',configured:false}],folders:[],downloadsEnabled:false}:{};}};
+ const context={state,window:{scrollTo(){}},document:{querySelector:node},settingsPage:()=>'',escape:String,labels:{movie:'Movies',tv:'TV Shows',anime:'Anime',book:'Books',audiobook:'Audiobooks',manga:'Manga',manhwa:'Manhwa',comic:'Comics',webtoon:'Webtoons'},toast(){},render(){},navigate(where){navigated=where;},api:async(url,options)=>{calls.push({url,options});return url==='/api/admin/setup'?{step,connections:[{id:'tmdb',name:'TMDB',configured},{id:'prowlarr',name:'Prowlarr',configured:false}],folders:[],downloadsEnabled:false}:{};}};
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/onboarding-ui.js'),'utf8'),context);
  await context.window.mountOnboarding({innerHTML:''},1);
  return {node,holder,content,calls,state,navigated:()=>navigated};

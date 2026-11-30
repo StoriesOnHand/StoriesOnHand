@@ -269,21 +269,27 @@ class Catalog:
         with self.lock:self.cache[('reading-status',kind,query.casefold(),allow_mature)]=(time.monotonic()+600,json.dumps(source.statuses))
         return [item for item in items if kind=='illustrated' or kind in item.get('categories',[item['kind']])]
 
-    def search(self, query, kind='all', allow_mature=False):
+    def search(self, query, kind='all', allow_mature=False,enabled_kinds=None):
+        from storiesonhand_core.media_types import type_visible
         if kind != 'all' and kind not in ALL_KINDS:
             raise ValueError('Choose a supported media type')
+        enabled=set(ALL_KINDS if enabled_kinds is None else enabled_kinds)&ALL_KINDS
+        if kind!='all' and kind not in enabled:return {'items':[],'providers':[]}
+        reading=next((category for category in ('book','audiobook','comic') if category in enabled),'book')
+        illustrated=enabled&{'manga','manhwa','webtoon'}
+        illustrated_kind=next(iter(illustrated)) if len(illustrated)==1 else 'illustrated'
         tasks = []
-        if kind == 'all' or kind in VIDEO_KINDS:
+        if (kind == 'all' and enabled&VIDEO_KINDS) or kind in VIDEO_KINDS:
             tasks.append(('Movies and shows', lambda: self.video_search(query, kind)))
-        if kind == 'all' or kind in ('book', 'audiobook', 'comic'):
-            tasks.append(('Books', lambda: self.book_search(query, 'book' if kind == 'all' else kind)))
+        if (kind == 'all' and enabled&{'book','audiobook','comic'}) or kind in ('book', 'audiobook', 'comic'):
+            tasks.append(('Books', lambda: self.book_search(query, reading if kind == 'all' else kind)))
         if kind in ('manga', 'manhwa', 'webtoon'):
             tasks.append(('Illustrated series', lambda: self.illustrated_catalog(query, kind, allow_mature=allow_mature)))
-        elif kind == 'all':
-            tasks.append(('Manga, manhwa and webtoons', lambda: self.illustrated_catalog(query, 'illustrated', allow_mature=allow_mature)))
+        elif kind == 'all' and enabled&{'manga','manhwa','webtoon'}:
+            tasks.append(('Manga, manhwa and webtoons', lambda: self.illustrated_catalog(query, illustrated_kind, allow_mature=allow_mature)))
         items, providers = [], []
         with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = {pool.submit(self.cached, ('search', name, kind, query.casefold(), allow_mature), task): name for name, task in tasks}
+            futures = {pool.submit(self.cached, ('search', name, kind, query.casefold(), allow_mature,tuple(sorted(enabled))), task): name for name, task in tasks}
             for future in as_completed(futures):
                 try:
                     items.extend(future.result())
@@ -293,14 +299,15 @@ class Catalog:
         # Interleave different kinds instead of burying books after movie results.
         groups = {}
         for item in items:
+            if not type_visible(item,enabled):continue
             groups.setdefault(item['kind'], []).append(item)
         ordered = []
         while any(groups.values()):
             for group in groups.values():
                 if group:
                     ordered.append(group.pop(0))
-        if kind in ('all','manga','manhwa','webtoon'):
-            providers.extend(self.cached(('reading-status','illustrated' if kind=='all' else kind,query.casefold(),allow_mature),lambda:[],ttl=600))
+        if kind in ('manga','manhwa','webtoon') or kind=='all' and enabled&{'manga','manhwa','webtoon'}:
+            providers.extend(self.cached(('reading-status',illustrated_kind if kind=='all' else kind,query.casefold(),allow_mature),lambda:[],ttl=600))
         return {'items': ordered, 'providers': providers}
 
     def details(self, item, *, allow_mature=False):

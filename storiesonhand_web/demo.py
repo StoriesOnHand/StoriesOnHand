@@ -77,6 +77,9 @@ def create_demo():
           demo=True,csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
           readingLibraries=[],contentPolicy={'visibleKinds':list(KINDS),'allowedKinds':list(KINDS),'matureSources':False})
 
+    @app.get('/api/media-types')
+    def media_types():return jsonify(visibleKinds=list(KINDS),readOnly=True)
+
     def item(identity):return next((deepcopy(i) for i in ITEMS if i['catalogId']==identity),None)
 
     def listing(items):
@@ -355,7 +358,7 @@ def create_demo():
     @app.get('/api/admin/setup')
     def setup_guide():
         from .connections import CONNECTIONS
-        return jsonify(step=0,required=False,completed=True,downloadsEnabled=False,folders=[],readOnly=True,
+        return jsonify(step=0,required=False,completed=True,downloadsEnabled=False,folders=[],readOnly=True,visibleKinds=list(KINDS),
                        connections=[{'id':key,'name':value[0],'configured':False,'fields':{},'credentialField':value[2],'credentialConfigured':False} for key,value in CONNECTIONS.items()])
 
     @app.get('/api/admin/library/video-policy')

@@ -290,6 +290,26 @@ Kavita automatic invitations require the administrator to verify that the instal
 reader version omits setup links from its logs. Keep that guard enabled. Connecting
 an existing account does not require creating a new invitation.
 
+## Hide unused media types
+
+An administrator can open **Settings → Instance & diagnostics → Media types**,
+or choose types during initial setup. **Movies & shows only** keeps Movies,
+TV Shows and Anime. **Reading only** keeps books, audiobooks, manga, manhwa,
+comics and webtoons. Select individual checkboxes for a custom combination,
+then choose **Save media types**. At least one type must remain selected.
+
+This setting applies to everyone in the instance; members cannot override it.
+Unused browsing groups, reader shortcuts, Discover shelves and search filters
+are hidden, and search skips unused provider families. Members see changes when
+they next navigate or refresh. A reading-only setup does not require TMDB.
+
+This controls browsing visibility, not content permissions. Administrator age
+and category restrictions still apply. Existing requests, active downloads,
+reader accounts, history and files are retained, and saved title links remain
+usable subject to the existing access rules. Re-enable a type to restore its
+browsing sections. Upgrades keep all types visible unless the administrator
+has saved a selection.
+
 ## Folders and existing-library matching
 
 Under **Settings → Library folders → Set up your library**, choose a mounted

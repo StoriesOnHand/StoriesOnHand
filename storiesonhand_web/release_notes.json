@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.4",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Administrators can choose the media types shown to everyone during setup or under Instance & diagnostics. Movies/shows-only, reading-only and individual selections remove unused navigation groups, discovery shelves, search filters and reader shortcuts.",
+        "Search skips unused provider families and isolates cached results by the selected types. Cross-category webtoons keep their canonical identities, and in-flight provider responses recheck visibility before display.",
+        "Existing requests, downloads, files, reader accounts and content access rules are preserved. All nine media types remain visible by default on upgrade; this is an instance display setting, not a personal preference or access grant."
+      ]
+    },
+    {
       "version": "0.4.0-beta.3",
       "date": "2026-11-30",
       "severity": "normal",

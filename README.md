@@ -17,6 +17,7 @@ manhwa, comics and webtoons from one self-hosted app.
 - **Request what you want.** Choose individual seasons, movie collections or book series. Follow progress and see what is already in your library.
 - **Bring your existing setup.** Connect Plex, Emby or Jellyfin for sign-in and library matching; connect Kavita or Grimmory for reading and automatic reader accounts.
 - **Manage acquisition in one place.** Use Prowlarr with SABnzbd or qBittorrent, native quality profiles, naming, folder setup, monitored requests and matched subtitle sidecars.
+- **Show only what you use.** Administrators can show movies and shows only, reading only, or selected media types for everyone. Unused browsing sections disappear; saved data stays intact.
 - **Keep administration separate.** Control approvals and permissions, protect requester identities, and diagnose problems with plain-language error reports.
 
 <details>
@@ -49,8 +50,8 @@ Open **[localhost:18187](http://localhost:18187)**. Read the one-time code in
 `./data/setup-code.txt`, then follow the guided setup. Acquisition starts paused.
 For **movies, TV and anime**, the guide asks you to connect **TMDB** using an API
 key or API Read Access Token from [your TMDB API settings](https://www.themoviedb.org/settings/api).
-The guide shows where to get it and tests it before saving. For reading only,
-explicitly choose to finish without video search; TMDB can be added later.
+The guide shows where to get it and tests it before saving. Choose **Reading only**
+under Media types to hide video browsing; TMDB is not required in that mode.
 
 Use an HTTPS reverse proxy for access from other devices.
 
