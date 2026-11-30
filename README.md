@@ -1,6 +1,6 @@
-<p align="center"><img src="storiesonhand_web/static/stories-full-name-horizontal-v1.png" alt="Stories on Hand" width="300"></p>
+# Stories on Hand
 
-# Your reading and watching, together.
+**Your reading and watching, together.**
 
 Discover, request and organize movies, shows, anime, books, audiobooks, manga,
 manhwa, comics and webtoons from one self-hosted app.
