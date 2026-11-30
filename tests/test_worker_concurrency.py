@@ -16,6 +16,20 @@ class Catalog:
 
 
 class WorkerConcurrencyTests(unittest.TestCase):
+    def test_search_response_rechecks_privilege_after_final_rating_lookup(self):
+        from storiesonhand_core.content_policy import ContentPolicies
+        ContentPolicies(self.db).save(1,{'movieRating':'PG'})
+        calls=0
+        def rated(item):
+            nonlocal calls
+            calls+=1
+            if calls==3:
+                with sqlite3.connect(self.root/'gather.sqlite3') as other:other.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+            return dict(item,usRatingChecked=True,usRatingCheckedAt=time.time(),certification='PG',usRatings=['PG'])
+        with patch.object(self.engine.catalog,'details',side_effect=rated),patch.object(self.engine.services,'search',return_value=([dict(self.release_data,assessment=assess(self.release_data,self.item,{}))],1)),patch.object(self.engine.services,'submit') as submit:
+            response=self.post('/api/admin/jobs/'+str(self.identity)+'/search',{})
+            self.assertEqual(calls,3);self.assertEqual(response.status_code,403);self.assertNotIn('items',response.get_json());submit.assert_not_called()
+
     def test_search_response_rechecks_permission_content_and_detachment_after_provider_io(self):
         from storiesonhand_core.content_policy import ContentPolicies
         for change in ('permission','content','detached'):

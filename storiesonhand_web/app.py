@@ -1153,6 +1153,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         current=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
         if not current or current['catalog_id']!=job['catalog_id']:raise ValueError('Request is no longer active.')
         catalog_item(current['catalog_id'])
+        # Rating enrichment above can also wait on a public catalog.
+        if not privilege(db(),account(),'requests.manage'):raise PermissionError()
+        if not db().execute('SELECT 1 FROM acquisition_job WHERE id=? AND detached=0 AND catalog_id=?',(identity,job['catalog_id'])).fetchone():raise ValueError('Request is no longer active.')
         return jsonify(result)
 
     @app.post('/api/admin/jobs/<int:identity>/select')
