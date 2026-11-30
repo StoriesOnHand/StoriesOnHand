@@ -464,3 +464,6 @@ body.cine:not(.cine-rail-pinned) .sidebar:not(:hover):not(:focus-within) .sideba
 .cine-file small{color:#ffffff73;flex:none}
 .cine-confirm{padding:16px;border-radius:16px;background:var(--cine-glass);border:1px solid var(--cine-line-strong)}
 .cine-list-actions{display:flex;gap:8px;flex:none}
+
+/* Keep filtering and episode changes within the same mobile sheet. */
+@media(max-width:760px){body.cine #detail-dialog:has(.release-picker){height:92dvh;max-height:92dvh;}}

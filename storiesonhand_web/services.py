@@ -131,7 +131,7 @@ class Services:
                 return dict(result,status='error',message='Connection unavailable. Your other services are unaffected.')
         with ThreadPoolExecutor(max_workers=6) as pool:return list(pool.map(check,targets))
 
-    def search(self,item,unit):
+    def search(self,item,unit,*,broaden=False,rejected=frozenset()):
         connector=self.config.get('indexer_connector')
         if not connector:raise ServiceError('Connect Prowlarr in your server configuration first.')
         kind=item['kind']
@@ -140,7 +140,7 @@ class Services:
         queries=[]
         for title in titles:
             if not isinstance(title,str) or not normalize(title):continue
-            suffix=f" S{unit['season']:02}E{unit['episode']:02}" if unit.get('episode') else (' '+str(item['year']) if kind=='movie' and item.get('year') else '')
+            suffix=f" S{unit['season']:02}E{unit['episode']:02}" if unit.get('episode') else (' '+str(item.get('originalYear') or item['year']) if kind=='movie' and item.get('year') else '')
             if unit.get('_pack'):suffix=f" S{unit['season']:02}"
             if kind in ('book','audiobook') and item.get('authors'):
                 suffix=' '+str(item['authors'][0])
@@ -157,7 +157,11 @@ class Services:
             # Keep the broad identity search, then try the language-specific query
             # before less useful aliases when no eligible edition was found.
             queries.insert(1,queries[0]+' '+LANGUAGES[preferred])
-        queries=list(dict.fromkeys(queries))[:4]
+        queries=list(dict.fromkeys(queries))
+        # Reserve the broad title even when aliases/language fill the budget.
+        fallback=item['title'] if kind=='movie' else None
+        if fallback and fallback in queries:queries=[q for q in queries if q!=fallback][:3]+[fallback]
+        else:queries=queries[:4]
         if not queries:raise ServiceError('A searchable catalog title is required.')
         def fetch(query):
             try:
@@ -187,7 +191,9 @@ class Services:
         results,responded=fetch(queries[0])
         # Broaden only an unproductive search. Never change identity/quality rules
         # merely because a title is sparse, and do not let one query hide others.
-        if not any(row['assessment']['eligible'] for row in results) and len(queries)>1:
+        import hashlib
+        def usable(row):return row['assessment']['eligible'] and hashlib.sha256((row['provider']+'\0'+row['guid']).encode()).hexdigest() not in rejected
+        if (broaden or not any(usable(row) for row in results)) and len(queries)>1:
             with ThreadPoolExecutor(max_workers=3) as pool:
                 for rows,ok in pool.map(fetch,queries[1:]):results.extend(rows);responded=responded or ok
         if not responded:raise ServiceError('Prowlarr search is unavailable. Check the connector and try again.')

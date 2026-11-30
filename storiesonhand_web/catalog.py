@@ -305,6 +305,16 @@ class Catalog:
             names=[row.get('original_title'),row.get('original_name'),*[value.get('title') for value in alternatives.get('titles',alternatives.get('results',[]))]]
             item['aliases']=list(dict.fromkeys(value for value in [*item.get('aliases',[]),*names] if isinstance(value,str) and value and value!=item['title']))[:12]
             if item['kind'] == 'movie':
+                # Search may use a regional date; release names use the original.
+                # Only this movie's verified dates may expand its identity years.
+                original=str(row.get('release_date') or '')[:4]
+                if re.fullmatch(r'[12]\d{3}',original):
+                    item['originalYear']=original
+                    dates=[str(release.get('release_date') or '')[:4]
+                        for country in row.get('release_dates',{}).get('results',[]) if country.get('iso_3166_1')=='US'
+                        for release in country.get('release_dates',[]) if release.get('type') in (2,3)]
+                    regional=min((year for year in dates if re.fullmatch(r'[12]\d{3}',year)),default=original)
+                    item['releaseYears']=sorted({original,regional} if 0<=int(regional)-int(original)<=2 else {original})
                 american = next((country for country in row.get('release_dates', {}).get('results', []) if country.get('iso_3166_1') == 'US'), {})
                 ratings = [release.get('certification') for release in american.get('release_dates', []) if release.get('certification')]
                 from storiesonhand_core.content_policy import MOVIE

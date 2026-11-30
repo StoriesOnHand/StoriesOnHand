@@ -558,38 +558,50 @@ async function submitConnection(save){
   finally{buttons.forEach(button=>{if(button.isConnected)button.disabled=false;});}
 }
 
+let releaseLoad=0,releaseSearch=0;
+function releaseOwner(node,version,epoch,userId){
+  return node.isConnected&&$('#detail-dialog').open&&dialogVersion===version&&state.authEpoch===epoch&&state.user?.id===userId;
+}
 async function showReleases(requestId,jobId){
-  state.releaseRequest=requestId;
+  const switching=state.releaseRequest===requestId&&!!$('#detail-content .release-picker');
+  const version=beginDialog({push:!switching}),load=++releaseLoad,epoch=state.authEpoch,userId=state.user?.id;
+  ++releaseSearch;
+  state.releaseRequest=requestId;state.releaseJob=null;state.releaseItems=[];
+  if(!switching)state.releaseFilter='matching';
   const dialog=$('#detail-dialog');
   $('#detail-content').innerHTML='<div class="release-picker"><h2>Choose a version</h2><p class="subtle">Loading this request…</p></div>';
-  if(!dialog.open)dialog.showModal();
+  const owner=$('#detail-content .release-picker'),current=()=>load===releaseLoad&&releaseOwner(owner,version,epoch,userId);
   try{
     const data=await api('/api/requests/'+requestId+'/releases'+(jobId?'?jobId='+jobId:''));
-    if(!dialog.open||state.releaseRequest!==requestId)return;
+    if(!current())return;
     state.releaseJob=data.selectedJob;state.releaseBusy=data.jobs.some(job=>job.id===data.selectedJob&&['downloading','importing'].includes(job.state));
     const selectedJob=data.jobs.find(job=>job.id===data.selectedJob);
     state.releaseSelected=selectedJob&&['downloading','importing','available'].includes(selectedJob.state)?selectedJob.selected_release:null;
-    state.releasePreference=data.downloadPreference||'usenet-first';state.releaseFilter='matching';
+    state.releasePreference=data.downloadPreference||'usenet-first';
     $('#detail-content').innerHTML=`<section class="release-picker"><button class="close-dialog" data-close aria-label="Close versions">${icon('close')}</button><div class="eyebrow">REQUEST MANAGEMENT</div><h2>Choose a version</h2><p class="subtle">Choose another quality or edition. Wrong titles and failed copies cannot be selected.</p>${data.jobs.length?`<div class="release-toolbar"><label>Title / episode<select id="release-job">${data.jobs.map(job=>`<option value="${job.id}" ${job.id===data.selectedJob?'selected':''}>${escape(job.unit_key==='title'?'Full title':job.unit_key.toUpperCase())} · ${escape(requestStates[job.state]||job.state)}</option>`).join('')}</select></label><button class="primary" id="search-releases">Search versions</button></div><div id="release-results"></div>`:`<p class="subtle">${data.preparing?'Stories on Hand is checking the aired episodes. Refresh this list in a moment.':'Start this request first to compare available versions.'}</p><button class="secondary" data-releases="${requestId}">Refresh list</button>`}</section>`;
     if(data.jobs.length){
       if(state.user.admin&&data.readingEdition!==null&&data.readingEdition!==undefined){const p=data.readingEdition,locked=data.jobs.some(j=>['submitting','uncertain','downloading','importing','available'].includes(j.state));$('#release-results').insertAdjacentHTML('beforebegin',`<details class="setup-panel"><summary>Edition preferences</summary><form data-edition-request="${requestId}" class="panel-body"><p class="subtle">Optional. Limit this request to an ISBN${data.kind==='audiobook'?', narrator or recording type':''}. This does not change other users’ requests or replace existing files.</p><label>ISBN (optional)<input name="isbn" value="${escape((p.isbn||[]).join(', '))}" maxlength="150" placeholder="ISBN-10 or ISBN-13"></label>${data.kind==='audiobook'?`<label>Narrators (optional)<input name="narrators" value="${escape((p.narrators||[]).join(', '))}" maxlength="1000" placeholder="Separate names with commas"></label><label>Recording<select name="production"><option value="">Use audiobook profile</option>${[['standard','Standard narration'],['dramatized','Dramatized / full cast'],['any','Either recording type']].map(([v,t])=>`<option value="${v}" ${p.production===v?'selected':''}>${t}</option>`).join('')}</select></label>`:''}<button type="submit" class="secondary" ${locked?'disabled':''}>Save edition preference</button>${locked?'<p class="profile-help">This copy is already active or available. Its edition is kept.</p>':''}</form></details>`);}
       if(selectedJob?.state==='uncertain')$('#release-results').insertAdjacentHTML('beforebegin',`<section class="setup-panel"><h3>Check this download</h3><p class="subtle">The client did not confirm the original submission. Check for that job before selecting another version.</p><button class="secondary" data-recover-job="${selectedJob.id}">Check download client</button></section>`);
       $('#search-releases').textContent='Refresh versions';
       $('#release-results').insertAdjacentHTML('beforebegin',`<div class="release-controls"><label>Show<select id="release-filter"><option value="matching">Matching titles</option><option value="recommended">Meets my profile</option><option value="all">All search results</option></select></label><button class="text-button" data-auto-request="${requestId}">Let Stories on Hand choose</button></div>`);
-      renderReleases(data.items);if(!data.items.length)await searchVersions();
+      $('#release-filter').value=state.releaseFilter;
+      renderReleases(data.items);if(!data.items.some(item=>item.assessment.selectable??item.assessment.identityMatches))await searchVersions();
     }
-  }catch(error){$('#detail-content').innerHTML=`<div class="release-picker"><button class="close-dialog" data-close aria-label="Close versions">${icon('close')}</button><p class="subtle">${escape(error.message)}</p></div>`;}
+  }catch(error){if(!current())return;$('#detail-content').innerHTML=`<div class="release-picker"><button class="close-dialog" data-close aria-label="Close versions">${icon('close')}</button><p class="subtle">${escape(error.message)}</p></div>`;}
 }
 async function searchVersions(){
-  const jobId=state.releaseJob,button=$('#search-releases');if(!jobId||!button)return;
+  const jobId=state.releaseJob,button=$('#search-releases'),owner=$('#detail-content .release-picker');if(!jobId||!button||!owner)return;
+  const sequence=++releaseSearch,version=dialogVersion,epoch=state.authEpoch,userId=state.user?.id;
+  const current=()=>sequence===releaseSearch&&state.releaseJob===jobId&&releaseOwner(owner,version,epoch,userId);
   button.disabled=true;button.textContent='Finding versions…';
   if(!state.releaseItems?.length)$('#release-results').innerHTML='<p class="subtle" role="status">Searching your providers for matching copies…</p>';
   try{
     const result=await api('/api/admin/jobs/'+jobId+'/search',{method:'POST',body:{}});
-    if($('#detail-dialog').open&&state.releaseJob===jobId){state.releasePreference=result.downloadPreference||state.releasePreference;renderReleases(result.items);}
-  }catch(error){if($('#detail-dialog').open&&state.releaseJob===jobId)sectionError($('#release-results'),error);}
-  finally{if(button.isConnected){button.disabled=false;button.textContent='Refresh versions';}}
+    if(current()){state.releasePreference=result.downloadPreference||state.releasePreference;renderReleases(result.items);}
+  }catch(error){if(current())sectionError($('#release-results'),error);}
+  finally{if(current()){button.disabled=false;button.textContent='Refresh versions';}}
 }
+
 function renderReleases(items){
   const target=$('#release-results');if(!target)return;
   state.releaseItems=items;
