@@ -213,7 +213,7 @@ prebuilt AMD64 or ARM64 image; you do not compile the source.
 The starter uses `latest` with `pull_policy: always` for the current public beta.
 The app displays **Beta** beside its installed version. The optional `beta` tag
 is reserved for experimental previews. Replace `latest` on both `image:` lines
-with a numbered release such as `0.2.3-alpha.1` to stay on that build. Moving
+with a numbered release such as `0.2.4-beta.10` to stay on that build. Moving
 channel names are not stability guarantees. Instance settings also show the
 installed revision.
 

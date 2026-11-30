@@ -1,0 +1,162 @@
+name: Publish prebuilt images
+
+on:
+  workflow_run:
+    workflows: [Stories on Hand checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Moving image tag (numbered builds remain immutable)
+        type: choice
+        options: [latest, beta, candidate]
+        default: latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghcr-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Never publish from forks, pull requests, private copies or failed checks.
+    if: >-
+      github.event.repository.private == false &&
+      github.repository == 'StoriesOnHand/StoriesOnHand' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/storiesonhand/storiesonhand
+      CHANNEL: ${{ github.event.inputs.channel || 'latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Require successful checks for the exact source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$revision" > /tmp/source-checks.json
+          python3 - <<'PY'
+          import json
+          runs=json.load(open('/tmp/source-checks.json'))['workflow_runs']
+          assert any(r['name']=='Stories on Hand checks' and r['event']=='push' and r['conclusion']=='success' for r in runs), 'This exact main revision needs successful checks before publishing.'
+          PY
+      - name: Version and corresponding-source fingerprint
+        id: source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast,hashlib,json,os,re,subprocess
+          recipe=Path('Dockerfile').read_text()
+          version=re.search(r'^ARG APP_VERSION=([^\s]+)$',recipe,re.M)[1]
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?',version)
+          revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          tree=ast.parse(Path('scripts/package_source.py').read_text())
+          constants={n.targets[0].id:ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('FILES','DIRS')}
+          entries=[]
+          for name in filter(None,subprocess.check_output(['git','ls-files','-z']).decode().split('\0')):
+              if name in constants['FILES'] or name.split('/')[0] in constants['DIRS']:
+                  entries.append([name,hashlib.sha256(Path(name).read_bytes()).hexdigest()])
+          fingerprint=hashlib.sha256(json.dumps(sorted(entries),separators=(',',':')).encode()).hexdigest()
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write(f'version={version}\nrevision={revision}\nsource_hash={fingerprint}\n')
+          PY
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Sign in for this publishing job only
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build both architectures from the checked GitHub source
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" --raw > /tmp/reusable-version.json 2>/dev/null; then
+            # Retries reuse the numbered image. Labels and exact source are checked below.
+            docker buildx imagetools create --tag "$IMAGE:build-$REVISION" "$IMAGE:$VERSION"
+          else
+            # Lookup errors only permit a candidate build, never numbered-tag creation.
+            docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+              --build-arg "APP_VERSION=$VERSION" --build-arg "APP_REVISION=$REVISION" \
+              --tag "$IMAGE:build-$REVISION" --push .
+          fi
+      - name: Check architecture, startup and exact source offer
+        id: images
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          REVISION: ${{ steps.source.outputs.revision }}
+          SOURCE_HASH: ${{ steps.source.outputs.source_hash }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "$IMAGE:build-$REVISION" --raw > /tmp/candidate.json
+          for arch in amd64 arm64; do
+            digest=$(ARCH="$arch" python3 -c 'import json,os; v=[x["digest"] for x in json.load(open("/tmp/candidate.json"))["manifests"] if x.get("platform",{}).get("os")=="linux" and x["platform"].get("architecture")==os.environ["ARCH"]]; assert len(v)==1; print(v[0])')
+            ref="$IMAGE@$digest"
+            docker pull --platform "linux/$arch" "$ref"
+            test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$REVISION"
+            test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
+            docker run --rm --platform "linux/$arch" --network none --read-only \
+              --tmpfs /tmp:rw,nosuid,size=256m,mode=1777 --memory 1g --cpus 2 \
+              "$ref" python -m scripts.check_image "$arch" > "/tmp/smoke-$arch.json"
+            ARCH="$arch" python3 - <<'PY'
+          import json,os
+          report=json.load(open('/tmp/smoke-'+os.environ['ARCH']+'.json'))
+          assert report['passed'] and report['packagedSourceTreeHash']==os.environ['SOURCE_HASH']
+          print(os.environ['ARCH']+' startup and corresponding source verified.')
+          PY
+            if [ "$arch" = amd64 ]; then printf 'amd64=%s\n' "$ref" >> "$GITHUB_OUTPUT"; fi
+          done
+      - name: Offline Linux application suite and bounded resource check
+        env:
+          TEST_IMAGE: ${{ steps.images.outputs.amd64 }}
+        run: |
+          docker run --rm --platform linux/amd64 --network none --read-only \
+            --tmpfs /tmp:rw,nosuid,size=256m,mode=1777 --memory 1g --cpus 2 \
+            "$TEST_IMAGE" python -m unittest discover -s tests -q
+          docker run --rm --platform linux/amd64 --network none --read-only \
+            --tmpfs /tmp:rw,nosuid,size=128m,mode=1777 --memory 512m --cpus 1 \
+            "$TEST_IMAGE" python scripts/benchmark_resources.py --items 5000
+      - name: Preserve numbered builds and promote the selected channel
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          REVISION: ${{ steps.source.outputs.revision }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          candidate="$IMAGE:build-$REVISION"
+          python3 scripts/registry_tag.py --image "$IMAGE" --version "$VERSION" \
+            --candidate /tmp/candidate.json --state /tmp/version-state
+          if [ "$(cat /tmp/version-state)" = missing ]; then
+            docker buildx imagetools create --tag "$IMAGE:$VERSION" "$candidate"
+          fi
+          current=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          test "$current" = "$REVISION" || { echo 'Main changed; leave moving tags for its newer checked build.'; exit 0; }
+          case "$CHANNEL" in
+            latest|beta) docker buildx imagetools create --tag "$IMAGE:$CHANNEL" "$candidate" ;;
+            candidate) echo 'Candidate verified; moving tags unchanged.' ;;
+            *) echo 'Choose latest, beta or candidate.'; exit 1 ;;
+          esac
+      - name: Remove publishing sign-in
+        if: always()
+        run: docker logout ghcr.io

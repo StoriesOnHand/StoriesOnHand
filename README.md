@@ -144,7 +144,7 @@ unavailable provider can still take longer; completed results remain usable.
 [Download the starter compose.yaml](https://storiesonhand.com/compose.yaml) or [view the file](compose.yaml). It uses three private folders beside the Compose file and includes two optional media roots: completed downloads and the library parent. Existing category folders can be recognized, or new ones created through the setup guide.
 
 Requires Docker Engine/Desktop with Compose and Linux containers. The default
-Compose file pulls the prebuilt `latest` channel; no source build or registry
+Compose file pulls `ghcr.io/storiesonhand/storiesonhand:latest`; no source build or registry
 account is required. In an empty installation folder, download the public Compose
 file and start the application:
 
@@ -187,7 +187,7 @@ The starter uses plain image and port values with `pull_policy: always`.
 `latest` follows the current public beta. The app shows **Beta** beside its
 installed version. The optional `beta` image tag is reserved for experimental
 previews; a moving tag is not a stability guarantee. To pin a build, replace
-`latest` on both `image:` lines with a numbered release, such as `0.2.4-beta.8`.
+`latest` on both `image:` lines with a numbered release, such as `0.2.4-beta.10`.
 Numbered tags remain immutable.
 When updating an existing stack, preserve its existing private and media mounts.
 Click the version badge or open **Settings → Version & updates** for release

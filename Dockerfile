@@ -1,5 +1,5 @@
 FROM python:3.13-slim@sha256:2d44738ebf4ce5f63b9d9ea871e9c7cfdc0426f7b0c97cac915fd88ded1d86bb
-ARG APP_VERSION=0.2.4-beta.9
+ARG APP_VERSION=0.2.4-beta.10
 ARG APP_REVISION=unknown
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STORIESONHAND_VERSION=${APP_VERSION} STORIESONHAND_REVISION=${APP_REVISION}
 WORKDIR /app
@@ -17,7 +17,7 @@ COPY docs ./docs
 RUN python scripts/package_source.py && chmod 444 /app/source-offer.tar.gz
 LABEL org.opencontainers.image.title="Stories on Hand" org.opencontainers.image.description="Self-hosted reading and watching discovery, requests and library management" org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.version="${APP_VERSION}" org.opencontainers.image.revision="${APP_REVISION}" \
-      org.opencontainers.image.url="https://storiesonhand.com" org.opencontainers.image.source="https://storiesonhand.com/source"
+      org.opencontainers.image.url="https://storiesonhand.com" org.opencontainers.image.source="https://github.com/StoriesOnHand/StoriesOnHand"
 USER 1000:1000
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=4s --start-period=10s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"

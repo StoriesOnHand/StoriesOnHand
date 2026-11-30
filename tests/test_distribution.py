@@ -3,7 +3,7 @@ from pathlib import Path
 import json,os,shutil,subprocess,unittest,tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
-IMAGE='storiesonhand.com/storiesonhand/storiesonhand:latest'
+IMAGE='ghcr.io/storiesonhand/storiesonhand:latest'
 
 
 class ComposeDistributionTests(unittest.TestCase):

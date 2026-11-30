@@ -18,7 +18,7 @@ name: storiesonhand
 
 services:
   storiesonhand:
-    image: storiesonhand.com/storiesonhand/storiesonhand:latest
+    image: ghcr.io/storiesonhand/storiesonhand:latest
     pull_policy: always
     restart: unless-stopped
     depends_on:
@@ -65,7 +65,7 @@ services:
   # Automatic private-folder initializer; exits before the app starts. Only touches these folders;
   # never add your media mounts here.
   setup:
-    image: storiesonhand.com/storiesonhand/storiesonhand:latest
+    image: ghcr.io/storiesonhand/storiesonhand:latest
     pull_policy: always
     user: "0:0"
     command: [python, -m, storiesonhand_web.bootstrap, --prepare]
