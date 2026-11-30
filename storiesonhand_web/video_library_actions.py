@@ -75,6 +75,8 @@ class VideoLibraryActions:
         if not isinstance(relative,str) or Path(relative).is_absolute() or '..' in Path(relative).parts:raise ServiceError('Invalid library operation path.')
         path=self.root/relative
         if exists:return self.guard.safe(path)
+        from storiesonhand_core.profiles import scan_only_path
+        if scan_only_path(self.db,path):raise ServiceError('This folder is scan-only. Its files cannot be removed or changed.')
         if path.is_symlink() or not path.resolve().is_relative_to(self.root) or path.resolve().is_relative_to(self.guard.downloads):raise ServiceError('The proposed filename is outside the writable library.')
         if not any(root.is_dir() and path.resolve().is_relative_to(root) for root in self.guard.approved):raise ServiceError('The proposed filename is outside approved writable folders.')
         current=path.parent

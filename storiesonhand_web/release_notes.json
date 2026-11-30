@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.2",
+      "date": "2026-11-30",
+      "severity": "important",
+      "changes": [
+        "Existing folders can be registered for read-only matching without approving writable imports. The setup guide has visible import-access controls beside the relevant action and preserves preview selections.",
+        "Scan-only folders stay excluded from imports, renaming and deletion. Enabling the library parent alone does not promote them; use the explicit selected-folder import action. Existing configured destinations keep their permissions on upgrade.",
+        "TMDB accepts both API keys and API Read Access Tokens. Missing or rejected credentials and temporary provider failures now show distinct, actionable catalog messages without revealing secrets."
+      ]
+    },
+    {
       "version": "0.4.0-beta.1",
       "date": "2026-11-30",
       "severity": "important",

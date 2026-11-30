@@ -9,13 +9,23 @@ copy files or move your collection.
 Open **Settings → Library folders → Set up your library**. On phones, open that
 section's dropdown first. Choose an available mounted parent, then:
 
-- **Use my existing folders** recognizes names such as Movies, films, TV, Books,
-  ebooks, Manga and Kids/Movies. Review the category and physical path for each
-  proposed library, uncheck anything you do not want, then choose **Add selected
-  libraries**. Existing files, folder names and saved quality overrides stay intact.
-- **Create category folders** previews standard subfolders for your selected
-  categories. They are created only after you approve the preview. No media is
-  moved, renamed or removed.
+- **Scan my existing folders (read-only)** recognizes names such as Movies,
+  films, TV, Books, ebooks, Manga and Kids/Movies. Review the proposed mappings,
+  uncheck anything you do not want, then choose **Add selected libraries for
+  scanning**. This needs no write approval and does not move or modify files.
+  Newly registered scan-only folders are protected from imports, renaming and
+  deletion. Rescanning an existing import destination preserves its saved role.
+- **Create category folders for new imports** previews standard subfolders. Use
+  the visible **Allow new imports to /library** button if needed, then **Create
+  selected libraries**. Approval keeps your preview and selections.
+
+To use existing folders for future downloads, approve the writable library parent,
+then choose **Use selected folders for new imports** in the existing-folder
+preview. This is separate from scanning. Only selected folders are promoted;
+parent approval alone does not remove their scan-only protection. These folders
+must have an approved writable library view. Existing media stays in place, but
+administrator file operations can subsequently affect matched older files after
+preview and deliberate confirmation. A deletion is not restricted to SOH downloads.
 
 The scan checks directory names only, to three levels, with limits of 1,000
 entries, 60 recognized folders and two seconds of scan work. Large or unusual
@@ -23,14 +33,15 @@ layouts may need individual folder entries below the guide. Linked directories
 are skipped; mount them explicitly instead. A preview expires after 15 minutes.
 
 Creating folders or registering writable import destinations requires an approved
-library mount. **Import destination** controls isolated testing versus connected
+library mount. **New downloads · separate from scanning** controls isolated testing versus connected
 libraries; changing write access requires paused requests and no active transfers
 or library file operations. The app checks mounts and permissions rather than
 changing their ownership. A read-only existing-media view needs the same physical
 folders mounted in the approved writable library view before it can be a destination.
 
-An exact library label or explicit request override wins. When a category has
-only one configured folder, that folder is its default, including aliases such as
+An exact library label or explicit request override wins among import-enabled folders.
+Scan-only folders remain available to matching without competing for import routing. When a category has
+only one import-enabled folder, that folder is its default, including aliases such as
 films and regional catalog labels. Its quality override is retained. Multiple
 possible folders require a matching label or explicit selection; the app does not
 guess where a title belongs. Adding a folder is separate from translating your
@@ -55,6 +66,19 @@ The destination for **new downloads** is a separate setting: choose the approved
 category folder and its quality profile. Existing matching is read-only; importing
 new media requires deliberately enabled writable library mounts. Mapping a folder
 does not grant write access. Download and seeding paths remain protected.
+
+## Missing movie or show results
+
+TMDB supplies movie, TV and anime search/discovery. In **Settings → Connections →
+TMDB**, save either a TMDB API key or API Read Access Token, then test the connection.
+The app distinguishes missing/rejected credentials, rate limits and unreachable
+catalogs. Keep credentials out of shared problem reports.
+
+Existing video availability separately uses a connected Plex, Emby or Jellyfin
+server, provider IDs and real file paths. Registering a folder does not turn file
+names into verified video identities or populate an entire server into request
+history. Configure the media-server connection and matching path mappings, then
+refresh matches. Local reading metadata can be scanned without TMDB.
 
 ## One library, several servers
 

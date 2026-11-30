@@ -37,7 +37,7 @@ class RequestOptions:
         return {'variants':[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],
                 'editions':[{'id':key,'name':name} for key,name in EDITIONS.items()] if row[0]=='movie' else [],
                 'profiles':[{'id':p['id'],'name':p['name']} for p in profiles.all() if row[0] in p['mediaTypes']],
-                'folders':[{'id':f['id'],'name':f['name']} for f in profiles.folders() if f['kind']==row[0]]}
+                'folders':[{'id':f['id'],'name':f['name']} for f in profiles.folders() if f['kind']==row[0] and not f['scanOnly']]}
 
     def save(self,principal,request_id,body):
         row=self.db.execute('SELECT r.owner_id,r.variant,c.kind FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id=?',(request_id,)).fetchone()
@@ -69,12 +69,12 @@ class RequestOptions:
         if not advanced_allowed():raise PermissionError('Only administrators can change request profiles or library folders.')
         if value['variant']!=row[1]:raise ValueError('Create a separate request to select another video variant.')
         if any(v is not None and (type(v) is not int or v<1) for v in (value['profileId'],value['folderId'])):raise ValueError('Choose an approved profile and folder.')
-        from .profiles import Profiles
+        from .profiles import Profiles,scan_only_folder
         profiles=Profiles(self.db)
         if value['profileId'] is not None:profiles.validate(row[2],value['profileId'])
         if value['folderId'] is not None:
             folder=self.db.execute('SELECT kind FROM library_folder WHERE id=?',(value['folderId'],)).fetchone()
-            if not folder or folder[0]!=row[2]:raise ValueError('This folder does not match the requested video category.')
+            if not folder or folder[0]!=row[2] or scan_only_folder(self.db,value['folderId']):raise ValueError('Choose an import-enabled folder for this video category.')
         self.db.execute('BEGIN IMMEDIATE')
         try:
             current=self.db.execute('SELECT owner_id,variant FROM request WHERE id=?',(request_id,)).fetchone()
@@ -88,7 +88,7 @@ class RequestOptions:
                 if not profile or row[2] not in json.loads(profile[0]):raise ValueError('The selected profile changed. Refresh before saving.')
             if value['folderId'] is not None:
                 folder=self.db.execute('SELECT kind FROM library_folder WHERE id=?',(value['folderId'],)).fetchone()
-                if not folder or folder[0]!=row[2]:raise ValueError('The selected folder changed. Refresh before saving.')
+                if not folder or folder[0]!=row[2] or scan_only_folder(self.db,value['folderId']):raise ValueError('The selected folder changed. Refresh before saving.')
             if self.db.execute("SELECT 1 FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND (j.client_id IS NOT NULL OR j.state IN ('available','submitting','uncertain','downloading','importing'))",(request_id,)).fetchone():
                 raise ValueError('Options cannot change after a download starts or a copy is available. Use a separate variant request.')
             self.db.execute('INSERT INTO request_options VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET settings=excluded.settings',(request_id,json.dumps(value,sort_keys=True)))

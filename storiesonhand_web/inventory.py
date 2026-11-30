@@ -236,8 +236,8 @@ class LibraryInventory:
  def books(self):
   result=[];seen=set();visited=0;deadline=time.monotonic()+45
   for entry in self.reading_roots():
-   root=Path(entry['path']).resolve();approved=Path(self.config.get('engine',{}).get('library_root','/library')).resolve()
-   if not root.is_relative_to(approved) or not root.is_dir():continue
+   root=Path(entry['path']).resolve();approved=[Path(self.config.get('engine',{}).get(name,default)).resolve() for name,default in (('library_root','/library'),('existing_root','/existing'))]
+   if not any(root.is_relative_to(parent) for parent in approved) or not root.is_dir():continue
    for path in root.rglob('*'):
     visited+=1
     if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')

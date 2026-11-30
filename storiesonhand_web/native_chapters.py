@@ -30,6 +30,9 @@ class NativeChapters:
             if registry.is_file() and not registry.is_symlink() and registry.stat().st_size<4096:
                 try:
                     path=Path(json.loads(registry.read_text())['candidate'])
+                    from storiesonhand_core.profiles import scan_only_path
+                    with closing(self.engine.connection()) as db:
+                        if scan_only_path(db,path):continue # Keep the ledger and candidate for administrator review.
                     if path.resolve().is_relative_to(root) and not path.is_symlink() and re.fullmatch(r'\.stories-chapter-'+match[1]+r'-[a-f0-9]{32}\.cbz',path.name):
                         for candidate in (path,path.with_name(path.stem+'-pages.cbz')):
                             if not candidate.is_symlink() and candidate.resolve().is_relative_to(root) and candidate.is_file():candidate.unlink()

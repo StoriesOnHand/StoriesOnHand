@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib,json,os,re,secrets,sqlite3,time,stat as stat_mode
 from itertools import islice
 from flask import jsonify,request
-from storiesonhand_core.profiles import Profiles,KINDS
+from storiesonhand_core.profiles import Profiles,KINDS,scan_only_path
 from storiesonhand_core.acquisition import Jobs
 from .services import ServiceError
 
@@ -75,7 +75,10 @@ class LibrarySetup:
             row=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor.id,)).fetchone()
             if not row or not row[0] or row[1] or row[2]:raise PermissionError('Administrator access is required.')
     def describe(self):
-        return {'mode':self.config.get('engine',{}).get('import_mode','isolated'),'roots':[{'path':str(p),'available':p.is_dir(),'writable':p.is_dir() and os.access(p,os.W_OK),'library':p==self.root} for p in self.roots()],'writeRoots':[str(p) for p in self.approved()],'categories':CATEGORY_NAMES}
+        return {'mode':self.config.get('engine',{}).get('import_mode','isolated'),'roots':[{'path':str(p),'available':p.is_dir(),'writable':p.is_dir() and os.access(p,os.W_OK),'library':p==self.root} for p in self.roots()],'writeRoots':[str(p) for p in self.approved()],'categories':CATEGORY_NAMES,
+                'testFolder':self.config.get('engine',{}).get('test_library','/testing'),
+                'videoCatalogConfigured':bool(self.config.get('tmdb_key')),
+                'videoServerConfigured':any(value.get('server_id') for value in self.config.get('media_providers',{}).values())}
     def save_storage(self,db,actor,body):
         with ExitStack() as locks:
             if self.engine:
@@ -129,8 +132,15 @@ class LibrarySetup:
                     locks.callback(lock.release)
             self.admin(db,actor)
             if identity is not None and not db.execute('SELECT 1 FROM library_folder WHERE id=?',(identity,)).fetchone():raise ValueError('Choose an existing library folder.')
-            prepared=bool(naming['createMissingFolders'] and self.approved())
-            if prepared:self.prepare(values[1])
+            path=Path(values[1]).absolute()
+            read_root=next((root for root in self.roots() if path.is_relative_to(root)),None)
+            if read_root is None:raise ValueError('Choose a folder inside a mounted library or existing-media parent.')
+            prior=next((folder for folder in profiles.folders() if folder['id']==identity),None)
+            writable=bool(any(path.is_relative_to(root) for root in self.approved()) and not scan_only_path(db,path))
+            write_enabled=writable or bool(prior and prior['path']==values[1] and not prior['scanOnly'])
+            prepared=bool(naming['createMissingFolders'] and writable)
+            if prepared:self.prepare(path)
+            elif path.exists():safe_directory(read_root,path)
             self.admin(db,actor)
             with db:
                 db.execute('BEGIN IMMEDIATE')
@@ -138,8 +148,10 @@ class LibrarySetup:
                 if identity is not None and not db.execute('SELECT 1 FROM library_folder WHERE id=?',(identity,)).fetchone():raise ValueError('Choose an existing library folder.')
                 if identity is None:identity=db.execute('INSERT INTO library_folder(name,path,kind,profile_id) VALUES(?,?,?,?)',values).lastrowid
                 else:db.execute('UPDATE library_folder SET name=?,path=?,kind=?,profile_id=? WHERE id=?',(*values,identity))
+                if write_enabled:db.execute('DELETE FROM library_scan_only WHERE folder_id=?',(identity,))
+                else:db.execute('INSERT OR IGNORE INTO library_scan_only VALUES(?)',(identity,))
         self.refresh_inventory()
-        return {'id':identity,'prepared':prepared,'message':'Library folder saved and ready.' if prepared else 'Folder saved. Approve a writable library mount to create and check it.'}
+        return {'id':identity,'prepared':prepared,'scanOnly':not write_enabled,'message':'Library folder saved for new imports.' if write_enabled else 'Folder saved for read-only scanning. New imports are controlled separately.'}
 
     def preview(self,db,actor,body):
         self.admin(db,actor)
@@ -198,7 +210,7 @@ class LibrarySetup:
 
     def _apply(self,db,actor,body,profiles):
         self.admin(db,actor)
-        if not isinstance(body,dict) or set(body)-{'planId','selected'} or not isinstance(body.get('planId'),str) or not re.fullmatch('[0-9a-f]{32}',body['planId']) or not isinstance(body.get('selected'),list) or not body['selected'] or len(body['selected'])>60:raise ValueError('Select the folders to add.')
+        if not isinstance(body,dict) or set(body)-{'planId','selected','allowImports'} or type(body.get('allowImports',False)) is not bool or not isinstance(body.get('planId'),str) or not re.fullmatch('[0-9a-f]{32}',body['planId']) or not isinstance(body.get('selected'),list) or not body['selected'] or len(body['selected'])>60:raise ValueError('Select the folders to add.')
         row=db.execute('SELECT payload FROM library_setup_plan WHERE id=? AND actor_id=? AND expires>?',(body.get('planId'),actor.id,time.time())).fetchone()
         if not row:raise ValueError('Make a fresh library folder preview.')
         plan=json.loads(row[0]);root=Path(plan['root']);stat=root.stat()
@@ -215,9 +227,9 @@ class LibrarySetup:
                 if [stat.st_dev,stat.st_ino]!=item['identity']:raise ValueError('A folder changed since the preview. Make a fresh preview.')
                 if not path.is_relative_to(self.root):
                     candidate=self.root/path.relative_to(root)
-                    if not candidate.is_dir() or not candidate.samefile(path):raise ValueError('Use the writable /library view of these existing folders. Check the Compose mount first.')
-                    item['path']=str(candidate)
-                self.prepare(item['path'],create=False)
+                    if not candidate.is_symlink() and candidate.is_dir() and candidate.samefile(path):
+                        safe_directory(self.root,candidate);item['path']=str(candidate)
+                if body.get('allowImports'):self.prepare(item['path'],create=False)
             else:self.prepare(item['path'])
             stat=os.stat(item['path'],follow_symlinks=False)
             if not stat_mode.S_ISDIR(stat.st_mode):raise ValueError('A folder changed since the preview. Make a fresh preview.')
@@ -240,22 +252,28 @@ class LibrarySetup:
                 prior=existing.get(item['path'])
                 if prior and prior['kind']!=item['kind']:raise ValueError('This folder already has a different media category. Edit the existing folder instead.')
                 values=profiles.folder_values(actor,name=item['name'],path=item['path'],kind=item['kind'])
-                ids.append(prior['id'] if prior else db.execute('INSERT INTO library_folder(name,path,kind,profile_id) VALUES(?,?,?,?)',values).lastrowid)
+                identity=prior['id'] if prior else db.execute('INSERT INTO library_folder(name,path,kind,profile_id) VALUES(?,?,?,?)',values).lastrowid
+                ids.append(identity)
+                if plan['mode']=='new' or body.get('allowImports'):db.execute('DELETE FROM library_scan_only WHERE folder_id=?',(identity,))
+                elif not prior:db.execute('INSERT OR IGNORE INTO library_scan_only VALUES(?)',(identity,))
             db.execute('DELETE FROM library_setup_plan WHERE id=?',(body['planId'],))
         self.refresh_inventory()
-        return {'ids':ids,'message':'Library folders added. Existing media was not moved or renamed.'}
+        return {'ids':ids,'message':'Existing library folders added for scanning. No write access was enabled and no media was moved or renamed.' if plan['mode']=='existing' and not body.get('allowImports') else 'Library folders enabled for new imports. Existing media was not moved or renamed.'}
 
 def register(app,config,db,account,administrator,manager):
+    def result(operation):
+        try:return jsonify(operation())
+        except (ValueError,ServiceError) as error:return jsonify(message=str(error)),400
     @app.get('/api/admin/library/setup')
     @administrator
     def setup_status():
         result=manager.describe();manager.admin(db(),account());return jsonify(result)
     @app.put('/api/admin/library/storage')
     @administrator
-    def storage_save():return jsonify(manager.save_storage(db(),account(),request.get_json(silent=True)))
+    def storage_save():return result(lambda:manager.save_storage(db(),account(),request.get_json(silent=True)))
     @app.post('/api/admin/library/setup/preview')
     @administrator
-    def setup_preview():return jsonify(manager.preview(db(),account(),request.get_json(silent=True)))
+    def setup_preview():return result(lambda:manager.preview(db(),account(),request.get_json(silent=True)))
     @app.post('/api/admin/library/setup/apply')
     @administrator
-    def setup_apply():return jsonify(manager.apply(db(),account(),request.get_json(silent=True)))
+    def setup_apply():return result(lambda:manager.apply(db(),account(),request.get_json(silent=True)))

@@ -1,5 +1,5 @@
 """Quality preferences and folder inheritance, independent of live media paths."""
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath,Path
 from .library import KINDS
 import json
 
@@ -14,15 +14,33 @@ DEFAULTS = (
 )
 
 
+def scan_only_folder(db,identity):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='library_scan_only'").fetchone() and db.execute('SELECT 1 FROM library_scan_only WHERE folder_id=?',(identity,)).fetchone())
+
+def scan_only_path(db,path):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='library_scan_only'").fetchone():return False
+    path=Path(path).resolve()
+    for value, in db.execute('SELECT f.path FROM library_folder f JOIN library_scan_only s ON s.folder_id=f.id'):
+        folder=Path(value).resolve()
+        if path.is_relative_to(folder):return True
+        # The same mounted files may also have a second container path.
+        if folder.is_dir():
+            for parent in (path,*path.parents):
+                try:
+                    if parent.is_dir() and folder.samefile(parent):return True
+                except OSError:continue
+    return False
+
 def library_folder(db,item):
     """Resolve routing once for delivery, quality and post-provider checks."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():return None
     options=item.get('_requestOptions',{})
     columns='id,path,name,kind,profile_id'
-    rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=? AND '+('id=?' if options.get('folderId') else 'name=?'),
+    access=" AND id NOT IN (SELECT folder_id FROM library_scan_only)" if db.execute("SELECT 1 FROM sqlite_master WHERE name='library_scan_only'").fetchone() else ''
+    rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=?'+access+' AND '+('id=?' if options.get('folderId') else 'name=?'),
                     (item.get('kind'),options.get('folderId') or item.get('destination'))).fetchall()
     if not rows and not options.get('folderId'):
-        rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=?',(item.get('kind'),)).fetchall()
+        rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=?'+access,(item.get('kind'),)).fetchall()
     return dict(zip(columns.split(','),rows[0])) if len(rows)==1 else None
 
 
@@ -38,6 +56,7 @@ class Profiles:
         CREATE TABLE IF NOT EXISTS library_folder(
           id INTEGER PRIMARY KEY,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,
           kind TEXT NOT NULL,profile_id INTEGER REFERENCES quality_profile(id));
+        CREATE TABLE IF NOT EXISTS library_scan_only(folder_id INTEGER PRIMARY KEY);
         ''')
         with self.db:
             for key,name,description,kinds,definition in DEFAULTS:
@@ -103,7 +122,7 @@ class Profiles:
             return identity
 
     def folders(self):
-        return [dict(row,profileMode='default' if row['profile_id'] is None else 'custom') for row in self.db.execute('''
+        return [dict(row,scanOnly=scan_only_folder(self.db,row['id']),profileMode='default' if row['profile_id'] is None else 'custom') for row in self.db.execute('''
           SELECT f.*,coalesce(f.profile_id,d.profile_id) AS effectiveProfileId,coalesce(p.name,'Original format') AS effectiveProfile
           FROM library_folder f LEFT JOIN profile_default d ON d.kind=f.kind
           LEFT JOIN quality_profile p ON p.id=coalesce(f.profile_id,d.profile_id) ORDER BY f.id''')]

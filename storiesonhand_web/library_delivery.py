@@ -36,8 +36,9 @@ class LibraryDelivery:
             return self.root
         database = Path(self.config.get('data_dir', '/data')) / 'gather.sqlite3'
         with closing(sqlite3.connect(database)) as db:
-            from storiesonhand_core.profiles import library_folder
+            from storiesonhand_core.profiles import library_folder,scan_only_path
             folder=library_folder(db,item)
+            if folder and scan_only_path(db,folder['path']):raise ServiceError('This folder is scan-only. Choose an explicitly enabled new-import destination in Library folders.')
         if folder is None:
             raise ServiceError('Configure one matching library folder in Settings before importing.')
         path = Path(folder['path']).resolve()
@@ -101,7 +102,15 @@ class LibraryDelivery:
                 path = path / render(self.naming[field],values(item,unit),self.naming)[0]
         if not path.resolve().is_relative_to(root):
             raise ServiceError('The import destination is outside the configured library.')
+        self.check_writable(path)
         return path
+
+    def check_writable(self,path):
+        """Recheck the final target under the caller's publication guard."""
+        if self.enabled:
+            from storiesonhand_core.profiles import scan_only_path
+            with closing(sqlite3.connect(Path(self.config.get('data_dir','/data'))/'gather.sqlite3')) as db:
+                if scan_only_path(db,path):raise ServiceError('This destination is scan-only. Enable it for new imports in Library folders first.')
 
     def filename(self, source, item, job, *, video_source=None):
         unit = json.loads(job.get('unit') or '{}')

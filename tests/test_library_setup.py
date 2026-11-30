@@ -73,7 +73,7 @@ class LibrarySetupTests(unittest.TestCase):
     def tearDown(self):self.db.close();self.temp.cleanup()
     def allow(self):return self.manager.save_storage(self.db,self.actor,{'mode':'shared-library','allowLibraryWrites':True})
     def preview(self,mode='new',kinds=None,root=None):return self.manager.preview(self.db,self.actor,{'root':str(root or self.root),'mode':mode,'kinds':kinds or ['movie','book']})
-    def apply(self,plan,selected=None):return self.manager.apply(self.db,self.actor,{'planId':plan['id'],'selected':selected if selected is not None else list(range(len(plan['items'])))})
+    def apply(self,plan,selected=None,allow_imports=False):return self.manager.apply(self.db,self.actor,{'planId':plan['id'],'selected':selected if selected is not None else list(range(len(plan['items']))),'allowImports':allow_imports})
 
     def test_existing_configuration_is_not_changed_on_upgrade(self):
         self.config['engine'].update(import_mode='shared-library',library_write_roots=[str(self.root/'video')]);before=json.dumps(self.config,sort_keys=True)
@@ -90,7 +90,7 @@ class LibrarySetupTests(unittest.TestCase):
         for folder in ['films','ebooks','tv','Kids/Movies','Music/Unknown']:(self.root/folder).mkdir(parents=True)
         media=self.root/'films'/'fictional.mkv';media.write_bytes(b'unchanged fixture')
         plan=self.preview('existing');self.assertEqual({r['kind'] for r in plan['items']},{'movie','book','tv'})
-        self.apply(plan)
+        self.apply(plan,allow_imports=True)
         delivery=LibraryDelivery(self.config)
         self.assertEqual(delivery.folder({'kind':'book','destination':'Books'}),self.root/'ebooks')
         self.assertEqual(delivery.folder({'kind':'tv','destination':'Asian TV'}),self.root/'tv')
@@ -99,13 +99,13 @@ class LibrarySetupTests(unittest.TestCase):
         with self.assertRaises(ServiceError):delivery.folder({'kind':'movie','destination':'Asian Movies'})
 
     def test_single_movie_folder_is_default_but_explicit_invalid_override_fails(self):
-        self.allow();(self.root/'films').mkdir();self.apply(self.preview('existing'))
+        self.allow();(self.root/'films').mkdir();self.apply(self.preview('existing'),allow_imports=True)
         delivery=LibraryDelivery(self.config)
         self.assertEqual(delivery.folder({'kind':'movie','destination':'Kids Movies'}),self.root/'films')
         with self.assertRaises(ServiceError):delivery.folder({'kind':'movie','destination':'Movies','_requestOptions':{'folderId':999}})
 
     def test_resolved_folder_keeps_quality_override_and_tracks_path_changes(self):
-        self.allow();(self.root/'films').mkdir();self.apply(self.preview('existing'))
+        self.allow();(self.root/'films').mkdir();self.apply(self.preview('existing'),allow_imports=True)
         self.db.execute("INSERT INTO quality_profile(source_key,name,description,media_types,definition) VALUES('fixture','Fixture','','[\"movie\"]','{\"preferredResolution\":720}')")
         profile=self.db.execute("SELECT id FROM quality_profile WHERE source_key='fixture'").fetchone()[0]
         self.db.execute('UPDATE library_folder SET profile_id=?',(profile,));self.db.commit()
@@ -227,10 +227,30 @@ class LibrarySetupTests(unittest.TestCase):
         with patch.object(self.manager,'prepare',side_effect=revoke),self.assertRaises(PermissionError):self.manager.save_folder(self.db,self.actor,dict(body,name='Comics',path=str(self.root/'Comics'),kind='comic'))
         self.assertEqual(len(Profiles(self.db).folders()),1)
 
-    def test_read_only_existing_view_requires_same_writable_physical_folder(self):
-        self.allow();(self.source/'Books').mkdir();plan=self.preview('existing',root=self.source)
-        with self.assertRaises(ValueError):self.apply(plan)
-        self.assertEqual(Profiles(self.db).folders(),[])
+    def test_read_only_existing_view_does_not_require_a_writable_copy(self):
+        (self.source/'Books').mkdir();plan=self.preview('existing',root=self.source)
+        with patch.object(self.manager,'prepare',side_effect=AssertionError('A scan must not prepare writable folders')):self.apply(plan)
+        self.assertEqual(Profiles(self.db).folders()[0]['path'],str(self.source/'Books'))
+        self.assertEqual(self.config['engine']['import_mode'],'isolated');self.assertEqual(self.manager.approved(),[])
+        self.assertEqual(list(self.root.iterdir()),[])
+
+    def test_existing_video_and_reading_folders_register_without_write_approval_or_creation(self):
+        for name in ('Movies','TV Shows','Books'):(self.root/name).mkdir()
+        file=self.root/'Movies'/'Fictional.mkv';file.write_bytes(b'unchanged fictional media')
+        plan=self.preview('existing')
+        with patch.object(self.manager,'prepare',side_effect=AssertionError('Unexpected writable preparation')):self.apply(plan)
+        self.assertEqual({f['kind'] for f in Profiles(self.db).folders()},{'movie','tv','book'})
+        self.assertEqual(file.read_bytes(),b'unchanged fictional media');self.assertEqual(self.manager.approved(),[])
+        self.assertIsNone(self.db.execute('SELECT * FROM library_storage').fetchone())
+        self.assertFalse(Jobs(self.db).enabled())
+        with self.assertRaises(ServiceError):self.apply(self.preview('new',['manga']))
+        self.assertFalse((self.root/'Manga').exists())
+
+    def test_manual_existing_folder_is_read_only_when_creation_is_enabled_elsewhere(self):
+        self.allow();folder=self.source/'Comics';folder.mkdir()
+        with patch.object(self.manager,'prepare',side_effect=AssertionError('Read-only source was prepared for writes')):
+            result=self.manager.save_folder(self.db,self.actor,{'name':'Comics','kind':'comic','path':str(folder)})
+        self.assertFalse(result['prepared']);self.assertEqual(Profiles(self.db).folders()[0]['path'],str(folder))
 
     def test_unknown_parent_and_malformed_bodies_fail(self):
         for value in [None,[],{}, {'root':str(self.base),'mode':'existing'}, {'root':str(self.root),'mode':'new','kinds':['unknown']}]:

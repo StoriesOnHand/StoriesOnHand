@@ -15,7 +15,9 @@ ALL_KINDS = VIDEO_KINDS | READING_KINDS
 
 
 class CatalogUnavailable(Exception):
-    pass
+    def __init__(self,reason=None):
+        self.reason=reason if reason in ('tmdb_missing','tmdb_rejected','tmdb_busy','tmdb_unreachable') else None
+        super().__init__()
 
 
 class PlainText(HTMLParser):
@@ -117,13 +119,14 @@ class Catalog:
                 if self.pending_cache.get(key) is pending:
                     self.pending_cache.pop(key, None)
 
-    def remote(self, url, *, params=None, body=None):
+    def remote(self, url, *, params=None, body=None, headers=None, provider=None):
         import time as _time
         deadline=_time.monotonic()+25
         for attempt in range(3):
             try:
                 with requests.Session() as client:
                     client.headers['User-Agent'] = 'Stories on Hand/0.1 private-test catalog'
+                    client.headers.update(headers or {})
                     instance=self.config.get('instance_settings',{});timeout=(instance.get('connectTimeout',3),instance.get('readTimeout',8))
                     if attempt and _time.monotonic()+sum(timeout)>deadline:raise CatalogUnavailable()
                     proxy=instance.get('outboundProxy',{})
@@ -140,7 +143,8 @@ class Catalog:
                         if attempt < 2:
                             _time.sleep(0.6 * (attempt + 1))
                             continue
-                        raise CatalogUnavailable()
+                        raise CatalogUnavailable('tmdb_busy' if provider=='tmdb' and response.status_code==429 else 'tmdb_unreachable' if provider=='tmdb' else None)
+                    if provider=='tmdb' and response.status_code in (401,403):raise CatalogUnavailable('tmdb_rejected')
                     response.raise_for_status()
                     if len(response.content) > 4_000_000:
                         raise CatalogUnavailable()
@@ -153,13 +157,16 @@ class Catalog:
             except (requests.RequestException, ValueError):
                 if attempt < 2:
                     _time.sleep(0.6 * (attempt + 1))
-        raise CatalogUnavailable() from None
+        raise CatalogUnavailable('tmdb_unreachable' if provider=='tmdb' else None) from None
 
     def tmdb(self, path, **params):
         if not self.tmdb_key:
-            raise CatalogUnavailable()
-        return self.remote('https://api.themoviedb.org/3/' + path,
-                           params={'api_key': self.tmdb_key, 'language': self.config.get('instance_settings',{}).get('metadataLanguage','en-US'),
+            raise CatalogUnavailable('tmdb_missing')
+        from .tmdb_auth import authentication
+        try:auth=authentication(self.tmdb_key)
+        except ValueError:raise CatalogUnavailable('tmdb_rejected') from None
+        return self.remote('https://api.themoviedb.org/3/' + path,provider='tmdb',headers=auth['headers'],
+                           params={**auth['params'],'language': self.config.get('instance_settings',{}).get('metadataLanguage','en-US'),
                                    'region':self.config.get('instance_settings',{}).get('metadataRegion','US'), **params})
 
     def video(self, row, forced_kind=None):

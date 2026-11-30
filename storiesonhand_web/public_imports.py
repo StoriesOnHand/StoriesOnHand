@@ -13,7 +13,7 @@ def import_state_signature(engine,db,catalog_id):
     """Only a digest of local routing/metadata survives a slow transfer."""
     row=db.execute('SELECT metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()
     tables=[]
-    for name in ('library_folder','media_naming','reading_profile'):
+    for name in ('library_folder','library_scan_only','media_naming','reading_profile'):
         present=db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(name,)).fetchone()
         tables.append((name,[tuple(r) for r in db.execute('SELECT * FROM '+name+' ORDER BY 1')] if present else []))
     return hashlib.sha256(json.dumps([engine.config.get('engine',{}),row[0] if row else None,tables],sort_keys=True,default=str).encode()).digest()

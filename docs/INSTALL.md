@@ -98,7 +98,7 @@ For older installations whose configuration already uses `/existing`, the option
 `compose.libraries.example.yaml` retains their separate library/download mounts
 with existing absolute host directories, read-only and without creating missing
 host folders. It mounts `EXISTING_LIBRARY` at `/existing`, `READING_LIBRARY` at
-`/library/reading` (book and manga matching only scans folders under `/library`)
+`/library/reading` (reading matching can also scan registered folders under `/existing`)
 and `DOWNLOADS_FOLDER` at `/downloads`. Copy `.env.example` to `.env`, set the
 three paths, then combine the two Compose files. Its `/existing` mount requires
 the original `engine.existing_root=/existing` configuration. It is a legacy

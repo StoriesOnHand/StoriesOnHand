@@ -79,8 +79,8 @@ class InventoryConfiguration:
             if not isinstance(entry, dict) or set(entry) != {'kind','path'} or entry['kind'] not in ('book','audiobook','manga','manhwa','comic','webtoon'):
                 raise ValueError('Choose a reading category and mounted folder.')
             value = {'kind':entry['kind'], 'path':self.target(entry['path'], require_existing)}
-            if not Path(value['path']).is_relative_to(self.approved[0]):
-                raise ValueError('Reading folders must be inside the reading library mount.')
+            if not any(Path(value['path']).is_relative_to(root) for root in self.approved):
+                raise ValueError('Reading folders must be inside a mounted library or existing-media parent.')
             if value not in roots:roots.append(value)
         return {'enabled':body['enabled'], 'interval_seconds':interval, 'primary_source':primary,'path_mappings':validated, 'reading_roots':roots}
 
