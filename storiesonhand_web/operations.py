@@ -253,6 +253,8 @@ class ManualImport:
             if not job or job['state'] not in MISSING or job['client_id'] is not None or job['state'] in ('queued', 'searching', 'retrying'):
                 raise ValueError('Choose an idle item from Wanted without a download client job.')
             if job['state'] == 'manual' and job['message'] == 'Manual import in progress':raise ValueError('This item is already being imported.')
+            from .season_packs import covers_active_pack
+            if covers_active_pack(db,job):raise ValueError('A season pack is managing this episode. Finish or cancel its work before importing manually.')
             if initial_signature != import_state_signature(self.engine, db, job['catalog_id']):raise ValueError('Import settings changed. Choose the item again.')
             if not visible(db, principal, item) or not self.engine.permitted(db, job, item, local_only=True):raise PermissionError('This request no longer permits importing.')
             if job['unit_key'] == 'title' and db.execute("""SELECT 1 FROM acquisition_job WHERE catalog_id=? AND unit_key<>'title'

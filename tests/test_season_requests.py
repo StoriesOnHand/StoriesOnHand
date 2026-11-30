@@ -85,7 +85,7 @@ class SeasonScopeTests(unittest.TestCase):
         keys={r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")}
         self.assertEqual(keys,{'s02e01'});self.assertEqual(self.job(parent)['state'],'monitoring')
 
-    def test_anime_absolute_number_keeps_offset_when_earlier_seasons_not_requested(self):
+    def test_anime_absolute_number_is_not_invented_from_season_lengths(self):
         self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog)
         self.item['kind']='anime'
         with self.db:self.db.execute('UPDATE catalog SET metadata=?',(json.dumps(self.item),))
@@ -94,7 +94,7 @@ class SeasonScopeTests(unittest.TestCase):
                 if path=='tv/12':return {'status':'Ended','seasons':[{'season_number':n,'episode_count':12,'air_date':'2024-01-01'} for n in (1,2,3)]}
                 return {'episodes':[{'episode_number':1,'air_date':'2024-01-01'}]}
         self.engine.catalog=Catalog();self.engine.process(self.db,self.job(parent))
-        unit=json.loads(self.db.execute("SELECT unit FROM acquisition_job WHERE unit_key='s02e01'").fetchone()[0]);self.assertEqual(unit['absolute'],13)
+        unit=json.loads(self.db.execute("SELECT unit FROM acquisition_job WHERE unit_key='s02e01'").fetchone()[0]);self.assertNotIn('absolute',unit);self.assertFalse(unit['dateUnique'])
 
     def test_six_hour_monitor_retains_selected_scope(self):
         self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog);self.jobs.set_enabled(True)

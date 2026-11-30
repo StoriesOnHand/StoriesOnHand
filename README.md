@@ -74,10 +74,13 @@ Stories on Hand manages discovery, requests and acquisition. **Keep Prowlarr,
 your download clients, Plex/Emby/Jellyfin and your reading servers.** It does not
 include those services or provide media subscriptions.
 
-Native subtitle management supports Gestdown and OpenSubtitles. Audiobookshelf
+Native subtitle management supports Gestdown, OpenSubtitles and SubDL, with timing
+previews for new SRT downloads. Movie requests can specify a cut; reviewed catalog
+episode groups or manual numbers handle alternate show orders while keeping
+delivered files canonical. Audiobookshelf
 supports selected-library sync, verified file matching, direct item links and
-optional rescan notices. Advanced edition/numbering rules, additional subtitle
-providers and broader audiobook account/metadata management still have gaps. Provider
+optional rescan notices. Simultaneous cuts within one HD/4K request, unsupported
+subtitle providers and broader audiobook account/metadata management still have gaps. Provider
 coverage and identifiers affect matching; ambiguous records may need review.
 See the [current replacement scope and limitations](REPLACEMENT_REVIEW.md).
 

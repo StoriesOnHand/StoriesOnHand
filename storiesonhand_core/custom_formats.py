@@ -129,8 +129,8 @@ def condition(rule, release, item, quality, application, deadline):
     if implementation in REGEX_TYPES:
         if implementation=='ReleaseTitleSpecification':text=title
         elif implementation=='EditionSpecification':
-            if 'edition' not in release:raise EvaluationUnavailable('Edition metadata required by this profile is not confirmed.')
-            text=str(release['edition'])
+            from .video_editions import info
+            text=info(title,item,release.get('edition'))['text']
         else:
             text=release.get('releaseGroup')
             if not isinstance(text,str):
@@ -145,8 +145,9 @@ def condition(rule, release, item, quality, application, deadline):
     elif implementation=='ReleaseTypeSpecification':matched=release_type(title)==value
     elif implementation=='SizeSpecification':matched=fields['min']*1024**3<int(release.get('size') or 0)<=fields['max']*1024**3
     elif implementation=='IndexerFlagSpecification':
-        flags=release.get('indexerFlags',0)
-        if type(flags) is not int or not 0<=flags<=2**32:raise EvaluationUnavailable('Indexer flags could not be verified.')
+        from .indexer_flags import value as flag_value
+        flags=flag_value(release.get('indexerFlags',0),application)
+        if flags is None:raise EvaluationUnavailable('Indexer flags could not be verified.')
         matched=flags&value==value
     elif implementation=='LanguageSpecification':
         audio,_=release_languages(release,[item.get('title',''),*item.get('aliases',[])])

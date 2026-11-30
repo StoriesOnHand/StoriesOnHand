@@ -141,11 +141,18 @@ class Services:
         for title in titles:
             if not isinstance(title,str) or not normalize(title):continue
             suffix=f" S{unit['season']:02}E{unit['episode']:02}" if unit.get('episode') else (' '+str(item.get('originalYear') or item['year']) if kind=='movie' and item.get('year') else '')
-            if unit.get('_pack'):suffix=f" S{unit['season']:02}"
+            if unit.get('_pack'):
+                mapped=unit['_pack'];alternate=any(row.get('_numberingScheme')=='alternate' for row in mapped)
+                seasons=sorted({row['scene']['season'] if alternate and row.get('scene') else row['season'] for row in mapped if not alternate or row.get('scene')})
+                suffix=(' S'+str(seasons[0]).zfill(2)+('-S'+str(seasons[-1]).zfill(2) if len(seasons)>1 else '')) if seasons else ''
+            elif unit.get('_numberingScheme')=='alternate':
+                suffix=f" S{unit['scene']['season']:02}E{unit['scene']['episode']:02}" if unit.get('scene') else ''
             if kind in ('book','audiobook') and item.get('authors'):
                 suffix=' '+str(item['authors'][0])
             queries.append((title+suffix).strip())
             if kind=='anime' and unit.get('absolute'):queries.append(title+' '+str(unit['absolute']))
+            if unit.get('scene'):queries.append(title+f" S{unit['scene']['season']:02}E{unit['scene']['episode']:02}")
+            if unit.get('dateUnique') and unit.get('airDate'):queries.append(title+' '+unit['airDate'])
         if unit.get('episode'):queries.append(item['title']+f" {unit['season']}x{unit['episode']:02}")
         else:queries.append(item['title'])
         if kind in ('book','audiobook'):
@@ -182,6 +189,8 @@ class Services:
                     for field in ('languages','language','subtitleLanguages'):
                         if field in row and isinstance(row[field],(list,str)):release[field]=row[field]
                     if type(row.get('indexerFlags')) is int and 0<=row['indexerFlags']<=2**32:release['indexerFlags']=row['indexerFlags']
+                    elif isinstance(row.get('indexerFlags'),list) and len(row['indexerFlags'])<=64:
+                        release['indexerFlags']=row['indexerFlags']
                     for field in ('releaseGroup','edition'):
                         if isinstance(row.get(field),str) and len(row[field])<=160:release[field]=row[field]
                     if isinstance(row.get('isbn'),(list,str)):release['isbn']=row['isbn']

@@ -152,6 +152,9 @@ class VideoLibraryActions:
                 found=[m for m in found if m]
                 unit={} if item['kind']=='movie' else {'season':int(found[0][1]),'episode':int(found[0][2])} if len(found)==1 else None
                 if unit is None:continue
+                if item['kind'] in ('tv','anime'):
+                    from storiesonhand_core.episode_numbering import apply
+                    unit=apply(self.db,catalog_id,unit)
                 for value in entry.get('paths',[]):contexts.setdefault(str(Path(value).resolve()),(item,{'catalog_id':catalog_id,'selected_release':None,'unit':json.dumps(unit)}))
         return contexts
 
@@ -366,6 +369,12 @@ class VideoLibraryActions:
         batch=candidates[offset:offset+20]
         for value,unit in batch:
             path=self.guard.safe(Path(value))
+            if item['kind'] in ('tv','anime'):
+                from storiesonhand_core.episode_identity import matches as episode_matches
+                if not episode_matches(path.stem,unit,anime=item['kind']=='anime',allow_opaque=True,canonical=True):continue
+            elif item['kind']=='movie':
+                from storiesonhand_core.video_editions import matches as edition_matches
+                if not edition_matches(path.stem,checked):continue
             try:record=self.engine.validate_file(path,item['kind'],checked) or {}
             except ServiceError:continue
             stream=next((s for s in record.get('streams',[]) if s.get('codec_type')=='video'),{})
@@ -375,7 +384,7 @@ class VideoLibraryActions:
             selected=[q for q in choices if media_quality(q,application)['resolution']==resolution]
             parsed=media_quality(path.stem,application);suggested=parsed['name'] if parsed['name'] in selected else None
             if not selected:continue
-            entry=self._entry(path,None,plan,len(manifest));entry.update(requestId=request_id,unit={k:v for k,v in unit.items() if k in ('season','episode','absolute','airDate','runtime','name')},resolution=resolution,choices=selected,profile=profile['_profileSignature'],options=options,language=language)
+            entry=self._entry(path,None,plan,len(manifest));entry.update(requestId=request_id,unit={k:v for k,v in unit.items() if k in ('season','episode','absolute','airDate','runtime','name','scene','absoluteVerified','episodeId','dateUnique','_numberingSignature')},resolution=resolution,choices=selected,profile=profile['_profileSignature'],options=options,language=language)
             unit_key='title' if item['kind']=='movie' else f"s{unit['season']:02}e{unit['episode']:02}"
             unit_label='Movie' if item['kind']=='movie' else f"Season {unit['season']} · Episode {unit['episode']}"
             manifest.append(entry);files.append({'fileId':len(manifest)-1,'path':entry['source'],'unitKey':unit_key,'unitLabel':unit_label,'measuredResolution':resolution,'suggestedQuality':suggested,'qualityChoices':selected,
@@ -415,6 +424,12 @@ class VideoLibraryActions:
             if fingerprint(source)!=entry['fingerprint'] or digest(source)!=entry['sha256']:raise ServiceError('A baseline file changed. Preview again; nothing was adopted.')
             self.engine.validate_file(source,item['kind'],dict(checked,_expectedResolution=entry['resolution']))
             unit=dict(entry['unit']);unit['key']=f"s{unit['season']:02}e{unit['episode']:02}" if item['kind']!='movie' else 'title'
+            if item['kind'] in ('tv','anime'):
+                from storiesonhand_core.episode_identity import matches as episode_matches
+                if not episode_matches(source.stem,unit,anime=item['kind']=='anime',allow_opaque=True,canonical=True):raise ValueError('The existing file names a different episode. Preview again.')
+            else:
+                from storiesonhand_core.video_editions import matches as edition_matches
+                if not edition_matches(source.stem,checked):raise ValueError('The existing file does not confirm the requested movie edition.')
             if unit['key'] in slots:raise ValueError('Select only one existing copy for each movie or episode baseline.')
             slots.add(unit['key'])
             unit.update(manual=not monitor,_adoptedBaseline=True,_monitorUpgrades=monitor,_language=entry['language'])

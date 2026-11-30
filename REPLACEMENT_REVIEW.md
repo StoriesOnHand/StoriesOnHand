@@ -15,12 +15,29 @@ not a blanket claim of parity with every mature media manager.
 
 ## Native subtitles and audiobook libraries
 
-Native subtitle acquisition uses Gestdown and an optional administrator-owned
-OpenSubtitles API key. It has language/forced/HI preferences, exact-release or
+Native subtitle acquisition uses Gestdown and optional administrator-owned
+OpenSubtitles/SubDL API keys. It has language/forced/HI preferences, exact-release or
 hash-based automatic selection, manual alternatives, embedded/existing subtitle
 detection, paged status, bounded retries and no-overwrite SRT sidecars. The wider
-Bazarr provider ecosystem, subtitle offset/synchronization editing and OCR are
-not covered. Keep Bazarr installed until the providers you use are accepted.
+Bazarr provider ecosystem, edits to existing subtitle files and OCR are not
+covered. New SRT downloads support bounded delay/frame-rate conversion, a
+three-cue preview and explicit save without a second provider download. Existing
+files are never overwritten. SubDL forced-only matching is unavailable because
+its documented response does not prove that flag. Keep Bazarr installed until
+the providers you use are accepted.
+
+Movie cut intent is explicit and locked after acquisition starts. Selected cuts
+need release/filename evidence; unknown editions never count as theatrical.
+Imports add Plex-compatible edition markers. One HD/4K request does not manage
+several parallel cuts automatically.
+
+Alternate television numbering is administrator-reviewed and bound to canonical
+episode IDs. Catalog groups propose numbers; they never activate themselves.
+Saving alternate season numbers switches release-pair matching to that order;
+unmapped pair releases wait for review. Reviewed absolute numbers and daily dates
+are independent; duplicate alternate pairs/absolute numbers/dates are rejected.
+Season counts never establish anime absolute numbers. Output folders and episode
+names remain canonical. Conflicting or multi-episode files require review.
 
 Audiobookshelf is an authenticated library source with approved library selection,
 background metadata sync, exact edition checks, verified local audio-file mapping,

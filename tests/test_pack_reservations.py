@@ -1,0 +1,84 @@
+from unittest.mock import patch
+import json,unittest
+import test_video_workflows as fixtures
+from storiesonhand_web.engine import JobChanged
+from storiesonhand_web.season_packs import SeasonPacks,covers_active_pack
+
+
+class PackReservationTests(unittest.TestCase):
+    setUp=fixtures.VideoWorkflowTests.setUp
+
+    def fixture(self):
+        item=dict(self.item,kind='tv',title='Fictional Show',ref='tmdb:tv:123',destination='TV')
+        identity=self.lib.catalog(kind='tv',provider='tmdb',provider_id='123',title=item['title'],metadata=item)
+        request=self.lib.request(self.admin,identity);folder=self.profiles.save_folder(self.admin,name='TV',path='/fixture-tv',kind='tv')
+        target=self.library/'TV';target.mkdir()
+        with self.db:self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(target),folder))
+        unit={'key':'season-pack:1','season':1,'_pack':[{'season':1,'episode':n} for n in (1,2)]}
+        parent=self.jobs.enqueue(request,identity,unit);self.jobs.update(parent,state='importing')
+        children=[self.jobs.enqueue(request,identity,dict(e,key=f's01e{e["episode"]:02}')) for e in unit['_pack']]
+        source=self.downloads/'pack';source.mkdir()
+        for n in (1,2):(source/f'Fictional.Show.S01E{n:02}.mkv').write_bytes(b'fictional media'*100)
+        return item,parent,children,source
+
+    def test_state_only_manual_reservation_during_validation_stops_publication(self):
+        item,parent,children,source=self.fixture();count=0
+        def validate(*args,**kwargs):
+            nonlocal count
+            count+=1
+            if count==1:self.jobs.update(children[0],state='manual',message='Manual import in progress')
+            return self.record
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+        with patch.object(self.engine,'validate_file',side_effect=validate),patch('storiesonhand_web.storage.shutil.disk_usage') as space:
+            space.return_value.free=1024**4
+            with self.assertRaises(JobChanged):SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
+        self.assertFalse(list(self.library.rglob('*.mkv')))
+        self.assertEqual(self.db.execute('SELECT state FROM acquisition_job WHERE id=?',(children[0],)).fetchone()[0],'manual')
+        self.assertEqual(len(list(source.glob('*.mkv'))),2)
+
+    def test_partial_restart_with_hardlinks(self):
+        self.test_partial_restart_reuses_only_the_same_pack_owned_copy(hardlinks=True)
+
+    def test_partial_restart_reuses_only_the_same_pack_owned_copy(self,hardlinks=False):
+        item,parent,children,source=self.fixture();original=self.engine.import_files;count=0
+        if hardlinks:
+            with self.db:self.db.execute("INSERT INTO engine_setting VALUES('video-hardlink-imports','true')")
+        def interrupted(*args,**kwargs):
+            nonlocal count
+            count+=1
+            if count==2:raise RuntimeError('Fictional interruption')
+            return original(*args,**kwargs)
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+        with patch.object(self.engine,'validate_file',return_value=self.record),patch('storiesonhand_web.storage.shutil.disk_usage') as space:
+            space.return_value.free=1024**4
+            with patch.object(self.engine,'import_files',side_effect=interrupted),self.assertRaises(RuntimeError):
+                SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
+            first=json.loads(self.db.execute('SELECT imported FROM acquisition_job WHERE id=?',(children[0],)).fetchone()[0])
+            self.assertEqual(first['packOwner']['parentJob'],parent)
+            SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
+        self.assertEqual(len(list(self.library.rglob('*.mkv'))),2)
+        self.assertEqual([r[0] for r in self.db.execute('SELECT state FROM acquisition_job WHERE id IN (?,?)',children)],['available','available'])
+        self.assertEqual(len(list(source.glob('*.mkv'))),2)
+
+    def test_manual_import_cannot_reserve_an_episode_covered_by_a_pack(self):
+        item,parent,children,source=self.fixture()
+        child=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(children[0],)).fetchone()
+        self.assertTrue(covers_active_pack(self.db,child))
+        self.jobs.update(parent,state='failed');self.assertFalse(covers_active_pack(self.db,child))
+
+    def test_selected_alternate_pack_keeps_source_evidence_and_canonical_delivery(self):
+        item,parent,children,source=self.fixture()
+        unit=json.loads(self.db.execute('SELECT unit FROM acquisition_job WHERE id=?',(parent,)).fetchone()[0])
+        for episode in unit['_pack']:episode.update(_numberingScheme='alternate',scene={'season':2,'episode':episode['episode']})
+        with self.db:
+            self.db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),parent))
+            for identity,episode in zip(children,unit['_pack']):self.db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(dict(episode,key=f's01e{episode["episode"]:02}')),identity))
+        release={'provider':'Fictional index','guid':'fictional-scene-pack','title':'Fictional.Show.S02.1080p.WEB-DL','protocol':'usenet','size':1000,'fetched':1}
+        self.jobs.releases(parent,[release]);selected=self.db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(parent,)).fetchone()[0]
+        self.jobs.update(parent,selected_release=selected)
+        for path in source.glob('*.mkv'):path.rename(path.with_name(path.name.replace('S01','S02')))
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+        with patch.object(self.engine,'validate_file',return_value=self.record),patch('storiesonhand_web.storage.shutil.disk_usage') as space:
+            space.return_value.free=1024**4;SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
+        paths=list(self.library.rglob('*.mkv'));self.assertEqual(len(paths),2)
+        self.assertTrue(all('S01E' in path.name for path in paths));self.assertEqual(len(list(source.glob('*S02E*.mkv'))),2)

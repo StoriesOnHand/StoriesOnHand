@@ -137,7 +137,7 @@ class AcquisitionTests(unittest.TestCase):
         self.assertFalse(self.jobs.choices(j)[0]['assessment']['eligible'])
 
     def test_anime_absolute_episode_match_is_supported(self):
-        item=dict(self.item,kind='anime');unit={'season':3,'episode':1,'absolute':25}
+        item=dict(self.item,kind='anime');unit={'season':3,'episode':1,'absolute':25,'absoluteVerified':True}
         self.assertTrue(assess(self.release('[Group] Example Film - 025 [720p]',size=400*1024**2),item,unit)['eligible'])
         self.assertFalse(assess(self.release('[Group] Example Film - 026 [720p]',size=400*1024**2),item,unit)['identityMatches'])
 

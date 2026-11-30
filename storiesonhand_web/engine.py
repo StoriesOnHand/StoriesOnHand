@@ -153,6 +153,9 @@ class Engine:
 
     def child(self,db,subscriptions,item,unit,manual,*,parent=None):
         unit=dict(unit,manual=manual)
+        if item['kind'] in ('tv','anime'):
+            from storiesonhand_core.episode_numbering import apply
+            unit=apply(db,item['catalogId'],unit)
         key=policy_key(Jobs(db).language_policy(subscriptions[0]))
         from storiesonhand_core.request_options import RequestOptions
         scope=RequestOptions(db).scope(subscriptions[0])
@@ -325,6 +328,10 @@ class Engine:
         current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
         if not current or current['detached'] or states and current['state'] not in states:return None
         if any(current[key]!=job[key] for key in ('unit','unit_key','scope_key','language_key','client_id','selected_release')):return None
+        signature=json.loads(current['unit']).get('_numberingSignature')
+        if signature is not None:
+            from storiesonhand_core.episode_numbering import revision
+            if signature!=revision(db,current['catalog_id']):return None
         enabled=db.execute("SELECT value FROM engine_setting WHERE key='enabled'").fetchone()
         if require_enabled and (not enabled or enabled[0]!='true'):return None
         fresh=self.item(db,current)
@@ -501,11 +508,6 @@ class Engine:
                     unit['seasons']=[s['season_number'] for s in data.get('seasons',[]) if type(s.get('season_number')) is int and includes(scope,s['season_number']) and s.get('air_date') and s['air_date']<=today]
                     unit['seasonCounts']={str(s['season_number']):s.get('episode_count') for s in data.get('seasons',[]) if type(s.get('season_number')) is int}
                     unit['packSeasons']={}
-                    # Absolute anime numbers are offsets in the full canonical
-                    # series, even when only a later season was requested.
-                    known={s['season_number']:s.get('episode_count') for s in data.get('seasons',[]) if type(s.get('season_number')) is int and 1<=s['season_number']<=1000}
-                    unit['seasonOffsets']={str(n):sum(known[p] for p in range(1,n)) for n in known
-                        if all(type(known.get(p)) is int and 0<known[p]<=10000 for p in range(1,n)) and sum(known[p] for p in range(1,n))<10000}
                 remaining=list(unit['seasons'])
                 subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
                 for season_number in remaining[:1]:
@@ -513,7 +515,8 @@ class Engine:
                     if superseded() or not self.permitted(db,job,self.item(db,job),local_only=True):return
                     subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
                     pack_episodes=[]
-                    for episode in details.get('episodes',[]):
+                    episode_rows=details.get('episodes',[])[:10000]
+                    for episode in episode_rows:
                         if not episode.get('air_date') or episode['air_date']>today:continue
                         try:datetime.strptime(episode['air_date'],'%Y-%m-%d')
                         except (TypeError,ValueError):continue
@@ -521,7 +524,11 @@ class Engine:
                         child={'key':f"s{season_number:02}e{episode['episode_number']:02}",'season':season_number,
                               'episode':episode['episode_number'],'name':episode.get('name',''),'airDate':episode.get('air_date',''),
                               'runtime':episode.get('runtime')}
-                        if item['kind']=='anime' and str(season_number) in unit.get('seasonOffsets',{}):child['absolute']=unit['seasonOffsets'][str(season_number)]+episode['episode_number']
+                        child['episodeId']=episode.get('id') if type(episode.get('id')) is int else None
+                        # One season cannot prove uniqueness across other seasons or specials.
+                        child['dateUnique']=False
+                        from storiesonhand_core.episode_numbering import apply
+                        child=apply(db,item['catalogId'],child)
                         self.child(db,subscriptions,item,child,unit.get('manual',False),parent=job)
                         pack_episodes.append(child)
                         count+=1
@@ -1024,8 +1031,24 @@ class Engine:
         audio_records=[]
         video_source=files[0] if item['kind'] in ('movie','tv','anime') else None
         item=dict(item)
+        if item['kind']=='movie':
+            from storiesonhand_core.video_editions import matches as edition_matches,info,wanted
+            filename_evidence=info(video_source.stem,item)
+            if filename_evidence['cuts'] and not edition_matches(video_source.stem,item):raise InvalidDownload('The downloaded filename identifies a different movie edition.')
+            if wanted(item)!='any' and not filename_evidence['cuts']:
+                selected_id=dict(job).get('selected_release')
+                with closing(self.connection()) as source_db:
+                    selected=source_db.execute('SELECT payload FROM acquisition_release WHERE id=? AND job_id=?',(selected_id,job['id'])).fetchone() if selected_id else None
+                if not selected or not edition_matches(json.loads(selected[0]).get('title',''),item,declared=json.loads(selected[0]).get('edition')):
+                    raise InvalidDownload('The requested movie edition cannot be verified from this filename or selected release.')
+            item['editionTags']=filename_evidence['text'] or item.get('_release',{}).get('editionTags','')
         for file in sorted(files):
             if not file.resolve().is_relative_to(root):raise ServiceError('Download contains an unsafe path.')
+            if item['kind'] in ('tv','anime'):
+                from storiesonhand_core.episode_identity import matches as episode_matches
+                unit=json.loads(job['unit'])
+                if unit.get('episode') and not episode_matches(file.stem,unit,anime=item['kind']=='anime',allow_opaque=True):
+                    raise InvalidDownload('The downloaded filename identifies a different or multiple episode. The source was kept.')
             record=self.validate_file(file,item['kind'],item)
             if item['kind']=='audiobook':audio_records.append(record)
             elif video_source:

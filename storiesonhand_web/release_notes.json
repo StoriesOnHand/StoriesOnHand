@@ -2,6 +2,18 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.1",
+      "date": "2026-11-30",
+      "severity": "important",
+      "changes": [
+        "Movie requests support explicit cuts with release evidence and Plex-compatible edition markers. Default request fingerprints and existing files are preserved.",
+        "Review alternate episode groups or manual season, absolute and daily-date mappings against canonical episode IDs. Delivered folders stay canonical; ambiguous and multi-episode files fail closed.",
+        "Season packs respect manual reservations and resume only their own verified imports. Named indexer flags use the selected movie/show profile semantics.",
+        "SubDL is available as another encrypted, optional subtitle connection. New SRT downloads offer delay/frame-rate previews with explicit save; existing subtitles are kept.",
+        "Timing previews retain unfinished browser choices, expire after 15 minutes, reuse the cached download and recheck access, settings, cancellation and file identity before saving."
+      ]
+    },
+    {
       "version": "0.3.0-beta.1",
       "date": "2026-11-30",
       "severity": "normal",
@@ -54,8 +66,8 @@
       "date": "2026-11-29",
       "severity": "normal",
       "changes": [
-        "The first fallback warning is now logged even during the server\u2019s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
-        "A deterministic early-boot regression covers the case found by GitHub\u2019s first Linux run."
+        "The first fallback warning is now logged even during the server’s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
+        "A deterministic early-boot regression covers the case found by GitHub’s first Linux run."
       ]
     },
     {
@@ -86,7 +98,7 @@
       "date": "2026-11-29",
       "severity": "normal",
       "changes": [
-        "The full-name sidebar logo now matches the approved SH mark\u2019s blue.",
+        "The full-name sidebar logo now matches the approved SH mark’s blue.",
         "A visible reveal plays when pinned navigation first loads and when it is opened, including cold artwork loads.",
         "Collapse works immediately while the pointer is over navigation; keyboard access and reduced-motion preferences are respected."
       ]

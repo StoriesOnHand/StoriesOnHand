@@ -50,15 +50,15 @@ def assess(release,item,unit):
     years=[str(year) for year in years if re.fullmatch(r'[12]\d{3}',str(year))]
     if kind=='movie' and item.get('year') and not any(re.search(r'\b'+year+r'\b',name) for year in years):
         reasons.append('Movie year is missing or different');identity=False
+    if kind=='movie':
+        from .video_editions import matches as edition_matches
+        options=unit.get('_requestOptions',item.get('_requestOptions',{}))
+        if not edition_matches(release['title'],dict(item,_requestOptions=options),declared=release.get('edition')):
+            reasons.append('The requested movie edition is not confirmed');identity=False
     if unit.get('episode'):
-        token=f"s{unit['season']:02}e{unit['episode']:02}"
-        absolute=unit.get('absolute')
-        absolute_match=kind=='anime' and type(absolute) is int and re.search(r'(?<!\w)(?:e|ep)?0*'+str(absolute)+r'(?!\w)',name)
-        alternate=rf"(?<!\w){unit['season']}x{unit['episode']:02}(?!\d)"
-        if not re.search(r'(?<!\w)'+token+r'(?!\d)',name) and not re.search(alternate,name) and not absolute_match:
+        from .episode_identity import matches as episode_matches
+        if not episode_matches(release['title'],unit,anime=kind=='anime'):
             reasons.append('Episode does not match');identity=False
-        if re.search(r'\b(?:s\d{2}e\d{2}|\d{1,2}x\d{2})\s*(?:e\d|x\d|\d{2}(?![0-9p]))',name):
-            reasons.append('Multi-episode release needs manual inspection');identity=False
     if kind in ('book','audiobook'):
         # A series label is not the requested book title. E.g. a later volume
         # named "Series Name 06 - Another Title" must not satisfy "Series Name".
@@ -160,6 +160,8 @@ def assess(release,item,unit):
 class Jobs:
     def __init__(self,db):
         self.db=db;db.executescript(SCHEMA+SEASON_SCHEMA)
+        from .episode_numbering import initialize
+        initialize(db)
         if 'scope_key' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_job)')}:
             with db:db.execute("ALTER TABLE acquisition_job ADD COLUMN scope_key TEXT NOT NULL DEFAULT ''")
         if 'language_key' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_job)')}:

@@ -32,6 +32,28 @@ test('subtitle account changes suppress late rows, errors and polling',async()=>
   await mounted;assert.equal(f.node('#subtitle-jobs').innerHTML,'');assert.equal(f.node('#subtitle-jobs').textContent,'');assert.equal(f.timers.size,0);
  }
 });
+
+test('subtitle polling preserves unfinished release, timing and expanded choices',async()=>{
+ const result={items:[{id:'review-job',title:'Fictional review',file:'Fictional.mkv',state:'review',message:'Choose',language:'en',candidates:[{id:'choice-a',provider:'gestdown',release:'Fictional A'},{id:'choice-b',provider:'gestdown',release:'Fictional B'}]},...subPage('Working job').items],page:1,totalPages:1,total:2};
+ const f=fixture('subtitles',url=>Promise.resolve(url.endsWith('/settings')?preferences:result));
+ const fields=[{dataset:{timing:'offset'},value:'0'},{dataset:{timing:'from'},value:'same'},{dataset:{timing:'to'},value:'same'}],choice={value:'choice-a'},details=[{open:false},{open:false}];
+ const row={dataset:{subtitleRow:'review-job'},querySelector(selector){return selector==='[data-subtitle-choice]'?choice:fields.find(field=>selector==='[data-timing="'+field.dataset.timing+'"]')||null;},querySelectorAll(selector){return selector==='details'?details:selector==='[data-timing]'?fields:[];}};
+ const jobs=f.node('#subtitle-jobs');let html='';Object.defineProperty(jobs,'innerHTML',{get(){return html;},set(value){html=value;choice.value='choice-a';fields.forEach((field,n)=>field.value=n?'same':'0');details.forEach(detail=>detail.open=false);}});
+ jobs.querySelectorAll=()=>html.includes('data-subtitle-row')?[row]:[];
+ await f.start();choice.value='choice-b';fields[0].value='2.75';fields[1].value='25';fields[2].value='24';details.forEach(detail=>detail.open=true);
+ await f.node('#subtitle-refresh').listeners.click();
+ assert.equal(choice.value,'choice-b');assert.deepEqual(fields.map(field=>field.value),['2.75','25','24']);assert.ok(details.every(detail=>detail.open));assert.equal(f.timers.size,1);
+});
+
+test('subtitle refresh keeps the new default when a saved candidate was replaced',async()=>{
+ let fresh=false;const choice={value:'old',options:[{value:'old'}]};
+ const page=()=>({items:[{id:'review-job',title:'Fictional',file:'Fictional.mkv',state:'review',message:'Choose',language:'en',candidates:[{id:fresh?'new':'old',provider:'gestdown',release:'Fictional'}]}],page:1,totalPages:1,total:1});
+ const f=fixture('subtitles',url=>Promise.resolve(url.endsWith('/settings')?preferences:page()));
+ const row={dataset:{subtitleRow:'review-job'},querySelector(selector){return selector==='[data-subtitle-choice]'?choice:null;},querySelectorAll(){return [];}};
+ const jobs=f.node('#subtitle-jobs');let html='';Object.defineProperty(jobs,'innerHTML',{get(){return html;},set(value){html=value;choice.options=[{value:fresh?'new':'old'}];choice.value=choice.options[0].value;}});
+ jobs.querySelectorAll=()=>html?[row]:[];await f.start();fresh=true;
+ await f.node('#subtitle-refresh').listeners.click();assert.equal(choice.value,'new');
+});
 test('audiobook refresh ignores older rows and keeps one active poll',async()=>{
  const old=deferred(),fresh=deferred();let n=0;
  const f=fixture('audiobookshelf',url=>url.includes('/books?')?(++n===1?old.promise:fresh.promise):Promise.resolve(info));
