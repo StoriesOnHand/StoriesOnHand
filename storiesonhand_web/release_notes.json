@@ -2,6 +2,14 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.2.4-beta.11",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "A concise project README puts the demo, screenshots, prebuilt installation, help and current beta limitations first."
+      ]
+    },
+    {
       "version": "0.2.4-beta.10",
       "date": "2026-11-29",
       "severity": "normal",
