@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.2.4-beta.11",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "A concise project README puts the demo, screenshots, prebuilt installation, help and current beta limitations first.",
+        "The public GitHub organization now introduces the project and links directly to installation and support."
+      ]
+    },
+    {
       "version": "0.2.4-beta.10",
       "date": "2026-11-29",
       "severity": "normal",
@@ -16,8 +25,8 @@
       "date": "2026-11-29",
       "severity": "normal",
       "changes": [
-        "The first fallback warning is now logged even during the server’s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
-        "A deterministic early-boot regression covers the case found by GitHub’s first Linux run."
+        "The first fallback warning is now logged even during the serverâ€™s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
+        "A deterministic early-boot regression covers the case found by GitHubâ€™s first Linux run."
       ]
     },
     {
@@ -48,7 +57,7 @@
       "date": "2026-11-29",
       "severity": "normal",
       "changes": [
-        "The full-name sidebar logo now matches the approved SH mark’s blue.",
+        "The full-name sidebar logo now matches the approved SH markâ€™s blue.",
         "A visible reveal plays when pinned navigation first loads and when it is opened, including cold artwork loads.",
         "Collapse works immediately while the pointer is over navigation; keyboard access and reduced-motion preferences are respected."
       ]
