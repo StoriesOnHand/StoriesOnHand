@@ -273,7 +273,7 @@ or commit these private files.
 ## Connections
 
 - **Plex, Emby and Jellyfin:** sign-ins, membership and library identity. Use the native server address reachable by the application; the public address is what people open in their browser.
-- **TMDB:** required for movie, TV and anime discovery/search; accepts an API key or API Read Access Token. **Hardcover:** book metadata, series and author collections.
+- **TMDB:** required for movie, TV and anime discovery/search; accepts an API key or API Read Access Token. The **TMDB & downloads** setup step links to [TMDB API settings](https://www.themoviedb.org/settings/api) and explains how to obtain, test and save it. Review requires connecting it or explicitly choosing to finish without video search. **Hardcover:** book metadata, series and author collections.
 - **Prowlarr:** search and optional new-release feed connector. Manage indexers there; do not duplicate their credentials in Stories on Hand.
 - **SABnzbd and qBittorrent:** download clients. Choose Usenet-first or torrent-first with the other route as fallback.
 - **Kavita and Grimmory:** reading accounts and library access. **Audiobookshelf:** authenticated audiobook sync and listening links. **OpenSubtitles:** movie and television subtitles. Gestdown is built in for supported television; Bazarr remains an optional service link.

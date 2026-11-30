@@ -84,6 +84,25 @@ Review quality profiles and category folders before resuming acquisition. Catalo
 API keys are not bundled. Reviewed TRaSH profiles can activate supported native scoring; unsupported or
 unreviewed drafts remain blocked. No application is removed or reconfigured automatically.
 
+## Movie, TV and anime setup
+
+TMDB is required for movie, TV and anime search, discovery and posters. Your
+Plex, Emby or Jellyfin sign-in does not supply its API credential. During the
+**TMDB & downloads** setup step, choose **Get a TMDB key**, sign into TMDB,
+open **Settings → API**, and request API access if needed. Copy the **API Read
+Access Token** or **API key**, choose **Connect TMDB**, then test and save it.
+The same instructions are available under **Settings → Connections → TMDB**.
+
+Use [TMDB API settings](https://www.themoviedb.org/settings/api) and
+[TMDB's registration guide](https://developer.themoviedb.org/docs/getting-started).
+TMDB recommends a desktop browser for API registration. Accept its terms yourself;
+keep your credential in the connection form, not in shared reports.
+
+Setup cannot silently finish with video search missing. A reading-only setup can
+explicitly choose **Continue without movie, TV & anime search for now** on Review,
+then **Finish without video search**. This keeps video search unavailable until
+TMDB is connected; it does not change acquisition, library permissions or accounts.
+
 ## Existing libraries
 
 The starter includes commented `/downloads` and `/library` mounts. Change the

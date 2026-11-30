@@ -7,6 +7,12 @@ import unittest
 
 class BrowserAccountStateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
+    def test_onboarding_catalog_requirements(self):
+        result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_onboarding.cjs'))],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
     def test_native_settings_races(self):
         result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_native_settings.cjs'))],
                                 capture_output=True, text=True, timeout=30)
