@@ -384,7 +384,7 @@ class VideoLibraryActions:
             selected=[q for q in choices if media_quality(q,application)['resolution']==resolution]
             parsed=media_quality(path.stem,application);suggested=parsed['name'] if parsed['name'] in selected else None
             if not selected:continue
-            entry=self._entry(path,None,plan,len(manifest));entry.update(requestId=request_id,unit={k:v for k,v in unit.items() if k in ('season','episode','absolute','airDate','runtime','name','scene','absoluteVerified','episodeId','dateUnique','_numberingSignature')},resolution=resolution,choices=selected,profile=profile['_profileSignature'],options=options,language=language)
+            entry=self._entry(path,None,plan,len(manifest));entry.update(requestId=request_id,unit={k:v for k,v in unit.items() if k in ('season','episode','absolute','airDate','runtime','name','scene','absoluteVerified','episodeId','dateUnique','_numberingSignature','_numberingScheme')},resolution=resolution,choices=selected,profile=profile['_profileSignature'],options=options,language=language)
             unit_key='title' if item['kind']=='movie' else f"s{unit['season']:02}e{unit['episode']:02}"
             unit_label='Movie' if item['kind']=='movie' else f"Season {unit['season']} · Episode {unit['episode']}"
             manifest.append(entry);files.append({'fileId':len(manifest)-1,'path':entry['source'],'unitKey':unit_key,'unitLabel':unit_label,'measuredResolution':resolution,'suggestedQuality':suggested,'qualityChoices':selected,
