@@ -61,7 +61,7 @@ def choose(code,error):
     return code
 
 class Diagnostics:
-    def __init__(self,database):self.database=Path(database);self.last_fallback=0
+    def __init__(self,database):self.database=Path(database);self.last_fallback=None
     @staticmethod
     def initialize(db):
         db.execute(SCHEMA);db.execute('CREATE INDEX IF NOT EXISTS diagnostic_recent ON diagnostic_problem(last_at)')
@@ -92,8 +92,9 @@ class Diagnostics:
                     '[SOH-%s] %s | %s | %s | occurrences=%s',row[0],COMPONENTS[component],PROBLEMS[code][2],kind or ('Confirmed' if PROBLEMS[code][0]=='info' else 'Check needed'),row[1])
             return 'SOH-'+row[0]
         except Exception:
-            if time.monotonic()-self.last_fallback>60:
-                self.last_fallback=time.monotonic();LOGGER.error('Recent problem history could not be saved. Check app-storage space and permissions; private error values were omitted.')
+            stamp=time.monotonic()
+            if self.last_fallback is None or stamp-self.last_fallback>60:
+                self.last_fallback=stamp;LOGGER.error('Recent problem history could not be saved. Check app-storage space and permissions; private error values were omitted.')
             return None
     def listing(self,db,*,page=1,status='open',level='all',component='all',query=''):
         if type(page) is not int or not 1<=page<=100 or status not in ('open','reviewed','all') or level not in ('error','warning','info','all') or component not in ('all',*COMPONENTS) or not isinstance(query,str) or len(query)>100:raise ValueError('Choose valid problem filters.')

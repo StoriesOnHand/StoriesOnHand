@@ -58,6 +58,11 @@ class ProblemHistoryTests(unittest.TestCase):
   self.events.initialize(self.db);self.db.commit();self.db.execute('BEGIN IMMEDIATE');started=time.monotonic()
   with self.assertLogs('storiesonhand.problems'):self.assertIsNone(self.events.record('app.failed',RuntimeError()))
   self.assertLess(time.monotonic()-started,1);self.db.rollback()
+ def test_first_fallback_logs_during_early_boot_then_throttles_repeats(self):
+  self.events.initialize(self.db);self.db.commit();self.db.execute('BEGIN IMMEDIATE')
+  with patch('storiesonhand_web.diagnostics.time.monotonic',side_effect=(5,6,66)),self.assertLogs('storiesonhand.problems') as logs:
+   for _ in range(3):self.assertIsNone(self.events.record('app.failed',RuntimeError()))
+  self.assertEqual(len(logs.output),2);self.db.rollback()
 
 class ProblemAccessTests(unittest.TestCase):
  setUp=fixtures.WebTests.setUp
