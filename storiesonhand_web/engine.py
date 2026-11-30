@@ -930,6 +930,9 @@ class Engine:
                     jobs.update(job['id'],state='blocked',message='The download is ready, but its location, space or import needs attention. Existing files were kept.');return
                 shared=LibraryDelivery(self.config).enabled
                 with publish():jobs.update(job['id'],state='available',progress=100,imported=json.dumps({'existing':False,'root':'library' if shared else 'test','files':files}),message='Ready in your library' if shared else 'Ready in your Stories on Hand test library')
+                if shared and item['kind']=='audiobook' and hasattr(self,'audiobookshelf_refresh'):
+                    try:self.audiobookshelf_refresh()
+                    except Exception as error:self.events.record('audiobook.failed',error,component='audiobookshelf',action='audiobookshelf')
         except JobChanged as error:
             with db:
                 db.execute('BEGIN IMMEDIATE')

@@ -1,0 +1,61 @@
+/* Native subtitle settings and paged work history. No playback credentials here. */
+async function mountSubtitles(main,id){
+  main.innerHTML=settingsPage('Subtitles','Find subtitles for your movies and shows, directly from supported providers.',`<section id="subtitle-page"><p class="subtle">Loading subtitle preferences…</p></section>`);
+  const root=$('#subtitle-page'),epoch=state.authEpoch,user=state.user?.id;
+  const current=()=>root.isConnected&&id===state.renderId&&epoch===state.authEpoch&&user===state.user?.id;
+  const demo=!!state.demo;let page=1,filter='all',generation=0,rows=[],timer;
+  const names={queued:'Queued',searching:'Searching',downloading:'Downloading',missing:'No match yet',review:'Choose a release',available:'Available',failed:'Needs attention',blocked:'Access changed',cancelled:'Cancelled'};
+  const disabled=demo?'disabled':'';
+  try{
+    const settings=demo?{enabled:false,languages:['en'],hearing:'any',forced:false,languagesAvailable:{en:'English',es:'Spanish',fr:'French'},providers:[{name:'Gestdown',configured:true,scope:'TV with verified TVDB identities'},{name:'OpenSubtitles',configured:false,scope:'Movies and television'}]}:await api('/api/admin/subtitles/settings');
+    if(!current())return;
+    root.innerHTML=`${demo?'<p class="settings-note">Fictional, read-only demo. Provider access and file changes are disabled.</p>':''}<form id="subtitle-preferences" class="setup-panel"><div class="panel-body"><label class="inline-check"><input type="checkbox" name="enabled" ${settings.enabled?'checked':''} ${disabled}>Automatically find missing subtitles</label><p class="subtle">Automatic downloads require an exact file-hash or release-name match. Other results wait for your choice. Video files and existing subtitle files are kept.</p><label>Languages<select name="languages" multiple size="5" ${disabled}>${Object.entries(settings.languagesAvailable).map(([value,title])=>`<option value="${escape(value)}" ${settings.languages.includes(value)?'selected':''}>${escape(title)}</option>`).join('')}</select></label><small class="subtle">Choose up to five languages.</small><label>Hearing-impaired subtitles<select name="hearing" ${disabled}><option value="any">Either</option><option value="prefer">Prefer hearing-impaired captions</option><option value="exclude">Exclude hearing-impaired captions</option></select></label><label class="inline-check"><input type="checkbox" name="forced" ${settings.forced?'checked':''} ${disabled}>Only forced dialogue subtitles</label><p class="settings-note">Searches send title identifiers, the release name and a video hash to providers. Provider download allowances still apply. Pausing acquisition also pauses subtitle downloads.</p><button type="submit" class="primary" ${disabled}>Save subtitle preferences</button><p id="subtitle-save-status" role="status"></p></div></form><details class="setup-panel"><summary>Subtitle providers</summary><div class="panel-body">${settings.providers.map(provider=>`<p><strong>${escape(provider.name)}</strong> · ${provider.configured?'Ready':'Not connected'}<br><span class="subtle">${escape(provider.scope)}</span></p>`).join('')}<a href="/settings/server" data-nav="server">Manage connections</a><p class="subtle">Gestdown supports television without an API key. Connect your own OpenSubtitles API key for movies and television. No paid subscription is required by Stories on Hand.</p></div></details><div class="section-heading"><h3>Subtitle activity</h3><button type="button" class="text-button" id="subtitle-refresh">Refresh</button></div><div class="subtitle-toolbar"><label>Status<select id="subtitle-status"><option value="all">All statuses</option>${Object.entries(names).map(([value,title])=>`<option value="${value}">${title}</option>`).join('')}</select></label><a href="/help#subtitles" target="_blank" rel="noopener">Subtitle help ↗</a></div><div id="subtitle-jobs" aria-live="polite"></div><nav class="pagination" aria-label="Subtitle activity pages" id="subtitle-pages"></nav>`;
+    root.querySelector('[name="hearing"]').value=settings.hearing;
+    root.querySelector('#subtitle-preferences').addEventListener('submit',async event=>{
+      event.preventDefault();if(demo||!current())return;
+      const form=event.currentTarget,button=form.querySelector('button'),notice=root.querySelector('#subtitle-save-status');button.disabled=true;
+      try{
+        const languages=[...form.elements.languages.selectedOptions].map(option=>option.value);
+        if(!languages.length||languages.length>5)throw new Error('Choose one to five subtitle languages.');
+        const result=await api('/api/admin/subtitles/settings',{method:'POST',body:{enabled:form.elements.enabled.checked,languages,hearing:form.elements.hearing.value,forced:form.elements.forced.checked}});
+        if(current())notice.textContent=result.message;
+      }catch(error){if(current())notice.textContent=error.message;}
+      finally{if(current())button.disabled=false;}
+    });
+    async function load(){
+      clearTimeout(timer);const sequence=++generation;
+      try{
+        const result=demo?{items:[],page:1,totalPages:1,total:0}:await api('/api/admin/subtitles?'+new URLSearchParams({page:String(page),status:filter}));
+        if(!current()||sequence!==generation)return;rows=result.items;page=result.page;
+        const jobs=root.querySelector('#subtitle-jobs');
+        jobs.innerHTML=rows.length?`<div class="subtitle-list">${rows.map(row=>`<article class="subtitle-row"><header><div><strong>${escape(row.title)}</strong><div class="subtle subtitle-filename">${escape(row.file)}</div></div><span class="status ${row.state==='available'?'ready':''}">${escape(names[row.state]||row.state)}</span></header><p>${escape(row.message)}</p><div class="subtitle-row-actions"><span class="subtle">${escape(settings.languagesAvailable[row.language]||row.language)}${row.forced?' · Forced':''}</span>${['review','failed','missing','blocked','cancelled'].includes(row.state)?`<button class="text-button" type="button" data-subtitle-action="retry" data-subtitle-id="${row.id}">Search again</button>`:''}${['queued','searching','downloading'].includes(row.state)?`<button class="text-button" type="button" data-subtitle-action="cancel" data-subtitle-id="${row.id}">Cancel</button>`:''}</div>${['review','failed'].includes(row.state)&&row.candidates.length?`<details><summary>Compare subtitle releases</summary><p class="subtle">Choose the same release as your video. Timing has not been verified.</p><label>Subtitle release<select data-subtitle-choice="${row.id}">${row.candidates.map(c=>`<option value="${c.id}">${escape(c.release||'Unnamed release')} · ${escape(c.provider)}${c.hearingImpaired?' · Hearing impaired':''}</option>`).join('')}</select></label><button class="secondary" type="button" data-subtitle-action="choose" data-subtitle-id="${row.id}">Get selected subtitle</button></details>`:''}</article>`).join('')}</div>`:'<div class="empty"><h3>No subtitle work here</h3><p>Enable automatic checks, or open a movie or show and choose More → Find subtitles. Only approved writable video folders are used.</p></div>';
+        root.querySelector('#subtitle-pages').innerHTML=`<button class="secondary" type="button" data-subtitle-page="${page-1}" ${page<=1?'disabled':''}>Previous</button><span>Page ${page} of ${result.totalPages} · ${result.total} jobs</span><button class="secondary" type="button" data-subtitle-page="${page+1}" ${page>=result.totalPages?'disabled':''}>Next</button>`;
+      }catch(error){if(current()&&sequence===generation)root.querySelector('#subtitle-jobs').textContent=error.message;}
+      finally{if(current()&&sequence===generation&&rows.some(row=>['queued','searching','downloading'].includes(row.state)))timer=setTimeout(()=>{if(current())load();},15000);}
+    }
+    root.querySelector('#subtitle-status').addEventListener('change',event=>{filter=event.target.value;page=1;load();});
+    root.querySelector('#subtitle-refresh').addEventListener('click',load);
+    root.addEventListener('click',async event=>{
+      const paging=event.target.closest('[data-subtitle-page]');if(paging){page=Number(paging.dataset.subtitlePage);load();return;}
+      const button=event.target.closest('[data-subtitle-action]');if(!button||demo||!current())return;
+      const action=button.dataset.subtitleAction,job=button.dataset.subtitleId;button.disabled=true;
+      const choice=root.querySelector('[data-subtitle-choice="'+job+'"]');
+      try{await api('/api/admin/subtitles/'+job+'/'+action,{method:'POST',body:action==='choose'?{candidateId:choice.value}:{}});if(current())await load();}
+      catch(error){if(current())toast(error.message);}
+      finally{if(current()&&button.isConnected)button.disabled=false;}
+    });
+    await load();
+  }catch(error){if(current())root.textContent=error.message;}
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-subtitles-title]');if(!button||state.demo)return;
+  const epoch=state.authEpoch,user=state.user?.id,catalogId=Number(button.dataset.subtitlesTitle);button.disabled=true;
+  try{
+    let offset=0,result;
+    // A click queues one bounded file batch; further episodes use automatic checks.
+    result=await api('/api/admin/catalog/'+catalogId+'/subtitles/scan',{method:'POST',body:{offset}});
+    if(epoch===state.authEpoch&&user===state.user?.id)toast(result.message+(result.hasMore?' More files remain; enable automatic subtitle checks to continue.':''));
+  }catch(error){if(epoch===state.authEpoch&&user===state.user?.id)toast(error.message);}
+  finally{if(button.isConnected&&epoch===state.authEpoch&&user===state.user?.id)button.disabled=false;}
+});

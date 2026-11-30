@@ -52,7 +52,7 @@ class InventoryConfiguration:
         if primary not in ('auto','all','plex','emby','jellyfin'):
             raise ValueError('Choose an automatic, individual or combined library source.')
         mappings = body.get('pathMappings', {})
-        if not isinstance(mappings, dict) or set(mappings) - {'plex','emby','jellyfin'}:
+        if not isinstance(mappings, dict) or set(mappings) - {'plex','emby','jellyfin','audiobookshelf'}:
             raise ValueError('Choose a supported media server for each mapping.')
         validated = {}
         for provider, pairs in mappings.items():
@@ -89,7 +89,7 @@ class InventoryConfiguration:
         return {'enabled':bool(settings.get('enabled')), 'intervalSeconds':settings.get('interval_seconds',600),
             'primaryServer':settings.get('primary_source','auto'),
             'pathMappings':{provider:[{'serverPath':source,'localPath':target} for source,target in pairs.items()]
-                for provider,pairs in settings.get('path_mappings',{}).items() if provider in ('plex','emby','jellyfin')},
+                for provider,pairs in settings.get('path_mappings',{}).items() if provider in ('plex','emby','jellyfin','audiobookshelf')},
             'readingRoots':settings.get('reading_roots',[]), 'approvedRoots':[str(root) for root in self.approved],
             'configurationNeedsReview':bool(getattr(self.inventory,'configuration_error',False))}
 
@@ -109,7 +109,7 @@ class InventoryConfiguration:
                 if tasks and db.execute("SELECT 1 FROM video_operation WHERE state IN ('queued','running')").fetchone():
                     raise ValueError('Wait for the current library file operation before changing folder mappings.')
                 db.execute('INSERT INTO inventory_configuration VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload', (json.dumps(body),))
-                for provider in ('plex','emby','jellyfin'):
+                for provider in ('plex','emby','jellyfin','audiobookshelf'):
                     if previous.get('path_mappings',{}).get(provider) != value['path_mappings'].get(provider):
                         db.execute('DELETE FROM inventory_item WHERE source=?',(provider,))
                         db.execute('DELETE FROM inventory_status WHERE source=?',(provider,))

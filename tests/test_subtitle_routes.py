@@ -1,0 +1,66 @@
+"""Subtitle administration uses fictional accounts and a private temporary database."""
+import json
+import time
+import threading
+import unittest
+from unittest.mock import patch
+import test_worker_concurrency as fixtures
+
+
+class SubtitleRouteTests(unittest.TestCase):
+    setUp=fixtures.WorkerConcurrencyTests.setUp
+    finish=fixtures.WorkerConcurrencyTests.finish
+    post=fixtures.WorkerConcurrencyTests.post
+
+    def test_settings_require_admin_and_csrf_and_start_disabled(self):
+        for route in ('/settings/subtitles','/settings/audiobooks'):
+            response=self.client.get(route,base_url=self.url)
+            self.assertEqual(response.status_code,200);response.close()
+        response=self.client.get('/api/admin/subtitles/settings',base_url=self.url)
+        self.assertEqual(response.status_code,200);self.assertFalse(response.json['enabled'])
+        value={'enabled':True,'languages':['en','es'],'hearing':'exclude','forced':False}
+        self.assertEqual(self.client.post('/api/admin/subtitles/settings',json=value,base_url=self.url).status_code,403)
+        self.assertEqual(self.post('/api/admin/subtitles/settings',value).status_code,200)
+        self.assertEqual(self.client.get('/api/admin/subtitles/settings',base_url=self.url).json['languages'],['en','es'])
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.client.get('/api/admin/subtitles',base_url=self.url).status_code,403)
+
+    def insert(self,identity,state,stamp):
+        self.db.execute('''INSERT INTO subtitle_job(id,actor_id,catalog_id,media,identity,policy,signature,state,message,due,updated)
+            VALUES(?,1,?,?,? ,?,'fictional',?,'Fictional status',0,?)''',
+            (identity,self.catalog,'fictional-'+identity+'.mkv','{}',json.dumps({'language':'en','forced':False,'hearing':'any'}),state,stamp))
+
+    def test_older_review_is_visible_after_two_thousand_newer_completed_jobs(self):
+        with self.db:
+            self.insert('0'*32,'review',1)
+            for n in range(2001):self.insert(f'{n+1:032x}','available',n+2)
+        result=self.client.get('/api/admin/subtitles?status=review',base_url=self.url)
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json['total'],1);self.assertEqual(result.json['items'][0]['id'],'0'*32)
+        result=self.client.get('/api/admin/subtitles?status=available&page=101',base_url=self.url)
+        self.assertEqual(result.json['totalPages'],101);self.assertEqual(len(result.json['items']),1)
+
+    def test_cancel_invalidates_pending_work_without_exposing_private_paths(self):
+        with self.db:self.insert('a'*32,'queued',time.time())
+        before=self.db.execute('SELECT identity FROM subtitle_job').fetchone()[0]
+        result=self.post('/api/admin/subtitles/'+'a'*32+'/cancel',{})
+        self.assertEqual(result.status_code,200)
+        row=self.db.execute('SELECT identity,state FROM subtitle_job').fetchone();self.assertEqual(row['state'],'cancelled');self.assertNotEqual(row['identity'],before)
+        payload=self.client.get('/api/admin/subtitles',base_url=self.url).json
+        self.assertNotIn(str(self.root),json.dumps(payload));self.assertNotIn('signature',json.dumps(payload))
+
+    def test_manual_retry_and_choice_start_an_idle_worker_after_restart(self):
+        work=self.app.extensions['subtitles'];self.engine.config['disable_background']=False
+        for action in ('retry','choose'):
+            with self.subTest(action=action):
+                identity=('b' if action=='retry' else 'c')*32
+                with self.db:
+                    self.insert(identity,'review',time.time())
+                    self.db.execute('UPDATE subtitle_job SET candidates=? WHERE id=?',(json.dumps([{'id':'fictional-candidate'}]),identity))
+                called=threading.Event()
+                def tick():called.set();work.stop.set()
+                work.stop.clear();work.thread=None
+                with patch.object(work,'tick',side_effect=tick):
+                    result=self.post('/api/admin/subtitles/'+identity+'/'+action,{'candidateId':'fictional-candidate'} if action=='choose' else {})
+                    self.assertEqual(result.status_code,200);self.assertTrue(called.wait(2),'Accepted manual work never started its worker.')
+                    work.wake.set();work.thread.join(2);self.assertFalse(work.thread.is_alive())
+                self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(identity,)).fetchone()[0],'queued')

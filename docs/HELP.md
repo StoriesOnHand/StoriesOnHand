@@ -276,7 +276,7 @@ or commit these private files.
 - **TMDB:** movie, TV and anime metadata. **Hardcover:** book metadata, series and author collections.
 - **Prowlarr:** search and optional new-release feed connector. Manage indexers there; do not duplicate their credentials in Stories on Hand.
 - **SABnzbd and qBittorrent:** download clients. Choose Usenet-first or torrent-first with the other route as fallback.
-- **Kavita and Grimmory:** reading accounts and library access. **Audiobookshelf:** listening library. **Bazarr:** configured subtitle integration.
+- **Kavita and Grimmory:** reading accounts and library access. **Audiobookshelf:** authenticated audiobook sync and listening links. **OpenSubtitles:** movie and television subtitles. Gestdown is built in for supported television; Bazarr remains an optional service link.
 - **Suwayomi:** optional illustrated-reading connector. Built-in public reading sources are a separate option.
 
 Use **Connect/Edit → Test connection** before saving. Saved credentials are not
@@ -631,6 +631,72 @@ pull the `latest` image and recreate the existing stack. Preserve your existing
 configuration, data and media mounts; do not rerun initial setup. An explicitly
 numbered tag stays on that build until you change it. The app never installs
 updates itself and does not need access to the Docker socket.
+
+## Subtitles
+
+Administrators open **Settings → Subtitles**. Select up to five languages, choose
+hearing-impaired or forced-dialogue preferences, and enable automatic checks when
+ready. Acquisition must also be resumed. The feature starts off; existing video
+and subtitle files are never overwritten.
+
+Gestdown supports television with a verified TVDB identity and needs no API key.
+For movies and more television results, add your own OpenSubtitles API key under
+**Settings → Connections → OpenSubtitles**. Provider download limits and availability
+still apply. Stories on Hand does not purchase subscriptions or bypass limits.
+Searches send the title identifier, release name and a video hash to providers.
+
+Automatic downloads require an exact hash or release-name match. A matching
+embedded subtitle or existing sidecar is kept. Other identity-matched results wait
+for a manual release choice; select the release you actually have, since timing
+cannot be guaranteed from an episode number alone. SRT files are validated before
+being added beside the video using language, forced and SDH filename flags.
+
+From a movie or show, open **More → Find subtitles** to queue one batch of up to
+20 video files. Automatic discovery continues through later batches for long
+shows. **Subtitle activity** has status filters and numbered pages. Expand
+**Compare subtitle releases** when a choice is needed. Search again retries a job;
+Cancel stops future action for that job. Missing results retry after six hours;
+repeated provider failures require review after a bounded number of attempts.
+
+Only approved writable video folders are used. Configure folder access under
+**Library folders** first. Settings changes, changed files, revoked access,
+cancellation and server restart checks prevent stale work from publishing.
+Downloads and seeding files remain untouched. Separate Bazarr management is not
+required for these supported providers. Subtitle synchronization/offset editing,
+OCR, archive packs and the full Bazarr provider catalog are not implemented.
+
+## Audiobook libraries
+
+Administrators add the Audiobookshelf server address, API key and public browser
+address under **Connections**, then open **Settings → Audiobooks**. Select only
+the book libraries to sync. Podcasts and ebook-only items are excluded. This
+integration starts off and preserves existing listening accounts and progress.
+
+**Sync books now** reads paginated metadata in the background. Verified ISBN,
+author/title evidence and recording preferences help match editions. A remote
+catalog entry alone does not prove local availability: all declared playable
+tracks must map to existing files of the declared size through approved mounts.
+Excluded tracks do not count. This check does not decode the audio.
+**Check folders** means the book is known but its local files were not
+verified. Add an Audiobookshelf folder mapping under **Library folders → Library
+matching** if the two apps use different container paths.
+
+Matched titles can open their own Audiobookshelf item page. Users sign in to
+Audiobookshelf normally; no administrator key or listening session is put in a
+browser link. This does not create Audiobookshelf users, merge accounts, or copy
+anyone's playback progress. Kavita and Grimmory account provisioning is unchanged.
+
+**Rescan in Audiobookshelf** asks the selected libraries to check their existing
+folders. It does not move or delete audio. Optionally enable rescans after native
+audiobook imports. Automatic notices are coalesced and stop when disabled or when
+the authorizing administrator loses access. A rescan request being accepted is
+not the same as the remote scan finishing; sync after it completes to see new
+metadata. Library work and last-sync status appear on this page.
+
+Sync uses bounded pages, time and memory. If libraries exceed a budget, select a
+smaller set; the previous index is kept. External catalogs and edition metadata
+can still be incomplete. Account administration, playback/progress management,
+remote metadata editing and audio conversion remain Audiobookshelf's own tools.
 
 ## Limits, license and responsible use
 

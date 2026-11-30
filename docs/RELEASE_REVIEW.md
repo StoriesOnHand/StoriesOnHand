@@ -41,10 +41,22 @@ transfer and piece hashes without external peers or trackers. Only owned test
 jobs and temporary files were removed.
 
 Connector checks cover supported catalog/search operations, media-server library
-reads, reader library lists and download-client queues/categories. A reachable
-service link is not a full management integration: Audiobookshelf management and
-native subtitle acquisition remain incomplete. Routine automated tests do not
+reads, reader library lists and download-client queues/categories. Native subtitles
+have their own provider adapters, queue and safe sidecar delivery.
+Audiobookshelf has authenticated selected-library sync, verified local matching,
+item links and explicit or opt-in import rescan notifications. These features
+do not imply support for every Bazarr provider or Audiobookshelf account, progress
+and metadata-editing workflow. Routine automated tests do not
 contact real queues or download live media.
+
+The subtitle adapters follow the [OpenSubtitles REST API](https://opensubtitles.stoplight.io/docs/opensubtitles-api/e3750fd63a100-getting-started)
+and [Subvault/Gestdown download contract](https://docs.subvault.tv/reference/downloadsubtitle).
+Audiobook metadata reads are checked against the deployed Audiobookshelf 2.38
+[API routes](https://github.com/advplyr/audiobookshelf/blob/v2.38.0/server/routers/ApiRouter.js),
+[batch metadata controller](https://github.com/advplyr/audiobookshelf/blob/v2.38.0/server/controllers/LibraryItemController.js)
+and [book model](https://github.com/advplyr/audiobookshelf/blob/v2.38.0/server/models/Book.js).
+Contract fixtures include minified library pages, unordered expanded-item batches,
+playable and excluded tracks, and changed or incomplete remote inventories.
 
 ## Performance and limitations
 

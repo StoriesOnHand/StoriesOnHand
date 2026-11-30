@@ -47,6 +47,8 @@ class LibraryInventory:
   with closing(self.connection()) as db:db.executescript(SCHEMA)
   from .inventory_settings import InventoryConfiguration
   InventoryConfiguration(self).load()
+  from .audiobookshelf import load_policy
+  load_policy(config,self.database)
   self.reload()
 
  def connection(self):return sqlite3.connect(self.database,timeout=20)
@@ -71,6 +73,23 @@ class LibraryInventory:
    authors={normalize(a) for a in item.get('authors',[]) if normalize(a)}
    existing={normalize(a) for a in entry.get('authors',[]) if normalize(a)}
    if authors and existing and authors==existing or item['kind'] in ('manga','manhwa','webtoon'):entries.append(entry)
+  if item['kind']=='audiobook':
+   from .audiobookshelf import signature,active
+   entries=[entry for entry in entries if entry.get('source')!='audiobookshelf' or (active(self.config) and entry.get('sourceKey')==signature(self.config))]
+   wanted=item.get('wantedEdition') or {}
+   if wanted:
+    def edition(entry):
+     if entry.get('source')!='audiobookshelf':return True
+     from storiesonhand_core.reading_identity import identifiers,person_matches
+     if wanted.get('isbn') and not identifiers(wanted['isbn']).intersection(identifiers(entry.get('isbn',[]))):return False
+     narrators=wanted.get('narrators',[])
+     if narrators and not all(any(person_matches(n,actual) for actual in entry.get('narrators',[])) for n in narrators):return False
+     expected=wanted.get('durationSeconds')
+     if expected and (not entry.get('duration') or not .85*expected<=entry['duration']<=1.15*expected):return False
+     if wanted.get('trackCount') and entry.get('playableTracks')!=wanted['trackCount']:return False
+     if wanted.get('production') not in (None,'','any'):return False
+     return True
+    entries=[entry for entry in entries if edition(entry)]
   return entries
 
  def matches(self,item,unit=None):
@@ -246,9 +265,11 @@ class LibraryInventory:
    sources=list(video);video_done=False
    if self.reading_roots():sources.append('reading')
    if options.get('manifest_file'):sources.append('manifest')
+   from .audiobookshelf import Audiobookshelf,active
+   if active(self.config):sources.append('audiobookshelf')
    for source in sources:
     if source in video and video_done and selection!='all':continue
-    try:rows=self.manifest() if source=='manifest' else self.books() if source=='reading' else self.media(source);ok=True
+    try:rows=self.manifest() if source=='manifest' else self.books() if source=='reading' else Audiobookshelf(self.config).inventory(self) if source=='audiobookshelf' else self.media(source);ok=True
     except Exception as error:
      rows=[];ok=False
      from .diagnostics import Diagnostics

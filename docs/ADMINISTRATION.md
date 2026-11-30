@@ -57,3 +57,18 @@ license. Administrator diagnostics return fixed aggregate counts, job-state
 totals and dependency/build versions. They never include private configuration,
 service addresses, filesystem paths, title records, account identities, raw
 exceptions or logs. Inspection does not export a file or contact a provider.
+
+## Subtitles and audiobook libraries
+
+**Subtitles** configures native language/caption preferences and a filtered work
+history. Gestdown supports verified television identities without a key; add an
+OpenSubtitles API key under **Connections** for movie and television searches.
+Automatic subtitle discovery starts disabled. Uncertain release matches wait for
+administrator selection, and acquisition pause also pauses subtitle downloads.
+
+**Audiobooks** selects which connected Audiobookshelf libraries to sync, shows
+local file-matching results and offers explicit rescans. Automatic rescan notices
+after native audiobook imports are a separate opt-in. Library work runs in the
+background; existing listening accounts and progress remain with Audiobookshelf.
+See [subtitle setup](HELP.md#subtitles) and [audiobook setup](HELP.md#audiobook-libraries)
+for folder mappings, permissions and supported limits.

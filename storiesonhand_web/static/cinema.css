@@ -467,3 +467,5 @@ body.cine:not(.cine-rail-pinned) .sidebar:not(:hover):not(:focus-within) .sideba
 
 /* Keep filtering and episode changes within the same mobile sheet. */
 @media(max-width:760px){body.cine #detail-dialog:has(.release-picker){height:92dvh;max-height:92dvh;}}
+
+.subtitle-toolbar,.subtitle-row-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}.subtitle-list{display:grid;gap:12px;margin-top:16px}.subtitle-row{padding:18px;border:1px solid var(--border,#ffffff20);border-radius:14px;background:#ffffff04}.subtitle-row header{display:flex;justify-content:space-between;align-items:start;gap:16px}.subtitle-filename{font-size:.8rem;overflow-wrap:anywhere}.subtitle-row header>div{min-width:0}.subtitle-row select{max-width:100%}.subtitle-row details{margin-top:12px}.subtitle-row .status{white-space:nowrap}.subtitle-toolbar label{margin:0;min-width:180px}

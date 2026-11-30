@@ -13,6 +13,21 @@ not a blanket claim of parity with every mature media manager.
 | Illustrated chapters | Existing connector integration plus original optional public-page adapters, incremental chapter lists, pinned identities, compact JPEG CBZs, canonical-source recognition and restart cleanup | Two public chapters per native source passed isolated download/import/JPEG/identity checks. Existing connector archives from both sources also passed cached retrieval/import. Access varies by chapter/client/installation. Existing connectors are retained. Restricted/paywalled/challenge-only pages are never bypassed. |
 | Free sources | Searchable Standard Ebooks and explicitly licensed Archive films; native supported EPUB/MP4 import, attribution and source confirmation; optional Gutenberg metadata | No ads, trials or subscriptions. Gutenberg EPUB imports recheck declared rights, book identity, language and an actually offered file on an official mirror. Provider availability and jurisdiction-specific rights still apply. |
 
+## Native subtitles and audiobook libraries
+
+Native subtitle acquisition uses Gestdown and an optional administrator-owned
+OpenSubtitles API key. It has language/forced/HI preferences, exact-release or
+hash-based automatic selection, manual alternatives, embedded/existing subtitle
+detection, paged status, bounded retries and no-overwrite SRT sidecars. The wider
+Bazarr provider ecosystem, subtitle offset/synchronization editing and OCR are
+not covered. Keep Bazarr installed until the providers you use are accepted.
+
+Audiobookshelf is an authenticated library source with approved library selection,
+background metadata sync, exact edition checks, verified local audio-file mapping,
+public item links and explicit or opt-in import rescan notifications. It retains
+its own accounts, permissions, playback, progress, metadata editing and conversion.
+It is not a new player or a silent account migration. These controls start off.
+
 ## Selection and import contract
 
 - Ordinary requests choose an approved destination and effective profile. Prowlarr
