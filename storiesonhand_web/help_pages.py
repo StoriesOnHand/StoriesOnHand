@@ -69,6 +69,8 @@ def guide():
 
 
 def register(app):
+    from .branding import register as register_branding
+    register_branding(app)
     routes = Blueprint('help_pages', __name__)
     @routes.get('/api/help')
     def help_data(): return jsonify(guide())

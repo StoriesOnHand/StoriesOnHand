@@ -41,6 +41,8 @@ class FirstRun:
 
     def create_setup(self):
         app=Flask(__name__,static_folder=None)
+        from .branding import register as register_branding
+        register_branding(app)
         app.config.update(SECRET_KEY=hashlib.sha256((self.code+'\0first-run').encode()).digest(),SESSION_COOKIE_NAME='stories_setup',SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',MAX_CONTENT_LENGTH=8192)
         @app.after_request
         def headers(response):

@@ -22,3 +22,7 @@
 @media(max-width:760px){#help-dialog .help-topic-list,.help-site .help-toc{display:none}.help-mobile-topics,.help-page-topics{display:block;flex:none;width:100%;min-width:0;min-height:44px;margin:0;padding:10px 12px;border:1px solid #a9c5f350;border-radius:10px;background:#17273f;color:#e5efff;font:14px/1.4 system-ui,sans-serif}.help-mobile-topics:focus-visible,.help-page-topics:focus-visible{outline:2px solid #b4d2ff;outline-offset:3px}}
 
 #help-dialog .help-search-label{display:block;margin:0 0 7px;color:#b6cbe8;font-size:13px;text-decoration:none}
+
+.help-site-header{align-items:center;flex-wrap:wrap}.help-site-footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px}.help-site-footer>span{max-width:80ch}.help-site-header .soh-brand-wordmark{min-height:36px}
+
+.help-site{background:radial-gradient(ellipse 65% 420px at 55% 0,#38bdf80c,transparent 80%),#090a0f}

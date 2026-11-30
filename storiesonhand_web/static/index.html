@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#090a0f">
   <meta name="color-scheme" content="dark">
   <title>Stories on Hand</title>
-  <link rel="icon" href="/assets/stories-brand.svg#icon" type="image/svg+xml">
+  <link rel="icon" href="/brand-assets/stories-icon.png" type="image/png">
   <link rel="stylesheet" href="/assets/app.css">
   <link rel="stylesheet" href="/assets/product.css">
   <link rel="stylesheet" href="/assets/stories.css">
   <link rel="stylesheet" href="/assets/help.css">
-  <link rel="stylesheet" href="/assets/cinema.css">
+  <link rel="stylesheet" href="/assets/cinema.css"><link rel="stylesheet" href="/brand-assets/brand.css">
   <script src="/assets/help-ui.js" defer></script>
   <script src="/assets/reader-settings.js" defer></script>
   <script src="/assets/notifications-ui.js" defer></script>
@@ -34,7 +34,7 @@
   <svg class="cine-brand-filters" aria-hidden="true" width="0" height="0"><defs><filter id="cine-wordmark-blue" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 .31372549 0 0 0 0 .50980392 0 0 0 0 .99215686 0 0 0 1 0"/></filter></defs></svg>
   <section id="login" class="login" hidden>
     <form id="login-form" class="login-card">
-      <a class="brand" href="/"><img class="stories-login-mark" src="/assets/stories-brand.svg#mark" alt="" width="105" height="70"><span class="stories-login-name">Stories <i>on Hand</i></span></a>
+      <a class="brand soh-brand soh-brand-wordmark" href="/" aria-label="Stories on Hand home"><img src="/brand-assets/stories-wordmark.png" alt="Stories on Hand" width="216" height="27"></a>
       <h1>Sign in</h1>
       <p>Choose how you want to connect.</p>
       <p id="login-method-label" class="login-method-label">Sign in with your Stories on Hand account</p>
@@ -55,7 +55,7 @@
   </section>
   <div id="application" hidden>
     <header class="topbar">
-      <a class="brand" href="/" data-nav="home"><img class="brand-symbol" src="/assets/stories-brand.svg#mark" alt="Stories on Hand" width="88" height="48"></a>
+      <a class="brand" href="/" data-nav="home"><img class="brand-symbol" src="/brand-assets/stories-mark.png" alt="Stories on Hand" width="88" height="48"></a>
       <form id="search-form" class="global-search" role="search">
         <span data-icon="search"></span>
         <input id="search-input" type="search" aria-label="Search all media" placeholder="Search everything" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="150">
@@ -89,6 +89,6 @@
     <div id="toast" class="toast" role="status" hidden></div>
   </div>
   <button id="help-open" class="help-floating" type="button" aria-label="Help and guides" aria-haspopup="dialog" aria-expanded="false" aria-controls="help-dialog"><span class="help-question" aria-hidden="true">?</span><span>Help</span></button>
-  <dialog id="help-dialog" aria-labelledby="help-dialog-title"><div class="help-dialog-shell"><header class="help-dialog-header"><h2 id="help-dialog-title">Help & guides</h2><button class="help-close" type="button" data-help-close aria-label="Close help">×</button></header><div class="help-search-wrap"><label class="help-search-label" for="help-search">Search the guide</label><input id="help-search" type="search" data-help-search placeholder="Search help topics" maxlength="100" autocomplete="off"></div><p class="help-status" data-help-status role="status"></p><div class="help-dialog-layout"><select class="help-mobile-topics" data-help-mobile-topics aria-label="Choose a help topic"></select><nav class="help-topic-list" data-help-results aria-label="Help topics"></nav><article class="help-content" data-help-content></article></div><footer class="help-dialog-footer"><a href="/help" data-help-full target="_blank" rel="noopener">Open full guide ↗</a></footer></div></dialog>
+  <dialog id="help-dialog" aria-labelledby="help-dialog-title"><div class="help-dialog-shell"><header class="help-dialog-header"><div class="soh-dialog-heading"><img src="/brand-assets/stories-mark.png" alt="" width="36" height="24"><h2 id="help-dialog-title">Help & guides</h2></div><button class="help-close" type="button" data-help-close aria-label="Close help">×</button></header><div class="help-search-wrap"><label class="help-search-label" for="help-search">Search the guide</label><input id="help-search" type="search" data-help-search placeholder="Search help topics" maxlength="100" autocomplete="off"></div><p class="help-status" data-help-status role="status"></p><div class="help-dialog-layout"><select class="help-mobile-topics" data-help-mobile-topics aria-label="Choose a help topic"></select><nav class="help-topic-list" data-help-results aria-label="Help topics"></nav><article class="help-content" data-help-content></article></div><footer class="help-dialog-footer"><a href="/help" data-help-full target="_blank" rel="noopener">Open full guide ↗</a></footer></div></dialog>
 </body>
 </html>
