@@ -54,6 +54,8 @@ class LibraryRemoval:
         if not self.enabled:raise ServiceError('Library removal needs explicitly configured writable library mounts.')
         if path.is_symlink():raise ServiceError('Symbolic links are not removed through library management.')
         resolved=path.resolve()
+        from storiesonhand_core.profiles import scan_only_path
+        if scan_only_path(self.db,resolved):raise ServiceError('This folder is scan-only. Its files cannot be removed or changed.')
         if not resolved.is_relative_to(self.root) and resolved.is_relative_to(self.existing):
             candidate=self.root/resolved.relative_to(self.existing)
             if not candidate.is_file() or not candidate.samefile(resolved):
@@ -164,6 +166,7 @@ class LibraryRemoval:
         try:
             for row in manifest:
                 self.authorize(principal,item)
+                self.safe(self.root/row['path'])
                 expected=row['fingerprint'];inode=tuple(expected[:2]);count=unlinked.get(inode,0)
                 if count:
                     current=fingerprint(self.root/row['path'])
@@ -182,6 +185,8 @@ class LibraryRemoval:
             for row in manifest:
                 parent=(self.root/row['path']).parent
                 while parent not in keep and parent.is_relative_to(self.root):
+                    from storiesonhand_core.profiles import scan_only_path
+                    if scan_only_path(self.db,parent):break
                     try:parent.rmdir()
                     except OSError:break
                     parent=parent.parent

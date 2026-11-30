@@ -315,6 +315,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.assertTrue(all(item['description'] for item in response.json['profiles']))
         self.assertEqual(len(set(response.json['defaults'].values())),3)
+        self.app.extensions['library_setup'].config.setdefault('engine',{})['library_root']='/test-only'
         created=self.post('/api/admin/folders',{'name':'Kids','kind':'movie','path':'/test-only/kids','profileId':None})
         self.assertEqual(created.status_code,201)
         self.assertEqual(self.get('/api/admin/profiles').json['folders'][0]['profileMode'],'default')

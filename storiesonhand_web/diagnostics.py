@@ -10,6 +10,10 @@ ACTIONS={'audiobookshelf':'Sync or rescan audiobook libraries','subtitles':'Find
 ACTIONS.update(create_folder='Add a library folder',update_folder='Change a library folder',setup_apply='Prepare library folders',setup_preview='Preview library folders',storage_save='Change library storage',setup_status='Inspect library folders')
 # level, area, plain-language explanation, effect, next step
 PROBLEMS={
+ 'catalog.tmdb_missing':('warning','tmdb','The movie/show catalog is not connected.','Movie, TV and anime discovery/search are unavailable; reading catalogs and existing files are unaffected.','Open Settings → Connections → TMDB and add your API key or API Read Access Token. Library scanning and write access are separate settings.'),
+ 'catalog.tmdb_rejected':('warning','tmdb','TMDB rejected its saved credential.','Movie, TV and anime catalog requests cannot finish.','Test the TMDB connection under Settings → Connections. Both v3 API keys and API Read Access Tokens are supported; keep credentials out of reports.'),
+ 'catalog.tmdb_busy':('warning','tmdb','TMDB is limiting requests.','Some movie/show results may be delayed.','Wait before retrying. Existing media is unchanged.'),
+ 'catalog.tmdb_unreachable':('warning','tmdb','The server could not reach TMDB.','Movie/show metadata could not be refreshed.','Test TMDB in Settings → Connections and check the server’s outbound network, DNS and proxy settings.'),
  'audiobook.failed':('warning','audiobookshelf','Audiobook library work could not finish.','Existing audio files and listening accounts were kept.','Open Settings → Audiobooks, check its status and selected libraries, then retry.'),
  'subtitle.failed':('warning','subtitles','Subtitle work could not finish.','The video and existing subtitles were kept.','Open Settings → Subtitles, check the job message and provider connection, then retry.'),
  'engine.paused':('info','engine','Automatic downloads were paused.','New downloads will wait; existing files are kept.','Resume acquisition in Connections when you are ready.'),

@@ -273,7 +273,7 @@ or commit these private files.
 ## Connections
 
 - **Plex, Emby and Jellyfin:** sign-ins, membership and library identity. Use the native server address reachable by the application; the public address is what people open in their browser.
-- **TMDB:** movie, TV and anime metadata. **Hardcover:** book metadata, series and author collections.
+- **TMDB:** required for movie, TV and anime discovery/search; accepts an API key or API Read Access Token. **Hardcover:** book metadata, series and author collections.
 - **Prowlarr:** search and optional new-release feed connector. Manage indexers there; do not duplicate their credentials in Stories on Hand.
 - **SABnzbd and qBittorrent:** download clients. Choose Usenet-first or torrent-first with the other route as fallback.
 - **Kavita and Grimmory:** reading accounts and library access. **Audiobookshelf:** authenticated audiobook sync and listening links. **OpenSubtitles:** movie and television subtitles. Gestdown is built in for supported television; Bazarr remains an optional service link.
@@ -293,9 +293,12 @@ an existing account does not require creating a new invitation.
 ## Folders and existing-library matching
 
 Under **Settings → Library folders → Set up your library**, choose a mounted
-parent and either **Use my existing folders** or **Create category folders**.
+parent and either **Scan my existing folders (read-only)** or **Create category folders for new imports**.
 Review the proposed categories and paths before adding them. Existing media stays
-in place; only approved new directories and library mappings are created. Unusual
+in place. Scanning needs no write approval and new scan-only folders cannot receive imports,
+be renamed or have files deleted. **Allow new imports to /library** approves the parent;
+**Use selected folders for new imports** explicitly enables the selected existing destinations.
+Creating new category folders also requires write approval. Unusual
 folder names can be added individually below. A single folder for a category is
 its default; multiple destinations need matching labels or an explicit choice.
 Read [the folder setup guide](LIBRARY_LAYOUT.md#guided-folder-setup) for scan limits,

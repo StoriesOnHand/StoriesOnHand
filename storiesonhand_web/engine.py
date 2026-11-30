@@ -989,10 +989,11 @@ class Engine:
                         os.replace(paged,temp)
                     finally:paged.unlink(missing_ok=True)
                 if cancelled and cancelled():raise JobChanged('This chapter import was canceled. The source was kept.')
-                with publication_guard() if publication_guard else nullcontext():os.link(temp,target)
+                with publication_guard() if publication_guard else nullcontext():
+                    delivery.check_writable(target);os.link(temp,target)
             finally:temp.unlink(missing_ok=True)
         if cancelled and cancelled():raise JobChanged('This chapter import was canceled. The source was kept.')
-        with publication_guard() if publication_guard else nullcontext():pass
+        with publication_guard() if publication_guard else nullcontext():delivery.check_writable(target)
         return [str(target.relative_to(root))]
 
     @staticmethod
@@ -1104,10 +1105,11 @@ class Engine:
                         with file.open('rb') as src,temp.open('rb') as dst:
                             if hashlib.file_digest(src,'sha256').digest()!=hashlib.file_digest(dst,'sha256').digest():raise ServiceError('The verified copy did not match its source.')
                     if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
-                    with publication_guard() if publication_guard else nullcontext():os.link(temp,target)
+                    with publication_guard() if publication_guard else nullcontext():
+                        delivery.check_writable(target);os.link(temp,target)
                 finally:temp.unlink(missing_ok=True)
             if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
-            with publication_guard() if publication_guard else nullcontext():pass
+            with publication_guard() if publication_guard else nullcontext():delivery.check_writable(target)
             imported.append(str(target.relative_to(test)))
         return imported
 

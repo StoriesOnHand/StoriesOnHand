@@ -36,6 +36,10 @@ CONNECTIONS = {
 }
 OVERRIDE_KEYS = ('indexer_connector','download_clients','tmdb_key','hardcover_key','services','media_providers','user_directory','illustrated_sources')
 
+class TmdbProbeError(ServiceError):
+    def __init__(self,rejected=False):
+        super().__init__('TMDB rejected the saved credential. Use its API key or API Read Access Token from your TMDB account settings.' if rejected else 'TMDB could not be verified. Check the credential and the server’s connection to TMDB.')
+
 
 class ConnectionSettings:
     def __init__(self,config,data):
@@ -151,8 +155,10 @@ class ConnectionSettings:
                     if response.status_code!=200:raise ServiceError()
                 return {}
             if key=='tmdb':
-                response=requests.get('https://api.themoviedb.org/3/configuration',params={'api_key':value['api_key']},timeout=(3,8),allow_redirects=False)
-                if response.status_code!=200 or 'images' not in response.json():raise ServiceError()
+                from .tmdb_auth import authentication
+                response=requests.get('https://api.themoviedb.org/3/configuration',**authentication(value['api_key']),timeout=(3,8),allow_redirects=False)
+                if response.status_code in (401,403):raise TmdbProbeError(True)
+                if response.status_code!=200 or 'images' not in response.json():raise TmdbProbeError()
                 return {}
             if key=='audiobookshelf':
                 from .audiobookshelf import Audiobookshelf
@@ -209,6 +215,7 @@ class ConnectionSettings:
                 return {'illustrated_sources':list(dict.fromkeys(identifiers+[row['id'] for row in catalog_sources])),
                         'catalog_sources':catalog_sources}
             return {}
+        except TmdbProbeError:raise
         except ValueError as error:
             if str(error).startswith('This is a different media server'):raise
             raise ServiceError('The service returned an invalid response. Check its address and credential.') from None

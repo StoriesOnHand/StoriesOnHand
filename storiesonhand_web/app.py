@@ -411,8 +411,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return jsonify(message='The app could not process this action. Refresh and try again; report the reference if it repeats.',reference=reference),400
             return jsonify(message='Please check your selection and try again.'), 400
         if isinstance(error, CatalogUnavailable):
-            reference=engine.events.record('catalog.failed',error,component='catalog',action=action)
-            return jsonify(message='This catalog is temporarily unavailable. Please try again.',reference=reference), 503
+            reason=getattr(error,'reason',None)
+            messages={'tmdb_missing':'Movies, TV and anime need a TMDB connection. An administrator can add a TMDB API key or API Read Access Token in Settings → Connections → TMDB.',
+                      'tmdb_rejected':'TMDB rejected its saved credential. An administrator should test or update the TMDB connection in Settings → Connections.',
+                      'tmdb_busy':'TMDB is limiting requests. Please wait a moment and try again; existing files are unchanged.',
+                      'tmdb_unreachable':'The server could not reach TMDB. Check the TMDB connection and outbound network access in Settings → Connections.'}
+            reference=engine.events.record('catalog.'+reason if reason in messages else 'catalog.failed',error,component='tmdb' if reason in messages else 'catalog',action=action)
+            return jsonify(message=messages.get(reason,'This catalog is temporarily unavailable. Please try again.'),reference=reference,catalog='tmdb' if reason in messages else None), 503
         app.logger.error('Stories on Hand operation failed (%s); private diagnostic values suppressed', type(error).__name__)
         reference=engine.events.record('app.failed',error,action=action)
         return jsonify(message='Stories on Hand could not complete that operation. Refresh and check its status before trying again.',reference=reference), 500

@@ -71,8 +71,9 @@ class InventorySettingsTests(unittest.TestCase):
             self.settings.save(dict(self.body,enabled=True));self.settings.save(dict(self.body,enabled=True))
             self.assertEqual(thread.call_count,1)
 
-    def test_reading_roots_stay_in_library_mount(self):
-        with self.assertRaises(ValueError):self.settings.save(dict(self.body,readingRoots=[{'kind':'book','path':str(self.existing)}]))
+    def test_reading_roots_allow_existing_mount_but_reject_other_parents(self):
+        self.settings.save(dict(self.body,readingRoots=[{'kind':'book','path':str(self.existing)}]))
+        with self.assertRaises(ValueError):self.settings.save(dict(self.body,readingRoots=[{'kind':'book','path':str(self.existing.parent/'outside')}]))
 
     def test_auto_inventory_reads_only_one_healthy_server_with_fallback(self):
         self.config['library_inventory']['path_mappings']={p:{'/media':str(self.library)} for p in ('jellyfin','emby','plex')}

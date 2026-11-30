@@ -67,6 +67,19 @@ class InventoryTests(unittest.TestCase):
    rows=db.execute("SELECT payload FROM inventory_item WHERE source='reading'").fetchall()
   self.assertEqual(len(rows),1);self.assertEqual(json.loads(rows[0][0])['title'],'A Fixture Book')
 
+ def test_registered_existing_read_only_parent_is_scanned_without_import_permission(self):
+  source=self.root/'existing';category=source/'Books';category.mkdir(parents=True);book=category/'fictional.epub'
+  with ZipFile(book,'w') as archive:
+   archive.writestr('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>')
+   archive.writestr('content.opf','<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Fictional Read Only Book</dc:title></metadata></package>')
+  self.config['engine'].update(existing_root=str(source),import_mode='isolated',library_write_roots=[])
+  original=book.read_bytes()
+  with closing(sqlite3.connect(self.inventory.database)) as db,db:
+   db.execute('CREATE TABLE library_folder(id INTEGER PRIMARY KEY,name TEXT,path TEXT,kind TEXT,profile_id INTEGER)')
+   db.execute('INSERT INTO library_folder VALUES(1,?,?,?,NULL)',('Books',str(category),'book'))
+  rows=self.inventory.books();self.assertEqual(len(rows),1);self.assertEqual(rows[0][1]['title'],'Fictional Read Only Book')
+  self.assertEqual(book.read_bytes(),original);self.assertEqual(self.config['engine']['library_write_roots'],[])
+
 class BootstrapTests(unittest.TestCase):
  def test_initializer_hashes_password_and_pauses_downloads(self):
   password=secrets.token_urlsafe(24);config=settings('owner',password,'http://localhost:18187')
