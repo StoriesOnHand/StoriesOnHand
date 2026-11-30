@@ -46,7 +46,9 @@ def assess(release,item,unit):
         from .season_packs import pack_identity
         if kind not in ('tv','anime') or not pack_identity(release['title'],unit):
             reasons.append('Season pack does not match the requested season');identity=False
-    if kind=='movie' and item.get('year') and not re.search(r'\b'+re.escape(str(item['year']))+r'\b',name):
+    years=item.get('releaseYears') or [item.get('year')]
+    years=[str(year) for year in years if re.fullmatch(r'[12]\d{3}',str(year))]
+    if kind=='movie' and item.get('year') and not any(re.search(r'\b'+year+r'\b',name) for year in years):
         reasons.append('Movie year is missing or different');identity=False
     if unit.get('episode'):
         token=f"s{unit['season']:02}e{unit['episode']:02}"

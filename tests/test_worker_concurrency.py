@@ -16,6 +16,39 @@ class Catalog:
 
 
 class WorkerConcurrencyTests(unittest.TestCase):
+    def test_search_response_rechecks_privilege_after_final_rating_lookup(self):
+        from storiesonhand_core.content_policy import ContentPolicies
+        ContentPolicies(self.db).save(1,{'movieRating':'PG'})
+        calls=0
+        def rated(item):
+            nonlocal calls
+            calls+=1
+            if calls==3:
+                with closing(sqlite3.connect(self.root/'gather.sqlite3')) as other,other:other.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+            return dict(item,usRatingChecked=True,usRatingCheckedAt=time.time(),certification='PG',usRatings=['PG'])
+        with patch.object(self.engine.catalog,'details',side_effect=rated),patch.object(self.engine.services,'search',return_value=([dict(self.release_data,assessment=assess(self.release_data,self.item,{}))],1)),patch.object(self.engine.services,'submit') as submit:
+            response=self.post('/api/admin/jobs/'+str(self.identity)+'/search',{})
+            self.assertEqual(calls,3);self.assertEqual(response.status_code,403);self.assertNotIn('items',response.get_json());submit.assert_not_called()
+
+    def test_search_response_rechecks_permission_content_and_detachment_after_provider_io(self):
+        from storiesonhand_core.content_policy import ContentPolicies
+        for change in ('permission','content','detached'):
+            with self.subTest(change=change):
+                def changed(item,unit,**kwargs):
+                    if change=='permission':
+                        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+                    elif change=='content':ContentPolicies(self.db).save(1,{'allowedKinds':['book']})
+                    else:
+                        with self.db:self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(self.identity,))
+                    return [dict(self.release_data,assessment=assess(self.release_data,item,unit))],1
+                with patch.object(self.engine.services,'search',side_effect=changed),patch.object(self.engine.services,'submit') as submit:
+                    response=self.post('/api/admin/jobs/'+str(self.identity)+'/search',{})
+                    self.assertIn(response.status_code,(400,403,404));self.assertNotIn('items',response.get_json());submit.assert_not_called()
+                with self.db:
+                    self.db.execute('UPDATE gather_user SET is_admin=1 WHERE id=1')
+                    self.db.execute('UPDATE acquisition_job SET detached=0 WHERE id=?',(self.identity,))
+                ContentPolicies(self.db).save(1,{'allowedKinds':['movie','book']})
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         self.url='https://fixture.example.invalid';self.config={'data_dir':str(self.root),'public_url':self.url,'session_secret':secrets.token_urlsafe(40),'owner':{'username':'Fictional owner'},'disable_background':True,

@@ -166,7 +166,7 @@ class Library:
         if previous:
             stored=json.loads(previous[0])
             if kind in ('movie','tv','anime'):
-                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons'):
+                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears'):
                     if key not in metadata and key in stored:metadata[key]=stored[key]
             for key in ('seriesRef','seriesPosition','wantedEdition','editions','nativeSource','requiresMature'):
                 if metadata.get(key) is None and stored.get(key) is not None:metadata[key]=stored[key]

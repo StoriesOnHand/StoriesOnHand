@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.2.4-beta.13",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "The version picker keeps its layout when changing titles, episodes or result filters, and ignores stale responses after navigation.",
+        "Failed-only cached versions trigger a fresh search. Manual refresh checks up to four title, alias and language queries without bypassing matching rules.",
+        "Movie matching uses verified original and regional theatrical years, while excluding later re-releases. Permission changes during searches are checked before returning results."
+      ]
+    },
+    {
       "version": "0.2.4-beta.12",
       "date": "2026-11-30",
       "severity": "normal",
@@ -34,8 +44,8 @@
       "date": "2026-11-29",
       "severity": "normal",
       "changes": [
-        "The first fallback warning is now logged even during the server’s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
-        "A deterministic early-boot regression covers the case found by GitHub’s first Linux run."
+        "The first fallback warning is now logged even during the server\u2019s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
+        "A deterministic early-boot regression covers the case found by GitHub\u2019s first Linux run."
       ]
     },
     {
@@ -66,7 +76,7 @@
       "date": "2026-11-29",
       "severity": "normal",
       "changes": [
-        "The full-name sidebar logo now matches the approved SH mark’s blue.",
+        "The full-name sidebar logo now matches the approved SH mark\u2019s blue.",
         "A visible reveal plays when pinned navigation first loads and when it is opened, including cold artwork loads.",
         "Collapse works immediately while the pointer is over navigation; keyboard access and reduced-motion preferences are respected."
       ]

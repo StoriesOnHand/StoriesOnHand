@@ -389,6 +389,15 @@ class Engine:
                 db.execute('UPDATE acquisition_release SET payload=? WHERE id=?',(json.dumps(release),row['id']))
 
     def ensure_runtime(self,db,job,item):
+        if self.catalog is not None and item['kind']=='movie' and item.get('provider')=='tmdb' and 'releaseYears' not in item:
+            from .catalog import CatalogUnavailable
+            try:details=self.catalog.details(item)
+            except CatalogUnavailable:details={} # Keep the strict existing identity during a catalog outage.
+            identity={key:details[key] for key in ('originalYear','releaseYears') if key in details}
+            if identity:
+                stored=json.loads(db.execute('SELECT metadata FROM catalog WHERE id=?',(job['catalog_id'],)).fetchone()[0]);stored.update(identity)
+                with db:db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(stored),job['catalog_id']))
+                item=dict(item,**identity)
         if item['kind'] not in ('movie','tv','anime') or not item.get('_quality',{}).get('videoPolicy',{}).get('sizes'):return item
         unit=json.loads(job['unit'])
         if unit.get('_pack'):return item
@@ -591,7 +600,8 @@ class Engine:
                 self.dispatch(db,job,eligible[0]['id']);return
             jobs.update(job['id'],state='searching',message='Finding the best matching copy through Prowlarr')
             expected_state='searching'
-            releases,responded=self.services.search(item,unit)
+            rejected={row[0] for row in db.execute('SELECT fingerprint FROM acquisition_release WHERE job_id=? AND rejected=1',(job['id'],))}
+            releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
             if superseded():return
             jobs.releases(job['id'],releases)
             eligible=[r for r in jobs.choices(job['id']) if r['assessment']['eligible']]
@@ -634,7 +644,8 @@ class Engine:
             if job['state']=='expanded':raise ValueError('Choose an episode first.')
             item=self.ensure_runtime(db,job,self.with_profile(db,self.item(db,job)))
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
-            releases,responded=self.services.search(item,json.loads(job['unit']))
+            self.reassess(db,job,item)
+            releases,responded=self.services.search(item,json.loads(job['unit']),broaden=True)
             Jobs(db).releases(job_id,releases)
             choices=Jobs(db).choices(job_id)
             return {'items':choices,'respondingProviders':responded,'matching':sum(r['assessment']['identityMatches'] for r in choices),

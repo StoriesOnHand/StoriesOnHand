@@ -7,6 +7,12 @@ import unittest
 
 class BrowserAccountStateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
+    def test_version_picker_races(self):
+        result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_version_picker.cjs'))],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
     def test_account_changes_and_calendar_dates(self):
         result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_account_state.cjs'))],
                                 capture_output=True, text=True, timeout=30)
