@@ -9,7 +9,8 @@
         "Find previously available subtitles again when their external files disappear, while keeping confirmed embedded tracks.",
         "Keep external subtitles that arrive during a provider download, even when they use a different format.",
         "Reduce repeat provider calls for titles that keep returning no results.",
-        "Show a clear empty state for unmatched chapter titles without hiding reading-source outages."
+        "Show a clear empty state for unmatched chapter titles without hiding reading-source outages.",
+        "Show when some or all Prowlarr release feeds are unavailable, without interrupting scheduled title searches."
       ]
     },
     {

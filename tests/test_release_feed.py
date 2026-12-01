@@ -116,6 +116,24 @@ class ReleaseFeedTests(unittest.TestCase):
             with patch('storiesonhand_web.release_feed.sources') as discover:self.engine.release_feed.tick()
             self.assertFalse(discover.called)
 
+    def test_feed_discovery_outage_stays_visible_until_a_successful_refresh(self):
+        feed=self.engine.release_feed
+        def status():
+            return json.loads(self.db.execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone()[0])
+        with patch('storiesonhand_web.release_feed.sources',side_effect=ServiceError('unavailable')) as discovery:
+            feed.tick()
+            self.assertIn('unavailable',status()['message'])
+            feed.last_status=0
+            feed.tick()
+            discovery.assert_called_once()
+            self.assertIn('unavailable',status()['message'])
+            self.assertNotIn('No RSS-enabled',status()['message'])
+        feed.last_discovery=feed.last_status=0
+        self.fixture_tick()
+        self.assertEqual(status()['failedSources'],0)
+        self.assertEqual(status()['respondingSources'],1)
+        self.assertIn('Monitoring',status()['message'])
+
     def test_failed_copy_is_not_requeued_and_cached_feeds_do_not_refetch_each_tick(self):
         self.fixture_tick();release_id=self.jobs.choices(self.job)[0]['id'];self.jobs.reject(self.job,release_id)
         self.jobs.update(self.job,state='waiting')
@@ -167,6 +185,10 @@ class ReleaseFeedTests(unittest.TestCase):
         self.assertEqual(self.jobs.summary(request)['state'],'retrying')
         self.assertEqual(len(self.jobs.choices(identity)),1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM diagnostic_problem WHERE code='feed.failed'").fetchone()[0],1)
+        status=json.loads(self.db.execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone()[0])
+        self.assertEqual(status['failedSources'],1)
+        self.assertEqual(status['respondingSources'],1)
+        self.assertIn('1 of 2',status['message'])
 
     def test_feature_defaults_off_and_invalid_toggle_fails(self):
         with closing(sqlite3.connect(':memory:')) as db:
