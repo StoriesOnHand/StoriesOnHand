@@ -29,6 +29,34 @@ class InventoryTests(unittest.TestCase):
    def json(self):return {'Items':self.items,'TotalRecordCount':len(self.items)}
   with patch('storiesonhand_web.inventory.requests.get',side_effect=[Response(parents),Response(episodes)]):rows=self.inventory.media('jellyfin')
   self.assertEqual(len(rows),2);self.assertIn('tmdb:movie:12',rows[0][1]['refs']);self.assertIn('tmdb:anime:34:s01e02',rows[1][1]['refs'])
+ def test_unreadable_reading_subfolder_preserves_only_its_snapshot(self):
+  import os
+  books=self.library/'Reading'
+  locked=books/'Locked'
+  locked.mkdir(parents=True)
+  new=books/'New.cbz'
+  with ZipFile(new,'w') as archive:archive.writestr('ComicInfo.xml','<ComicInfo><Title>New fixture</Title></ComicInfo>')
+  self.config['library_inventory'].update(path_mappings={},reading_roots=[{'kind':'comic','path':str(books)}])
+  unavailable=locked/'Unavailable.cbz'
+  deleted=books/'Deleted.cbz'
+  with closing(self.inventory.connection()) as db,db:
+   for path in (unavailable,deleted):
+    report={'kind':'comic','title':path.stem,'authors':[],'paths':[str(path)],'refs':[]}
+    db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('reading',str(path),json.dumps(report)))
+  original=os.scandir
+  def scandir(path):
+   if Path(path)==locked:raise PermissionError('Fictional permission error')
+   return original(path)
+  with patch('storiesonhand_web.inventory.os.scandir',side_effect=scandir):self.assertTrue(self.inventory.sync())
+  with closing(self.inventory.connection()) as db:
+   self.assertEqual({row[0] for row in db.execute("SELECT identity FROM inventory_item WHERE source='reading'")},{str(new),str(unavailable)})
+   self.assertEqual(db.execute("SELECT ok,count FROM inventory_status WHERE source='reading'").fetchone(),(0,2))
+   self.assertIsNotNone(db.execute("SELECT 1 FROM diagnostic_problem WHERE code='inventory.reading_partial'").fetchone())
+  self.assertTrue(self.inventory.sync())
+  with closing(self.inventory.connection()) as db:
+   self.assertEqual(db.execute("SELECT identity FROM inventory_item WHERE source='reading'").fetchall(),[(str(new),)])
+   self.assertEqual(db.execute("SELECT ok,count FROM inventory_status WHERE source='reading'").fetchone(),(1,1))
+
  def test_failed_refresh_retains_previous_snapshot_without_diagnostics(self):
   with closing(sqlite3.connect(self.inventory.database)) as db,db:db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('jellyfin','old',json.dumps({'kind':'movie','refs':['tmdb:movie:1'],'paths':[]})))
   with patch.object(self.inventory,'media',side_effect=ValueError('Private diagnostic')):self.inventory.sync()

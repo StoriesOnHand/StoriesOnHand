@@ -253,14 +253,21 @@ class LibraryInventory:
      if not Path(path).is_symlink() and {'kind':kind,'path':path} not in roots:roots.append({'kind':kind,'path':path})
   return roots
 
- def books(self):
+ def books(self,*,on_denied=None):
   result=[];seen=set();visited=0;deadline=time.monotonic()+45
   approved=[Path(self.config.get('engine',{}).get(name,default)).resolve() for name,default in (('library_root','/library'),('existing_root','/existing'))]
   roots=[]
   for entry in self.reading_roots():
    if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
    root=Path(entry['path']).resolve()
-   if not any(root.is_relative_to(parent) for parent in approved) or not root.is_dir():continue
+   if not any(root.is_relative_to(parent) for parent in approved):continue
+   try:
+    if not root.is_dir():continue
+    if not os.access(root,os.R_OK|os.X_OK):
+     raise PermissionError('Reading library directory is inaccessible')
+   except PermissionError:
+    if on_denied is None:raise
+    on_denied(root);continue
    if '.storiesonhand-recycle' in root.parts:continue
    roots.append((entry,root))
    if entry['kind']=='book' and (root/'metadata.db').exists():
@@ -270,15 +277,19 @@ class LibraryInventory:
       if len(seen)>=30000:raise ValueError('Reading inventory limit')
       seen.add(identity);result.append((identity,record))
   for entry,root in roots:
-   for path in self.reading_files(root,deadline=deadline):
+   for path in self.reading_files(root,deadline=deadline,on_denied=on_denied):
     visited+=1
     if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
     if path.is_symlink() or not path.is_file():continue
-    if entry['kind']=='audiobook' and path.name=='metadata.json' and path.stat().st_size<512000:
+    if entry['kind']=='audiobook' and path.name=='metadata.json':
      try:
+      if path.stat().st_size>=512000:continue
       data=json.loads(path.read_text(encoding='utf-8'));data=data.get('metadata',data)
       files=[str(p) for p in path.parent.iterdir() if p.suffix.lower() in ('.m4b','.mp3','.flac','.m4a') and p.is_file() and not p.is_symlink()]
       if files and data.get('title'):result.append((str(path),{'kind':'audiobook','title':data['title'],'authors':data.get('authors',[]),'isbn':[str(data['isbn'])] if data.get('isbn') else [],'refs':[],'paths':files}))
+     except PermissionError:
+      if on_denied is None:raise
+      on_denied(path.parent)
      except Exception:pass
      continue
     if path.suffix.lower() not in ('.epub','.cbz'):continue
@@ -287,22 +298,44 @@ class LibraryInventory:
     if len(seen)>=30000:raise ValueError('Reading inventory limit')
     seen.add(str(path))
     try:record=bibliographic(path,entry['kind'])
+    except PermissionError:
+     if on_denied is None:raise
+     on_denied(path);continue
     except Exception:continue
     if record:result.append((str(path),record))
   return result
 
  @staticmethod
- def reading_files(root,*,deadline=None):
+ def reading_files(root,*,deadline=None,on_denied=None):
   if '.storiesonhand-recycle' in root.parts:return
   visited=0;deadline=deadline if deadline is not None else time.monotonic()+45;pending=[root]
   while pending:
-   with os.scandir(pending.pop()) as entries:
-    for entry in entries:
-     visited+=1
-     if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
-     if entry.name=='.storiesonhand-recycle' or entry.is_symlink():continue
-     if entry.is_dir(follow_symlinks=False):pending.append(Path(entry.path))
-     elif entry.is_file(follow_symlinks=False):yield Path(entry.path)
+   directory=pending.pop()
+   try:
+    with os.scandir(directory) as entries:
+     for entry in entries:
+      visited+=1
+      if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
+      if entry.name=='.storiesonhand-recycle' or entry.is_symlink():continue
+      if entry.is_dir(follow_symlinks=False):pending.append(Path(entry.path))
+      elif entry.is_file(follow_symlinks=False):yield Path(entry.path)
+   except PermissionError:
+    if on_denied is None:raise
+    on_denied(directory)
+
+ @staticmethod
+ def keep_unreadable_reading(db,rows,denied):
+  if not denied:return rows
+  fresh=dict(rows)
+  for identity,encoded in db.execute("SELECT identity,payload FROM inventory_item WHERE source='reading'"):
+   if identity in fresh:continue
+   record=json.loads(encoded)
+   for value in record.get('paths',[]):
+    path=Path(value)
+    if path in denied or any(parent in denied for parent in path.parents):
+     fresh[identity]=record
+     break
+  return list(fresh.items())
 
  def sync(self):
   if not self.lock.acquire(blocking=False):return False
@@ -317,19 +350,24 @@ class LibraryInventory:
    if active(self.config):sources.append('audiobookshelf')
    for source in sources:
     if source in video and video_done and selection!='all':continue
-    try:rows=self.manifest() if source=='manifest' else self.books() if source=='reading' else Audiobookshelf(self.config).inventory(self) if source=='audiobookshelf' else self.media(source);ok=True
+    denied=set()
+    try:rows=self.manifest() if source=='manifest' else self.books(on_denied=denied.add) if source=='reading' else Audiobookshelf(self.config).inventory(self) if source=='audiobookshelf' else self.media(source);ok=True
     except Exception as error:
      rows=[];ok=False
      from .diagnostics import Diagnostics
      Diagnostics(self.database).record('inventory.failed',error,component=source if source in ('plex','emby','jellyfin') else 'inventory',action='inventory')
     with closing(self.connection()) as db,db:
      if ok:
+      if denied:rows=self.keep_unreadable_reading(db,rows,denied)
       db.execute('DELETE FROM inventory_item WHERE source=?',(source,))
       db.executemany('INSERT INTO inventory_item VALUES(?,?,?)',[(source,identity,json.dumps(record)) for identity,record in rows])
       if source in video and selection!='all':
        for other in ('plex','emby','jellyfin'):
         if other!=source:db.execute('DELETE FROM inventory_item WHERE source=?',(other,))
-     db.execute('INSERT INTO inventory_status VALUES(?,?,?,?) ON CONFLICT(source) DO UPDATE SET ok=excluded.ok,checked_at=excluded.checked_at,count=excluded.count',(source,int(ok),datetime.now(timezone.utc).isoformat(),len(rows)))
+     db.execute('INSERT INTO inventory_status VALUES(?,?,?,?) ON CONFLICT(source) DO UPDATE SET ok=excluded.ok,checked_at=excluded.checked_at,count=excluded.count',(source,int(ok and not denied),datetime.now(timezone.utc).isoformat(),len(rows)))
+    if ok and denied:
+     from .diagnostics import Diagnostics
+     Diagnostics(self.database).record('inventory.reading_partial',component='inventory',action='inventory')
     if ok and source in video:video_done=True
    self.reload();return True
   finally:self.lock.release()
