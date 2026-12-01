@@ -19,8 +19,8 @@ The upstream links describe the workflows used for comparison. The named tests e
 
 | Manager | What to exercise in Stories on Hand | Difference to check on your server |
 | --- | --- | --- |
-| [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Whole-library moves have a read-only preview. Verified video titles can move between writable folders on the same filesystem. Interactive import is limited to approved staging paths and known acquisition jobs. Video list intake covers TMDB, Trakt and IMDb. |
-| [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Separate requests support parallel cuts at the same quality. Verified title relocation is implemented on one filesystem. Whole-library and cross-filesystem relocation remain gaps. |
+| [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Whole-library moves have a read-only preview. Verified video titles can move between approved writable folders, including across filesystems. Interactive import is limited to approved staging paths and known acquisition jobs. Video list intake covers TMDB, Trakt and IMDb. |
+| [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Separate requests support parallel cuts at the same quality. Cross-volume title transfers verify copies before removing originals. Whole-library execution remains a gap. |
 | [Seerr](https://docs.seerr.dev/using-seerr/users/editing-users/) | Import matched users’ history, test another member’s visibility and apply separate rolling title limits per category and member. See `test_history_migration`, `test_request_visibility` and `test_request_policy_api`. | TV allowance counts shows. Explore and Where to watch use account-level defaults for language and streaming country. Local members sign in after accepting administrator invitations. Administrators can update delegated permissions for several members together. |
 | [Bazarr](https://wiki.bazarr.media/Additional-Configuration/Settings/Subtitles/) | Search a missing or removed subtitle, preview cleanup, skip a wrong release and restore it. See `test_subtitles`, `test_subtitle_timing` and `test_subtitle_routes`. | Existing SRT files can be previewed, retimed and downloaded as corrected copies. Repeated misses are retried less often. Automatic upgrades, speech recognition, translation and broader provider coverage remain gaps. |
 | [Shelfmark](https://github.com/calibrain/shelfmark) | Import matched history, check editions, Calibre inventory and transfer a private reading shelf. See `test_reading_history`, `test_reading_identity`, `test_calibre_inventory` and `test_reading_shelves`. | Numeric Hardcover lists can opt into ebook requests. Hardcover reading-status shelves, additional sources and OIDC/proxy/Calibre-Web authentication remain gaps. |
@@ -28,9 +28,10 @@ The upstream links describe the workflows used for comparison. The named tests e
 
 [Chaptarr](https://github.com/Chaptarr/chaptarr) and Readarr are book-management
 references. Stories on Hand already matches books by work and edition, monitors
-series and author collections, validates EPUBs and exposes audiobook format and
-recording preferences. Automated audiobook conversion and tagging coverage still
-differ. The upstream Chaptarr roadmap also includes planned workflows; compare
+series and author collections, validates EPUBs and offers opt-in conversion of
+new MP3/FLAC imports into chaptered M4Bs. Existing-library audio edits, automatic
+cover embedding and other conversion formats remain separate. The upstream
+Chaptarr roadmap also includes planned workflows; compare
 published features separately from its roadmap. See
 [edition matching, series monitoring and delivery boundaries](docs/READING_ENGINE.md).
 Prowlarr, download clients, media servers and readers remain connected backends.

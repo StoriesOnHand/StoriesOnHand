@@ -14,19 +14,58 @@ function mountLocalInvitations(container){
   panel.className='setup-panel member-permissions';
   panel.innerHTML=`<summary><strong>Local member sign-in</strong></summary><div class="panel-body"><form>
     <label>Action<select name="mode"><option value="invite">Invite a member</option><option value="reset">Create a password reset code</option></select></label>
-    <label>Username<input name="username" autocomplete="off" maxlength="64" minlength="3" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{2,63}"></label>
+    <label>Username<input name="username" autocomplete="off" maxlength="64" minlength="3" required pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{2,63}"></label>
+    <datalist id="local-reset-usernames"></datalist>
     <label data-display-name>Display name<input name="displayName" autocomplete="off" maxlength="80" required></label>
     <button class="secondary">Create one-time code</button>
-    <p role="status"></p></form><div data-local-invitation-output></div></div>`;
+    <p role="status"></p></form><div data-local-invitation-output></div><div data-invitation-list></div></div>`;
   container.prepend(panel);
   const form=panel.querySelector('form'),status=form.querySelector('[role=status]'),output=panel.querySelector('[data-local-invitation-output]');
+  const pending=panel.querySelector('[data-invitation-list]');
+  let refreshVersion=0;
+  async function refreshPending(){
+    const current=++refreshVersion;
+    try{
+      const data=await api('/api/admin/local-invitations');
+      if(!panel.isConnected||!panel.open||current!==refreshVersion)return;
+      const names=form.querySelector('datalist');names.replaceChildren();
+      for(const member of data.resetAccounts||[]){
+        const option=document.createElement('option');option.value=member.username;option.label=member.displayName;names.append(option);
+      }
+      pending.replaceChildren();
+      if(!data.items.length)return;
+      const heading=document.createElement('h3');heading.textContent='Pending codes';pending.append(heading);
+      for(const item of data.items){
+        const row=document.createElement('div');row.className='provider-row';
+        row.innerHTML='<div><strong></strong><p class="subtle"></p></div><button type="button" class="secondary">Revoke code</button>';
+        row.querySelector('strong').textContent=item.displayName+' · '+item.username;
+        row.querySelector('p').textContent=(item.reset?'Password reset':'Invitation')+' · expires '+new Date(item.expiresAt*1000).toLocaleString();
+        const button=row.querySelector('button');
+        button.onclick=async()=>{
+          button.disabled=true;
+          try{
+            const result=await api('/api/admin/local-invitations/revoke',{method:'POST',body:{username:item.username,expiresAt:item.expiresAt}});
+            if(output.dataset.username===item.username)output.replaceChildren();
+            status.textContent=result.message;
+          }catch(error){status.textContent=error.message;}
+          finally{button.disabled=false;await refreshPending();}
+        };
+        pending.append(row);
+      }
+    }catch(error){if(panel.isConnected&&panel.open&&current===refreshVersion)status.textContent=error.message;}
+  }
   form.elements.mode.onchange=()=>{
     const reset=form.elements.mode.value==='reset';
+    if(reset)form.elements.username.setAttribute('list','local-reset-usernames');
+    else form.elements.username.removeAttribute('list');
     form.elements.displayName.required=!reset;
     form.querySelector('[data-display-name]').hidden=reset;
     output.replaceChildren();status.textContent='';
   };
-  panel.addEventListener('toggle',()=>{if(!panel.open){output.replaceChildren();status.textContent='';}});
+  panel.addEventListener('toggle',()=>{
+    if(panel.open){refreshPending();return;}
+    ++refreshVersion;pending.replaceChildren();output.replaceChildren();status.textContent='';
+  });
   form.onsubmit=async event=>{
     event.preventDefault();const button=form.querySelector('button');button.disabled=true;output.replaceChildren();
     try{
@@ -37,8 +76,10 @@ function mountLocalInvitations(container){
       if(!panel.isConnected||!panel.open)return;
       status.textContent='One-time code expires in 24 hours.';
       output.innerHTML='<label>Code<input readonly autocomplete="off"></label><p class="subtle">Share the code privately. The member opens Accept an invitation on the sign-in page and chooses their password.</p>';
+      output.dataset.username=result.username;
       output.querySelector('input').value=result.code;
       output.querySelector('input').select();
+      await refreshPending();
     }catch(error){if(panel.isConnected)status.textContent=error.message;}
     finally{button.disabled=false;}
   };

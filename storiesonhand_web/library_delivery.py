@@ -31,9 +31,18 @@ class LibraryDelivery:
             return Path(value).resolve()
         return Path(self.options.get('test_library', '/testing')).resolve()
 
-    def folder(self, item):
+    def direct_root(self):
+        key,default=('library_root',None) if self.enabled else ('test_library','/testing')
+        value=self.options.get(key,default)
+        if not value:raise ServiceError('Configure the library mount before importing.')
+        path=Path(value)
+        if not path.is_absolute() or path.resolve()!=path:
+            raise ServiceError('The conversion destination is not an approved, direct library folder.')
+        return path
+
+    def folder(self, item, *, direct=False):
         if not self.enabled:
-            return self.root
+            return self.direct_root() if direct else self.root
         database = Path(self.config.get('data_dir', '/data')) / 'gather.sqlite3'
         with closing(sqlite3.connect(database)) as db:
             from storiesonhand_core.profiles import library_folder,scan_only_path
@@ -41,16 +50,26 @@ class LibraryDelivery:
             if folder and scan_only_path(db,folder['path']):raise ServiceError('This folder is scan-only. Choose an explicitly enabled new-import destination in Library folders.')
         if folder is None:
             raise ServiceError('Configure one matching library folder in Settings before importing.')
-        path = Path(folder['path']).resolve()
-        approved = [Path(value).resolve() for value in self.options.get('library_write_roots', [])]
-        if not path.is_relative_to(self.root) or not any(path.is_relative_to(root) for root in approved):
+        declared=Path(folder['path'])
+        declarations=[Path(value) for value in self.options.get('library_write_roots', [])]
+        if direct:
+            root=self.direct_root()
+            if not declared.is_absolute() or declared.resolve()!=declared:
+                raise ServiceError('The conversion destination is not an approved, direct library folder.')
+            path=declared
+            approved=[p for p in declarations if p.is_absolute() and p.resolve()==p]
+        else:
+            root=self.root
+            path=declared.resolve()
+            approved=[p.resolve() for p in declarations]
+        if not path.is_relative_to(root) or not any(path.is_relative_to(parent) for parent in approved):
             raise ServiceError('The library folder is outside the approved writable mounts.')
-        if not self.root.is_dir() or not any(root.is_dir() and path.is_relative_to(root) for root in approved):
+        if not root.is_dir() or not any(parent.is_dir() and path.is_relative_to(parent) for parent in approved):
             raise ServiceError('The writable library mount is unavailable. No folders were created.')
         if not path.is_dir():
             if path.exists() or not self.naming['createMissingFolders']:
                 raise ServiceError('The configured library folder is not available. Check its mount and permissions.')
-            path.mkdir(parents=True, exist_ok=True)
+            if not direct:path.mkdir(parents=True, exist_ok=True)
         return path
 
     def request_library(self, db, request_id, item):
@@ -76,14 +95,14 @@ class LibraryDelivery:
                 if matches:labels.add(max(matches,key=lambda pair:len(pair[1].parts))[0])
         return ' · '.join(sorted(labels)) if labels else fallback
 
-    def destination(self, item, job, *, chapter=False):
-        root = self.root
+    def destination(self, item, job, *, chapter=False, direct=False):
+        root = self.direct_root() if direct else self.root
         if not self.enabled:
             path = root / str(item['destination']) / (component(item['title'])+'-'+str(job['catalog_id']))
             if not chapter:
                 path = path / ('release-'+str(job['selected_release']))
         else:
-            base = self.folder(item)
+            base = self.folder(item,direct=direct)
             title = component(item['title'])
             unit = json.loads(job.get('unit') or '{}')
             if item['kind'] in ('movie', 'tv', 'anime'):

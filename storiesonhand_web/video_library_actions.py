@@ -1,6 +1,9 @@
 """Previewed no-overwrite video renames and opt-in retirement of owned upgrades."""
 from pathlib import Path
 import hashlib,json,os,re,secrets,time
+import errno
+import shutil
+import stat
 from contextlib import contextmanager
 from functools import wraps
 from .library_delivery import LibraryDelivery
@@ -10,6 +13,10 @@ from .services import ServiceError
 SCHEMA='''CREATE TABLE IF NOT EXISTS video_file_plan(
  id TEXT PRIMARY KEY,actor_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,title TEXT NOT NULL,
  operation TEXT NOT NULL,manifest TEXT NOT NULL,expires REAL NOT NULL,state TEXT NOT NULL);'''
+
+
+class TransferUnavailable(ServiceError):
+    """Expected local condition that is safe to show after verified rollback."""
 
 
 def digest(path):
@@ -222,8 +229,6 @@ class VideoLibraryActions:
                 raise ServiceError('Choose separate source and destination folders.')
             relative=source.relative_to(original)
             target=destination/relative
-            if source.stat().st_dev!=destination.stat().st_dev:
-                raise ServiceError('These files are on different filesystems. Choose a destination on the same filesystem.')
             files=[(source,target)]
             files.extend((path,target.parent/path.name) for path,_ in self.engine.subtitle_files(source))
             sidecar=source.with_suffix('.nfo')
@@ -241,6 +246,8 @@ class VideoLibraryActions:
                 row=self._entry(old,new,plan,len(manifest))
                 row['moveFolder']=destination_id
                 row['moveRoot']=str(destination)
+                row['copyStage']=str(new.with_name('.stories-transfer-'+plan+'-'+str(len(manifest))).relative_to(self.root))
+                row['crossDevice']=old.stat().st_dev!=self._existing_parent(new).stat().st_dev
                 manifest.append(row)
         self._idle([self.root/r['source'] for r in manifest])
         self._authorize(principal,catalog_id,item,manifest)
@@ -249,14 +256,22 @@ class VideoLibraryActions:
         return {'planId':plan,'title':item['title'],'files':[{'from':r['source'],'to':r['target'],'bytes':r['fingerprint'][2]} for r in manifest],
                 'fileCount':len(manifest),'hasMore':more,'canApply':bool(manifest),
                 'message':'Move these verified video files and their matching sidecars. Filenames are kept. Future imports follow your request settings.'+
+                (' Files crossing filesystems are copied and verified before the originals are removed.' if any(r['crossDevice'] for r in manifest) else '')+
                 (' Preview again after this batch for the remaining files.' if more else '')}
+
+    def _existing_parent(self,path):
+        parent=path.parent
+        while parent!=self.root and not parent.is_dir():parent=parent.parent
+        return parent
 
     def _parent(self,relative,create=False):
         fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
             for part in Path(relative).parts[:-1]:
                 if create:
-                    try:os.mkdir(part,0o755,dir_fd=fd)
+                    try:
+                        os.mkdir(part,0o755,dir_fd=fd)
+                        os.fsync(fd)
                     except FileExistsError:pass
                 child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd);os.close(fd);fd=child
             return fd
@@ -277,14 +292,81 @@ class VideoLibraryActions:
             destination.parent.mkdir(parents=True,exist_ok=True);self._path(target,exists=False)
             os.link(self.root/source,destination,follow_symlinks=False)
 
-    def _unlink(self,relative,*,authorize=None):
+    def _unlink(self,relative,*,authorize=None,expected=None):
         path=self._path(relative)
+        if expected is None:expected=fingerprint(path)
         if authorize:
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
                 authorize()
-                LibraryRemoval.unlink_verified(self.root,relative,fingerprint(path),check=authorize)
-        else:LibraryRemoval.unlink_verified(self.root,relative,fingerprint(path))
+                LibraryRemoval.unlink_verified(self.root,relative,expected,check=authorize,sync_directory=True)
+        else:LibraryRemoval.unlink_verified(self.root,relative,expected,sync_directory=True)
+
+    def _copied_stage(self,row):
+        name=row.get('copyStage')
+        if not name:return None
+        candidate=self.root/name
+        if not os.path.lexists(candidate):return None
+        path=self._path(name)
+        if fingerprint(path)[:2]!=row.get('copyIdentity'):
+            raise ServiceError('An unverified transfer file was kept for administrator review.')
+        return path
+
+    def _copy_target(self,plan,manifest,row,authorize):
+        staged=self._path(row['copyStage'],exists=False)
+        if shutil.disk_usage(self._existing_parent(staged)).free<row['fingerprint'][2]:
+            raise TransferUnavailable('The destination does not have enough free space. The original files were kept.')
+        if authorize:authorize()
+        # Linux opens both parents without following directory symlinks. A
+        # completed destination name is always a no-clobber hard link.
+        with self._transfer_open(row['stage'],row['copyStage']) as (reader,writer):
+            info=os.fstat(writer.fileno())
+            row['copyIdentity']=[info.st_dev,info.st_ino]
+            with self.db:
+                self.db.execute("UPDATE video_file_plan SET manifest=? WHERE id=? AND state='executing'",(json.dumps(manifest),plan))
+            source_info=os.fstat(reader.fileno())
+            if (not stat.S_ISREG(source_info.st_mode) or
+                    [source_info.st_dev,source_info.st_ino,source_info.st_size]!=row['fingerprint'][:3]):
+                raise ServiceError('The source changed before copying.')
+            copied=0;checksum=hashlib.sha256();last_check=time.monotonic()
+            for block in iter(lambda:reader.read(1024*1024),b''):
+                copied+=len(block)
+                if copied>row['fingerprint'][2] or self.engine.stop.is_set():
+                    raise ServiceError('The file changed or the server shut down while copying.')
+                if authorize and time.monotonic()-last_check>=1:
+                    authorize();last_check=time.monotonic()
+                writer.write(block);checksum.update(block)
+            writer.flush()
+            if hasattr(os,'fchmod'):
+                os.fchmod(writer.fileno(),stat.S_IMODE(source_info.st_mode)&0o666)
+            if os.utime in os.supports_fd:
+                os.utime(writer.fileno(),ns=(source_info.st_atime_ns,source_info.st_mtime_ns))
+            os.fsync(writer.fileno())
+            if copied!=row['fingerprint'][2] or checksum.hexdigest()!=row['sha256']:
+                raise ServiceError('The copied file could not be verified.')
+        if authorize:authorize()
+        if digest(self._copied_stage(row))!=row['sha256']:
+            raise ServiceError('The copied file did not pass a read-back comparison.')
+        self._link(row['copyStage'],row['target'])
+
+    @contextmanager
+    def _transfer_open(self,source,target):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            flags=getattr(os,'O_NOFOLLOW',0)
+            src,dst=self._path(source),self._path(target,exists=False)
+            if os.open in os.supports_dir_fd and flags:
+                src_fd=self._parent(source);stack.callback(os.close,src_fd)
+                dst_fd=self._parent(target,True);stack.callback(os.close,dst_fd)
+                open_source=lambda:os.open(src.name,os.O_RDONLY|flags|os.O_NONBLOCK,dir_fd=src_fd)
+                open_target=lambda:os.open(dst.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|flags,0o600,dir_fd=dst_fd)
+            else:
+                dst.parent.mkdir(parents=True,exist_ok=True);self._path(target,exists=False)
+                open_source=lambda:os.open(src,os.O_RDONLY|flags)
+                open_target=lambda:os.open(dst,os.O_WRONLY|os.O_CREAT|os.O_EXCL|flags,0o600)
+            reader=stack.enter_context(os.fdopen(open_source(),'rb'))
+            writer=stack.enter_context(os.fdopen(open_target(),'wb'))
+            yield reader,writer
 
     def _rollback(self,manifest):
         # Restore original names first; a playback-status outage must never keep
@@ -299,11 +381,23 @@ class VideoLibraryActions:
         self._idle([self.root/r['target'] for r in manifest if r['target'] and (self.root/r['target']).exists()])
         for row in reversed(manifest):
             stage=self.root/row['stage'];target=self.root/row['target'] if row['target'] else None
-            if not stage.exists():continue
-            if target and target.exists():
-                if not target.samefile(stage):raise ServiceError('A target filename changed during recovery; nothing was overwritten.')
-                self._unlink(row['target'])
-            self._unlink(row['stage'])
+            copied=self._copied_stage(row)
+            if not stage.exists() and not copied:continue
+            if copied:
+                # An operator, cleanup service or changed mount may remove the
+                # original hard-link stage. Keep the transfer copy unless a
+                # verified original still exists, including after a restart.
+                if not stage.exists():raise ServiceError('The original stage is missing. Both destination copies were kept for review.')
+                original=self._path(row['source'])
+                if fingerprint(original)[:2]!=row['fingerprint'][:2] or digest(original)!=row['sha256']:
+                    raise ServiceError('The original could not be verified. Both destination files were kept for review.')
+            owner=copied or stage
+            if target and os.path.lexists(target):
+                observed=fingerprint(self._path(row['target']))
+                if observed[:2]!=fingerprint(owner)[:2]:raise ServiceError('A target filename changed during recovery; nothing was overwritten.')
+                self._unlink(row['target'],expected=observed)
+            if copied:self._unlink(row['copyStage'],expected=fingerprint(copied))
+            if stage.exists():self._unlink(row['stage'])
 
     @exclusive
     def recover(self):
@@ -314,7 +408,25 @@ class VideoLibraryActions:
                 if row['state']=='executing':self._rollback(manifest)
                 else:
                     for entry in manifest:
+                        copied=self._copied_stage(entry)
                         stage=self.root/entry['stage']
+                        if copied:
+                            observed=fingerprint(copied)
+                            if digest(copied)!=entry['sha256']:raise ServiceError('A staged transfer changed and was kept for administrator review.')
+                            # Keep the staged copy if the committed destination
+                            # was moved or replaced outside this application.
+                            target=self._path(entry['target'])
+                            if fingerprint(target)[:2]!=observed[:2]:raise ServiceError('The completed destination changed. The verified transfer copy was kept.')
+                            self._unlink(entry['copyStage'],expected=observed)
+                        if stage.exists() and entry['target']:
+                            # Recovery may resume after deleting the transfer
+                            # stage, so validate the published file independently.
+                            target=self._path(entry['target'])
+                            expected=entry.get('copyIdentity') or entry['fingerprint'][:2]
+                            current=fingerprint(target)
+                            intact=(current[:4]==observed[:4] if copied else digest(target)==entry['sha256'])
+                            if current[:2]!=expected or not intact:
+                                raise ServiceError('The completed destination could not be verified. The original stage was kept.')
                         if stage.exists():
                             if digest(self.guard.safe(stage))!=entry['sha256']:raise ServiceError('A staged file changed and was kept for administrator review.')
                             self._unlink(entry['stage'])
@@ -326,7 +438,7 @@ class VideoLibraryActions:
         for row in manifest:
             source=self._path(row['source'])
             if fingerprint(source)!=row['fingerprint'] or digest(source)!=row['sha256']:raise ServiceError('A file changed after preview. Preview again; nothing was changed.')
-            if (self.root/row['stage']).exists() or row['target'] and self._path(row['target'],exists=False).exists():raise ServiceError('An operation filename already exists. Nothing was overwritten.')
+            if any(os.path.lexists(self._path(name,exists=False)) for name in (row['stage'],row['target'],row.get('copyStage')) if name):raise ServiceError('An operation filename already exists. Nothing was overwritten.')
         self._idle([self.root/r['source'] for r in manifest])
         if authorize:authorize()
         with self.db:
@@ -337,7 +449,15 @@ class VideoLibraryActions:
                 if authorize:authorize()
                 self._link(row['source'],row['stage'])
                 if not self._path(row['source']).samefile(self._path(row['stage'])):raise ServiceError('A file changed while staging.')
-                if row['target']:self._link(row['stage'],row['target'])
+                if row['target']:
+                    if row.get('crossDevice'):self._copy_target(plan,manifest,row,authorize)
+                    else:
+                        try:self._link(row['stage'],row['target'])
+                        except OSError as error:
+                            if error.errno!=errno.EXDEV or not row.get('copyStage'):raise
+                            # Two independent bind mounts can have the same
+                            # st_dev even though the kernel rejects hard links.
+                            self._copy_target(plan,manifest,row,authorize)
             self._idle([self.root/r['source'] for r in manifest]+[self.root/r['target'] for r in manifest if r['target']])
             if authorize:authorize()
             # Playback checks yield to other actors. Verify all bytes again before
@@ -346,15 +466,23 @@ class VideoLibraryActions:
                 stage=self._path(row['stage'])
                 if digest(stage)!=row['sha256']:raise ServiceError('A file changed during playback verification. Original filenames were kept.')
                 row['_checked']=fingerprint(stage)
+                if row.get('copyIdentity'):
+                    copied=self._copied_stage(row)
+                    if not copied or not self._path(row['target']).samefile(copied) or digest(copied)!=row['sha256']:
+                        raise ServiceError('A transferred file changed before final verification.')
+                    row['_targetChecked']=fingerprint(copied)
             for row in manifest:
                 if authorize:authorize()
                 # Refuse to unlink if the original path was swapped after staging.
                 if not self._path(row['source']).samefile(self._path(row['stage'])) or fingerprint(self._path(row['stage']))!=row['_checked']:raise ServiceError('An original file changed after verification.')
-                self._unlink(row['source'],authorize=authorize)
+                if row['target'] and fingerprint(self._path(row['target']))!=row.get('_targetChecked',row['_checked']):
+                    raise ServiceError('A destination file changed after verification.')
+                self._unlink(row['source'],authorize=authorize,expected=row['_checked'])
             return {r['source']:r['target'] for r in manifest}
-        except Exception:
+        except Exception as error:
             self._rollback(manifest)
             with self.db:self.db.execute("UPDATE video_file_plan SET state='recovered' WHERE id=?",(plan,))
+            if isinstance(error,TransferUnavailable):raise
             raise ServiceError('File changes stopped and the original filenames were restored. Nothing was overwritten.') from None
 
     def _remap(self,mapping):

@@ -2,7 +2,7 @@
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock,patch
-import copy,errno,json,os,sqlite3,tempfile,time,threading,unittest
+import copy,errno,json,os,sqlite3,stat,tempfile,time,threading,unittest
 from storiesonhand_core.acquisition import Jobs,assess
 from storiesonhand_core.library import Library,Principal
 from storiesonhand_core.profiles import Profiles
@@ -106,6 +106,97 @@ class VideoWorkflowTests(unittest.TestCase):
         self.assertEqual(list(self.movies.iterdir()),[unrelated])
         stored=json.loads(self.db.execute('SELECT imported FROM acquisition_job WHERE id=?',(job,)).fetchone()[0])
         self.assertEqual(stored['files'],[str((target/source.name).relative_to(self.library))])
+
+    def transfer_fixture(self):
+        source,job=self.native_file()
+        target=self.library/'Archive';target.mkdir()
+        folder=self.profiles.save_folder(self.admin,name='Archive',path='/transfer-fixture',kind='movie')
+        with self.db:self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(target),folder))
+        actions=VideoLibraryActions(self.engine,self.db)
+        plan=actions.move_preview(self.admin,self.identity,self.item,folder)
+        entry=json.loads(self.db.execute('SELECT manifest FROM video_file_plan WHERE id=?',(plan['planId'],)).fetchone()[0])[0]
+        return source,target/source.name,job,actions,plan['planId'],entry
+
+    def test_distinct_mount_link_failure_falls_back_to_verified_transfer(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes();original_link=actions._link
+        def separate_binds(old,new):
+            if old==row['stage'] and new==row['target']:raise OSError(errno.EXDEV,'fixture mount boundary')
+            return original_link(old,new)
+        with patch.object(actions,'_link',side_effect=separate_binds):
+            result=actions.execute(self.admin,self.identity,self.item,plan,self.item['title'])
+        self.assertEqual(result['movedFiles'],1)
+        self.assertEqual(target.read_bytes(),expected)
+        self.assertFalse(source.exists())
+        self.assertFalse(list(self.library.rglob('.stories-*')))
+        stored=json.loads(self.db.execute('SELECT imported FROM acquisition_job WHERE id=?',(job,)).fetchone()[0])
+        self.assertEqual(stored['files'],[row['target']])
+
+    def test_incomplete_cross_mount_transfer_restores_original(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes();row['crossDevice']=True
+        with self.db:self.db.execute('UPDATE video_file_plan SET manifest=? WHERE id=?',(json.dumps([row]),plan))
+        fsync=os.fsync
+        def failed_transfer(fd):
+            if stat.S_ISREG(os.fstat(fd).st_mode):raise OSError(errno.EIO,'fixture failed sync')
+            return fsync(fd)
+        with patch('storiesonhand_web.video_library_actions.os.fsync',side_effect=failed_transfer) as sync:
+            with self.assertRaises(ServiceError):actions.execute(self.admin,self.identity,self.item,plan,self.item['title'])
+        sync.assert_called()
+        journal=json.loads(self.db.execute('SELECT manifest FROM video_file_plan WHERE id=?',(plan,)).fetchone()[0])
+        self.assertIn('copyIdentity',journal[0])
+        self.assertEqual(source.read_bytes(),expected)
+        self.assertFalse(target.exists())
+        self.assertFalse(list(self.library.rglob('.stories-*')))
+
+    def test_cross_mount_transfer_with_insufficient_space_leaves_original(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes();row['crossDevice']=True
+        with self.db:self.db.execute('UPDATE video_file_plan SET manifest=? WHERE id=?',(json.dumps([row]),plan))
+        with patch('storiesonhand_web.video_library_actions.shutil.disk_usage',return_value=Mock(free=0)):
+            with self.assertRaisesRegex(ServiceError,'not have enough free space'):
+                actions.execute(self.admin,self.identity,self.item,plan,self.item['title'])
+        self.assertEqual(source.read_bytes(),expected)
+        self.assertFalse(target.exists())
+        self.assertFalse(list(self.library.rglob('.stories-*')))
+
+    def test_recovery_of_interrupted_transfer_restores_original_after_unlink(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes()
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='executing' WHERE id=?",(plan,))
+        actions._link(row['source'],row['stage'])
+        actions._copy_target(plan,[row],row,None)
+        actions._unlink(row['source'])
+        self.assertFalse(source.exists())
+        self.assertEqual(target.read_bytes(),expected)
+        VideoLibraryActions(self.engine,self.db).recover()
+        self.assertEqual(source.read_bytes(),expected)
+        self.assertFalse(target.exists())
+        self.assertFalse(list(self.library.rglob('.stories-*')))
+
+    def test_recovery_cannot_remove_only_remaining_transfer_copies(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes()
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='executing' WHERE id=?",(plan,))
+        actions._link(row['source'],row['stage'])
+        actions._copy_target(plan,[row],row,None)
+        actions._unlink(row['source']);actions._unlink(row['stage'])
+        VideoLibraryActions(self.engine,self.db).recover()
+        self.assertEqual(target.read_bytes(),expected)
+        self.assertEqual((self.library/row['copyStage']).read_bytes(),expected)
+        self.assertEqual(self.db.execute('SELECT state FROM video_file_plan WHERE id=?',(plan,)).fetchone()[0],'executing')
+
+    def test_completed_recovery_retains_original_stage_when_destination_is_gone(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes()
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='executing' WHERE id=?",(plan,))
+        actions._link(row['source'],row['stage']);actions._copy_target(plan,[row],row,None)
+        actions._unlink(row['source'])
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='complete' WHERE id=?",(plan,))
+        actions._unlink(row['copyStage']);target.unlink()
+        VideoLibraryActions(self.engine,self.db).recover()
+        self.assertEqual((self.library/row['stage']).read_bytes(),expected)
+        self.assertEqual(self.db.execute('SELECT state FROM video_file_plan WHERE id=?',(plan,)).fetchone()[0],'complete')
 
     def test_move_refuses_destination_changed_after_preview(self):
         source,_job=self.native_file()

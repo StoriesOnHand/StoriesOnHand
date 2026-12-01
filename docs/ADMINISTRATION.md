@@ -140,6 +140,10 @@ after 24 hours, and generating a new code for that username invalidates the
 previous code. Password reset codes keep the same member and revoke previous
 local sessions when accepted. Server sign-ins and passwords are managed separately.
 
+Unaccepted codes appear under **Pending codes** in the same panel, without exposing
+the code again. Revoke a code there if it was sent to the wrong person. Revoking it
+does not change an existing member's password or active sessions.
+
 Under **Member permissions → Edit multiple members**, select the members and
 choose which permissions to grant, revoke or leave as they are. A batch is
 applied together. Revoking permission to view requests or issues also removes

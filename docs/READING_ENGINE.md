@@ -31,7 +31,16 @@ are rejected when the files declare their totals. Where supplied, requested
 recording duration and track count must agree. File metadata is not universally
 complete: absent track totals or narrator tags cannot prove completeness or
 narration independently. Narrator release-name evidence is useful but is not
-audio-content recognition. MP3-to-M4B conversion is not implemented.
+audio-content recognition.
+
+With **M4B** preferred, an administrator can opt into **Combine verified MP3 or
+FLAC parts into M4B**. The Linux container uses one encoder thread and writes a new
+chaptered copy with title and author tags. Track tags establish order for
+multipart recordings. This runs only for a verified new import, not existing
+library files. It keeps the original download and never overwrites a different
+destination file. Each run is limited to 75 parts, 30 hours of audio and 30
+minutes of encoding. If the recording lacks clear track order or exceeds these
+limits, turn conversion off to import its original parts.
 
 ## Full series and author collections
 
@@ -113,8 +122,8 @@ profiles, account restrictions, monitor refresh/restart behavior, repeated impor
 and administrator API access. Isolated browser fixtures cover the new controls.
 These checks do not prove availability of a particular provider release.
 Existing video-library management is documented in [library layout](LIBRARY_LAYOUT.md).
-Automatic reading-format conversion and listening to audio to identify a narrator
-are outside the metadata matching/import workflow. Kavita and Audiobookshelf retain
+Other reading-format conversions and listening to audio to identify a narrator
+are outside this workflow. Kavita and Audiobookshelf retain
 their own reader/player interfaces and sign-in.
 
 ## Personal reading shelves
@@ -138,9 +147,9 @@ Each shelf holds up to 500 titles.
 | Documented workflow | Coverage and boundary |
 | --- | --- |
 | Shelfmark book discovery, edition choice, requests and library checks | Native Hardcover and Open Library discovery, ISBN and series matching, audiobook preferences, approval and queue tracking, Calibre inventory, and selected Audiobookshelf libraries. Other Shelfmark metadata providers, Hardcover shelf-to-request synchronization, IRC and Soulseek clients require additional integrations. |
-| Shelfmark history and authentication | A read-only source database import maps existing members explicitly. Native accounts sign in through the connected media server. Calibre-Web database login and Shelfmark's full set of identity providers are separate workflows. |
+| Shelfmark history and authentication | A read-only source database import maps existing members explicitly. Members can sign in through a connected media server or accept a local invitation. Calibre-Web database login and provider-based sign-in are separate workflows. |
 | Suwayomi source browsing and automated chapter downloads | Built-in WEBTOON, Toonily and MangaDex adapters, chapter ranges, future chapter monitoring and CBZ delivery. Other Mihon extensions need individual native adapters or the existing connector. |
-| Suwayomi library categories, backup, tracking and reading | Members can organize reading titles into named private shelves and exchange catalog IDs between Stories on Hand installations. Mihon backup compatibility and external progress-tracker synchronization remain gaps. Connected readers provide reading progress, page display and OPDS access where supported. |
+| Suwayomi library categories, backup, tracking and reading | Members can organize titles into private shelves, transfer shelves between Stories on Hand installations, and review supported title links from Mihon backups. Reading progress, arbitrary extensions and external progress-tracker synchronization remain gaps. Connected readers provide reading progress, page display and OPDS access where supported. |
 
 Compared against the [Shelfmark feature list](https://github.com/calibrain/shelfmark#-features)
 and [Suwayomi server capabilities](https://github.com/Suwayomi/Suwayomi-Server#features).
