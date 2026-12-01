@@ -25,6 +25,42 @@ class SubtitleRouteTests(unittest.TestCase):
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.client.get('/api/admin/subtitles',base_url=self.url).status_code,403)
 
+    def test_existing_subtitle_preview_and_download_preserve_original_and_detect_changes(self):
+        root=self.root/'library'
+        folder=root/'Movies'
+        folder.mkdir(parents=True)
+        video=folder/'Fictional [HD].mkv'
+        video.write_bytes(b'fictional video')
+        sidecar=video.with_suffix('.en.srt')
+        original='1\n00:00:02,000 --> 00:00:03,000\nFictional caption\n'
+        sidecar.write_bytes(original.encode())
+        video.with_name('Fictional [HD] - Unrelated.en.srt').write_bytes(original.encode())
+        self.config['engine'].update(library_root=str(root),library_write_roots=[str(root)],import_mode='shared-library')
+        from storiesonhand_core.profiles import Profiles
+        from storiesonhand_core.library import Principal
+        profile=Profiles(self.db).save_folder(Principal(1,is_admin=True),name='Movies',path='/fixture',kind='movie')
+        with self.db:
+            self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(folder),profile))
+            self.db.execute("UPDATE acquisition_job SET imported=?,state='available' WHERE id=?",
+                            (json.dumps({'root':'library','files':[str(video.relative_to(root))]}),self.identity))
+        endpoint=f'/api/admin/catalog/{self.catalog}/subtitles/local'
+        listing=self.client.get(endpoint,base_url=self.url)
+        self.assertEqual([row['name'] for row in listing.json['items']],[sidecar.name])
+        body={'id':listing.json['items'][0]['id'],'offset':0,
+              'timing':{'offsetMs':1000,'fromFps':'same','toFps':'same'}}
+        result=self.post(endpoint,body)
+        self.assertEqual(result.status_code,200)
+        self.assertIn('00:00:03,000',result.json['after'][0]['timing'])
+        proof=result.json['previewId']
+        download=self.post(endpoint,dict(body,previewId=proof))
+        self.assertEqual(download.status_code,200)
+        self.assertIn('00:00:03,000 --> 00:00:04,000',download.json['content'])
+        self.assertEqual(sidecar.read_bytes(),original.encode())
+        sidecar.write_bytes(original.replace('Fictional caption','Changed caption').encode())
+        self.assertEqual(self.post(endpoint,dict(body,previewId=proof)).status_code,400)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.client.get(endpoint,base_url=self.url).status_code,403)
+
     def test_title_subtitle_profile_isolated_and_can_inherit_again(self):
         url = f'/api/admin/catalog/{self.catalog}/subtitles/preferences'
         other = f'/api/admin/catalog/{self.other}/subtitles/preferences'

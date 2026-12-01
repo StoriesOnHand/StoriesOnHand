@@ -2,6 +2,18 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.13",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Move verified video titles and matching sidecars between approved folders on the same filesystem.",
+        "Browse a separate read-only staging mount for interactive imports from Wanted.",
+        "Sync Hardcover lists into ebook requests and try known alternate titles when opening chapters.",
+        "Preview corrected timing for an existing SRT and download a corrected copy.",
+        "Save personal Explore language and streaming-country defaults."
+      ]
+    },
+    {
       "version": "0.4.0-beta.12",
       "date": "2026-12-01",
       "severity": "normal",

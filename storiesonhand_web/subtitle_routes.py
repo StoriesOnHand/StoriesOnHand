@@ -1,6 +1,12 @@
 """Administrator subtitle controls; all provider and file work is background work."""
 from contextlib import closing
+import hashlib
+from itertools import islice
+import hmac
 import json
+import os
+from pathlib import Path
+import stat
 import math
 import re
 import secrets
@@ -19,6 +25,92 @@ def register(app,engine,db,account,admin,catalog_item):
         if item['kind'] not in ('movie','tv','anime'):
             raise ValueError('Choose a movie or show.')
         return item
+
+    def local_sidecars(identity,offset):
+        """Only expose bounded SRT choices paired with a verified video."""
+        from .subtitle_providers import MAX_FILE
+        from .services import ServiceError
+        from .subtitles import VIDEO_SUFFIXES,subtitle_language
+        from .video_library_actions import VideoLibraryActions
+
+        item=work.title_for_admin(db(),account(),identity)
+        actions=VideoLibraryActions(engine,db())
+        actions.guard.authorize(account(),item)
+        contexts=sorted(actions._contexts(identity,item))
+        results={};siblings={}
+        for value in contexts[offset:offset+20]:
+            video=Path(value)
+            if video.suffix.casefold() not in VIDEO_SUFFIXES:continue
+            try:video=actions.guard.safe(video)
+            except (OSError,ValueError,ServiceError):continue
+            if video.parent not in siblings:
+                with os.scandir(video.parent) as entries:
+                    siblings[video.parent]=[Path(entry.path) for entry in islice(entries,2000)
+                                            if entry.name.casefold().endswith('.srt')]
+            for sidecar in siblings[video.parent]:
+                if len(results)>=80:break
+                if sidecar.stem!=video.stem:
+                    if not sidecar.name.startswith(video.stem+'.'):continue
+                    parts=sidecar.stem[len(video.stem)+1:].split('.')
+                    if not subtitle_language(parts[0]) or any(p.casefold() not in {'forced','sdh','hi','cc','default'} for p in parts[1:]):
+                        continue
+                if sidecar.is_symlink():continue
+                try:
+                    info=sidecar.stat()
+                    if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=MAX_FILE:continue
+                    relative=str(actions.guard.safe(sidecar).relative_to(actions.root))
+                except (OSError,ValueError,ServiceError):continue
+                key=hashlib.sha256(relative.encode()).hexdigest()
+                results[key]={'id':key,'name':sidecar.name,'video':video.name,'relative':relative}
+        return actions,results,len(contexts)>offset+20
+
+    @routes.get('/api/admin/catalog/<int:identity>/subtitles/local')
+    @admin
+    def list_local_subtitles(identity):
+        title_context(identity)
+        offset=request.args.get('offset',0,type=int)
+        if not 0<=offset<=100000:raise ValueError('Choose a valid subtitle page.')
+        _,items,more=local_sidecars(identity,offset)
+        return jsonify(items=[{k:v for k,v in item.items() if k!='relative'} for item in items.values()],
+                       hasMore=more,offset=offset)
+
+    @routes.post('/api/admin/catalog/<int:identity>/subtitles/local')
+    @admin
+    def adjust_local_subtitle(identity):
+        from .subtitle_timing import adjust, review_samples
+        from .subtitle_providers import MAX_FILE
+        from .subtitles import video_parent
+
+        title_context(identity)
+        body=request.get_json(silent=True)
+        if (not isinstance(body,dict) or set(body)-{'id','offset','timing','previewId'}
+                or not isinstance(body.get('id'),str) or not re.fullmatch('[a-f0-9]{64}',body['id'])
+                or type(body.get('offset')) is not int or not 0<=body['offset']<=100000):
+            raise ValueError('Choose a local subtitle and adjustment.')
+        actions,items,_=local_sidecars(identity,body['offset'])
+        choice=items.get(body['id'])
+        if not choice:raise ValueError('The subtitle is no longer available. Refresh the file list.')
+        relative=choice['relative']
+        with video_parent(actions.root,relative) as (parent,name):
+            options={'dir_fd':parent} if parent is not None else {}
+            fd=os.open(name if parent is not None else actions.root/relative,
+                       os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0),**options)
+            with os.fdopen(fd,'rb') as source:
+                info=os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=MAX_FILE:
+                    raise ValueError('Choose a readable SRT under 4 MB.')
+                original=source.read(MAX_FILE+1)
+        corrected=adjust(original,body.get('timing'))
+        key=json.dumps([account().id,identity,relative,info.st_dev,info.st_ino,info.st_mtime_ns],
+                       separators=(',',':')).encode()
+        proof=hashlib.sha256(key+hashlib.sha256(original).digest()+hashlib.sha256(corrected).digest()).hexdigest()
+        work.title_for_admin(db(),account(),identity)
+        if 'previewId' not in body:
+            before,after=review_samples(original,corrected)
+            return jsonify(previewId=proof,before=before,after=after)
+        if not isinstance(body['previewId'],str) or not re.fullmatch('[a-f0-9]{64}',body['previewId']) or not hmac.compare_digest(body['previewId'],proof):
+            raise ValueError('The subtitle or adjustment changed. Preview again.')
+        return jsonify(filename=Path(choice['name']).stem+'.corrected.srt',content=corrected.decode('utf8'))
 
     @routes.get('/api/admin/catalog/<int:identity>/subtitles/preferences')
     @admin

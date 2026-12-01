@@ -15,24 +15,50 @@
     return null;
   }
   document.addEventListener('click',async event=>{
-    const button=event.target.closest('[data-organize-library]');if(!button)return;
-    event.preventDefault();const identity=Number(button.dataset.organizeLibrary);if(!Number.isInteger(identity)||identity<1)return;
+    const button=event.target.closest('[data-organize-library],[data-move-library]');if(!button)return;
+    event.preventDefault();const moving=button.hasAttribute('data-move-library');
+    const identity=Number(button.dataset.moveLibrary||button.dataset.organizeLibrary);if(!Number.isInteger(identity)||identity<1)return;
     const token=++generation;beginDialog({push:true});
     const host=document.querySelector('#detail-content');host.innerHTML='<article class="profile-dialog" data-library-operation><button class="close-dialog" data-close aria-label="Close">×</button><h2>Organize library files</h2><p role="status">Checking naming, playback and file contents in the background…</p><p class="subtle">You can close this panel and continue browsing. File checks run one operation at a time.</p></article>';
     const holder=host.querySelector('[data-library-operation]');
-    try{
-      const task=await api('/api/admin/catalog/'+identity+'/organize-preview',{method:'POST',body:{}});
+    const showError=error=>{
+      if(holder.isConnected){
+        const status=holder.querySelector('[role=status],[data-operation-error]');
+        if(status){status.textContent=error.message;status.hidden=false;}
+      }
+    };
+    async function preview(body){
+      const task=await api('/api/admin/catalog/'+identity+'/organize-preview',{method:'POST',body});
       const plan=await wait(task.taskId,holder,token);if(!plan)return;
-      holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Organize ${e(plan.title)}</h2><p class="subtle">${e(plan.message)}</p>${plan.files.map(file=>`<div class="provider-row"><div><small>Current</small><p class="library-operation-path">${e(file.from)}</p><small>Proposed</small><p class="library-operation-path">${e(file.to)}</p></div><span class="subtle">${bytes(file.bytes)}</span></div>`).join('')}${plan.canApply?`<form data-apply-library-plan><label>Type ${e(plan.title)} to confirm<input name="confirmation" required autocomplete="off" maxlength="500"></label><button class="primary" type="submit" disabled>Apply these filenames</button></form>`:'<p>These files already match your naming settings, or there are no verified files to rename.</p>'}<button class="secondary" data-review-existing-quality="${identity}" type="button">Review existing copy quality…</button><p class="error" role="alert" data-operation-error hidden></p>`;
+      holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>${moving?'Move':'Organize'} ${e(plan.title)}</h2><p class="subtle">${e(plan.message)}</p>${plan.files.map(file=>`<div class="provider-row"><div><small>Current</small><p class="library-operation-path">${e(file.from)}</p><small>Proposed</small><p class="library-operation-path">${e(file.to)}</p></div><span class="subtle">${bytes(file.bytes)}</span></div>`).join('')}${plan.canApply?`<form data-apply-library-plan><label>Type ${e(plan.title)} to confirm<input name="confirmation" required autocomplete="off" maxlength="500"></label><button class="primary" type="submit" disabled>${moving?'Move these files':'Apply these filenames'}</button></form>`:'<p>No verified files need this change.</p>'}<button class="secondary" data-review-existing-quality="${identity}" type="button">Review existing copy quality…</button><p class="error" role="alert" data-operation-error hidden></p>`;
       const form=holder.querySelector('form');if(!form)return;
       const submit=form.querySelector('button'),input=form.elements.confirmation;
       input.addEventListener('input',()=>{submit.disabled=input.value!==plan.title;});
       form.addEventListener('submit',async event=>{
         event.preventDefault();submit.disabled=true;input.disabled=true;submit.textContent='Checking and applying…';
-        try{const queued=await api('/api/admin/catalog/'+identity+'/organize-apply',{method:'POST',body:{planId:plan.planId,confirmation:input.value}});const result=await wait(queued.taskId,holder,token);if(!result)return;toast(result.message);holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Library filenames updated</h2><p>${e(result.message)}</p>`;}
+        try{const queued=await api('/api/admin/catalog/'+identity+'/organize-apply',{method:'POST',body:{planId:plan.planId,confirmation:input.value}});const result=await wait(queued.taskId,holder,token);if(!result)return;toast(result.message);holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>${moving?'Library files moved':'Library filenames updated'}</h2><p>${e(result.message)}</p>`;}
         catch(error){const message=holder.querySelector('[data-operation-error]');message.textContent=error.message;message.hidden=false;submit.textContent='Make a new preview to retry';}
       });
-    }catch(error){if(holder.isConnected){holder.querySelector('[role=status]').textContent=error.message;}}
+
+    }
+    try{
+      if(!moving){await preview({});return;}
+      const data=await api('/api/admin/library/setup');
+      if(!holder.isConnected||token!==generation)return;
+      const folders=(data.moveFolders||[]).filter(folder=>folder.kind===button.dataset.mediaKind);
+      holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Move video files</h2><p class="subtle">Choose an approved folder on the same filesystem. Review every file before moving it.</p>
+        ${folders.length?`<form><label>Destination<select name="folder" required><option value="">Choose a library folder</option>${folders.map(folder=>`<option value="${Number(folder.id)}">${e(folder.name)} · ${e(folder.path)}</option>`).join('')}</select></label><button class="primary">Preview move</button></form>`:'<p>Add a writable library folder for this media type first.</p>'}<p role="status"></p>`;
+      const choose=holder.querySelector('form');
+      if(choose)choose.onsubmit=async event=>{
+        event.preventDefault();
+        const control=choose.querySelector('button');
+        control.disabled=true;
+        holder.querySelector('[role=status]').textContent='Checking files in the background…';
+        try{await preview({destinationId:Number(choose.elements.folder.value)});}
+        catch(error){showError(error);}
+        finally{control.disabled=false;}
+      };
+    }catch(error){showError(error);}
   });
 
   document.addEventListener('click',async event=>{

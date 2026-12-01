@@ -201,26 +201,40 @@ class ManualImport:
     def __init__(self, engine):
         self.engine = engine
 
-    def root(self):
-        return Path(self.engine.config.get('engine', {}).get('downloads_root', '/downloads')).resolve()
+    def resolve(self, relative, mount='downloads'):
+        from .download_paths import manual_source_mounts
+        mounts=manual_source_mounts(self.engine.config)
+        if not isinstance(mount,str) or mount not in mounts:
+            raise ValueError('Choose a mounted import source.')
+        if not isinstance(relative,str) or len(relative)>1000 or '\0' in relative:
+            raise ValueError('Choose a file or folder in this import source.')
+        prefix=Path(relative.lstrip('/'))
+        if prefix.is_absolute() or any(part.startswith('.') for part in prefix.parts):
+            raise ValueError('Choose a visible entry inside the import source.')
+        root=mounts[mount]
+        path=root
+        for part in prefix.parts:
+            path=path/part
+            if path.is_symlink():raise ValueError('Linked entries cannot be imported.')
+        if not path.resolve().is_relative_to(root) or not path.exists():
+            raise ValueError('Choose an entry inside the mounted import source.')
+        return root,path
 
-    def resolve(self, relative):
-        if not isinstance(relative, str) or len(relative) > 1000 or '\0' in relative:raise ValueError('Choose a downloads folder entry.')
-        root = self.root(); path = (root / relative.lstrip('/')).resolve()
-        if not path.is_relative_to(root) or not path.exists():raise ValueError('Choose an entry inside the downloads folder.')
-        return root, path
-
-    def browse(self, relative=''):
-        root, folder = self.resolve(relative)
+    def browse(self, relative='', mount='downloads'):
+        from itertools import islice
+        from .download_paths import manual_source_mounts
+        root,folder=self.resolve(relative,mount)
         if not folder.is_dir():raise ValueError('Choose a folder.')
-        entries = []
-        for child in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))[:500]:
+        entries=[]
+        for child in sorted(islice(folder.iterdir(),1000),key=lambda p:(not p.is_dir(),p.name.casefold())):
+            if len(entries)>=500:break
             if child.is_symlink() or child.name.startswith('.'):continue
-            if child.is_dir():entries.append({'name': child.name, 'path': str(child.relative_to(root)), 'type': 'folder'})
-            elif child.suffix.lower() in SUPPORTED:
-                entries.append({'name': child.name, 'path': str(child.relative_to(root)), 'type': 'file', 'size': child.stat().st_size})
-        parent = None if folder == root else str(folder.parent.relative_to(root))
-        return {'path': '' if folder == root else str(folder.relative_to(root)), 'parent': parent, 'items': entries}
+            if child.is_dir():entries.append({'name':child.name,'path':str(child.relative_to(root)),'type':'folder'})
+            elif child.is_file() and child.suffix.lower() in SUPPORTED:
+                entries.append({'name':child.name,'path':str(child.relative_to(root)),'type':'file','size':child.stat().st_size})
+        parent=None if folder==root else str(folder.parent.relative_to(root))
+        return {'path':'' if folder==root else str(folder.relative_to(root)), 'parent':parent, 'items':entries,
+                'mount':mount,'mounts':list(manual_source_mounts(self.engine.config))}
 
     @staticmethod
     def administrator(db, principal):
@@ -228,12 +242,12 @@ class ManualImport:
         if not user or not user[0] or user[1] or user[2] is not None:
             raise PermissionError('Only active administrators can import files.')
 
-    def run(self, db, principal, relative, job_id):
+    def run(self, db, principal, relative, job_id, mount='downloads'):
         from .services import ServiceError, InvalidDownload
         from .engine import JobChanged
         from .library_delivery import LibraryDelivery
         from .public_imports import PublicImports, import_state_signature
-        root, path = self.resolve(relative)
+        root, path = self.resolve(relative,mount)
         if path.is_symlink() or (path.is_file() and path.suffix.lower() not in SUPPORTED):raise ValueError('Choose a supported media file or folder.')
         jobs = Jobs(db)
         # Reserve only an idle job. A client identity may represent an active,
@@ -285,7 +299,9 @@ class ManualImport:
                 yield
 
         try:
-            files = self.engine.import_files(snapshot, None, item, local_source=path, cancelled=cancelled, publication_guard=guard)
+            source_options={'local_mount':mount} if mount!='downloads' else {}
+            files = self.engine.import_files(snapshot,None,item,local_source=path,cancelled=cancelled,
+                                             publication_guard=guard,**source_options)
             with guard():
                 shared = LibraryDelivery(self.engine.config).enabled
                 db.execute("""UPDATE acquisition_job SET state='available',progress=100,message=?,imported=?,updated=? WHERE id=?""",
@@ -307,13 +323,13 @@ class ManualImport:
 
 
 LIST_IDENTIFIERS = {'tmdb': re.compile(r'\d{1,10}'), 'trakt': re.compile(r'[A-Za-z0-9_-]{1,64}/(?:watchlist|[A-Za-z0-9_-]{1,100})'),
-                    'imdb': re.compile(r'(?:ls|ur)\d{6,12}')}
+                    'imdb': re.compile(r'(?:ls|ur)\d{6,12}'), 'hardcover': re.compile(r'[1-9]\d{0,8}')}
 LIST_SCHEMA = """CREATE TABLE IF NOT EXISTS import_list(id INTEGER PRIMARY KEY,source TEXT NOT NULL,identifier TEXT NOT NULL,name TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'both',owner_id INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,last_sync REAL,last_result TEXT,UNIQUE(source,identifier))"""
 
 
 class ImportLists:
-    """Trakt, IMDb and TMDB lists become ordinary requests (quotas, approvals and duplicates apply)."""
+    """External lists become ordinary requests with normal quotas, approvals and deduplication."""
 
     def __init__(self, config, catalogs, engine):
         self.config, self.catalogs, self.engine = config, catalogs, engine
@@ -340,6 +356,32 @@ class ImportLists:
         deadline = deadline if deadline is not None else time.monotonic() + 120
         def checkpoint():
             if self.engine.stop.is_set() or time.monotonic() >= deadline:raise ValueError('List sync stopped at its time limit. Retry to continue.')
+        if source == 'hardcover':
+            from .books import Books
+            from .catalog import CatalogUnavailable
+            books=Books(self.config,self.catalogs)
+            found={}
+            query="""query($id:Int!,$offset:Int!){
+              lists(where:{id:{_eq:$id}}){
+                id list_books(limit:50,offset:$offset,order_by:{id:asc}){book_id}
+              }
+            }"""
+            try:
+                for offset in range(0,500,50):
+                    checkpoint()
+                    listed=books.api.hardcover(query,{'id':int(identifier),'offset':offset}).get('lists')
+                    if not isinstance(listed,list) or len(listed)!=1 or listed[0].get('id')!=int(identifier):
+                        raise ValueError('Hardcover did not return this list. Check the numeric ID and API key access.')
+                    rows=listed[0].get('list_books')
+                    if not isinstance(rows,list) or len(rows)>50:
+                        raise ValueError('Hardcover returned an invalid list page.')
+                    for row in rows:
+                        book=row.get('book_id') if isinstance(row,dict) else None
+                        if type(book) is int and book>0:found.setdefault(book,None)
+                    if len(rows)<50:break
+            except CatalogUnavailable:
+                raise ValueError('The Hardcover list could not be read. Check the Hardcover connection.') from None
+            return [('book',book) for book in found]
         if source == 'tmdb':
             if not hasattr(self.catalogs, 'tmdb'):return []
             found = []
@@ -388,9 +430,24 @@ class ImportLists:
         if not row or not row['enabled']:raise ValueError('Choose an enabled import list.')
         counts = {'added': 0, 'existing': 0, 'skipped': 0}
         deadline = time.monotonic() + 120
+        hardcover_key=self.config.get('hardcover_key') if row['source']=='hardcover' else None
         try:
-            entries = [(media, tmdb) for media, tmdb in self.entries(db, row, deadline=deadline) if media in ('movie', 'tv') and type(tmdb) is int
-                       and row['kind'] in ('both', media)][:500]
+            entries = [(media, remote_id) for media,remote_id in self.entries(db,row,deadline=deadline)
+                       if media in ('movie','tv','book') and type(remote_id) is int and row['kind'] in ('both',media)][:500]
+            shelf_books={}
+            if row['source']=='hardcover':
+                from .books import Books
+                from .catalog import CatalogUnavailable
+                books=Books(self.config,self.catalogs)
+                try:
+                    for offset in range(0,len(entries),25):
+                        if self.engine.stop.is_set() or time.monotonic()>=deadline:
+                            raise ValueError('List sync stopped at its time limit. Retry to continue.')
+                        batch=[book for _,book in entries[offset:offset+25]]
+                        records=books.records({'id':{'_in':batch},'canonical_id':{'_is_null':True}},len(batch))
+                        shelf_books.update({int(item['providerId']):item for item in books.items(records,'book')})
+                except CatalogUnavailable:
+                    raise ValueError('Hardcover book metadata could not be read. Check the connection and try again.') from None
             library = Library(db); owner = db.execute('SELECT id,is_admin FROM gather_user WHERE id=? AND disabled=0', (row['owner_id'],)).fetchone()
             if not owner:raise ValueError('The list owner is no longer active.')
             principal = Principal(owner[0], True, bool(owner[1]))
@@ -398,13 +455,19 @@ class ImportLists:
             predicate = ' AND '.join(key + '=' + db.execute('SELECT quote(?)', (value,)).fetchone()[0] for key, value in captured.items())
             def current():
                 return db.execute('SELECT 1 FROM import_list WHERE ' + predicate).fetchone()
-            for media, tmdb in entries:
+            for media, remote_id in entries:
                 if self.engine.stop.is_set() or time.monotonic() >= deadline:raise ValueError('List sync stopped at its time limit. Retry to continue.')
                 if not current():raise ValueError('The import list changed. No more requests were added.')
+                if row['source']=='hardcover' and self.config.get('hardcover_key')!=hardcover_key:
+                    raise ValueError('The Hardcover connection changed. Sync the list again.')
                 try:
-                    details = self.catalogs.cached(('list-title', media, tmdb), lambda: self.catalogs.tmdb(f'{media}/{tmdb}'), ttl=86400) or {}
-                    details = dict(details, genre_ids=details.get('genre_ids') or [g.get('id') for g in details.get('genres', []) if isinstance(g, dict)])
-                    item = self.catalogs.video(details, media)
+                    if media=='book':
+                        item=shelf_books.get(remote_id)
+                    else:
+                        details = self.catalogs.cached(('list-title', media, remote_id),
+                            lambda: self.catalogs.tmdb(f'{media}/{remote_id}'), ttl=86400) or {}
+                        details = dict(details, genre_ids=details.get('genre_ids') or [g.get('id') for g in details.get('genres', []) if isinstance(g, dict)])
+                        item = self.catalogs.video(details, media)
                     if not item:counts['skipped'] += 1;continue
                     identity = library.catalog(kind=item['kind'], provider=item['provider'], provider_id=item['providerId'], title=item['title'], metadata=item)
                     if db.execute("SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'", (principal.id, identity)).fetchone():
@@ -645,15 +708,15 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     @app.get('/api/admin/manual-import')
     @administrator
     def manual_browse():
-        return jsonify(manual.browse(request.args.get('path', '')))
+        return jsonify(manual.browse(request.args.get('path',''),request.args.get('mount','downloads')))
 
     @app.post('/api/admin/manual-import')
     @administrator
     def manual_run():
         body = request.get_json(silent=True) or {}
-        if set(body) - {'path', 'jobId'} or type(body.get('jobId')) is not int:raise ValueError('Choose a file and a Wanted item.')
-        files = manual.run(db(), account(), body.get('path'), body['jobId'])
-        return jsonify(ok=True, files=files, message=f'Imported {len(files)} file(s). The original stays in your downloads folder.')
+        if not isinstance(body,dict) or set(body)-{'path','jobId','mount'} or type(body.get('jobId')) is not int:raise ValueError('Choose a file and a Wanted item.')
+        files = manual.run(db(),account(),body.get('path'),body['jobId'],body.get('mount','downloads'))
+        return jsonify(ok=True, files=files, message=f'Imported {len(files)} file(s). The source file was kept.')
 
     lists = ImportLists(config, catalogs, engine)
     with closing(sqlite3.connect(Path(config.get('data_dir', '/data')) / 'gather.sqlite3')) as connection:
@@ -662,7 +725,7 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     def list_rows():
         setting = db().execute("SELECT 1 FROM engine_setting WHERE key='trakt-client-id'").fetchone()
         rows = [dict(row, last_result=json.loads(row['last_result']) if row['last_result'] else None) for row in db().execute('SELECT * FROM import_list ORDER BY id')]
-        return jsonify(items=rows, traktConfigured=bool(setting))
+        return jsonify(items=rows,traktConfigured=bool(setting),hardcoverConfigured=bool(config.get('hardcover_key')))
 
     @app.get('/api/admin/lists')
     @administrator
@@ -673,11 +736,15 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     @administrator
     def lists_create():
         body = request.get_json(silent=True) or {}
-        if set(body) - {'source', 'identifier', 'name', 'kind'}:raise ValueError('Check the list fields.')
+        if not isinstance(body,dict) or set(body) - {'source', 'identifier', 'name', 'kind'}:raise ValueError('Check the list fields.')
         source, identifier, kind = body.get('source'), str(body.get('identifier', '')).strip(), body.get('kind', 'both')
+        if not isinstance(source,str):raise ValueError('Choose a list source.')
         if source not in LIST_IDENTIFIERS or not LIST_IDENTIFIERS[source].fullmatch(identifier):
-            raise ValueError({'tmdb': 'Enter the numeric TMDB list ID.', 'trakt': 'Enter user/list-slug or user/watchlist.', 'imdb': 'Enter an IMDb list ID (ls…) or user ID (ur…) for a watchlist.'}.get(source, 'Choose a list source.'))
-        if kind not in ('both', 'movie', 'tv'):raise ValueError('Choose movies, shows or both.')
+            raise ValueError({'tmdb': 'Enter the numeric TMDB list ID.', 'trakt': 'Enter user/list-slug or user/watchlist.', 'imdb': 'Enter an IMDb list ID (ls…) or user ID (ur…) for a watchlist.', 'hardcover':'Enter the numeric Hardcover list ID.'}.get(source, 'Choose a list source.'))
+        if source=='hardcover':
+            if not config.get('hardcover_key'):raise ValueError('Connect Hardcover before adding a book list.')
+            if kind!='book':raise ValueError('Choose Books for a Hardcover list.')
+        elif kind not in ('both', 'movie', 'tv'):raise ValueError('Choose movies, shows or both.')
         name = str(body.get('name') or f'{source.upper()} {identifier}').strip()[:80]
         try:
             with db():identity = db().execute('INSERT INTO import_list(source,identifier,name,kind,owner_id) VALUES(?,?,?,?,?)', (source, identifier, name, kind, account().id)).lastrowid

@@ -144,3 +144,12 @@ Each shelf holds up to 500 titles.
 
 Compared against the [Shelfmark feature list](https://github.com/calibrain/shelfmark#-features)
 and [Suwayomi server capabilities](https://github.com/Suwayomi/Suwayomi-Server#features).
+
+### Import requests from a Hardcover list
+
+Connect Hardcover, then add its numeric list ID under **Settings → Import
+lists** and choose **Books**. The API key needs permission to read that list.
+A sync checks up to 500 list entries, deduplicates their work IDs, and adds ebook
+requests under normal account, content and acquisition rules. Removing the list
+keeps earlier requests. Hardcover reading-status shelves and audiobook lists
+have separate format and identity requirements.

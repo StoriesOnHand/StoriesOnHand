@@ -45,3 +45,27 @@ class VideoToolTests(unittest.TestCase):
     def test_options_only_use_fixed_catalog_paths(self):
         self.catalog.tmdb.side_effect=[{'genres':[{'id':18,'name':'Drama'}]},{'results':[{'provider_id':8,'provider_name':'Example'}]}]
         result=self.tools.options('movie','US');self.assertEqual(result['genres'][0]['id'],18);self.assertEqual(result['providers'][0]['id'],8)
+
+class DiscoveryPreferenceTests(unittest.TestCase):
+    def test_account_defaults_and_explicit_filters_are_independent(self):
+        from unittest.mock import patch
+        from test_web import WebTests
+        case=WebTests()
+        case.setUp()
+        try:
+            case.login()
+            prefs={'recommendationsEnabled':True,'hideRequested':False,
+                   'discoveryRegion':'gb','discoveryLanguage':'fr'}
+            self.assertEqual(case.post('/api/preferences',prefs).status_code,200)
+            with patch('storiesonhand_web.video_routes.VideoTools.discover',return_value={'items':[]}) as explore:
+                self.assertEqual(case.get('/api/explore').status_code,200)
+                self.assertEqual(explore.call_args.args[0],{'region':'GB','language':'fr'})
+                self.assertEqual(case.get('/api/explore?kind=anime').status_code,200)
+                self.assertEqual(explore.call_args.args[0],{'kind':'anime','region':'GB'})
+                self.assertEqual(case.get('/api/explore?region=CA&language=').status_code,200)
+                self.assertEqual(explore.call_args.args[0],{'region':'CA','language':''})
+            self.assertEqual(case.post('/api/preferences',dict(prefs,discoveryRegion='USA')).status_code,400)
+            self.assertEqual(case.post('/api/preferences',dict(prefs,discoveryLanguage=['fr'])).status_code,400)
+            self.assertEqual(case.get('/api/preferences').json['discoveryRegion'],'GB')
+        finally:
+            case.tearDown()

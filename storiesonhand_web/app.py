@@ -1735,9 +1735,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='Check your recommendation preferences.'),400
         if body.get('preferredLanguage','auto') not in ['auto',*LANGUAGES] or body.get('foreignAudio','dual') not in MODES:
             return jsonify(message='Choose a supported language and foreign audio preference.'),400
+        if 'discoveryRegion' in body:
+            from .video_tools import region
+            country=body['discoveryRegion']
+            if not isinstance(country,str):raise ValueError('Choose a two-letter country code.')
+            body['discoveryRegion']=region(country.strip().upper())
+        if 'discoveryLanguage' in body and body['discoveryLanguage'] not in ('',*LANGUAGES):
+            raise ValueError('Choose a supported discovery language.')
         preferences=LanguagePreferences(db());identity=account().id;settings=preferences.settings(identity)
         settings.update({key:body[key] for key in ('recommendationsEnabled','hideRequested')})
-        for key in ('preferredLanguage','foreignAudio'):
+        for key in ('preferredLanguage','foreignAudio','discoveryRegion','discoveryLanguage'):
             if key in body:settings[key]=body[key]
         preferences.save(identity,settings)
         return jsonify(ok=True,message='Your preferences have been saved.')

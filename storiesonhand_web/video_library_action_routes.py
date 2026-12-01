@@ -61,6 +61,7 @@ class VideoWork:
                 if not policies.permits(policies.get(actor),item):raise PermissionError()
                 actions=VideoLibraryActions(self.engine,db);principal=Principal(actor,is_admin=True)
                 if phase=='preview':result=actions.preview(principal,catalog_id,item)
+                elif phase=='move-preview':result=actions.move_preview(principal,catalog_id,item,body['destinationId'])
                 elif phase=='execute':result=actions.execute(principal,catalog_id,item,body.get('planId'),body.get('confirmation'))
                 elif phase=='adoption-preview':result=actions.adoption_preview(principal,catalog_id,item,body.get('requestId'),offset=body.get('offset',0))
                 elif phase=='adoption-apply':result=actions.adopt(principal,catalog_id,item,body.get('planId'),body.get('confirmation'),body.get('selections'),monitor=body.get('monitor',False))
@@ -146,6 +147,11 @@ def register(app,engine,db,account,administrator,catalog_item):
     def preview(identity):
         item=catalog_item(identity)
         if item['kind'] not in ('movie','tv','anime'):raise ValueError('Choose a video title.')
+        body=request.get_json(silent=True) or {}
+        if body:
+            if not isinstance(body,dict) or set(body)!={'destinationId'} or type(body['destinationId']) is not int or body['destinationId']<1:
+                raise ValueError('Choose a configured destination folder.')
+            return jsonify(**work.queue(account(),identity,'move-preview',body)),202
         return jsonify(**work.queue(account(),identity,'preview',{})),202
 
     @routes.post('/api/admin/catalog/<int:identity>/organize-apply')

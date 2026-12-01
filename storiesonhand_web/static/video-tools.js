@@ -1,8 +1,14 @@
 'use strict';
 
 async function videoExplore(main,id){
-  main.innerHTML=intro('Explore movies & shows','Find something by genre, year, original language or streaming service.')+`<form id="explore-form" class="explore-form"><label>Category<select name="kind">${['movie','tv','anime'].filter(k=>availableKinds().includes(k)).map(k=>`<option value="${k}">${labels[k]}</option>`).join('')}</select></label><label>Genre<select name="genre"><option value="">Any genre</option></select></label><label>Order<select name="sort"><option value="popular">Popular</option><option value="rating">Highest rated</option><option value="newest">Newest</option><option value="oldest">Oldest</option></select></label><label>From year<input name="yearFrom" type="number" min="1870" max="2100" placeholder="Any"></label><label>To year<input name="yearTo" type="number" min="1870" max="2100" placeholder="Any"></label><label>Original language<select name="language"><option value="">Any language</option>${Object.entries({en:'English',ja:'Japanese',ko:'Korean',zh:'Chinese',es:'Spanish',fr:'French',de:'German',hi:'Hindi',it:'Italian',pt:'Portuguese'}).map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></label><details class="explore-services"><summary>Service, studio or network</summary><div><label>Country code<input name="region" maxlength="2" pattern="[A-Za-z]{2}" value="US"></label><label>Streaming service<select name="provider"><option value="">Any service</option></select></label><label>Studio ID (optional)<input name="company" type="number" min="1" max="10000000"></label><label>Network ID · TV only<input name="network" type="number" min="1" max="10000000"></label></div><p class="subtle">TMDB studio and network identifiers. Streaming availability is supplied by JustWatch and may require payment.</p></details><button type="submit" class="secondary">Find titles</button></form><p id="explore-status" role="status"></p><div id="explore-results" class="grid"></div><div id="explore-pages" class="browse-more"></div>`;
+  const preferences=await api('/api/preferences').catch(()=>({}));
+  if(id!==state.renderId)return;
+  main.innerHTML=intro('Explore movies & shows','Find something by genre, year, original language or streaming service.')+`<form id="explore-form" class="explore-form"><label>Category<select name="kind">${['movie','tv','anime'].filter(k=>availableKinds().includes(k)).map(k=>`<option value="${k}">${labels[k]}</option>`).join('')}</select></label><label>Genre<select name="genre"><option value="">Any genre</option></select></label><label>Order<select name="sort"><option value="popular">Popular</option><option value="rating">Highest rated</option><option value="newest">Newest</option><option value="oldest">Oldest</option></select></label><label>From year<input name="yearFrom" type="number" min="1870" max="2100" placeholder="Any"></label><label>To year<input name="yearTo" type="number" min="1870" max="2100" placeholder="Any"></label><label>Original language<select name="language"><option value="">Any language</option>${Object.entries(preferences.languages||{en:'English',ja:'Japanese',ko:'Korean',zh:'Chinese',es:'Spanish',fr:'French'}).map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></label><details class="explore-services"><summary>Service, studio or network</summary><div><label>Country code<input name="region" maxlength="2" pattern="[A-Za-z]{2}" value="US"></label><label>Streaming service<select name="provider"><option value="">Any service</option></select></label><label>Studio ID (optional)<input name="company" type="number" min="1" max="10000000"></label><label>Network ID · TV only<input name="network" type="number" min="1" max="10000000"></label></div><p class="subtle">TMDB studio and network identifiers. Streaming availability is supplied by JustWatch and may require payment.</p></details><button type="submit" class="secondary">Find titles</button></form><p id="explore-status" role="status"></p><div id="explore-results" class="grid"></div><div id="explore-pages" class="browse-more"></div>`;
   const form=$('#explore-form');let version=0,controller,page=1,timer;
+  form.elements.region.value=preferences.discoveryRegion||'US';
+  form.elements.language.value=preferences.discoveryLanguage||'';
+  const setLanguageAvailability=()=>{form.elements.language.disabled=form.elements.kind.value==='anime';};
+  setLanguageAvailability();
   async function options(){
     const kind=form.elements.kind.value,region=form.elements.region.value.toUpperCase();
     try{const data=await api('/api/explore/options?kind='+kind+'&region='+encodeURIComponent(region));if(!form.isConnected||kind!==form.elements.kind.value||region!==form.elements.region.value.toUpperCase())return;
@@ -11,7 +17,7 @@ async function videoExplore(main,id){
   }
   async function load(next=false){
     if(!form.reportValidity())return;const current=++version;controller?.abort();controller=new AbortController();if(!next)page=1;
-    const query=new URLSearchParams([...new FormData(form)].filter(([,v])=>v));query.set('page',page);query.set('region',form.elements.region.value.toUpperCase());$('#explore-status').textContent='Finding titles…';
+    const query=new URLSearchParams([...new FormData(form)].filter(([,v])=>v));query.set('page',page);if(!form.elements.language.disabled)query.set('language',form.elements.language.value);query.set('region',form.elements.region.value.toUpperCase());$('#explore-status').textContent='Finding titles…';
     try{const data=await api('/api/explore?'+query,{signal:controller.signal});if(current!==version||id!==state.renderId)return;
       if(!next)$('#explore-results').replaceChildren();$('#explore-results').insertAdjacentHTML('beforeend',data.items.map(card).join(''));
       $('#explore-status').textContent=data.items.length?(state.demo?'Fictional demo selections.':'TMDB selections · your content settings apply.'):'No matching titles on this page. Try different filters or the next page.';
@@ -20,7 +26,7 @@ async function videoExplore(main,id){
     }catch(e){if(e.name!=='AbortError'&&current===version&&id===state.renderId)$('#explore-status').textContent=e.message;}
   }
   form.onsubmit=e=>{e.preventDefault();load();};
-  form.onchange=e=>{if(['kind','region'].includes(e.target.name))options();clearTimeout(timer);timer=setTimeout(()=>load(),250);};
+  form.onchange=e=>{setLanguageAvailability();if(['kind','region'].includes(e.target.name))options();clearTimeout(timer);timer=setTimeout(()=>load(),250);};
   await options();if(id===state.renderId)await load();
 }
 
@@ -40,7 +46,11 @@ async function showProviders(identity){
   async function load(){const n=++counter;$('#provider-offers').textContent='Checking availability…';try{const data=await api('/api/catalog/'+identity+'/providers?region='+encodeURIComponent(form.elements.region.value.toUpperCase()));if(version!==dialogVersion||n!==counter)return;
     $('#provider-offers').innerHTML=data.groups.map(group=>`<section><h3>${escape(group.label)}</h3><p>${group.names.map(escape).join(' · ')}</p></section>`).join('')+(data.groups.length?'':'<p>No offers listed in this country.</p>')+`<p class="subtle">${escape(data.attribution)}</p>${data.link?`<a class="secondary" href="${escape(data.link)}" target="_blank" rel="noopener noreferrer">See provider links on TMDB ↗</a>`:''}`;
   }catch(e){if(version===dialogVersion)$('#provider-offers').textContent=e.message;}}
-  form.onsubmit=e=>{e.preventDefault();load();};await load();
+  form.onsubmit=e=>{e.preventDefault();load();};
+  const preferences=await api('/api/preferences').catch(()=>({}));
+  if(version!==dialogVersion||!form.isConnected||counter)return;
+  form.elements.region.value=preferences.discoveryRegion||'US';
+  await load();
 }
 
 async function showPerson(identity,page=1,push=true){

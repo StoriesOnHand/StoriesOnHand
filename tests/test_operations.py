@@ -220,6 +220,24 @@ class ManualImportTests(unittest.TestCase):
         self.assertTrue(self.good.is_file())  # source kept
         self.assertEqual(self.post({'path': 'Drop/The Fictional Lighthouse - Ada Example.epub', 'jobId': self.job}).status_code, 400)  # no longer missing
 
+    def test_manual_staging_mount_keeps_source_and_refuses_other_roots(self):
+        root=Path(self.temp.name)
+        staging=root/'incoming'
+        staging.mkdir()
+        fixture=staging/self.good.name
+        fixture.write_bytes(self.good.read_bytes())
+        engine=self.app.extensions['engine']
+        engine.config['engine']['manual_import_root']=str(staging)
+        listing=self.client.get('/api/admin/manual-import?mount=staging',base_url=BASE)
+        self.assertEqual(listing.status_code,200)
+        self.assertEqual(listing.json['mounts'],['downloads','staging'])
+        self.assertEqual([row['name'] for row in listing.json['items']],[fixture.name])
+        self.assertEqual(self.post({'path':'../'+fixture.name,'jobId':self.job,'mount':'staging'}).status_code,400)
+        self.assertEqual(self.post({'path':fixture.name,'jobId':self.job,'mount':'other'}).status_code,400)
+        response=self.post({'path':fixture.name,'jobId':self.job,'mount':'staging'})
+        self.assertEqual(response.status_code,200,response.json)
+        self.assertEqual(fixture.read_bytes(),self.good.read_bytes())
+
     def test_manual_import_rejects_client_identity_and_unapproved_request(self):
         engine = self.app.extensions['engine']
         with self.db:self.db.execute("UPDATE acquisition_job SET client_id='fictional-client' WHERE id=?", (self.job,))
@@ -321,6 +339,25 @@ class ImportListTests(unittest.TestCase):
         self.assertEqual((first['added'], first['existing']), (2, 0)); self.assertEqual(self.titles(), ['Listed Film', 'Listed Show'])
         self.assertEqual(self.post(f'/api/admin/lists/{identity}/sync', {}).json['existing'], 2)
         self.assertEqual(self.post('/api/admin/lists', {'source': 'tmdb', 'identifier': '42'}).status_code, 400)  # duplicate list
+
+    def test_hardcover_list_requires_connection_and_adds_ebook_requests_once(self):
+        from storiesonhand_web.collections import Collections
+        body={'source':'hardcover','identifier':'123','kind':'book'}
+        self.assertEqual(self.post('/api/admin/lists',body).status_code,400)
+        self.app.extensions['import_lists'].config['hardcover_key']=secrets.token_urlsafe(40)
+        identity=self.post('/api/admin/lists',body).json['id']
+        def read(query,variables):
+            if 'list_books' in query:
+                self.assertEqual(variables,{'id':123,'offset':0})
+                return {'lists':[{'id':123,'list_books':[{'book_id':12},{'book_id':12},{'book_id':14}]}]}
+            self.assertEqual(variables['where']['id'],{'_in':[12,14]})
+            return {'books':[{'id':12,'title':'Fictional Book One'},{'id':14,'title':'Fictional Book Two'}]}
+        with patch.object(Collections,'hardcover',side_effect=read):
+            first=self.post(f'/api/admin/lists/{identity}/sync',{}).json
+            repeat=self.post(f'/api/admin/lists/{identity}/sync',{}).json
+        self.assertEqual((first['added'],repeat['existing']),(2,2))
+        self.assertEqual(self.titles(),['Fictional Book One','Fictional Book Two'])
+        self.assertEqual(self.post('/api/admin/lists',dict(body,identifier='124',kind='movie')).status_code,400)
 
     def test_kind_filter_and_validation(self):
         self.assertEqual(self.post('/api/admin/lists', {'source': 'imdb', 'identifier': 'tt123'}).status_code, 400)

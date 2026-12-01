@@ -250,3 +250,12 @@ Keep the existing private configuration, data and media mounts, environment and
 port mappings. Do not replace them with fresh-install folder defaults. Pull and
 redeploy through your existing container manager, such as Dockge. This registry
 change does not require creating another administrator or importing your data again.
+
+### Separate staging for manual file imports
+
+Optionally mount an incoming folder with `/path/to/incoming:/imports:ro`. A folder
+mounted there appears as **Import staging** in the administrator’s **Wanted →
+Import file** picker. The file is validated against the selected job and copied
+into its configured library. The source is kept. Keep the staging folder
+separate from the downloading, test and library mounts. Advanced configurations
+can use `engine.manual_import_root` to select another absolute mount path.

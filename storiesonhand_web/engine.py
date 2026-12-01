@@ -1163,22 +1163,25 @@ class Engine:
         match=re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) if title and 'sample' in title.split() else None
         return not match or 'sample' in (name[:match.start()]+' '+name[match.end():]).split()
 
-    def import_files(self,job,source,item,*,public_source=None,local_source=None,cancelled=None,publication_guard=None):
-        # Every source path must resolve inside the read-only downloads mount.
-        from .download_paths import resolve,job_client,fingerprint
-        configured=self.config['engine'];mapping_signature=fingerprint(self.config)
+    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None):
+        # Every source path must resolve inside its approved mount.
+        from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
+        mapping_signature=fingerprint(self.config)
         if public_source is not None:
             root=(self.database.parent/'public-downloads').resolve();source=Path(public_source).resolve()
             if item.get('provider')!='free-source' or not source.is_relative_to(root) or not source.is_file():raise ServiceError('Public edition staging location is invalid.')
         elif local_source is not None:
-            root=Path(configured.get('downloads_root','/downloads')).resolve();source=Path(local_source).resolve()
+            root=manual_source_mounts(self.config).get(local_mount)
+            if root is None:raise ServiceError('The selected import mount is unavailable.')
+            source=Path(local_source).resolve()
         else:root,source=resolve(self.config,job_client(job),source)
         if not source.is_relative_to(root) or not source.exists():raise ServiceError('Download is not available for validation.')
         caller_guard=publication_guard
         @contextmanager
         def checked_publication():
             with caller_guard() if caller_guard else nullcontext():
-                if fingerprint(self.config)!=mapping_signature:raise JobChanged('Download path settings changed. Review the completed file before importing.')
+                if fingerprint(self.config)!=mapping_signature or (local_source is not None and manual_source_mounts(self.config).get(local_mount)!=root):
+                    raise JobChanged('Source path settings changed. Review the file before importing.')
                 yield
         publication_guard=checked_publication
         extensions={'.mkv','.mp4','.avi','.m4v'} if item['kind'] in ('movie','tv','anime') else {'.m4b','.mp3','.flac'} if item['kind']=='audiobook' else {'.epub','.pdf','.cbz'}

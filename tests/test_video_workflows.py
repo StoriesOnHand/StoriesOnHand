@@ -83,6 +83,46 @@ class VideoWorkflowTests(unittest.TestCase):
         stored=json.loads(self.db.execute('SELECT imported FROM acquisition_job WHERE id=?',(job,)).fetchone()[0]);self.assertTrue(all((self.library/p).is_file() for p in stored['files']))
         self.assertFalse(list(self.library.rglob('.stories-file-*')))
 
+    def test_move_preserves_names_and_moves_subtitles_and_nfo_with_the_video(self):
+        source,job=self.native_file()
+        subtitle=source.with_suffix('.en.srt')
+        subtitle.write_text('1\n00:00:01,000 --> 00:00:02,000\nFictional\n')
+        metadata=source.with_suffix('.nfo')
+        metadata.write_text('<movie><title>Fictional</title></movie>')
+        unrelated=self.movies/'unrelated.txt'
+        unrelated.write_text('kept')
+        target=self.library/'Archive'
+        target.mkdir()
+        folder=self.profiles.save_folder(self.admin,name='Archive',path='/archive-fixture',kind='movie')
+        with self.db:self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(target),folder))
+        actions=VideoLibraryActions(self.engine,self.db)
+        plan=actions.move_preview(self.admin,self.identity,self.item,folder)
+        self.assertTrue(source.exists())
+        self.assertEqual(list(target.iterdir()),[])
+        self.assertEqual(plan['fileCount'],3)
+        result=actions.execute(self.admin,self.identity,self.item,plan['planId'],self.item['title'])
+        self.assertEqual(result['movedFiles'],3)
+        self.assertEqual({path.name for path in target.iterdir()},{source.name,subtitle.name,metadata.name})
+        self.assertEqual(list(self.movies.iterdir()),[unrelated])
+        stored=json.loads(self.db.execute('SELECT imported FROM acquisition_job WHERE id=?',(job,)).fetchone()[0])
+        self.assertEqual(stored['files'],[str((target/source.name).relative_to(self.library))])
+
+    def test_move_refuses_destination_changed_after_preview(self):
+        source,_job=self.native_file()
+        destination=self.library/'Destination'
+        destination.mkdir()
+        other=self.library/'Other'
+        other.mkdir()
+        folder=self.profiles.save_folder(self.admin,name='Destination',path='/destination-fixture',kind='movie')
+        with self.db:self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(destination),folder))
+        actions=VideoLibraryActions(self.engine,self.db)
+        plan=actions.move_preview(self.admin,self.identity,self.item,folder)
+        with self.db:self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(other),folder))
+        with self.assertRaisesRegex(ServiceError,'destination changed'):
+            actions.execute(self.admin,self.identity,self.item,plan['planId'],self.item['title'])
+        self.assertTrue(source.exists())
+        self.assertEqual(list(destination.iterdir()),[])
+
     def test_changed_file_playback_and_conflicting_targets_stop_rename(self):
         source,_=self.native_file();actions=VideoLibraryActions(self.engine,self.db)
         with patch.object(self.engine,'validate_file',return_value=self.record):plan=actions.preview(self.admin,self.identity,self.item)

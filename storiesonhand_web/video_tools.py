@@ -39,7 +39,7 @@ class VideoTools:
         if set(args)-{'kind','page','genre','language','yearFrom','yearTo','sort','region','provider','company','network'}:raise ValueError('Choose supported discovery filters.')
         kind=args.get('kind','movie');source='movie' if kind=='movie' else 'tv'
         if kind not in ('movie','tv','anime'):raise ValueError('Choose a video category.')
-        page=integer(args.get('page',1),'page',maximum=100);sort=args.get('sort','popular')
+        page=integer(args.get('page',1),'page',maximum=100);sort=args.get('sort','popular');country=region(args.get('region','US'))
         if sort not in SORTS:raise ValueError('Choose a supported sort order.')
         sort_by=SORTS[sort]
         if source=='tv':sort_by=sort_by.replace('primary_release_date','first_air_date')
@@ -58,13 +58,13 @@ class VideoTools:
         key='primary_release_date' if source=='movie' else 'first_air_date'
         if start:params[key+'.gte']=str(start)+'-01-01'
         if end:params[key+'.lte']=str(end)+'-12-31'
-        if params.get('with_watch_providers'):params['watch_region']=region(args.get('region','US'))
+        if params.get('with_watch_providers'):params['watch_region']=country
         if kind=='anime':
             if params.get('with_original_language') not in (None,'ja'):raise ValueError('Anime discovery uses Japanese animation.')
             params['with_original_language']='ja';params['with_genres']='16'+(','+str(params['with_genres']) if params.get('with_genres')!=16 and params.get('with_genres') else '')
         data=self.cached(('discover',kind,tuple(sorted(params.items()))),lambda:self.catalog.tmdb('discover/'+source,**params))
         items=[item for row in data.get('results',[])[:20] if (item:=self.catalog.video(row,source)) and item['kind']==kind]
-        return {'items':items,'page':page,'hasMore':page<min(100,data.get('total_pages',0)),'source':'TMDB','region':args.get('region','US')}
+        return {'items':items,'page':page,'hasMore':page<min(100,data.get('total_pages',0)),'source':'TMDB','region':country}
 
     def episodes(self,item,season,page):
         if item.get('provider')!='tmdb' or item.get('kind') not in ('tv','anime'):raise ValueError('Choose a catalog television series.')

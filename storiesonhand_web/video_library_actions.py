@@ -131,6 +131,11 @@ class VideoLibraryActions:
         if not self.guard.enabled:raise ServiceError('Writable shared-library operations were disabled. Existing files were kept.')
         folders=[Path(r[0]).resolve() for r in self.db.execute('SELECT path FROM library_folder WHERE kind=?',(current['kind'],))]
         for entry in manifest:
+            if 'moveFolder' in entry:
+                destination=self.db.execute('SELECT path FROM library_folder WHERE id=? AND kind=?',
+                    (entry['moveFolder'],current['kind'])).fetchone()
+                if not destination or destination[0]!=entry['moveRoot']:
+                    raise ServiceError('The selected destination changed. Preview again.')
             for name in (entry['source'],entry['target']):
                 if not name:continue
                 path=self._path(name,exists=False)
@@ -193,6 +198,58 @@ class VideoLibraryActions:
         with self.db:self.db.execute('INSERT INTO video_file_plan VALUES(?,?,?,?,?,?,?,?)',(plan,principal.id,catalog_id,item['title'],'rename',json.dumps(manifest),time.time()+600,'preview'))
         return {'planId':plan,'title':item['title'],'files':[{'from':r['source'],'to':r['target'],'bytes':r['fingerprint'][2]} for r in manifest],
                 'fileCount':len(manifest),'hasMore':more,'canApply':bool(manifest),'message':'Only verified title files and paired subtitles are renamed. Downloads and seeding paths are kept; existing target files are never replaced.'+(' Preview again after this batch for remaining files.' if more else '')}
+
+    def move_preview(self,principal,catalog_id,item,destination_id):
+        """Plan relocation of verified title files with filenames kept intact."""
+        self._admin(principal)
+        self._busy(catalog_id)
+        folders={row['id']:Path(row['path']).absolute() for row in self.db.execute(
+            'SELECT id,path FROM library_folder WHERE kind=?',(item['kind'],))}
+        destination=folders.get(destination_id)
+        if not destination or not destination.is_dir() or destination.is_symlink() or not destination.is_relative_to(self.root):
+            raise ValueError('Choose an existing destination for this media type.')
+        self._path(str((destination/'.move-check').relative_to(self.root)),exists=False)
+        plan=secrets.token_hex(16);manifest=[];seen=set();more=False
+        for value in self._contexts(catalog_id,item):
+            candidate=Path(value)
+            if candidate.suffix.lower() not in ('.mkv','.mp4','.m4v','.avi'):continue
+            if candidate.is_relative_to(destination):continue
+            roots=[folder for folder in folders.values() if candidate.is_relative_to(folder)]
+            if not roots:continue
+            source=self.guard.safe(candidate)
+            original=max(roots,key=lambda folder:len(folder.parts))
+            if destination.is_relative_to(original) or original.is_relative_to(destination):
+                raise ServiceError('Choose separate source and destination folders.')
+            relative=source.relative_to(original)
+            target=destination/relative
+            if source.stat().st_dev!=destination.stat().st_dev:
+                raise ServiceError('These files are on different filesystems. Choose a destination on the same filesystem.')
+            files=[(source,target)]
+            files.extend((path,target.parent/path.name) for path,_ in self.engine.subtitle_files(source))
+            sidecar=source.with_suffix('.nfo')
+            if sidecar.exists():files.append((sidecar,target.parent/sidecar.name))
+            if manifest and len(manifest)+len(files)>20:
+                more=True
+                break
+            if len(files)>20:raise ServiceError('This video has more than 20 related files. Review its sidecars before moving it.')
+            for old,new in files:
+                relative_target=str(new.relative_to(self.root))
+                self._path(relative_target,exists=False)
+                if new.exists() or relative_target in seen:
+                    raise ServiceError('A destination filename already exists or is ambiguous. No files were changed.')
+                seen.add(relative_target)
+                row=self._entry(old,new,plan,len(manifest))
+                row['moveFolder']=destination_id
+                row['moveRoot']=str(destination)
+                manifest.append(row)
+        self._idle([self.root/r['source'] for r in manifest])
+        self._authorize(principal,catalog_id,item,manifest)
+        with self.db:self.db.execute('INSERT INTO video_file_plan VALUES(?,?,?,?,?,?,?,?)',
+            (plan,principal.id,catalog_id,item['title'],'move',json.dumps(manifest),time.time()+600,'preview'))
+        return {'planId':plan,'title':item['title'],'files':[{'from':r['source'],'to':r['target'],'bytes':r['fingerprint'][2]} for r in manifest],
+                'fileCount':len(manifest),'hasMore':more,'canApply':bool(manifest),
+                'message':'Move these verified video files and their matching sidecars. Filenames are kept. Future imports follow your request settings.'+
+                (' Preview again after this batch for the remaining files.' if more else '')}
 
     def _parent(self,relative,create=False):
         fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -318,12 +375,15 @@ class VideoLibraryActions:
         self._admin(principal)
         if confirmation!=item['title']:raise ValueError('Type the title exactly to confirm its new filenames.')
         row=self.db.execute('SELECT * FROM video_file_plan WHERE id=?',(plan_id,)).fetchone()
-        if not row or row['actor_id']!=principal.id or row['catalog_id']!=catalog_id or row['title']!=item['title'] or row['operation']!='rename' or row['state']!='preview' or row['expires']<time.time():raise ValueError('This filename preview expired or was already used.')
+        if not row or row['actor_id']!=principal.id or row['catalog_id']!=catalog_id or row['title']!=item['title'] or row['operation'] not in ('rename','move') or row['state']!='preview' or row['expires']<time.time():raise ValueError('This filename preview expired or was already used.')
         manifest=json.loads(row['manifest'])
+        if not manifest:raise ValueError('This preview contains no files.')
         mapping=self._apply(plan_id,manifest,catalog_id,authorize=lambda:self._authorize(principal,catalog_id,item,manifest))
         with self.db:self._remap(mapping);self.db.execute("UPDATE video_file_plan SET state='complete' WHERE id=?",(plan_id,))
         self.recover()
         if self.engine.inventory and hasattr(self.engine.inventory,'reload'):self.engine.inventory.reload()
+        if row['operation']=='move':
+            return {'ok':True,'movedFiles':len(manifest),'message':'Verified library files moved. Requests, downloads and seeding files were kept.'}
         return {'ok':True,'renamedFiles':len(manifest),'message':'Verified library filenames updated. Requests, downloads and seeding files were kept.'}
 
     @exclusive
