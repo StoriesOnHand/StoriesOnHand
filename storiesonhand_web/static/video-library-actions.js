@@ -46,7 +46,7 @@
       const data=await api('/api/admin/library/setup');
       if(!holder.isConnected||token!==generation)return;
       const folders=(data.moveFolders||[]).filter(folder=>folder.kind===button.dataset.mediaKind);
-      holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Move video files</h2><p class="subtle">Choose an approved folder on the same filesystem. Review every file before moving it.</p>
+      holder.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Move video files</h2><p class="subtle">Choose an approved library folder. Files going to another volume are copied and verified before their old names are removed.</p>
         ${folders.length?`<form><label>Destination<select name="folder" required><option value="">Choose a library folder</option>${folders.map(folder=>`<option value="${Number(folder.id)}">${e(folder.name)} · ${e(folder.path)}</option>`).join('')}</select></label><button class="primary">Preview move</button></form>`:'<p>Add a writable library folder for this media type first.</p>'}<p role="status"></p>`;
       const choose=holder.querySelector('form');
       if(choose)choose.onsubmit=async event=>{

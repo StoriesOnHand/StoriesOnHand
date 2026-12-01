@@ -165,8 +165,11 @@ configured until you change them separately.
 ### Move an existing video title
 
 Open a movie or show, then choose **More → Move video files**. Select an approved
-library folder on the same filesystem, review the files, and confirm the title.
-Each batch keeps filenames and moves verified matching sidecars. Update future
+library folder, review the files, and confirm the title. Each batch keeps
+filenames and moves verified matching sidecars. Across filesystems, the app
+copies and reads back each file before removing the original names. The
+destination needs free space for the copies. Existing targets are never
+overwritten. Update future
 import routing separately when a title should keep receiving files in its new
 folder. The destination must already be mounted where the media server can scan
 it. Playback and active imports are checked before file changes.

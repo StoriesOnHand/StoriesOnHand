@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.16",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Move verified movie and episode files between approved storage volumes, including matching sidecars.",
+        "Verify transfers before removing any original files and recover interrupted transfers without overwriting existing media."
+      ]
+    },
+    {
       "version": "0.4.0-beta.15",
       "date": "2026-12-01",
       "severity": "normal",
