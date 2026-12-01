@@ -87,6 +87,7 @@ class ReleaseFeed:
     def __init__(self,engine):
         self.engine=engine;self.last_discovery=0;self.connector_key=None
         self.sources=[];self.cache={};self.checked={};self.cursor=0;self.thread=None
+        self.discovery_failed=False;self.failed_sources=set()
         self.due=threading.Event();self.last_status=0;self.candidate_cursors={}
         self.upgrade_cursor=0;self.index_key=None;self.indexed=[];self.title_index={}
 
@@ -123,7 +124,8 @@ class ReleaseFeed:
     def status(self,db,message,matched=0):
         if time.time()-self.last_status<15:return
         self.last_status=time.time()
-        payload={'checkedAt':now(),'message':message,'sources':len(self.sources),'matched':matched}
+        payload={'checkedAt':now(),'message':message,'sources':len(self.sources),'matched':matched,
+                 'failedSources':len(self.failed_sources),'respondingSources':len(self.cache)}
         with db:db.execute("INSERT INTO engine_setting VALUES('release-feed-status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(payload),))
 
     def tick(self):
@@ -137,24 +139,32 @@ class ReleaseFeed:
             key=hashlib.sha256((connector['url']+'\0'+connector['api_key']).encode()).digest()
             if key!=self.connector_key:
                 self.sources=[];self.cache.clear();self.checked.clear();self.last_discovery=0;self.connector_key=key
+                self.discovery_failed=False;self.failed_sources.clear()
             stamp=time.time()
             if stamp-self.last_discovery>=900:
                 self.last_discovery=stamp
-                try:self.sources=sources(connector)
+                try:
+                    self.sources=sources(connector)
+                    self.discovery_failed=False
                 except ServiceError as error:
                     self.engine.events.record('feed.failed',error,component='prowlarr',action='search')
-                    self.sources=[];self.cache.clear();self.status(db,'Prowlarr feeds are unavailable; scheduled searches continue.');return
+                    self.sources=[];self.cache.clear();self.failed_sources.clear();self.discovery_failed=True
                 allowed={source['id'] for source in self.sources}
                 self.cache={k:v for k,v in self.cache.items() if k in allowed}
                 self.checked={k:v for k,v in self.checked.items() if k in allowed}
+                self.failed_sources.intersection_update(allowed)
+            if self.discovery_failed:
+                self.status(db,'Prowlarr feeds are unavailable. Scheduled title searches continue.');return
             due=next((s for s in sorted(self.sources,key=lambda s:self.checked.get(s['id'],0)) if stamp-self.checked.get(s['id'],0)>=900),None)
             if due:
                 self.checked[due['id']]=stamp
                 try:
                     data=bounded_get(connector,f"/{due['id']}/api",params={'t':'search','extended':1,'limit':200})
                     self.cache[due['id']]=parse(data,due,connector)
+                    self.failed_sources.discard(due['id'])
                 except ServiceError as error:
                     self.engine.events.record('feed.failed',error,component='prowlarr',action='search');self.cache.pop(due['id'],None)
+                    self.failed_sources.add(due['id'])
             rows=db.execute("SELECT * FROM acquisition_job WHERE detached=0 AND state='waiting' AND id>? ORDER BY id LIMIT 20",(self.cursor,)).fetchall()
             if not rows:
                 self.cursor=0;rows=db.execute("SELECT * FROM acquisition_job WHERE detached=0 AND state='waiting' ORDER BY id LIMIT 20").fetchall()
@@ -227,4 +237,9 @@ class ReleaseFeed:
                     matched+=1
                 except Exception:db.rollback();raise
             if matched:self.engine.wake.set()
-            self.status(db,'Monitoring new releases through Prowlarr.' if self.sources else 'No RSS-enabled Prowlarr sources are available.',matched)
+            if not self.sources:message='No RSS-enabled Prowlarr sources are available.'
+            elif len(self.failed_sources)==len(self.sources):message='No Prowlarr feed responded. Scheduled title searches continue.'
+            elif self.failed_sources:
+                message=f'{len(self.failed_sources)} of {len(self.sources)} Prowlarr feeds failed their last check. Other feeds and scheduled title searches can continue.'
+            else:message='Monitoring new releases through Prowlarr.'
+            self.status(db,message,matched)

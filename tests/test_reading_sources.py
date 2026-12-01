@@ -202,6 +202,15 @@ class SourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ServiceError,'could not be searched'):
                 self.service.illustrated_chapters({'title':'Fictional Series'})
 
+    def test_partial_source_outage_is_not_reported_as_a_definite_no_match(self):
+        self.config['illustrated_sources']=['12','99']
+        def search(_service, source, *_args, **_kwargs):
+            if source['id']=='99':raise ServiceError('Fictional offline source')
+            return []
+        with patch('storiesonhand_web.reading.search_source',side_effect=search):
+            with self.assertRaisesRegex(ServiceError,'could not be searched'):
+                self.service.illustrated_chapters({'title':'Fictional Series'})
+
     def test_explicit_source_binding_skips_ambiguous_title_search(self):
         self.config['services']['suwayomi']['catalog_sources'][0]['familyOnly']=False
         item={'title':'Series','sourceBindings':[{'sourceId':'12','mangaId':8}]}
@@ -274,6 +283,16 @@ class ReadingCoverTests(unittest.TestCase):
             last=self.client.get(f'/api/catalog/{self.identity}/chapters?page=3',base_url='https://storiesonhand.test').json
         self.assertEqual(first['total'],125);self.assertEqual(len(first['items']),50);self.assertTrue(first['hasNext'])
         self.assertEqual(len(last['items']),25);self.assertFalse(last['hasNext']);self.assertFalse(last['completeCatalog'])
+        self.assertEqual(self.client.get('/api/requests',base_url='https://storiesonhand.test').json['items'],[])
+
+    def test_chapter_preview_no_match_is_an_empty_state_without_an_incident_reference(self):
+        from storiesonhand_web.services import ReadingTitleNotFound
+        with patch('storiesonhand_web.services.Services.illustrated_chapters',side_effect=ReadingTitleNotFound()):
+            result=self.client.get(f'/api/catalog/{self.identity}/chapters',base_url='https://storiesonhand.test')
+        self.assertEqual(result.status_code,200)
+        self.assertTrue(result.json['noSourceMatch'])
+        self.assertEqual(result.json['items'],[])
+        self.assertNotIn('reference',result.json)
         self.assertEqual(self.client.get('/api/requests',base_url='https://storiesonhand.test').json['items'],[])
 
     def test_restricted_title_cannot_be_previewed_or_shown_in_library(self):

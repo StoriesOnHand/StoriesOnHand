@@ -22,7 +22,7 @@ The upstream links describe the workflows used for comparison. The named tests e
 | [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Whole-library moves have a read-only preview. Verified video titles can move between writable folders on the same filesystem. Interactive import is limited to approved staging paths and known acquisition jobs. Video list intake covers TMDB, Trakt and IMDb. |
 | [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Separate requests support parallel cuts at the same quality. Verified title relocation is implemented on one filesystem. Whole-library and cross-filesystem relocation remain gaps. |
 | [Seerr](https://docs.seerr.dev/using-seerr/users/editing-users/) | Import matched users’ history, test another member’s visibility and apply separate rolling title limits per category and member. See `test_history_migration`, `test_request_visibility` and `test_request_policy_api`. | TV allowance counts shows. Explore and Where to watch use account-level defaults for language and streaming country. Local members sign in after accepting administrator invitations. Administrators can update delegated permissions for several members together. |
-| [Bazarr](https://wiki.bazarr.media/Additional-Configuration/Settings/Subtitles/) | Search a missing subtitle, preview cleanup, skip a wrong release and restore it. See `test_subtitles`, `test_subtitle_timing` and `test_subtitle_routes`. | Existing SRT files can be previewed, retimed and downloaded as corrected copies. Automatic upgrades, speech recognition, translation and broader provider coverage remain gaps. |
+| [Bazarr](https://wiki.bazarr.media/Additional-Configuration/Settings/Subtitles/) | Search a missing or removed subtitle, preview cleanup, skip a wrong release and restore it. See `test_subtitles`, `test_subtitle_timing` and `test_subtitle_routes`. | Existing SRT files can be previewed, retimed and downloaded as corrected copies. Repeated misses are retried less often. Automatic upgrades, speech recognition, translation and broader provider coverage remain gaps. |
 | [Shelfmark](https://github.com/calibrain/shelfmark) | Import matched history, check editions, Calibre inventory and transfer a private reading shelf. See `test_reading_history`, `test_reading_identity`, `test_calibre_inventory` and `test_reading_shelves`. | Numeric Hardcover lists can opt into ebook requests. Hardcover reading-status shelves, additional sources and OIDC/proxy/Calibre-Web authentication remain gaps. |
 | [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) | Compare the publisher identity, switch one supported series, monitor the next chapter and check the CBZ in your reader. See `test_native_cutover`, `test_mangadex` and `test_native_chapter_scope`. | Mihon/Suwayomi backup titles can be reviewed and added to shelves for supported publisher URLs. Extension execution, reading-progress migration and external trackers remain gaps. Connector chapter lookup tries known alternate titles with exact matching. |
 
@@ -87,9 +87,10 @@ It is not a new player or a silent account migration. These controls start off.
 
 ## Identity, privacy and connected readers
 
-Accounts originate from connected Plex, Emby or Jellyfin identities. Names/emails
-alone never merge people. Existing-account linking requires proof. There is no
-public account registration. Ordinary members never receive other requesters'
+Accounts can originate from connected Plex, Emby or Jellyfin identities or from an
+administrator's one-time local invitation. Names/emails alone never merge people.
+Existing-account linking requires proof. There is no public account registration.
+Ordinary members never receive other requesters'
 identities or private issue conversations. Content restrictions apply on the server,
 including persisted catalog records, direct links, notifications and acquisition.
 
