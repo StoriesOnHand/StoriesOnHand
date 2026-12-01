@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.14",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Invite members to use a local sign-in and generate one-time password reset codes.",
+        "Update delegated permissions for several members in one change.",
+        "Review supported titles from Mihon and Suwayomi backups and add them to reading shelves."
+      ]
+    },
+    {
       "version": "0.4.0-beta.13",
       "date": "2026-12-01",
       "severity": "normal",

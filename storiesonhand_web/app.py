@@ -98,6 +98,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     with closing(sqlite3.connect(database)) as connection:
         Library(connection)
         Accounts(connection,owner)
+        from storiesonhand_core.local_accounts import SCHEMA as LOCAL_ACCOUNTS_SCHEMA
+        connection.executescript(LOCAL_ACCOUNTS_SCHEMA)
         initialize_privileges(connection)
         Jobs(connection)
         connection.executescript(COMMUNITY_SCHEMA)
@@ -282,6 +284,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if not user:raise MediaAuthError('Please sign in to Stories on Hand.',401)
         return Principal(user['id'],can_request=bool(user['can_request']),is_admin=bool(user['is_admin']))
 
+    def local_accounts():
+        from storiesonhand_core.local_accounts import LocalAccounts
+        return LocalAccounts(db(),owner['username'],OWNER_SESSION_SECONDS)
+
+    def complete_local(identity, token):
+        session.clear()
+        session.update(user_id=identity,local_session=token,csrf=secrets.token_urlsafe(24))
+        session.permanent=True
+        return jsonify(ok=True,csrf=session['csrf'])
+
     def load_user():
         if hasattr(g,'current_user'):return g.current_user
         identity=session.get('user_id')
@@ -303,6 +315,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                         g.auth_sessions.delete(proof);session.clear();return None
                     raise
                 g.auth_sessions.checked(proof)
+        elif session.get('local_session'):
+            if not local_accounts().session_valid(session['local_session'],identity):
+                session.clear();return None
         elif identity!=1:
             session.clear();return None
         else:
@@ -511,7 +526,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
 
     @app.post('/api/login')
     def login():
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body,dict):return jsonify(message='Enter a username and password.'),400
         # Rate-limit by client address (the real client when trusted_proxy_hops
         # is configured) and by username, so one noisy client cannot lock out
         # every other visitor arriving through the same reverse proxy.
@@ -534,12 +550,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         password = body.get('password')
         if not isinstance(password, str) or len(password) > 256:
             return jsonify(message='The username or password was not recognized.'), 401
-        valid = check_password_hash(owner['password_hash'], password)
-        username = body.get('username')
-        if not valid or not isinstance(username, str) or username.casefold() != owner['username'].casefold():
-            return jsonify(message='The username or password was not recognized.'), 401
-        with attempt_lock:
-            attempts.pop(keys[0], None)
+        if not name or len(name)>256:
+            return jsonify(message='The username or password was not recognized.'),401
+        if name.casefold()!=owner['username'].casefold():
+            local=local_accounts().login(name,password,owner.get('password_hash',''))
+            if not local:return jsonify(message='The username or password was not recognized.'),401
+            with attempt_lock:attempts.pop(keys[0],None)
+            return complete_local(*local)
+        if not check_password_hash(owner.get('password_hash',''),password):
+            return jsonify(message='The username or password was not recognized.'),401
+        with attempt_lock:attempts.pop(keys[0],None)
         token = secrets.token_urlsafe(32)
         with db():
             db().execute('DELETE FROM owner_session WHERE created<?', (time.time()-OWNER_SESSION_SECONDS,))
@@ -554,6 +574,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/logout')
     @authenticated
     def logout():
+        if session.get('local_session'):local_accounts().logout(session['local_session'])
         if session.get('media_session'):
             db();g.auth_sessions.delete(session['media_session'])
         if isinstance(session.get('owner_session'),str):
@@ -573,6 +594,20 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 while history and history[0]<now-900:history.popleft()
                 if len(history)>=limit:raise MediaAuthError('Too many sign-in attempts. Please try again in 15 minutes.',429)
             for key,_ in keys:attempts[key].append(now)
+
+    @app.post('/api/admin/local-invitations')
+    @administrator
+    def invite_local_member():
+        result=local_accounts().invite(account(),request.get_json(silent=True))
+        response=jsonify(result)
+        response.headers['Cache-Control']='no-store'
+        return response,201
+
+    @app.post('/api/auth/local-invitation')
+    def accept_local_invitation():
+        if load_user():return jsonify(message='Sign out before accepting an invitation.'),409
+        media_rate_limit(scope='local-invitation')
+        return complete_local(*local_accounts().accept(request.get_json(silent=True)))
 
     @app.post('/api/auth/media/<provider>')
     def media_login(provider):
@@ -1706,7 +1741,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if identity==1 or identity==account().id:raise ValueError('Your current administrator and the owner must retain access.')
         with db():
             for key,value in body.items():db().execute('UPDATE gather_user SET '+keys[key]+'=? WHERE id=?',(int(value),identity))
-            if body.get('disabled'):db().execute('DELETE FROM media_auth_session WHERE user_id=?',(identity,))
+            if body.get('disabled'):
+                db().execute('DELETE FROM media_auth_session WHERE user_id=?',(identity,))
+                db().execute('DELETE FROM local_session WHERE user_id=?',(identity,))
             g.accounts.audit(account().id,'account-access-updated',{'userId':identity,'fields':sorted(body)})
         return jsonify(ok=True,message='Access updated. Linked server accounts and their passwords are kept.')
 

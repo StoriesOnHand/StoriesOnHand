@@ -49,6 +49,22 @@ class ReadingShelfTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM request').fetchone()[0],0)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM acquisition_job').fetchone()[0],0)
 
+    def test_mihon_source_review_matches_only_known_visible_public_series(self):
+        from storiesonhand_web.native_reading import series_key,series_url
+        source='https://mangadex.org/title/00000000-0000-4000-8000-000000000001'
+        name,canonical=series_url(source)
+        title=self.title('native-reading',series_key(name,canonical),'manga')
+        url=self.shelf+'/source-matches'
+        body={'urls':[source,'https://fictional.invalid/series/x']}
+        self.assertEqual(self.post(self.other,url,body).status_code,400)
+        preview=self.post(self.owner,url,body).json['items']
+        self.assertEqual(preview[0]['id'],title)
+        self.assertIsNone(preview[1])
+        self.assertEqual(self.get(self.owner,self.shelf).json['items'],[])
+        ContentPolicies(self.db).save(self.owner,{'age':12})
+        self.assertEqual(self.post(self.owner,url,body).json['items'],[None,None])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM request').fetchone()[0],0)
+
     def test_rechecks_blocks_permissions_and_instance_categories(self):
         self.update(self.book)
         saved = self.get(self.owner,self.shelf+'/export').json

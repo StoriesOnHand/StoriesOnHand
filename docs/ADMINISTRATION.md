@@ -130,3 +130,17 @@ by the member.
 Under request policies, admins can require approval for 4K or every request
 and limit the number of titles a member can have awaiting approval. A
 collection uses one slot per new title. Approval or decline frees that slot.
+
+### Invite a member to sign in locally
+
+Open **Settings → Users → Local member sign-in**, enter a username and display
+name, and create a one-time code. Share it privately. The recipient uses
+**Accept an invitation** on the sign-in page to set a password. Codes expire
+after 24 hours, and generating a new code for that username invalidates the
+previous code. Password reset codes keep the same member and revoke previous
+local sessions when accepted. Server sign-ins and passwords are managed separately.
+
+Under **Member permissions → Edit multiple members**, select the members and
+choose which permissions to grant, revoke or leave as they are. A batch is
+applied together. Revoking permission to view requests or issues also removes
+dependent capabilities unless the same change explicitly grants a related action.

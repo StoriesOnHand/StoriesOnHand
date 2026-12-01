@@ -99,6 +99,28 @@ def register(app, database, account, authenticated):
             raise ValueError('Check the shelf fields.')
         return body
 
+    @app.post('/api/reading-shelves/<int:shelf>/source-matches')
+    @authenticated
+    def source_matches(shelf):
+        from .native_reading import series_key,series_url
+        from .services import ServiceError
+        body=object_body()
+        if set(body)!={'urls'} or not isinstance(body['urls'],list) or not 1<=len(body['urls'])<=50 or any(
+                not isinstance(url,str) or len(url)>1000 for url in body['urls']):
+            raise ValueError('Choose up to 50 known series addresses.')
+        with access(shelf) as (db,user):
+            visible=VisibleTitles(db,user)
+            result=[]
+            for url in body['urls']:
+                try:source,canonical=series_url(url)
+                except ServiceError:
+                    result.append(None);continue
+                key=series_key(source,canonical)
+                matches=[item for kind in ('manga','manhwa','webtoon') if
+                         (item:=visible.lookup('native-reading:'+kind+':'+key))]
+                result.append(matches[0] if len(matches)==1 else None)
+        return jsonify(items=result)
+
     @app.get('/api/reading-shelves')
     @authenticated
     def shelves():

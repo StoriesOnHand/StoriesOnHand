@@ -122,3 +122,17 @@ from automated tests. Download only material you have permission to copy.
 On the existing series, open its administrator menu and select **Review built-in source**. Stories on Hand checks the publisher address reported by Suwayomi, the current chapter lists, and the chapter history in this library. Review the publisher title and last protected chapter. Type the existing series title and select **Switch future chapters** to confirm. The review expires after ten minutes.
 
 This switch covers future chapters only. The same library entry keeps its requests, chapter history and files. Chapters listed at review time and numbers at or below the displayed cutoff are skipped. Older gaps need separate handling. If a separate native catalog record exists, an active chapter job is unfinished, or the source identity cannot be verified, the current series keeps using its connector. A disabled native source pauses its chapter checks.
+
+### Bring titles from a Mihon or Suwayomi backup
+
+Open a Stories on Hand reading shelf and choose **Bring titles from Mihon or
+Suwayomi**. Your browser reads the compressed backup and extracts supported
+publisher addresses. Review each title. The app checks current content rules
+and can verify an unfamiliar address against its enabled built-in source. The
+backup file and its private notes, preferences, and progress stay in the
+browser. Adding a shelf entry does not create a request.
+
+Imports cover supported MangaDex, Toonily and English WEBTOON addresses with a
+known origin. Entries from other extensions need manual review. The feature
+uses public backup field definitions from the
+[Mihon project](https://github.com/mihonapp/mihon).

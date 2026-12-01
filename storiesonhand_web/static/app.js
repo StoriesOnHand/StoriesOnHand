@@ -95,6 +95,9 @@ function toast(message) {
 }
 
 function showLogin() {
+  $('#local-invitation-form').hidden=true;
+  $('#local-invitation-form').reset();
+  $('#login-form').hidden=false;
   clearTimeout(updateTimer);updateRequest++;
   $('#application').hidden = true;
   cancelSearch();clearTimeout(state.requestTimer);++dialogVersion;dialogStack=[];lastTitle=null;
@@ -688,6 +691,7 @@ async function userSettings(main,id){
     state.directoryData=data;
     if(data.syncRunning)state.requestTimer=setTimeout(()=>{if(state.view==='users')render();},2500);
     $('#user-directory').innerHTML=`<section class="engine-banner"><div><div class="eyebrow">SERVER MEMBERS</div><h2>${data.items.length} Stories on Hand profiles · ${data.items.reduce((sum,user)=>sum+user.accounts.length,0)} server sign-ins</h2><p>Server members are added automatically. Linked sign-ins share requests, recommendations and settings. Matching names or emails never combine accounts without confirmation.</p></div><button class="secondary" id="sync-users" ${data.syncAvailable?'':'disabled'}>${data.syncRunning?'Sync in progress':'Sync server users'}</button></section><div class="directory-sources">${data.sources.map(source=>`<span class="connection-status ${source.ok?'connected':'error'}">${source.provider==='plex'?'Plex':source.provider==='emby'?'Emby':'Jellyfin'} · ${source.user_count} users${source.ok?'':' · sync needs attention'}</span>`).join('')}</div>${data.suggestions.length?`<section class="account-matches"><h2>Possible matches</h2><p class="subtle">Review these before linking. A matching email alone does not prove ownership.</p>${data.suggestions.map(group=>`<article class="account-match"><strong>${group.users.map(user=>escape(user.name)).join(' + ')}</strong><button class="text-button" data-review-users="${group.users.map(user=>user.id).join(',')}">Review match</button></article>`).join('')}</section>`:''}<div class="user-list">${data.items.map(user=>`<article class="user-card"><div class="user-card-heading"><div class="user-avatar">${escape(user.display_name.slice(0,1).toUpperCase())}</div><div><h3>${escape(user.display_name)}</h3><p>${user.disabled?'Disabled':user.is_admin?'Stories on Hand administrator':'Member'}${user.accounts.length?'':' · local account'}</p></div></div><div class="linked-identities">${user.accounts.map(account=>`<div class="linked-identity"><img src="/assets/providers/${account.provider}.svg" alt="${account.provider}" width="62" height="23"><div><strong>${escape(account.name||user.display_name)}</strong>${account.email?`<small>${escape(account.email)}</small>`:''}</div><span class="identity-status">${account.active?'Connected':'Inactive on server'}</span></div>`).join('')}</div>${user.id!==1&&user.id!==state.user.id?`<button class="text-button" data-edit-access="${user.id}">Role & access</button>`:''}<div class="user-content-summary"><span>${user.contentPolicy?.age!=null?'Age '+user.contentPolicy.age+' · '+escape(user.contentPolicy.movieRating||'Unrestricted')+' / '+escape(user.contentPolicy.tvRating||'Unrestricted'):'No age limit set'}</span><button class="text-button" data-edit-content="${user.id}">Content settings</button></div>${data.items.length>1?`<button class="text-button" data-link-user="${user.id}">Link another server account</button>`:''}</article>`).join('')}</div><p class="subtle">Sync checks the server lists every hour. Linking changes Stories on Hand only; server accounts and passwords stay as they are. The primary profile keeps its Stories on Hand role.</p>`;
+    mountLocalInvitations($('#user-directory'));
     await mountDelegatedAccess($('#user-directory'));
   }catch(error){if(id===state.renderId)sectionError($('#user-directory'),error);}
 }
@@ -1491,13 +1495,37 @@ document.addEventListener('submit',async event=>{
   }
 });
 
+async function finishLocalSignIn(result){
+  state.csrf=result.csrf;
+  const current=await api('/api/session');applyInstanceBranding(current.instance);state.user=current.user;state.setupRequired=!!current.setupRequired;state.csrf=current.csrf;state.providers=current.providers;state.downloadsEnabled=current.downloadsEnabled;state.sharedLibrary=!!current.sharedLibrary;state.contentPolicy=current.contentPolicy||null;state.visibleMediaKinds=current.visibleMediaKinds||null;state.nativeReadingSources=current.nativeReadingSources||[];state.readingLibraries=current.readingLibraries||[];showApp();
+}
+$('#open-local-invitation').onclick=()=>{
+  const form=$('#local-invitation-form');
+  $('#login-form').reset();$('#login-form').hidden=true;
+  form.reset();form.querySelector('[role=alert]').hidden=true;form.hidden=false;
+  form.elements.code.focus();
+};
+$('#close-local-invitation').onclick=()=>{
+  const form=$('#local-invitation-form');
+  form.reset();form.hidden=true;$('#login-form').hidden=false;$('#username').focus();
+};
+$('#local-invitation-form').onsubmit=async event=>{
+  event.preventDefault();const form=event.currentTarget,error=form.querySelector('[role=alert]'),button=form.querySelector('[type=submit]');
+  const body={code:form.elements.code.value.trim(),password:form.elements.password.value};
+  button.disabled=true;error.hidden=true;
+  try{
+    const result=await api('/api/auth/local-invitation',{method:'POST',body});
+    form.reset();await finishLocalSignIn(result);
+  }catch(failure){error.textContent=failure.message;error.hidden=false;}
+  finally{button.disabled=false;}
+};
 $('#login-form').addEventListener('submit',async event=>{
   event.preventDefault();const button=event.target.querySelector('button[type=submit]');button.disabled=true;$('#login-error').hidden=true;
   try {
     const endpoint=state.loginProvider==='local'?'/api/login':'/api/auth/media/'+state.loginProvider;
     const result=await api(endpoint,{method:'POST',body:{username:$('#username').value,password:$('#password').value}});
-    $('#password').value='';state.csrf=result.csrf;
-    const current=await api('/api/session');applyInstanceBranding(current.instance);state.user=current.user;state.setupRequired=!!current.setupRequired;state.csrf=current.csrf;state.providers=current.providers;state.downloadsEnabled=current.downloadsEnabled;state.sharedLibrary=!!current.sharedLibrary;state.contentPolicy=current.contentPolicy||null;state.visibleMediaKinds=current.visibleMediaKinds||null;state.nativeReadingSources=current.nativeReadingSources||[];state.readingLibraries=current.readingLibraries||[];showApp();
+    $('#password').value='';
+    await finishLocalSignIn(result);
   } catch(error) { $('#login-error').textContent=error.message;$('#login-error').hidden=false; }
   finally { button.disabled=false; }
 });
