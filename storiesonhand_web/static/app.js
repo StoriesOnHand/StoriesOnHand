@@ -285,7 +285,21 @@ function libraryContents(data) {
 
 const skeleton = (count=8) => Array.from({length:count},()=>'<div class="skeleton" aria-hidden="true"></div>').join('');
 const notice = () => `<div class="notice">${icon('shield')}<span>${state.downloadsEnabled?'New files are verified before they appear in your library. Existing files are kept.':'New searches and downloads are paused. Saved requests can be started when an admin resumes them.'}</span></div>`;
-const intro = (title, description) => `<div class="page-intro"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div></div>`;
+const cardSizeKey = 'storiesonhand:card-size';
+const cardSize = () => document.documentElement.dataset.cardSize === 'compact' ? 'compact' : 'standard';
+function applyCardSize(value) {
+  document.documentElement.dataset.cardSize = value === 'compact' ? 'compact' : 'standard';
+}
+try { applyCardSize(localStorage.getItem(cardSizeKey)); } catch { /* Storage may be unavailable. */ }
+document.addEventListener('change', (event) => {
+  if (!event.target.matches('select[data-card-size]')) return;
+  applyCardSize(event.target.value);
+  try { localStorage.setItem(cardSizeKey, cardSize()); } catch { /* Still applies for this visit. */ }
+  document.querySelectorAll('#main .card-row').forEach(updateCarousel);
+});
+const cardSizeControl = () => `<label class="card-size-control"><span>Card size</span><select data-card-size><option value="standard">Standard</option><option value="compact" ${cardSize()==='compact'?'selected':''}>Compact</option></select></label>`;
+const cardSizeViews = new Set(['browse','charts','search','library','watchlist','free']);
+const intro = (title, description) => `<div class="page-intro ${cardSizeViews.has(state.view)?'page-intro-with-card-size':''}"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${cardSizeViews.has(state.view)?cardSizeControl():''}</div>`;
 
 function chips(selected='all', purpose='filter') {
   return `<div class="chips" aria-label="Media type">${Object.entries(labels).filter(([value])=>(value==='all'&&purpose!=='chart')||availableKinds().includes(value)).map(([value,label]) => `<button class="chip ${selected===value?'active':''}" data-${purpose}="${value}" aria-pressed="${selected===value}">${label}</button>`).join('')}</div>`;
@@ -306,7 +320,13 @@ async function render() {
   if(state.view==='free'){
     main.innerHTML=intro(freeLabel(),'Public-domain and openly licensed stories. No ads or subscriptions.')+`<form id="free-filter" class="free-filter" role="search"><label><span class="sr-only">Search titles or authors</span><input id="free-query" type="search" maxlength="150" placeholder="Search titles or authors" autocomplete="off"></label><label><span class="sr-only">Catalog</span><select id="free-kind">${state.demo?'<option value="featured">Featured sources</option>':(availableKinds().includes('book')?'<option value="standard">Books · Standard Ebooks</option><option value="gutenberg">Books · Project Gutenberg</option>':'')+(availableKinds().includes('movie')?'<option value="archive">Films · Internet Archive</option>':'')+'<option value="featured">Featured sources</option>'}</select></label></form><p id="free-catalog-status" class="free-catalog-status" aria-live="polite"></p><div id="free-results" class="free-shelf" aria-live="polite"></div><div id="free-more" class="browse-more"></div><details class="free-source-note"><summary>About these sources</summary><p>Only public-domain and openly licensed catalogs are included. A source’s copyright declaration can require checking for your country. Open a title for its source and license; books and films are not automatically downloaded to your server.</p><p>Project Gutenberg catalog metadata is provided by Gutendex. If a catalog is unavailable, you can use the others.</p><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a></details>`;
     state.freeOffers=new Map();let version=0,timer,controller,page=1,hasMore=false;
-    const renderCards=rows=>rows.map(item=>`<button class="media-card free-shelf-card" data-free-title="${escape(item.id)}" aria-label="View ${escape(item.title)}"><div class="poster">${item.cover&&(/^(?:\/assets\/free-covers\/|https:\/\/(?:standardebooks\.org|archive\.org)\/)/.test(item.cover))?`<img src="${escape(item.cover)}" alt="" loading="lazy" decoding="async">`:`<div class="poster-fallback free-cover-fallback">${icon(item.kind==='book'?'book':'movie')}<span>${escape(item.title)}</span></div>`}${item.inLibrary?'<span class="library-badge" title="In your library">✓</span>':item.requestedGlobally?'<span class="requested-badge">Requested</span>':''}<span class="free-cover-action">View title ${icon('arrow')}</span></div><span class="card-title">${escape(item.title)}</span><span class="card-meta">${escape(item.kind==='book'?item.authors[0]||'':item.year)}</span><span class="free-publisher">${escape(item.source)}</span></button>`).join('');
+    const renderCards = rows => rows.map(item => {
+      const status = item.inLibrary ? 'Ready' : item.requestedGlobally ? 'Requested' : '';
+      const cover = item.cover && /^(?:\/assets\/free-covers\/|https:\/\/(?:standardebooks\.org|archive\.org)\/)/.test(item.cover)
+        ? `<img src="${escape(item.cover)}" alt="" loading="lazy" decoding="async">`
+        : `<div class="poster-fallback free-cover-fallback">${icon(item.kind==='book'?'book':'movie')}<span>${escape(item.title)}</span></div>`;
+      return `<button class="media-card free-shelf-card" data-free-title="${escape(item.id)}" aria-label="View ${escape(item.title)}${status?' · '+status:''}"><div class="poster">${cover}<span class="free-cover-action">View title ${icon('arrow')}</span></div><span class="card-title">${escape(item.title)}</span><span class="cine-card-status">${status?`<span class="cine-pill cine-pill-${item.inLibrary?'available':'requested'}"><span class="cine-dot" aria-hidden="true"></span>${status}</span>`:''}</span><span class="card-meta">${escape(item.kind==='book'?item.authors[0]||'':item.year)}</span><span class="free-publisher">${escape(item.source)}</span></button>`;
+    }).join('');
     const load=async(next=false)=>{
       const generation=++version;controller?.abort();controller=new AbortController();
       if(!next){page=1;state.freeOffers.clear();$('#free-results').innerHTML=skeleton(6);}
@@ -331,6 +351,12 @@ async function render() {
     const allKinds=availableKinds();const groupKinds={all:allKinds,watch:['movie','tv','anime'],read:['book','manga','manhwa','comic','webtoon'],listen:['audiobook']};if(state.homeGroup&&state.homeGroup!=='all'&&!allKinds.some(kind=>(groupKinds[state.homeGroup]||[]).includes(kind)))state.homeGroup='all';const kinds=allKinds.filter(kind=>(groupKinds[state.homeGroup||'all']||allKinds).includes(kind));
     main.innerHTML=intro('Discover','Find your next read, watch, or listen.')+`${hasFree()?`<a class="free-discover-link" href="/free" data-nav="free">Browse ${escape(freeLabel().toLowerCase())}</a>`:''}<nav class="discovery-switch" aria-label="Browse your interests">${[['all','All stories'],['watch','Watch'],['read','Read'],['listen','Listen']].filter(([key])=>key==='all'||allKinds.some(kind=>(groupKinds[key]||[]).includes(kind))).map(([key,label])=>`<button data-home-group="${key}" class="${(state.homeGroup||'all')===key?'active':''}" aria-pressed="${(state.homeGroup||'all')===key}">${label}</button>`).join('')}</nav><div id="featured"></div>`+
       kinds.map(kind=>`<section class="row-section" data-home-row="${kind}"><div class="section-heading"><h2 id="heading-${kind}">${labels[kind]}</h2><div class="shelf-actions"><button class="text-button" data-top-kind="${kind}">Top 50</button><button class="text-button" data-nav="${kind}">View all</button></div></div><div class="carousel"><button class="carousel-arrow previous" data-carousel="row-${kind}" data-carousel-direction="-1" aria-label="Previous ${labels[kind]}" disabled>‹</button><div class="card-row" id="row-${kind}" tabindex="0" aria-label="${labels[kind]} recommendations">${skeleton()}</div><button class="carousel-arrow next" data-carousel="row-${kind}" data-carousel-direction="1" aria-label="Next ${labels[kind]}" disabled>›</button></div></section>`).join('')+(kinds.length?'':'<p class="subtle">No categories are enabled for this account. Ask an administrator to review your content settings.</p>');
+    const cardToolbar = document.createElement('div');
+    cardToolbar.className = 'discover-card-toolbar';
+    cardToolbar.innerHTML = cardSizeControl();
+    const freeLink = main.querySelector('.free-discover-link');
+    if (freeLink) cardToolbar.prepend(freeLink);
+    $('#featured').after(cardToolbar);
     const load=async kind=>{
       try{
         const data=await api('/api/discover?kind='+kind+'&page=1&per_page=40');if(id!==state.renderId)return;

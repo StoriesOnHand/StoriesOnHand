@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.18",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Read Ready, Requested and other status labels below the cover, with higher contrast and clearer progress text.",
+        "Choose Standard or Compact cards to fit more titles on screen. The choice is saved in your browser."
+      ]
+    },
+    {
       "version": "0.4.0-beta.17",
       "date": "2026-12-01",
       "severity": "normal",

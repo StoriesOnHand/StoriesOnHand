@@ -31,6 +31,10 @@ sign-in codes and setup links out of screenshots and support reports.
 
 ## Discover and search
 
+Use **Card size → Compact** to fit more titles on screen. This also applies to
+My library and Saved for later, and is remembered in your browser. Look under
+the title on each card for its availability or request status.
+
 Use Discover for recommendations, or type a title, author or series into the
 search field. Results update as you type; choose a category to narrow the search.
 Some providers finish sooner than others, so additional results may arrive later.
