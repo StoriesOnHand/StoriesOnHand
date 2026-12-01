@@ -1,5 +1,7 @@
 """Prowlarr connector and native download-client adapters. No secrets in public results."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from .provider_response import read_json
 from urllib.parse import urlsplit,parse_qs,urljoin
 import re
 import time
@@ -172,10 +174,11 @@ class Services:
         if not queries:raise ServiceError('A searchable catalog title is required.')
         def fetch(query):
             try:
-                r=requests.get(connector['url'].rstrip('/')+'/api/v1/search',headers={'X-Api-Key':connector['api_key']},
-                               params={'query':query,'type':'search','categories':category},timeout=(3,12),allow_redirects=False)
-                if r.status_code!=200 or len(r.content)>12_000_000:raise ServiceError()
-                rows=r.json()
+                with closing(requests.get(connector['url'].rstrip('/')+'/api/v1/search',headers={'X-Api-Key':connector['api_key']},
+                               params={'query':query,'type':'search','categories':category},timeout=(3,12),allow_redirects=False,stream=True)) as response:
+                    if response.status_code != 200:
+                        raise ServiceError()
+                    rows = read_json(response, 12_000_000)
                 if not isinstance(rows,list):raise ServiceError()
             except (requests.RequestException,ValueError,TypeError,ServiceError):return [],False
             results=[]
@@ -186,6 +189,8 @@ class Services:
                     release={'provider':row.get('indexer','Prowlarr'),'providerId':row.get('indexerId'),'protocol':protocol,
                              'title':row.get('title','')[:500],'size':int(row.get('size') or 0),'seeders':int(row.get('seeders') or 0),
                              'url':link,'guid':str(row.get('guid') or link),'infoHash':row.get('infoHash'),'fetched':time.time()}
+                    from storiesonhand_core.release_timing import published_at
+                    release['published'] = published_at(row.get('publishDate'))
                     for field in ('languages','language','subtitleLanguages'):
                         if field in row and isinstance(row[field],(list,str)):release[field]=row[field]
                     if type(row.get('indexerFlags')) is int and 0<=row['indexerFlags']<=2**32:release['indexerFlags']=row['indexerFlags']

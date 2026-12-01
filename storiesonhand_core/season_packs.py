@@ -26,12 +26,19 @@ def slot_key(episode,unit):
 def pack_identity(title,unit):
     try:rows=episodes(unit)
     except ValueError:return False
+    from .episode_identity import combined
+    name=re.sub(r'[._]+',' ',title.casefold())
+    if re.search(r'\b(?:all seasons|complete series)\b',name):return False
+    span=combined(title)
+    if span:
+        season,first,last=span
+        return (not any(e.get('scene') or e.get('_numberingScheme')=='alternate' for e in rows)
+                and {(e['season'],e['episode']) for e in rows}=={(season,n) for n in range(first,last+1)})
     if any(e.get('_numberingScheme')=='alternate' for e in rows):
         if any(not isinstance(e.get('scene'),dict) for e in rows):return False
         wanted={e['scene']['season'] for e in rows}
     else:wanted={e['season'] for e in rows}
-    name=re.sub(r'[._]+',' ',title.casefold())
-    if re.search(r'\bs\d{1,3}e\d|\b\d{1,3}x\d{2}|\b(?:all seasons|complete series)\b',name):return False
+    if re.search(r'\bs\d{1,3}e\d|\b\d{1,3}x\d{2}',name):return False
     found=set()
     for match in re.finditer(r'\b(?:s|seasons?\s+)(\d{1,3})(?:\s*[-~]\s*(?:s|season\s*)?(\d{1,3}))?(?!\d)',name):
         first=int(match[1]);last=int(match[2] or first)
@@ -46,14 +53,36 @@ def pack_identity(title,unit):
 
 def reconcile(files,unit):
     rows=episodes(unit);expected={(e['season'],e['episode']):e for e in rows};result={}
-    from .episode_identity import evidence,matches
+    from .episode_identity import combined,evidence,matches
+    multiple_seasons=len({row['season'] for row in rows})>1
+    by_pair={}
+    for row in rows:
+        scene=row.get('scene')
+        if isinstance(scene,dict) and type(scene.get('season')) is int and type(scene.get('episode')) is int:
+            pair=scene['season'],scene['episode']
+        elif row.get('_numberingScheme')=='alternate':
+            continue
+        else:
+            pair=row['season'],row['episode']
+        by_pair.setdefault(pair,[]).append(row)
     for file in files:
-        info=evidence(file.stem)
-        matching=[row for row in rows if matches(file.stem,row,anime=bool(unit.get('_anime')),_evidence=info)]
-        if len(matching)!=1:raise ValueError('Every pack video must identify exactly one verified requested episode.')
-        identity=(matching[0]['season'],matching[0]['episode'])
-        key=slot_key(expected[identity],unit)
-        if key in result:raise ValueError('The pack contains duplicate episodes.')
-        result[key]=file
+        span=combined(file.stem)
+        if span:
+            season,first,last=span
+            matching=[expected.get((season,number)) for number in range(first,last+1)]
+            if any(not row or row.get('scene') or row.get('_numberingScheme')=='alternate' or len(by_pair[season,n])!=1
+                   for n,row in enumerate(matching,first)):
+                raise ValueError('A combined file must cover verified canonical episodes in one requested season.')
+        else:
+            info=evidence(file.stem)
+            if info['pairs']:
+                matching=by_pair.get(next(iter(info['pairs'])),[]) if len(info['pairs'])==1 and not info['multi'] else []
+            else:
+                matching=[row for row in rows if matches(file.stem,row,anime=bool(unit.get('_anime')),_evidence=info)]
+            if len(matching)!=1:raise ValueError('Every video must identify a verified episode or an exact requested range.')
+        for row in matching:
+            key=(row['season'],row['episode']) if multiple_seasons else row['episode']
+            if key in result:raise ValueError('The pack contains overlapping episodes.')
+            result[key]=file
     if len(result)!=len(expected):raise ValueError('The pack is missing requested episodes.')
     return result

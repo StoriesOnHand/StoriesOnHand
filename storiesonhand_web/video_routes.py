@@ -24,7 +24,8 @@ def register(app,config,catalog,db,account,authenticated,catalog_item,filter_con
         item=catalog.details(catalog_item(identity))
         if not filter_content([item]):raise PermissionError()
         result=tools.episodes(item,request.args.get('season'),request.args.get('page',1));season=result['season']
-        scopes=SeasonRequests(db());members=[(row['owner_id'],scopes.get(row['id'])) for row in db().execute('SELECT id,owner_id FROM request WHERE catalog_id=?',(identity,))]
+        scopes=SeasonRequests(db());members=[(row['owner_id'],row['variant'],scopes.get(row['id'])) for row in db().execute('SELECT id,owner_id,variant FROM request WHERE catalog_id=?',(identity,))]
+        actor=account();result['canMonitor']=bool(actor.can_request or actor.is_admin)
         for episode in result['items']:
             key=f"s{season:02}e{episode['number']:02}";ref=item['ref']+':'+key
             present=any(Path(p).is_file() for record in inventory.index.get(ref,[]) for p in record.get('paths',[]))
@@ -33,7 +34,7 @@ def register(app,config,catalog,db,account,authenticated,catalog_item,filter_con
                     encoded=json.loads(row[0] or '{}');engine=config.get('engine',{})
                     root=Path(engine.get('existing_root','/existing') if encoded.get('existing') else engine.get('library_root','/library') if encoded.get('root')=='library' else engine.get('test_library','/testing')).resolve()
                     if any((root/p).resolve().is_relative_to(root) and (root/p).is_file() for p in encoded.get('files',[])):present=True;break
-            episode.update(inLibrary=present,requested=any(includes(scope,season) for _,scope in members),requestedByYou=any(owner==account().id and includes(scope,season) for owner,scope in members))
+            episode.update(inLibrary=present,requested=any(includes(scope,season,episode['number']) for _,_,scope in members),requestedByYou=any(owner==actor.id and variant=='standard' and includes(scope,season,episode['number']) for owner,variant,scope in members))
         return jsonify(result)
 
     @routes.get('/api/catalog/<int:identity>/providers')

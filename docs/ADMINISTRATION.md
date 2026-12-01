@@ -99,3 +99,34 @@ after native audiobook imports are a separate opt-in. Library work runs in the
 background; existing listening accounts and progress remain with Audiobookshelf.
 See [subtitle setup](HELP.md#subtitles) and [audiobook setup](HELP.md#audiobook-libraries)
 for folder mappings, permissions and supported limits.
+
+## Release waiting periods
+
+Open **Settings → Connections → Release waiting periods** to set separate minimum
+publication ages for Usenet and torrent releases. Enter minutes from 0 to 10,080
+(seven days). Zero allows an otherwise qualifying copy to download immediately.
+A positive delay requires a dated release. Requests show the wait reason and,
+when known, the earliest eligible time in UTC.
+
+For movies, select a release country and choose **After theatrical or home
+release** or **After digital or physical release**. The worker checks TMDB's
+regional dates. A festival premiere or a release in another country does not
+satisfy that setting. **As soon as a copy qualifies** is the default.
+
+Changes prompt a fresh check of requests waiting on the setting you edited.
+Paused requests stay paused. Administrators can deliberately choose an
+individual version before its automatic window or delay expires. The usual
+identity, permission and file-safety checks still apply.
+
+
+## Requests for members
+
+On a title, choose **More → Request for a member**, search for their name and
+save. The request appears in that member's history. Their content permissions,
+weekly allowance and approval rules apply. Retrying the same request uses its
+existing record. Public editions that require confirmation must be requested
+by the member.
+
+Under request policies, admins can require approval for 4K or every request
+and limit the number of titles a member can have awaiting approval. A
+collection uses one slot per new title. Approval or decline frees that slot.

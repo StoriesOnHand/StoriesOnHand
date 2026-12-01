@@ -196,6 +196,19 @@ class NativeReadingApiTests(unittest.TestCase):
         with patch('storiesonhand_web.native_reading.requests.get') as get:
             self.assertEqual(self.post('/api/admin/native-reading',{'sources':['webtoon']}).status_code,200);get.assert_not_called()
         self.assertTrue(next(s for s in self.get('/api/admin/native-reading').json['sources'] if s['id']=='webtoon')['enabled'])
+    def test_mangadex_quality_persists_and_older_settings_clients_preserve_it(self):
+        self.login()
+        endpoint='/api/admin/native-reading'
+        self.assertFalse(self.get(endpoint).json['mangadexDataSaver'])
+        self.assertEqual(self.post(endpoint,{'sources':['mangadex'],'mangadexDataSaver':True}).status_code,200)
+        self.assertEqual(self.post(endpoint,{'sources':['webtoon']}).status_code,200)
+        self.assertEqual(self.post(endpoint,{'sources':[],'mangadexDataSaver':'yes'}).status_code,400)
+        result=self.get(endpoint).json
+        self.assertTrue(result['mangadexDataSaver'])
+        self.assertEqual([row['id'] for row in result['sources'] if row['enabled']],['webtoon'])
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            self.assertEqual(db.execute("SELECT value FROM engine_setting WHERE key='mangadex-data-saver'").fetchone()[0],'true')
+
     def test_direct_mature_source_link_is_forbidden_without_individual_grant(self):
         self.login();self.post('/api/admin/native-reading',{'sources':['toonily']})
         with patch('storiesonhand_web.native_reading.requests.get') as get:

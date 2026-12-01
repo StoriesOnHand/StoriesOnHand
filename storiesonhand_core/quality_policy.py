@@ -1,6 +1,7 @@
 """Administrator video policies; no media or network side effects."""
 import json
 import math
+from .episode_identity import episode_count
 
 
 def validate(value):
@@ -36,7 +37,7 @@ def limits(definition,quality,item,unit):
     row=next((r for r in rows if r['quality']==quality),None)
     if row is None:return None
     duration=unit.get('runtime') if unit.get('episode') or unit.get('_pack') else item.get('runtime')
-    if type(duration) not in (int,float) or not math.isfinite(duration) or not 0<duration<=1440*(len(unit['_pack']) if unit.get('_pack') else 1):
+    if type(duration) not in (int,float) or not math.isfinite(duration) or not 0<duration<=1440*episode_count(unit):
         return {'verified':False}
     return {'verified':True,'minutes':duration,**{key:row[key]*duration*1024**2 for key in ('minimum','preferred','maximum')}}
 

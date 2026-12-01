@@ -124,6 +124,7 @@ class AutomaticRequestTests(unittest.TestCase):
         from unittest.mock import MagicMock
         empty=MagicMock(status_code=200,content=b'[]');empty.json.return_value=[]
         found=MagicMock(status_code=200,content=b'[]');found.json.return_value=[row,row,{'size':'bad'}]
+        for response in (empty,found):response.iter_content.return_value=[json.dumps(response.json.return_value).encode()]
         with patch('storiesonhand_web.services.requests.get',side_effect=[empty,found]) as remote:
             results,responded=service.search(item,{})
         self.assertEqual(responded,1);self.assertEqual(len(results),1);self.assertTrue(results[0]['assessment']['eligible'])
@@ -136,6 +137,7 @@ class AutomaticRequestTests(unittest.TestCase):
              'guid':'one-copy','downloadUrl':'http://connector.test:9696/1/download'}
         with patch('storiesonhand_web.services.requests.get') as remote:
             remote.return_value.status_code=200;remote.return_value.content=b'[]';remote.return_value.json.return_value=[row]
+            remote.return_value.iter_content.return_value=[json.dumps(remote.return_value.json.return_value).encode()]
             results,_=service.search(self.item,{})
         self.assertEqual(remote.call_count,1);self.assertTrue(results[0]['assessment']['eligible'])
         self.assertIn('2024',remote.call_args.kwargs['params']['query'])

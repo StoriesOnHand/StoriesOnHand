@@ -140,6 +140,20 @@ class SubtitleWorkTests(unittest.TestCase):
         self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT);self.assertEqual(self.path.read_bytes(),source)
         self.assertFalse(list(self.movies.glob('.stories-subtitle-*')))
 
+    def test_server_pause_during_title_override_download_stops_publication(self):
+        enabled=dict(self.work.settings(self.db),enabled=True)
+        self.work.save(self.db,self.admin,enabled)
+        self.work.save(self.db,self.admin,enabled,catalog_id=self.identity)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],1)
+        job=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        def pause(_candidate):
+            self.work.save(self.db,self.admin,dict(enabled,enabled=False))
+            return SRT
+        self.run_job(job,download=pause)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],1)
+
     def test_final_authorization_and_link_keep_the_database_writer_lock(self):
         row=self.scan();link=os.link;observed=[]
         def checked_link(*args,**kwargs):
@@ -194,6 +208,13 @@ class SubtitleWorkTests(unittest.TestCase):
             self.work.tick();self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_job').fetchone()[0],20)
             self.work.next_scan=0;self.work.tick();self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_job').fetchone()[0],23)
 
+    def test_matching_audio_skips_only_opted_in_ordinary_subtitles(self):
+        self.work.save(self.db,self.admin,{'enabled':False,'languages':['en'],'forced':False,'hearing':'any','skipMatchingAudio':True})
+        row=self.scan()
+        search,fetch=self.run_job(row,embedded=[{'kind':'audio','language':'en','forced':False,'hearingImpaired':False}])
+        search.assert_not_called()
+        fetch.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()[0],'skipped')
     def test_existing_sidecar_and_embedded_subtitle_need_no_provider_download(self):
         row=self.scan();search,fetch=self.run_job(row,embedded=[{'language':'en','forced':False,'hearingImpaired':False}]);search.assert_not_called();fetch.assert_not_called()
         self.assertFalse(self.path.with_suffix('.en.srt').exists())

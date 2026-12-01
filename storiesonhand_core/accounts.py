@@ -120,6 +120,18 @@ class Accounts:
                         from .request_options import RequestOptions
                         options=RequestOptions(self.db)
                         if options.fingerprint(existing['id'])!=options.fingerprint(row['id']):raise ValueError('Duplicate requests have different profiles or destinations. Review their request options before linking accounts.')
+                    if 'request_chapter_scope' in tables:
+                        from . import chapter_scope
+                        a=chapter_scope.get(self.db,existing['id'])
+                        b=chapter_scope.get(self.db,row['id'])
+                        if a and b and a!=b:
+                            if a['source']!=b['source']:
+                                raise ValueError('The chapter requests use different reading sources. Review them before linking accounts.')
+                            item=json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
+                            for first,last in b['ranges']:
+                                chapter_scope.save(self.db,existing['id'],item,{'from':first,'through':last},existing=True)
+                        elif a and not b:
+                            self.db.execute('DELETE FROM request_chapter_scope WHERE request_id=?',(existing['id'],))
                     if 'request_tv_scope' in tables:
                         from .seasons import SeasonRequests
                         scopes=SeasonRequests(self.db);source_scope=scopes.get(row['id']);target_scope=scopes.get(existing['id'])

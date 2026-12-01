@@ -47,10 +47,59 @@ class SeasonScopeTests(unittest.TestCase):
         self.assertEqual(SeasonRequests(self.db).get(self.a)['seasons'],[2,3])
 
     def test_different_selections_have_distinct_title_jobs_but_share_same_episode(self):
-        self.select(self.a,[1]);self.select(self.b,[2])
+        self.select(self.a,[1]);self.select(self.b,[1,2])
         a=self.jobs.enqueue(self.a,self.catalog);b=self.jobs.enqueue(self.b,self.catalog);self.assertNotEqual(a,b)
         x=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1})
         y=self.jobs.enqueue(self.b,self.catalog,{'key':'s01e01','season':1,'episode':1});self.assertEqual(x,y)
+
+    def test_disjoint_episodes_share_only_the_overlap_and_never_a_full_pack(self):
+        def choose(request_id,episodes):
+            selection={'seasons':[],'episodeSelection':{'season':1,'page':1,'numbers':episodes}}
+            policy=self.scope.validate(selection,self.item,episode_page=lambda season,page:{
+                'season':season,'page':page,'items':[{'number':1},{'number':2}]})
+            with self.db:self.scope.merge(request_id,policy)
+        choose(self.a,[1]);choose(self.b,[2])
+        first={'key':'s01e01','season':1,'episode':1};second=dict(first,key='s01e02',episode=2)
+        a=self.jobs.enqueue(self.a,self.catalog,first)
+        b=self.jobs.enqueue(self.b,self.catalog,second)
+        self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
+        with self.assertRaises(ValueError):self.jobs.enqueue(self.a,self.catalog,second)
+        with self.assertRaises(ValueError):self.jobs.enqueue(self.a,self.catalog,{'key':'season-pack:1','season':1,'_pack':[first,second]})
+        choose(self.b,[1]);self.assertEqual(self.jobs.enqueue(self.b,self.catalog,first),a)
+        self.jobs.update(a,state='downloading',client_id='fixture')
+        with self.assertRaisesRegex(ValueError,'active download'),self.db:self.scope.unmonitor(self.a,1,1)
+        self.assertTrue(includes(self.scope.get(self.a),1,1))
+        self.jobs.update(a,state='queued')
+        with self.db:self.scope.unmonitor(self.a,1,1)
+        self.assertFalse(includes(self.scope.get(self.a),1,1))
+        self.assertEqual([r[0] for r in self.db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(a,))],[self.b])
+        self.assertEqual(self.job(b)['detached'],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request_tv_refresh WHERE request_id=?',(self.a,)).fetchone()[0],1)
+        self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request_tv_refresh WHERE request_id=?',(self.a,)).fetchone()[0],0)
+
+    def test_excluded_episodes_stay_excluded_until_explicitly_readded(self):
+        self.select(self.a,[1,2])
+        ready=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1})
+        self.jobs.update(ready,state='available')
+        with self.db:self.scope.unmonitor(self.a,1,1)
+        self.select(self.a,[3])
+        self.assertFalse(includes(self.scope.get(self.a),1,1))
+        self.assertTrue(includes(self.scope.get(self.a),1,2))
+        self.assertEqual((self.job(ready)['state'],self.job(ready)['detached']),('available',0))
+        self.select(self.a,[1])
+        self.assertTrue(includes(self.scope.get(self.a),1,1))
+
+    def test_expansion_for_individual_episode_does_not_reserve_the_season(self):
+        with self.db:self.scope.merge(self.a,{'mode':'selected','knownMax':3,'futureSeasons':False,'seasons':[],'episodes':{'1':[2]}})
+        parent=self.jobs.enqueue(self.a,self.catalog)
+        class Catalog:
+            def tmdb(_,path):
+                if path=='tv/12':return {'status':'Returning Series','seasons':[{'season_number':1,'episode_count':2,'air_date':'2024-01-01'}]}
+                self.assertEqual(path,'tv/12/season/1')
+                return {'episodes':[{'episode_number':i,'air_date':'2024-01-01'} for i in (1,2)]}
+        self.engine.catalog=Catalog();self.engine.process(self.db,self.job(parent))
+        self.assertEqual([r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")],['s01e02'])
 
     def test_same_selections_share_only_one_title_job(self):
         self.select(self.a,[2]);self.select(self.b,[2])
@@ -128,6 +177,26 @@ class SeasonApiTests(unittest.TestCase):
         self.assertEqual(result.status_code,201)
         with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
             self.assertEqual(SeasonRequests(db).get(result.json['id'])['seasons'],[2]);self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+    def test_individual_request_uses_verified_page_and_survives_post_get_unmonitor(self):
+        path='/api/catalog/'+str(self.identity)+'/episodes'
+        selection={'seasons':[],'episodeSelection':{'season':1,'page':1,'numbers':[2]}}
+        episodes={'season_number':1,'episodes':[{'season_number':1,'episode_number':n,'air_date':'2025-01-01'} for n in (1,2)]}
+        with patch.object(web_fixture.FakeCatalog,'tmdb',create=True,return_value=episodes):
+            selection['episodeSelection']['page']=2
+            self.assertEqual(self.post('/api/requests',{'catalogId':self.identity,'seasonSelection':selection}).status_code,400)
+            with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+            selection['episodeSelection']['page']=1
+            result=self.post('/api/requests',{'catalogId':self.identity,'seasonSelection':selection})
+            self.assertEqual(result.status_code,201,result.get_data(as_text=True))
+            preview=self.get(path+'?season=1&page=1')
+            self.assertTrue(preview.json['canMonitor'])
+            self.assertEqual([row['requestedByYou'] for row in preview.json['items']],[False,True])
+            self.assertEqual(self.post(path+'/unmonitor',{'season':1,'episode':99,'page':1}).status_code,400)
+            response=self.post(path+'/unmonitor',{'season':1,'episode':2,'page':1})
+            self.assertEqual(response.status_code,200,response.get_data(as_text=True))
+            self.assertEqual([row['requestedByYou'] for row in self.get(path+'?season=1&page=1').json['items']],[False,False])
 
     def test_tampered_selection_creates_neither_request_nor_job(self):
         with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:item):

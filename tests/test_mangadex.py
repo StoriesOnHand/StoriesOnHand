@@ -33,9 +33,10 @@ class MangaDexTests(unittest.TestCase):
             with self.assertRaises(ServiceError):series_url(bad)
 
     def test_search_filters_content_rating_and_builds_items(self):
-        with self.respond({'/manga?': {'result': 'ok', 'data': [manga(), manga(language='ko')]}}):
+        with self.respond({'/manga?': {'result': 'ok', 'data': [manga(), manga(language='ko'), manga(rating='erotica'), manga(rating='unknown'), manga(rating='pornographic')]}}):
             items = self.reader.search('blade', 'mangadex')
         self.assertEqual([i['kind'] for i in items], ['manga', 'manhwa'])
+        self.assertEqual([s['native'] for s in self.reader.sources('manhwa')], ['mangadex'])
         self.assertEqual(items[0]['cover'], f'https://uploads.mangadex.org/covers/{SERIES}/cover.png.512.jpg')
         self.assertEqual(items[0]['authors'], ['Ada Example'])
         self.assertIn('contentRating%5B%5D=suggestive', self.calls[0]); self.assertNotIn('erotica', self.calls[0]); self.assertNotIn('pornographic', self.calls[0])
@@ -63,13 +64,34 @@ class MangaDexTests(unittest.TestCase):
     def test_images_reverify_chapter_and_use_approved_hosts(self):
         link = f'https://mangadex.org/chapter/{CH1}'
         chapter = {'id': hashlib.sha256(link.encode()).hexdigest()[:24], 'number': 1.0, 'url': link, 'source': 'mangadex', 'series': f'https://mangadex.org/title/{SERIES}'}
-        verify = {'result': 'ok', 'data': {'id': CH1, 'attributes': {'chapter': '1'}, 'relationships': [{'type': 'manga', 'id': SERIES}]}}
+        verify = {'result': 'ok', 'data': {'id': CH1, 'attributes': {'chapter': '1', 'pages': 2, 'translatedLanguage': 'en'}, 'relationships': [{'type': 'manga', 'id': SERIES, 'attributes': {'contentRating':'safe'}}]}}
         good = {'result': 'ok', 'baseUrl': 'https://abc123.def.mangadex.network', 'chapter': {'hash': 'a' * 32, 'data': ['1.png', '2.png']}}
         with self.respond({f'/chapter/{CH1}': verify, f'/at-home/server/{CH1}': good}):
             self.assertEqual(self.reader.images(chapter), [f'https://abc123.def.mangadex.network/data/{"a" * 32}/1.png', f'https://abc123.def.mangadex.network/data/{"a" * 32}/2.png'])
         self.assertIn('forcePort443=true', self.calls[-1])
         with self.respond({f'/chapter/{CH1}': verify, f'/at-home/server/{CH1}': dict(good, baseUrl='https://evil.example')}):
             with self.assertRaises(ServiceError):self.reader.images(chapter)
+        self.reader.config['mangadex_data_saver'] = True
+        variants = dict(good['chapter'], dataSaver=['small-1.jpg', 'small-2.jpg'])
+        with self.respond({f'/chapter/{CH1}': verify, f'/at-home/server/{CH1}': dict(good, chapter=variants)}):
+            urls = self.reader.images(chapter)
+            self.assertEqual([url.split('/')[-1] for url in urls], variants['dataSaver'])
+            self.assertTrue(all('/data-saver/' in url for url in urls))
+        for reduced, key in ((True, 'dataSaver'), (False, 'data')):
+            self.reader.config['mangadex_data_saver'] = reduced
+            for invalid in (None, [], ['a.jpg'], ['a.jpg', 'a.jpg'], ['..', 'a.jpg'], 'ab'):
+                with self.subTest(reduced=reduced, invalid=invalid), self.respond({
+                        f'/chapter/{CH1}': verify,
+                        f'/at-home/server/{CH1}': dict(good, chapter=dict(variants, **{key: invalid}))}):
+                    with self.assertRaises(ServiceError):self.reader.images(chapter)
+        restricted = json.loads(json.dumps(verify))
+        restricted['data']['relationships'][0]['attributes']['contentRating'] = 'erotica'
+        with self.respond({f'/chapter/{CH1}': restricted}), self.assertRaises(PermissionError):
+            self.reader.images(chapter)
+        other_language = json.loads(json.dumps(verify))
+        other_language['data']['attributes']['translatedLanguage'] = 'fr'
+        with self.respond({f'/chapter/{CH1}': other_language}), self.assertRaises(ServiceError):
+            self.reader.images(chapter)
         moved = json.loads(json.dumps(verify)); moved['data']['attributes']['chapter'] = '7'
         with self.respond({f'/chapter/{CH1}': moved}):
             with self.assertRaises(ServiceError):self.reader.images(chapter)

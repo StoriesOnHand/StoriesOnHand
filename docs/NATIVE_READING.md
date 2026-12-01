@@ -1,14 +1,14 @@
 # Built-in reading sources
 
-An administrator can enable the original native WEBTOON/Toonily adapters under
+An administrator can enable WEBTOON, Toonily and MangaDex under
 **Settings → Connections → Built-in reading sources**. They require no separate
 download service. Existing Suwayomi integrations and active connector jobs are
 preserved. Native adapters are off by default; enabling one does not retire a
 working connector or prove that a website permits access from your installation.
 
 Enabled sources participate in illustrated search. **Search → Add a series link**
-also accepts a supported English WEBTOON series/chapter address or a Toonily series
-address. The server normalizes the address to a fixed source and verifies its
+accepts an English WEBTOON series or chapter address, a Toonily series address,
+or a MangaDex title address. The server normalizes the address to a fixed source and verifies its
 canonical series identity. The link dialog checks metadata only; an ordinary
 request is still required before acquisition. Source availability, personal
 content settings, approval requirements and request budgets remain enforced.
@@ -22,6 +22,22 @@ also marked so another member cannot open their cached record without the grant.
 The native adapter sends Toonily's non-authentication catalog preference only
 with that caller's grant and only to the exact source host. It never forwards
 the preference to image CDNs or another source.
+
+For MangaDex, select **Use smaller MangaDex images** to download the publisher’s
+bandwidth-saving edition for future chapters. Leave it unchecked for original
+images. Stories on Hand checks the current series rating, English translation
+and page count before fetching images. A missing or duplicate page stops the
+import. Changing image quality applies to new downloads and preserves existing
+CBZ files. [MangaDex API](https://api.mangadex.org/docs/)
+
+## Choose which chapters to monitor
+
+Open a series and choose **Browse chapters**. Select **Monitor all chapters**
+to follow the whole series, or expand **Choose a chapter range**. Enter the
+same number twice for a single chapter. Fractional chapters such as 12.5 are
+supported. Add more ranges from this screen at any time. Each person's
+selection is private. A shared chapter downloads once when request settings
+match. Approval and paused acquisition apply as they do to other requests.
 
 ## Chapters and files
 
@@ -81,7 +97,7 @@ worked; availability can differ by client and installation. Denials remain
 reported as unavailable, with the existing connector retained.
 
 A separately authorized, isolated acceptance run downloaded two public chapters
-from each native adapter through the real archive/import pipeline. All four
+from each of WEBTOON and Toonily through the real archive/import pipeline. All four
 archives passed CRC, full JPEG decode, source identity and row-continuity checks.
 Repeating them recognized the existing verified copy without a fetch or overwrite.
 The existing connector path also fetched and imported cached and uncached

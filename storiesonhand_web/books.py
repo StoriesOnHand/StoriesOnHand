@@ -3,7 +3,7 @@ import json
 import re
 
 from .catalog import CatalogUnavailable
-from .collections import Collections
+from .collections import Collections,hardcover_search_hits
 from .hardcover_queries import SEARCH_FIELD_OPTIONS_QUERY
 
 
@@ -41,14 +41,9 @@ class Books:
             return self.browse(kind,topic.group(1) or topic.group(2))
         variables={'query':query,'queryType':'Book','limit':24,'page':1,
                    'fields':'title,alternative_titles,author_names,series_names,isbns','weights':'3,1,2,1,1'}
-        result=self.api.hardcover(SEARCH_FIELD_OPTIONS_QUERY,variables).get('search') or {}
-        raw=result.get('results')
-        if raw is None:raise CatalogUnavailable()
-        if isinstance(raw,str):
-            try:raw=json.loads(raw)
-            except ValueError:raise CatalogUnavailable() from None
-        hits=raw.get('hits',[]) if isinstance(raw,dict) else raw if isinstance(raw,list) else []
-        ids=list(dict.fromkeys(int(row.get('document',row)['id']) for row in hits if str(row.get('document',row).get('id','')).isdigit()))
+        response=self.api.hardcover(SEARCH_FIELD_OPTIONS_QUERY,variables)
+        hits=hardcover_search_hits(response,variables['limit'])
+        ids=list(dict.fromkeys(int(row['id']) for row in hits))
         if not ids:return []
         rows=self.catalog.cached(('hardcover-records',tuple(ids)),lambda:self.records({'id':{'_in':ids}},24),ttl=900)
         positions={identity:i for i,identity in enumerate(ids)}

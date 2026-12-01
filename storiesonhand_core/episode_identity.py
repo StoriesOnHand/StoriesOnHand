@@ -8,6 +8,47 @@ DATE=re.compile(r'(?<!\d)((?:19|20)\d{2})[ ._-](\d{2})[ ._-](\d{2})(?!\d)')
 ABSOLUTE_MULTI=re.compile(r'(?i)(?:\b(?:ep(?:isode)?|e)[ ._-]*|\s+-\s*|^)\d{1,4}(?:v\d)?[ ._]*(?:[-~+&,]|to\b|[ ._]+ep?)[ ._]*(?:(?:ep|e)[ ._-]*)?\d{1,4}(?![\dp])')
 
 
+# Combined files use an explicit, contiguous range in one canonical season.
+RANGE = re.compile(r'(?i)(?<![a-z0-9])s(\d{1,3})e(\d{1,4})(?:-e?(\d{1,4})|((?:e\d{1,4})+))(?![a-z0-9])')
+
+
+def combined(name):
+    """Return the exact range only when the rest of the name adds no episode evidence."""
+    found = list(RANGE.finditer(name))
+    if len(found) != 1:
+        return None
+    match = found[0]
+    season, first = int(match[1]), int(match[2])
+    if match[3]:
+        last = int(match[3])
+    else:
+        listed = [int(value) for value in re.findall(r'\d+', match[4])]
+        if len(listed) > 299 or any(number != first + index for index, number in enumerate(listed, 1)):
+            return None
+        last = listed[-1]
+    if not 0 < first < last <= min(10000, first + 299):
+        return None
+    tail = name[match.end():]
+    if re.match(r'^[ ._]*[-~+&,][ ._]*(?:e|x)?\d+(?![\dp])', tail, re.I):
+        return None
+    remainder = name[:match.start()] + ' ' + tail
+    if re.search(r'(?i)(?<![a-z0-9])(?:s|seasons?[ ._-]+)\d{1,3}(?![a-z0-9])', remainder):
+        return None
+    other = evidence(remainder)
+    if any(other.values()):
+        return None
+    return season, first, last
+
+
+def episode_count(unit):
+    if unit.get('_pack'):
+        return len(unit['_pack'])
+    first, last = unit.get('episode'), unit.get('episodeEnd')
+    if type(first) is int and type(last) is int and 0 < first < last <= first + 299:
+        return last - first + 1
+    return 1
+
+
 def evidence(name):
     """Keep punctuation: AAC 2.0 and a CRC must never become episode numbers."""
     text=str(name);pairs={(int(m[1] or m[3]),int(m[2] or m[4])) for m in PAIR.finditer(text)}
@@ -23,7 +64,7 @@ def evidence(name):
         number=int(match[1])
         if number>0:absolute.add(number)
     if re.fullmatch(r'\d{1,4}(?:v\d)?',text):absolute.add(int(re.match(r'\d+',text)[0]))
-    return {'pairs':pairs,'dates':dates,'absolute':absolute,'multi':bool(MULTI.search(text) or ABSOLUTE_MULTI.search(text))}
+    return {'pairs':pairs,'dates':dates,'absolute':absolute,'multi':bool(MULTI.search(text) or ABSOLUTE_MULTI.search(text) or re.search(r'(?i)(?:s\d{1,3}e\d{1,4}|\d{1,3}x\d{2,4})[ ._]*[+&,~][ ._]*(?:e|x)?\d+',text))}
 
 
 def matches(name,unit,*,anime=False,allow_opaque=False,_evidence=None,canonical=False):
@@ -35,6 +76,9 @@ def matches(name,unit,*,anime=False,allow_opaque=False,_evidence=None,canonical=
         expected={(scene.get('season'),scene.get('episode'))} if isinstance(scene,dict) else set()
     elif not canonical and isinstance(scene,dict) and type(scene.get('season')) is int and type(scene.get('episode')) is int:
         expected={(scene['season'],scene['episode'])}
+    if unit.get('episodeEnd') is not None:
+        return (not scene and unit.get('_numberingScheme') != 'alternate' and
+                combined(name) == (pair[0], pair[1], unit['episodeEnd']))
     if info['multi']:return False
     if info['pairs']:return len(info['pairs'])==1 and info['pairs'].issubset(expected)
     if info['dates']:

@@ -424,3 +424,10 @@ body,input,select,textarea,button{font-family:"Source Sans 3",Segoe UI,sans-seri
 
 @font-face{font-family:Outfit;src:url('/assets/fonts/outfit.ttf') format('truetype');font-weight:100 900;font-display:swap}
 .page-intro h1,.section-heading h2,.detail h2,.panel-heading h2,.profile-dialog h2,.activity-panel h2{font-family:Outfit,"Source Sans 3",sans-serif;font-weight:590}.page-intro h1{font-size:32px;letter-spacing:-.8px}.section-heading h2{font-size:22px}.primary,.secondary{border-radius:12px}.primary{background:linear-gradient(#a6c8ff,#77a9f1);border-color:#b9d7ff;color:#102d50;box-shadow:inset 0 1px #fff8,0 4px 14px #17315550}.discovery-switch button.active:after{background:#93bfff}.poster{border-radius:9px}.library-badge{background:#245d54cf;border-color:#93cabc70}.stories-login-name{font-family:Outfit,"Source Sans 3",sans-serif;font-size:29px;letter-spacing:-.8px}.stories-login-name i{font-family:inherit;font-style:normal}.topbar .brand img.brand-symbol{width:58px;height:43px}@media(max-width:650px){.page-intro h1{font-size:28px}.section-heading h2{font-size:20px}.topbar .brand img.brand-symbol{width:36px;height:36px}}
+
+.chapter-controls { display: grid; gap: .85rem; justify-items: start; }
+.chapter-controls summary { cursor: pointer; }
+.chapter-controls form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem 1rem; margin-top: .85rem; }
+.chapter-controls label { display: grid; gap: .35rem; }
+.chapter-controls input { min-width: 0; width: 100%; }
+.chapter-controls small, .chapter-controls form button { grid-column: 1 / -1; }

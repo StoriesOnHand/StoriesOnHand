@@ -60,14 +60,15 @@ class VideoLibraryActions:
     def policy(self):
         row=self.db.execute("SELECT value FROM engine_setting WHERE key='video-replace-upgrades'").fetchone()
         hardlinks=self.db.execute("SELECT value FROM engine_setting WHERE key='video-hardlink-imports'").fetchone()
-        return {'replaceUpgrades':bool(row and row[0]=='true'),'hardlinkImports':bool(hardlinks and hardlinks[0]=='true')}
+        from .video_nfo import enabled
+        return {'replaceUpgrades':bool(row and row[0]=='true'),'hardlinkImports':bool(hardlinks and hardlinks[0]=='true'),'writeNfo':enabled(self.db)}
 
     def set_policy(self,principal,body):
         self._admin(principal)
-        if not isinstance(body,dict) or not body or set(body)-{'replaceUpgrades','hardlinkImports'} or any(type(v) is not bool for v in body.values()):raise ValueError('Choose explicit video import and replacement settings.')
+        if not isinstance(body,dict) or not body or set(body)-{'replaceUpgrades','hardlinkImports','writeNfo'} or any(type(v) is not bool for v in body.values()):raise ValueError('Choose explicit video import and replacement settings.')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE');self._admin(principal)
-            for name,key in (('replaceUpgrades','video-replace-upgrades'),('hardlinkImports','video-hardlink-imports')):
+            for name,key in (('replaceUpgrades','video-replace-upgrades'),('hardlinkImports','video-hardlink-imports'),('writeNfo','video-write-nfo')):
                 if name in body:self.db.execute('INSERT INTO engine_setting VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,json.dumps(body[name])))
         return self.policy()
 
@@ -147,7 +148,10 @@ class VideoLibraryActions:
         for job in self.db.execute("SELECT * FROM acquisition_job WHERE catalog_id=? AND imported IS NOT NULL AND state='available'",(catalog_id,)):
             imported=json.loads(job['imported']);base=self.guard.existing if imported.get('existing') else self.root if imported.get('root')=='library' else None
             if base:
-                for name in imported.get('files',[]):contexts[str((base/name).resolve())]=(self.engine.item(self.db,job),dict(job))
+                carrier=dict(job)
+                if imported.get('episodeRange'):
+                    carrier['unit']=json.dumps(dict(json.loads(carrier['unit']),**imported['episodeRange']))
+                for name in imported.get('files',[]):contexts.setdefault(str((base/name).resolve()),(self.engine.item(self.db,job),carrier))
         if self.engine.inventory:
             for entry in self.engine.inventory.entries(item):
                 found=[re.fullmatch(re.escape(item['ref'])+r':s(\d+)e(\d+)',ref) for ref in entry.get('refs',[])]
@@ -396,7 +400,7 @@ class VideoLibraryActions:
         for value,(_,job) in sorted(self._contexts(catalog_id,item).items()):
             if Path(value).suffix.lower() not in ('.mkv','.mp4','.m4v','.avi'):continue
             unit=json.loads(job['unit'])
-            if item['kind']!='movie' and (type(unit.get('season')) is not int or type(unit.get('episode')) is not int or not includes(SeasonRequests(self.db).get(request_id),unit['season'])):continue
+            if item['kind']!='movie' and (type(unit.get('season')) is not int or type(unit.get('episode')) is not int or not includes(SeasonRequests(self.db).get(request_id),unit['season'],unit['episode'])):continue
             candidates.append((value,unit))
         batch=candidates[offset:offset+20]
         for value,unit in batch:
@@ -488,7 +492,7 @@ class VideoLibraryActions:
                 if options.snapshot(request_id)!=entry['options']:raise ValueError('Request options changed. Preview again.')
                 current_language=self.db.execute('SELECT policy FROM request_language WHERE request_id=?',(request_id,)).fetchone()
                 if not current_language or json.loads(current_language[0])!=entry['language']:raise ValueError('Request language changed during verification. Preview again.')
-                if unit['key']!='title' and not includes(SeasonRequests(self.db).get(request_id),unit['season']):raise PermissionError('This season is no longer requested.')
+                if unit['key']!='title' and not includes(SeasonRequests(self.db).get(request_id),unit['season'],unit['episode']):raise PermissionError('This season is no longer requested.')
                 if self.engine.profile_signature(self.db,checked)!=entry['profile']:raise ValueError('The profile changed. Preview again.')
                 source=self._path(entry['source'])
                 if fingerprint(source)!=entry['fingerprint']:raise ServiceError('A baseline file changed after verification.')

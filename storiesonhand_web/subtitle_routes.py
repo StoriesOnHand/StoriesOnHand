@@ -14,6 +14,35 @@ from .subtitles import Subtitles,administrator
 def register(app,engine,db,account,admin,catalog_item):
     routes=Blueprint('subtitles',__name__);work=Subtitles(engine);app.extensions['subtitles']=work
 
+    def title_context(identity):
+        item = catalog_item(identity)
+        if item['kind'] not in ('movie','tv','anime'):
+            raise ValueError('Choose a movie or show.')
+        return item
+
+    @routes.get('/api/admin/catalog/<int:identity>/subtitles/preferences')
+    @admin
+    def title_preferences(identity):
+        title_context(identity)
+        overridden = db().execute('SELECT 1 FROM subtitle_title_policy WHERE catalog_id=?',(identity,)).fetchone()
+        settings=work.settings(db(),identity)
+        title=work.title_for_admin(db(),account(),identity)['title']
+        return jsonify(title=title,overridden=bool(overridden),**settings)
+
+    @routes.post('/api/admin/catalog/<int:identity>/subtitles/preferences')
+    @admin
+    def save_title_preferences(identity):
+        title_context(identity)
+        body=request.get_json()
+        if body == {'inherit': True} and body['inherit'] is True:
+            with db():
+                db().execute('BEGIN IMMEDIATE')
+                work.title_for_admin(db(),account(),identity)
+                db().execute('DELETE FROM subtitle_title_policy WHERE catalog_id=?',(identity,))
+            return jsonify(message='This title now follows server preferences.')
+        result=work.save(db(),account(),body,catalog_id=identity)
+        return jsonify(**result,message='Subtitle preferences saved for this title.')
+
     @routes.get('/api/admin/subtitles/settings')
     @admin
     def subtitle_settings():
@@ -37,11 +66,11 @@ def register(app,engine,db,account,admin,catalog_item):
     @admin
     def subtitle_list():
         page=max(1,min(100000,request.args.get('page',1,type=int)));status=request.args.get('status','all')
-        if status not in ('all','queued','searching','downloading','missing','review','preview','available','failed','blocked','cancelled'):raise ValueError('Choose a subtitle status filter.')
+        if status not in ('all','queued','searching','downloading','missing','review','preview','available','skipped','failed','blocked','cancelled'):raise ValueError('Choose a subtitle status filter.')
         policies=ContentPolicies(db());policy=policies.get(account().id)
         db().execute('CREATE TEMP TABLE IF NOT EXISTS subtitle_visible_catalog(id INTEGER PRIMARY KEY)')
         db().execute('DELETE FROM subtitle_visible_catalog')
-        visible=[(row['id'],) for row in db().execute("SELECT id,metadata FROM catalog WHERE kind IN ('movie','tv','anime')") if policies.permits(policy,json.loads(row['metadata']))]
+        visible=[(row['id'],) for row in db().execute("SELECT id,metadata FROM catalog WHERE id IN (SELECT DISTINCT catalog_id FROM subtitle_job) AND kind IN ('movie','tv','anime')") if policies.permits(policy,json.loads(row['metadata']))]
         db().executemany('INSERT INTO subtitle_visible_catalog VALUES(?)',visible)
         where="s.catalog_id IN (SELECT id FROM subtitle_visible_catalog)";params=[]
         if status!='all':where+=' AND s.state=?';params.append(status)
@@ -83,6 +112,14 @@ def register(app,engine,db,account,admin,catalog_item):
         with db():
             db().execute('BEGIN IMMEDIATE');administrator(db(),account())
             row=db().execute('SELECT * FROM subtitle_job WHERE id=?',(identity,)).fetchone()
+            if not row:raise ValueError('This subtitle job is unavailable.')
+            work.title_for_admin(db(),account(),row['catalog_id'])
+            if action!='cancel':
+                settings=work.settings(db(),row['catalog_id'])
+                chosen=json.loads(row['policy'])
+                if (chosen['language'] not in settings['languages'] or chosen['hearing']!=settings['hearing']
+                        or chosen['forced']!=settings['forced']):
+                    raise ValueError('Subtitle preferences changed. Scan this title again.')
             if action=='confirm':
                 preview=db().execute('SELECT identity,signature,expires FROM subtitle_preview WHERE job_id=?',(identity,)).fetchone()
                 if row['actor_id']!=account().id or row['state']!='preview' or not preview or preview['identity']!=row['identity'] or preview['signature']!=row['signature'] or preview['expires']<time.time():raise ValueError('This timing preview expired or belongs to another administrator. Search again.')
@@ -99,7 +136,7 @@ def register(app,engine,db,account,admin,catalog_item):
                 if action=='preview':media.update(timing=timing,timingConfirmed=False)
                 db().execute('DELETE FROM subtitle_preview WHERE job_id=?',(identity,))
                 db().execute('UPDATE subtitle_job SET actor_id=?,identity=?,signature=?,state=?,message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?',
-                    (account().id,json.dumps(media),work.signature(db()),'cancelled' if action=='cancel' else 'queued','Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.',selected,time.time(),time.time(),identity))
+                    (account().id,json.dumps(media),work.signature(db(),row['catalog_id']),'cancelled' if action=='cancel' else 'queued','Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.',selected,time.time(),time.time(),identity))
         if action!='cancel':work.start()
         work.wake.set();return jsonify(ok=True,message='Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.')
 

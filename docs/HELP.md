@@ -657,6 +657,16 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+For different languages on one movie or series, open its **More** menu and choose
+**Subtitle preferences**. Use **Use server preferences** to inherit the defaults
+again. Automatic checks require the server-wide automatic search setting.
+
+If a new subtitle starts in sync but drifts, open **Adjust timing before saving**
+and **Match two spoken lines to the video**. Enter two pairs of times in seconds,
+one near the beginning and one later. Each pair records when a caption starts and
+when you hear that line. Preview the adjustment before saving the new sidecar.
+
+
 Choose **Media → Subtitles** from the Settings overview. The language box
 includes OpenSubtitles’ full catalog. Search by language name or code, then
 check up to five choices. Selected chips stay visible when you filter; removing
@@ -792,3 +802,5 @@ Only access and copy material you are authorized to use. Read the application's
 assistance disclosure. The software is licensed AGPL-3.0-only, without warranty.
 AI tools contribute to its code, documentation, design and some assets; that does
 not replace review, testing or the operator's responsibilities.
+
+In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.

@@ -96,7 +96,23 @@ invalidates its old cached paths; it does not change any media file.
 Book matching reads bounded ISBN, author and series metadata from the selected
 reading folders. No viewing/listening progress or other users' records are imported.
 
+For an existing **Calibre** library, add the folder containing `metadata.db` as a
+**Books** reading folder. A read-only mount is sufficient. The next inventory scan
+matches books by ISBN or by title and author, and checks which EPUB, PDF, AZW,
+AZW3, MOBI, FB2 and KEPUB files are present. Loose EPUBs in the folder still use
+their embedded metadata. If the catalog is mid-update or unreadable, the app
+keeps the last complete inventory and retries on its next scan. This connection
+provides inventory only. Continue to edit Calibre metadata in Calibre.
+
 ## Organize or manage existing copies
+
+In **Settings → Library folders → Change profiles for several folders**, select
+video folders and choose a compatible profile or **Use each category’s default**.
+Preview shows the current and proposed setting for every folder. Confirm the
+number of changes to apply them together. A folder can switch from following a
+default to an explicit override even when both use the same profile today.
+This updates quality preferences for future decisions and preserves each
+folder’s path, files and scan-only setting.
 
 Administrators can open a video title's **More → Organize existing video files**
 action. Filename changes require a background preview and the exact title as

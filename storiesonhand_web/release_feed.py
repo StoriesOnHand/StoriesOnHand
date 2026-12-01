@@ -15,6 +15,7 @@ import requests
 from defusedxml import ElementTree as ET
 
 from storiesonhand_core.acquisition import Jobs,assess,normalize,now
+from storiesonhand_core import movie_availability, release_timing
 from .services import ServiceError,Services
 
 
@@ -171,6 +172,7 @@ class ReleaseFeed:
                 try:item=self.engine.item(db,job)
                 except (ValueError,TypeError,KeyError):continue
                 if item['kind'] not in ('movie','tv','anime','book','audiobook'):continue
+                if item['kind']=='movie' and movie_availability.waiting(item,movie_availability.policy(db)):continue
                 if item['kind'] in ('tv','anime') and job['unit_key']=='title':continue
                 # Cheap phrase filter before profile, book evidence and language rules.
                 titles=[normalize(t) for t in [item['title'],*item.get('aliases',[])] if isinstance(t,str)]
@@ -178,7 +180,7 @@ class ReleaseFeed:
                 if not candidates:continue
                 try:item=self.engine.with_profile(db,item)
                 except ServiceError:continue
-                eligible=[]
+                eligible=[];delayed=[]
                 offset=self.candidate_cursors.get(job['id'],0)%len(candidates)
                 ordered=candidates[offset:]+candidates[:offset]
                 for release in ordered[:20]:
@@ -186,8 +188,10 @@ class ReleaseFeed:
                     offset=(offset+1)%len(candidates)
                     result=assess(release,item,unit)
                     if result['eligible']:eligible.append(dict(release,assessment=result))
+                    elif result.get('eligibleAfter') and job['state']=='waiting':
+                        delayed.append(dict(release,assessment=result))
                 self.candidate_cursors[job['id']]=offset
-                if not eligible:continue
+                if not eligible and not delayed:continue
                 if job['state']=='available':
                     from .upgrades import UpgradeMonitor
                     if UpgradeMonitor(self.engine).queue_feed(db,job,eligible):matched+=1
@@ -198,15 +202,27 @@ class ReleaseFeed:
                 try:
                     current=db.execute("SELECT state,detached,unit FROM acquisition_job WHERE id=?",(job['id'],)).fetchone()
                     if not current or current['state']!='waiting' or current['detached'] or current['unit']!=job['unit'] or not jobs.enabled() or not jobs.feed_enabled():db.rollback();continue
-                    inserted=0
-                    for release in eligible:
+                    if release_timing.read(db)!=item.get('_releaseDelays'):db.rollback();continue
+                    soonest=None
+                    previous=db.execute('SELECT due FROM acquisition_timing_wait WHERE job_id=? AND reason=? AND job_updated=?',(job['id'],'age',job['updated'])).fetchone()
+                    if previous:soonest=previous[0]
+                    inserted=0;ready_now=False;first_wait=None
+                    for release in eligible+delayed:
+                        due=release['assessment'].get('eligibleAfter')
+                        if due and soonest is not None and soonest<=due:continue
                         fingerprint=hashlib.sha256((release['provider']+'\0'+release['guid']).encode()).hexdigest()
                         rejected=db.execute('SELECT rejected FROM acquisition_release WHERE job_id=? AND fingerprint=?',(job['id'],fingerprint)).fetchone()
                         if rejected and rejected[0]:continue
                         db.execute('INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload',(job['id'],fingerprint,json.dumps(release)))
                         inserted+=1
+                        if due:
+                            soonest=due;first_wait=release['assessment']['reasons'][0]
+                        else:ready_now=True
                     if not inserted:db.rollback();continue
-                    db.execute("UPDATE acquisition_job SET state='retrying',message=?,updated=? WHERE id=?",('A new release may match. Checking permissions and your library before downloading.',now(),job['id']))
+                    if ready_now:
+                        db.execute("UPDATE acquisition_job SET state='retrying',message=?,updated=? WHERE id=?",('A new release may match. Checking permissions and your library before downloading.',now(),job['id']))
+                    else:
+                        release_timing.hold(jobs,job['id'],first_wait+'. Stories on Hand checks again automatically.','age',soonest)
                     db.commit()
                     matched+=1
                 except Exception:db.rollback();raise

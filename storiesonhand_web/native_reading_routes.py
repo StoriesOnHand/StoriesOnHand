@@ -9,13 +9,20 @@ def register(app,config,catalog,searches,db,account,administrator,authenticated,
     routes=Blueprint('native_reading',__name__)
     @routes.get('/api/admin/native-reading')
     @administrator
-    def settings():return jsonify(sources=[{'id':key,'name':value['name'],'enabled':key in config.get('native_reading_sources',[]),'matureGrantRequired':key=='toonily'} for key,value in SOURCES.items()])
+    def settings():return jsonify(mangadexDataSaver=config.get('mangadex_data_saver') is True,sources=[{'id':key,'name':value['name'],'enabled':key in config.get('native_reading_sources',[]),'matureGrantRequired':key=='toonily'} for key,value in SOURCES.items()])
     @routes.post('/api/admin/native-reading')
     @administrator
     def save():
-        body=request.get_json();sources=body.get('sources')
+        body=request.get_json()
+        if not isinstance(body,dict):raise ValueError('Choose supported native reading sources.')
+        sources=body.get('sources')
+        if 'mangadexDataSaver' in body and type(body['mangadexDataSaver']) is not bool:raise ValueError('Choose a supported MangaDex image quality.')
         if not isinstance(sources,list) or len(sources)>len(SOURCES) or any(not isinstance(v,str) or v not in SOURCES for v in sources):raise ValueError('Choose supported native reading sources.')
-        with db():db().execute("INSERT INTO engine_setting VALUES('native-reading-sources',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(sorted(set(sources))),))
+        with db():
+            db().execute("INSERT INTO engine_setting VALUES('native-reading-sources',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(sorted(set(sources))),))
+            if 'mangadexDataSaver' in body:
+                db().execute("INSERT INTO engine_setting VALUES('mangadex-data-saver',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(body['mangadexDataSaver']),))
+        if 'mangadexDataSaver' in body:config['mangadex_data_saver']=body['mangadexDataSaver']
         config['native_reading_sources']=sorted(set(sources))
         if hasattr(catalog,'clear_cache'):catalog.clear_cache()
         if searches:

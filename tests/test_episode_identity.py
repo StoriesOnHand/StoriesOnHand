@@ -31,7 +31,7 @@ class EpisodeIdentityTests(unittest.TestCase):
 
     def test_multi_episode_files_and_opaque_names(self):
         unit={'season':1,'episode':2}
-        for value in ('Fictional S01E02E03','Fictional S01E02-E03','Fictional S01E02-03','Fictional 1x02x03','S01E02 S01E03'):
+        for value in ('Fictional S01E02E03','Fictional S01E02-E03','Fictional S01E02-03','Fictional S01E02+E03','Fictional S01E02~03','Fictional 1x02x03','S01E02 S01E03'):
             self.assertFalse(matches(value,unit,allow_opaque=True),value)
         self.assertTrue(matches('opaque-client-file',unit,allow_opaque=True))
         self.assertFalse(matches('opaque-client-file',unit))

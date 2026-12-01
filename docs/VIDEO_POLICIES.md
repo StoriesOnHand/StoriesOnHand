@@ -48,7 +48,9 @@ shows, and exact multi-season batches matching the requested scope. Absolute-onl
 anime packs require a complete verified absolute-to-season/episode mapping.
 No filename can invent a missing catalog mapping.
 
-Every file must identify exactly one requested episode. Duplicate, unrequested,
+Every file must identify one requested episode or an exact uninterrupted range
+in the same canonical season. A combined file is stored once, with a shared
+library path credited to each included episode. Overlapping, unrequested,
 missing, future and ambiguous files fail validation. Individual episode jobs keep
 their language, variant, profile and selected-season scope; all pack videos are
 checked before publication. Failed or unavailable packs release the individual

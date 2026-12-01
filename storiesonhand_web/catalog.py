@@ -329,6 +329,9 @@ class Catalog:
                         for release in country.get('release_dates',[]) if release.get('type') in (2,3)]
                     regional=min((year for year in dates if re.fullmatch(r'[12]\d{3}',year)),default=original)
                     item['releaseYears']=sorted({original,regional} if 0<=int(regional)-int(original)<=2 else {original})
+                from storiesonhand_core.movie_availability import regional_dates
+                item['regionalReleaseDates'] = regional_dates(row.get('release_dates', {}).get('results', []))
+                item['releaseDatesCheckedAt'] = time.time()
                 american = next((country for country in row.get('release_dates', {}).get('results', []) if country.get('iso_3166_1') == 'US'), {})
                 ratings = [release.get('certification') for release in american.get('release_dates', []) if release.get('certification')]
                 from storiesonhand_core.content_policy import MOVIE

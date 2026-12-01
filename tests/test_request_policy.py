@@ -17,6 +17,23 @@ class RequestPolicyTests(unittest.TestCase):
     def configure(self,limit=0,approval=False):
         value=copy.deepcopy(policy.DEFAULT);value['weeklyLimits']['book']=limit;value['approvalRequired']=approval
         policy.save(self.db,self.admin,0,value)
+    def test_4k_approval_and_pending_capacity(self):
+        value=copy.deepcopy(policy.DEFAULT)
+        value.update(approve4k=True,pendingLimit=1)
+        policy.save(self.db,self.admin,0,value)
+        movies=[self.library.catalog(kind='movie',provider='fixture',provider_id=str(i),title='Example') for i in range(2)]
+        ordinary=self.library.request(self.member,movies[0])
+        first=self.library.request(self.member,movies[0],variant='4k')
+        self.assertTrue(policy.allowed(self.db,ordinary))
+        self.assertEqual(policy.state(self.db,first),'pending')
+        self.assertEqual(first,self.library.request(self.member,movies[0],variant='4k'))
+        with self.assertRaisesRegex(ValueError,'awaiting approval'):
+            self.library.request(self.member,movies[1],variant='4k')
+        policy.decide(self.db,self.admin,first,'approved')
+        second=self.library.request(self.member,movies[1],variant='4k')
+        self.assertEqual(policy.state(self.db,second),'pending')
+        policy.save(self.db,self.admin,0,{'approvalRequired':False,'weeklyLimits':value['weeklyLimits']})
+        self.assertEqual(policy.settings(self.db)['pendingLimit'],1)
     def test_collection_budget_is_atomic(self):
         self.configure(2);collection=self.library.collection(title='Fictional series',members=self.items[:3],expected_count=3,source_complete=True)
         with self.assertRaises(ValueError):self.library.request_collection(self.member,collection)

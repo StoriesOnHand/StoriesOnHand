@@ -18,6 +18,14 @@ class TimingTransformTests(unittest.TestCase):
         literal=fixtures.SRT.replace(b'A fictional caption.',b'00:01:00,000 --> 00:01:01,000')
         self.assertIn(b'\n00:01:00,000 --> 00:01:01,000\n',adjust(literal,OPTIONS))
 
+    def test_two_spoken_lines_fix_offset_and_drift(self):
+        options={'anchors':[[1000,2000],[11000,14000]]}
+        output=adjust(fixtures.SRT,options)
+        self.assertIn(b'00:00:02,000 --> 00:00:04,400',output)
+        for anchors in ([[1000,2000],[0,4000]], [[0,0],[2000,10000]], [[False,0],[2000,4000]]):
+            with self.assertRaises(ValueError):
+                adjust(fixtures.SRT,{'anchors':anchors})
+
     def test_invalid_offsets_rates_and_out_of_range_cues_are_rejected(self):
         for options in [dict(OPTIONS,offsetMs=True),dict(OPTIONS,offsetMs=600001),dict(OPTIONS,offsetMs=-2000),dict(OPTIONS,fromFps='24'),dict(OPTIONS,toFps='nan'),dict(OPTIONS,fromFps=24,toFps=25)]:
             with self.subTest(options=options),self.assertRaises(ValueError):adjust(fixtures.SRT,options)

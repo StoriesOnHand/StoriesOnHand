@@ -210,6 +210,26 @@ class SampleExtrasTests(unittest.TestCase):
             self.assertEqual(len(copied),1);self.assertEqual((self.target/copied[0]).name,'The.Sample.2024.mp4')
         self.assertEqual(extra.read_bytes(),original)
 
+    def test_combined_pack_video_is_verified_and_published_once(self):
+        source=self.downloads/'Sampleton.S01E01-E02.mp4'
+        self.full.rename(source)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db:
+            db.row_factory=sqlite3.Row;library=Library(db);jobs=Jobs(db)
+            item={'title':'Sampleton','kind':'tv','provider':'tmdb','providerId':'123','ref':'tmdb:tv:123','destination':'TV Shows'}
+            identity=library.catalog(kind='tv',provider='tmdb',provider_id='123',title=item['title'],metadata=item)
+            request=library.request(Principal(1,True),identity)
+            episodes=[{'episode':n,'season':1,'key':f's01e{n:02}'} for n in (1,2)]
+            pack=jobs.enqueue(request,identity,{'key':'season-pack:1','season':1,'_pack':episodes})
+            jobs.update(pack,state='importing')
+            for episode in episodes:jobs.enqueue(request,identity,episode)
+            with patch('storiesonhand_web.engine.shutil.disk_usage') as disk:
+                disk.return_value.free=1024**4
+                SeasonPacks(self.engine).import_pack(db,db.execute('SELECT * FROM acquisition_job WHERE id=?',(pack,)).fetchone(),'/data/downloads/'+source.name,item)
+            self.assertEqual(jobs.summary(request)['ready'],2)
+            outputs=list(self.target.rglob('*.mp4'))
+            self.assertEqual(len(outputs),1)
+            self.assertEqual(outputs[0].read_bytes(),source.read_bytes())
+
     def test_season_pack_preserves_sampleton_episode_names_and_skips_sample_extras(self):
         folder=self.downloads/'season';folder.mkdir()
         for name in ('Sampleton.S01E01.mp4','Sampleton.S01E02.mp4','Sampleton.S01E01-sample.mp4'):shutil.copyfile(self.full,folder/name)

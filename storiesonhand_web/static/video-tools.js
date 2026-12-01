@@ -24,12 +24,14 @@ async function videoExplore(main,id){
   await options();if(id===state.renderId)await load();
 }
 
-async function showEpisodes(identity,season,page=1,push=true){
+async function showEpisodes(identity,season,page=1,push=true,manual=false){
+  const epoch=state.authEpoch,user=state.user?.id;
+  const current=()=>version===dialogVersion&&epoch===state.authEpoch&&user===state.user?.id&&$('#detail-dialog').open;
   const version=beginDialog({push});$('#detail-content').innerHTML='<section class="season-picker"><p>Loading episodes…</p></section>';
-  try{const data=await api('/api/catalog/'+identity+'/episodes?season='+season+'&page='+page);if(version!==dialogVersion||!$('#detail-dialog').open)return;
-    $('#detail-content').innerHTML=`<section class="season-picker"><button class="close-dialog" data-close aria-label="Close episodes">${icon('close')}</button><span class="eyebrow">Season ${data.season}</span><h2>${escape(state.cards.get(identity)?.title)}</h2><p class="subtle">${data.total} episodes · Choose seasons to request their aired episodes.</p><div class="episode-list">${data.items.map(ep=>`<article><div><span class="episode-number">${ep.number}</span><strong>${escape(ep.name||'Episode '+ep.number)}</strong><span class="status">${ep.inLibrary?'✓ In library':!ep.aired?'Not yet aired':ep.requestedByYou?'Requested by you':ep.requested?'Requested':'Not requested'}</span></div><small>${escape(ep.airDate||'Air date unknown')}${ep.runtime?' · '+ep.runtime+' min':''}</small>${ep.description?`<details><summary>Description</summary><p>${escape(ep.description)}</p></details>`:''}</article>`).join('')||'<p>No episodes are listed yet.</p>'}</div><div class="notification-actions">${page>1?`<button class="secondary" id="episodes-previous" data-episodes-page="${page-1}" data-episode-title="${identity}" data-season="${season}">Previous</button>`:''}${data.hasMore?`<button class="secondary" id="episodes-next" data-episodes-page="${page+1}" data-episode-title="${identity}" data-season="${season}">Next</button>`:''}<button class="secondary" data-seasons="${identity}">Choose seasons</button></div></section>`;
+  try{const data=await api('/api/catalog/'+identity+'/episodes?season='+season+'&page='+page);if(!current())return;
+    $('#detail-content').innerHTML=`<section class="season-picker"><button class="close-dialog" data-close aria-label="Close episodes">${icon('close')}</button><span class="eyebrow">Season ${data.season}</span><h2>${escape(state.cards.get(identity)?.title)}</h2><p class="subtle">${data.total} episodes · Only monitored episodes are requested when they air.</p><div class="episode-list" data-title="${identity}" data-season="${season}" data-page="${page}" data-manual="${manual}">${data.items.map(ep=>`<article><div><span class="episode-number">${ep.number}</span><strong>${escape(ep.name||'Episode '+ep.number)}</strong><span class="status">${ep.inLibrary?'✓ In library':!ep.aired?'Not yet aired':ep.requestedByYou?'Requested by you':ep.requested?'Requested':'Not requested'}</span></div><small>${escape(ep.airDate||'Air date unknown')}${ep.runtime?' · '+ep.runtime+' min':''}</small>${data.canMonitor&&!state.demo?`<button type="button" class="secondary" data-episode-toggle="${ep.number}" data-monitored="${ep.requestedByYou}">${ep.requestedByYou?'Stop monitoring':'Monitor episode'}</button>`:''}${ep.description?`<details><summary>Description</summary><p>${escape(ep.description)}</p></details>`:''}</article>`).join('')||'<p>No episodes are listed yet.</p>'}</div><div class="notification-actions">${page>1?`<button class="secondary" id="episodes-previous" data-manual="${manual}" data-episodes-page="${page-1}" data-episode-title="${identity}" data-season="${season}">Previous</button>`:''}${data.hasMore?`<button class="secondary" id="episodes-next" data-manual="${manual}" data-episodes-page="${page+1}" data-episode-title="${identity}" data-season="${season}">Next</button>`:''}<button class="secondary" data-manual="${manual}" data-seasons="${identity}">Choose seasons</button></div><p id="episode-feedback" role="status"></p></section>`;
 
-  }catch(e){if(version===dialogVersion)$('#detail-content').innerHTML='<section class="season-picker"><h2>Episodes unavailable</h2><p>'+escape(e.message)+'</p><button class="secondary" data-close>Close</button></section>';}
+  }catch(e){if(current())$('#detail-content').innerHTML='<section class="season-picker"><h2>Episodes unavailable</h2><p>'+escape(e.message)+'</p><button class="secondary" data-close>Close</button></section>';}
 }
 
 async function showProviders(identity){
@@ -49,10 +51,28 @@ async function showPerson(identity,page=1,push=true){
   }catch(e){if(version===dialogVersion)$('#detail-content').innerHTML='<section class="collection-picker"><p>'+escape(e.message)+'</p><button class="secondary" data-close>Close</button></section>';}
 }
 
+async function changeEpisodeMonitoring(button){
+  const list=button.closest('.episode-list');
+  if(!list||list.dataset.busy||!$('#detail-dialog').open)return;
+  const version=dialogVersion,epoch=state.authEpoch,user=state.user?.id;
+  const current=()=>list.isConnected&&version===dialogVersion&&epoch===state.authEpoch&&user===state.user?.id&&$('#detail-dialog').open;
+  const identity=Number(list.dataset.title),season=Number(list.dataset.season),page=Number(list.dataset.page),manual=list.dataset.manual==='true';
+  const episode=Number(button.dataset.episodeToggle),stopping=button.dataset.monitored==='true';
+  const path=stopping?'/api/catalog/'+identity+'/episodes/unmonitor':'/api/requests';
+  const body=stopping?{season,episode,page}:{catalogId:identity,manual,seasonSelection:{seasons:[],episodeSelection:{season,page,numbers:[episode]}}};
+  list.dataset.busy='true';button.disabled=true;
+  try{
+    const result=await api(path,{method:'POST',body});if(!current())return;
+    toast(result.message);await showEpisodes(identity,season,page,false,manual);
+  }catch(error){if(current())$('#episode-feedback').textContent=error.message;}
+  finally{delete list.dataset.busy;button.disabled=false;}
+}
+
 document.addEventListener('click',event=>{
-  const episodePage=event.target.closest('[data-episodes-page]');if(episodePage){showEpisodes(Number(episodePage.dataset.episodeTitle),Number(episodePage.dataset.season),Number(episodePage.dataset.episodesPage),false);return;}
+  const toggle=event.target.closest('[data-episode-toggle]');if(toggle){changeEpisodeMonitoring(toggle);return;}
+  const episodePage=event.target.closest('[data-episodes-page]');if(episodePage){showEpisodes(Number(episodePage.dataset.episodeTitle),Number(episodePage.dataset.season),Number(episodePage.dataset.episodesPage),false,episodePage.dataset.manual==='true');return;}
   const personPage=event.target.closest('[data-person-page]');if(personPage){showPerson(Number(personPage.dataset.personId),Number(personPage.dataset.personPage),false);return;}
-  const episodes=event.target.closest('[data-episodes]');if(episodes){event.preventDefault();showEpisodes(Number(episodes.dataset.episodes),Number(episodes.dataset.season));return;}
+  const episodes=event.target.closest('[data-episodes]');if(episodes){event.preventDefault();showEpisodes(Number(episodes.dataset.episodes),Number(episodes.dataset.season),1,true,episodes.dataset.manual==='true');return;}
   const providers=event.target.closest('[data-watch-providers]');if(providers){setTimeout(()=>showProviders(Number(providers.dataset.watchProviders)),0);return;}
   const person=event.target.closest('[data-person]');if(person)showPerson(Number(person.dataset.person));
 });

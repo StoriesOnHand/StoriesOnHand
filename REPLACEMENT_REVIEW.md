@@ -37,7 +37,10 @@ Saving alternate season numbers switches release-pair matching to that order;
 unmapped pair releases wait for review. Reviewed absolute numbers and daily dates
 are independent; duplicate alternate pairs/absolute numbers/dates are rejected.
 Season counts never establish anime absolute numbers. Output folders and episode
-names remain canonical. Conflicting or multi-episode files require review.
+names remain canonical. A verified season pack can contain a single file for
+multiple consecutive episodes. For example, S01E01-E03 and S01E01E02E03 each
+identify episodes 1 through 3. The importer stores one file and credits all three
+episodes. Conflicting, overlapping, and alternate-numbered ranges require review.
 
 Audiobookshelf is an authenticated library source with approved library selection,
 background metadata sync, exact edition checks, verified local audio-file mapping,

@@ -1,12 +1,13 @@
-"""Native single-season packs, with individual episode fallback and imports."""
+"""Verified season-pack delivery, including files shared by consecutive episodes."""
 import json
 import hashlib
 import re
-from pathlib import Path,PurePosixPath
+import os
+from pathlib import Path
 from contextlib import contextmanager
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.quality_policy import policy
-from storiesonhand_core.season_packs import reconcile,episodes,slot_key
+from storiesonhand_core.season_packs import reconcile,episodes
 from .services import ServiceError,InvalidDownload
 
 
@@ -24,6 +25,23 @@ def covers_active_pack(db,child):
 def source_identity(path,folder):
     stat=path.stat()
     return hashlib.sha256(json.dumps([str(path.relative_to(folder)),stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns]).encode()).hexdigest()
+
+
+def pack_files(folder):
+    """Bound directory enumeration even when a download contains only unrelated files."""
+    pending=[(folder,0)]
+    inspected=0
+    while pending:
+        current,depth=pending.pop()
+        with os.scandir(current) as entries:
+            for entry in entries:
+                inspected+=1
+                if inspected>10000:raise InvalidDownload('Pack contains too many directory entries.')
+                if entry.is_dir(follow_symlinks=False):
+                    if depth>=20:raise InvalidDownload('Pack directories are too deeply nested.')
+                    pending.append((entry.path,depth+1))
+                else:
+                    yield Path(entry.path)
 
 
 class SeasonPacks:
@@ -46,7 +64,11 @@ class SeasonPacks:
         if any(wanted & {(e['season'],e['episode']) for e in episodes(json.loads(row[0]))} for row in others):return False
         from storiesonhand_core.seasons import SeasonRequests,includes
         subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
-        if not subscriptions or any(not all(includes(SeasonRequests(db).get(r),s) for s,_ in wanted) for r in subscriptions):return False
+        if not subscriptions:return False
+        scopes=SeasonRequests(db)
+        for request_id in subscriptions:
+            policy=scopes.get(request_id)
+            if any(not includes(policy,s,n) for s,n in wanted):return False
         for episode in manifest:
             child=db.execute('SELECT state FROM acquisition_job WHERE catalog_id=? AND language_key=? AND scope_key=? AND unit_key=? AND detached=0',
                              (job['catalog_id'],job['language_key'],job['scope_key'],f"s{episode['season']:02}e{episode['episode']:02}")).fetchone()
@@ -63,36 +85,69 @@ class SeasonPacks:
         from .download_paths import resolve,job_client,fingerprint
         signature=fingerprint(self.engine.config)
         unit=json.loads(job['unit']);root,folder=resolve(self.engine.config,job_client(job),source)
-        if not folder.is_relative_to(root) or not folder.is_dir():raise ServiceError('Pack download is unavailable.')
-        files=[]
-        for path in folder.rglob('*'):
+        if not folder.is_relative_to(root) or not folder.exists():raise ServiceError('Pack download is unavailable.')
+        if folder.is_file():
+            candidates=[folder]
+            folder=folder.parent
+        else:
+            candidates=pack_files(folder)
+        files=[];seen_files=set()
+        for path in candidates:
             if path.suffix.lower() not in ('.mkv','.mp4','.m4v','.avi') or self.engine.sample_extra(path,item):continue
             if path.is_symlink() or not path.resolve().is_relative_to(folder):raise InvalidDownload('A pack file leaves the download folder.')
-            if path.is_file():files.append(path)
+            if path.is_file():
+                stat=path.stat()
+                identity=(stat.st_dev,stat.st_ino)
+                if identity in seen_files:raise InvalidDownload('A pack video appears under multiple filenames.')
+                seen_files.add(identity)
+                files.append(path)
             if len(files)>300:raise InvalidDownload('Pack contains too many files.')
         try:mapped=reconcile(files,unit)
         except ValueError as error:raise InvalidDownload(str(error)) from None
         # Validate every identity/language/quality before creating any output.
-        per_episode={};manifest_hash=hashlib.sha256(job['unit'].encode()).hexdigest()
+        manifest=episodes(unit)
+        multiple_seasons=len({episode['season'] for episode in manifest})>1
+        groups={}
+        for episode in sorted(manifest,key=lambda row:(row['season'],row['episode'])):
+            identity=(episode['season'],episode['episode'])
+            path=mapped[identity if multiple_seasons else identity[1]]
+            groups.setdefault(path,[]).append(episode)
+        manifest_hash=hashlib.sha256(job['unit'].encode()).hexdigest()
         from .library_delivery import LibraryDelivery
         delivery=LibraryDelivery(self.engine.config)
-        for episode in episodes(unit):
-            path=mapped[slot_key(episode,unit)];child_unit={k:v for k,v in unit.items() if k not in ('_pack','runtime','key','_packSeasons')}
-            child_unit.update(episode);child_unit['key']=f"s{episode['season']:02}e{episode['episode']:02}"
-            child=db.execute('SELECT * FROM acquisition_job WHERE catalog_id=? AND language_key=? AND scope_key=? AND unit_key=? AND detached=0',(job['catalog_id'],job['language_key'],job['scope_key'],child_unit['key'])).fetchone()
-            if not child:raise ServiceError('A requested pack episode is no longer active.')
+        prepared=[]
+        selected=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
+        jobs=Jobs(db)
+        for path,group in groups.items():
+            first=group[0]
+            child_unit={k:v for k,v in unit.items() if k not in ('_pack','runtime','key','_packSeasons')}
+            child_unit.update(first)
+            if len(group)>1:
+                child_unit.update(episodeEnd=group[-1]['episode'],
+                                  runtime=sum(row['runtime'] for row in group) if all(type(row.get('runtime')) in (int,float) and row['runtime']>0 for row in group) else None)
             owner={'parentJob':job['id'],'release':job['selected_release'],'manifest':manifest_hash,
                    'source':source_identity(path,folder)}
-            previous=json.loads(child['imported']) if child['imported'] else {}
-            if child['client_id'] is not None or (child['state'] not in ('queued','waiting','retrying') and not (child['state']=='available' and previous.get('packOwner')==owner)):
-                raise JobChanged('An episode is reserved elsewhere or already has an unrelated copy. Pack sources were kept.')
+            children=[]
+            for episode in group:
+                key=f"s{episode['season']:02}e{episode['episode']:02}"
+                child=db.execute('SELECT * FROM acquisition_job WHERE catalog_id=? AND language_key=? AND scope_key=? AND unit_key=? AND detached=0',
+                    (job['catalog_id'],job['language_key'],job['scope_key'],key)).fetchone()
+                if not child:raise ServiceError('A requested pack episode is no longer active.')
+                previous=json.loads(child['imported']) if child['imported'] else {}
+                if child['client_id'] is not None or (child['state'] not in ('queued','waiting','retrying') and not (child['state']=='available' and previous.get('packOwner')==owner)):
+                    raise JobChanged('An episode is reserved elsewhere or already has an unrelated copy. Pack sources were kept.')
+                children.append(child)
             checked=dict(item);baseline=None
             # The pack-wide limit must not become a per-episode allowance.
-            selected=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
             if selected:
                 from storiesonhand_core.acquisition import assess
-                release=json.loads(selected[0]);release.update(size=path.stat().st_size,title=item['title']+' '+path.stem+' '+re.sub(r'(?i)(?<!\w)(?:s\d{1,3}(?:[ ._]*[-~][ ._]*s?\d{1,3})?|seasons?[ ._-]+\d{1,3}(?:[ ._]*(?:-|to)[ ._]*\d{1,3})?)(?!\w)','',release['title']))
-                result=assess(release,self.engine.with_profile(db,item),child_unit)
+                from storiesonhand_core.episode_identity import RANGE,combined
+                release=json.loads(selected[0])
+                release_name=release['title']
+                if combined(release_name):release_name=RANGE.sub(' ',release_name)
+                release.update(size=path.stat().st_size,title=item['title']+' '+path.stem+' '+re.sub(r'(?i)(?<!\w)(?:s\d{1,3}(?:[ ._]*[-~][ ._]*s?\d{1,3})?|seasons?[ ._-]+\d{1,3}(?:[ ._]*(?:-|to)[ ._]*\d{1,3})?)(?!\w)','',release_name))
+                checked=self.engine.with_profile(db,item)
+                result=assess(release,checked,child_unit)
                 if not result['eligible']:raise InvalidDownload('A pack episode fails its quality or size policy.')
                 checked['_maximumSizeGB']=result.get('maximumSizeGB',500)
                 checked['_expectedResolution']=result.get('resolution')
@@ -100,29 +155,53 @@ class SeasonPacks:
                 checked['_release']={'qualityTitle':result.get('quality'),'qualityFull':result.get('quality'),
                     'customFormats':[r['name'] for r in result.get('customFormats',[])],
                     'releaseGroup':release.get('releaseGroup'),'editionTags':release.get('edition')}
-                baseline=dict(release,assessment=result,baselineOnly=True,guid=release['guid']+':episode:'+str(episode['episode']))
+                baseline=dict(release,assessment=result,baselineOnly=True)
             self.engine.validate_file(path,item['kind'],checked)
-            per_episode[slot_key(episode,unit)]=(child,path,checked,baseline,owner)
-        for episode in episodes(unit):
-            child,path,checked,baseline,owner=per_episode[slot_key(episode,unit)]
+            prepared.append((path,children,child_unit,checked,baseline,owner))
+        for path,children,child_unit,checked,baseline,owner in prepared:
+            # Hardlink publication legitimately changes ctime and link count. Device, inode,
+            # file size and modification time must remain fixed even across that operation.
+            def stable_source():
+                info=path.stat()
+                return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns
+            expected_source=stable_source()
             @contextmanager
             def publish():
-                from .engine import JobChanged
                 with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):
                     if fingerprint(self.engine.config)!=signature:raise JobChanged('Download path settings changed. Review the completed pack before importing.')
-                    current=self.engine.current_job(db,child,checked,states=(child['state'],),require_enabled=False)
-                    if not current or any(current[key]!=child[key] for key in ('message','updated','imported')):raise JobChanged('A requested episode changed during pack import.')
+                    if stable_source()!=expected_source:raise JobChanged('A pack source changed before publication.')
+                    for child in children:
+                        current=self.engine.current_job(db,child,checked,states=(child['state'],),require_enabled=False)
+                        if not current or any(current[key]!=child[key] for key in ('message','updated','imported')):raise JobChanged('A requested episode changed during pack import.')
                     yield
-            copied=self.engine.import_files(child,None,checked,local_source=path,publication_guard=publish)
-            # Owned hardlinks legitimately change POSIX ctime/link count. Record
-            # identity after their temporary publication link has been removed.
+            if source_identity(path,folder)!=owner['source']:raise JobChanged('A pack source changed after validation.')
+            carrier=dict(children[0])
+            range_metadata={}
+            if len(children)>1:
+                # The on-disk file covers the range; each persistent child keeps its individual identity.
+                first_unit=json.loads(children[0]['unit'])
+                range_metadata={'season':child_unit['season'],'episode':child_unit['episode'],
+                                'episodeEnd':child_unit['episodeEnd'],'name':first_unit.get('name','')}
+                last_unit=json.loads(children[-1]['unit'])
+                if last_unit.get('name') and last_unit['name']!=range_metadata['name']:
+                    range_metadata['name']=' / '.join(filter(None,(range_metadata['name'],last_unit['name'])))
+                numbers=[json.loads(child['unit']).get('absolute') for child in children]
+                verified=all(json.loads(child['unit']).get('absoluteVerified') is True for child in children)
+                if verified and all(type(n) is int and n==numbers[0]+i for i,n in enumerate(numbers)):
+                    range_metadata.update(absolute=numbers[0],absoluteEnd=numbers[-1])
+                else:range_metadata.update(absolute=None,absoluteEnd=None)
+                carrier['unit']=json.dumps(dict(first_unit,**range_metadata))
+            copied=self.engine.import_files(carrier,None,checked,local_source=path,publication_guard=publish)
             owner=dict(owner,source=source_identity(path,folder))
-            updates={}
-            if baseline:
-                Jobs(db).releases(child['id'],[baseline])
-                release_fingerprint=hashlib.sha256((baseline['provider']+'\0'+baseline['guid']).encode()).hexdigest()
-                updates['selected_release']=db.execute('SELECT id FROM acquisition_release WHERE job_id=? AND fingerprint=?',(child['id'],release_fingerprint)).fetchone()[0]
-            jobs=Jobs(db)
-            with publish():jobs.update(child['id'],state='available',progress=100,imported=json.dumps({'existing':False,'root':'library' if delivery.enabled else 'test','files':copied,'packOwner':owner}),message='Ready from a verified season pack.',**updates)
-        jobs=Jobs(db)
-        with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):jobs.update(job['id'],state='expanded',progress=100,message='Season pack validated and imported as individual episodes.')
+            imported={'existing':False,'root':'library' if delivery.enabled else 'test','files':copied,'packOwner':owner}
+            if range_metadata:imported['episodeRange']=range_metadata
+            with publish():
+                # Keep all episode credits and baseline release links in the same transaction.
+                for child in children:
+                    release_id=child['selected_release']
+                    if baseline:
+                        child_release=dict(baseline,guid=baseline['guid']+':episode:'+str(json.loads(child['unit'])['episode']))
+                        release_id=jobs.record_release(child['id'],child_release)
+                    jobs.update_in_transaction(child['id'],state='available',progress=100,imported=json.dumps(imported),
+                                               selected_release=release_id,message='Ready from a verified season pack.')
+        with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):jobs.update(job['id'],state='expanded',progress=100,message='Season pack imported. All verified episodes are ready.')

@@ -21,6 +21,51 @@ class PackReservationTests(unittest.TestCase):
         for n in (1,2):(source/f'Fictional.Show.S01E{n:02}.mkv').write_bytes(b'fictional media'*100)
         return item,parent,children,source
 
+    def test_combined_file_imports_once_and_credits_both_episode_jobs(self):
+        item,parent,children,source=self.fixture()
+        # Make one combined file in the disposable client folder with a paired subtitle.
+        for path in source.glob('*.mkv'):path.unlink()
+        video=source/'Fictional.Show.S01E01-E02.720p.mkv'
+        video.write_bytes(b'combined fictional content'*100)
+        (source/(video.stem+'.en.srt')).write_text('1\n00:00:01,000 --> 00:00:02,000\nHello.\n')
+        before={p.name:p.read_bytes() for p in source.iterdir()}
+        release={'provider':'Fictional index','guid':'fictional-pack','title':'Fictional.Show.S01E01-E02.720p.WEB-DL','protocol':'usenet','size':1000}
+        self.jobs.releases(parent,[release])
+        selected=self.db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(parent,)).fetchone()[0]
+        self.jobs.update(parent,selected_release=selected)
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+        with patch.object(self.engine,'validate_file',return_value=self.record),patch('storiesonhand_web.storage.shutil.disk_usage') as space:
+            space.return_value.free=1024**4
+            SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack/'+video.name,item)
+        videos=list(self.library.rglob('*.mkv'))
+        self.assertEqual(len(videos),1)
+        self.assertIn('S01E01-E02',videos[0].name)
+        self.assertEqual(videos[0].read_bytes(),before[video.name])
+        self.assertEqual(len(list(self.library.rglob('*.srt'))),1)
+        self.assertEqual({p.name:p.read_bytes() for p in source.iterdir()},before)
+        rows=self.db.execute('SELECT state,imported,selected_release FROM acquisition_job WHERE id IN (?,?)',children).fetchall()
+        self.assertTrue(all(r['state']=='available' and r['selected_release'] for r in rows))
+        self.assertEqual(rows[0]['imported'],rows[1]['imported'])
+        from storiesonhand_web.video_library_actions import VideoLibraryActions
+        actions=VideoLibraryActions(self.engine,self.db)
+        self.assertTrue(actions._shared_baseline(children[0],json.loads(rows[0]['imported'])['files']))
+        context=actions._contexts(job['catalog_id'],item)[str(videos[0].resolve())][1]
+        self.assertEqual(json.loads(context['unit'])['episodeEnd'],2)
+
+    def test_combined_second_child_reservation_change_leaves_both_jobs_uncredited(self):
+        item,parent,children,source=self.fixture()
+        for path in source.glob('*.mkv'):path.unlink()
+        video=source/'Fictional.Show.S01E01E02.720p.mkv'
+        video.write_bytes(b'combined fictional content'*100)
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+        with patch.object(self.engine,'validate_file',side_effect=lambda *a: (self.jobs.update(children[1],state='manual'),self.record)[1]),patch('storiesonhand_web.storage.shutil.disk_usage') as space:
+            space.return_value.free=1024**4
+            with self.assertRaises(JobChanged):
+                SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
+        self.assertFalse(list(self.library.rglob('*.mkv')))
+        self.assertEqual([row[0] for row in self.db.execute('SELECT imported FROM acquisition_job WHERE id IN (?,?)',children)],[None,None])
+        self.assertTrue(video.exists())
+
     def test_state_only_manual_reservation_during_validation_stops_publication(self):
         item,parent,children,source=self.fixture();count=0
         def validate(*args,**kwargs):

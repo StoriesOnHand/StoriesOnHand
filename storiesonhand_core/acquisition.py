@@ -4,10 +4,13 @@ import json
 import re
 import time
 import unicodedata
+from .episode_identity import episode_count
 from .languages import LanguagePreferences,policy_key,assess_language
-from .seasons import SCHEMA as SEASON_SCHEMA,SeasonRequests,fingerprint
+from . import chapter_scope
+from .seasons import SCHEMA as SEASON_SCHEMA,SeasonRequests,fingerprint,includes_unit
 
 SCHEMA='''
+CREATE TABLE IF NOT EXISTS request_tv_refresh(request_id INTEGER PRIMARY KEY REFERENCES request(id) ON DELETE CASCADE,revision TEXT NOT NULL);
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS acquisition_job(
  id INTEGER PRIMARY KEY, request_id INTEGER, catalog_id INTEGER NOT NULL,
@@ -15,6 +18,10 @@ CREATE TABLE IF NOT EXISTS acquisition_job(
  message TEXT NOT NULL DEFAULT '', selected_release INTEGER, client_id TEXT,
  progress REAL NOT NULL DEFAULT 0, imported TEXT, updated TEXT NOT NULL,
  detached INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS acquisition_timing_wait(
+ job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
+ reason TEXT NOT NULL, due REAL, job_updated TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS acquisition_timing_due ON acquisition_timing_wait(due);
 CREATE TABLE IF NOT EXISTS acquisition_release(
  id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
  payload TEXT NOT NULL,rejected INTEGER NOT NULL DEFAULT 0, failed_at REAL, UNIQUE(job_id,fingerprint));
@@ -96,7 +103,7 @@ def assess(release,item,unit):
                     quality_details=evaluate(profile,release,item)
                     if not quality_details['qualityRank']:reasons.append('Quality is not enabled in this guide profile')
                     if not quality_details['meetsMinimum']:reasons.append('Custom format score is below this profile’s minimum')
-                    maximum=quality_details['maximumSizeGB']*(len(unit['_pack']) if unit.get('_pack') else 1)
+                    maximum=quality_details['maximumSizeGB']*episode_count(unit)
                     quality_details['maximumSizeGB']=maximum
                     if not 0<size<=maximum*1024**3:reasons.append(f'Outside the {maximum:g} GB file limit')
                     score+=quality_details['customFormatScore']
@@ -117,7 +124,7 @@ def assess(release,item,unit):
             score+=max(0,100-abs(size/(1024**3)-sum(target)/len(target))*4)+(0 if fallback else 200)
         else:
             if resolution not in profile.get('allowedResolutions',[720,1080,480]):reasons.append('Quality is outside the selected profile')
-            limit=(20 if resolution==2160 else 3 if resolution==1080 else 1.8)*1024**3*(len(unit['_pack']) if unit.get('_pack') else 1)
+            limit=(20 if resolution==2160 else 3 if resolution==1080 else 1.8)*1024**3*episode_count(unit)
             if not 0<size<=limit:reasons.append('Too large for a single episode')
             score+=100 if resolution==profile.get('preferredResolution',720) else {1080:50,720:50,480:25}.get(resolution,0)
         if not profile.get('source'):
@@ -152,14 +159,24 @@ def assess(release,item,unit):
                 score+=max(0,20-abs(size-bound['preferred'])/max(1,bound['preferred'])*20)
                 quality_details['sizeLimits']={k:v for k,v in bound.items() if k!='verified'}
                 quality_details['maximumSizeGB']=min(quality_details.get('maximumSizeGB',500),bound['maximum']/1024**3)
+    from .release_timing import evaluate
+    delay, ready = evaluate(release, item.get('_releaseDelays', {}))
+
     language_reasons,language_score,language_info=assess_language(release,item,unit)
     reasons.extend(language_reasons);score+=language_score
-    return {'eligible':not reasons,'identityMatches':identity,'selectable':identity and safe and not language_reasons,'reasons':reasons,'score':round(score),'language':language_info,
+    timing = {}
+    if delay:
+        if not reasons:
+            timing['timingHeld'] = True
+            if ready is not None:
+                timing['eligibleAfter'] = ready
+        reasons.append(delay)
+    return {**timing,'eligible':not reasons,'identityMatches':identity,'selectable':identity and safe and not language_reasons,'reasons':reasons,'score':round(score),'language':language_info,
             'resolution':resolution,'size':size,**quality_details,**({'reading':reading['evidence']} if kind in ('book','audiobook') else {})}
 
 class Jobs:
     def __init__(self,db):
-        self.db=db;db.executescript(SCHEMA+SEASON_SCHEMA)
+        self.db=db;db.executescript(SCHEMA+SEASON_SCHEMA+chapter_scope.SCHEMA)
         from .episode_numbering import initialize
         initialize(db)
         if 'scope_key' not in {row[1] for row in db.execute('PRAGMA table_info(acquisition_job)')}:
@@ -214,7 +231,9 @@ class Jobs:
         from .request_options import RequestOptions
         unit=dict(unit or {});key=unit.get('key','title')
         scope=SeasonRequests(self.db).get(request_id) if key=='title' else None
-        scope_key=fingerprint(scope)
+        chapters=chapter_scope.get(self.db,request_id)
+        if chapters and key=='title':unit['_chapterScope']=chapters
+        scope_key=fingerprint(scope or (chapters if key=='title' else None))
         editions=EditionRequests(self.db);edition=editions.get(request_id)
         if edition:
             scope_key=editions.scope(request_id);unit['_edition']=edition
@@ -227,7 +246,12 @@ class Jobs:
         self.db.execute('BEGIN IMMEDIATE')
         try:
             if not self.db.execute('SELECT 1 FROM request WHERE id=? AND catalog_id=?',(request_id,catalog_id)).fetchone() or not allowed(self.db,request_id):raise PermissionError('This request no longer permits scheduling.')
-            current_scope=editions.scope(request_id) or fingerprint(SeasonRequests(self.db).get(request_id) if key=='title' else None)
+            current_chapters=chapter_scope.get(self.db,request_id)
+            if key!='title' and ('_pack' in unit or type(unit.get('episode')) is int) and not includes_unit(SeasonRequests(self.db).get(request_id),unit):
+                raise ValueError('These episodes are outside this request’s selection.')
+            if key!='title' and not chapter_scope.includes(current_chapters,unit):
+                raise ValueError('This chapter is outside the request selection.')
+            current_scope=editions.scope(request_id) or fingerprint((SeasonRequests(self.db).get(request_id) or current_chapters) if key=='title' else None)
             language=self.db.execute('SELECT policy FROM request_language WHERE request_id=?',(request_id,)).fetchone()
             if options.scope(request_id,current_scope)!=scope_key or not language or json.loads(language[0])!=policy:raise ValueError('Request options changed before scheduling. Retry with the current request.')
             if expected_parent is not None:
@@ -243,13 +267,16 @@ class Jobs:
         except Exception:self.db.rollback();raise
 
     def update(self,identity,**values):
+        with self.db:self.update_in_transaction(identity,**values)
+
+    def update_in_transaction(self,identity,**values):
+        """Apply a job change in the caller's transaction, including its notifications."""
         allowed={'state','message','selected_release','client_id','progress','imported','detached'}
         if not values or set(values)-allowed:raise ValueError('Invalid job update')
-        with self.db:
-            self.db.execute('UPDATE acquisition_job SET '+','.join(k+'=?' for k in values)+',updated=? WHERE id=?',(*values.values(),now(),identity))
-            if 'state' in values:
-                from .notifications import job_event
-                job_event(self.db,identity,values['state'])
+        self.db.execute('UPDATE acquisition_job SET '+','.join(k+'=?' for k in values)+',updated=? WHERE id=?',(*values.values(),now(),identity))
+        if 'state' in values:
+            from .notifications import job_event
+            job_event(self.db,identity,values['state'])
 
     def summary(self,request_id):
         rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
@@ -267,13 +294,18 @@ class Jobs:
         return {'state':state,'progress':round(pack['progress'] if pack else sum(row['progress'] for row in units)/len(units),1),
                 'message':(rows[0]['message'] if len(rows)==1 else f'{ready} of {len(units)} {label} ready'+(' · series is still monitored' if 'monitoring' in states else ''))+(' · season pack in progress' if pack else ''), 'total':len(units),'ready':ready}
 
-    def releases(self,job_id,releases):
+    def record_release(self,job_id,release):
+        """Return the stable release identity in the caller's transaction."""
         import hashlib
+        fingerprint=hashlib.sha256((release['provider']+'\0'+release['guid']).encode()).hexdigest()
+        row=self.db.execute("""INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?)
+            ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload RETURNING id""",
+            (job_id,fingerprint,json.dumps(release))).fetchone()
+        return row[0]
+
+    def releases(self,job_id,releases):
         with self.db:
-            for release in releases:
-                fingerprint=hashlib.sha256((release['provider']+'\0'+release['guid']).encode()).hexdigest()
-                self.db.execute('INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload',
-                                (job_id,fingerprint,json.dumps(release)))
+            for release in releases:self.record_release(job_id,release)
 
     def choices(self,job_id):
         import time

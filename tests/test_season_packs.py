@@ -15,12 +15,16 @@ class SeasonPackTests(unittest.TestCase):
     def test_only_exact_single_season_identity(self):
         self.assertTrue(pack_identity('Fictional.Show.S01.COMPLETE.720p',self.unit))
         self.assertTrue(pack_identity('Fictional Show Season 1 720p',self.unit))
-        for title in ('Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
+        for direct in ('S01E01-E02','S01E01-02','S01E01E02'):
+            self.assertTrue(pack_identity('Fictional.Show.'+direct+'.720p',self.unit))
+        for title in ('S01E01-E03','S01E01E03','S01E01-E02.S02','Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
             self.assertFalse(pack_identity(title,self.unit))
     def test_files_must_exactly_cover_requested_episodes(self):
         files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
         self.assertEqual(set(reconcile(files,self.unit)),{1,2})
-        for bad in (files[:1],files+[Path('Fictional.S01E03.mkv')],files+[files[0]],files[:1]+[Path('Fictional.S02E02.mkv')],[Path('Fictional.S01E01-E02.mkv')],files[:1]+[Path('Fictional.S01E02-03.mkv')]):
+        double=Path('Fictional.S01E01-E02.mkv')
+        self.assertEqual(reconcile([double],self.unit),{1:double,2:double})
+        for bad in (files[:1],files+[Path('Fictional.S01E03.mkv')],files+[files[0]],files[:1]+[Path('Fictional.S02E02.mkv')],[double,files[1]],[Path('Fictional.S01E01-E03.mkv')],[Path('Fictional.S01E01-E02-E03.mkv')],[Path('Fictional.S01E01-E02.S02E02.mkv')],files[:1]+[Path('Fictional.S01E02-03.mkv')]):
             with self.assertRaises(ValueError):reconcile(bad,self.unit)
     def test_single_episode_cannot_be_fulfilled_by_pack(self):
         item={'kind':'tv','title':'Fictional Show'};release={'title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}

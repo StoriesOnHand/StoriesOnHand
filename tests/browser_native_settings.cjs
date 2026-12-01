@@ -7,7 +7,7 @@ function fixture(kind,api){
  const nodes=new Map(),timers=new Map(),state={authEpoch:1,renderId:1,user:{id:1},demo:false};let nextTimer=0;
  function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',value:'',listeners:{},focus(){},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
  const root=node('#'+(kind==='subtitles'?'subtitle':'audiobook')+'-page');
- const context={state,api,$:node,settingsPage:()=>'',escape:String,URLSearchParams,document:{addEventListener(){}},toast:()=>{},setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);}};
+ const context={state,api,$:node,settingsPage:()=>'',escape:String,URLSearchParams,window:{location:{search:''}},document:{addEventListener(){}},toast:()=>{},setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);}};
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/'+kind+'-ui.js'),'utf8')+';this.mount=mount'+(kind==='subtitles'?'Subtitles':'Audiobooks')+';',context);
  return {context,state,nodes,node,root,timers,start:()=>context.mount({innerHTML:''},1)};
 }
@@ -102,4 +102,60 @@ test('Settings overview and navigation omit administration for members and inclu
 test('Connections renders subtitle and future provider groups instead of silently dropping them',async()=>{
  const source=fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/app.js'),'utf8');const holder={innerHTML:''},context={state:{renderId:1},$:selector=>selector==='#connection-health'?holder:null,escape:String,api:async url=>url.endsWith('/configuration')?{items:[{id:'opensubtitles',name:'OpenSubtitles',group:'Subtitles',configured:false},{id:'fixture',name:'Fictional provider',group:'Future group',configured:false}]}:{items:[]}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('async function loadConnections('),source.indexOf('function editConnection('))+';this.load=loadConnections;',context);await context.load(1);assert.match(holder.innerHTML,/OpenSubtitles/);assert.match(holder.innerHTML,/Future group/);assert.match(holder.innerHTML,/data-edit-connection="opensubtitles"/);
+});
+
+test('MangaDex quality follows its source and saves only once per click', async () => {
+  const pending=deferred();
+  const mangadex={checked:true,value:'mangadex',addEventListener(type,listener){this.changed=listener;}};
+  const options={},feedback={},fieldset={disabled:false};
+  const nodes={'[value=mangadex]':mangadex,'[data-mangadex-options]':options,'[role=status]':feedback,fieldset};
+  const form={elements:{dataSaver:{checked:true}},isConnected:true,querySelector:key=>nodes[key],querySelectorAll:()=>[mangadex]};
+  const target={isConnected:true,querySelector:()=>form};
+  const submitted=[];
+  const state={authEpoch:1,renderId:2,demo:false};
+  const context={state,escape:String,document:{addEventListener(){}},api:async (_,request)=>{
+    if(request){submitted.push(request.body);return pending.promise;}
+    return {sources:[{id:'mangadex',name:'MangaDex',enabled:true}],mangadexDataSaver:true};
+  }};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/native-reading-ui.js'),'utf8'),context);
+  await context.nativeReadingSettings(target,2);
+  assert.equal(options.hidden,false);
+  mangadex.checked=false;mangadex.changed();assert.equal(options.hidden,true);
+  mangadex.checked=true;mangadex.changed();assert.equal(options.hidden,false);
+  const submit=()=>form.onsubmit({preventDefault(){}});
+  const first=submit();await submit();
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted)),[{sources:['mangadex'],mangadexDataSaver:true}]);
+  assert.equal(fieldset.disabled,true);
+  state.authEpoch++;
+  pending.resolve({message:'Saved for previous account'});await first;
+  assert.equal(feedback.textContent,undefined);
+});
+
+test('chapter browser shows range controls and submits exact decimal endpoints', async () => {
+  const handlers={},calls=[],refresh=[];
+  const context={state:{authEpoch:3},dialogVersion:7,escape:String,toast(){},document:{addEventListener(name,fn){handlers[name]=fn;}},
+    api:async (url,args)=>{calls.push([url,args.body]);return {message:'Saved'};},showChapters:async (...args)=>refresh.push(args)};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/native-reading-ui.js'),'utf8'),context);
+  const text=context.nativeChapterControls(4,{wholeSeries:false,chapterRanges:[[1.5,4]]});
+  assert.match(text,/1.5–4/);assert.match(text,/data-native-chapter-range="4"/);
+  assert.doesNotMatch(context.nativeChapterControls(4,{wholeSeries:true}),/<form/);
+  const button={disabled:false,isConnected:true};
+  const form={matches:()=>true,elements:{first:{valueAsNumber:1.5},last:{valueAsNumber:2}},dataset:{nativeChapterRange:'4'},querySelector:()=>button};
+  handlers.submit({target:form,preventDefault(){}});
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['/api/requests',{catalogId:4,chapterSelection:{from:1.5,through:2}}]]);
+  assert.deepEqual(refresh,[[4,1,false]]);
+  form.elements.last.valueAsNumber=1;handlers.submit({target:form,preventDefault(){}});
+  assert.equal(calls.length,1);
+});
+
+
+test('invalid subtitle title links cannot change server preferences', async () => {
+ const f=fixture('subtitles',()=>{throw Error('No settings API should be accessed');});
+ f.context.window.location.search='?title=invalid';
+ await f.start();
+ assert.match(f.root.textContent,/Choose a valid title/);
+ assert.equal(f.nodes.has('#subtitle-preferences'),false);
 });
