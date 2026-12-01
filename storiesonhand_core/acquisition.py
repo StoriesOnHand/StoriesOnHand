@@ -154,6 +154,11 @@ def assess(release,item,unit):
         from .custom_formats import media_quality
         definition=item.get('_quality',{})
         bound=limits(definition,quality_details.get('quality') or media_quality(release['title'],'radarr' if kind=='movie' else 'sonarr')['name'],item,unit)
+        if definition.get('videoPolicy',{}).get('corrections') in ('prefer','upgrade'):
+            from .video_revisions import evidence
+            correction=evidence(release)
+            if correction:
+                quality_details['correction']=correction
         if bound is not None:
             if not bound['verified']:
                 reasons.append('Verified runtime is required for this quality size definition');safe=False
@@ -325,7 +330,7 @@ class Jobs:
             if row['rejected']:r['assessment']=dict(r['assessment'],eligible=False,selectable=False,reasons=r['assessment']['reasons']+['This copy previously failed; skipped automatically'])
             result.append({key:r.get(key) for key in ('title','provider','protocol','size','seeders','assessment')}|{'id':row['id']})
         preferred='torrent' if self.preference()=='torrent-first' else 'usenet'
-        return sorted(result,key=lambda r:(not r['assessment']['eligible'],not r['assessment'].get('selectable',r['assessment']['identityMatches']),r['protocol']!=preferred,-r['assessment'].get('qualityRank',0),-r['assessment'].get('customFormatScore',0),-r['assessment']['score']))
+        return sorted(result,key=lambda r:(not r['assessment']['eligible'],not r['assessment'].get('selectable',r['assessment']['identityMatches']),r['protocol']!=preferred,-r['assessment'].get('qualityRank',0),-r['assessment'].get('customFormatScore',0),-r['assessment']['score'],-r['assessment'].get('correction',{}).get('revision',0)))
 
     def detach(self,request_id):
         with self.db:

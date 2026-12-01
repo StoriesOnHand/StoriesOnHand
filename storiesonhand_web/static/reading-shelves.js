@@ -1,0 +1,136 @@
+'use strict';
+
+async function readingShelves(titleId, restoreId=null) {
+  const version = beginDialog({push:restoreId===null});
+  const epoch = state.authEpoch;
+  const root = $('#detail-content');
+  const active = () => dialogVersion === version && state.authEpoch === epoch && $('#detail-dialog').open;
+  root.innerHTML = '<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close">×</button><h2>Reading shelves</h2><p role="status">Loading shelves…</p></section>';
+  try {
+    const data = await api('/api/reading-shelves');
+    if (!active()) return;
+    const shelves = data.shelves;
+    const creating = !shelves.length;
+    root.innerHTML = `<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close">×</button>
+      <h2>${titleId?'Save to a reading shelf':'Reading shelves'}</h2><div class="subtitle-timing-fields">
+      <label>My shelves<select data-shelf-select></select></label>
+      <details ${creating?'open':''}><summary>Create a shelf</summary><form data-shelf-create>
+      <label>Shelf name<input required maxlength="64" name="name" autocomplete="off"></label>
+      <button class="secondary" type="submit">Create shelf</button></form></details></div>
+      <div data-shelf-body></div><p role="status" data-shelf-status></p></section>`;
+    const select = root.querySelector('[data-shelf-select]');
+    const panel = root.querySelector('[data-shelf-body]');
+    const status = root.querySelector('[data-shelf-status]');
+    let sequence = 0;
+    function options(selected) {
+      select.replaceChildren(...shelves.map(s => new Option(s.name,s.id)));
+      if (selected) select.value = String(selected);
+      select.disabled = !shelves.length;
+    }
+    async function load(message='') {
+      const turn = ++sequence;
+      const shelf = Number(select.value);
+      select.dataset.shelfCurrent=String(shelf);
+      select.dataset.shelfTitle=String(titleId||0);
+      const current = () => active() && turn === sequence && Number(select.value) === shelf;
+      panel.replaceChildren();
+      status.textContent = message;
+      if (!shelf) return;
+      const base = '/api/reading-shelves/'+shelf;
+      try {
+        const {items} = await api(base);
+        if (!current()) return;
+        const local = items.filter(i=>!i.ref).length;
+        const member = titleId && items.some(i=>i.id===titleId);
+        panel.innerHTML = `${titleId?`<button type="button" class="primary" data-shelf-add>${member?'Remove from this shelf':'Add to this shelf'}</button>`:''}
+          <p>${items.length} visible title${items.length===1?'':'s'}</p>
+          <div data-shelf-rows></div><div class="pagination" data-shelf-pages></div>
+          <details><summary>Transfer shelf titles</summary>
+          <p>Import matches public catalog IDs already known to this server. Open a missing title here, then try the file again.</p>
+          <a class="secondary" href="${base}/export" download="reading-shelf.json">Export shelf file</a>
+          ${local?`<p>${local} local-only title${local===1?' is':'s are'} excluded from export.</p>`:''}
+          <label>Import a shelf file<input type="file" accept=".json,application/json" data-shelf-file></label>
+          <button type="button" class="secondary" data-shelf-import hidden>Import matched titles</button></details>
+          <details><summary>Remove shelf</summary><form data-shelf-remove><label>Enter this shelf’s name<input name="name" required autocomplete="off"></label>
+          <small>This removes the list. Your titles and files stay in the library.</small><button class="secondary" type="submit">Remove shelf</button></form></details>`;
+        const change = async(id,enabled) => {
+          await api(base+'/titles',{method:'POST',body:{catalogId:id,enabled}});
+          if(current()) await load(enabled?'Added to shelf.':'Removed from shelf.');
+        };
+        function action(element,handler) {
+          element.onclick = async () => {
+            element.disabled = true;
+            try { await handler(); } catch(error) { if(current())status.textContent=error.message; }
+            finally { if(current() && element.isConnected)element.disabled=false; }
+          };
+        }
+        if(titleId) action(panel.querySelector('[data-shelf-add]'),()=>change(titleId,!member));
+        const rows = panel.querySelector('[data-shelf-rows]');
+        const pages = panel.querySelector('[data-shelf-pages]');
+        function renderPage(page) {
+          rows.innerHTML = items.slice(page*20,page*20+20).map(i=>`<div class="blocked-row"><button class="text-button" data-open="${i.id}">${escape(i.title)}</button><button class="text-button" data-remove="${i.id}" aria-label="Remove ${escape(i.title)} from shelf">Remove</button></div>`).join('');
+          rows.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{
+            const id=Number(b.dataset.open), item=items.find(row=>row.id===id);
+            if(!state.cards.has(id))state.cards.set(id,{...item,catalogId:id});
+            showDetails(id,true);
+          });
+          rows.querySelectorAll('[data-remove]').forEach(b=>action(b,()=>change(Number(b.dataset.remove),false)));
+          pages.replaceChildren();
+          if(items.length<=20)return;
+          for(const [text,next] of [['Previous',page-1],['Next',page+1]]) {
+            const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=text;
+            button.disabled=next<0||next*20>=items.length;button.onclick=()=>renderPage(next);pages.append(button);
+          }
+        }
+        renderPage(0);
+        const upload = panel.querySelector('[data-shelf-file]');
+        const apply = panel.querySelector('[data-shelf-import]');
+        let fileGeneration=0, manifest=null;
+        upload.onchange = async () => {
+          const generation=++fileGeneration;
+          const live=()=>current() && generation===fileGeneration;
+          manifest=null;apply.hidden=true;status.textContent='';
+          try {
+            const file=upload.files[0];if(!file)return;
+            if(file.size>61440)throw new Error('Choose a shelf file under 60 KB.');
+            const candidate=JSON.parse(await file.text());if(!live())return;
+            const preview=await api(base+'/import',{method:'POST',body:{manifest:candidate,apply:false}});
+            if(!live())return;
+            status.textContent=`${preview.additions} to add · ${preview.existing} already on shelf · ${preview.unavailable} unavailable.`;
+            manifest=candidate;apply.hidden=!preview.additions;
+          } catch(error) { if(live())status.textContent=error instanceof SyntaxError?'Choose a valid JSON shelf file.':error.message; }
+        };
+        action(apply,async()=>{
+          if(!manifest)return;
+          const result=await api(base+'/import',{method:'POST',body:{manifest,apply:true}});
+          if(current())await load(`${result.additions} added · ${result.existing} already on shelf · ${result.unavailable} unavailable.`);
+        });
+        panel.querySelector('[data-shelf-remove]').onsubmit=async event=>{
+          event.preventDefault();
+          try {
+            await api(base+'/remove',{method:'POST',body:{confirmName:event.currentTarget.elements.name.value}});
+            if(!current())return;
+            shelves.splice(shelves.findIndex(s=>s.id===shelf),1);options();await load('Shelf removed.');
+          } catch(error) { if(current())status.textContent=error.message; }
+        };
+      } catch(error) { if(current())status.textContent=error.message; }
+    }
+    options(shelves.some(s=>s.id===restoreId)?restoreId:null);
+    select.onchange=()=>load();
+    root.querySelector('[data-shelf-create]').onsubmit=async event=>{
+      event.preventDefault();
+      const field=event.currentTarget.elements.name;
+      try {
+        const added=await api('/api/reading-shelves',{method:'POST',body:{name:field.value}});
+        if(!active())return;
+        shelves.push(added);options(added.id);field.value='';field.closest('details').open=false;
+        await load('Shelf created.');
+      } catch(error) { if(active())status.textContent=error.message; }
+    };
+    await load();
+  } catch(error) { if(active())root.querySelector('[role=status]').textContent=error.message; }
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-reading-shelves]');
+  if(button)readingShelves(Number(button.dataset.readingShelves)||null);
+});

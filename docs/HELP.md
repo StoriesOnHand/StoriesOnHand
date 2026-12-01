@@ -468,7 +468,7 @@ result before removing temporary private mapping inputs.
 
 Under **Request policies**, select the default for members or a specific account
 override. Choose whether approval is required and set each category's rolling
-seven-day title allowance. **0 means unlimited.** Movies and book collection
+title allowance over a rolling period of 1–365 days (default 7). **0 means unlimited.** Movies and book collection
 members count separately; television budgets count shows, not every episode.
 Deleting a request does not refund its recent usage. Existing requests and
 imported history keep their status. Administrators' own requests are exempt.
@@ -661,7 +661,7 @@ For different languages on one movie or series, open its **More** menu and choos
 **Subtitle preferences**. Use **Use server preferences** to inherit the defaults
 again. Automatic checks require the server-wide automatic search setting.
 
-If a new subtitle starts in sync but drifts, open **Adjust timing before saving**
+If a new subtitle starts in sync but drifts, open **Adjust text and timing**
 and **Match two spoken lines to the video**. Enter two pairs of times in seconds,
 one near the beginning and one later. Each pair records when a caption starts and
 when you hear that line. Preview the adjustment before saving the new sidecar.
@@ -715,15 +715,21 @@ verified episode files inside packs; forced-only results are not inferred. Its
 [official API documentation](https://subdl.com/developers) describes provider limits.
 Paid AI translation is not used.
 
-For a result awaiting a manual choice, expand **Adjust timing before saving**.
+For a result awaiting a manual choice, expand **Adjust text and timing**.
 A positive delay displays captions later; a negative delay displays them earlier.
 Only convert frame rates when you know both rates. **Preview adjusted subtitle**
-downloads and validates a new SRT, then shows the first three cues before and
+downloads and validates a new SRT, then shows up to three cues before and
 after. **Save reviewed subtitle** saves that cached file beside the video. The
 preview expires after 15 minutes; cancel or search again to discard it. At most
 20 previews are retained, each bounded to 4 MB. Existing subtitle files, video
 files and provider sources are kept. Editing existing sidecars, OCR and the full
 Bazarr provider catalog are not implemented.
+
+In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.
+
+Under **Compare subtitle releases → Adjust text and timing**, select a caption layout to clean up repeated spaces or wrap long lines at 32 or 42 characters. The preview shows up to three changed captions with their original text. Speaker lines and unsplittable words stay together. Save the reviewed subtitle to publish the new sidecar.
+
+Use **Skip this release for this search** when a subtitle does not fit. This remembers the provider file for that video and language preference across rescans. Other videos and other providers are unaffected. **Restore skipped and search again** includes those files in the next search.
 
 ## Episode numbering
 
@@ -803,4 +809,7 @@ assistance disclosure. The software is licensed AGPL-3.0-only, without warranty.
 AI tools contribute to its code, documentation, design and some assets; that does
 not replace review, testing or the operator's responsibilities.
 
-In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.
+Open **Watchlist → My reading shelves** to organize books, audiobooks and illustrated
+series. On a title, use **More → Save to reading shelf**. The shelf's **Transfer
+shelf titles** section previews portable list imports and counts titles available
+on this server. See [personal reading shelves](READING_ENGINE.md#personal-reading-shelves).

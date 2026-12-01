@@ -31,6 +31,30 @@ class RequestPolicyAPITests(unittest.TestCase):
         self.config['engine']={'configured':True};Jobs(self.db).set_enabled(True)
         result=self.post(f'/api/requests/{request}/start',{});self.assertEqual(result.status_code,403)
         self.assertEqual(self.db.execute('SELECT count(*) FROM job_subscription WHERE request_id=?',(request,)).fetchone()[0],0)
+    def test_category_windows_legacy_save_and_reset_to_default(self):
+        target='/api/admin/request-policy'
+        value=copy.deepcopy(DEFAULT)
+        value['periodDays']['book']=30
+        value['weeklyLimits']['book']=1
+        self.assertEqual(self.post(target,{'settings':value},True).status_code,200)
+        baseline=self.get('/api/request-policy').json['used']['book']
+        with self.db:
+            self.db.execute("INSERT INTO request_budget(owner_id,kind,catalog_id,created) VALUES(?,?,?,strftime('%s','now')-10*86400)",(self.member_id,'book',99))
+        self.assertEqual(self.get('/api/request-policy').json['used']['book'],baseline+1)
+        override=copy.deepcopy(value)
+        override['periodDays']['book']=1
+        self.assertEqual(self.post(target,{'userId':self.member_id,'settings':override},True).status_code,200)
+        legacy={k:v for k,v in override.items() if k!='periodDays'}
+        self.assertEqual(self.post(target,{'userId':self.member_id,'settings':legacy},True).json['settings']['periodDays']['book'],1)
+        self.assertEqual(self.get('/api/request-policy').json['used']['book'],baseline)
+        reset={'userId':self.member_id,'useDefault':True}
+        self.assertEqual(self.post(target,reset).status_code,403)
+        self.assertEqual(self.post(target,reset,True).status_code,200)
+        self.assertEqual(self.get('/api/request-policy').json['windowDaysByKind']['book'],30)
+        self.assertEqual(self.get('/api/request-policy').json['used']['book'],baseline+1)
+        for invalid in (0,366,True,1.5):
+            value['periodDays']['tv']=invalid
+            self.assertEqual(self.post(target,{'settings':value},True).status_code,400)
     def test_video_policy_is_admin_only_and_validated(self):
         profile=self.get('/api/admin/profiles',True).json['profiles'][0]['id']
         self.assertEqual(self.post(f'/api/admin/profiles/{profile}/video-policy',{'sizes':[]}).status_code,403)

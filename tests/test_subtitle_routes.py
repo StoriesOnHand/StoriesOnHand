@@ -46,6 +46,37 @@ class SubtitleRouteTests(unittest.TestCase):
             VALUES(?,1,?,?,? ,?,'fictional',?,'Fictional status',0,?)''',
             (identity,self.catalog,'fictional-'+identity+'.mkv','{}',json.dumps({'language':'en','forced':False,'hearing':'any'}),state,stamp))
 
+    def test_skip_identity_is_stable_and_reversible_for_one_search(self):
+        identity='d'*32
+        route='/api/admin/subtitles/'+identity
+        release={'id':'transient','fileId':42,'provider':'opensubtitles','release':'Fictional',
+                 'language':'en','hearingImpaired':False,'forced':False,'exact':False,'hashMatch':False}
+        with self.db:
+            self.insert(identity,'review',time.time())
+            self.db.execute("UPDATE subtitle_job SET candidates=? WHERE id=?",
+                            (json.dumps([release,dict(release,id='another',provider='gestdown')]),identity))
+        self.assertEqual(self.client.post(route+'/exclude',json={'candidateId':'transient'},base_url=self.url).status_code,403)
+        self.assertEqual(self.post(route+'/exclude',{'candidateId':'unknown'}).status_code,400)
+        self.assertEqual(self.post(route+'/exclude',{'candidateId':'transient'}).status_code,200)
+        row=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
+        self.assertEqual(row['excludedCount'],1)
+        self.assertEqual([c['id'] for c in row['candidates']],['another'])
+        self.assertEqual(self.post(route+'/choose',{'candidateId':'transient'}).status_code,400)
+        self.assertEqual(self.post(route+'/exclude',{'candidateId':'another'}).status_code,200)
+        row=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
+        self.assertEqual((row['excludedCount'],row['state']),(2,'missing'))
+        self.assertEqual(self.post(route+'/restore-exclusions',{}).status_code,200)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_exclusion').fetchone()[0],0)
+
+    def test_blocked_title_hides_status_and_exclusions(self):
+        identity='e'*32
+        with self.db:
+            self.insert(identity,'review',time.time())
+            ref=json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(self.catalog,)).fetchone()[0])['ref']
+            self.db.execute("INSERT INTO blocked_title VALUES(?,?,?)",(ref,self.catalog,'today'))
+        self.assertEqual(self.client.get('/api/admin/subtitles',base_url=self.url).json['total'],0)
+        self.assertEqual(self.post('/api/admin/subtitles/'+identity+'/restore-exclusions',{}).status_code,403)
+
     def test_older_review_is_visible_after_two_thousand_newer_completed_jobs(self):
         with self.db:
             self.insert('0'*32,'review',1)
@@ -86,12 +117,12 @@ class SubtitleRouteTests(unittest.TestCase):
         with self.db:
             self.insert(identity,'review',time.time())
             self.db.execute('UPDATE subtitle_job SET candidates=? WHERE id=?',(json.dumps([{'id':'fictional-candidate','provider':'gestdown','release':'Fictional release','language':'en','hearingImpaired':False,'forced':False,'exact':False,'hashMatch':False}]),identity))
-        body={'candidateId':'fictional-candidate','timing':{'offsetMs':1500,'fromFps':'same','toFps':'same'}}
+        body={'candidateId':'fictional-candidate','timing':{'offsetMs':1500,'fromFps':'same','toFps':'same','captionLayout':'wrap42'}}
         self.assertEqual(self.client.post(route+'/preview',json=body,base_url=self.url).status_code,403)
         self.assertEqual(self.post(route+'/preview',dict(body,timing=dict(body['timing'],offsetMs=True))).status_code,400)
         self.assertEqual(self.post(route+'/preview',body).status_code,200)
         row=self.db.execute('SELECT * FROM subtitle_job WHERE id=?',(identity,)).fetchone()
-        self.assertEqual(json.loads(row['identity'])['timing']['offsetMs'],1500)
+        self.assertEqual(json.loads(row['identity'])['timing'],body['timing'])
         with self.db:
             self.db.execute("UPDATE subtitle_job SET state='preview' WHERE id=?",(identity,))
             self.db.execute('INSERT INTO subtitle_preview VALUES(?,?,?,?,?,?,?)',(identity,row['identity'],row['signature'],b'Fictional content','[]','[]',0))

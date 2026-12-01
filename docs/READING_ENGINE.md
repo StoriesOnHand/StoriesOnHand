@@ -116,3 +116,31 @@ Existing video-library management is documented in [library layout](LIBRARY_LAYO
 Automatic reading-format conversion and listening to audio to identify a narrator
 are outside the metadata matching/import workflow. Kavita and Audiobookshelf retain
 their own reader/player interfaces and sign-in.
+
+## Personal reading shelves
+
+Open **Watchlist → My reading shelves** to create a shelf. On a book, audiobook,
+comic or illustrated series, choose **More → Save to reading shelf**. A title
+can appear on several shelves. Saving and removing titles here affects only
+your own lists. It never starts a request, changes a file or subscribes to new
+chapters. Use the usual request or chapter controls for those actions.
+
+Open a shelf's **Transfer shelf titles** section to save its public catalog IDs
+to a file or preview a file from another installation. Import rechecks your
+current access and matches the IDs already present in this server's catalog.
+Search for and open a missing title here before retrying. Duplicate imports
+are safe. Connector-local titles without a portable ID are counted separately.
+The file contains no account name, server URL, credentials or local paths.
+Each shelf holds up to 500 titles.
+
+## Reading manager compatibility
+
+| Documented workflow | Coverage and boundary |
+| --- | --- |
+| Shelfmark book discovery, edition choice, requests and library checks | Native Hardcover and Open Library discovery, ISBN and series matching, audiobook preferences, approval and queue tracking, Calibre inventory, and selected Audiobookshelf libraries. Other Shelfmark metadata providers, Hardcover shelf-to-request synchronization, IRC and Soulseek clients require additional integrations. |
+| Shelfmark history and authentication | A read-only source database import maps existing members explicitly. Native accounts sign in through the connected media server. Calibre-Web database login and Shelfmark's full set of identity providers are separate workflows. |
+| Suwayomi source browsing and automated chapter downloads | Built-in WEBTOON, Toonily and MangaDex adapters, chapter ranges, future chapter monitoring and CBZ delivery. Other Mihon extensions need individual native adapters or the existing connector. |
+| Suwayomi library categories, backup, tracking and reading | Members can organize reading titles into named private shelves and exchange catalog IDs between Stories on Hand installations. Mihon backup compatibility and external progress-tracker synchronization remain gaps. Connected readers provide reading progress, page display and OPDS access where supported. |
+
+Compared against the [Shelfmark feature list](https://github.com/calibrain/shelfmark#-features)
+and [Suwayomi server capabilities](https://github.com/Suwayomi/Suwayomi-Server#features).

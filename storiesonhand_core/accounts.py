@@ -154,6 +154,8 @@ class Accounts:
                 if 'watchlist' in tables:
                     self.db.execute('INSERT INTO watchlist SELECT ?,catalog_id,created_at FROM watchlist WHERE user_id=? ON CONFLICT DO NOTHING',(target_id,source_id))
                     self.db.execute('DELETE FROM watchlist WHERE user_id=?',(source_id,))
+                if 'reading_shelf' in tables:
+                    self.db.execute('UPDATE reading_shelf SET owner_id=? WHERE owner_id=?',(target_id,source_id))
                 if 'media_issue' in tables:self.db.execute('UPDATE media_issue SET owner_id=? WHERE owner_id=?',(target_id,source_id))
                 if 'issue_comment' in tables:self.db.execute('UPDATE issue_comment SET author_id=? WHERE author_id=?',(target_id,source_id))
                 self.db.execute('INSERT INTO user_preferences SELECT ?,settings FROM user_preferences WHERE user_id=? ON CONFLICT DO NOTHING',(target_id,source_id))

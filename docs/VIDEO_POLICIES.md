@@ -21,6 +21,16 @@ cutoffs stop further searches. Healthy optional Prowlarr RSS supplies upgrade
 candidates without a full provider search for every satisfied title. If feeds
 are unavailable, fallback search is bounded globally and per title.
 
+Under **Corrected releases**, use **Prefer for new downloads** to break ties
+after the usual protocol, quality, format and language preferences. **Prefer and monitor for
+corrections** also searches past the quality cutoff when upgrade monitoring is
+enabled and a comparable earlier release is known. The default uses normal
+scoring. A correction must keep the same quality and comparable release name.
+REPACK requires the original group, while PROPER may come from another group.
+Numbered revisions must advance. Unknown release groups and adopted files with
+no original release identity do not trigger corrective downloads. Existing
+profiles and previous-file retention keep their configured behavior.
+
 Only a known, verified baseline can be upgraded. Native imports already have
 that baseline. For an existing library copy, an administrator can review measured
 resolution and source-quality evidence, choose one copy per movie/episode and

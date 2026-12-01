@@ -134,6 +134,33 @@ class SubtitleWorkTests(unittest.TestCase):
             self.work.process(self.db,row)
         return search,fetch
 
+    def test_excluded_provider_file_stays_out_after_rescan(self):
+        row=self.scan()
+        first=dict(self.candidate,exact=False)
+        self.run_job(row,candidates=[first])
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        ephemeral_id=json.loads(row['candidates'])[0]['id']
+        with self.db:
+            self.work.exclude(self.db,row,ephemeral_id)
+        row=self.scan()
+        _,download=self.run_job(row,candidates=[dict(first,exact=True,release='Changed release name')])
+        download.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'missing')
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        row=self.scan()
+        other=dict(first,exact=True,provider='subdl')
+        _,download=self.run_job(row,candidates=[other])
+        download.assert_called_once()
+        self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT)
+
+    def test_rescanning_replaced_video_reconsiders_previous_exclusion(self):
+        row=self.scan()
+        with self.db:
+            self.db.execute('INSERT INTO subtitle_exclusion VALUES(?,?,?)',(row['id'],'gestdown','fictional'))
+        self.path.write_bytes(self.path.read_bytes()+b'new encode')
+        row=self.scan()
+        self.assertEqual(self.work.excluded(self.db,row['id']),set())
+
     def test_exact_release_is_saved_beside_video_without_changing_it(self):
         source=self.path.read_bytes();row=self.scan();self.run_job(row)
         self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'available')

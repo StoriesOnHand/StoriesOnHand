@@ -1588,6 +1588,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             db().execute('''SELECT i.provider,coalesce(m.display_name,'') AS name,coalesce(m.active,1) AS active
             FROM media_identity i LEFT JOIN media_membership m USING(provider,server_id,remote_id) WHERE i.user_id=? ORDER BY i.provider''',(account().id,))])
 
+    from .reading_shelves import register as register_reading_shelves
+    register_reading_shelves(app, db, account, authenticated)
+
     @app.get('/api/watchlist')
     @authenticated
     def watchlist():
@@ -1800,13 +1803,20 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         from storiesonhand_core.request_policy import settings
         identity=int(request.args.get('userId','0'))
         if identity<0:raise ValueError('Choose a policy scope.')
-        return jsonify(settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
+        return jsonify(hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
 
     @app.post('/api/admin/request-policy')
     @administrator
     def save_request_policy():
         from storiesonhand_core.request_policy import save
         body=request.get_json(silent=True) or {}
+        if isinstance(body,dict) and set(body)=={'userId','useDefault'} and body['useDefault'] is True:
+            from storiesonhand_core.request_policy import settings
+            identity=body['userId']
+            if type(identity) is not int or not 0<identity<2**63:raise ValueError('Choose a member account.')
+            with db():
+                db().execute('DELETE FROM request_policy WHERE scope=?',(identity,))
+            return jsonify(settings=settings(db(),identity),message='This member now uses the default policy.')
         return jsonify(settings=save(db(),account(),body.get('userId',0),body.get('settings')),message='Request policy saved.')
 
     @app.post('/api/admin/requests/<int:identity>/decision')

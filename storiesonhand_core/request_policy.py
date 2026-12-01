@@ -3,12 +3,13 @@ import json
 import time
 
 KINDS=('movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon')
-DEFAULT={'approvalRequired':False,'approve4k':False,'pendingLimit':0,'weeklyLimits':{kind:0 for kind in KINDS}}
+DEFAULT={'approvalRequired':False,'approve4k':False,'pendingLimit':0,'weeklyLimits':{kind:0 for kind in KINDS},'periodDays':{kind:7 for kind in KINDS}}
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS request_policy(scope INTEGER PRIMARY KEY,settings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS request_budget(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,
  kind TEXT NOT NULL,catalog_id INTEGER NOT NULL,created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS request_budget_owner_date ON request_budget(owner_id,created);
+CREATE INDEX IF NOT EXISTS request_budget_owner_kind_date ON request_budget(owner_id,kind,created);
 CREATE TABLE IF NOT EXISTS request_approval(request_id INTEGER PRIMARY KEY REFERENCES request(id) ON DELETE CASCADE,
  state TEXT NOT NULL CHECK(state IN ('pending','approved','declined')),decided_by INTEGER,decided_at REAL);
 CREATE TABLE IF NOT EXISTS free_request_rights(request_id INTEGER PRIMARY KEY REFERENCES request(id) ON DELETE CASCADE,
@@ -30,14 +31,18 @@ def save(db,principal,owner_id,value):
     if type(owner_id) is not int or owner_id<0:raise ValueError('Choose a request policy scope.')
     if owner_id and not db.execute('SELECT 1 FROM gather_user WHERE id=?',(owner_id,)).fetchone():raise ValueError('Choose an existing account.')
     if not isinstance(value,dict) or not {'approvalRequired','weeklyLimits'} <= set(value) <= set(DEFAULT) or type(value['approvalRequired']) is not bool:
-        raise ValueError('Choose approval requirements and weekly limits.')
+        raise ValueError('Choose approval requirements and request limits.')
     # Older clients post only the original fields. Preserve newer controls.
     value=dict(settings(db,owner_id), **value)
     if type(value['approve4k']) is not bool or type(value['pendingLimit']) is not int or not 0<=value['pendingLimit']<=10000:
         raise ValueError('Choose a pending limit from 0 to 10,000 and a 4K approval setting.')
+    periods=value['periodDays']
+    if (not isinstance(periods,dict) or set(periods)!=set(KINDS)
+            or any(type(days) is not int or not 1<=days<=365 for days in periods.values())):
+        raise ValueError('Choose a period of 1 to 365 whole days for every category.')
     limits=value['weeklyLimits']
     if not isinstance(limits,dict) or set(limits)!=set(KINDS) or any(type(v) is not int or not 0<=v<=10000 for v in limits.values()):
-        raise ValueError('Weekly limits must be whole numbers from 0 to 10,000; 0 means unlimited.')
+        raise ValueError('Request limits must be whole numbers from 0 to 10,000; 0 means unlimited.')
     with db:db.execute('INSERT INTO request_policy VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET settings=excluded.settings',(owner_id,json.dumps(value)))
     return settings(db,owner_id)
 
@@ -45,7 +50,7 @@ def save(db,principal,owner_id,value):
 def reserve(db,principal,catalog_ids,*,variant='standard'):
     """Caller holds BEGIN IMMEDIATE. Count every new collection member once.
 
-    The seven-day ledger survives deletion; imported old history is not charged.
+    The rolling ledger survives deletion; imported old history is not charged.
     An administrator requesting for themselves is exempt, not a member bypass.
     """
     identities=list(dict.fromkeys(catalog_ids));pending=[];counts={};stamp=time.time()
@@ -64,8 +69,10 @@ def reserve(db,principal,catalog_ids,*,variant='standard'):
     if not principal.is_admin:
         for kind,count in counts.items():
             maximum=policy['weeklyLimits'][kind]
-            used=db.execute('SELECT count(*) FROM request_budget WHERE owner_id=? AND kind=? AND created>?',(principal.id,kind,stamp-604800)).fetchone()[0]
-            if maximum and used+count>maximum:raise ValueError('This request exceeds your remaining seven-day '+kind+' limit. A collection counts each title separately.')
+            if not maximum:continue
+            days=policy['periodDays'][kind]
+            used=db.execute('SELECT count(*) FROM request_budget WHERE owner_id=? AND kind=? AND created>?',(principal.id,kind,stamp-days*86400)).fetchone()[0]
+            if used+count>maximum:raise ValueError(f'This request exceeds your {days}-day {kind} limit. A collection counts each title separately.')
     db.executemany('INSERT INTO request_budget(owner_id,kind,catalog_id,created) VALUES(?,?,?,?)',[(principal.id,kind,identity,stamp) for identity,kind in pending])
     return approval
 
@@ -144,7 +151,12 @@ def decide(db,principal,request_id,decision):
 
 
 def usage(db,owner_id):
-    used={kind:0 for kind in KINDS}
-    for row in db.execute('SELECT kind,count(*) FROM request_budget WHERE owner_id=? AND created>? GROUP BY kind',(owner_id,time.time()-604800)):
-        used[row[0]]=row[1]
-    return {'settings':settings(db,owner_id),'used':used,'windowDays':7}
+    policy=settings(db,owner_id)
+    stamp=time.time()
+    periods=policy['periodDays']
+    # Each lookup uses the covering owner/category/date index.
+    used={kind:db.execute('SELECT count(*) FROM request_budget WHERE owner_id=? AND kind=? AND created>?',
+                          (owner_id,kind,stamp-periods[kind]*86400)).fetchone()[0] for kind in KINDS}
+    windows=set(periods.values())
+    return {'settings':policy,'used':used,'windowDays':next(iter(windows)) if len(windows)==1 else None,
+            'windowDaysByKind':periods}

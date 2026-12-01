@@ -5,7 +5,7 @@ account override. Policies apply to new requests; existing requests and migrated
 history retain their status. Administrators' own requests are exempt. Members
 can read their own policy/usage, not another user's limits or request history.
 
-Each category has a rolling seven-day title budget; **0 means unlimited**. A
+Each category has a rolling title budget with a configurable period of 1–365 days (default 7); **0 means unlimited**. A
 collection counts every new title separately. Existing requests are not charged
 twice; deletion does not refund usage. Account linking carries source-account
 usage into the primary account. TV budgets count shows rather than episodes.
@@ -23,3 +23,5 @@ removal suppression and configured destinations.
 
 These controls do not themselves send external notifications. Requester identities
 remain administrator-only.
+
+Choose **Use default policy for this member** to remove an override. The member then follows future changes to the server default. Changing the rolling period immediately recalculates usage from the existing ledger.

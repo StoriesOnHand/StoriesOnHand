@@ -70,13 +70,13 @@ def register(app,engine,db,account,admin,catalog_item):
         policies=ContentPolicies(db());policy=policies.get(account().id)
         db().execute('CREATE TEMP TABLE IF NOT EXISTS subtitle_visible_catalog(id INTEGER PRIMARY KEY)')
         db().execute('DELETE FROM subtitle_visible_catalog')
-        visible=[(row['id'],) for row in db().execute("SELECT id,metadata FROM catalog WHERE id IN (SELECT DISTINCT catalog_id FROM subtitle_job) AND kind IN ('movie','tv','anime')") if policies.permits(policy,json.loads(row['metadata']))]
+        visible=[(row['id'],) for row in db().execute("SELECT id,metadata FROM catalog WHERE id IN (SELECT DISTINCT catalog_id FROM subtitle_job) AND kind IN ('movie','tv','anime') AND NOT EXISTS(SELECT 1 FROM blocked_title b WHERE b.ref=json_extract(catalog.metadata,'$.ref'))") if policies.permits(policy,json.loads(row['metadata']))]
         db().executemany('INSERT INTO subtitle_visible_catalog VALUES(?)',visible)
         where="s.catalog_id IN (SELECT id FROM subtitle_visible_catalog)";params=[]
         if status!='all':where+=' AND s.state=?';params.append(status)
         total=db().execute('SELECT count(*) FROM subtitle_job s WHERE '+where,params).fetchone()[0]
         pages=max(1,math.ceil(total/20));page=min(page,pages)
-        rows=db().execute('SELECT s.*,c.title FROM subtitle_job s JOIN catalog c ON c.id=s.catalog_id WHERE '+where+' ORDER BY s.updated DESC,s.id LIMIT 20 OFFSET ?',[*params,(page-1)*20]).fetchall()
+        rows=db().execute('SELECT s.*,c.title,(SELECT COUNT(*) FROM subtitle_exclusion x WHERE x.job_id=s.id) AS excluded FROM subtitle_job s JOIN catalog c ON c.id=s.catalog_id WHERE '+where+' ORDER BY s.updated DESC,s.id LIMIT 20 OFFSET ?',[*params,(page-1)*20]).fetchall()
         administrator(db(),account())
         if policies.get(account().id)!=policy:raise PermissionError()
         def public(row):
@@ -84,7 +84,7 @@ def register(app,engine,db,account,admin,catalog_item):
             choice=json.loads(row['policy'])
             preview=db().execute('SELECT before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone() if row['state']=='preview' and row['actor_id']==account().id else None
             return {'id':row['id'],'catalogId':row['catalog_id'],'title':row['title'],'file':Path(row['media']).name,'state':row['state'],'message':row['message'],
-                'language':choice['language'],'forced':choice['forced'],'updated':row['updated'],'attempts':row['attempts'],
+                'language':choice['language'],'forced':choice['forced'],'updated':row['updated'],'attempts':row['attempts'],'excludedCount':row['excluded'],
                 'timingPreview':{'before':json.loads(preview[0]),'after':json.loads(preview[1]),'expired':preview[2]<time.time()} if preview else None,
                 'candidates':[{key:c[key] for key in ('id','provider','release','language','hearingImpaired','forced','exact','hashMatch')} for c in json.loads(row['candidates'])]}
         return jsonify(items=[public(row) for row in rows],total=total,page=page,totalPages=pages,perPage=20)
@@ -100,9 +100,9 @@ def register(app,engine,db,account,admin,catalog_item):
     @routes.post('/api/admin/subtitles/<identity>/<action>')
     @admin
     def subtitle_action(identity,action):
-        if not re.fullmatch(r'[0-9a-f]{32}',identity) or action not in ('retry','choose','preview','confirm','cancel'):raise ValueError('Choose an existing subtitle job.')
+        if not re.fullmatch(r'[0-9a-f]{32}',identity) or action not in ('retry','choose','preview','confirm','cancel','exclude','restore-exclusions'):raise ValueError('Choose an existing subtitle job.')
         body=request.get_json(silent=True)
-        if not isinstance(body,dict) or set(body)!=({'candidateId','timing'} if action=='preview' else {'candidateId'} if action=='choose' else set()):raise ValueError('Check the subtitle action.')
+        if not isinstance(body,dict) or set(body)!=({'candidateId','timing'} if action=='preview' else {'candidateId'} if action in ('choose','exclude') else set()):raise ValueError('Check the subtitle action.')
         if action=='preview':
             from .subtitle_timing import validate
             timing=validate(body['timing'])
@@ -120,6 +120,9 @@ def register(app,engine,db,account,admin,catalog_item):
                 if (chosen['language'] not in settings['languages'] or chosen['hearing']!=settings['hearing']
                         or chosen['forced']!=settings['forced']):
                     raise ValueError('Subtitle preferences changed. Scan this title again.')
+            if action=='exclude':
+                work.exclude(db(),row,body['candidateId'])
+                return jsonify(ok=True,message='Subtitle release skipped.')
             if action=='confirm':
                 preview=db().execute('SELECT identity,signature,expires FROM subtitle_preview WHERE job_id=?',(identity,)).fetchone()
                 if row['actor_id']!=account().id or row['state']!='preview' or not preview or preview['identity']!=row['identity'] or preview['signature']!=row['signature'] or preview['expires']<time.time():raise ValueError('This timing preview expired or belongs to another administrator. Search again.')
@@ -128,6 +131,8 @@ def register(app,engine,db,account,admin,catalog_item):
                 db().execute("UPDATE subtitle_job SET state='queued',identity=?,message='Saving the reviewed subtitle preview.',due=?,updated=? WHERE id=?",(encoded,time.time(),time.time(),identity))
             else:
                 if action!='cancel' and row['state'] not in ('review','preview','missing','failed','blocked','cancelled'):raise ValueError('Wait for current subtitle work to finish.')
+                if action=='restore-exclusions':
+                    db().execute('DELETE FROM subtitle_exclusion WHERE job_id=?',(identity,))
                 selected=None
                 if action in ('choose','preview'):
                     selected=body['candidateId']
