@@ -282,7 +282,9 @@ class RecycleBin:
         row, entries = self._batch(principal, identity)
         if confirmation != row['title']: raise ValueError('Type the title exactly to restore these files.')
         row, entries = self.recover(principal, identity)
-        if row['state'] == 'restored': return {'ok': True, 'restoredFiles': len(entries), 'message': 'These files are already restored. Restore does not resume acquisition.'}
+        if row['state'] == 'restored':
+            self._restore_status(principal,row,entries)
+            return {'ok': True, 'restoredFiles': len(entries), 'message': 'These files are already restored. Restore does not resume acquisition.'}
         if row['state'] not in ('recycled','restoring','review'): raise ServiceError('This recycle-bin item needs review before it can be restored.')
         item = self._item(row['catalog_id'])
         if self.guard.active(row['catalog_id'], item): raise ServiceError('Wait for active downloads or imports before restoring this title.')
@@ -313,12 +315,35 @@ class RecycleBin:
                     self._sync_peers(expected,actual,identity)
                     entry['state'] = 'restored'
                     self._save(identity, entries, 'restoring')
+            self._restore_status(principal,row,entries)
             self._save(identity, entries, 'restored')
         except (OSError, ServiceError, PermissionError):
             raise ServiceError('Restore stopped safely. Restored files stay in place and the remaining files stay in the recycle bin. Review before retrying.') from None
         self._clean(entries)
         from .library_removal import retired
         return {'ok': True, 'restoredFiles': len(entries), 'monitoringPaused': retired(self.db,item['ref']), 'message': 'Library files restored. Restore does not resume acquisition; history and recommendations were kept.'}
+
+    def _restore_status(self,principal,batch,entries):
+        item=self._item(batch['catalog_id']);known={str(Path(e['path'])):e['fingerprint'] for e in entries}
+        ids=self.guard.catalog_ids(batch['catalog_id'],item)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.guard.authorize(principal,item)
+            for job in self.db.execute("SELECT id,imported FROM acquisition_job WHERE catalog_id IN ("+','.join('?' for _ in ids)+") AND state='removed' AND imported IS NOT NULL AND detached=0",ids).fetchall():
+                data=json.loads(job['imported'])
+                if data.get('root')!='library' and not data.get('existing'):continue
+                names=data.get('files',[])
+                if not names:continue
+                verified=True
+                for name in names:
+                    key=str(relative(name))
+                    if key not in known:verified=False;break
+                    try:actual=fingerprint(self.guard.safe(self.root/key))
+                    except (OSError,ServiceError):verified=False;break
+                    if actual[:4]!=known[key][:4]:verified=False;break
+                if verified:
+                    self.guard.authorize(principal,item)
+                    self.db.execute("UPDATE acquisition_job SET state='available',progress=100,message='Library files restored. Restore does not resume automatic acquisition.' WHERE id=? AND state='removed'",(job['id'],))
 
     def purge(self, principal, identity, confirmation, *, limit=10000, automatic=False):
         row, entries = self._batch(principal, identity)

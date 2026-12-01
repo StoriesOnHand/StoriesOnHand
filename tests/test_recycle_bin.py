@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import test_library_removal as fixtures
 from storiesonhand_core.library import Principal
+from storiesonhand_core.acquisition import Jobs
 from storiesonhand_web.library_removal import fingerprint, retired
 from storiesonhand_web.recycle_bin import DIRECTORY, RecycleBin
 from storiesonhand_web.services import ServiceError
@@ -64,6 +65,7 @@ class RecycleBinTests(unittest.TestCase):
         self.assertEqual(fingerprint(self.video)[:4], expected[:4])
         self.assertTrue(self.sub.exists())
         self.assertTrue(retired(self.db, self.item['ref']))
+        self.assertEqual(Jobs(self.db).summary(self.request)['state'],'available')
         self.assertTrue(self.seed.exists())
         self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0], 1)
         self.assertEqual(self.db.execute('SELECT value FROM taste_feedback').fetchone()[0], 1)
