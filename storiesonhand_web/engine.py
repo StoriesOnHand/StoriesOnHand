@@ -21,7 +21,8 @@ import requests
 from storiesonhand_core.acquisition import Jobs,now
 from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.languages import policy_key,language,verify_streams
-from storiesonhand_core.seasons import SeasonRequests,includes,fingerprint
+from storiesonhand_core import chapter_scope
+from storiesonhand_core.seasons import SeasonRequests,includes,includes_unit,fingerprint
 from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload
 from .library_delivery import LibraryDelivery
 
@@ -39,6 +40,50 @@ def deferred_schema(db):
         with db:
             db.execute('BEGIN IMMEDIATE')
             if 'pending' not in {row[1] for row in db.execute('PRAGMA table_info(saved_request_start)')}:db.execute('ALTER TABLE saved_request_start ADD COLUMN pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0,1))')
+
+def copy_verified(source, temporary, expected, *, on_created=None):
+    """Hash the source as it is read, then verify the bytes written to disk."""
+    def identity(stat):
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    digest = hashlib.sha256()
+    with source.open('rb') as reader, temporary.open('xb') as writer:
+        if on_created is not None:
+            on_created(os.fstat(writer.fileno()))
+        opened = identity(os.fstat(reader.fileno()))
+        # Windows path and handle ctime can describe different timestamps.
+        if opened[:4] != identity(expected)[:4] or (os.name != 'nt' and opened != identity(expected)):
+            raise ServiceError('The download changed before it could be copied.')
+
+        class HashingWriter:
+            count = 0
+
+            def write(self, chunk):
+                self.count += len(chunk)
+                if self.count > expected.st_size:
+                    raise ServiceError('The download grew while it was being copied.')
+                writer.write(chunk)
+                digest.update(chunk)
+
+        shutil.copyfileobj(reader, HashingWriter(), 1024 * 1024)
+        writer.flush()
+        os.fsync(writer.fileno())
+        if identity(os.fstat(reader.fileno())) != opened:
+            raise ServiceError('The download changed while it was being copied.')
+    staged = temporary.lstat()
+    if staged.st_size != expected.st_size:
+        raise ServiceError('The verified copy has an unexpected size.')
+    with temporary.open('rb') as written:
+        if not os.path.samestat(os.fstat(written.fileno()), staged):
+            raise ServiceError('The staged copy changed before verification.')
+        if hashlib.file_digest(written, 'sha256').digest() != digest.digest():
+            raise ServiceError('The verified copy did not match its source.')
+    if identity(temporary.lstat()) != identity(staged):
+        raise ServiceError('The staged copy changed during verification.')
+    if identity(source.stat()) != identity(expected):
+        raise ServiceError('The source changed during copy verification.')
+    return staged
+
 
 class Engine:
     def __init__(self,config,catalog,inventory=None):
@@ -107,9 +152,24 @@ class Engine:
             db.execute("UPDATE acquisition_job SET state='queued',client_id=NULL WHERE client_id LIKE 'public:%' AND state IN ('downloading','importing') AND detached=0")
             db.execute("UPDATE acquisition_job SET state='queued',client_id=NULL WHERE client_id LIKE 'native-chapter:%' AND state IN ('downloading','importing') AND detached=0")
         self.release_feed.start()
+        next_recycle_cleanup=0
         while not self.stop.is_set():
             if time.monotonic()>=next_diagnostic_prune:
                 self.events.prune();next_diagnostic_prune=time.monotonic()+3600
+            if time.monotonic()>=next_recycle_cleanup:
+                next_recycle_cleanup=time.monotonic()+60
+                acquired=self.video_library_lock.acquire(blocking=False)
+                try:
+                    if acquired:
+                        with closing(self.connection()) as cleanup:
+                            from .video_library_actions import VideoLibraryActions
+                            from .recycle_bin import RecycleBin
+                            actions=VideoLibraryActions(self,cleanup)
+                            with actions._exclusive():RecycleBin(actions.guard).cleanup_expired()
+                except BlockingIOError:pass
+                except Exception as error:self.events.record('recycle.failed',error,component='engine')
+                finally:
+                    if acquired:self.video_library_lock.release()
             try:self.tick()
             except Exception as error:self.events.record('engine.failed',error,component='engine')
             self.wake.wait(15);self.wake.clear()
@@ -132,7 +192,8 @@ class Engine:
             from storiesonhand_core.reading_identity import EditionRequests
             from storiesonhand_core.request_options import RequestOptions
             jobs=Jobs(db);key=policy_key(jobs.language_policy(request_id));scope=SeasonRequests(db).get(request_id)
-            options=RequestOptions(db);scope_key=options.scope(request_id,EditionRequests(db).scope(request_id) or fingerprint(scope))
+            chapters=chapter_scope.get(db,request_id)
+            options=RequestOptions(db);scope_key=options.scope(request_id,EditionRequests(db).scope(request_id) or fingerprint(scope or chapters))
             previous=db.execute("SELECT id FROM acquisition_job WHERE catalog_id=? AND unit_key='title' AND language_key=? AND scope_key=? AND detached=0",(item['catalogId'],key,scope_key)).fetchone()
             identity=jobs.enqueue(request_id,item['catalogId'],{'manual':manual})
             with db:db.execute('INSERT INTO saved_request_start(request_id,manual,pending) VALUES(?,?,0) ON CONFLICT(request_id) DO UPDATE SET pending=0',(request_id,int(manual)))
@@ -140,6 +201,9 @@ class Engine:
             if manual and previous is None and selected['state']=='queued' and item['kind'] not in ('tv','anime','manga','manhwa','webtoon'):
                 Jobs(db).update(identity,state='manual',message='Waiting for an administrator to choose a version.')
             with db:
+                db.execute('BEGIN IMMEDIATE')
+                if item['kind'] in ('tv','anime') and SeasonRequests(db).get(request_id)!=scope:
+                    raise ValueError('Episode choices changed during scheduling. The saved choices will be checked again.')
                 # Replace only this member's expansion subscription. Shared episode
                 # jobs, active downloads and other members' selections stay intact.
                 db.execute("DELETE FROM job_subscription WHERE request_id=? AND job_id IN (SELECT id FROM acquisition_job WHERE unit_key='title' AND id<>?)",(request_id,identity))
@@ -147,13 +211,19 @@ class Engine:
                 children=db.execute("SELECT id,unit FROM acquisition_job WHERE catalog_id=? AND language_key=? AND scope_key=? AND unit_key<>'title' AND detached=0",(item['catalogId'],key,options.scope(request_id))).fetchall()
                 for child in children:
                     unit=json.loads(child['unit'])
-                    if item['kind'] not in ('tv','anime') or type(unit.get('season')) is int and includes(scope,unit['season']):
+                    if not chapter_scope.includes(chapters,unit):continue
+                    if item['kind'] not in ('tv','anime') or type(unit.get('season')) is int and includes_unit(scope,unit):
                         db.execute('INSERT INTO job_subscription VALUES(?,?) ON CONFLICT DO NOTHING',(request_id,child['id']))
+                if scope:
+                    db.execute('DELETE FROM request_tv_refresh WHERE request_id=? AND revision=?',(request_id,fingerprint(scope)))
         self.wake.set();return identity
 
     def child(self,db,subscriptions,item,unit,manual,*,parent=None):
         unit=dict(unit,manual=manual)
         if item['kind'] in ('tv','anime'):
+            scopes=SeasonRequests(db)
+            subscriptions=[identity for identity in subscriptions if includes_unit(scopes.get(identity),unit)]
+            if not subscriptions:return
             from storiesonhand_core.episode_numbering import apply
             unit=apply(db,item['catalogId'],unit)
         key=policy_key(Jobs(db).language_policy(subscriptions[0]))
@@ -195,6 +265,18 @@ class Engine:
                     for job in active:
                         if not self.video_operation_busy(db,job['catalog_id']):self.poll(db,job)
                     if not jobs.enabled():return
+                    refresh=db.execute("""SELECT r.id,r.catalog_id,c.metadata FROM request_tv_refresh f
+                        JOIN request r ON r.id=f.request_id JOIN catalog c ON c.id=r.catalog_id
+                        WHERE NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved')
+                        ORDER BY f.request_id LIMIT 1""").fetchone()
+                    if refresh:
+                        from storiesonhand_core.request_policy import allowed
+                        from .library_removal import retired
+                        metadata=json.loads(refresh['metadata'])
+                        if allowed(db,refresh['id']) and not retired(db,metadata.get('ref','')):
+                            self.enqueue(refresh['id'],dict(metadata,catalogId=refresh['catalog_id']))
+                        else:
+                            with db:db.execute('DELETE FROM request_tv_refresh WHERE request_id=?',(refresh['id'],))
                     self.enqueue_saved_requests(db)
                     if self.config.get('hardcover_key'):
                         from .reading_monitor import ReadingMonitor
@@ -207,8 +289,11 @@ class Engine:
                     cutoff=(datetime.now(timezone.utc)-timedelta(hours=6)).isoformat()
                     with db:
                         for row in db.execute("SELECT id,unit FROM acquisition_job WHERE state='monitoring' AND unit_key='title' AND updated<? AND detached=0",(cutoff,)).fetchall():
-                            previous=json.loads(row['unit']);unit={key:previous[key] for key in ('manual','illustratedMangaId','_language','_tvScope','_requestOptions') if key in previous}
+                            previous=json.loads(row['unit']);unit={key:previous[key] for key in ('manual','illustratedMangaId','_language','_tvScope','_chapterScope','_requestOptions') if key in previous}
                             db.execute("UPDATE acquisition_job SET state='queued',unit=? WHERE id=?",(json.dumps(unit),row['id']))
+                    with db:
+                        from storiesonhand_core.release_timing import wake_waiters
+                        wake_waiters(db,now=stamp)
                     with db:db.execute("UPDATE acquisition_job SET state='queued' WHERE state='waiting' AND updated<? AND detached=0",(cutoff,))
                     count=db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]
                     if count>=2:return
@@ -297,6 +382,11 @@ class Engine:
     def permitted(self,db,job,item,*,allow_blocked=False,local_only=False):
         from storiesonhand_core.request_policy import allowed
         subscriptions=db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],)).fetchall()
+        if item.get('kind') in ('tv','anime'):
+            unit=json.loads(job['unit'])
+            if '_pack' in unit or type(unit.get('episode')) is int:
+                scopes=SeasonRequests(db)
+                subscriptions=[row for row in subscriptions if includes_unit(scopes.get(row[0]),unit)]
         if item.get('provider')=='free-source':
             subscriptions=[r for r in subscriptions if db.execute('SELECT 1 FROM free_request_rights WHERE request_id=? AND source_id=?',(r[0],item['providerId'])).fetchone()]
         if not any(allowed(db,row[0]) for row in subscriptions):return False
@@ -322,7 +412,16 @@ class Engine:
 
     def mature_access(self,db,job):
         policies=ContentPolicies(db)
-        return any(policies.get(row[0]).get('matureSources',False) for row in db.execute('SELECT r.owner_id FROM request r JOIN job_subscription s ON s.request_id=r.id WHERE s.job_id=?',(job['id'],)))
+        # Source grants belong to the people currently entitled to this job.
+        # A disabled or declined subscriber cannot lend their grant to another.
+        has_accounts=db.execute("SELECT 1 FROM sqlite_master WHERE name='gather_user'").fetchone()
+        active_account=(" JOIN gather_user u ON u.id=r.owner_id AND u.disabled=0 AND u.merged_into IS NULL"
+                        " AND (u.can_request=1 OR u.is_admin=1)") if has_accounts else ''
+        owners=db.execute("""SELECT DISTINCT r.owner_id FROM job_subscription s
+            JOIN request r ON r.id=s.request_id """+active_account+"""
+            LEFT JOIN request_approval a ON a.request_id=r.id
+            WHERE s.job_id=? AND (a.state='approved' OR a.state IS NULL)""",(job['id'],)).fetchall()
+        return bool(owners) and all(policies.get(owner[0])['matureSources'] for owner in owners)
 
     def current_job(self,db,job,item=None,*,states=None,allow_blocked=False,require_enabled=True):
         current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
@@ -349,6 +448,8 @@ class Engine:
             yield
 
     def with_profile(self,db,item):
+        from storiesonhand_core.release_timing import read
+        item = dict(item, _releaseDelays=read(db))
         if item['kind'] in ('book','audiobook'):
             from storiesonhand_core.reading_identity import ReadingProfiles
             preferred=item.get('_language',{}).get('language')
@@ -396,11 +497,14 @@ class Engine:
                 db.execute('UPDATE acquisition_release SET payload=? WHERE id=?',(json.dumps(release),row['id']))
 
     def ensure_runtime(self,db,job,item):
-        if self.catalog is not None and item['kind']=='movie' and item.get('provider')=='tmdb' and 'releaseYears' not in item:
+        from storiesonhand_core import movie_availability
+        refresh_dates = (db is not None and item['kind'] == 'movie' and movie_availability.policy(db)['window'] != 'announced'
+                         and time.time() - item.get('releaseDatesCheckedAt', 0) >= 21600)
+        if self.catalog is not None and item['kind']=='movie' and item.get('provider')=='tmdb' and ('releaseYears' not in item or refresh_dates):
             from .catalog import CatalogUnavailable
             try:details=self.catalog.details(item)
             except CatalogUnavailable:details={} # Keep the strict existing identity during a catalog outage.
-            identity={key:details[key] for key in ('originalYear','releaseYears') if key in details}
+            identity={key:details[key] for key in ('originalYear','releaseYears','regionalReleaseDates','releaseDatesCheckedAt') if key in details}
             if identity:
                 stored=json.loads(db.execute('SELECT metadata FROM catalog WHERE id=?',(job['catalog_id'],)).fetchone()[0]);stored.update(identity)
                 with db:db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(stored),job['catalog_id']))
@@ -453,7 +557,15 @@ class Engine:
             if not self.permitted(db,job,item):
                 jobs.update(job['id'],state='blocked',message='Content restrictions prevent this request. An administrator can review the account settings.');return
             if item['kind'] in ('manga','manhwa','webtoon') and job['unit_key']=='title':
-                jobs.update(job['id'],state='expanding',message='Checking your installed illustrated sources')
+                selected_scope=unit.get('_chapterScope')
+                binding=item.get('nativeSource') or {}
+                if selected_scope and (binding.get('key')!=selected_scope['source']
+                                       or binding.get('source') not in self.config.get('native_reading_sources',[])):
+                    jobs.update(job['id'],state='waiting',message='Your selected chapters belong to a reading source that changed or was disabled.');return
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if superseded():return
+                    jobs.update_in_transaction(job['id'],state='expanding',message='Checking your illustrated reading sources')
                 expected_state='expanding'
                 try:chapters=self.services.illustrated_chapters(dict(item,_sourceMangaId=unit.get('illustratedMangaId'),_nativePage=unit.get('nativePage',1)),allow_mature=self.mature_access(db,job)) if self.config.get('illustrated_sources') or item.get('nativeSource') else []
                 except ServiceError:chapters=[]
@@ -464,16 +576,22 @@ class Engine:
                         with db:db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
                         job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
                     subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
+                    matched_count=0
+                    migration=item.get('nativeMigration')
                     for chapter in chapters:
                         unit={'key':'chapter:'+str(chapter['id']),'chapterId':chapter['id'],'sourceMangaId':chapter['_mangaId'],'name':chapter['name'],'number':chapter['chapterNumber']}
+                        if not chapter_scope.includes(selected_scope,unit):continue
                         if chapter.get('_native'):unit['_native']=chapter['_native']
+                        if migration and not chapter_scope.cutover_allows(db,job['catalog_id'],migration,unit):continue
+                        matched_count+=1
                         self.child(db,subscriptions,item,unit,json.loads(job['unit']).get('manual',False),parent=job)
                     if chapters[0].get('_nativeHasMore'):
                         parent=json.loads(db.execute('SELECT unit FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()[0]);parent['nativePage']=parent.get('nativePage',1)+1
                         with db:db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(parent),job['id']))
                         jobs.update(job['id'],state='queued',message='Checking the next source chapter page.');return
                     complete=item.get('publicationStatus')=='FINISHED' and item.get('chapters') and len(chapters)>=item['chapters']
-                    jobs.update(job['id'],state='expanded' if complete else 'monitoring',message=f'{len(chapters)} source chapters scheduled. Ongoing or unknown totals are not marked complete.');return
+                    message=(f'{matched_count} chapters matched your selected ranges on this page.' if selected_scope else f'{matched_count} source chapters scheduled.')
+                    jobs.update(job['id'],state='expanded' if complete and not selected_scope else 'monitoring',message=message);return
                 jobs.update(job['id'],state='waiting',message='No accessible chapters found yet. Stories on Hand keeps checking; the series is not marked complete.');return
                 # If no installed source matches, search the configured reading indexers.
             if unit.get('_native'):
@@ -501,10 +619,13 @@ class Engine:
                 expected_state='expanding'
                 today=datetime.now(timezone.utc).date().isoformat();count=0
                 if 'seasons' not in unit:
+                    scope=unit.get('_tvScope')
+                    if scope and scope.get('mode')=='selected' and not (scope['seasons'] or scope.get('episodes') or scope['futureSeasons']):
+                        jobs.update(job['id'],state='expanded',message='Episode monitoring is off for this request.')
+                        return
                     data=self.catalog.tmdb('tv/'+item['providerId'])
                     if superseded() or not self.permitted(db,job,self.item(db,job),local_only=True):return
                     unit['ongoing']=data.get('status') not in ('Ended','Canceled')
-                    scope=unit.get('_tvScope')
                     unit['seasons']=[s['season_number'] for s in data.get('seasons',[]) if type(s.get('season_number')) is int and includes(scope,s['season_number']) and s.get('air_date') and s['air_date']<=today]
                     unit['seasonCounts']={str(s['season_number']):s.get('episode_count') for s in data.get('seasons',[]) if type(s.get('season_number')) is int}
                     unit['packSeasons']={}
@@ -521,6 +642,7 @@ class Engine:
                         try:datetime.strptime(episode['air_date'],'%Y-%m-%d')
                         except (TypeError,ValueError):continue
                         if type(episode.get('episode_number')) is not int or not 1<=episode['episode_number']<=10000:continue
+                        if not includes(unit.get('_tvScope'),season_number,episode['episode_number']):continue
                         child={'key':f"s{season_number:02}e{episode['episode_number']:02}",'season':season_number,
                               'episode':episode['episode_number'],'name':episode.get('name',''),'airDate':episode.get('air_date',''),
                               'runtime':episode.get('runtime')}
@@ -599,6 +721,15 @@ class Engine:
             item=self.ensure_runtime(db,job,item)
             if superseded():return
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone();unit=json.loads(job['unit'])
+            from storiesonhand_core import movie_availability, release_timing
+            if item['kind']=='movie' and movie_availability.waiting(item,movie_availability.policy(db)):
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if superseded():return
+                    window_message = movie_availability.waiting(item, movie_availability.policy(db))
+                    if window_message:
+                        release_timing.hold(jobs,job['id'],window_message,'window')
+                        return
             self.reassess(db,job,item)
             # Reuse fresh alternatives after a confirmed failure before querying
             # providers again. Reassess against the current profile/identity.
@@ -611,11 +742,24 @@ class Engine:
             releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
             if superseded():return
             jobs.releases(job['id'],releases)
-            eligible=[r for r in jobs.choices(job['id']) if r['assessment']['eligible']]
+            choices=jobs.choices(job['id'])
+            eligible=[r for r in choices if r['assessment']['eligible']]
             if not eligible:
                 matches=[r for r in releases if r['assessment']['identityMatches']]
                 reason='; '.join(dict.fromkeys(reason for r in matches for reason in r['assessment']['reasons']))[:240]
                 message=('Matching copies found, but '+reason+'. ' if matches and reason else 'No matching copy found yet. ')
+                waits=[r['assessment'] for r in choices if r['assessment'].get('selectable') and r['assessment'].get('timingHeld')]
+                if waits:
+                    with db:
+                        db.execute('BEGIN IMMEDIATE')
+                        if superseded():return
+                        if release_timing.read(db)!=item.get('_releaseDelays'):
+                            jobs.update_in_transaction(job['id'],state='retrying',message='Release waiting periods changed. Checking again.')
+                        else:
+                            due=min((wait['eligibleAfter'] for wait in waits if 'eligibleAfter' in wait),default=None)
+                            detail=next((r for w in waits if w.get('eligibleAfter')==due for r in w['reasons']),reason)
+                            release_timing.hold(jobs,job['id'],detail+'. Stories on Hand checks again automatically.','age',due)
+                    return
                 jobs.update(job['id'],state='waiting',message=message+'Stories on Hand checks again automatically. An admin can choose another version.');return
             self.dispatch(db,job,eligible[0]['id'])
         except RequestsPaused:
@@ -678,7 +822,7 @@ class Engine:
         release['assessment']=assess(release,checked,json.loads(job['unit']))
         if not release['assessment']['identityMatches']:raise ValueError('The title, author, year or episode does not match. This release cannot be sent automatically.')
         if not release['assessment'].get('selectable',True):raise ValueError('This version is unsafe or unsupported. Choose a different copy.')
-        if not manual and not release['assessment']['eligible']:raise ValueError('This release does not meet the profile.')
+        if not manual and not release['assessment']['eligible'] and not release['assessment'].get('timingHeld'):raise ValueError('This release does not meet the profile.')
         if json.loads(job['unit']).get('_upgrade'):
             from .upgrades import UpgradeMonitor
             if not UpgradeMonitor(self).eligible(db,job,release,self.with_profile(db,self.item(db,job))):
@@ -702,6 +846,17 @@ class Engine:
             if requested_by is not None:
                 from .upgrades import UpgradeMonitor
                 if not UpgradeMonitor.check_actor(db,requested_by,self.item(db,live)):raise JobChanged('The account requesting this check no longer permits it. Nothing was submitted.')
+            if not manual:
+                from storiesonhand_core.release_timing import read, evaluate, hold
+                from storiesonhand_core import movie_availability
+                window_message = movie_availability.waiting(self.item(db, live), movie_availability.policy(db))
+                if window_message:
+                    hold(jobs,job['id'],window_message,'window')
+                    return
+                delay, due = evaluate(release, read(db))
+                if delay:
+                    hold(jobs,job['id'],delay+'. Stories on Hand checks again automatically.','age',due)
+                    return
             fresh_release=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job['id'])).fetchone()
             if not fresh_release or fresh_release[1] or fresh_release[0]!=row[0]:raise JobChanged('The release changed. Search again before submitting.')
             if db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]>=2:raise ServiceError('Two downloads are already active.')
@@ -1024,10 +1179,14 @@ class Engine:
                 yield
         publication_guard=checked_publication
         extensions={'.mkv','.mp4','.avi','.m4v'} if item['kind'] in ('movie','tv','anime') else {'.m4b','.mp3','.flac'} if item['kind']=='audiobook' else {'.epub','.pdf','.cbz'}
-        files=[p for p in (source.rglob('*') if source.is_dir() else [source]) if p.is_file() and not p.is_symlink() and p.suffix.lower() in extensions
-               and not self.sample_extra(p,item)]
+        from .season_packs import pack_files
+        files=[]
+        for path in pack_files(source) if source.is_dir() else (source,):
+            if path.suffix.lower() in extensions and not path.is_symlink() and path.is_file() and not self.sample_extra(path,item):
+                files.append(path)
+                if len(files)>300:
+                    raise ServiceError('This pack needs manual review.')
         if not files:raise InvalidDownload('No supported files were found.')
-        if len(files)>300:raise ServiceError('This pack needs manual review.')
         if item['kind'] in ('movie','tv','anime') and len(files)!=1:raise ServiceError('This pack contains multiple videos and needs manual review.')
         audio_records=[]
         video_source=files[0] if item['kind'] in ('movie','tv','anime') else None
@@ -1043,7 +1202,9 @@ class Engine:
                 if not selected or not edition_matches(json.loads(selected[0]).get('title',''),item,declared=json.loads(selected[0]).get('edition')):
                     raise InvalidDownload('The requested movie edition cannot be verified from this filename or selected release.')
             item['editionTags']=filename_evidence['text'] or item.get('_release',{}).get('editionTags','')
+        validated={}
         for file in sorted(files):
+            validated[file]=file.lstat()
             if not file.resolve().is_relative_to(root):raise ServiceError('Download contains an unsafe path.')
             if item['kind'] in ('tv','anime'):
                 from storiesonhand_core.episode_identity import matches as episode_matches
@@ -1074,14 +1235,22 @@ class Engine:
         require_free(self.config,delivery.folder(item),sum(f.stat().st_size for f in files),'a verified library copy')
         destination=delivery.destination(item,dict(job))
         destination.mkdir(parents=True,exist_ok=True)
-        hardlinks=False
+        hardlinks=False;nfo=None
         if item['kind'] in ('movie','tv','anime'):
             with closing(sqlite3.connect(self.database)) as settings:
                 if settings.execute("SELECT 1 FROM sqlite_master WHERE name='engine_setting'").fetchone():
                     row=settings.execute("SELECT value FROM engine_setting WHERE key='video-hardlink-imports'").fetchone();hardlinks=bool(row and row[0]=='true')
+                    from . import video_nfo
+                    if video_nfo.enabled(settings):
+                        nfo=video_nfo.document(item,json.loads(dict(job).get('unit') or '{}'))
         imported=[]
         for file in files:
             target=destination/delivery.filename(file,item,dict(job),video_source=video_source)
+            before=validated.get(file) or file.lstat()
+            current=file.lstat()
+            if (file.is_symlink() or not os.path.samestat(before,current) or before.st_size!=current.st_size
+                    or before.st_mtime_ns!=current.st_mtime_ns or before.st_ctime_ns!=current.st_ctime_ns):
+                raise ServiceError('The download changed after validation.')
             if target.exists():
                 if target.is_symlink() or target.stat().st_size!=file.stat().st_size:raise ServiceError('A different file already exists; nothing was replaced.')
                 if not target.samefile(file):
@@ -1091,23 +1260,43 @@ class Engine:
                 # Copy by default. Explicit video hardlinks preserve source names
                 # and bytes; this application never edits published media in place.
                 temp=destination/('.gather-'+uuid.uuid4().hex)
+                owned=None
+                def remember_created(info):
+                    nonlocal owned
+                    owned=info
                 try:
-                    linked=False;before=file.stat()
+                    linked=False
                     if hardlinks:
-                        try:os.link(file,temp,follow_symlinks=False);linked=True
+                        try:os.link(file,temp,follow_symlinks=False);linked=True;owned=before
                         except OSError as error:
                             if error.errno not in (errno.EXDEV,errno.EPERM,errno.EACCES,errno.EROFS,errno.ENOSYS,errno.ENOTSUP,getattr(errno,'EOPNOTSUPP',errno.ENOTSUP)):raise
                     if linked:
                         after=file.stat()
                         if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or not temp.samefile(file):raise ServiceError('The source changed before its verified hardlink was published.')
+                        staged=temp.lstat()
                     else:
-                        with file.open('rb') as src,temp.open('xb') as dst:shutil.copyfileobj(src,dst,1024*1024);dst.flush();os.fsync(dst.fileno())
-                        with file.open('rb') as src,temp.open('rb') as dst:
-                            if hashlib.file_digest(src,'sha256').digest()!=hashlib.file_digest(dst,'sha256').digest():raise ServiceError('The verified copy did not match its source.')
+                        staged=copy_verified(file, temp, before, on_created=remember_created)
                     if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
                     with publication_guard() if publication_guard else nullcontext():
-                        delivery.check_writable(target);os.link(temp,target)
-                finally:temp.unlink(missing_ok=True)
+                        delivery.check_writable(target)
+                        current=temp.lstat()
+                        if (not os.path.samestat(current,staged) or current.st_size!=staged.st_size
+                                or current.st_mtime_ns!=staged.st_mtime_ns or current.st_ctime_ns!=staged.st_ctime_ns):
+                            raise ServiceError('The verified file changed before publication.')
+                        os.link(temp,target,follow_symlinks=False)
+                    if nfo and file==video_source:
+                        # A pre-existing or recovered video is never retroactively
+                        # assigned a companion. Only the successful new-link path writes.
+                        try:video_nfo.publish(delivery,target,temp,nfo,publication_guard,self.database)
+                        except JobChanged:raise
+                        except (OSError,ValueError,ServiceError,sqlite3.Error) as error:
+                            self.events.record('metadata.sidecar_failed',error,action='import',job_id=dict(job).get('id'))
+                finally:
+                    if owned is not None:
+                        try:
+                            if os.path.samestat(temp.lstat(),owned):
+                                temp.unlink()
+                        except FileNotFoundError:pass
             if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
             with publication_guard() if publication_guard else nullcontext():delivery.check_writable(target)
             imported.append(str(target.relative_to(test)))

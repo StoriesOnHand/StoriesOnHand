@@ -329,6 +329,9 @@ class Catalog:
                         for release in country.get('release_dates',[]) if release.get('type') in (2,3)]
                     regional=min((year for year in dates if re.fullmatch(r'[12]\d{3}',year)),default=original)
                     item['releaseYears']=sorted({original,regional} if 0<=int(regional)-int(original)<=2 else {original})
+                from storiesonhand_core.movie_availability import regional_dates
+                item['regionalReleaseDates'] = regional_dates(row.get('release_dates', {}).get('results', []))
+                item['releaseDatesCheckedAt'] = time.time()
                 american = next((country for country in row.get('release_dates', {}).get('results', []) if country.get('iso_3166_1') == 'US'), {})
                 ratings = [release.get('certification') for release in american.get('release_dates', []) if release.get('certification')]
                 from storiesonhand_core.content_policy import MOVIE
@@ -359,6 +362,20 @@ class Catalog:
             row = self.cached(('details', item['ref']), lambda: self.remote('https://openlibrary.org/works/' + item['providerId'] + '.json'))
             description = row.get('description', '')
             item['description'] = plain(description.get('value', '') if isinstance(description, dict) else description)
+        elif item.get('nativeMigration'):
+            from .native_reading import NativeReading
+            from .services import ServiceError
+            reader=NativeReading(self.config)
+            binding=item['nativeSource']
+            if reader.enabled(binding['source']):
+                try:
+                    fresh=self.cached(('native-series-details',binding['key'],allow_mature),
+                                      lambda:reader.resolve(binding['url'],allow_mature=allow_mature),ttl=300)
+                except (ServiceError,ValueError,PermissionError):raise CatalogUnavailable() from None
+                if fresh['nativeSource']!=binding:raise CatalogUnavailable()
+                for field in ('description','authors','subjects','publicationStatus','chapters'):
+                    if fresh.get(field) is not None:item[field]=fresh[field]
+                item['requiresMature']=bool(item.get('requiresMature') or fresh.get('requiresMature'))
         elif item['provider']=='native-reading':
             from .native_reading import NativeReading
             from .services import ServiceError

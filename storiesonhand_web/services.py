@@ -1,5 +1,7 @@
 """Prowlarr connector and native download-client adapters. No secrets in public results."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from .provider_response import read_json
 from urllib.parse import urlsplit,parse_qs,urljoin
 import re
 import time
@@ -53,7 +55,9 @@ class Services:
             raise ServiceError('This chapter source is not in the request language. A matching translation source is needed.')
         from .native_reading import NativeReading
         binding=item.get('nativeSource')
-        if binding and NativeReading(self.config).enabled(binding['source']):
+        if binding:
+            if not NativeReading(self.config).enabled(binding.get('source')):
+                raise ServiceError('The built-in source for this series is disabled. Enable it to resume chapter checks.')
             result=NativeReading(self.config).chapters(item,page=item.get('_nativePage',1),allow_mature=allow_mature)
             return [dict(row,chapterNumber=row['number'],_mangaId=binding['key'],_native=row,_nativeHasMore=result['hasMore']) for row in result['items']]
         base=self.config.get('services',{}).get('suwayomi',{}).get('url','').rstrip('/')
@@ -172,10 +176,11 @@ class Services:
         if not queries:raise ServiceError('A searchable catalog title is required.')
         def fetch(query):
             try:
-                r=requests.get(connector['url'].rstrip('/')+'/api/v1/search',headers={'X-Api-Key':connector['api_key']},
-                               params={'query':query,'type':'search','categories':category},timeout=(3,12),allow_redirects=False)
-                if r.status_code!=200 or len(r.content)>12_000_000:raise ServiceError()
-                rows=r.json()
+                with closing(requests.get(connector['url'].rstrip('/')+'/api/v1/search',headers={'X-Api-Key':connector['api_key']},
+                               params={'query':query,'type':'search','categories':category},timeout=(3,12),allow_redirects=False,stream=True)) as response:
+                    if response.status_code != 200:
+                        raise ServiceError()
+                    rows = read_json(response, 12_000_000)
                 if not isinstance(rows,list):raise ServiceError()
             except (requests.RequestException,ValueError,TypeError,ServiceError):return [],False
             results=[]
@@ -186,6 +191,8 @@ class Services:
                     release={'provider':row.get('indexer','Prowlarr'),'providerId':row.get('indexerId'),'protocol':protocol,
                              'title':row.get('title','')[:500],'size':int(row.get('size') or 0),'seeders':int(row.get('seeders') or 0),
                              'url':link,'guid':str(row.get('guid') or link),'infoHash':row.get('infoHash'),'fetched':time.time()}
+                    from storiesonhand_core.release_timing import published_at
+                    release['published'] = published_at(row.get('publishDate'))
                     for field in ('languages','language','subtitleLanguages'):
                         if field in row and isinstance(row[field],(list,str)):release[field]=row[field]
                     if type(row.get('indexerFlags')) is int and 0<=row['indexerFlags']<=2**32:release['indexerFlags']=row['indexerFlags']
@@ -215,6 +222,19 @@ class Services:
         if parsed.scheme=='magnet':return provider['protocol']=='torrent' and bool(parse_qs(parsed.query).get('xt'))
         origin=urlsplit(provider['url'])
         return parsed.scheme==origin.scheme and not parsed.username and parsed.hostname==origin.hostname and parsed.port==origin.port
+
+    @staticmethod
+    def matches_torrent(row, identity, shared=False):
+        if not isinstance(row, dict):
+            return False
+        info_hash = row.get('hash')
+        if not isinstance(info_hash, str) or not re.fullmatch(r'(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})', info_hash):
+            return False
+        if shared:
+            return info_hash.casefold() == identity.casefold()
+        tags = row.get('tags')
+        return (identity.startswith('gather-') and row.get('category') == 'gather'
+                and isinstance(tags, str) and identity in [tag.strip() for tag in tags.split(',')])
 
     @staticmethod
     def confirm_qb_add(session,base,response,tag,expected_hash=None):
@@ -271,9 +291,14 @@ class Services:
         s,base=self.qb();tag='gather-'+str(job_id)
         with s:
             if re.fullmatch(r'[a-fA-F0-9]{40}',release.get('infoHash') or ''):
-                shared=s.get(base+'/api/v2/torrents/info',params={'hashes':release['infoHash']},timeout=10).json()
-                if shared:return 'qbittorrent-shared:'+release['infoHash']
-            existing=s.get(base+'/api/v2/torrents/info',params={'tag':tag},timeout=10).json()
+                shared=s.get(base+'/api/v2/torrents/info',params={'hashes':release['infoHash']},timeout=10,allow_redirects=False).json()
+                if shared:
+                    if len(shared)!=1 or not self.matches_torrent(shared[0],release['infoHash'],shared=True):
+                        raise ServiceError('The download client returned an unexpected torrent identity.')
+                    return 'qbittorrent-shared:'+release['infoHash']
+            existing=s.get(base+'/api/v2/torrents/info',params={'tag':tag},timeout=10,allow_redirects=False).json()
+            if existing and (len(existing)!=1 or not self.matches_torrent(existing[0],tag)):
+                raise ServiceError('The download client returned an unexpected torrent identity.')
             if not existing:
                 data={'category':'gather','tags':tag,'savepath':self.config['download_clients']['qbittorrent']['save_path'],'autoTMM':'false'}
                 files=None
@@ -282,7 +307,7 @@ class Services:
                     content=self.payload(p,release['url'])
                     if not content.startswith(b'd'):raise ServiceError('Provider did not return a torrent file.')
                     files={'torrents':('Stories on Hand-'+str(job_id)+'.torrent',content,'application/x-bittorrent')}
-                try:r=s.post(base+'/api/v2/torrents/add',data=data,files=files,timeout=(3,15))
+                try:r=s.post(base+'/api/v2/torrents/add',data=data,files=files,timeout=(3,15),allow_redirects=False)
                 except requests.RequestException:raise SubmissionUncertain('qBittorrent did not confirm submission.') from None
                 self.confirm_qb_add(s,base,r,tag,release.get('infoHash'))
         return 'qbittorrent:'+tag
@@ -342,10 +367,10 @@ class Services:
         elif client=='qbittorrent':
             s,base=self.qb()
             with s:
-                rows=s.get(base+'/api/v2/torrents/info',params={'tag':value},timeout=10).json()
-                if len(rows)!=1 or rows[0].get('category')!='gather':raise ServiceError('This torrent is outside Stories on Hand’s own category.')
+                rows=s.get(base+'/api/v2/torrents/info',params={'tag':value},timeout=10,allow_redirects=False).json()
+                if not isinstance(rows,list) or len(rows)!=1 or not self.matches_torrent(rows[0],value):raise ServiceError('This torrent is outside Stories on Hand’s own category.')
                 if rows[0].get('progress',0)>=1:return # Completed torrents keep seeding.
-                r=s.post(base+'/api/v2/torrents/stop',data={'hashes':rows[0]['hash']},timeout=10)
+                r=s.post(base+'/api/v2/torrents/stop',data={'hashes':rows[0]['hash']},timeout=10,allow_redirects=False)
                 if r.status_code!=200:raise ServiceError('The old torrent could not be stopped.')
         else:raise ServiceError('This download is shared with another app or source. Stop it there before changing versions.')
 
@@ -397,10 +422,12 @@ class Services:
                     if slot.get('status')=='Completed':return {'state':'importing','progress':100,'path':slot.get('storage'),'message':'Checking downloaded files'}
                     return {'state':'failed','progress':0,'message':'Download failed. An admin can choose another release.'}
             return {'state':'blocked','progress':0,'message':'Download is no longer in the client. Check it before retrying.'}
+        if client not in ('qbittorrent','qbittorrent-shared'):
+            raise ServiceError('Unknown download client. Review the job before retrying.')
         s,base=self.qb()
         with s:
-            slots=s.get(base+'/api/v2/torrents/info',params={'hashes' if client=='qbittorrent-shared' else 'tag':identifier},timeout=10).json()
-        if len(slots)!=1:return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
+            slots=s.get(base+'/api/v2/torrents/info',params={'hashes' if client=='qbittorrent-shared' else 'tag':identifier},timeout=10,allow_redirects=False).json()
+        if not isinstance(slots,list) or len(slots)!=1 or not self.matches_torrent(slots[0],identifier,client=='qbittorrent-shared'):return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
         slot=slots[0];done=slot.get('progress',0)>=1 and slot.get('state') not in ('checkingDL','moving','checkingResumeData','error','missingFiles')
         return {'state':'importing' if done else 'downloading','progress':slot.get('progress',0)*100,
                 'path':slot.get('content_path') if done else None,'message':'Checking downloaded files' if done else 'Downloading'}

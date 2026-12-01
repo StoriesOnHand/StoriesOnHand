@@ -50,9 +50,14 @@ class LibraryRemoval:
         policies=ContentPolicies(self.db)
         if not policies.permits(policies.get(principal.id),item):raise PermissionError('Current title permissions prevent file removal.')
 
-    def safe(self,path):
+    def safe(self,path,*,missing=False,recycled=False):
         if not self.enabled:raise ServiceError('Library removal needs explicitly configured writable library mounts.')
         if path.is_symlink():raise ServiceError('Symbolic links are not removed through library management.')
+        if not recycled and '.storiesonhand-recycle' in path.parts:raise ServiceError('Use the recycle-bin controls for retained library files.')
+        current=path.parent
+        while current!=self.root and current.is_relative_to(self.root):
+            if current.is_symlink():raise ServiceError('Symbolic library folders cannot be changed.')
+            current=current.parent
         resolved=path.resolve()
         from storiesonhand_core.profiles import scan_only_path
         if scan_only_path(self.db,resolved):raise ServiceError('This folder is scan-only. Its files cannot be removed or changed.')
@@ -65,9 +70,11 @@ class LibraryRemoval:
             raise ServiceError('A matched file is outside the writable library. Downloads are always protected.')
         roots=[root for root in self.approved if root.is_dir() and resolved.is_relative_to(root) and root.is_relative_to(self.root)]
         if not roots:raise ServiceError('A matched file is outside the approved writable mounts.')
-        if hasattr(os,'statvfs') and os.statvfs(resolved).f_flag & getattr(os,'ST_RDONLY',1):
+        check=resolved
+        while missing and not check.exists() and check!=self.root:check=check.parent
+        if hasattr(os,'statvfs') and os.statvfs(check).f_flag & getattr(os,'ST_RDONLY',1):
             raise ServiceError('This library mount is read-only. Its files were kept.')
-        fingerprint(resolved)
+        if not missing:fingerprint(resolved)
         return resolved
 
     def paths(self,identity,item):
@@ -104,19 +111,22 @@ class LibraryRemoval:
         paths=self.paths(identity,item)
         active=self.active(identity,item)
         manifest=[{'path':str(p.relative_to(self.root)),'fingerprint':fingerprint(p)} for p in paths]
+        from .recycle_bin import RecycleBin
+        days=RecycleBin(self).policy()['retentionDays']
         plan=secrets.token_urlsafe(32)
         with self.db:
             self.authorize(principal,item)
             self.db.execute('DELETE FROM media_removal_plan WHERE expires<?',(time.time(),))
-            self.db.execute('INSERT INTO media_removal_plan VALUES(?,?,?,?,?,?,?)',(plan,principal.id,identity,item['title'],json.dumps(manifest),time.time()+600,'preview'))
+            self.db.execute('INSERT INTO media_removal_plan VALUES(?,?,?,?,?,?,?)',(plan,principal.id,identity,item['title'],json.dumps({'files':manifest,'retentionDays':days}),time.time()+600,'preview'))
         return {'planId':plan,'title':item['title'],'files':[{'name':r['path'],'bytes':r['fingerprint'][2],'sharedLink':r['fingerprint'][5]>1} for r in manifest],
                 'fileCount':len(manifest),'bytes':sum(r['fingerprint'][2] for r in manifest),
-                'estimatedReclaimedBytes':sum(r['fingerprint'][2] for r in manifest if r['fingerprint'][5]==1),
+                'estimatedReclaimedBytes':sum(r['fingerprint'][2] for r in manifest if r['fingerprint'][5]==1) if days==0 else 0,
+                'retentionDays':days,
                 'activeDownloads':active,'canDelete':bool(manifest) and not active,'monitoringPaused':retired(self.db,item['ref']),
                 'message':'Only matched library files and paired subtitles/metadata are included. Unmatched files, downloads and seeding sources are kept. History and recommendation signals are retained.'}
 
     @staticmethod
-    def unlink_verified(root,relative,expected):
+    def unlink_verified(root,relative,expected,*,check=None):
         path=root/relative
         if fingerprint(path)!=expected:raise ServiceError('A file changed after preview. Preview again; the changed file was kept.')
         # Directory descriptors prevent a swapped parent symlink escaping the approved root.
@@ -129,9 +139,12 @@ class LibraryRemoval:
                 s=os.stat(Path(relative).name,dir_fd=fd,follow_symlinks=False)
                 if [s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_nlink]!=expected or not stat.S_ISREG(s.st_mode):
                     raise ServiceError('A file changed after preview. Its contents were kept.')
+                if check:check()
                 os.unlink(Path(relative).name,dir_fd=fd)
             finally:os.close(fd)
-        else:path.unlink()
+        else:
+            if check:check()
+            path.unlink()
 
     def execute(self,principal,identity,item,plan_id,confirmation):
         self.authorize(principal,item)
@@ -143,7 +156,14 @@ class LibraryRemoval:
             raise ServiceError('This title has an active download or import. Wait for it to finish before removing the library copy.')
         lease=self.db.execute("SELECT value FROM engine_setting WHERE key='worker-lease'").fetchone()
         if lease and float(lease[0])>time.time():raise ServiceError('Background work is finishing. Try removal again shortly.')
-        manifest=json.loads(plan[3])
+        encoded=json.loads(plan[3])
+        # Pre-upgrade previews represented immediate deletion. A changed policy
+        # always requires another preview, never silently broadens confirmation.
+        manifest=encoded if isinstance(encoded,list) else encoded['files']
+        days=0 if isinstance(encoded,list) else encoded['retentionDays']
+        from .recycle_bin import RecycleBin
+        recycle=RecycleBin(self)
+        if days!=recycle.policy()['retentionDays']:raise ServiceError('Recycle-bin retention changed. Preview again before removing files.')
         if not manifest:raise ValueError('No matched files were found for removal.')
         for row in manifest:
             path=self.safe(self.root/row['path'])
@@ -162,9 +182,12 @@ class LibraryRemoval:
             ids=self.catalog_ids(identity,item);slots=','.join('?' for _ in ids)
             self.db.execute("UPDATE acquisition_job SET state='removed',message='Removed from library by an administrator. Automatic acquisition is off.',progress=0 WHERE catalog_id IN ("+slots+") AND detached=0",ids)
             self.db.execute('DELETE FROM release_selection WHERE job_id IN (SELECT id FROM acquisition_job WHERE catalog_id IN ('+slots+'))',ids)
-        removed=0;unlinked={}
+        removed=0;unlinked={};batch=None
         try:
-            for row in manifest:
+            if days:
+                batch=recycle.stage(principal,identity,item,manifest,days)
+                removed=len(manifest)
+            for row in ([] if days else manifest):
                 self.authorize(principal,item)
                 self.safe(self.root/row['path'])
                 expected=row['fingerprint'];inode=tuple(expected[:2]);count=unlinked.get(inode,0)
@@ -172,7 +195,14 @@ class LibraryRemoval:
                     current=fingerprint(self.root/row['path'])
                     if current[:4]!=expected[:4] or current[5]!=expected[5]-count:raise ServiceError('A shared file changed during removal.')
                     expected=current
-                self.unlink_verified(self.root,row['path'],expected);removed+=1;unlinked[inode]=count+1
+                with self.db:
+                    self.db.execute('BEGIN IMMEDIATE')
+                    def authorize_delete():
+                        self.authorize(principal,item)
+                        if recycle.policy()['retentionDays']!=days:raise ServiceError('Retention changed. Preview again before removing any remaining files.')
+                    authorize_delete()
+                    self.unlink_verified(self.root,row['path'],expected,check=authorize_delete)
+                removed+=1;unlinked[inode]=count+1
             with self.db:self.db.execute("UPDATE media_removal_plan SET state='complete' WHERE id=?",(plan_id,))
         except (OSError,ServiceError,PermissionError):
             with self.db:self.db.execute("UPDATE media_removal_plan SET state='partial' WHERE id=?",(plan_id,))
@@ -190,4 +220,5 @@ class LibraryRemoval:
                     try:parent.rmdir()
                     except OSError:break
                     parent=parent.parent
-        return {'ok':True,'removedFiles':removed,'historyPreserved':True,'monitoringPaused':True,'message':'Library files removed. History and recommendations were kept; automatic acquisition is off for this title.'}
+        return {'ok':True,'removedFiles':removed,'recycleId':batch,'retentionDays':days,'historyPreserved':True,'monitoringPaused':True,
+                'message':('Library files moved to the recycle bin for '+str(days)+' days. ' if days else 'Library files permanently deleted. ')+'History and recommendations were kept; automatic acquisition is off for this title.'}

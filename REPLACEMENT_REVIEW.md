@@ -37,7 +37,10 @@ Saving alternate season numbers switches release-pair matching to that order;
 unmapped pair releases wait for review. Reviewed absolute numbers and daily dates
 are independent; duplicate alternate pairs/absolute numbers/dates are rejected.
 Season counts never establish anime absolute numbers. Output folders and episode
-names remain canonical. Conflicting or multi-episode files require review.
+names remain canonical. A verified season pack can contain a single file for
+multiple consecutive episodes. For example, S01E01-E03 and S01E01E02E03 each
+identify episodes 1 through 3. The importer stores one file and credits all three
+episodes. Conflicting, overlapping, and alternate-numbered ranges require review.
 
 Audiobookshelf is an authenticated library source with approved library selection,
 background metadata sync, exact edition checks, verified local audio-file mapping,
@@ -83,6 +86,24 @@ administrator mapping. Automatic mode uses one healthy server with fallback,
 reducing duplicate scans. Unidentified or ambiguous books and chapters remain
 unmatched; similar names are not sufficient evidence. Reader age-access
 improvements are explicitly on hold; existing reader restrictions are preserved.
+
+## Choosing which managers to retire
+
+For a new installation, keep Prowlarr, your download clients and the applications
+that play or read the media. Configure a writable test library, complete a request,
+and open the resulting file in your own player. Pause the former manager for that
+library while evaluating automatic imports.
+
+| If you rely on this workflow | What to verify before switching |
+| --- | --- |
+| Release monitoring | Pick a regional movie release window and per-protocol delays, then check the next eligible time. Test custom scoring and repacks against your own profiles. |
+| Television packs | Confirm canonical numbering in the destination, including combined files and specials. Review ambiguous scene numbering manually. |
+| Bulk changes | Preview the affected titles and their destination or quality settings. A change to the destination for future imports does not relocate existing media. |
+| Calibre | Inventory reads approved libraries. Calibre database edits, device push and ebook conversion are separate workflows. |
+| Subtitle automation | Test a new sidecar, a title override and a manual two-point timing preview. OCR, automatic translation and the broader third-party provider catalog remain gaps. |
+| Native illustrated reading | Test each publisher you use, including the language and the latest chapter. Native source support is per publisher. An arbitrary third-party extension cannot be imported as a native adapter. |
+| Download clients | SABnzbd and qBittorrent have native dispatch. Transmission, Deluge and NZBGet require additional adapters. |
+| Reader and player access | Verify the receiving application's library scan and account permissions. Those applications continue to provide playback, reading and user progress. |
 
 ## Verification and release
 

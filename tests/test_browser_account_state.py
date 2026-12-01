@@ -7,6 +7,18 @@ import unittest
 
 class BrowserAccountStateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
+    def test_episode_monitoring(self):
+        result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_episode_monitoring.cjs'))],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
+    def test_recycle_settings_races(self):
+        result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_recycle_settings.cjs'))],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
     def test_admin_media_type_visibility(self):
         result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_media_types.cjs'))],
                                 capture_output=True, text=True, timeout=30)

@@ -57,6 +57,7 @@ class VersionSearchTests(unittest.TestCase):
             query=kwargs['params']['query'];queries.append(query)
             response=Mock(status_code=200,content=b'[]')
             response.json.return_value=[dict(self.release,indexer='Fictional Indexer',indexerId=1,guid='failed-copy' if query.endswith('2001') else 'other-copy',downloadUrl='https://connector.invalid/nzb')]
+            response.iter_content.return_value=[json.dumps(response.json.return_value).encode()]
             return response
         with patch('storiesonhand_web.services.requests.get',side_effect=remote):
             results,_=services.search(item,{},broaden=broaden,rejected=rejected)

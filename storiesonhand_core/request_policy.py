@@ -3,7 +3,7 @@ import json
 import time
 
 KINDS=('movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon')
-DEFAULT={'approvalRequired':False,'weeklyLimits':{kind:0 for kind in KINDS}}
+DEFAULT={'approvalRequired':False,'approve4k':False,'pendingLimit':0,'weeklyLimits':{kind:0 for kind in KINDS}}
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS request_policy(scope INTEGER PRIMARY KEY,settings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS request_budget(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,
@@ -19,15 +19,22 @@ CREATE TABLE IF NOT EXISTS free_request_rights(request_id INTEGER PRIMARY KEY RE
 def settings(db,owner_id=0):
     row=db.execute('SELECT settings FROM request_policy WHERE scope=?',(owner_id,)).fetchone()
     if not row and owner_id:row=db.execute('SELECT settings FROM request_policy WHERE scope=0').fetchone()
-    return json.loads(row[0]) if row else json.loads(json.dumps(DEFAULT))
+    value=json.loads(json.dumps(DEFAULT))
+    if row:
+        value.update(json.loads(row[0]))
+    return value
 
 
 def save(db,principal,owner_id,value):
     if not principal.is_admin:raise PermissionError('Only administrators can change request policies.')
     if type(owner_id) is not int or owner_id<0:raise ValueError('Choose a request policy scope.')
     if owner_id and not db.execute('SELECT 1 FROM gather_user WHERE id=?',(owner_id,)).fetchone():raise ValueError('Choose an existing account.')
-    if not isinstance(value,dict) or set(value)!={'approvalRequired','weeklyLimits'} or type(value['approvalRequired']) is not bool:
+    if not isinstance(value,dict) or not {'approvalRequired','weeklyLimits'} <= set(value) <= set(DEFAULT) or type(value['approvalRequired']) is not bool:
         raise ValueError('Choose approval requirements and weekly limits.')
+    # Older clients post only the original fields. Preserve newer controls.
+    value=dict(settings(db,owner_id), **value)
+    if type(value['approve4k']) is not bool or type(value['pendingLimit']) is not int or not 0<=value['pendingLimit']<=10000:
+        raise ValueError('Choose a pending limit from 0 to 10,000 and a 4K approval setting.')
     limits=value['weeklyLimits']
     if not isinstance(limits,dict) or set(limits)!=set(KINDS) or any(type(v) is not int or not 0<=v<=10000 for v in limits.values()):
         raise ValueError('Weekly limits must be whole numbers from 0 to 10,000; 0 means unlimited.')
@@ -48,13 +55,19 @@ def reserve(db,principal,catalog_ids,*,variant='standard'):
         if not row:raise ValueError('Choose cataloged titles before requesting.')
         pending.append((identity,row[0]));counts[row[0]]=counts.get(row[0],0)+1
     policy=settings(db,principal.id)
+    approval = not principal.is_admin and (policy['approvalRequired'] or (variant=='4k' and policy['approve4k']))
+    if approval and pending and policy['pendingLimit']:
+        outstanding=db.execute("""SELECT count(*) FROM request_approval a JOIN request r ON r.id=a.request_id
+            WHERE r.owner_id=? AND a.state='pending'""",(principal.id,)).fetchone()[0]
+        if outstanding+len(pending)>policy['pendingLimit']:
+            raise ValueError('This would exceed your limit for requests awaiting approval.')
     if not principal.is_admin:
         for kind,count in counts.items():
             maximum=policy['weeklyLimits'][kind]
             used=db.execute('SELECT count(*) FROM request_budget WHERE owner_id=? AND kind=? AND created>?',(principal.id,kind,stamp-604800)).fetchone()[0]
             if maximum and used+count>maximum:raise ValueError('This request exceeds your remaining seven-day '+kind+' limit. A collection counts each title separately.')
     db.executemany('INSERT INTO request_budget(owner_id,kind,catalog_id,created) VALUES(?,?,?,?)',[(principal.id,kind,identity,stamp) for identity,kind in pending])
-    return policy['approvalRequired'] and not principal.is_admin
+    return approval
 
 
 def register(db,request_id,pending):
@@ -70,6 +83,36 @@ def state(db,request_id):
 
 
 def allowed(db,request_id):return state(db,request_id)=='approved'
+
+
+def fresh_rating(item):
+    checked=item.get('usRatingCheckedAt')
+    return item.get('usRatingChecked') is True and type(checked) in (int,float) and time.time()-3600 <= checked <= time.time()+60
+
+
+def check_delegated_title(db,catalog_id,actor,recipient,checked):
+    """Commit only an eligible, freshly reviewed title for both actors."""
+    from .content_policy import ContentPolicies
+    row=db.execute('SELECT kind,provider,provider_id,metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()
+    if not row:raise ValueError('This catalog title no longer exists.')
+    item=json.loads(row[3])
+    reference=f'{row[1]}:{row[0]}:{row[2]}'
+    if row[1]=='free-source':raise ValueError('The member must confirm the publisher terms for this edition.')
+    if db.execute('SELECT 1 FROM blocked_title WHERE ref=? OR catalog_id=?',(reference,catalog_id)).fetchone():
+        raise PermissionError('This title has been blocked.')
+    alternate=f"{row[1]}:{'tv' if row[0]=='anime' else 'anime'}:{row[2]}" if row[0] in ('tv','anime') else reference
+    if db.execute('SELECT 1 FROM media_retirement WHERE ref IN (?,?)',(reference,alternate)).fetchone():
+        raise ValueError('Resume this title before creating a request for a member.')
+    policies=ContentPolicies(db)
+    if not any(policies.needs_rating(policies.get(person.id),item) for person in (actor,recipient)):return
+    if fresh_rating(item):return
+    if not checked or checked.get('ref')!=reference or not fresh_rating(checked):
+        raise ValueError('A current US rating is required for this request. Try again after the catalog is available.')
+    item['usRatings']=checked.get('usRatings',[])
+    item['certification']=checked.get('certification','')
+    item['usRatingChecked']=True
+    item['usRatingCheckedAt']=checked['usRatingCheckedAt']
+    db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(item),catalog_id))
 
 
 def check_actor_content(db,principal,catalog_ids):

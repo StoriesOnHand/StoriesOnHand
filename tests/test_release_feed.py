@@ -192,6 +192,20 @@ class ReleaseFeedTests(unittest.TestCase):
             self.engine.process(self.db,self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone())
         self.assertFalse(submit.called);self.assertEqual(self.jobs.summary(self.request)['state'],'blocked')
 
+    def test_delayed_feed_match_keeps_earliest_retry_across_ticks_and_dispatches_once(self):
+        from storiesonhand_core.release_timing import save
+        save(self.db,{'usenet':5,'torrent':0})
+        self.fixture_tick()
+        self.assertEqual(self.jobs.summary(self.request)['state'],'waiting')
+        timer=self.db.execute('SELECT due,job_updated FROM acquisition_timing_wait').fetchone()
+        self.assertTrue(timer[0]>time.time())
+        self.fixture_tick()
+        self.assertEqual(tuple(timer),tuple(self.db.execute('SELECT due,job_updated FROM acquisition_timing_wait').fetchone()))
+        with patch('time.time',return_value=timer[0]+1),patch.object(self.engine.services,'submit',return_value='sabnzbd:fictional') as submit,patch.object(self.engine.services,'search') as search,patch('storiesonhand_web.storage.require_free'):
+            self.engine.tick()
+        self.assertEqual(self.jobs.summary(self.request)['state'],'downloading')
+        submit.assert_called_once();search.assert_not_called()
+
     def test_pause_between_feed_fetch_and_commit_cannot_queue_work(self):
         original=assess
         def pause(*args):

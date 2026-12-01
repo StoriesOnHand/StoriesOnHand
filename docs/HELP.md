@@ -528,7 +528,7 @@ problems**; the other settings sections can stay collapsed.
 ## Deletion and blocking
 
 - **Delete request:** remove a request record without removing library files.
-- **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. No backup is created by this action.
+- **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. **Settings → Recycle bin** controls immediate permanent deletion or retention for 1–30 days (initially seven). Retained files can be restored without overwriting an existing filename; they still use disk space until expiry. Retention also covers older copies retired by opt-in upgrades. Changing retention applies to files already retained. See [administrator deletion controls](ADMINISTRATION.md#recycle-bin-and-deletion-retention).
 - **Block title:** hide or prevent the title according to the administrator's blocklist policy. This is different from deleting media while retaining recommendation signals.
 
 After library deletion, automatic acquisition stays suppressed. An administrator
@@ -656,6 +656,16 @@ numbered tag stays on that build until you change it. The app never installs
 updates itself and does not need access to the Docker socket.
 
 ## Subtitles
+
+For different languages on one movie or series, open its **More** menu and choose
+**Subtitle preferences**. Use **Use server preferences** to inherit the defaults
+again. Automatic checks require the server-wide automatic search setting.
+
+If a new subtitle starts in sync but drifts, open **Adjust timing before saving**
+and **Match two spoken lines to the video**. Enter two pairs of times in seconds,
+one near the beginning and one later. Each pair records when a caption starts and
+when you hear that line. Preview the adjustment before saving the new sidecar.
+
 
 Choose **Media → Subtitles** from the Settings overview. The language box
 includes OpenSubtitles’ full catalog. Search by language name or code, then
@@ -792,3 +802,5 @@ Only access and copy material you are authorized to use. Read the application's
 assistance disclosure. The software is licensed AGPL-3.0-only, without warranty.
 AI tools contribute to its code, documentation, design and some assets; that does
 not replace review, testing or the operator's responsibilities.
+
+In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.

@@ -96,7 +96,23 @@ invalidates its old cached paths; it does not change any media file.
 Book matching reads bounded ISBN, author and series metadata from the selected
 reading folders. No viewing/listening progress or other users' records are imported.
 
+For an existing **Calibre** library, add the folder containing `metadata.db` as a
+**Books** reading folder. A read-only mount is sufficient. The next inventory scan
+matches books by ISBN or by title and author, and checks which EPUB, PDF, AZW,
+AZW3, MOBI, FB2 and KEPUB files are present. Loose EPUBs in the folder still use
+their embedded metadata. If the catalog is mid-update or unreadable, the app
+keeps the last complete inventory and retries on its next scan. This connection
+provides inventory only. Continue to edit Calibre metadata in Calibre.
+
 ## Organize or manage existing copies
+
+In **Settings → Library folders → Change profiles for several folders**, select
+video folders and choose a compatible profile or **Use each category’s default**.
+Preview shows the current and proposed setting for every folder. Confirm the
+number of changes to apply them together. A folder can switch from following a
+default to an explicit override even when both use the same profile today.
+This updates quality preferences for future decisions and preserves each
+folder’s path, files and scan-only setting.
 
 Administrators can open a video title's **More → Organize existing video files**
 action. Filename changes require a background preview and the exact title as
@@ -130,3 +146,9 @@ Run `python scripts/benchmark_resources.py --items 5000` to measure a disposable
 offline metadata workload on your machine. It reports process memory, CPU time,
 inventory/cache timings and local response times, then removes its fictional
 files. It never scans a real library or measures provider latency/video encoding.
+
+### Local video metadata
+
+In **Settings → Libraries → Video file handling**, enable **Write NFO metadata for new movies and single episodes** to create a small XML file alongside each newly imported video, using the same filename stem. The option starts off. Jellyfin and Kodi can read local NFO metadata. Movie files can include their TMDB identifier. Episode files include the show name, season and episode number.
+
+Existing videos, existing NFO files and combined multi-episode files are skipped. If a metadata write fails, the video can still import. Check the admin diagnostics for the affected operation. An interrupted import can leave a video without its optional NFO.

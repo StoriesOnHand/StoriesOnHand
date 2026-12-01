@@ -141,3 +141,36 @@
  .settings-overview-group>div{padding:0 0 14px}
  .settings-workspace .connection-card{background:var(--settings-fill);border-radius:10px}
 }
+/* Retained-file actions wrap rather than forcing horizontal scrolling. */
+.recycle-item{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:18px 0;border-bottom:1px solid var(--border,#ffffff18)}
+.recycle-item:first-child{padding-top:0}
+.recycle-item:last-child{border-bottom:0}
+.recycle-item h3{margin:0 0 8px}
+.recycle-item .dialog-actions{display:flex;flex-wrap:wrap;gap:10px;flex-shrink:0}
+@media(max-width:700px){.recycle-item{align-items:stretch;flex-direction:column;gap:8px}.recycle-item .dialog-actions{justify-content:flex-start}.recycle-item .dialog-actions button{flex:1}}
+.automation-settings :is(#release-delay-form, #movie-window-form) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .8rem 1rem;
+  align-items: end;
+  padding-block: 1rem;
+}
+.automation-settings :is(#release-delay-form, #movie-window-form) label {
+  display: grid;
+  gap: .4rem;
+}
+#release-delay-form p { grid-column: 1 / -1; margin: 0; }
+#movie-window-form { border-top: 1px solid var(--line); }
+.folder-profile-editor { padding: 1rem; }
+.folder-profile-editor summary { cursor: pointer; font-weight: 650; }
+.folder-profile-editor form { display: grid; gap: 1rem; padding-inline: 0; }
+.folder-profile-editor fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.folder-profile-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem;
+}
+.folder-profile-choices label { display: flex; align-items: center; gap: .65rem; }
+.folder-profile-choices input { flex: none; width: 1.15rem; height: 1.15rem; }
+.folder-profile-choices small { display: block; overflow-wrap: anywhere; }
+.folder-profile-editor button { justify-self: start; }

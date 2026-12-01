@@ -11,6 +11,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from . import chapter_scope
+
 KINDS = frozenset({'movie', 'tv', 'anime', 'book', 'audiobook', 'manga', 'manhwa', 'comic', 'webtoon'})
 
 
@@ -37,6 +39,14 @@ CREATE TABLE IF NOT EXISTS catalog (
  metadata TEXT NOT NULL DEFAULT '{}',
  UNIQUE(kind, provider, provider_id)
 );
+CREATE TABLE IF NOT EXISTS native_cutover_binding(
+ catalog_id INTEGER PRIMARY KEY REFERENCES catalog(id) ON DELETE CASCADE, source_key TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS native_cutover_chapter(
+ catalog_id INTEGER REFERENCES catalog(id) ON DELETE CASCADE, chapter_id TEXT NOT NULL,
+ PRIMARY KEY(catalog_id,chapter_id));
+CREATE TABLE IF NOT EXISTS native_cutover_preview(
+ actor INTEGER, catalog_id INTEGER, review TEXT, expires REAL, snapshot TEXT, plan TEXT,
+ PRIMARY KEY(actor,catalog_id));
 CREATE TABLE IF NOT EXISTS collection (
  id INTEGER PRIMARY KEY,
  title TEXT NOT NULL,
@@ -80,7 +90,7 @@ class Library:
         self.db.row_factory = sqlite3.Row
         from .request_policy import SCHEMA as POLICY_SCHEMA
         from .notifications import SCHEMA as NOTIFICATION_SCHEMA
-        self.db.executescript(SCHEMA+POLICY_SCHEMA+NOTIFICATION_SCHEMA)
+        self.db.executescript(SCHEMA+POLICY_SCHEMA+NOTIFICATION_SCHEMA+chapter_scope.SCHEMA)
         if 'variant' not in {row[1] for row in self.db.execute('PRAGMA table_info(request)')}:
             # Rebuild only this table: IDs and every referencing table stay intact.
             self.db.execute('PRAGMA foreign_keys=OFF')
@@ -115,11 +125,23 @@ class Library:
 
     def catalog(self, *, kind: str, provider: str, provider_id: str,
                 title: str, metadata: dict | None = None, commit: bool = True) -> int:
+        if provider in ('native-reading','suwayomi','anilist'):
+            # A concurrent source switch must be serialized with both identity resolution and this upsert.
+            with self.db if commit else nullcontext():
+                if not self.db.in_transaction:self.db.execute('BEGIN IMMEDIATE')
+                return self._catalog(kind,provider,provider_id,title,metadata,False)
+        return self._catalog(kind,provider,provider_id,title,metadata,commit)
+
+    def _catalog(self,kind,provider,provider_id,title,metadata,commit):
         if kind not in KINDS:
             raise ValueError('Unsupported media kind')
         if not all(isinstance(v, str) and v.strip() for v in (provider, provider_id, title)):
             raise ValueError('A stable provider identity and title are required')
         metadata=dict(metadata or {})
+        if provider=='native-reading':
+            alias=self.db.execute('SELECT catalog_id FROM native_cutover_binding WHERE source_key=?',(provider_id,)).fetchone()
+            if alias:return alias[0]
+        metadata.pop('nativeMigration',None)
         if provider in ('hardcover','openlibrary') and kind in ('book','audiobook','comic'):
             from .acquisition import normalize
             exact=self.db.execute('SELECT * FROM catalog WHERE kind=? AND provider=? AND provider_id=?',(kind,provider,provider_id)).fetchone()
@@ -168,6 +190,9 @@ class Library:
             if kind in ('movie','tv','anime'):
                 for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears'):
                     if key not in metadata and key in stored:metadata[key]=stored[key]
+            if stored.get('nativeMigration'):
+                for key in ('nativeMigration','nativeSource','cover'):metadata[key]=stored.get(key)
+                metadata['requiresMature']=bool(stored.get('requiresMature') or metadata.get('requiresMature'))
             for key in ('seriesRef','seriesPosition','wantedEdition','editions','nativeSource','requiresMature'):
                 if metadata.get(key) is None and stored.get(key) is not None:metadata[key]=stored[key]
             if kind in ('movie','tv','anime') and stored.get('usRatingChecked') and not metadata.get('usRatingChecked'):
@@ -205,7 +230,7 @@ class Library:
                                 [(collection_id, member, position) for position, member in enumerate(members)])
         return collection_id
 
-    def request(self, principal: Principal, catalog_id: int, *, variant='standard') -> int:
+    def request(self, principal: Principal, catalog_id: int, *, variant='standard', chapter_selection=None, requested_by=None, checked_ratings=None, season_policy=None) -> int:
         if not (principal.can_request or principal.is_admin):
             raise PermissionError('Requests are disabled for this account')
         from .request_policy import reserve,register,check_actor_content
@@ -215,12 +240,36 @@ class Library:
             if not row or row[0] not in ('movie','tv','anime'):raise ValueError('4K variants require a video title.')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
+            if requested_by is not None:
+                if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='gather_user'").fetchone():
+                    raise PermissionError('An active administrator and member are required.')
+                actor = self._request_actor(requested_by)
+                if not actor.is_admin or actor.id == principal.id:
+                    raise PermissionError('Choose another member as an administrator.')
+                from .request_policy import check_delegated_title
+                check_delegated_title(self.db,catalog_id,actor,principal,checked_ratings)
+                check_actor_content(self.db, actor, [catalog_id])
             principal=self._request_actor(principal)
             check_actor_content(self.db,principal,[catalog_id])
+            existing = self.db.execute('SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(principal.id,catalog_id,variant)).fetchone() if chapter_selection is not None or season_policy is not None or requested_by is not None else None
             pending=reserve(self.db,principal,[catalog_id],variant=variant)
             self.db.execute('INSERT INTO request(owner_id,catalog_id,created_at,variant) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',
                             (principal.id, catalog_id, datetime.now(timezone.utc).isoformat(),variant))
             identity=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(principal.id,catalog_id,variant)).fetchone()[0]
+            if season_policy is not None:
+                from .seasons import SCHEMA as TV_SCOPE_SCHEMA, SeasonRequests
+                # Schema creation stays in the same transaction as the initial request.
+                self.db.execute(TV_SCOPE_SCHEMA)
+                scopes=SeasonRequests(self.db)
+                scopes.merge(identity,season_policy,existing_whole=bool(existing and scopes.get(identity) is None))
+            if chapter_selection is not None:
+                item = json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()[0])
+                chapter_scope.save(self.db, identity, item, chapter_selection, existing=bool(existing))
+            if requested_by is not None:
+                self.db.execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (identity,))
+                if not existing:
+                    self.db.execute('INSERT INTO account_audit(actor_id,event,details,created_at) VALUES(?,?,?,?)',
+                                    (actor.id,'request-created-for-member',json.dumps({'requestId':identity,'memberId':principal.id}),datetime.now(timezone.utc).isoformat()))
             register(self.db,identity,pending)
         return identity
 

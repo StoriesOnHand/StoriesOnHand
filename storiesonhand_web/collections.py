@@ -20,6 +20,29 @@ BOOK_QUERY='''query($id:Int!){books(where:{id:{_eq:$id}},limit:1){id title alter
  book_series(where:{compilation:{_eq:false}},limit:30){position series{id name primary_books_count}}}}'''
 
 
+def hardcover_search_hits(data,limit):
+    """Validate the provider page before using its IDs in a follow-up catalog request."""
+    result=data.get('search')
+    if not isinstance(result,dict) or result.get('error'):raise CatalogUnavailable()
+    raw=result.get('results')
+    if isinstance(raw,str):
+        try:raw=json.loads(raw)
+        except (ValueError,RecursionError):raise CatalogUnavailable() from None
+    hits=raw.get('hits') if isinstance(raw,dict) else raw
+    if not isinstance(hits,list) or len(hits)>limit:raise CatalogUnavailable()
+    documents=[]
+    for hit in hits:
+        if not isinstance(hit,dict):raise CatalogUnavailable()
+        document=hit.get('document',hit)
+        if not isinstance(document,dict):raise CatalogUnavailable()
+        identity=document.get('id')
+        digits=str(identity)
+        if not digits.isascii() or not digits.isdigit() or len(digits)>10:raise CatalogUnavailable()
+        if not 0<int(digits)<=2147483647:raise CatalogUnavailable()
+        documents.append(document)
+    return documents
+
+
 class Collections:
     def __init__(self,config,catalog):self.config=config;self.catalog=catalog
 
@@ -34,13 +57,19 @@ class Collections:
     def fetch_hardcover(self,key,query,variables):
         try:
             from .instance_settings import transport
-            response=requests.post('https://api.hardcover.app/v1/graphql',json={'query':query,'variables':variables},
-                                   headers={'Authorization':'Bearer '+key},allow_redirects=False,**transport(self.config))
-            if response.status_code!=200 or len(response.content)>8_000_000:raise CatalogUnavailable()
-            data=response.json()
+            with requests.post('https://api.hardcover.app/v1/graphql',
+                               json={'query': query, 'variables': variables},
+                               headers={'Authorization': 'Bearer ' + key}, stream=True,
+                               allow_redirects=False, **transport(self.config)) as response:
+                if response.status_code != 200:
+                    raise CatalogUnavailable()
+                from .provider_response import read_json
+                data = read_json(response, 8_000_000)
+            if not isinstance(data, dict):
+                raise CatalogUnavailable()
             if data.get('errors') or not isinstance(data.get('data'),dict):raise CatalogUnavailable()
             return data['data']
-        except (requests.RequestException,ValueError):raise CatalogUnavailable() from None
+        except (requests.RequestException,ValueError,RecursionError):raise CatalogUnavailable() from None
 
     def book(self,row,*,kind='book',position=None,series_ref=None):
         image=row.get('cached_image') or {}
@@ -48,14 +77,14 @@ class Collections:
             try:image=json.loads(image)
             except ValueError:image={}
         item={'kind':kind,'provider':'hardcover','providerId':str(row['id']),'title':row['title'].strip(),
-              'authors':[part['author']['name'] for part in row.get('contributions',[]) if part.get('author',{}).get('name')],
+              'authors':[part['author']['name'] for part in row.get('contributions') or [] if isinstance(part,dict) and isinstance(part.get('author'),dict) and part['author'].get('name')],
               'year':str(row.get('release_date') or '')[:4],'cover':image.get('url') if isinstance(image,dict) else None,
               'description':plain(row.get('description')),'language':'en','rating':float(row.get('rating') or 0)*2}
         from .books import genre_rows
         item['subjects']=[str(value['tag']) for value in genre_rows(row.get('cached_tags')) if value.get('tag')][:40]
         item['editions']=edition_metadata(row.get('editions',[]))
         item['isbn']=sorted({code for edition in item['editions'] for code in edition.get('isbn',[])})
-        item['aliases']=[t for t in row.get('alternative_titles',[]) if isinstance(t,str) and t.strip() and t!=item['title']][:24]
+        item['aliases']=[t for t in (row.get('alternative_titles') or []) if isinstance(t,str) and t.strip() and t!=item['title']][:24]
         if position is not None:item['seriesPosition']=position
         if series_ref:item['seriesRef']=series_ref
         return dict(item,ref=ref(item),destination=destination(item))
@@ -72,13 +101,10 @@ class Collections:
             query=item['title'] if title_only else item['title']+' '+(' '.join(expected_authors[:1]))
             data=self.hardcover(SEARCH_FIELD_OPTIONS_QUERY,{'query':query,'queryType':'Book','limit':10,'page':1,
                 'fields':'title,alternative_titles,author_names,series_names,isbns','weights':'3,1,2,1,1'})
-            raw=data.get('search',{}).get('results',{})
-            if isinstance(raw,str):raw=json.loads(raw)
-            hits=raw.get('hits',[]) if isinstance(raw,dict) else raw if isinstance(raw,list) else []
             candidates=[]
-            for hit in hits:
-                row=hit.get('document',hit)
-                names=[a for a in row.get('author_names',[]) if isinstance(a,str)]
+            for row in hardcover_search_hits(data,10):
+                authors=row.get('author_names') or []
+                names=[a for a in authors if isinstance(a,str)] if isinstance(authors,list) else []
                 if expected_authors and not compatible(expected_authors,names):continue
                 if str(row.get('id','')).isdigit():candidates.append(int(row['id']))
             candidates=list(dict.fromkeys(candidates))[:8]
@@ -177,7 +203,9 @@ class Collections:
                 if scope=='series':entries.extend(rows)
                 else:
                     for entry in rows:
+                        if not isinstance(entry,dict):raise CatalogUnavailable('The source returned an invalid author entry.')
                         row=entry.get('book') or {}
+                        if not isinstance(row,dict):raise CatalogUnavailable('The source returned an invalid author work.')
                         if not row.get('id') or row.get('compilation') or str(row['id']) in seen:continue
                         if entry.get('contribution') not in (None,'Author'):continue
                         seen.add(str(row['id']));members.append(self.book(row,kind=item['kind']))

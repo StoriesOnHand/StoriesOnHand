@@ -58,6 +58,7 @@ class LibraryDelivery:
         fallback=item.get('destination')
         if not self.enabled or not request_id:return fallback
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_subscription'").fetchone():return fallback
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_folder'").fetchone():return fallback
         folders=[(name,Path(path).resolve()) for name,path in db.execute('SELECT name,path FROM library_folder WHERE kind=?',(item['kind'],))]
         labels=set()
         for encoded, in db.execute('''SELECT j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id

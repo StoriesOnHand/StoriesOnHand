@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timezone
 from math import isfinite
 from zipfile import ZipFile
-import json,re,sqlite3,threading,time
+import json,re,sqlite3,threading,time,os
 import requests
 from defusedxml import ElementTree as ET
 from storiesonhand_core.acquisition import normalize
@@ -96,15 +96,24 @@ class LibraryInventory:
   return entries
 
  def matches(self,item,unit=None):
-  entries=self.entries(item,unit);found=[]
+  entries=self.entries(item,unit);found=[];seen=set()
   for entry in entries:
    for value in entry['paths']:
+    if value in seen:continue
     path=Path(value)
-    if path.is_file() and str(path) not in found:found.append(str(path))
+    if entry.get('source')=='calibre':
+     try:
+      if path.resolve(strict=True)!=path:continue
+     except (OSError,RuntimeError):continue
+    name=str(path)
+    if name in seen:continue
+    seen.add(name)
+    if '.storiesonhand-recycle' not in path.parts and path.is_file():found.append(name)
   return found
 
  def local_path(self,provider,value):
   if not isinstance(value,str) or len(value)>2000 or any(ord(c)<32 for c in value):return None
+  if '.storiesonhand-recycle' in value.replace('\\','/').split('/'):return None
   approved=[Path(self.config.get('engine',{}).get('existing_root','/existing')).resolve(),Path(self.config.get('engine',{}).get('library_root','/library')).resolve()]
   mappings=self.config.get('library_inventory',{}).get('path_mappings',{}).get(provider,{})
   # Identical container paths need no translation, but still must be inside
@@ -148,14 +157,25 @@ class LibraryInventory:
    if row['Type']=='Series':series[row['Id']]=(identity,row.get('Path',''));continue
    path=self.local_path(provider,row.get('Path'))
    if path:result.append((str(row['Id']),{'kind':'movie','refs':['tmdb:movie:'+identity],'paths':[path]}))
+  # A server may omit SeriesId. Index its directory names once so each
+  # fallback checks the episode's ancestors, independent of library size.
+  def server_path(value):
+   return PureWindowsPath(value) if not value.startswith('/') else PurePosixPath(value)
+  series_dirs={}
+  for record in series.values():
+   if isinstance(record[1],str) and record[1]:
+    directory=server_path(record[1])
+    if directory.is_absolute():
+     series_dirs[directory]=None if directory in series_dirs else record
   # A series directory alone is never evidence that an episode exists.
   for row in read('Episode'):
    path=self.local_path(provider,row.get('Path'))
    if not path:continue
    parent=series.get(row.get('SeriesId'))
    if not parent:
-    candidates=[v for v in series.values() if v[1] and Path(row.get('Path','')).is_relative_to(Path(v[1]))]
-    if len(candidates)!=1:continue
+    ancestors=server_path(row['Path']).parents
+    candidates=[series_dirs[ancestor] for ancestor in ancestors if ancestor in series_dirs]
+    if len(candidates)!=1 or candidates[0] is None:continue
     parent=candidates[0]
    season=row.get('ParentIndexNumber');episode=row.get('IndexNumber')
    if type(season) is not int or type(episode) is not int:
@@ -235,13 +255,24 @@ class LibraryInventory:
 
  def books(self):
   result=[];seen=set();visited=0;deadline=time.monotonic()+45
+  approved=[Path(self.config.get('engine',{}).get(name,default)).resolve() for name,default in (('library_root','/library'),('existing_root','/existing'))]
+  roots=[]
   for entry in self.reading_roots():
-   root=Path(entry['path']).resolve();approved=[Path(self.config.get('engine',{}).get(name,default)).resolve() for name,default in (('library_root','/library'),('existing_root','/existing'))]
+   if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
+   root=Path(entry['path']).resolve()
    if not any(root.is_relative_to(parent) for parent in approved) or not root.is_dir():continue
-   for path in root.rglob('*'):
+   if '.storiesonhand-recycle' in root.parts:continue
+   roots.append((entry,root))
+   if entry['kind']=='book' and (root/'metadata.db').exists():
+    from .calibre_inventory import read_catalog
+    for identity,record in read_catalog(root,deadline):
+     if identity not in seen:
+      if len(seen)>=30000:raise ValueError('Reading inventory limit')
+      seen.add(identity);result.append((identity,record))
+  for entry,root in roots:
+   for path in self.reading_files(root,deadline=deadline):
     visited+=1
     if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
-    if len(seen)>=30000:raise ValueError('Reading inventory limit')
     if path.is_symlink() or not path.is_file():continue
     if entry['kind']=='audiobook' and path.name=='metadata.json' and path.stat().st_size<512000:
      try:
@@ -253,11 +284,25 @@ class LibraryInventory:
     if path.suffix.lower() not in ('.epub','.cbz'):continue
     path=path.resolve()
     if not path.is_relative_to(root) or str(path) in seen:continue
+    if len(seen)>=30000:raise ValueError('Reading inventory limit')
     seen.add(str(path))
     try:record=bibliographic(path,entry['kind'])
     except Exception:continue
     if record:result.append((str(path),record))
   return result
+
+ @staticmethod
+ def reading_files(root,*,deadline=None):
+  if '.storiesonhand-recycle' in root.parts:return
+  visited=0;deadline=deadline if deadline is not None else time.monotonic()+45;pending=[root]
+  while pending:
+   with os.scandir(pending.pop()) as entries:
+    for entry in entries:
+     visited+=1
+     if visited>100000 or time.monotonic()>deadline:raise ValueError('Reading inventory work limit; previous snapshot was kept')
+     if entry.name=='.storiesonhand-recycle' or entry.is_symlink():continue
+     if entry.is_dir(follow_symlinks=False):pending.append(Path(entry.path))
+     elif entry.is_file(follow_symlinks=False):yield Path(entry.path)
 
  def sync(self):
   if not self.lock.acquire(blocking=False):return False
@@ -302,6 +347,7 @@ class LibraryInventory:
    for value in row.get('paths',[]):
     if not isinstance(value,str) or not Path(value).is_absolute():continue
     path=Path(value).resolve()
+    if '.storiesonhand-recycle' in path.parts:continue
     if any(path.is_relative_to(root) for root in approved) and path.is_file():paths.append(str(path))
    if not paths:continue
    entry={'kind':row['kind'],'title':str(row.get('title',''))[:500],'authors':[str(a)[:200] for a in row.get('authors',[])[:20]],

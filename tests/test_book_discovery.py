@@ -49,7 +49,9 @@ class BookDiscoveryTests(unittest.TestCase):
         self.assertEqual([item['title'] for item in items],['Two','One'])
 
     def test_rejected_or_malformed_search_is_not_a_successful_empty_result(self):
-        for result in ({'search':{'results':None,'error':'rejected'}},{'search':{'results':'broken'}}):
+        for result in ({'search':{'results':None,'error':'rejected'}},{'search':{'results':'broken'}},
+                       {'search':{'results':{'hits':[]},'error':'rejected'}},{'search':{'results':{'hits':[None]}}},
+                       {'search':{'results':[{'document':{'id':1}}]*25}},{'search':{'results':{'hits':[{'id':'9'*100}]}}}):
             with patch.object(self.books.api,'hardcover',return_value=result):
                 with self.assertRaises(CatalogUnavailable):self.books.search('Example','book')
 

@@ -31,8 +31,9 @@ Optional wrappers disappear when their metadata is unavailable. Quality labels
 from file inspection describe measured resolution; the application does not
 invent a Blu-ray origin, release group, edition or custom-format score. Unknown
 tokens, paths and malformed templates are rejected rather than silently copied.
-Multi-episode range examples are supported by the formatter, but automatic pack
-imports still require manual review; a filename preview does not enable them.
+In a verified season pack, a file covering consecutive canonical episodes uses
+the selected range style, such as S01E01-E03. It is stored once for all of those
+episodes. The profile’s season-pack setting controls automatic pack searches.
 
 Preview is pure formatting using fictional metadata. Saving affects **new
 imports only**. No existing library is renamed. Movie and episode rename switches

@@ -148,6 +148,7 @@ class AcquisitionTests(unittest.TestCase):
             response=remote.return_value;response.status_code=200;response.content=b'[]'
             response.json.return_value=[{'title':'Example.Film.2024.2160p.WEB-DL','guid':'g1','indexer':'Example provider','indexerId':1,
                 'size':19*1024**3,'protocol':'usenet','downloadUrl':'http://connector.test:9696/1/download?opaque=fixture'}]
+            response.iter_content.return_value=[json.dumps(response.json.return_value).encode()]
             results,responded=services.search(self.item,{})
             self.assertEqual(remote.call_count,1)
             self.assertTrue(remote.call_args.args[0].startswith('http://connector.test:9696/'))
@@ -161,6 +162,7 @@ class AcquisitionTests(unittest.TestCase):
         with patch('storiesonhand_web.services.requests.get') as remote:
             response=remote.return_value;response.status_code=200;response.content=b'[]'
             response.json.return_value=[{'title':'Example Film','protocol':'usenet','downloadUrl':'http://127.0.0.1/private'}]
+            response.iter_content.return_value=[json.dumps(response.json.return_value).encode()]
             self.assertEqual(services.search(self.item,{})[0],[])
 
     def test_connection_health_has_one_search_connector(self):

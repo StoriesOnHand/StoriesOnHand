@@ -8,11 +8,13 @@ paginated and pass the same account categories, ratings and blocked-title checks
 as search. Anime discovery uses Japanese animation; it does not include every
 regional animation convention.
 
-Choose **View episodes** beside a season for ordered episode descriptions, air
-dates, runtime, requested state and real file-backed availability. No requester
-names or file paths appear. Episodes without a verified past/current air date are
-labelled unaired. Season selection remains the request scope; episode browsing
-does not start a download. Nested Back restores the previous title/season view.
+Choose **Choose episodes** beside a season to see each episode's air date,
+description and library availability. **Monitor episode** adds that episode to
+your request. Episodes with a confirmed air date become eligible on that date.
+You can also request whole seasons and include future seasons from the season
+picker. **Stop monitoring** changes your own request and keeps existing files.
+If a download or import is already running, wait for it to finish before
+stopping monitoring. Other members' choices stay independent.
 
 Cast members open paginated filmographies. Their movie/show results also pass
 account content restrictions. **More → Where to watch** shows country-specific

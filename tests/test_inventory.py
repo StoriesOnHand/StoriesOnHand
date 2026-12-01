@@ -34,6 +34,31 @@ class InventoryTests(unittest.TestCase):
   with patch.object(self.inventory,'media',side_effect=ValueError('Private diagnostic')):self.inventory.sync()
   with closing(sqlite3.connect(self.inventory.database)) as db,db:
    self.assertEqual(db.execute('SELECT count(*) FROM inventory_item').fetchone()[0],1);self.assertEqual(db.execute('SELECT ok FROM inventory_status').fetchone()[0],0)
+ def test_episode_directory_fallback_uses_server_case_rules_and_requires_one_series(self):
+  self.config.update(media_providers={'emby':{'url':'https://server.example.invalid'}},user_directory={'emby':{'api_key':'fictional'}})
+  roots=['/media/Alpha','/media/Alpha/Nested','/media/Twins','/media/Twins',r'V:\Series\Pilot']
+  parents=[{'Id':str(i),'Type':'Series','Path':root,'ProviderIds':{'Tmdb':str(i+10)}} for i,root in enumerate(roots)]
+  paths=['/media/alpha/ep.mkv','/media/Alpha/Nested/ep.mkv','/media/Twins/ep.mkv',r'v:\SERIES\pilot\season 1\ep.mkv','/media/Alpha/Season 01/ep.mkv']
+  episodes=[{'Id':str(i),'Path':path,'IndexNumber':1,'ParentIndexNumber':1} for i,path in enumerate(paths)]
+  class Page:
+   status_code=200;content=b'fixture'
+   def __init__(self,items):self.items=items
+   def json(self):return {'Items':self.items,'TotalRecordCount':len(self.items)}
+  with patch('storiesonhand_web.inventory.requests.get',side_effect=[Page(parents),Page(episodes)]),patch.object(self.inventory,'local_path',side_effect=lambda provider,path:path):
+   rows=self.inventory.media('emby')
+  self.assertEqual([r[0] for r in rows],['3','4'])
+  self.assertIn('tmdb:tv:14:s01e01',rows[0][1]['refs'])
+  self.assertIn('tmdb:tv:10:s01e01',rows[1][1]['refs'])
+ def test_overlapping_inventory_matches_stat_each_path_once_per_lookup(self):
+  path=self.library/'fictional.cbz';path.touch()
+  self.inventory.index={'fictional':[{'paths':[str(path),str(path)]},{'paths':[str(path)]}]}
+  item={'ref':'fictional','kind':'manga','title':'Fictional'}
+  with patch.object(Path,'is_file',autospec=True,side_effect=Path.is_file) as check:
+   self.assertEqual(self.inventory.matches(item),[str(path)])
+   self.assertEqual(check.call_count,1)
+   path.unlink()
+   self.assertEqual(self.inventory.matches(item),[])
+   self.assertEqual(check.call_count,2)
  def test_manifest_rejects_outside_files_and_discards_owner_fields(self):
   inside=self.library/'book.epub';inside.write_bytes(b'fixture');outside=self.root/'outside.epub';outside.write_bytes(b'fixture')
   manifest=self.root/'manifest.json';self.config['library_inventory']['manifest_file']=str(manifest)

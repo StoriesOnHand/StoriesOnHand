@@ -102,7 +102,9 @@ def series_key(source,url):return source+'-'+hashlib.sha256(url.encode()).hexdig
 class NativeReading:
     def __init__(self,config):self.config=config
     def enabled(self,source):return source in self.config.get('native_reading_sources',[])
-    def sources(self,kind):return [dict(id='native-'+key,native=key,**value) for key,value in SOURCES.items() if self.enabled(key) and kind in ('illustrated',value['kind'])]
+    def sources(self,kind):
+        return [dict(id='native-'+key,native=key,**value) for key,value in SOURCES.items()
+                if self.enabled(key) and (kind in ('illustrated',value['kind']) or key=='mangadex' and kind=='manhwa')]
 
     def fetch(self,url,hosts,*,maximum=4*1024**2,binary=False,referer=None,cancelled=None,allow_mature=False,post=False):
         started=time.monotonic();headers={'User-Agent':'Stories on Hand/0.1 (permitted reading source access)'}
@@ -187,7 +189,10 @@ class NativeReading:
             params=[('limit','24'),('includes[]','cover_art'),('includes[]','author'),('availableTranslatedLanguage[]','en'),
                     *[('contentRating[]',v) for v in self.mangadex_ratings(allow_mature)],
                     *([('title',query.strip()[:150]),('order[relevance]','desc')] if query.strip() else [('order[followedCount]','desc')])]
-            return [item for item in (self.mangadex_item(row) for row in self.mangadex_api('/manga',params).get('data') or []) if item]
+            rows=self.mangadex_api('/manga',params).get('data') or []
+            allowed=self.mangadex_ratings(allow_mature)
+            return [item for row in rows if isinstance(row,dict) and (row.get('attributes') or {}).get('contentRating') in allowed
+                    if (item:=self.mangadex_item(row))]
         if query.startswith('https://'):
             selected,url=series_url(query)
             return [self.resolve(url,allow_mature)] if selected==source else []
@@ -299,23 +304,34 @@ class NativeReading:
             match=re.fullmatch(re.escape(SOURCES['mangadex']['base'])+'/chapter/('+MANGADEX_ID+')',chapter.get('url',''))
             if not match or chapter['id']!=hashlib.sha256(chapter['url'].encode()).hexdigest()[:24]:raise ServiceError('The chapter binding changed.')
             # Re-verify the chapter number and parent series before downloading anything.
-            row=self.mangadex_api('/chapter/'+match[1],cancelled=cancelled).get('data') or {}
+            row=self.mangadex_api('/chapter/'+match[1],[('includes[]','manga')],cancelled=cancelled).get('data') or {}
             attributes=row.get('attributes') or {}
-            parent=next((rel.get('id') for rel in row.get('relationships',[]) if rel.get('type')=='manga'),None)
-            if row.get('id')!=match[1] or SOURCES['mangadex']['base']+'/title/'+str(parent)!=chapter['series'] or attributes.get('externalUrl'):raise ServiceError('The chapter binding changed.')
+            parent=next((rel for rel in row.get('relationships',[]) if rel.get('type')=='manga'),{})
+            if (row.get('id')!=match[1] or SOURCES['mangadex']['base']+'/title/'+str(parent.get('id'))!=chapter['series']
+                    or attributes.get('externalUrl') or attributes.get('translatedLanguage')!='en'):
+                raise ServiceError('The chapter binding or translation changed.')
+            if (parent.get('attributes') or {}).get('contentRating') not in self.mangadex_ratings(allow_mature):
+                raise PermissionError('This series is outside your reading content settings.')
             try:same=float(attributes.get('chapter'))==chapter['number']
             except (TypeError,ValueError):same=False
             if not same:raise ServiceError('The chapter number changed at the source.')
             server=self.mangadex_api('/at-home/server/'+match[1],[('forcePort443','true')],cancelled=cancelled)
             base,info=server.get('baseUrl'),server.get('chapter') or {}
-            files=info.get('data') or []
-            if not isinstance(base,str) or not re.fullmatch(r'[0-9a-f]{32}',str(info.get('hash',''))) or not files or len(files)>300:raise ServiceError('A complete chapter image list could not be verified.')
+            reduced=self.config.get('mangadex_data_saver') is True
+            files=info.get('dataSaver' if reduced else 'data')
+            path='data-saver' if reduced else 'data'
+            expected=attributes.get('pages')
+            if (type(expected) is not int or not 1<=expected<=300 or not isinstance(files,list)
+                    or len(files)!=expected or not isinstance(base,str)
+                    or not re.fullmatch(r'[0-9a-f]{32}',str(info.get('hash','')))):
+                raise ServiceError('The publisher did not return every page at the selected MangaDex image quality.')
             images=[]
             for name in files:
-                if not isinstance(name,str) or not re.fullmatch(r'[\w.-]{1,200}',name):raise ServiceError('A chapter image name is invalid.')
-                url=base.rstrip('/')+'/data/'+info['hash']+'/'+name
+                if not isinstance(name,str) or name in ('.','..') or not re.fullmatch(r'[\w.-]{1,200}',name):raise ServiceError('A chapter image name is invalid.')
+                url=base.rstrip('/')+'/'+path+'/'+info['hash']+'/'+name
                 if not allowed_url(url,SOURCES['mangadex']['images']):raise ServiceError('A chapter image uses an unsupported host. No partial chapter was published.')
                 images.append(url)
+            if len(set(images))!=expected:raise ServiceError('The publisher returned duplicate chapter pages.')
             return images
         canonical=self.chapter_identity(chapter['source'],chapter['series'],chapter['url'])
         if any(canonical[k]!=chapter[k] for k in ('id','number','source')):raise ServiceError('The chapter binding changed.')

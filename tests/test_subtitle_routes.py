@@ -25,6 +25,22 @@ class SubtitleRouteTests(unittest.TestCase):
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.client.get('/api/admin/subtitles',base_url=self.url).status_code,403)
 
+    def test_title_subtitle_profile_isolated_and_can_inherit_again(self):
+        url = f'/api/admin/catalog/{self.catalog}/subtitles/preferences'
+        other = f'/api/admin/catalog/{self.other}/subtitles/preferences'
+        defaults = self.client.get(url,base_url=self.url).json
+        self.assertFalse(defaults['overridden'])
+        choice = {'languages':['es'], 'enabled':False, 'forced':True, 'hearing':'exclude'}
+        self.assertEqual(self.client.post(url,json=choice,base_url=self.url).status_code,403)
+        self.assertEqual(self.post(url,choice).status_code,200)
+        self.assertEqual(self.client.get(url,base_url=self.url).json['languages'],['es'])
+        self.assertEqual(self.client.get(other,base_url=self.url).json['languages'],defaults['languages'])
+        self.assertEqual(self.post(url,{'inherit':True}).status_code,200)
+        self.assertEqual(self.client.get(url,base_url=self.url).json,defaults)
+        with self.db:
+            self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.post(url,choice).status_code,403)
+
     def insert(self,identity,state,stamp):
         self.db.execute('''INSERT INTO subtitle_job(id,actor_id,catalog_id,media,identity,policy,signature,state,message,due,updated)
             VALUES(?,1,?,?,? ,?,'fictional',?,'Fictional status',0,?)''',

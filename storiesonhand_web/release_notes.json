@@ -2,6 +2,19 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.6",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Administrators can set recycle-bin retention from immediate deletion to 30 days, restore retained files, request titles for a member, and configure separate 4K approval and pending limits.",
+        "TV imports recognize a single file covering several episodes. Emby and Jellyfin folder matching handles larger inventories faster. Verified copies read the source once and verify the destination.",
+        "Reading libraries support read-only Calibre inventory and chapter-range requests. MangaDex imports validate the complete page list before marking a chapter ready.",
+        "Movie searches can wait for a regional release and individual download protocols can wait for newly posted releases to age. Subtitle settings support title-specific languages, audio-language preferences and a two-point timing preview.",
+        "Choose individual TV and anime episodes to monitor. Administrators can preview bulk video-folder quality profile changes and optionally publish new movie or episode NFO metadata beside newly imported videos.",
+        "Existing Suwayomi series can be reviewed for a switch to a supported built-in publisher. The switch keeps existing request history and protects previously listed chapters."
+      ]
+    },
+    {
       "version": "0.4.0-beta.5",
       "date": "2026-11-30",
       "severity": "normal",

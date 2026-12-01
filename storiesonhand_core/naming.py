@@ -189,4 +189,4 @@ class Naming:
         make('special',show,{'season':0,'episode':1,'name':'A special story'},'episodeFile')
         make('multiple',show,{'season':1,'episode':1,'episodeEnd':3,'name':'A longer story'},'episodeFile')
         return {'paths':paths,'missingMetadata':sorted(warnings),'sampleOnly':True,
-                'note':'Examples use fictional metadata. Missing optional metadata is omitted; unsupported tokens are rejected. Multi-episode naming does not enable automatic pack imports.'}
+                'note':'Examples use fictional metadata. Missing optional metadata is omitted; unsupported tokens are rejected. Enable season-pack searches in the video profile to import verified episode ranges.'}

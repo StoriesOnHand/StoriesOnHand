@@ -46,6 +46,7 @@ from .library_removal import LibraryRemoval,SCHEMA as REMOVAL_SCHEMA,retired
 from .migration import HistoryMigration
 from storiesonhand_core.history import imported_summary
 from storiesonhand_core.reading_history import summary as reading_history_summary
+from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes as season_included
 from storiesonhand_core.community import Community,SCHEMA as COMMUNITY_SCHEMA,ISSUE_TYPES
 from .readers import public_readers,reading_targets
@@ -119,6 +120,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         native_sources=connection.execute("SELECT value FROM engine_setting WHERE key='native-reading-sources'").fetchone()
         if native_sources:
             selected=json.loads(native_sources[0]);config['native_reading_sources']=[v for v in selected if v in ('webtoon','toonily','mangadex')]
+        saver=connection.execute("SELECT value FROM engine_setting WHERE key='mangadex-data-saver'").fetchone()
+        if saver:config['mangadex_data_saver']=saver[0]=='true'
     from .library_setup import LibrarySetup,register as register_library_setup
     library_setup=LibrarySetup(config)
     inventory=LibraryInventory(config)
@@ -263,7 +266,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 identity = g.library.catalog(kind=item['kind'], provider=item['provider'],
                                              provider_id=item['providerId'], title=item['title'], metadata=item,commit=False)
                 stored=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
-                if stored.get('provider')=='suwayomi':stored['cover']=f'/api/catalog/{identity}/cover'
+                if stored.get('nativeMigration'):
+                    from .native_cutover import check_access
+                    try:check_access(db(),account().id,stored,identity)
+                    except PermissionError:continue
+                if stored.get('provider')=='suwayomi' and not stored.get('nativeMigration'):stored['cover']=f'/api/catalog/{identity}/cover'
                 result.append(dict(stored, catalogId=identity,**g.availability.get(stored,identity)))
         return result
 
@@ -452,6 +459,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/setup')
     @app.get('/setup')
     @app.get('/settings/libraries')
+    @app.get('/settings/recycle-bin')
     @app.get('/settings/subtitles')
     @app.get('/settings/audiobooks')
     @app.get('/settings/users')
@@ -763,7 +771,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         try:item=catalogs.details(stored,allow_mature=mature_allowed()) if isinstance(catalogs,Catalog) else catalogs.details(stored)
         except CatalogUnavailable:item=stored;metadata_unavailable=True
         if not filter_content([item]):raise PermissionError()
-        item = remember([item])[0]
+        visible=remember([item])
+        if not visible:raise PermissionError()
+        item=visible[0]
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?', (account().id,identity,variant)).fetchone()
@@ -786,7 +796,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=catalogs.details(item)
         if not filter_content([item]):raise PermissionError()
         remember([item])
-        own=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=?',(account().id,identity)).fetchone()
+        own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(account().id,identity)).fetchone()
         scopes=SeasonRequests(db());own_scope=scopes.get(own[0]) if own else None
         requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
         rows=[]
@@ -803,6 +813,37 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             rows.append(dict(season,availableEpisodes=len(available),requested=any(season_included(scope,n) for scope in requested),requestedByYou=bool(own and season_included(own_scope,n))))
         return jsonify(items=rows,selection=own_scope,requestId=own[0] if own else None,ongoing=item.get('status') not in ('Ended','Canceled'))
 
+    @app.post('/api/catalog/<int:identity>/episodes/unmonitor')
+    @authenticated
+    def unmonitor_episode(identity):
+        item=catalog_item(identity)
+        body=request.get_json()
+        if item['kind'] not in ('tv','anime') or not isinstance(body,dict) or set(body)!={'season','episode','page'}:
+            raise ValueError('Choose an episode from the show.')
+        season,number=body['season'],body['episode']
+        if type(season) is not int or not 0<=season<=1000 or type(number) is not int or not 1<=number<=10000:
+            raise ValueError('Choose a valid episode.')
+        from .video_tools import VideoTools
+        item=catalogs.details(item)
+        if not filter_content([item]):raise PermissionError()
+        SeasonRequests.validate({'seasons':[],'episodeSelection':{'season':season,'page':body['page'],'numbers':[number]}},item,
+            episode_page=lambda season,page:VideoTools(catalogs).episodes(item,season,page))
+        with engine.lock:
+            with db():
+                db().execute('BEGIN IMMEDIATE')
+                actor=g.library._request_actor(account())
+                if not (actor.can_request or actor.is_admin):raise PermissionError()
+                from storiesonhand_core.request_policy import check_actor_content
+                check_actor_content(db(),actor,[identity])
+                own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(actor.id,identity)).fetchone()
+                if not own:raise ValueError('This show is not in your requests.')
+                row=db().execute('SELECT 1 FROM job_subscription WHERE request_id=? LIMIT 1',(own[0],)).fetchone()
+                SeasonRequests(db()).unmonitor(own[0],season,number)
+            if row:
+                from storiesonhand_core.request_policy import allowed
+                if allowed(db(),own[0]):engine.enqueue(own[0],dict(item,catalogId=identity))
+        return jsonify(message='Episode monitoring stopped for your request. Existing files are kept.')
+
     @app.get('/api/catalog/<int:identity>/chapters')
     @authenticated
     def chapter_preview(identity):
@@ -813,7 +854,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if item.get('nativeSource'):
             from .native_reading import NativeReading,SOURCES
             result=catalogs.cached(('native-chapter-preview',identity,page,mature_allowed()),lambda:NativeReading(config).chapters(item,page,mature_allowed()),ttl=300)
-            return jsonify(items=[{'number':row['number'],'name':row['name']} for row in result['items']],total=None,page=page,hasNext=result['hasMore'],source=SOURCES[item['nativeSource']['source']]['name'],completeCatalog=False,message='Public chapters are checked page by page. New chapters stay monitored; restricted episodes are never bypassed.')
+            own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(account().id,identity)).fetchone()
+            selection=chapter_scope.get(db(),own[0]) if own else None
+            return jsonify(protectedThrough=(item.get('nativeMigration') or {}).get('after'),chapterRanges=selection['ranges'] if selection else [],wholeSeries=bool(own and not selection),
+                           items=[{'number':row['number'],'name':row['name']} for row in result['items']],total=None,page=page,hasNext=result['hasMore'],source=SOURCES[item['nativeSource']['source']]['name'],completeCatalog=False,message='Public chapters are checked page by page. New chapters stay monitored; restricted episodes are never bypassed.')
         chapters=catalogs.cached(('chapter-preview',identity,mature_allowed()),lambda:engine.services.illustrated_chapters(item,allow_mature=mature_allowed()),ttl=300)
         source=next((row['name'] for row in item.get('sourceBindings',[]) if chapters and row['mangaId']==chapters[0].get('_mangaId')),'Reading source')
         return jsonify(items=[{'number':row['chapterNumber'],'name':row['name']} for row in chapters[(page-1)*50:page*50]],
@@ -838,7 +882,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not current_artwork():return '',404
             if not isinstance(cover,str) or not allowed_url(cover,COVER_HOSTS):return '',404
             result=redirect(cover);result.headers['Cache-Control']='private, no-store';return result
-        if item.get('provider')!='suwayomi' or not str(item.get('providerId','')).isdigit():return '',404
+        if item.get('nativeMigration') or item.get('provider')!='suwayomi' or not str(item.get('providerId','')).isdigit():return '',404
         base=config.get('services',{}).get('suwayomi',{}).get('url','').rstrip('/')
         if not base:return '',404
         response=engine.services.call('GET',base+'/api/v1/manga/'+item['providerId']+'/thumbnail',stream=True)
@@ -912,6 +956,40 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         engine.wake.set()
         return jsonify(ok=True,message='Collection monitoring '+('enabled.' if enabled else 'paused. Existing requests are kept.'))
 
+    @app.get('/api/admin/request-members')
+    @administrator
+    def request_members():
+        search=request.args.get('q','')[:100]
+        rows=db().execute("""SELECT id, display_name FROM gather_user
+            WHERE disabled=0 AND merged_into IS NULL AND (can_request=1 OR is_admin=1)
+            AND EXISTS(SELECT 1 FROM gather_user actor WHERE actor.id=? AND actor.is_admin=1 AND actor.disabled=0 AND actor.merged_into IS NULL)
+            AND id<>? AND instr(lower(display_name),lower(?))>0
+            ORDER BY display_name COLLATE NOCASE,id LIMIT 51""",(account().id,account().id,search)).fetchall()
+        return jsonify(items=[{'id':r[0],'name':r[1]} for r in rows[:50]],more=len(rows)>50)
+
+    @app.post('/api/admin/catalog/<int:identity>/request-for')
+    @administrator
+    def request_for_member(identity):
+        body=request.get_json()
+        if not isinstance(body,dict) or set(body)!={'memberId'} or type(body['memberId']) is not int:
+            raise ValueError('Choose one member.')
+        item=catalog_item(identity)
+        if item.get('provider')=='free-source':
+            raise ValueError('The member must confirm the publisher terms for this edition.')
+        # Library.request rechecks both identities inside the same write transaction.
+        recipient=Principal(body['memberId'],can_request=True)
+        from storiesonhand_core.request_policy import fresh_rating
+        checked=item
+        if g.content_policies.needs_rating(g.content_policies.get(recipient.id),item) and not fresh_rating(item):
+            try:checked=catalogs.details(dict(item))
+            except CatalogUnavailable:raise ValueError('A current US rating is required for this request. Try again when the catalog is available.') from None
+        request_id=g.library.request(recipient,identity,requested_by=account(),checked_ratings=checked)
+        engine.wake.set()
+        from storiesonhand_core.request_policy import state as approval_state
+        status=approval_state(db(),request_id)
+        return jsonify(id=request_id,status=status,
+                       message='Request saved for this member.' if status=='approved' else 'Request is '+status+'.'),201
+
     @app.post('/api/requests')
     @authenticated
     def save_request():
@@ -941,12 +1019,18 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
             for key,collection in (('profileId','profiles'),('folderId','folders')):
                 if options.get(key) is not None and (type(options[key]) is not int or options[key] not in [row['id'] for row in choices[collection]]):raise ValueError('Choose an approved profile or folder.')
+        if 'chapterSelection' in body:
+            binding=metadata.get('nativeSource') or {}
+            if body['chapterSelection'] is None or binding.get('source') not in config.get('native_reading_sources',[]):
+                raise ValueError('Choose a chapter range from an enabled built-in reading source.')
         selection=body.get('seasonSelection');policy=None
         if selection is not None:
             try:metadata=catalogs.details(metadata)
             except CatalogUnavailable:raise ValueError('Season information is unavailable. Try again before requesting.') from None
             if not filter_content([metadata]):raise PermissionError()
-            policy=SeasonRequests.validate(selection,metadata)
+            from .video_tools import VideoTools
+            try:policy=SeasonRequests.validate(selection,metadata,episode_page=lambda season,page:VideoTools(catalogs).episodes(metadata,season,page))
+            except CatalogUnavailable:raise ValueError('The episode list is unavailable. Open this season again before requesting.') from None
         with engine.lock:
             if body.get('options'):
                 live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
@@ -957,20 +1041,21 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 chosen={'variant':variant,'profileId':body['options'].get('profileId'),'folderId':body['options'].get('folderId')}
                 if body['options'].get('edition','any')!='any':chosen['edition']=body['options']['edition']
                 if RequestOptions(db()).get(previous['id'])!=chosen:raise ValueError('This variant already has a request. Edit its request options under Requests.')
-            request_id = g.library.request(account(), identity,variant=variant)
+            request_id = g.library.request(account(), identity,variant=variant,chapter_selection=body.get('chapterSelection'),season_policy=policy)
             if previous is None:engine.remember_start_mode(db(),request_id,manual)
             if 'options' in body and previous is None:
                 from storiesonhand_core.request_options import RequestOptions
                 RequestOptions(db()).save(account(),request_id,dict(body['options'],variant=variant))
             with db():
                 db().execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (request_id,))
-                if policy:
-                    whole=bool(previous and SeasonRequests(db()).get(request_id) is None)
-                    SeasonRequests(db()).merge(request_id,policy,existing_whole=whole)
             enabled=downloads_enabled()
             from storiesonhand_core.request_policy import allowed
             approved=allowed(db(),request_id)
-            if enabled and approved:engine.enqueue(request_id,dict(metadata,catalogId=identity),manual=manual)
+            # Existing subscriptions need their new scope immediately, even when
+            # the acquisition worker is paused. Enqueue only records subscriptions.
+            revise=bool(previous and (body.get('chapterSelection') is not None or policy) and
+                        db().execute('SELECT 1 FROM job_subscription WHERE request_id=? LIMIT 1',(request_id,)).fetchone())
+            if approved and (enabled or revise):engine.enqueue(request_id,dict(metadata,catalogId=identity),manual=manual)
         if not approved:
             from storiesonhand_core.request_policy import state as approval_state
             status=approval_state(db(),request_id)
@@ -1004,6 +1089,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             row.update(cover=f'/api/catalog/{metadata[1]}/cover' if lazy_artwork else item.get('cover'), destination=LibraryDelivery(config).request_library(db(),row['id'],item),authors=item.get('authors', []),**request_summary(row['id'],item))
             row.update(request_dates(row['id'],row['created_at']))
             if item['kind'] in ('tv','anime'):row['seasonSelection']=SeasonRequests(db()).get(row['id'])
+            elif item['kind'] in ('manga','manhwa','webtoon'):
+                chapter_policy=chapter_scope.get(db(),row['id'])
+                if chapter_policy:row['chapterRanges']=chapter_policy['ranges']
             own=row.get('owner_id')==principal.id
             if not principal.is_admin:
                 row.pop('owner',None);row.pop('owner_id',None)
@@ -1060,7 +1148,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             item=json.loads(row['metadata'])
             if kind and kind not in item.get('categories',[item['kind']]):continue
             if not filter_content([item]):continue
-            displayed=remember([item])[0]
+            visible=remember([item])
+            if not visible:raise PermissionError()
+            displayed=visible[0]
             own=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=?',(principal.id,row['id'])).fetchone()
             states={v[0] for v in db().execute('SELECT state FROM acquisition_job WHERE catalog_id=? AND detached=0',(row['id'],))}
             public_state='available' if displayed['availability']=='available' else 'partial' if displayed['inLibrary'] else next((s for s in ('downloading','importing','searching','queued') if s in states),'requested')
@@ -1256,6 +1346,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        serviceLinks=service_links(),
                        catalogs={'movies': bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
                        searchConnector={'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
+                       movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
                        releaseFeedEnabled=Jobs(db()).feed_enabled(),
                        releaseFeedStatus=json.loads((db().execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone() or ['{}'])[0]),
@@ -1279,6 +1370,28 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/admin/migration/seerr/<plan>')
     @administrator
     def history_status(plan):return jsonify(migration.status(account().id,plan))
+
+    from storiesonhand_core import release_timing, movie_availability
+
+    @app.post('/api/admin/movie-window')
+    @administrator
+    def movie_window():
+        settings = movie_availability.validate(request.get_json())
+        with db():
+            db().execute('BEGIN IMMEDIATE')
+            if settings != movie_availability.policy(db()):
+                db().execute("INSERT INTO engine_setting VALUES('movie-window',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                             (json.dumps(settings),))
+                release_timing.wake_waiters(db(),reason='window')
+        engine.wake.set()
+        return jsonify(message='Movie release window saved.')
+
+    @app.post('/api/admin/release-delays')
+    @administrator
+    def release_delays():
+        release_timing.save(db(), request.get_json())
+        engine.wake.set()
+        return jsonify(message='Release waiting periods saved.')
 
     @app.post('/api/admin/download-preference')
     @administrator
@@ -1813,6 +1926,18 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def update_folder(identity):
         return jsonify(library_setup.save_folder(db(),account(),request.get_json(silent=True),identity=identity))
+
+    @app.post('/api/admin/folders/profiles/preview')
+    @administrator
+    def preview_folder_profiles():
+        from .folder_profiles import FolderProfiles
+        return jsonify(FolderProfiles(db()).preview(account().id,request.get_json(silent=True)))
+
+    @app.post('/api/admin/folders/profiles/apply')
+    @administrator
+    def apply_folder_profiles():
+        from .folder_profiles import FolderProfiles
+        return jsonify(FolderProfiles(db()).apply(account().id,request.get_json(silent=True)))
 
     @app.post('/api/admin/profiles/import')
     @administrator
