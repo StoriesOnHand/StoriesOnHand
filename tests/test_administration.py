@@ -48,6 +48,28 @@ class LocalInvitationTests(AdministrationFixture):
         session=client.get('/api/session',base_url=self.config['public_url']).json
         return client,{'X-CSRF-Token':session['csrf']}
 
+    def test_pending_list_never_reveals_codes_and_revocation_is_versioned(self):
+        route='/api/admin/local-invitations'
+        data={'username':'fictional-pending','displayName':'Fictional pending member'}
+        first=self.post(1,route,data).json
+        self.assertEqual(self.get(self.member,route).status_code,403)
+        listed=self.get(1,route)
+        self.assertIn('no-store',listed.headers['Cache-Control'])
+        self.assertNotIn(first['code'],listed.get_data(as_text=True))
+        self.assertEqual(listed.json['items'][0]['expiresAt'],first['expiresAt'])
+        request={'username':first['username'],'expiresAt':first['expiresAt']}
+        self.assertEqual(self.post(1,route+'/revoke',request,False).status_code,403)
+        recent=self.post(1,route,data).json
+        self.assertEqual(self.post(1,route+'/revoke',request).status_code,400)
+        request['expiresAt']=recent['expiresAt']
+        self.assertEqual(self.post(self.member,route+'/revoke',request).status_code,403)
+        self.assertEqual(self.post(1,route+'/revoke',request).status_code,200)
+        self.assertEqual(self.get(1,route).json['items'],[])
+        client,headers=self.guest()
+        self.assertEqual(client.post('/api/auth/local-invitation',
+            json={'code':recent['code'],'password':'fictional-unused-password'},headers=headers,
+            base_url=self.config['public_url']).status_code,400)
+
     def test_member_accepts_once_and_can_sign_in_without_media_account(self):
         route='/api/admin/local-invitations'
         details={'username':'Fictional-Member','displayName':'Fictional local member'}

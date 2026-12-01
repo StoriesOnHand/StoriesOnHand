@@ -603,6 +603,18 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         response.headers['Cache-Control']='no-store'
         return response,201
 
+    @app.get('/api/admin/local-invitations')
+    @administrator
+    def list_local_invitations():
+        response=jsonify(items=local_accounts().pending(account()))
+        response.headers['Cache-Control']='no-store'
+        return response
+
+    @app.post('/api/admin/local-invitations/revoke')
+    @administrator
+    def revoke_local_invitation():
+        return jsonify(local_accounts().revoke(account(),request.get_json(silent=True)))
+
     @app.post('/api/auth/local-invitation')
     def accept_local_invitation():
         if load_user():return jsonify(message='Sign out before accepting an invitation.'),409

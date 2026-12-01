@@ -45,6 +45,27 @@ class LocalAccounts:
         self.owner_name=owner_name.casefold()
         self.duration=duration
 
+    def pending(self, actor):
+        if not live_admin(self.db,actor.id):raise PermissionError('Only active administrators can manage invitations.')
+        return [{'username':row[0],'displayName':row[1],'expiresAt':row[2],'reset':row[3] is not None}
+                for row in self.db.execute('''SELECT i.username,i.display_name,i.expires,i.reset_user
+                    FROM local_invitation i JOIN gather_user u ON u.id=i.actor_id
+                    WHERE i.expires>? AND u.is_admin=1 AND u.disabled=0 AND u.merged_into IS NULL
+                    ORDER BY i.expires,i.username LIMIT 50''',(time.time(),))]
+
+    def revoke(self, actor, body):
+        if (not isinstance(body,dict) or set(body)!={'username','expiresAt'} or
+                not isinstance(body['username'],str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{2,63}',body['username']) or
+                type(body['expiresAt']) not in (float,int) or not 0<body['expiresAt']<2**53):
+            raise ValueError('Choose a pending invitation.')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            if not live_admin(self.db,actor.id):raise PermissionError('Only active administrators can manage invitations.')
+            count=self.db.execute('DELETE FROM local_invitation WHERE username=? AND expires=? AND expires>?',
+                                  (body['username'].casefold(),body['expiresAt'],time.time())).rowcount
+            if count!=1:raise ValueError('This code expired, was used or was replaced. Refresh the list.')
+        return {'message':'Code revoked. Existing accounts and passwords were not changed.'}
+
     def invite(self, actor, body):
         if not isinstance(body,dict) or set(body)-{'username','displayName','reset'} or type(body.get('reset',False)) is not bool:
             raise ValueError('Check the invitation details.')
