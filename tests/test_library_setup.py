@@ -22,6 +22,7 @@ class LibrarySetupHttpTests(unittest.TestCase):
 
     def test_folder_setup_requires_admin_and_csrf(self):
         self.assertEqual(self.get('/api/admin/library/setup').status_code,401)
+        self.assertEqual(self.post('/api/admin/library/move/preview',{}).status_code,401)
         self.login();self.assertEqual(self.get('/api/admin/library/setup').status_code,200)
         self.assertEqual(self.client.post('/api/admin/library/setup/preview',json={},base_url='https://gather.test').status_code,403)
         with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
@@ -56,6 +57,29 @@ class LibrarySetupHttpTests(unittest.TestCase):
         self.assertFalse((root/'Movies').exists())
         self.assertEqual(self.post('/api/admin/library/setup/apply',{'planId':new.json['id'],'selected':[0,1]}).status_code,200)
         self.assertTrue((root/'Movies').is_dir());self.assertEqual(fixture.read_bytes(),b'preserved fixture')
+
+
+class LibraryMovePreviewTests(unittest.TestCase):
+    def test_counts_conflicts_and_bytes_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            source,destination=root/'source',root/'destination'
+            for folder in (source,destination):
+                (folder/'Fictional Title').mkdir(parents=True)
+            (source/'Fictional Title'/'movie.mkv').write_bytes(b'fictional movie')
+            (source/'Fictional Title'/'sub.srt').write_bytes(b'fictional subtitles')
+            existing=destination/'Fictional Title'/'movie.mkv'
+            existing.write_bytes(b'different fictional movie')
+            plan=LibrarySetup._inspect_move(source,destination)
+            self.assertEqual(plan['files'],2)
+            self.assertEqual(plan['bytes'],len(b'fictional moviefictional subtitles'))
+            self.assertEqual(plan['conflicts'],1)
+            self.assertEqual(plan['examples'],['Fictional Title/movie.mkv'])
+            self.assertFalse(plan['limited'])
+            self.assertTrue(plan['sameFilesystem'])
+            self.assertEqual(existing.read_bytes(),b'different fictional movie')
+            self.assertFalse((destination/'Fictional Title'/'sub.srt').exists())
+            self.assertTrue(LibrarySetup._inspect_move(source,destination,entry_limit=1)['limited'])
 
 
 @unittest.skipUnless(os.name=='posix','Folder delivery uses Linux container paths')

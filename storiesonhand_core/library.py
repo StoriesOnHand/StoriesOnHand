@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS request (
  catalog_id INTEGER NOT NULL REFERENCES catalog(id),
  created_at TEXT NOT NULL,
  variant TEXT NOT NULL DEFAULT 'standard' CHECK(variant IN ('standard','4k')),
- UNIQUE(owner_id, catalog_id, variant)
+ edition TEXT NOT NULL DEFAULT 'any',
+ UNIQUE(owner_id, catalog_id, variant, edition)
 );
 CREATE TABLE IF NOT EXISTS collection_request(
  id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,source_ref TEXT NOT NULL,
@@ -91,29 +92,53 @@ class Library:
         from .request_policy import SCHEMA as POLICY_SCHEMA
         from .notifications import SCHEMA as NOTIFICATION_SCHEMA
         self.db.executescript(SCHEMA+POLICY_SCHEMA+NOTIFICATION_SCHEMA+chapter_scope.SCHEMA)
-        if 'variant' not in {row[1] for row in self.db.execute('PRAGMA table_info(request)')}:
-            # Rebuild only this table: IDs and every referencing table stay intact.
-            self.db.execute('PRAGMA foreign_keys=OFF')
-            try:
-                self.db.execute('BEGIN IMMEDIATE')
-                # Another worker may have completed this upgrade while this
-                # connection waited for the writer lock. Never rebuild it twice.
-                if 'variant' not in {row[1] for row in self.db.execute('PRAGMA table_info(request)')}:
-                    objects=[r[0] for r in self.db.execute("SELECT sql FROM sqlite_master WHERE tbl_name='request' AND type IN ('index','trigger') AND sql IS NOT NULL")]
-                    self.db.execute("CREATE TABLE request_variant_migration(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL CHECK(owner_id>0),catalog_id INTEGER NOT NULL REFERENCES catalog(id),created_at TEXT NOT NULL,variant TEXT NOT NULL DEFAULT 'standard' CHECK(variant IN ('standard','4k')),UNIQUE(owner_id,catalog_id,variant))")
-                    self.db.execute('INSERT INTO request_variant_migration(id,owner_id,catalog_id,created_at) SELECT id,owner_id,catalog_id,created_at FROM request')
-                    self.db.execute('DROP TABLE request');self.db.execute('ALTER TABLE request_variant_migration RENAME TO request')
-                    for sql in objects:self.db.execute(sql)
-                    if self.db.execute('PRAGMA foreign_key_check').fetchone():raise ValueError('The request schema could not be upgraded without preserving its references.')
-                self.db.commit()
-            except Exception:self.db.rollback();raise
-            finally:self.db.execute('PRAGMA foreign_keys=ON')
+        if 'edition' not in {row[1] for row in self.db.execute('PRAGMA table_info(request)')}:
+            self._upgrade_request_editions()
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO library_schema_feature VALUES('request-variants',1)")
             self.db.execute("INSERT OR IGNORE INTO request_approval(request_id,state) SELECT id,'approved' FROM request")
         with self.db:self.db.execute('''INSERT OR IGNORE INTO reading_collection_monitor(group_id)
             SELECT g.id FROM collection_request g JOIN catalog c ON c.id=g.root_catalog_id
             WHERE c.kind IN ('book','audiobook') AND (g.source_ref LIKE 'hardcover:series:%' OR g.source_ref LIKE 'hardcover:author:%')''')
+
+    def _upgrade_request_editions(self):
+        from .video_editions import EDITIONS
+
+        self.db.execute('PRAGMA foreign_keys=OFF')
+        try:
+            self.db.execute('BEGIN IMMEDIATE')
+            columns={row[1] for row in self.db.execute('PRAGMA table_info(request)')}
+            if 'edition' in columns:
+                self.db.commit()
+                return
+            objects=[row[0] for row in self.db.execute(
+                "SELECT sql FROM sqlite_master WHERE tbl_name='request' AND type IN ('index','trigger') AND sql IS NOT NULL")]
+            self.db.execute("""CREATE TABLE request_edition_migration(
+                id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL CHECK(owner_id>0),
+                catalog_id INTEGER NOT NULL REFERENCES catalog(id), created_at TEXT NOT NULL,
+                variant TEXT NOT NULL DEFAULT 'standard' CHECK(variant IN ('standard','4k')),
+                edition TEXT NOT NULL DEFAULT 'any', UNIQUE(owner_id,catalog_id,variant,edition))""")
+            quality='variant' if 'variant' in columns else "'standard'"
+            self.db.execute(f"""INSERT INTO request_edition_migration(id,owner_id,catalog_id,created_at,variant)
+                SELECT id,owner_id,catalog_id,created_at,{quality} FROM request""")
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='request_options'").fetchone():
+                for identity, settings in self.db.execute("""SELECT o.request_id,o.settings FROM request_options o
+                    JOIN request r ON r.id=o.request_id JOIN catalog c ON c.id=r.catalog_id WHERE c.kind='movie'"""):
+                    edition=json.loads(settings).get('edition','any')
+                    if edition in EDITIONS and edition!='any':
+                        self.db.execute('UPDATE request_edition_migration SET edition=? WHERE id=?',(edition,identity))
+            self.db.execute('DROP TABLE request')
+            self.db.execute('ALTER TABLE request_edition_migration RENAME TO request')
+            for sql in objects:
+                self.db.execute(sql)
+            if self.db.execute('PRAGMA foreign_key_check').fetchone():
+                raise ValueError('The request schema could not be upgraded without preserving its references.')
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        finally:
+            self.db.execute('PRAGMA foreign_keys=ON')
 
     def _request_actor(self,principal):
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='gather_user'").fetchone():
@@ -230,11 +255,16 @@ class Library:
                                 [(collection_id, member, position) for position, member in enumerate(members)])
         return collection_id
 
-    def request(self, principal: Principal, catalog_id: int, *, variant='standard', chapter_selection=None, requested_by=None, checked_ratings=None, season_policy=None) -> int:
+    def request(self, principal: Principal, catalog_id: int, *, variant='standard', edition='any', video_options=None, chapter_selection=None, requested_by=None, checked_ratings=None, season_policy=None) -> int:
         if not (principal.can_request or principal.is_admin):
             raise PermissionError('Requests are disabled for this account')
         from .request_policy import reserve,register,check_actor_content
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
+        from .video_editions import EDITIONS
+        if not isinstance(edition,str) or edition not in EDITIONS:raise ValueError('Choose a supported movie edition.')
+        if edition!='any':
+            row=self.db.execute('SELECT kind FROM catalog WHERE id=?',(catalog_id,)).fetchone()
+            if not principal.is_admin or not row or row[0]!='movie':raise PermissionError('Only administrators can request a specific movie edition.')
         if variant=='4k':
             row=self.db.execute('SELECT kind FROM catalog WHERE id=?',(catalog_id,)).fetchone()
             if not row or row[0] not in ('movie','tv','anime'):raise ValueError('4K variants require a video title.')
@@ -250,12 +280,17 @@ class Library:
                 check_delegated_title(self.db,catalog_id,actor,principal,checked_ratings)
                 check_actor_content(self.db, actor, [catalog_id])
             principal=self._request_actor(principal)
+            if edition!='any' and not principal.is_admin:raise PermissionError('Administrator access is required.')
             check_actor_content(self.db,principal,[catalog_id])
-            existing = self.db.execute('SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(principal.id,catalog_id,variant)).fetchone() if chapter_selection is not None or season_policy is not None or requested_by is not None else None
-            pending=reserve(self.db,principal,[catalog_id],variant=variant)
-            self.db.execute('INSERT INTO request(owner_id,catalog_id,created_at,variant) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',
-                            (principal.id, catalog_id, datetime.now(timezone.utc).isoformat(),variant))
-            identity=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(principal.id,catalog_id,variant)).fetchone()[0]
+            existing=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',
+                                     (principal.id,catalog_id,variant,edition)).fetchone()
+            pending=reserve(self.db,principal,[catalog_id],variant=variant,edition=edition)
+            self.db.execute('INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
+                            (principal.id, catalog_id, datetime.now(timezone.utc).isoformat(),variant,edition))
+            identity=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(principal.id,catalog_id,variant,edition)).fetchone()[0]
+            if video_options is not None:
+                from .request_options import RequestOptions
+                RequestOptions(self.db).initial(principal,identity,catalog_id,variant,edition,video_options,existing=bool(existing))
             if season_policy is not None:
                 from .seasons import SCHEMA as TV_SCOPE_SCHEMA, SeasonRequests
                 # Schema creation stays in the same transaction as the initial request.
@@ -294,10 +329,10 @@ class Library:
             self.db.executemany('INSERT INTO request(owner_id,catalog_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING',
                                 [(principal.id, member['catalog_id'], timestamp) for member in members])
             for member in members:
-                identity=self.db.execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(principal.id,member['catalog_id'])).fetchone()[0]
+                identity=self.db.execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(principal.id,member['catalog_id'])).fetchone()[0]
                 register(self.db,identity,pending)
         return [row['id'] for row in self.db.execute('''SELECT r.id FROM request r JOIN collection_member m
-                ON r.catalog_id=m.catalog_id WHERE r.owner_id=? AND r.variant='standard' AND m.collection_id=? ORDER BY m.position''',
+                ON r.catalog_id=m.catalog_id WHERE r.owner_id=? AND r.variant='standard' AND r.edition='any' AND m.collection_id=? ORDER BY m.position''',
                 (principal.id, collection_id))]
 
     def requests(self, principal: Principal, *, owner_id: int | None = None,
@@ -307,7 +342,7 @@ class Library:
             raise PermissionError('You cannot view another account request history')
         if kind is not None and kind not in KINDS:
             raise ValueError('Unsupported media kind')
-        return [dict(row) for row in self.db.execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,c.kind,c.title,
+        return [dict(row) for row in self.db.execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,r.edition,c.kind,c.title,
                 c.provider,c.provider_id FROM request r JOIN catalog c ON c.id=r.catalog_id
                 WHERE r.owner_id=? AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''', (owner, kind, kind, kind))]
 
@@ -340,9 +375,9 @@ class Library:
             self.db.executemany('INSERT INTO collection_member VALUES(?,?,?)',[(collection,identity,position) for position,identity in enumerate(all_members)])
             request_ids=[];stamp=datetime.now(timezone.utc).isoformat()
             for identity in all_members:
-                previous=self.db.execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(principal.id,identity)).fetchone()
-                self.db.execute('INSERT INTO request(owner_id,catalog_id,created_at) VALUES(?,?,?) ON CONFLICT(owner_id,catalog_id,variant) DO NOTHING',(principal.id,identity,stamp))
-                request_id=self.db.execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(principal.id,identity)).fetchone()[0]
+                previous=self.db.execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(principal.id,identity)).fetchone()
+                self.db.execute('INSERT INTO request(owner_id,catalog_id,created_at) VALUES(?,?,?) ON CONFLICT(owner_id,catalog_id,variant,edition) DO NOTHING',(principal.id,identity,stamp))
+                request_id=self.db.execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(principal.id,identity)).fetchone()[0]
                 register(self.db,request_id,pending)
                 self.db.execute('INSERT INTO collection_request_member VALUES(?,?,?) ON CONFLICT DO NOTHING',(group,request_id,int(previous is None)))
                 request_ids.append(request_id)

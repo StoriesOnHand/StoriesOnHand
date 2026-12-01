@@ -91,3 +91,39 @@ body.cine .request-row.has-transfers { border-color:#97beff50;box-shadow:inset 2
   body.cine .request-row.has-transfers {grid-template-columns:64px minmax(0,1fr);align-items:start;}
   body.cine .request-row.has-transfers .request-cover {width:64px;height:90px;}
 }
+
+/* Shared surfaces for management views. Media artwork and dense rows stay sharp. */
+body.cine :is(.setup-panel,.activity-panel,.connection-card,.profile-card,.user-card,.library-collection,.issue-row,.empty) {
+  background:var(--workspace-surface);
+  border:1px solid var(--workspace-line);
+  border-radius:15px;
+  box-shadow:inset 0 1px #e1edff10;
+  min-width:0;
+}
+body.cine :is(.setup-panel,.activity-panel) > :is(.panel-heading,summary) {
+  border-color:var(--workspace-line);
+}
+body.cine :is(.activity-job-row,.activity-history-row,.problem-card,.notification-row) {
+  border-color:var(--workspace-line);
+  background:#0b14234f;
+}
+body.cine dialog:is(#detail-dialog,#help-dialog) {
+  max-width:calc(100vw - 24px);
+  border:1px solid #accaff45;
+  background:linear-gradient(158deg,#23354c,#101a29 65%);
+  box-shadow:inset 0 1px #cddfff20,0 22px 60px #060b13a6;
+}
+body.cine .library-collection:is(:hover,:focus-visible) { border-color:#adc7f37d; }
+.library-move-panel { margin:16px 0; }
+.library-move-panel > summary { cursor:pointer; padding:14px 18px; font-weight:650; }
+.library-move-panel[open] > summary { border-bottom:1px solid; }
+.library-move-results:not(:empty) { margin-top:16px; padding:12px 14px; border-radius:10px; background:#0b142366; }
+.library-move-results code { overflow-wrap:anywhere; }
+@media (max-width:760px) {
+  body.cine .library-move-panel .folder-form { grid-template-columns:minmax(0,1fr); }
+  body.cine .library-move-panel select { width:100%; min-width:0; }
+}
+@media (prefers-reduced-transparency:reduce) {
+  body.cine :is(.setup-panel,.activity-panel,.connection-card,.profile-card,.user-card,.library-collection,.issue-row,.empty),
+  body.cine dialog:is(#detail-dialog,#help-dialog) { background:#182332; }
+}

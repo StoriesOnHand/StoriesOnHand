@@ -682,6 +682,9 @@ class Engine:
             requested=item.get('_requestOptions',{});folder_id=requested.get('folderId')
             destination=db.execute('SELECT path FROM library_folder WHERE id=? AND kind=?',(folder_id,item['kind'])).fetchone() if folder_id else None
             def matches_options(path):
+                if item['kind']=='movie':
+                    from storiesonhand_core.video_editions import matches as edition_matches
+                    if not edition_matches(path.stem,item):return False
                 if folder_id and (not destination or not path.resolve().is_relative_to(Path(destination[0]).resolve())):return False
                 # A media server match establishes identity/resolution, never an
                 # administrator's selected source/custom-format quality profile.

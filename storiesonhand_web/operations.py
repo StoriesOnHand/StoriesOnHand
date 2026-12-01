@@ -407,7 +407,7 @@ class ImportLists:
                     item = self.catalogs.video(details, media)
                     if not item:counts['skipped'] += 1;continue
                     identity = library.catalog(kind=item['kind'], provider=item['provider'], provider_id=item['providerId'], title=item['title'], metadata=item)
-                    if db.execute("SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'", (principal.id, identity)).fetchone():
+                    if db.execute("SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'", (principal.id, identity)).fetchone():
                         counts['existing'] += 1;continue
                     with self.engine.lock:
                         # This connection-local trigger runs inside Library.request's

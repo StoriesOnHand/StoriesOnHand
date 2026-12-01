@@ -13,12 +13,14 @@ class RequestOptions:
         row=self.db.execute('SELECT settings FROM request_options WHERE request_id=?',(request_id,)).fetchone()
         if row:return json.loads(row[0])
         columns={r[1] for r in self.db.execute('PRAGMA table_info(request)')}
-        variant=self.db.execute('SELECT variant FROM request WHERE id=?',(request_id,)).fetchone() if 'variant' in columns else None
-        return {'variant':variant[0] if variant else 'standard','profileId':None,'folderId':None}
+        selection=self.db.execute('SELECT variant,edition FROM request WHERE id=?',(request_id,)).fetchone() if 'edition' in columns else None
+        value={'variant':selection[0] if selection else 'standard','profileId':None,'folderId':None}
+        if selection and selection[1]!='any':value['edition']=selection[1]
+        return value
 
     def snapshot(self,request_id):
         value=self.get(request_id)
-        return value if value['variant']=='4k' or self.db.execute('SELECT 1 FROM request_options WHERE request_id=?',(request_id,)).fetchone() else None
+        return value if value['variant']=='4k' or 'edition' in value or self.db.execute('SELECT 1 FROM request_options WHERE request_id=?',(request_id,)).fetchone() else None
 
     def fingerprint(self,request_id):
         value=self.snapshot(request_id)
@@ -38,6 +40,29 @@ class RequestOptions:
                 'editions':[{'id':key,'name':name} for key,name in EDITIONS.items()] if row[0]=='movie' else [],
                 'profiles':[{'id':p['id'],'name':p['name']} for p in profiles.all() if row[0] in p['mediaTypes']],
                 'folders':[{'id':f['id'],'name':f['name']} for f in profiles.folders() if f['kind']==row[0] and not f['scanOnly']]}
+
+    def initial(self,principal,request_id,catalog_id,variant,edition,body,*,existing):
+        """Persist initial routing in the same transaction as the request."""
+        from .profiles import scan_only_folder
+
+        kind=self.db.execute('SELECT kind FROM catalog WHERE id=?',(catalog_id,)).fetchone()[0]
+        if kind not in ('movie','tv','anime'):raise ValueError('Request options apply to video titles.')
+        if body and not principal.is_admin:raise PermissionError('Only administrators can choose advanced request options.')
+        profile_id,folder_id=body.get('profileId'),body.get('folderId')
+        value={'variant':variant,'profileId':profile_id,'folderId':folder_id}
+        if edition!='any':value['edition']=edition
+        if existing:
+            if self.get(request_id)!=value:
+                raise ValueError('There is already a request for this quality and cut. Edit it under Requests.')
+            return
+        if profile_id is not None:
+            profile=self.db.execute('SELECT media_types FROM quality_profile WHERE id=?',(profile_id,)).fetchone()
+            if not profile or kind not in json.loads(profile[0]):raise ValueError('Choose an approved quality profile.')
+        if folder_id is not None:
+            folder=self.db.execute('SELECT kind FROM library_folder WHERE id=?',(folder_id,)).fetchone()
+            if not folder or folder[0]!=kind or scan_only_folder(self.db,folder_id):
+                raise ValueError('Choose an import-enabled library folder.')
+        self.db.execute('INSERT INTO request_options VALUES(?,?)',(request_id,json.dumps(value,sort_keys=True)))
 
     def save(self,principal,request_id,body):
         row=self.db.execute('SELECT r.owner_id,r.variant,c.kind FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id=?',(request_id,)).fetchone()
@@ -91,6 +116,12 @@ class RequestOptions:
                 if not folder or folder[0]!=row[2] or scan_only_folder(self.db,value['folderId']):raise ValueError('The selected folder changed. Refresh before saving.')
             if self.db.execute("SELECT 1 FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND (j.client_id IS NOT NULL OR j.state IN ('available','submitting','uncertain','downloading','importing'))",(request_id,)).fetchone():
                 raise ValueError('Options cannot change after a download starts or a copy is available. Use a separate variant request.')
+            if edition!=latest.get('edition','any'):
+                duplicate=self.db.execute('''SELECT 1 FROM request candidate JOIN request original
+                    ON candidate.owner_id=original.owner_id AND candidate.catalog_id=original.catalog_id
+                    AND candidate.variant=original.variant WHERE original.id=? AND candidate.edition=?''',(request_id,edition)).fetchone()
+                if duplicate:raise ValueError('There is already a request for this quality and movie cut.')
+                self.db.execute('UPDATE request SET edition=? WHERE id=?',(edition,request_id))
             self.db.execute('INSERT INTO request_options VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET settings=excluded.settings',(request_id,json.dumps(value,sort_keys=True)))
             # Old queued subscriptions cannot keep acquiring under obsolete options.
             self.db.execute('DELETE FROM job_subscription WHERE request_id=?',(request_id,))

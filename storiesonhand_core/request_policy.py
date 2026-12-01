@@ -53,7 +53,7 @@ def save(db,principal,owner_id,value):
     return settings(db,owner_id)
 
 
-def reserve(db,principal,catalog_ids,*,variant='standard'):
+def reserve(db,principal,catalog_ids,*,variant='standard',edition='any'):
     """Caller holds BEGIN IMMEDIATE. Count every new collection member once.
 
     The rolling ledger survives deletion; imported old history is not charged.
@@ -61,7 +61,7 @@ def reserve(db,principal,catalog_ids,*,variant='standard'):
     """
     identities=list(dict.fromkeys(catalog_ids));pending=[];counts={};stamp=time.time()
     for identity in identities:
-        if db.execute('SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(principal.id,identity,variant)).fetchone():continue
+        if db.execute('SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(principal.id,identity,variant,edition)).fetchone():continue
         row=db.execute('SELECT kind FROM catalog WHERE id=?',(identity,)).fetchone()
         if not row:raise ValueError('Choose cataloged titles before requesting.')
         pending.append((identity,row[0]));counts[row[0]]=counts.get(row[0],0)+1
