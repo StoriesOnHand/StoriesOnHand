@@ -92,21 +92,31 @@
   /* Status micro-pills                                                 */
   /* ------------------------------------------------------------------ */
   function statusOf(item) {
-    const live = queued.get(item.catalogId);
+    const live = queued.get(Number(item.catalogId));
+    if (item.inLibrary && item.availability !== 'partial') return {kind: 'available'};
     if (live && ACTIVE.includes(live.state)) return {kind: 'downloading', progress: live.state === 'downloading' ? live.progress : null, state: live.state};
-    if (item.inLibrary) return {kind: item.availability === 'partial' ? 'partial' : 'available'};
+    if (item.inLibrary) return {kind: 'partial'};
+    if (live?.state === 'pending' || item.state === 'pending') return {kind: 'pending'};
     if (item.requestedGlobally) return {kind: 'requested'};
     return null;
   }
+  function statusLabel(status, compact = false) {
+    if (!status) return '';
+    if (status.kind === 'available') return compact ? 'Ready' : 'In your library';
+    if (status.kind === 'partial') return compact ? 'Partly ready' : 'Partly in your library';
+    if (status.kind === 'requested') return 'Requested';
+    if (status.kind === 'pending') return compact ? 'Pending' : 'Awaiting approval';
+    const label = STATE_LABELS[status.state] || 'In progress';
+    return status.progress != null ? `${label} ${Math.round(status.progress)}%` : label;
+  }
   function pill(status, compact = false) {
     if (!status) return '';
-    let label;
-    if (status.kind === 'available') label = compact ? 'Ready' : 'In your library';
-    else if (status.kind === 'partial') label = compact ? 'Partly ready' : 'Partly in your library';
-    else if (status.kind === 'requested') label = 'Requested';
-    else if (status.kind === 'pending') label = compact ? 'Pending' : 'Awaiting approval';
-    else label = status.progress != null ? (compact ? '' : (STATE_LABELS[status.state] || 'Downloading') + ' ') + Math.round(status.progress) + '%' : (STATE_LABELS[status.state] || 'In progress');
+    const label = statusLabel(status, compact);
     return `<span class="cine-pill cine-pill-${status.kind}"><span class="cine-dot" aria-hidden="true"></span>${escape(label)}</span>`;
+  }
+  function labelCard(button, item, status) {
+    const label = statusLabel(status, true);
+    button.setAttribute('aria-label', `View ${item.title}${label ? ' · ' + label : ''}`);
   }
 
   function enhanceCard(markup, item) {
@@ -120,7 +130,8 @@
     if (poster.querySelector('.destination')) poster.querySelector('.media-kind')?.remove();
     button.querySelector('.requested-badge')?.remove();
     const status = statusOf(item);
-    poster.insertAdjacentHTML('afterbegin', `<span class="cine-card-status">${pill(status, true)}</span>`);
+    button.querySelector('.card-title').insertAdjacentHTML('afterend', `<span class="cine-card-status">${pill(status, true)}</span>`);
+    labelCard(button, item, status);
     const match = matches.get(item.catalogId);
     const facts = [match ? `<b>${Number(match.score)}% match</b>` : '', item.rating ? `<span>★ ${Number(item.rating).toFixed(1)}</span>` : '', item.year ? `<span>${escape(item.year)}</span>` : ''].filter(Boolean).join('<i aria-hidden="true">·</i>');
     poster.insertAdjacentHTML('beforeend', `<span class="cine-scrim" aria-hidden="true"><span class="cine-scrim-facts">${facts}</span><span class="cine-scrim-cta">${status?.kind === 'available' ? 'Open' : status ? 'Details' : '＋ Request'}</span></span>`);
@@ -132,7 +143,14 @@
     document.querySelectorAll('.cine-card[data-title]').forEach((node) => {
       const item = state.cards.get(Number(node.dataset.title));
       const slot = node.querySelector('.cine-card-status');
-      if (item && slot) { const next = pill(statusOf(item), true); if (slot.innerHTML !== next) slot.innerHTML = next; }
+      if (!item || !slot) return;
+      const status = statusOf(item), next = pill(status, true);
+      if (slot.innerHTML !== next) {
+        slot.innerHTML = next;
+        labelCard(node, item, status);
+        const action = node.querySelector('.cine-scrim-cta');
+        if (action) action.textContent = status?.kind === 'available' ? 'Open' : status ? 'Details' : '＋ Request';
+      }
     });
   }
 
@@ -438,7 +456,8 @@
         const rows = [...(data.items || []), ...(data.collections || []).flatMap((group) => group.items || [])];
         queued.clear();
         this.items = rows.filter((row) => ACTIVE.includes(row.state) || row.transfers?.length).sort((a, b) => ACTIVE.indexOf(a.state) - ACTIVE.indexOf(b.state));
-        for (const row of this.items) queued.set(row.catalogId, {state: row.state, progress: Number(row.progress) || 0});
+        for (const row of rows) if (row.state === 'pending') queued.set(Number(row.catalogId), {state: row.state});
+        for (const row of this.items) if (ACTIVE.includes(row.state)) queued.set(Number(row.catalogId), {state: row.state, progress: Number(row.progress) || 0});
         this.paint(data.downloadsEnabled);
         refreshCardPills();
       } catch { /* the pill keeps its last state; next poll retries */ }
