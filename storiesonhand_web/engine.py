@@ -320,7 +320,7 @@ class Engine:
     def item(self,db,job):
         row=db.execute('SELECT metadata FROM catalog WHERE id=?',(job['catalog_id'],)).fetchone()
         item=dict(json.loads(row[0]),catalogId=job['catalog_id'])
-        if item.get('provider')=='tmdb' and item.get('kind') in ('movie','tv','anime'):
+        if item.get('provider')=='tmdb' and item.get('kind') in ('movie','tv','anime') and item.get('destination') in ('Asian Movies','Asian TV'):
             from storiesonhand_core.catalog_tags import video_destination
             item['destination']=video_destination(item)
         policy=json.loads(job['unit']).get('_language')

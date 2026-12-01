@@ -227,11 +227,11 @@ class Library:
             if kind in ('movie','tv','anime') and stored.get('usRatingChecked') and not metadata.get('usRatingChecked'):
                 # Search cards lack certification details. They must not erase
                 # a verified Kids/regular destination while a request is active.
-                for key in ('certification','usRatings','usRatingChecked','usRatingCheckedAt'):
+                for key in ('certification','usRatings','usRatingChecked','usRatingCheckedAt','destination'):
                     if key in stored:metadata[key]=stored[key]
-        if provider=='tmdb' and kind in ('movie','tv','anime') and 'destination' in metadata:
+        if provider=='tmdb' and kind in ('movie','tv','anime') and metadata.get('destination') in ('Asian Movies','Asian TV'):
             from .catalog_tags import video_destination
-            metadata['destination']=video_destination(metadata)
+            metadata['destination']=video_destination(dict(metadata,kind=kind))
         # Preserve identity across covers/titles changing, and separate anime from TV.
         # Batch catalog pages in the caller's transaction. Ordinary callers
         # retain the original automatic-commit behavior.

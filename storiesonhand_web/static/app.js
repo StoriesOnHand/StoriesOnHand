@@ -1114,7 +1114,8 @@ function catalogTagDetails(item){
   for(const id of item.productionCountries||[])tags.push(['Production','production:'+id]);
   for(const id of item.spokenLanguages||[])tags.push(['Spoken language','spoken:'+id]);
   for(const id of item.keywordIds||[])tags.push([item.keywordNames?.[id]||'Keyword','keyword:'+id]);
-  return tags.length?`<details class="title-catalog-tags"><summary>Catalog tags · TMDB</summary><ul>${tags.map(([label,code])=>`<li>${escape(label)} <code>${escape(code)}</code></li>`).join('')}</ul></details>`:'';
+  const route=Object.hasOwn(item,'automaticFolder')?`<p class="subtle">${item.automaticFolder?'Automatic folder · '+escape(item.automaticFolder):'Automatic folder not confirmed yet.'}</p>`:'';
+  return tags.length?`<details class="title-catalog-tags"><summary>Catalog tags · TMDB</summary>${route}<ul>${tags.map(([label,code])=>`<li>${escape(label)} <code>${escape(code)}</code></li>`).join('')}</ul></details>`:'';
 }
 
 function updateSeasonChoice(){

@@ -34,8 +34,9 @@ def scan_only_path(db,path):
 
 def has_routing_rules(db,kind):
     table=db.execute("SELECT sql FROM sqlite_master WHERE name='library_folder'").fetchone()
+    access=" AND id NOT IN (SELECT folder_id FROM library_scan_only)" if db.execute("SELECT 1 FROM sqlite_master WHERE name='library_scan_only'").fetchone() else ''
     return bool(table and 'routing_tags' in table[0] and db.execute(
-        "SELECT 1 FROM library_folder WHERE kind=? AND routing_tags<>'[]' LIMIT 1",(kind,)).fetchone())
+        "SELECT 1 FROM library_folder WHERE kind=? AND routing_tags<>'[]'"+access+" LIMIT 1",(kind,)).fetchone())
 
 def library_folder(db,item):
     """Resolve routing once for delivery, quality and post-provider checks."""

@@ -825,6 +825,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         visible=remember([item])
         if not visible:raise PermissionError()
         item=visible[0]
+        if item['kind'] in ('movie','tv','anime') and config.get('engine',{}).get('import_mode')=='shared-library':
+            from storiesonhand_core.profiles import has_routing_rules,library_folder
+            if has_routing_rules(db(),item['kind']):
+                folder=library_folder(db(),item) if item.get('routingMetadataVerified') else None
+                item['automaticFolder']=folder['name'] if folder else None
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
