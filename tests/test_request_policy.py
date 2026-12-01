@@ -1,5 +1,6 @@
 import copy,json,sqlite3,tempfile,threading,time,unittest
 from pathlib import Path
+from unittest.mock import patch
 from storiesonhand_core.library import Library,Principal
 from storiesonhand_core.accounts import Accounts
 from storiesonhand_core.acquisition import Jobs
@@ -57,6 +58,23 @@ class RequestPolicyTests(unittest.TestCase):
             with ThreadPoolExecutor(2) as pool:
                 results=list(pool.map(submit,ids))
             self.assertEqual(sum(i is not None for i in results),1)
+
+    def test_reservation_uses_the_same_rolling_boundary_as_usage(self):
+        config=copy.deepcopy(policy.DEFAULT)
+        config['weeklyLimits']['book']=1
+        config['periodDays']['book']=3
+        policy.save(self.db,self.admin,0,config)
+        start=1_700_000_000.0
+        with patch('storiesonhand_core.request_policy.time.time',return_value=start):
+            self.library.request(self.member,self.items[0])
+        with patch('storiesonhand_core.request_policy.time.time',return_value=start+3*86400-0.1):
+            self.assertEqual(policy.usage(self.db,self.member.id)['used']['book'],1)
+            with self.assertRaisesRegex(ValueError,'3-day book limit'):
+                self.library.request(self.member,self.items[1])
+        with patch('storiesonhand_core.request_policy.time.time',return_value=start+3*86400):
+            self.assertEqual(policy.usage(self.db,self.member.id)['used']['book'],0)
+            self.library.request(self.member,self.items[1])
+            self.assertEqual(policy.usage(self.db,self.member.id)['used']['book'],1)
 
     def test_collection_budget_is_atomic(self):
         self.configure(2);collection=self.library.collection(title='Fictional series',members=self.items[:3],expected_count=3,source_complete=True)

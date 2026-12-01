@@ -3,6 +3,10 @@ from datetime import datetime,timezone
 
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL REFERENCES catalog(id),created_at TEXT NOT NULL,PRIMARY KEY(user_id,catalog_id));
+CREATE TABLE IF NOT EXISTS reading_shelf(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,name TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS reading_shelf_owner ON reading_shelf(owner_id);
+CREATE TABLE IF NOT EXISTS reading_shelf_title(shelf_id INTEGER NOT NULL REFERENCES reading_shelf(id) ON DELETE CASCADE,
+ catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,PRIMARY KEY(shelf_id,catalog_id));
 CREATE TABLE IF NOT EXISTS blocked_title(ref TEXT PRIMARY KEY,catalog_id INTEGER NOT NULL REFERENCES catalog(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media_issue(id INTEGER PRIMARY KEY,catalog_id INTEGER NOT NULL REFERENCES catalog(id),owner_id INTEGER NOT NULL,type TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'open',body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS issue_comment(id INTEGER PRIMARY KEY,issue_id INTEGER NOT NULL REFERENCES media_issue(id),author_id INTEGER NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL);

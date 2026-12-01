@@ -29,6 +29,9 @@ SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
  selected TEXT,attempts INTEGER NOT NULL DEFAULT 0,due REAL NOT NULL,updated REAL NOT NULL,
  UNIQUE(catalog_id,media,policy));
  CREATE TABLE IF NOT EXISTS subtitle_title_policy(catalog_id INTEGER PRIMARY KEY REFERENCES catalog(id) ON DELETE CASCADE, policy TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS subtitle_exclusion(
+ job_id TEXT NOT NULL REFERENCES subtitle_job(id) ON DELETE CASCADE,provider TEXT NOT NULL,file_id TEXT NOT NULL,
+ PRIMARY KEY(job_id,provider,file_id));
  CREATE INDEX IF NOT EXISTS subtitle_due ON subtitle_job(state,due);
  CREATE TABLE IF NOT EXISTS subtitle_preview(job_id TEXT PRIMARY KEY,identity TEXT NOT NULL,signature TEXT NOT NULL,
  content BLOB NOT NULL,before_sample TEXT NOT NULL,after_sample TEXT NOT NULL,expires REAL NOT NULL);'''
@@ -73,6 +76,39 @@ class Subtitles:
         self.cursor=0;self.offsets={};self.next_scan=0
         with closing(engine.connection()) as db,db:
             db.executescript(SCHEMA)
+
+    @staticmethod
+    def excluded(db, job_id):
+        return {(row[0], row[1]) for row in db.execute(
+            'SELECT provider,file_id FROM subtitle_exclusion WHERE job_id=?', (job_id,))}
+
+    @staticmethod
+    def release_key(candidate):
+        return candidate['provider'], str(candidate['fileId'])
+
+    def exclude(self, db, row, choice):
+        if row['state'] not in ('review','failed') or time.time()-row['updated']>3600:
+            raise ValueError('Search again before skipping a subtitle release.')
+        candidates=json.loads(row['candidates'])
+        target=next((v for v in candidates if v['id']==choice),None)
+        if target is None:
+            raise ValueError('Choose a subtitle from the current search results.')
+        provider,file_id=self.release_key(target)
+        excluded=self.excluded(db,row['id'])
+        if len(excluded)>=100:
+            raise ValueError('This search already skips 100 releases. Restore the skipped releases to start over.')
+        db.execute('INSERT OR IGNORE INTO subtitle_exclusion VALUES(?,?,?)',(row['id'],provider,file_id))
+        excluded.add((provider,file_id))
+        remaining=[v for v in candidates if self.release_key(v) not in excluded]
+        # Rotating the scan identity also invalidates an older worker snapshot.
+        media=json.loads(row['identity'])
+        media['scan']=secrets.token_hex(12)
+        media.pop('timing',None)
+        media.pop('timingConfirmed',None)
+        db.execute('DELETE FROM subtitle_preview WHERE job_id=?',(row['id'],))
+        message='Release skipped. Choose another subtitle.' if remaining else 'All matching releases were skipped. A later search is scheduled.'
+        db.execute('UPDATE subtitle_job SET identity=?,state=?,message=?,selected=NULL,candidates=?,due=? WHERE id=?',
+                   (json.dumps(media),'review' if remaining else 'missing',message,json.dumps(remaining),time.time()+21600,row['id']))
 
     def settings(self,db,catalog_id=None):
         if catalog_id is not None:
@@ -198,6 +234,12 @@ class Subtitles:
                 if signature!=self.signature(db,catalog_id):raise ServiceError('Subtitle preferences changed during the scan. Retry this title.')
                 with db:
                     if db.execute("SELECT count(*) FROM subtitle_job WHERE state IN ('queued','searching','downloading')").fetchone()[0]>=500:raise ServiceError('The subtitle queue is full. Let current work finish before scanning more titles.')
+                    # A replacement encode at the same library path has different
+                    # timing. Reconsider previously skipped releases for that file.
+                    db.execute("""DELETE FROM subtitle_exclusion WHERE job_id IN (
+                        SELECT id FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=?
+                        AND json_extract(identity,'$.fingerprint') IS NOT json(?))""",
+                        (catalog_id,relative,payload,json.dumps(identity['fingerprint'])))
                     db.execute('''INSERT INTO subtitle_job(id,actor_id,catalog_id,media,identity,policy,signature,state,message,due,updated)
                         VALUES(?,?,?,?,?,?,?,'queued','Waiting to search for subtitles.',?,?)
                         ON CONFLICT(catalog_id,media,policy) DO UPDATE SET actor_id=excluded.actor_id,identity=excluded.identity,signature=excluded.signature,state='queued',message=excluded.message,candidates='[]',selected=NULL,attempts=0,due=excluded.due,updated=excluded.updated''',
@@ -289,7 +331,7 @@ class Subtitles:
             with db:db.execute("UPDATE subtitle_job SET state='searching',message='Searching subtitle providers.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
             if row['selected']:
                 candidate=next((v for v in json.loads(row['candidates']) if v['id']==row['selected']),None)
-                if not candidate:raise ValueError('Search again before choosing this subtitle.')
+                if not candidate or self.release_key(candidate) in self.excluded(db,row['id']):raise ValueError('Search again before choosing this subtitle.')
             else:
                 identity=self.identity(db,row,path);self.authorize(db,row)
                 if (not policy['forced'] and policy['hearing']=='any' and
@@ -304,7 +346,17 @@ class Subtitles:
                     return
                 candidates,partial=self.providers.search(identity,policy['language'],hearing=policy['hearing'],forced=policy['forced'])
                 self.authorize(db,row)
-                for candidate in candidates:candidate['id']=secrets.token_hex(12)
+                # Rank first, then skip excluded and duplicate provider files before
+                # limiting what is saved. A skipped file should reveal the next match.
+                seen=self.excluded(db,row['id'])
+                choices=[]
+                for candidate in candidates:
+                    key=self.release_key(candidate)
+                    if key in seen:continue
+                    seen.add(key)
+                    choices.append(dict(candidate,id=secrets.token_hex(12)))
+                    if len(choices)==100:break
+                candidates=choices
                 with db:db.execute('UPDATE subtitle_job SET candidates=?,updated=? WHERE id=? AND identity=?',(json.dumps(candidates),time.time(),row['id'],row['identity']))
                 candidate=next((v for v in candidates if v['exact']),None)
                 if candidate is None:
@@ -324,8 +376,9 @@ class Subtitles:
             else:
                 content=self.providers.download(candidate)
                 if timing:
-                    from .subtitle_timing import adjust,sample
+                    from .subtitle_timing import adjust,review_samples
                     adjusted=adjust(content,timing)
+                    before_sample,after_sample=review_samples(content,adjusted)
                     actions=VideoLibraryActions(self.engine,db);guard=actions.guard
                     with db:
                         db.execute('BEGIN IMMEDIATE');self.authorize(db,row,guard=guard,actions=actions)
@@ -333,8 +386,8 @@ class Subtitles:
                         if not db.in_transaction or not live or live['state']!='downloading' or live['selected']!=row['selected']:raise ServiceError('The subtitle preview changed. Request it again.')
                         db.execute('DELETE FROM subtitle_preview WHERE expires<?',(time.time(),))
                         if db.execute('SELECT count(*) FROM subtitle_preview').fetchone()[0]>=20:raise ServiceError('There are too many timing previews. Finish or cancel one first.')
-                        db.execute('INSERT OR REPLACE INTO subtitle_preview VALUES(?,?,?,?,?,?,?)',(row['id'],row['identity'],row['signature'],adjusted,json.dumps(sample(content)),json.dumps(sample(adjusted)),time.time()+900))
-                        db.execute("UPDATE subtitle_job SET state='preview',message='Review the adjusted timing, then save the new subtitle. Existing files are kept.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
+                        db.execute('INSERT OR REPLACE INTO subtitle_preview VALUES(?,?,?,?,?,?,?)',(row['id'],row['identity'],row['signature'],adjusted,json.dumps(before_sample),json.dumps(after_sample),time.time()+900))
+                        db.execute("UPDATE subtitle_job SET state='preview',message='Review your changes before saving the new subtitle.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
                     return
             self.authorize(db,row);self.publish(db,row,candidate,content)
             with db:db.execute('DELETE FROM subtitle_preview WHERE job_id=?',(row['id'],))

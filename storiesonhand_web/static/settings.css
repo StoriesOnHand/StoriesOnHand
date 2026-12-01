@@ -174,3 +174,5 @@
 .folder-profile-choices input { flex: none; width: 1.15rem; height: 1.15rem; }
 .folder-profile-choices small { display: block; overflow-wrap: anywhere; }
 .folder-profile-editor button { justify-self: start; }
+
+.subtitle-timing-cue .subtitle-cue-text{white-space:pre-wrap;overflow-wrap:anywhere}

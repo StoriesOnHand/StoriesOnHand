@@ -214,7 +214,7 @@ class Services:
                 for rows,ok in pool.map(fetch,queries[1:]):results.extend(rows);responded=responded or ok
         if not responded:raise ServiceError('Prowlarr search is unavailable. Check the connector and try again.')
         unique={(row['providerId'],row['protocol'],row['guid']):row for row in results}
-        return sorted(unique.values(),key=lambda r:(not r['assessment']['eligible'],r['protocol']!='usenet',-r['assessment']['score'])),1
+        return sorted(unique.values(),key=lambda r:(not r['assessment']['eligible'],r['protocol']!='usenet',-r['assessment']['score'],-r['assessment'].get('correction',{}).get('revision',0))),1
 
     @staticmethod
     def safe_link(provider,url):

@@ -93,6 +93,25 @@ class Accounts:
              (provider,server,remote,entry['name'],entry.get('email',''),int(entry.get('active',True)),int(entry.get('admin',False)),datetime.now(timezone.utc).isoformat()))
         return identity
 
+    def transfer_shelves(self,target,source):
+        # IDs and membership stay stable for bookmarks and open shelf links.
+        occupied={row[0].casefold() for row in self.db.execute(
+            'SELECT name FROM reading_shelf WHERE owner_id=?',(target,))}
+        shelves=self.db.execute('SELECT id,name FROM reading_shelf WHERE owner_id=? ORDER BY id',(source,)).fetchall()
+        reserved=occupied | {name.casefold() for _,name in shelves}
+        for shelf,name in shelves:
+            new_name=name
+            if name.casefold() in occupied:
+                number=2
+                while True:
+                    suffix=f' ({number})'
+                    new_name=name[:64-len(suffix)].rstrip()+suffix
+                    if new_name.casefold() not in reserved:break
+                    number+=1
+            occupied.add(new_name.casefold())
+            reserved.add(new_name.casefold())
+            self.db.execute('UPDATE reading_shelf SET owner_id=?,name=? WHERE id=?',(target,new_name,shelf))
+
     def merge(self,principal,*,target_id,source_ids,evidence='owner-confirmed'):
         if not principal.is_admin:raise PermissionError('Administrator access required')
         if type(target_id) is not int or not source_ids or any(type(i) is not int for i in source_ids):raise ValueError('Choose the accounts to combine')
@@ -103,6 +122,9 @@ class Accounts:
         content_policies=ContentPolicies(self.db)
         self.db.execute('BEGIN IMMEDIATE')
         try:
+            actor=self.get(principal.id)
+            if not actor or not actor['is_admin'] or actor['disabled']:
+                raise PermissionError('Active administrator access required')
             target=self.get(target_id);sources=[self.get(i) for i in source_ids]
             if not target or any(u is None for u in sources):raise ValueError('An account is no longer available')
             content_policies.merge(target_id,source_ids)
@@ -154,6 +176,8 @@ class Accounts:
                 if 'watchlist' in tables:
                     self.db.execute('INSERT INTO watchlist SELECT ?,catalog_id,created_at FROM watchlist WHERE user_id=? ON CONFLICT DO NOTHING',(target_id,source_id))
                     self.db.execute('DELETE FROM watchlist WHERE user_id=?',(source_id,))
+                if 'reading_shelf' in tables:
+                    self.transfer_shelves(target_id,source_id)
                 if 'media_issue' in tables:self.db.execute('UPDATE media_issue SET owner_id=? WHERE owner_id=?',(target_id,source_id))
                 if 'issue_comment' in tables:self.db.execute('UPDATE issue_comment SET author_id=? WHERE author_id=?',(target_id,source_id))
                 self.db.execute('INSERT INTO user_preferences SELECT ?,settings FROM user_preferences WHERE user_id=? ON CONFLICT DO NOTHING',(target_id,source_id))

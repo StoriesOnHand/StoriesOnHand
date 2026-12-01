@@ -13,6 +13,21 @@ not a blanket claim of parity with every mature media manager.
 | Illustrated chapters | Existing connector integration plus original optional public-page adapters, incremental chapter lists, pinned identities, compact JPEG CBZs, canonical-source recognition and restart cleanup | Two public chapters per native source passed isolated download/import/JPEG/identity checks. Existing connector archives from both sources also passed cached retrieval/import. Access varies by chapter/client/installation. Existing connectors are retained. Restricted/paywalled/challenge-only pages are never bypassed. |
 | Free sources | Searchable Standard Ebooks and explicitly licensed Archive films; native supported EPUB/MP4 import, attribution and source confirmation; optional Gutenberg metadata | No ads, trials or subscriptions. Gutenberg EPUB imports recheck declared rights, book identity, language and an actually offered file on an official mirror. Provider availability and jurisdiction-specific rights still apply. |
 
+## Manager-by-manager check
+
+The upstream links describe the workflows used for comparison. The named tests exercise the Stories on Hand implementation with isolated data. A passing fixture does not certify a particular installation or every provider.
+
+| Manager | What to exercise in Stories on Hand | Difference to check on your server |
+| --- | --- | --- |
+| [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Bulk relocation between existing roots and arbitrary external list sources still need coverage. |
+| [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Multiple parallel cuts in one quality variant and library-wide relocation remain gaps. |
+| [Seerr](https://docs.seerr.dev/using-seerr/users/editing-users/) | Import matched users’ history, test another member’s visibility and apply separate rolling title limits per category and member. See `test_history_migration`, `test_request_visibility` and `test_request_policy_api`. | TV allowance counts shows. Individual discovery region/language overrides and support for all upstream sign-in providers require separate verification. |
+| [Bazarr](https://wiki.bazarr.media/Additional-Configuration/Settings/Subtitles/) | Search a missing subtitle, preview cleanup, skip a wrong release and restore it. See `test_subtitles`, `test_subtitle_timing` and `test_subtitle_routes`. | Automatic upgrades of existing sidecars, speech recognition, translation and broader provider coverage remain gaps. |
+| [Shelfmark](https://github.com/calibrain/shelfmark) | Import matched history, check editions, Calibre inventory and transfer a private reading shelf. See `test_reading_history`, `test_reading_identity`, `test_calibre_inventory` and `test_reading_shelves`. | Personal shelf exchange does not synchronize a remote Hardcover list. Additional sources, delivery clients and authentication providers have different coverage. |
+| [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) | Compare the publisher identity, switch one supported series, monitor the next chapter and check the CBZ in your reader. See `test_native_cutover`, `test_mangadex` and `test_native_chapter_scope`. | Third-party extension catalogs, Mihon backups and external tracking services need individual support. |
+
+Readarr and Chaptarr supplied book-management workflow references. See [edition matching, series monitoring and delivery boundaries](docs/READING_ENGINE.md). Prowlarr, download clients, media servers and readers remain connected backends.
+
 ## Native subtitles and audiobook libraries
 
 Native subtitle acquisition uses Gestdown and optional administrator-owned

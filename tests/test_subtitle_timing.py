@@ -1,7 +1,7 @@
 import json,time,unittest
 from unittest.mock import patch
 import test_subtitles as fixtures
-from storiesonhand_web.subtitle_timing import adjust,validate,sample
+from storiesonhand_web.subtitle_timing import adjust,validate,review_samples
 
 OPTIONS={'offsetMs':1500,'fromFps':'same','toFps':'same'}
 
@@ -14,9 +14,39 @@ class TimingTransformTests(unittest.TestCase):
         self.assertIn(b'A fictional 00:01:00,000 caption.',output)
         output=adjust(fixtures.SRT,{'offsetMs':0,'fromFps':'25','toFps':'24'})
         self.assertIn(b'00:00:01,042 --> 00:00:03,125',output)
-        self.assertEqual(len(sample(output)),1)
+        self.assertEqual(len(review_samples(output,output)[0]),1)
         literal=fixtures.SRT.replace(b'A fictional caption.',b'00:01:00,000 --> 00:01:01,000')
         self.assertIn(b'\n00:01:00,000 --> 00:01:01,000\n',adjust(literal,OPTIONS))
+
+    def test_markup_only_caption_line_cannot_split_a_cue(self):
+        source=fixtures.SRT.replace(b'A fictional caption.',b'First speaker\n<i></i>\nSecond speaker')
+        out=adjust(source,dict(OPTIONS,captionLayout='spacing'))
+        before,after=review_samples(source,out)
+        self.assertEqual(before[0]['text'],'First speaker\nSecond speaker')
+        self.assertEqual(after[0]['text'],before[0]['text'])
+
+    def test_layout_preserves_speakers_cues_and_nonbreaking_spaces(self):
+        original = fixtures.SRT.replace(b'A fictional caption.', (
+            '- First  speaker discusses a mysterious arrival before sunrise.\n'
+            '- Second speaker\tanswers with a nonbreaking\u00a0pair.').encode())
+        options={'anchors':[[1000,1000],[3000,3000]],'captionLayout':'wrap32'}
+        out=adjust(original,options)
+        old,new=review_samples(original,out)
+        self.assertEqual(old[0]['timing'],new[0]['timing'])
+        self.assertIn('nonbreaking\u00a0pair.',new[0]['text'])
+        self.assertIn('\n- Second',new[0]['text'])
+        self.assertEqual(old[0]['text'].split(),new[0]['text'].split())
+        self.assertTrue(all(len(line)<=32 for line in new[0]['text'].splitlines()))
+        with self.assertRaises(ValueError):
+            validate(dict(OPTIONS,captionLayout='unknown'))
+
+    def test_preview_finds_cleanup_after_unchanged_opening_cues(self):
+        parts = [f'{i+1}\n00:00:0{i},000 --> 00:00:0{i+1},000\n'+('Clean' if i<4 else 'Two  words') for i in range(5)]
+        original='\n\n'.join(parts).encode()
+        out=adjust(original,dict(OPTIONS,captionLayout='spacing'))
+        old,new=review_samples(original,out)
+        self.assertEqual(len(old),1)
+        self.assertEqual((old[0]['number'],old[0]['text'],new[0]['text']),(5,'Two  words','Two words'))
 
     def test_two_spoken_lines_fix_offset_and_drift(self):
         options={'anchors':[[1000,2000],[11000,14000]]}

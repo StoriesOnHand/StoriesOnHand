@@ -180,3 +180,32 @@ test('series migration asks for the exact title and submits the reviewed token o
  approval.resolve({});await submitting;
  assert.deepEqual(details,[[9,false]]);
 });
+
+test('subtitle actions skip and restore matches and preview wrapped text',async()=>{
+ const calls=[],row={...subPage('Fictional','review').items[0],excludedCount:1,
+  candidates:[{id:'choice-a',provider:'gestdown',release:'Fictional A'}]};
+ const result={items:[row],page:1,totalPages:1,total:1};
+ const f=fixture('subtitles',async(url,options)=>{
+  if(options)calls.push([url,JSON.parse(JSON.stringify(options.body))]);
+  return url.endsWith('/settings')?preferences:result;
+ });
+ await f.start();
+ const html=f.node('#subtitle-jobs').innerHTML;
+ assert.match(html,/Skip this release for this search/);
+ assert.match(html,/Restore 1 skipped and search again/);
+ assert.match(html,/Wrap long lines at 42 characters/);
+ f.node('[data-subtitle-choice="abc"]').value='choice-a';
+ const fields=f.node('[data-subtitle-timing="abc"]');
+ fields.querySelectorAll=()=>[];
+ for(const [key,value] of Object.entries({offset:'0',from:'same',to:'same','caption-layout':'wrap42'}))
+  f.node('[data-timing="'+key+'"]').value=value;
+ for(const action of ['exclude','restore-exclusions','preview']){
+  const button={dataset:{subtitleAction:action,subtitleId:'abc'},isConnected:true};
+  await f.root.listeners.click({target:{closest:s=>s==='[data-subtitle-action]'?button:null}});
+ }
+ assert.deepEqual(calls,[
+  ['/api/admin/subtitles/abc/exclude',{candidateId:'choice-a'}],
+  ['/api/admin/subtitles/abc/restore-exclusions',{}],
+  ['/api/admin/subtitles/abc/preview',{candidateId:'choice-a',timing:{offsetMs:0,fromFps:'same',toFps:'same',captionLayout:'wrap42'}}],
+ ]);
+});

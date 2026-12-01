@@ -108,6 +108,8 @@ def clean_srt(content):
             if len(raw_caption)>10000:raise ValueError()
             caption=re.sub(r'<[^<>]*>','',raw_caption)
             caption=''.join(c for c in caption if c in '\n\t' or ord(c)>=32).strip()
+            # Removing a markup-only line must not introduce an SRT cue separator.
+            caption='\n'.join(line for line in caption.split('\n') if line.strip())
             if not caption or len(caption)>10000:raise ValueError()
             output.append(f'{len(output)+1}\n{match[1]} --> {match[2]}\n{caption}')
     except (ValueError,TypeError):raise SubtitleProviderError('The subtitle timing or text is invalid. Choose another result.') from None
@@ -136,7 +138,7 @@ class SubtitleProviders:
         if not responded and errors:raise errors[0]
         if not responded:raise SubtitleProviderError('Connect OpenSubtitles or SubDL for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
         results.sort(key=lambda r:(not r['exact'],not r['hashMatch'],r['hearingImpaired']!=(hearing=='prefer'),-r['downloads']))
-        return results[:100],bool(errors)
+        return results,bool(errors)
 
     @staticmethod
     def opensubtitles(identity,language,settings,*,hearing,forced):
