@@ -67,6 +67,21 @@ category folder and its quality profile. Existing matching is read-only; importi
 new media requires deliberately enabled writable library mounts. Mapping a folder
 does not grant write access. Download and seeding paths remain protected.
 
+## Route new video imports by TMDB tags
+
+Under **Settings → Library folders**, open **Automatic routing by catalog
+tags** when adding or editing a writable movie, TV or anime folder. Use the
+codes from a title’s **Catalog tags** panel. Genre, origin country, production
+country, TMDB original language, spoken language and keyword are separate
+fields. For example, `genre:878` is science fiction for movies and
+`genre:10765` is sci-fi and fantasy for TV.
+
+All listed tags must match. The folder with the most matching rules wins. If two
+folders tie, or nothing matches and there is no clear normal folder, the app
+waits for an administrator instead of guessing. An explicitly selected folder
+takes precedence. Scan-only folders do not participate and existing files
+are not moved.
+
 ## Missing movie or show results
 
 TMDB supplies movie, TV and anime search/discovery. In **Settings → Connections →

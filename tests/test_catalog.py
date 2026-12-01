@@ -40,7 +40,17 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(destination(dict(base,genreIds=[],certification='PG')),'Movies')
 
     def test_korean_show_uses_asian_library(self):
-        self.assertEqual(destination({'kind':'tv','language':'ko'}),'Asian TV')
+        self.assertEqual(destination({'kind':'tv','language':'ko','originCountries':['KR']}),'Asian TV')
+        self.assertEqual(destination({'kind':'tv','language':'ko'}),'TV Shows')
+
+    def test_snowpiercer_tmdb_metadata_does_not_imply_asian_movie_folder(self):
+        from storiesonhand_core.catalog_tags import tags,tmdb_fields
+        item=tmdb_fields({'provider':'tmdb','kind':'movie','genreIds':[878]},{
+            'original_language':'ko','origin_country':['KR'],'production_countries':[{'iso_3166_1':'KR'}],
+            'spoken_languages':[{'iso_639_1':code} for code in ['en','fr','ja','ko']]},detailed=True)
+        self.assertEqual(destination(item),'Movies')
+        self.assertEqual(tags(item),{'genre:878','origin:KR','production:KR','language:ko','spoken:en','spoken:fr','spoken:ja','spoken:ko'})
+        self.assertEqual(destination(dict(item,spokenLanguages=['ko'])),'Asian Movies')
 
     def test_anime_is_not_routed_as_asian_drama(self):
         self.assertEqual(destination({'kind':'anime','language':'ja'}),'Anime')

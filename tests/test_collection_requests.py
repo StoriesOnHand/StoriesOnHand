@@ -176,6 +176,20 @@ class CollectionApiTests(unittest.TestCase):
         self.assertEqual(result.status_code,200);self.assertEqual(len(result.json['items']),12)
         self.assertEqual(self.get('/api/requests').json['collections'],[])
 
+    def test_selected_titles_never_create_the_rest_or_start_collection_monitoring(self):
+        route=f'/api/catalog/{self.root}/collections'
+        with patch('storiesonhand_web.app.Collections.resolve',return_value=self.plan):
+            shown=self.get(route+'/preview?ref='+self.plan['ref']).json['items']
+            self.assertEqual(self.post(route+'/request',{'ref':self.plan['ref'],'catalogIds':[-3]}).status_code,400)
+            for index in (3,8,3):
+                response=self.post(route+'/request',{'ref':self.plan['ref'],'catalogIds':[shown[index]['catalogId']]})
+                self.assertEqual(response.status_code,201)
+                self.assertFalse(response.json['completeCatalog'])
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM request').fetchone()[0],2)
+            self.assertEqual(db.execute('SELECT count(*) FROM collection_request').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT count(*) FROM reading_collection_monitor').fetchone()[0],0)
+
     def test_overlapping_collections_stay_whole_and_appear_on_one_page_each(self):
         for index,members in enumerate(([book(1),book(2)],[book(2),book(3)]),1):
             plan=dict(self.plan,ref=f'hardcover:series:{index}',title=f'Fictional collection {index}',members=members,expectedCount=2)

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.17",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Show TMDB genre, origin, production, and language separately instead of treating multilingual films as a single regional category.",
+        "Route new imports to approved library folders using explicit catalog tags.",
+        "Choose individual collection titles, seasons, or episodes without selecting the full collection or series by default."
+      ]
+    },
+    {
       "version": "0.4.0-beta.16",
       "date": "2026-12-01",
       "severity": "normal",

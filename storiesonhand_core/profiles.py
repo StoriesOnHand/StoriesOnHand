@@ -4,6 +4,7 @@ from .library import KINDS
 import json
 
 MEDIA = ('movie', 'tv', 'anime')
+SPECIAL_FOLDERS={'Asian Movies','Asian TV','Kids Movies'}
 DEFAULTS = (
     ('gather:movie-balanced', '4K Balanced', 'Prefers 4K movies around 18–20 GB within your chosen download-protocol preference; supports 1080p fallback around 6–14 GB.', ['movie'],
      {'preferredResolution':2160,'allowedResolutions':[2160,1080],'targetSizeGB':[18,20],'fallbackTargetSizeGB':[6,14]}),
@@ -31,16 +32,38 @@ def scan_only_path(db,path):
                 except OSError:continue
     return False
 
+def has_routing_rules(db,kind):
+    table=db.execute("SELECT sql FROM sqlite_master WHERE name='library_folder'").fetchone()
+    return bool(table and 'routing_tags' in table[0] and db.execute(
+        "SELECT 1 FROM library_folder WHERE kind=? AND routing_tags<>'[]' LIMIT 1",(kind,)).fetchone())
+
 def library_folder(db,item):
     """Resolve routing once for delivery, quality and post-provider checks."""
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():return None
+    table=db.execute("SELECT sql FROM sqlite_master WHERE name='library_folder'").fetchone()
+    if not table:return None
     options=item.get('_requestOptions',{})
     columns='id,path,name,kind,profile_id'
     access=" AND id NOT IN (SELECT folder_id FROM library_scan_only)" if db.execute("SELECT 1 FROM sqlite_master WHERE name='library_scan_only'").fetchone() else ''
+    if not options.get('folderId') and item.get('kind') in MEDIA and 'routing_tags' in table[0]:
+        from .catalog_tags import tags
+        records=db.execute('SELECT '+columns+',routing_tags FROM library_folder WHERE kind=?'+access,(item['kind'],)).fetchall()
+        conditions=[(row,json.loads(row[-1])) for row in records]
+        if any(rule for _,rule in conditions):
+            evidence=tags(item)
+            matches=[(len(rule),row) for row,rule in conditions if rule and set(rule)<=evidence]
+            if matches:
+                strength=max(n for n,_ in matches)
+                best=[row for n,row in matches if n==strength]
+                return dict(zip(columns.split(','),best[0])) if len(best)==1 else None
+            fallbacks=[row for row,rule in conditions if not rule]
+            named=[row for row in fallbacks if row[2]==item.get('destination')]
+            candidates=named or [row for row in fallbacks if row[2] not in SPECIAL_FOLDERS]
+            return dict(zip(columns.split(','),candidates[0])) if len(candidates)==1 else None
     rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=?'+access+' AND '+('id=?' if options.get('folderId') else 'name=?'),
                     (item.get('kind'),options.get('folderId') or item.get('destination'))).fetchall()
     if not rows and not options.get('folderId'):
         rows=db.execute('SELECT '+columns+' FROM library_folder WHERE kind=?'+access,(item.get('kind'),)).fetchall()
+        if len(rows)==1 and item.get('provider')=='tmdb' and rows[0][2] in SPECIAL_FOLDERS:return None
     return dict(zip(columns.split(','),rows[0])) if len(rows)==1 else None
 
 
@@ -55,10 +78,12 @@ class Profiles:
           kind TEXT PRIMARY KEY,profile_id INTEGER NOT NULL REFERENCES quality_profile(id));
         CREATE TABLE IF NOT EXISTS library_folder(
           id INTEGER PRIMARY KEY,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,
-          kind TEXT NOT NULL,profile_id INTEGER REFERENCES quality_profile(id));
+          kind TEXT NOT NULL,profile_id INTEGER REFERENCES quality_profile(id),routing_tags TEXT NOT NULL DEFAULT '[]');
         CREATE TABLE IF NOT EXISTS library_scan_only(folder_id INTEGER PRIMARY KEY);
         ''')
         with self.db:
+            if not any(row[1]=='routing_tags' for row in self.db.execute('PRAGMA table_info(library_folder)')):
+                self.db.execute("ALTER TABLE library_folder ADD COLUMN routing_tags TEXT NOT NULL DEFAULT '[]'")
             for key,name,description,kinds,definition in DEFAULTS:
                 self.db.execute('INSERT INTO quality_profile(source_key,name,description,media_types,definition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
                                 (key,name,description,json.dumps(kinds),json.dumps(dict(definition,acquisitionReady=False))))
@@ -122,7 +147,7 @@ class Profiles:
             return identity
 
     def folders(self):
-        return [dict(row,scanOnly=scan_only_folder(self.db,row['id']),profileMode='default' if row['profile_id'] is None else 'custom') for row in self.db.execute('''
+        return [dict({k:row[k] for k in row.keys() if k!='routing_tags'},routingTags=json.loads(row['routing_tags']),scanOnly=scan_only_folder(self.db,row['id']),profileMode='default' if row['profile_id'] is None else 'custom') for row in self.db.execute('''
           SELECT f.*,coalesce(f.profile_id,d.profile_id) AS effectiveProfileId,coalesce(p.name,'Original format') AS effectiveProfile
           FROM library_folder f LEFT JOIN profile_default d ON d.kind=f.kind
           LEFT JOIN quality_profile p ON p.id=coalesce(f.profile_id,d.profile_id) ORDER BY f.id''')]

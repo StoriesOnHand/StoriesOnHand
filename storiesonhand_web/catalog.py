@@ -40,15 +40,8 @@ def destination(item):
     if kind in READING_KINDS:
         return {'book': 'Books', 'audiobook': 'Audiobooks', 'manga': 'Manga', 'manhwa': 'Manhwa',
                 'comic': 'Comics', 'webtoon': 'Webtoons'}[kind]
-    if kind == 'anime':
-        return 'Anime'
-    if kind == 'tv':
-        return 'Asian TV' if item.get('language') in ('ko', 'zh', 'cn', 'ja') else 'TV Shows'
-    if item.get('language') in ('ko', 'zh', 'cn', 'ja'):
-        return 'Asian Movies'
-    if 10751 in item.get('genreIds', []) and item.get('certification') in ('G', 'PG'):
-        return 'Kids Movies'
-    return 'Movies'
+    from storiesonhand_core.catalog_tags import video_destination
+    return video_destination(item)
 
 
 def ref(item):
@@ -183,6 +176,8 @@ class Catalog:
                 'language': row.get('original_language'), 'genreIds': row.get('genre_ids', []),
                 'aliases': list(dict.fromkeys(value for value in (row.get('original_title'),row.get('original_name')) if value)),
                 'sourceKind': source_kind}
+        from storiesonhand_core.catalog_tags import tmdb_fields
+        item=tmdb_fields(item,row)
         return dict(item, ref=ref(item), destination=destination(item))
 
     def video_search(self, query, kind):
@@ -314,7 +309,9 @@ class Catalog:
         item = dict(item)
         if item['provider'] == 'tmdb':
             row = self.cached(('details', item['ref']), lambda: self.tmdb(
-                f"{item['sourceKind']}/{item['providerId']}", append_to_response='release_dates,content_ratings,alternative_titles,credits,videos'))
+                f"{item['sourceKind']}/{item['providerId']}", append_to_response='release_dates,content_ratings,alternative_titles,credits,videos,keywords'))
+            from storiesonhand_core.catalog_tags import tmdb_fields
+            item=tmdb_fields(item,row,detailed=True)
             alternatives=row.get('alternative_titles',{})
             names=[row.get('original_title'),row.get('original_name'),*[value.get('title') for value in alternatives.get('titles',alternatives.get('results',[]))]]
             item['aliases']=list(dict.fromkeys(value for value in [*item.get('aliases',[]),*names] if isinstance(value,str) and value and value!=item['title']))[:12]
