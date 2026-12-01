@@ -135,8 +135,8 @@ class Accounts:
                 if 'request_budget' in tables:self.db.execute('UPDATE request_budget SET owner_id=? WHERE owner_id=?',(target_id,source_id))
                 requests=self.db.execute('SELECT id,catalog_id FROM request WHERE owner_id=?',(source_id,)).fetchall() if 'request' in tables else []
                 for row in requests:
-                    variant=self.db.execute('SELECT variant FROM request WHERE id=?',(row['id'],)).fetchone()[0]
-                    existing=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(target_id,row['catalog_id'],variant)).fetchone()
+                    variant,edition=self.db.execute('SELECT variant,edition FROM request WHERE id=?',(row['id'],)).fetchone()
+                    existing=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(target_id,row['catalog_id'],variant,edition)).fetchone()
                     if not existing:self.db.execute('UPDATE request SET owner_id=? WHERE id=?',(target_id,row['id']));continue
                     if 'request_options' in tables:
                         from .request_options import RequestOptions

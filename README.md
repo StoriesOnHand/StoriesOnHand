@@ -85,7 +85,7 @@ previews for new SRT downloads. Movie requests can specify a cut; reviewed catal
 episode groups or manual numbers handle alternate show orders while keeping
 delivered files canonical. Audiobookshelf
 supports selected-library sync, verified file matching, direct item links and
-optional rescan notices. Simultaneous cuts within one HD/4K request, unsupported
+optional rescan notices. Administrators can request multiple cuts at the same quality. Unsupported
 subtitle providers and broader audiobook account/metadata management still have gaps. Provider
 coverage and identifiers affect matching; ambiguous records may need review.
 See the [current replacement scope and limitations](REPLACEMENT_REVIEW.md).

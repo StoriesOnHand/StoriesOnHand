@@ -152,3 +152,12 @@ files. It never scans a real library or measures provider latency/video encoding
 In **Settings → Libraries → Video file handling**, enable **Write NFO metadata for new movies and single episodes** to create a small XML file alongside each newly imported video, using the same filename stem. The option starts off. Jellyfin and Kodi can read local NFO metadata. Movie files can include their TMDB identifier. Episode files include the show name, season and episode number.
 
 Existing videos, existing NFO files and combined multi-episode files are skipped. If a metadata write fails, the video can still import. Check the admin diagnostics for the affected operation. An interrupted import can leave a video without its optional NFO.
+
+## Preview a library move
+
+In **Settings → Library folders**, open **Preview a library move** and choose two
+registered folders for the same media type. The preview checks file counts, size,
+destination space, conflicting paths and approved write access. It skips linked
+or special entries and marks capped results as partial. This is a read-only
+check. Existing files, library mappings and future import destinations stay as
+configured until you change them separately.

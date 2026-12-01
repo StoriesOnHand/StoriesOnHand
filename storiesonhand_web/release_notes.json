@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.11",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Extended the glass design to library collections, activity, connection settings, diagnostics and app dialogs.",
+        "Preview library moves with file counts, size, conflicts and destination space before changing any folders.",
+        "Request multiple movie cuts at the same quality with independent searches, progress and Plex-compatible edition names."
+      ]
+    },
+    {
       "version": "0.4.0-beta.10",
       "date": "2026-12-01",
       "severity": "normal",

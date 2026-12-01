@@ -20,7 +20,7 @@ The upstream links describe the workflows used for comparison. The named tests e
 | Manager | What to exercise in Stories on Hand | Difference to check on your server |
 | --- | --- | --- |
 | [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Bulk relocation between existing roots and arbitrary external list sources still need coverage. |
-| [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Multiple parallel cuts in one quality variant and library-wide relocation remain gaps. |
+| [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Separate requests support parallel cuts at the same quality. Library-wide relocation has a read-only preview. |
 | [Seerr](https://docs.seerr.dev/using-seerr/users/editing-users/) | Import matched users’ history, test another member’s visibility and apply separate rolling title limits per category and member. See `test_history_migration`, `test_request_visibility` and `test_request_policy_api`. | TV allowance counts shows. Individual discovery region/language overrides and support for all upstream sign-in providers require separate verification. |
 | [Bazarr](https://wiki.bazarr.media/Additional-Configuration/Settings/Subtitles/) | Search a missing subtitle, preview cleanup, skip a wrong release and restore it. See `test_subtitles`, `test_subtitle_timing` and `test_subtitle_routes`. | Automatic upgrades of existing sidecars, speech recognition, translation and broader provider coverage remain gaps. |
 | [Shelfmark](https://github.com/calibrain/shelfmark) | Import matched history, check editions, Calibre inventory and transfer a private reading shelf. See `test_reading_history`, `test_reading_identity`, `test_calibre_inventory` and `test_reading_shelves`. | Personal shelf exchange does not synchronize a remote Hardcover list. Additional sources, delivery clients and authentication providers have different coverage. |
@@ -43,8 +43,7 @@ the providers you use are accepted.
 
 Movie cut intent is explicit and locked after acquisition starts. Selected cuts
 need release/filename evidence; unknown editions never count as theatrical.
-Imports add Plex-compatible edition markers. One HD/4K request does not manage
-several parallel cuts automatically.
+Imports add Plex-compatible edition markers. Each named cut has a separate request within HD or 4K.
 
 Alternate television numbering is administrator-reviewed and bound to canonical
 episode IDs. Catalog groups propose numbers; they never activate themselves.

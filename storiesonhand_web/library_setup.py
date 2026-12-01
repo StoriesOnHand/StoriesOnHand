@@ -1,7 +1,7 @@
 """Approved-root library discovery and explicit, no-move folder setup."""
 from contextlib import closing,contextmanager,ExitStack
 from pathlib import Path
-import hashlib,json,os,re,secrets,sqlite3,time,stat as stat_mode
+import hashlib,json,os,re,secrets,shutil,sqlite3,time,stat as stat_mode
 from itertools import islice
 from flask import jsonify,request
 from storiesonhand_core.profiles import Profiles,KINDS,scan_only_path
@@ -153,6 +153,90 @@ class LibrarySetup:
         self.refresh_inventory()
         return {'id':identity,'prepared':prepared,'scanOnly':not write_enabled,'message':'Library folder saved for new imports.' if write_enabled else 'Folder saved for read-only scanning. New imports are controlled separately.'}
 
+    def preview_move(self,db,actor,body):
+        """Inspect two registered folders and classify a proposed contents move."""
+        self.admin(db,actor)
+        if not isinstance(body,dict) or any(type(body.get(key)) is not int for key in ('sourceId','destinationId')):
+            raise ValueError('Select two registered library folders.')
+        source_id,destination_id=body['sourceId'],body['destinationId']
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():
+            raise ValueError('Register two library folders before previewing a move.')
+        rows={row['id']:dict(row) for row in db.execute(
+            'SELECT id,name,kind,path FROM library_folder WHERE id IN (?,?)',(source_id,destination_id))}
+        source_row,destination_row=rows.get(source_id),rows.get(destination_id)
+        if not source_row or not destination_row or source_row['kind']!=destination_row['kind']:
+            raise ValueError('Select two folders for the same media type.')
+        source,destination=(Path(row['path']).absolute() for row in (source_row,destination_row))
+        try:
+            for path in (source,destination):
+                root=next((root for root in self.roots() if path.is_relative_to(root)),None)
+                if root is None:raise ValueError('Both folders must be inside configured mounts.')
+                safe_directory(root,path)
+            if source.resolve().is_relative_to(destination.resolve()) or destination.resolve().is_relative_to(source.resolve()) or source.samefile(destination):
+                raise ValueError('Choose separate folders that do not contain each other.')
+            # A bind mount can expose another filesystem path to the same directory.
+            ancestors=lambda path: [parent for parent in path.parents if parent.is_dir()]
+            if any(source.samefile(parent) for parent in ancestors(destination)) or any(destination.samefile(parent) for parent in ancestors(source)):
+                raise ValueError('Choose folders that do not overlap through another mount.')
+            result=self._inspect_move(source,destination)
+            result['source']=str(source)
+            result['destination']=str(destination)
+            result['writable']=self.config.get('engine',{}).get('import_mode')=='shared-library' and all(
+                any(path.is_relative_to(root) for root in self.approved())
+                and not scan_only_path(db,path) and os.access(path,os.W_OK) for path in (source,destination))
+        except OSError:
+            raise ServiceError('A folder changed or could not be read. Check the mounts and try again.') from None
+        self.admin(db,actor)
+        return result
+
+    @staticmethod
+    def _inspect_move(source,destination,*,entry_limit=5000):
+        source_device=source.stat().st_dev
+        same_device=source_device==destination.stat().st_dev
+        result={'files':0,'bytes':0,'conflicts':0,'unsupported':0,'examples':[],'limited':False,
+                'sameFilesystem':same_device,'freeBytes':shutil.disk_usage(destination).free}
+        pending=[(source,destination,False)]
+        deadline=time.monotonic()+2
+        entries=0
+        while pending and not result['limited']:
+            folder,target,blocked=pending.pop()
+            with directory_handle(source,folder) as fd, os.scandir(folder if fd is None else fd) as children:
+                for child in children:
+                    entries+=1
+                    if entries>entry_limit or time.monotonic()>deadline:
+                        result['limited']=True
+                        break
+                    relative=folder.relative_to(source)/child.name
+                    output=target/child.name
+                    info=os.stat(child.name,dir_fd=fd,follow_symlinks=False) if fd is not None else os.lstat(folder/child.name)
+                    reparse=getattr(info,'st_file_attributes',0)&getattr(stat_mode,'FILE_ATTRIBUTE_REPARSE_POINT',0)
+                    if reparse or info.st_dev!=source_device:
+                        result['unsupported']+=1
+                        continue
+                    existing=None
+                    if not blocked:
+                        try:existing=output.lstat()
+                        except FileNotFoundError:pass
+                    if stat_mode.S_ISDIR(info.st_mode):
+                        if existing and (not stat_mode.S_ISDIR(existing.st_mode) or
+                                         getattr(existing,'st_file_attributes',0)&getattr(stat_mode,'FILE_ATTRIBUTE_REPARSE_POINT',0)):
+                            result['conflicts']+=1
+                            if len(result['examples'])<10:result['examples'].append(relative.as_posix())
+                            blocked_child=True
+                        else:blocked_child=blocked
+                        if len(relative.parts)>=64:
+                            result['limited']=True
+                            break
+                        pending.append((folder/child.name,output,blocked_child))
+                    elif stat_mode.S_ISREG(info.st_mode):
+                        result['files']+=1
+                        result['bytes']+=info.st_size
+                        if existing:
+                            result['conflicts']+=1
+                            if len(result['examples'])<10:result['examples'].append(relative.as_posix())
+                    else:result['unsupported']+=1
+        return result
+
     def preview(self,db,actor,body):
         self.admin(db,actor)
         if not isinstance(body,dict) or set(body)-{'root','mode','kinds'} or body.get('mode') not in ('existing','new'):raise ValueError('Choose new or existing libraries.')
@@ -267,13 +351,23 @@ def register(app,config,db,account,administrator,manager):
     @app.get('/api/admin/library/setup')
     @administrator
     def setup_status():
-        result=manager.describe();manager.admin(db(),account());return jsonify(result)
+        result=manager.describe()
+        connection=db()
+        manager.admin(connection,account())
+        result['moveFolders']=[]
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():
+            result['moveFolders']=[dict(row) for row in connection.execute(
+                'SELECT id,name,kind,path FROM library_folder ORDER BY kind,name,id')]
+        return jsonify(result)
     @app.put('/api/admin/library/storage')
     @administrator
     def storage_save():return result(lambda:manager.save_storage(db(),account(),request.get_json(silent=True)))
     @app.post('/api/admin/library/setup/preview')
     @administrator
     def setup_preview():return result(lambda:manager.preview(db(),account(),request.get_json(silent=True)))
+    @app.post('/api/admin/library/move/preview')
+    @administrator
+    def move_preview():return result(lambda:manager.preview_move(db(),account(),request.get_json(silent=True)))
     @app.post('/api/admin/library/setup/apply')
     @administrator
     def setup_apply():return result(lambda:manager.apply(db(),account(),request.get_json(silent=True)))

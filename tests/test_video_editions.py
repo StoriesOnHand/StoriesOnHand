@@ -55,6 +55,55 @@ class EditionWorkflowTests(unittest.TestCase):
             space.return_value.free=1024**4;files=self.engine.import_files(job,None,item,local_source=source)
         self.assertIn('{edition-Extended Edition}',files[0]);self.assertTrue(source.exists())
 
+    def test_upgrade_keeps_existing_cut_and_job_subscription(self):
+        from storiesonhand_core.library import Library
+
+        request=self.request()
+        options=RequestOptions(self.db)
+        options.save(self.admin,request,{'edition':'extended'})
+        old=options.fingerprint(request)
+        job=self.jobs.enqueue(request,self.identity)
+        self.db.executescript("""
+            PRAGMA foreign_keys=OFF;
+            CREATE TABLE prior_request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,
+                catalog_id INTEGER NOT NULL REFERENCES catalog(id),created_at TEXT NOT NULL,
+                variant TEXT NOT NULL DEFAULT 'standard',UNIQUE(owner_id,catalog_id,variant));
+            INSERT INTO prior_request SELECT id,owner_id,catalog_id,created_at,variant FROM request;
+            DROP TABLE request;
+            ALTER TABLE prior_request RENAME TO request;
+            PRAGMA foreign_keys=ON;
+        """)
+        library=Library(self.db)
+        self.assertEqual(library.request(self.admin,self.identity,edition='extended'),request)
+        self.assertEqual(options.fingerprint(request),old)
+        self.assertEqual(self.jobs.enqueue(request,self.identity),job)
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(),[])
+
+    def test_parallel_hd_cuts_have_distinct_jobs_and_delivery_folders(self):
+        from storiesonhand_web.library_delivery import LibraryDelivery
+
+        self.config['engine']['minimum_free_gb']=0
+        jobs, published = set(), set()
+        for edition, label in [('theatrical','Theatrical'),('extended','Extended Edition')]:
+            request=self.lib.request(self.admin,self.identity,edition=edition,video_options={'edition':edition})
+            self.assertEqual(self.lib.request(self.admin,self.identity,edition=edition),request)
+            job_id=self.jobs.enqueue(request,self.identity)
+            jobs.add(job_id)
+            job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
+            item=self.engine.item(self.db,job)
+            self.assertEqual(item['_variant'],'standard')
+            self.assertEqual(item['_requestOptions']['edition'],edition)
+            source=self.downloads/('Fictional.Movie.2024.'+label+'.1080p.mkv')
+            source.write_bytes(b'fictional video'*100)
+            with patch.object(self.engine,'validate_file',return_value=self.record):
+                files=self.engine.import_files(job,None,item,local_source=source)
+            self.assertIn('{edition-'+label+'}',files[0])
+            published.add(Path(files[0]).parent)
+            self.assertTrue(source.exists())
+            self.assertTrue(LibraryDelivery(self.config).destination(item,dict(job)).is_dir())
+        self.assertEqual(len(jobs),2)
+        self.assertEqual(len(published),2)
+
     def test_wrong_and_multi_episode_source_names_never_publish(self):
         item=dict(self.item,kind='tv');unit={'season':1,'episode':1};job={'id':1,'catalog_id':1,'unit':json.dumps(unit),'selected_release':None}
         for name in ('Fictional.Show.S01E02.mkv','Fictional.Show.S01E01-2.mkv'):

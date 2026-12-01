@@ -779,7 +779,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=visible[0]
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
-        existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?', (account().id,identity,variant)).fetchone()
+        existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
         return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
@@ -799,7 +799,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=catalogs.details(item)
         if not filter_content([item]):raise PermissionError()
         remember([item])
-        own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(account().id,identity)).fetchone()
+        own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(account().id,identity)).fetchone()
         scopes=SeasonRequests(db());own_scope=scopes.get(own[0]) if own else None
         requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
         rows=[]
@@ -838,7 +838,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 if not (actor.can_request or actor.is_admin):raise PermissionError()
                 from storiesonhand_core.request_policy import check_actor_content
                 check_actor_content(db(),actor,[identity])
-                own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(actor.id,identity)).fetchone()
+                own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(actor.id,identity)).fetchone()
                 if not own:raise ValueError('This show is not in your requests.')
                 row=db().execute('SELECT 1 FROM job_subscription WHERE request_id=? LIMIT 1',(own[0],)).fetchone()
                 SeasonRequests(db()).unmonitor(own[0],season,number)
@@ -857,7 +857,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if item.get('nativeSource'):
             from .native_reading import NativeReading,SOURCES
             result=catalogs.cached(('native-chapter-preview',identity,page,mature_allowed()),lambda:NativeReading(config).chapters(item,page,mature_allowed()),ttl=300)
-            own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(account().id,identity)).fetchone()
+            own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(account().id,identity)).fetchone()
             selection=chapter_scope.get(db(),own[0]) if own else None
             return jsonify(protectedThrough=(item.get('nativeMigration') or {}).get('after'),chapterRanges=selection['ranges'] if selection else [],wholeSeries=bool(own and not selection),
                            items=[{'number':row['number'],'name':row['name']} for row in result['items']],total=None,page=page,hasNext=result['hasMore'],source=SOURCES[item['nativeSource']['source']]['name'],completeCatalog=False,message='Public chapters are checked page by page. New chapters stay monitored; restricted episodes are never bypassed.')
@@ -1010,6 +1010,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if not filter_content([metadata]):raise PermissionError()
         variant=body.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
+        edition='any'
         if 'options' in body:
             from storiesonhand_core.request_options import RequestOptions
             # Validate choices before creating or charging the request.
@@ -1017,6 +1018,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             options=body['options']
             if not isinstance(options,dict) or set(options)-{'profileId','folderId','edition'}:raise ValueError('Choose approved request options.')
             if 'edition' in options and options['edition'] not in [row['id'] for row in choices['editions']]:raise ValueError('Choose a listed movie edition.')
+            edition=options.get('edition','any')
             if options:
                 live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
                 if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
@@ -1038,17 +1040,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if body.get('options'):
                 live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
                 if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
-            previous=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?',(account().id,identity,variant)).fetchone()
-            if previous and 'options' in body:
-                from storiesonhand_core.request_options import RequestOptions
-                chosen={'variant':variant,'profileId':body['options'].get('profileId'),'folderId':body['options'].get('folderId')}
-                if body['options'].get('edition','any')!='any':chosen['edition']=body['options']['edition']
-                if RequestOptions(db()).get(previous['id'])!=chosen:raise ValueError('This variant already has a request. Edit its request options under Requests.')
-            request_id = g.library.request(account(), identity,variant=variant,chapter_selection=body.get('chapterSelection'),season_policy=policy)
+            previous=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(account().id,identity,variant,edition)).fetchone()
+            request_id = g.library.request(account(),identity,variant=variant,edition=edition,video_options=body.get('options'),
+                                           chapter_selection=body.get('chapterSelection'),season_policy=policy)
             if previous is None:engine.remember_start_mode(db(),request_id,manual)
-            if 'options' in body and previous is None:
-                from storiesonhand_core.request_options import RequestOptions
-                RequestOptions(db()).save(account(),request_id,dict(body['options'],variant=variant))
             with db():
                 db().execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (request_id,))
             enabled=downloads_enabled()
@@ -1077,7 +1072,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             owner_filter=int(owner_filter)
         if (request.args.get('scope')=='all' or owner_filter) and privilege(db(),principal,'requests.view'):
             if kind and kind not in ALL_KINDS:raise ValueError('Choose a media type.')
-            rows=[dict(row) for row in db().execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,c.kind,c.title,c.provider,c.provider_id,
+            rows=[dict(row) for row in db().execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,r.edition,c.kind,c.title,c.provider,c.provider_id,
                 u.display_name AS owner FROM request r JOIN catalog c ON c.id=r.catalog_id LEFT JOIN gather_user u ON u.id=r.owner_id
                 WHERE (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
         else:rows = g.library.requests(account(), kind=kind)
@@ -1090,6 +1085,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not filter_content([item]):continue
             lazy_artwork=item.get('provider')=='suwayomi' or item.get('kind') in ('book','audiobook') and not item.get('cover')
             row.update(cover=f'/api/catalog/{metadata[1]}/cover' if lazy_artwork else item.get('cover'), destination=LibraryDelivery(config).request_library(db(),row['id'],item),authors=item.get('authors', []),**request_summary(row['id'],item))
+            if row.get('edition','any')!='any':
+                from storiesonhand_core.video_editions import EDITIONS
+                row['editionName']=EDITIONS.get(row['edition'])
             row.update(request_dates(row['id'],row['created_at']))
             if item['kind'] in ('tv','anime'):row['seasonSelection']=SeasonRequests(db()).get(row['id'])
             elif item['kind'] in ('manga','manhwa','webtoon'):
