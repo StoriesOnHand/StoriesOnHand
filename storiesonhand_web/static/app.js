@@ -471,8 +471,9 @@ function requestPagination(data){
 }
 document.addEventListener('change',event=>{if(event.target.matches('[data-request-page-select]'))navigate(state.view,{kind:state.kind,page:Number(event.target.value)});});
 function requestTransfer(item) {
-  const transfer=item.transfer;
-  if (!transfer) return '';
+  return (item.transfers || []).map(renderTransferBar).join('');
+}
+function renderTransferBar(transfer) {
   const percent=Math.min(100,Math.max(0,Math.round(Number(transfer.percent)||0)));
   const seconds=transfer.secondsLeft;
   let timing='Time remaining unavailable';
@@ -480,8 +481,8 @@ function requestTransfer(item) {
     const minutes=Math.ceil(seconds/60);
     timing=seconds<60?'Less than a minute left':minutes<60?'About '+minutes+' min left':'About '+Math.floor(minutes/60)+' hr'+(minutes%60?' '+(minutes%60)+' min':'')+' left';
   }
-  const label=transfer.activeCount>1?'Furthest along of '+Number(transfer.activeCount)+' downloads':(item.total>1?'Current download':'Download');
-  return `<div class="request-transfer"><small>${label} · ${percent}% · ${timing}</small><progress max="100" value="${percent}" aria-label="Download progress"></progress></div>`;
+  const label=escape(transfer.label || 'Download');
+  return `<div class="request-transfer"><small>${label} · ${percent}% · ${timing}</small><progress max="100" value="${percent}" aria-label="${label} progress"></progress></div>`;
 }
 async function refreshRequests(id) {
   try{

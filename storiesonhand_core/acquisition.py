@@ -300,21 +300,32 @@ class Jobs:
             from .notifications import job_event
             job_event(self.db,identity,values['state'])
 
-    def transfer(self, *, request_id=None, catalog_id=None):
-        """Expose only progress and timing of a currently attached download."""
+    def transfers(self, *, request_id=None, catalog_id=None):
+        """Return each attached download in stable order, with its own fresh client estimate."""
         if (request_id is None)==(catalog_id is None):
             raise ValueError('Choose a request or a catalog title')
         scope='j.catalog_id=?' if request_id is None else 'j.id IN (SELECT job_id FROM job_subscription WHERE request_id=?)'
-        rows=self.db.execute("""SELECT j.progress,e.sampled_at,e.seconds FROM acquisition_job j
+        rows=self.db.execute("""SELECT j.unit_key,json_extract(j.unit,'$.number'),
+            j.progress,e.sampled_at,e.seconds FROM acquisition_job j
             LEFT JOIN acquisition_transfer_estimate e ON e.job_id=j.id AND e.client_id=j.client_id
             WHERE j.detached=0 AND j.state='downloading' AND """+scope+
-            ' ORDER BY j.progress DESC,j.id',(catalog_id if request_id is None else request_id,)).fetchall()
-        if not rows:
-            return None
-        percent,sampled,seconds=rows[0]
-        age=int(time.time())-sampled if sampled is not None else None
-        remaining=seconds-age if age is not None and 0<=age<=120 and seconds>age else None
-        return {'percent':max(0,min(100,round(percent or 0))), 'secondsLeft':remaining,'activeCount':len(rows)}
+            ' ORDER BY j.id',(catalog_id if request_id is None else request_id,)).fetchall()
+        stamp=int(time.time())
+        transfers=[]
+        for index,(key,chapter,percent,sampled,seconds) in enumerate(rows,1):
+            label='Download' if len(rows)==1 else f'Download {index}'
+            episode=re.fullmatch(r's(\d+)e(\d+)',key,re.I)
+            if episode:
+                label=f'S{int(episode[1]):02}E{int(episode[2]):02}'
+            elif key.startswith('chapter:'):
+                label=f'Chapter {chapter}' if re.fullmatch(r'\d+(?:\.\d+)?',str(chapter)) else f'Chapter download {index}'
+            elif key.startswith('season-pack:'):
+                seasons=key.removeprefix('season-pack:')
+                label=f'Season {seasons} pack' if re.fullmatch(r'\d+(?:-\d+)*',seasons) else 'Season pack'
+            age=stamp-sampled if sampled is not None else None
+            remaining=seconds-age if age is not None and 0<=age<=120 and seconds>age else None
+            transfers.append({'label':label,'percent':max(0,min(100,round(percent or 0))), 'secondsLeft':remaining})
+        return transfers
 
     def summary(self,request_id):
         rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()

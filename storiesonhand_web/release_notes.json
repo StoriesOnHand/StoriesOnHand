@@ -2,6 +2,14 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.9",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Requests now show a separate labeled progress bar and time estimate for every active transfer, including individual episodes, chapters and season packs."
+      ]
+    },
+    {
       "version": "0.4.0-beta.8",
       "date": "2026-11-30",
       "severity": "normal",
