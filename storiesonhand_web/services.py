@@ -13,6 +13,7 @@ from storiesonhand_core.languages import language,LANGUAGES
 class ServiceError(Exception):pass
 class SubmissionUncertain(ServiceError):pass
 class InvalidDownload(ServiceError):pass
+class ReadingTitleNotFound(ServiceError):pass
 
 def download_eta(client, slot):
     """Return the client's estimate in seconds only while it is transferring."""
@@ -115,10 +116,12 @@ class Services:
         else:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 searched=list(pool.map(search,self.config.get('illustrated_sources',[])))
-            if searched and not any(available for _,available in searched):
-                raise ServiceError('The installed English reading sources could not be searched. Check the reading-source connection and try again.')
             candidates=list({str(row['id']):row for rows,_ in searched for row in rows}.values())
-        if not candidates:raise ServiceError('No matching title was found in the installed English reading sources.')
+            if not searched:
+                raise ServiceError('No connector reading sources are enabled. Enable a built-in source or select a source in Connections.')
+            if not candidates and not all(available for _,available in searched):
+                raise ServiceError('Some installed reading sources could not be searched. Check the reading-source connection and try again.')
+        if not candidates:raise ReadingTitleNotFound('No matching title was found in the enabled reading sources. Try searching for another title spelling or open the source catalog.')
         def chapters(manga):
             try:
                 result=self.illustrated_graphql('mutation($id:Int!){fetchChapters(input:{mangaId:$id}){chapters{id name chapterNumber isDownloaded}}}',{'id':int(manga['id'])})

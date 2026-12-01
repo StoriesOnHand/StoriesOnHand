@@ -896,7 +896,14 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             selection=chapter_scope.get(db(),own[0]) if own else None
             return jsonify(protectedThrough=(item.get('nativeMigration') or {}).get('after'),chapterRanges=selection['ranges'] if selection else [],wholeSeries=bool(own and not selection),
                            items=[{'number':row['number'],'name':row['name']} for row in result['items']],total=None,page=page,hasNext=result['hasMore'],source=SOURCES[item['nativeSource']['source']]['name'],completeCatalog=False,message='Public chapters are checked page by page. New chapters stay monitored; restricted episodes are never bypassed.')
-        chapters=catalogs.cached(('chapter-preview',identity,mature_allowed()),lambda:engine.services.illustrated_chapters(item,allow_mature=mature_allowed()),ttl=300)
+        from .services import ReadingTitleNotFound
+        def connector_chapters():
+            try:return engine.services.illustrated_chapters(item,allow_mature=mature_allowed())
+            except ReadingTitleNotFound:return None
+        chapters=catalogs.cached(('chapter-preview',identity,mature_allowed()),connector_chapters,ttl=300,negative_ttl=60)
+        if chapters is None:
+            return jsonify(items=[],total=0,page=page,hasNext=False,source='Reading sources',completeCatalog=False,
+                           noSourceMatch=True,message='No matching title was found in the enabled reading sources. Try searching for another title spelling or open the source catalog.')
         source=next((row['name'] for row in item.get('sourceBindings',[]) if chapters and row['mangaId']==chapters[0].get('_mangaId')),'Reading source')
         return jsonify(items=[{'number':row['chapterNumber'],'name':row['name']} for row in chapters[(page-1)*50:page*50]],
                        total=len(chapters),page=page,hasNext=page*50<len(chapters),source=source,
