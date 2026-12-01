@@ -60,6 +60,13 @@ def main():
         assert output.read_bytes()==b'Different existing file'
         assert all(p.read_bytes()==value for p,value in expected.items())
         assert not list(testing.rglob('.stories-audio-*'))
+        other=testing/'Scan-only';other.mkdir()
+        (testing/'Audiobooks').rename(testing/'Original fixture')
+        (testing/'Audiobooks').symlink_to(other,target_is_directory=True)
+        try:run()
+        except ServiceError as error:assert 'approved, direct library folder' in str(error)
+        else:raise AssertionError('An intermediate link must never redirect a conversion.')
+        assert list(other.iterdir())==[]
     print('Verified album order, chapters, metadata, safe retry, cancellation and source preservation.')
 
 

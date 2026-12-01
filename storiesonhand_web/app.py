@@ -606,7 +606,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/admin/local-invitations')
     @administrator
     def list_local_invitations():
-        response=jsonify(items=local_accounts().pending(account()))
+        manager=local_accounts();actor=account()
+        response=jsonify(items=manager.pending(actor),resetAccounts=manager.reset_accounts(actor))
         response.headers['Cache-Control']='no-store'
         return response
 

@@ -27,6 +27,17 @@ CREATE TABLE IF NOT EXISTS local_session(
     expires REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS local_session_user ON local_session(user_id);
+CREATE TRIGGER IF NOT EXISTS local_invitation_issuer_revoked
+AFTER UPDATE OF is_admin,disabled,merged_into ON gather_user
+WHEN NEW.is_admin<>1 OR NEW.disabled<>0 OR NEW.merged_into IS NOT NULL
+  OR OLD.is_admin<>1 OR OLD.disabled<>0 OR OLD.merged_into IS NOT NULL
+BEGIN
+    DELETE FROM local_invitation WHERE actor_id=NEW.id;
+END;
+DELETE FROM local_invitation WHERE NOT EXISTS (
+    SELECT 1 FROM gather_user u WHERE u.id=local_invitation.actor_id AND u.is_admin=1
+    AND u.disabled=0 AND u.merged_into IS NULL
+);
 """
 
 
@@ -52,6 +63,13 @@ class LocalAccounts:
                     FROM local_invitation i JOIN gather_user u ON u.id=i.actor_id
                     WHERE i.expires>? AND u.is_admin=1 AND u.disabled=0 AND u.merged_into IS NULL
                     ORDER BY i.expires,i.username LIMIT 50''',(time.time(),))]
+
+    def reset_accounts(self, actor):
+        if not live_admin(self.db,actor.id):raise PermissionError('Only active administrators can manage invitations.')
+        return [{'username':row[0],'displayName':row[1]} for row in self.db.execute('''
+                SELECT i.username,u.display_name FROM local_identity i JOIN gather_user u ON u.id=i.user_id
+                WHERE u.is_admin=0 AND u.disabled=0 AND u.merged_into IS NULL
+                ORDER BY i.username LIMIT 500''')]
 
     def revoke(self, actor, body):
         if (not isinstance(body,dict) or set(body)!={'username','expiresAt'} or

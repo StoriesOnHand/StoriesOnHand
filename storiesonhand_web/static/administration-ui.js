@@ -15,6 +15,7 @@ function mountLocalInvitations(container){
   panel.innerHTML=`<summary><strong>Local member sign-in</strong></summary><div class="panel-body"><form>
     <label>Action<select name="mode"><option value="invite">Invite a member</option><option value="reset">Create a password reset code</option></select></label>
     <label>Username<input name="username" autocomplete="off" maxlength="64" minlength="3" required pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{2,63}"></label>
+    <datalist id="local-reset-usernames"></datalist>
     <label data-display-name>Display name<input name="displayName" autocomplete="off" maxlength="80" required></label>
     <button class="secondary">Create one-time code</button>
     <p role="status"></p></form><div data-local-invitation-output></div><div data-invitation-list></div></div>`;
@@ -27,6 +28,10 @@ function mountLocalInvitations(container){
     try{
       const data=await api('/api/admin/local-invitations');
       if(!panel.isConnected||!panel.open||current!==refreshVersion)return;
+      const names=form.querySelector('datalist');names.replaceChildren();
+      for(const member of data.resetAccounts||[]){
+        const option=document.createElement('option');option.value=member.username;option.label=member.displayName;names.append(option);
+      }
       pending.replaceChildren();
       if(!data.items.length)return;
       const heading=document.createElement('h3');heading.textContent='Pending codes';pending.append(heading);
@@ -51,6 +56,8 @@ function mountLocalInvitations(container){
   }
   form.elements.mode.onchange=()=>{
     const reset=form.elements.mode.value==='reset';
+    if(reset)form.elements.username.setAttribute('list','local-reset-usernames');
+    else form.elements.username.removeAttribute('list');
     form.elements.displayName.required=!reset;
     form.querySelector('[data-display-name]').hidden=reset;
     output.replaceChildren();status.textContent='';

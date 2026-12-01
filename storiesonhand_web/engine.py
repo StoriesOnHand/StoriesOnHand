@@ -1239,14 +1239,14 @@ class Engine:
         if item['kind'] in ('movie','tv','anime'):
             for file in list(files):files.extend(path for path,code in self.subtitle_files(file))
         delivery=LibraryDelivery(self.config);test=delivery.root
-        from .storage import require_free
-        require_free(self.config,delivery.folder(item),sum(f.stat().st_size for f in files),'a verified library copy')
         destination=delivery.destination(item,dict(job))
-        destination.mkdir(parents=True,exist_ok=True)
         if (audio_records and item.get('_readingProfile',{}).get('convertM4b') and
                 any(file.suffix.lower()!='.m4b' for file in files)):
             from .audio_conversion import convert
             return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
+        from .storage import require_free
+        require_free(self.config,delivery.folder(item),sum(f.stat().st_size for f in files),'a verified library copy')
+        destination.mkdir(parents=True,exist_ok=True)
         hardlinks=False;nfo=None
         if item['kind'] in ('movie','tv','anime'):
             with closing(sqlite3.connect(self.database)) as settings:
@@ -1328,7 +1328,7 @@ class Engine:
         return result
 
     @staticmethod
-    def validate_file(file,kind,item=None):
+    def validate_file(file,kind,item=None,*,inherit_fds=()):
         from defusedxml import ElementTree
         if file.stat().st_size<100:raise InvalidDownload('The downloaded file is empty.')
         if (item or {}).get('_maximumSizeGB') and file.stat().st_size>item['_maximumSizeGB']*1024**3:
@@ -1362,7 +1362,8 @@ class Engine:
                 if not f.read(8).startswith(b'%PDF-'):raise InvalidDownload('Not a valid PDF.')
         else:
             r=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,mp3,flac,aac,ogg,wav',
-                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,bits_per_raw_sample,channels,channel_layout:stream_tags=language','-of','json',str(file)],capture_output=True,text=True,timeout=30)
+                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,bits_per_raw_sample,channels,channel_layout:stream_tags=language','-of','json',str(file)],capture_output=True,text=True,timeout=30,
+                **({'pass_fds':inherit_fds} if inherit_fds else {}))
             if r.returncode:raise InvalidDownload('Media validation failed.')
             data=json.loads(r.stdout)
             if float(data.get('format',{}).get('duration',0))<(0.25 if kind=='audiobook' else 30):raise InvalidDownload('Media is too short.')

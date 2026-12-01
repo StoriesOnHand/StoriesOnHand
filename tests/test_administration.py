@@ -70,6 +70,21 @@ class LocalInvitationTests(AdministrationFixture):
             json={'code':recent['code'],'password':'fictional-unused-password'},headers=headers,
             base_url=self.config['public_url']).status_code,400)
 
+    def test_issuer_demotion_invalidates_codes_even_after_reactivation(self):
+        route='/api/admin/local-invitations'
+        data={'username':'fictional-delegate-invite','displayName':'Fictional pending member'}
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=1 WHERE id=?',(self.delegate,))
+        invite=self.post(self.delegate,route,data)
+        self.assertEqual(invite.status_code,201)
+        self.assertEqual(len(self.get(1,route).json['items']),1)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=?',(self.delegate,))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM local_invitation').fetchone()[0],0)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=1 WHERE id=?',(self.delegate,))
+        client,headers=self.guest()
+        self.assertEqual(client.post('/api/auth/local-invitation',
+            json={'code':invite.json['code'],'password':'fictional-unused-password'},headers=headers,
+            base_url=self.config['public_url']).status_code,400)
+
     def test_member_accepts_once_and_can_sign_in_without_media_account(self):
         route='/api/admin/local-invitations'
         details={'username':'Fictional-Member','displayName':'Fictional local member'}

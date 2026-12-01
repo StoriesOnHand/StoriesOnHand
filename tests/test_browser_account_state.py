@@ -7,6 +7,12 @@ import unittest
 
 class BrowserAccountStateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
+    def test_mihon_import_only_exposes_canonical_series_links(self):
+        result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_mihon_import.cjs'))],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for browser-state regressions')
     def test_episode_monitoring(self):
         result = subprocess.run(['node', '--test', str(Path(__file__).with_name('browser_episode_monitoring.cjs'))],
                                 capture_output=True, text=True, timeout=30)

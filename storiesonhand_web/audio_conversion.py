@@ -1,5 +1,5 @@
 """Opt-in conversion of verified audiobook parts without touching the originals."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import math
 import os
@@ -55,12 +55,37 @@ def tag(value,maximum):
     return ''.join(c for c in str(value)[:maximum] if c.isprintable())
 
 
+@contextmanager
+def pinned_destination(root,destination):
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    fd=os.open(root,flags)
+    try:
+        for name in destination.relative_to(root).parts:
+            try:
+                os.mkdir(name,0o755,dir_fd=fd)
+                os.fsync(fd)
+            except FileExistsError:pass
+            try:child=os.open(name,flags,dir_fd=fd)
+            except OSError:raise ServiceError('The conversion destination is not an approved, direct library folder.') from None
+            os.close(fd);fd=child
+        yield fd
+    finally:os.close(fd)
+
+
 def convert(engine, delivery, destination, job, item, files, records, snapshots, cancelled, guard):
     """Create and publish one checked M4B under the ordinary import guard."""
-    from .engine import JobChanged
     parts=ordered_parts(files,records)
     if os.name!='posix' or not Path('/proc/self/fd').is_dir():
         raise ServiceError('Audiobook conversion requires the Linux container. Disable conversion to import the original files.')
+    if not destination.is_relative_to(delivery.folder(item)) or destination.resolve()!=destination:
+        raise ServiceError('The conversion destination is not an approved, direct library folder.')
+    with pinned_destination(delivery.root,destination) as directory_fd:
+        return encode(engine,delivery,destination,job,item,parts,snapshots,cancelled,guard,directory_fd)
+
+
+def encode(engine,delivery,destination,job,item,parts,snapshots,cancelled,guard,directory_fd):
+    from .engine import JobChanged
+    directory_root=Path('/proc/self/fd')/str(directory_fd)
     total=sum(p[2] for p in parts)
     if total>30*3600:raise ServiceError('The conversion limit is 30 hours per audiobook.')
     mono=all(p[3] for p in parts);channels=1 if mono else 2;bitrate=64_000 if mono else 112_000
@@ -68,13 +93,14 @@ def convert(engine, delivery, destination, job, item, files, records, snapshots,
     if maximum<total*bitrate/8:
         raise ServiceError('The converted recording would exceed the audiobook size limit.')
     target=destination/delivery.filename(Path(component(item['title'])+'.m4b'),item,dict(job))
-    require_free(engine.config,destination,maximum,'the converted audiobook')
+    visible=directory_root/target.name
+    require_free(engine.config,directory_root,maximum,'the converted audiobook')
 
     def current():
         if engine.stop.is_set() or cancelled and cancelled():
             raise JobChanged('Audiobook conversion stopped. The original files were kept.')
 
-    with tempfile.TemporaryDirectory(prefix='.stories-audio-',dir=destination) as directory, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='.stories-audio-',dir=directory_root) as directory, ExitStack() as stack:
         current()
         stages=Path(directory)
         ffmetadata=stages/'chapters.txt'
@@ -87,7 +113,7 @@ def convert(engine, delivery, destination, job, item, files, records, snapshots,
             elapsed=end
         ffmetadata.write_text('\n'.join(markers)+'\n',encoding='utf8')
         cmd=['ffmpeg','-nostdin','-v','error','-xerror','-n','-filter_complex_threads','1']
-        opened=[]
+        opened=[directory_fd]
         for _,path,_,_ in parts:
             fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             stack.callback(os.close,fd);observed=os.fstat(fd)
@@ -123,7 +149,7 @@ def convert(engine, delivery, destination, job, item, files, records, snapshots,
                 if process.returncode:raise ServiceError('The audiobook could not be converted. Import the original files or review their format.')
         except OSError:raise ServiceError('FFmpeg could not start audiobook conversion.') from None
         current()
-        inspected=engine.validate_file(output,'audiobook',item)
+        inspected=engine.validate_file(output,'audiobook',item,inherit_fds=(directory_fd,))
         measured=float(inspected.get('format',{}).get('duration') or 0)
         if not math.isfinite(measured) or abs(total-measured)>max(1.5,min(10,total*.01)):
             raise ServiceError('The converted audiobook did not match the expected duration.')
@@ -132,11 +158,11 @@ def convert(engine, delivery, destination, job, item, files, records, snapshots,
         if not stat.S_ISREG(stamp.st_mode) or not 0<stamp.st_size<=maximum:
             raise ServiceError('The converted audiobook output did not meet the size limit.')
         existing=None
-        if os.path.lexists(target):
-            existing=target.lstat()
+        if os.path.lexists(visible):
+            existing=visible.lstat()
             if not stat.S_ISREG(existing.st_mode) or existing.st_size!=stamp.st_size:
                 raise ServiceError('A different audiobook already uses this filename. It was kept.')
-            existing_fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            existing_fd=os.open(target.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
             with os.fdopen(existing_fd,'rb') as old,output.open('rb') as new:
                 if (signature(os.fstat(old.fileno()))!=signature(existing) or
                         hashlib.file_digest(old,'sha256').digest()!=hashlib.file_digest(new,'sha256').digest()):
@@ -144,14 +170,18 @@ def convert(engine, delivery, destination, job, item, files, records, snapshots,
         current()
         with guard():
             delivery.check_writable(target)
-            if not target.resolve().is_relative_to(delivery.root) or destination.is_symlink():
+            if (not destination.is_relative_to(delivery.folder(item)) or destination.resolve()!=destination or
+                    not os.path.samestat(destination.stat(),os.fstat(directory_fd))):
                 raise ServiceError('The conversion destination changed. Nothing was published.')
             for _,path,_,_ in parts:
                 if signature(path.lstat())!=signature(snapshots[path]):raise ServiceError('A source part changed. Nothing was published.')
             if signature(output.lstat())!=signature(stamp):raise ServiceError('The verified audiobook changed before publication.')
             if existing:
-                if signature(target.lstat())!=signature(existing):raise ServiceError('The converted destination changed. It was kept.')
+                if signature(visible.lstat())!=signature(existing):raise ServiceError('The converted destination changed. It was kept.')
             else:
-                try:os.link(output,target,follow_symlinks=False)
+                try:
+                    os.link(str(output.relative_to(directory_root)),target.name,
+                            src_dir_fd=directory_fd,dst_dir_fd=directory_fd,follow_symlinks=False)
+                    os.fsync(directory_fd)
                 except FileExistsError:raise ServiceError('An audiobook with the converted name arrived while encoding. It was kept.') from None
         return [str(target.relative_to(delivery.root))]

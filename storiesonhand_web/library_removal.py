@@ -126,7 +126,7 @@ class LibraryRemoval:
                 'message':'Only matched library files and paired subtitles/metadata are included. Unmatched files, downloads and seeding sources are kept. History and recommendation signals are retained.'}
 
     @staticmethod
-    def unlink_verified(root,relative,expected,*,check=None):
+    def unlink_verified(root,relative,expected,*,check=None,sync_directory=False):
         path=root/relative
         if fingerprint(path)!=expected:raise ServiceError('A file changed after preview. Preview again; the changed file was kept.')
         # Directory descriptors prevent a swapped parent symlink escaping the approved root.
@@ -141,6 +141,7 @@ class LibraryRemoval:
                     raise ServiceError('A file changed after preview. Its contents were kept.')
                 if check:check()
                 os.unlink(Path(relative).name,dir_fd=fd)
+                if sync_directory:os.fsync(fd)
             finally:os.close(fd)
         else:
             if check:check()

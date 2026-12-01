@@ -52,15 +52,17 @@ function mihonURL(url,source){
     const address=new URL(url);
     if(address.protocol!=='https:'||address.username||address.password||address.port||!Object.values(bases).includes(address.origin))return null;
     const path=address.pathname,host=address.hostname;
-    if(host==='mangadex.org'&&!/^\/title\/[0-9a-f-]{36}(?:\/[^/]{0,200})?\/?$/i.test(path))return null;
-    if(host==='toonily.com'&&!/^\/(?:serie|webtoon)\/[a-z0-9_-]{1,200}\/?$/i.test(path))return null;
-    if(host==='www.webtoons.com'&&(!path.startsWith('/en/')||!/^\d{1,10}$/.test(address.searchParams.get('title_no')||'')))return null;
-    address.hash='';
-    if(host==='www.webtoons.com'){
-      const id=address.searchParams.get('title_no');
-      address.search='';address.searchParams.set('title_no',id);
-    }else address.search='';
-    return address.toString();
+    if(host==='mangadex.org'){
+      const match=/^\/title\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/[^/]{0,200})?\/?$/i.exec(path);
+      return match?bases.mangadex+'/title/'+match[1].toLowerCase():null;
+    }
+    if(host==='toonily.com'){
+      const match=/^\/(?:serie|webtoon)\/([A-Za-z0-9_-]{1,200})(?:\/(?:chapter-[A-Za-z0-9_.-]+)?)?\/?$/.exec(path);
+      return match?bases.toonily+'/serie/'+match[1]+'/':null;
+    }
+    const ids=address.searchParams.getAll('title_no');
+    const match=/^\/en\/([a-z0-9_-]{1,80})\/([a-z0-9_-]{1,200})\/(?:[A-Za-z0-9_-]{1,200}\/)?(?:list|viewer)\/?$/.exec(path);
+    return match&&ids.length===1&&/^[1-9]\d{0,9}$/.test(ids[0])?bases.webtoon+'/en/'+match[1]+'/'+match[2]+'/list?title_no='+ids[0]:null;
   }catch{return null;}
 }
 

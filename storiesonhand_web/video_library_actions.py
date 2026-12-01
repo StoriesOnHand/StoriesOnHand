@@ -269,7 +269,9 @@ class VideoLibraryActions:
         try:
             for part in Path(relative).parts[:-1]:
                 if create:
-                    try:os.mkdir(part,0o755,dir_fd=fd)
+                    try:
+                        os.mkdir(part,0o755,dir_fd=fd)
+                        os.fsync(fd)
                     except FileExistsError:pass
                 child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd);os.close(fd);fd=child
             return fd
@@ -297,8 +299,8 @@ class VideoLibraryActions:
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
                 authorize()
-                LibraryRemoval.unlink_verified(self.root,relative,expected,check=authorize)
-        else:LibraryRemoval.unlink_verified(self.root,relative,expected)
+                LibraryRemoval.unlink_verified(self.root,relative,expected,check=authorize,sync_directory=True)
+        else:LibraryRemoval.unlink_verified(self.root,relative,expected,sync_directory=True)
 
     def _copied_stage(self,row):
         name=row.get('copyStage')
@@ -336,7 +338,7 @@ class VideoLibraryActions:
                 writer.write(block);checksum.update(block)
             writer.flush()
             if hasattr(os,'fchmod'):
-                os.fchmod(writer.fileno(),stat.S_IMODE(source_info.st_mode)&stat.S_IMODE(info.st_mode)&0o666)
+                os.fchmod(writer.fileno(),stat.S_IMODE(source_info.st_mode)&0o666)
             if os.utime in os.supports_fd:
                 os.utime(writer.fileno(),ns=(source_info.st_atime_ns,source_info.st_mtime_ns))
             os.fsync(writer.fileno())
@@ -357,11 +359,11 @@ class VideoLibraryActions:
                 src_fd=self._parent(source);stack.callback(os.close,src_fd)
                 dst_fd=self._parent(target,True);stack.callback(os.close,dst_fd)
                 open_source=lambda:os.open(src.name,os.O_RDONLY|flags|os.O_NONBLOCK,dir_fd=src_fd)
-                open_target=lambda:os.open(dst.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|flags,0o664,dir_fd=dst_fd)
+                open_target=lambda:os.open(dst.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|flags,0o600,dir_fd=dst_fd)
             else:
                 dst.parent.mkdir(parents=True,exist_ok=True);self._path(target,exists=False)
                 open_source=lambda:os.open(src,os.O_RDONLY|flags)
-                open_target=lambda:os.open(dst,os.O_WRONLY|os.O_CREAT|os.O_EXCL|flags,0o664)
+                open_target=lambda:os.open(dst,os.O_WRONLY|os.O_CREAT|os.O_EXCL|flags,0o600)
             reader=stack.enter_context(os.fdopen(open_source(),'rb'))
             writer=stack.enter_context(os.fdopen(open_target(),'wb'))
             yield reader,writer
@@ -381,6 +383,14 @@ class VideoLibraryActions:
             stage=self.root/row['stage'];target=self.root/row['target'] if row['target'] else None
             copied=self._copied_stage(row)
             if not stage.exists() and not copied:continue
+            if copied:
+                # An operator, cleanup service or changed mount may remove the
+                # original hard-link stage. Keep the transfer copy unless a
+                # verified original still exists, including after a restart.
+                if not stage.exists():raise ServiceError('The original stage is missing. Both destination copies were kept for review.')
+                original=self._path(row['source'])
+                if fingerprint(original)[:2]!=row['fingerprint'][:2] or digest(original)!=row['sha256']:
+                    raise ServiceError('The original could not be verified. Both destination files were kept for review.')
             owner=copied or stage
             if target and os.path.lexists(target):
                 observed=fingerprint(self._path(row['target']))
@@ -399,6 +409,7 @@ class VideoLibraryActions:
                 else:
                     for entry in manifest:
                         copied=self._copied_stage(entry)
+                        stage=self.root/entry['stage']
                         if copied:
                             observed=fingerprint(copied)
                             if digest(copied)!=entry['sha256']:raise ServiceError('A staged transfer changed and was kept for administrator review.')
@@ -407,7 +418,15 @@ class VideoLibraryActions:
                             target=self._path(entry['target'])
                             if fingerprint(target)[:2]!=observed[:2]:raise ServiceError('The completed destination changed. The verified transfer copy was kept.')
                             self._unlink(entry['copyStage'],expected=observed)
-                        stage=self.root/entry['stage']
+                        if stage.exists() and entry['target']:
+                            # Recovery may resume after deleting the transfer
+                            # stage, so validate the published file independently.
+                            target=self._path(entry['target'])
+                            expected=entry.get('copyIdentity') or entry['fingerprint'][:2]
+                            current=fingerprint(target)
+                            intact=(current[:4]==observed[:4] if copied else digest(target)==entry['sha256'])
+                            if current[:2]!=expected or not intact:
+                                raise ServiceError('The completed destination could not be verified. The original stage was kept.')
                         if stage.exists():
                             if digest(self.guard.safe(stage))!=entry['sha256']:raise ServiceError('A staged file changed and was kept for administrator review.')
                             self._unlink(entry['stage'])

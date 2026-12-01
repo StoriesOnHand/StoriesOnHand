@@ -174,6 +174,30 @@ class VideoWorkflowTests(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertFalse(list(self.library.rglob('.stories-*')))
 
+    def test_recovery_cannot_remove_only_remaining_transfer_copies(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes()
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='executing' WHERE id=?",(plan,))
+        actions._link(row['source'],row['stage'])
+        actions._copy_target(plan,[row],row,None)
+        actions._unlink(row['source']);actions._unlink(row['stage'])
+        VideoLibraryActions(self.engine,self.db).recover()
+        self.assertEqual(target.read_bytes(),expected)
+        self.assertEqual((self.library/row['copyStage']).read_bytes(),expected)
+        self.assertEqual(self.db.execute('SELECT state FROM video_file_plan WHERE id=?',(plan,)).fetchone()[0],'executing')
+
+    def test_completed_recovery_retains_original_stage_when_destination_is_gone(self):
+        source,target,job,actions,plan,row=self.transfer_fixture()
+        expected=source.read_bytes()
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='executing' WHERE id=?",(plan,))
+        actions._link(row['source'],row['stage']);actions._copy_target(plan,[row],row,None)
+        actions._unlink(row['source'])
+        with self.db:self.db.execute("UPDATE video_file_plan SET state='complete' WHERE id=?",(plan,))
+        actions._unlink(row['copyStage']);target.unlink()
+        VideoLibraryActions(self.engine,self.db).recover()
+        self.assertEqual((self.library/row['stage']).read_bytes(),expected)
+        self.assertEqual(self.db.execute('SELECT state FROM video_file_plan WHERE id=?',(plan,)).fetchone()[0],'complete')
+
     def test_move_refuses_destination_changed_after_preview(self):
         source,_job=self.native_file()
         destination=self.library/'Destination'
