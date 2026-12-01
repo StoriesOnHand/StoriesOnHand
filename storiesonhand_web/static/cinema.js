@@ -437,7 +437,7 @@
         if (version !== generation) return;
         const rows = [...(data.items || []), ...(data.collections || []).flatMap((group) => group.items || [])];
         queued.clear();
-        this.items = rows.filter((row) => ACTIVE.includes(row.state)).sort((a, b) => ACTIVE.indexOf(a.state) - ACTIVE.indexOf(b.state));
+        this.items = rows.filter((row) => ACTIVE.includes(row.state) || row.transfers?.length).sort((a, b) => ACTIVE.indexOf(a.state) - ACTIVE.indexOf(b.state));
         for (const row of this.items) queued.set(row.catalogId, {state: row.state, progress: Number(row.progress) || 0});
         this.paint(data.downloadsEnabled);
         refreshCardPills();
@@ -457,10 +457,11 @@
       const list = $('#cine-queue-list');
       list.innerHTML = count ? this.items.slice(0, 8).map((row) => {
         const value = Math.max(0, Math.min(100, Number(row.progress) || 0));
-        const showBar = row.state === 'downloading' || row.state === 'importing';
+        const individual=Array.isArray(row.transfers) && row.transfers.length>0;
+        const showBar = !individual && row.state === 'importing';
         return `<li><button type="button" class="cine-queue-row" data-title="${Number(row.catalogId)}">
           <span class="cine-queue-top"><strong>${escape(row.title)}</strong><span>${showBar ? Math.round(value) + '%' : escape(STATE_LABELS[row.state] || row.state)}</span></span>
-          ${showBar ? `<span class="cine-progress" role="progressbar" aria-label="${escape(row.title)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(value)}" data-progress="${value}"><span></span></span>` : ''}
+          ${individual ? requestTransfer(row) : showBar ? `<span class="cine-progress" role="progressbar" aria-label="${escape(row.title)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(value)}" data-progress="${value}"><span></span></span>` : ''}
           <small>${escape(row.message || labels[row.kind] || '')}</small></button></li>`;
       }).join('') : `<li class="cine-queue-empty">${enabled === false ? 'New downloads are paused by an administrator. Saved requests start when they resume.' : 'Nothing is downloading right now.'}</li>`;
       list.querySelectorAll('[data-progress]').forEach((bar) => bar.style.setProperty('--cine-progress', bar.dataset.progress + '%'));
@@ -536,7 +537,8 @@
   /* ------------------------------------------------------------------ */
   function start() {
     document.body.classList.add('cine');
-    if (store.get('rail-pinned') === '1') document.body.classList.add('cine-rail-pinned');
+    const savedPin=store.get('rail-pinned');
+    if (savedPin === '1' || (savedPin == null && matchMedia('(min-width:1200px)').matches)) document.body.classList.add('cine-rail-pinned');
     buildPalette();
 
     new MutationObserver(onRender).observe($('#main'), {childList: true});

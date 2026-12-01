@@ -81,6 +81,18 @@ class OnboardingAccessTests(unittest.TestCase):
  get=fixtures.WebTests.get
  post=fixtures.WebTests.post
  login=fixtures.WebTests.login
+ def test_settings_overview_reports_current_values_and_requires_admin(self):
+  route='/api/admin/settings/overview'
+  self.assertEqual(self.get(route).status_code,401)
+  self.login()
+  overview=self.get(route).json
+  self.assertEqual(set(overview),{'configuredServices','retentionDays','libraryImports'})
+  self.assertEqual(overview['retentionDays'],7)
+  with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+   db.execute("INSERT OR REPLACE INTO engine_setting(key,value) VALUES('recycle-retention',?)",(json.dumps({'days':0}),))
+  self.assertEqual(self.get(route).json['retentionDays'],0)
+  with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+  self.assertEqual(self.get(route).status_code,403)
  def test_existing_install_is_not_forced_through_setup(self):
   self.login();self.assertFalse(self.get('/api/session').json['setupRequired']);self.assertTrue(self.get('/api/admin/setup').json['completed'])
  def test_video_setup_finishes_without_skip_when_tmdb_is_configured(self):

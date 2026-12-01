@@ -2017,7 +2017,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_updates(app,config,authenticated)
     register_library_setup(app,config,db,account,administrator,library_setup)
     from .onboarding import register as register_onboarding,required as onboarding_required
-    register_onboarding(app,config,db,account,administrator,connection_settings)
+    register_onboarding(app,config,db,account,administrator,connection_settings,library_setup)
     from .diagnostics import register as register_problems
     register_problems(app,db,account,administrator,engine.events)
     app.extensions['library_setup']=library_setup
