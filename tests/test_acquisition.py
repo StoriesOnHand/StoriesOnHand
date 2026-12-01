@@ -21,6 +21,25 @@ class AcquisitionTests(unittest.TestCase):
     def tearDown(self):self.db.close();self.tmp.cleanup()
     def release(self,title='Example.Film.2024.2160p.WEB-DL.x265',**options):
         return dict({'title':title,'protocol':'usenet','size':19*1024**3,'seeders':10},**options)
+    def test_transfer_estimates_follow_client_and_expire(self):
+        from storiesonhand_web.services import download_eta
+        self.assertEqual(download_eta('sabnzbd', {'status':'Downloading','timeleft':'0:08:04'}),484)
+        for status,remaining in [('Paused','0:08:04'),('Downloading','0:99:00'),('Queued','0:08:04')]:
+            self.assertIsNone(download_eta('sabnzbd', {'status':status,'timeleft':remaining}))
+        self.assertEqual(download_eta('qbittorrent', {'state':'downloading','eta':95}),95)
+        for state,remaining in [('stalledDL',120),('downloading',8640000),('downloading',-1)]:
+            self.assertIsNone(download_eta('qbittorrent', {'state':state,'eta':remaining}))
+        job=self.jobs.enqueue(1,self.catalog_id,{'key':'title'})
+        with patch('storiesonhand_core.acquisition.time.time',return_value=1000):
+            self.jobs.update(job,state='downloading',client_id='sabnzbd:example',progress=64,eta_seconds=480)
+        with patch('storiesonhand_core.acquisition.time.time',return_value=1010):
+            self.assertEqual(self.jobs.transfer(request_id=1),{'percent':64,'secondsLeft':470,'activeCount':1})
+            self.assertEqual(self.jobs.transfer(catalog_id=self.catalog_id),self.jobs.transfer(request_id=1))
+        with patch('storiesonhand_core.acquisition.time.time',return_value=1150):
+            self.assertIsNone(self.jobs.transfer(request_id=1)['secondsLeft'])
+        self.jobs.update(job,state='importing',progress=100)
+        self.assertIsNone(self.jobs.transfer(request_id=1))
+
     def test_movie_prefers_matching_4k_within_limit(self):
         a=assess(self.release(),self.item,{});self.assertTrue(a['eligible']);self.assertEqual(a['resolution'],2160)
     def test_similar_title_does_not_match(self):

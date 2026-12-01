@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS acquisition_job(
 CREATE INDEX IF NOT EXISTS acquisition_catalog_unit ON acquisition_job(catalog_id,unit_key);
 CREATE INDEX IF NOT EXISTS acquisition_native_number ON acquisition_job(catalog_id,json_extract(unit,'$.number'))
  WHERE json_valid(unit) AND json_type(unit,'$._native')='object';
+CREATE TABLE IF NOT EXISTS acquisition_transfer_estimate(
+ job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
+ client_id TEXT NOT NULL, sampled_at INTEGER NOT NULL, seconds INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS acquisition_timing_wait(
  job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
  reason TEXT NOT NULL, due REAL, job_updated TEXT NOT NULL);
@@ -284,12 +287,34 @@ class Jobs:
 
     def update_in_transaction(self,identity,**values):
         """Apply a job change in the caller's transaction, including its notifications."""
+        estimate=values.pop('eta_seconds',None)
         allowed={'state','message','selected_release','client_id','progress','imported','detached'}
         if not values or set(values)-allowed:raise ValueError('Invalid job update')
         self.db.execute('UPDATE acquisition_job SET '+','.join(k+'=?' for k in values)+',updated=? WHERE id=?',(*values.values(),now(),identity))
         if 'state' in values:
+            self.db.execute('DELETE FROM acquisition_transfer_estimate WHERE job_id=?',(identity,))
+            if values['state']=='downloading' and type(estimate) is int and estimate>0:
+                self.db.execute("""INSERT INTO acquisition_transfer_estimate(job_id,client_id,sampled_at,seconds)
+                    SELECT id,client_id,?,? FROM acquisition_job WHERE id=? AND client_id IS NOT NULL""",
+                    (int(time.time()),estimate,identity))
             from .notifications import job_event
             job_event(self.db,identity,values['state'])
+
+    def transfer(self, *, request_id=None, catalog_id=None):
+        """Expose only progress and timing of a currently attached download."""
+        if (request_id is None)==(catalog_id is None):
+            raise ValueError('Choose a request or a catalog title')
+        scope='j.catalog_id=?' if request_id is None else 'j.id IN (SELECT job_id FROM job_subscription WHERE request_id=?)'
+        rows=self.db.execute("""SELECT j.progress,e.sampled_at,e.seconds FROM acquisition_job j
+            LEFT JOIN acquisition_transfer_estimate e ON e.job_id=j.id AND e.client_id=j.client_id
+            WHERE j.detached=0 AND j.state='downloading' AND """+scope+
+            ' ORDER BY j.progress DESC,j.id',(catalog_id if request_id is None else request_id,)).fetchall()
+        if not rows:
+            return None
+        percent,sampled,seconds=rows[0]
+        age=int(time.time())-sampled if sampled is not None else None
+        remaining=seconds-age if age is not None and 0<=age<=120 and seconds>age else None
+        return {'percent':max(0,min(100,round(percent or 0))), 'secondsLeft':remaining,'activeCount':len(rows)}
 
     def summary(self,request_id):
         rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
