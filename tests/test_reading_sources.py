@@ -183,6 +183,25 @@ class SourceTests(unittest.TestCase):
             new=lib.catalog(kind='manhwa',provider='anilist',provider_id='5',title='Series',metadata={'sourceBindings':[binding],'categories':['manhwa','webtoon']})
             self.assertEqual(old,new);self.assertEqual(db.execute('SELECT count(*) FROM catalog').fetchone()[0],1)
 
+    def test_chapter_lookup_tries_catalog_alias_and_rejects_similar_result(self):
+        self.config['illustrated_sources']=['12']
+        self.config['services']['suwayomi']['catalog_sources'][0]['familyOnly']=False
+        item={'title':'Fictional Primary','aliases':['Fictional Alternate','Fictional Third']}
+        chapters={'fetchChapters':{'chapters':[{'id':11,'name':'Chapter 1','chapterNumber':1}]}}
+        with patch('storiesonhand_web.reading.search_source',side_effect=[
+                [{'id':7,'title':'Fictional Primary Side Story'}],[{'id':8,'title':'Fictional Alternate'}]]) as search, \
+             patch.object(self.service,'illustrated_graphql',return_value=chapters) as fetch:
+            result=self.service.illustrated_chapters(item)
+        self.assertEqual([call.args[2] for call in search.call_args_list],['Fictional Primary','Fictional Alternate'])
+        self.assertEqual(fetch.call_args.args[1],{'id':8})
+        self.assertEqual(result[0]['_mangaId'],8)
+
+    def test_unavailable_source_does_not_report_a_missing_title(self):
+        self.config['illustrated_sources']=['12']
+        with patch('storiesonhand_web.reading.search_source',side_effect=ServiceError('Fictional connection failure')):
+            with self.assertRaisesRegex(ServiceError,'could not be searched'):
+                self.service.illustrated_chapters({'title':'Fictional Series'})
+
     def test_explicit_source_binding_skips_ambiguous_title_search(self):
         self.config['services']['suwayomi']['catalog_sources'][0]['familyOnly']=False
         item={'title':'Series','sourceBindings':[{'sourceId':'12','mangaId':8}]}

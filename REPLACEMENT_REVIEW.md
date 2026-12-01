@@ -19,14 +19,21 @@ The upstream links describe the workflows used for comparison. The named tests e
 
 | Manager | What to exercise in Stories on Hand | Difference to check on your server |
 | --- | --- | --- |
-| [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Bulk relocation between existing roots and arbitrary external list sources still need coverage. |
+| [Sonarr](https://wiki.servarr.com/sonarr/library) | Monitor one episode, import a multi-episode pack, inspect the season path and apply a per-profile PROPER/REPACK rule. See `test_season_packs`, `test_season_requests` and `test_video_revisions`. | Cross-library moves have a read-only preview. Interactive import is limited to approved staging paths and known acquisition jobs. Video list intake covers TMDB, Trakt and IMDb. |
 | [Radarr](https://wiki.servarr.com/radarr/library) | Request a collection or a specific cut, apply the regional release window, preview the name and check a corrected release at the quality cutoff. See `test_collection_requests`, `test_video_editions`, `test_release_timing` and `test_video_revisions`. | Separate requests support parallel cuts at the same quality. Library-wide relocation has a read-only preview. |
 | [Seerr](https://docs.seerr.dev/using-seerr/users/editing-users/) | Import matched users’ history, test another member’s visibility and apply separate rolling title limits per category and member. See `test_history_migration`, `test_request_visibility` and `test_request_policy_api`. | TV allowance counts shows. Individual discovery region/language overrides and support for all upstream sign-in providers require separate verification. |
 | [Bazarr](https://wiki.bazarr.media/Additional-Configuration/Settings/Subtitles/) | Search a missing subtitle, preview cleanup, skip a wrong release and restore it. See `test_subtitles`, `test_subtitle_timing` and `test_subtitle_routes`. | Automatic upgrades of existing sidecars, speech recognition, translation and broader provider coverage remain gaps. |
-| [Shelfmark](https://github.com/calibrain/shelfmark) | Import matched history, check editions, Calibre inventory and transfer a private reading shelf. See `test_reading_history`, `test_reading_identity`, `test_calibre_inventory` and `test_reading_shelves`. | Personal shelf exchange does not synchronize a remote Hardcover list. Additional sources, delivery clients and authentication providers have different coverage. |
-| [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) | Compare the publisher identity, switch one supported series, monitor the next chapter and check the CBZ in your reader. See `test_native_cutover`, `test_mangadex` and `test_native_chapter_scope`. | Third-party extension catalogs, Mihon backups and external tracking services need individual support. |
+| [Shelfmark](https://github.com/calibrain/shelfmark) | Import matched history, check editions, Calibre inventory and transfer a private reading shelf. See `test_reading_history`, `test_reading_identity`, `test_calibre_inventory` and `test_reading_shelves`. | Remote Hardcover shelves, additional metadata and delivery providers, and OIDC/proxy/Calibre-Web authentication remain gaps. |
+| [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) | Compare the publisher identity, switch one supported series, monitor the next chapter and check the CBZ in your reader. See `test_native_cutover`, `test_mangadex` and `test_native_chapter_scope`. | Third-party extensions, Mihon backup migration and external tracking services remain gaps. Connector chapter lookup tries known alternate titles with exact matching. |
 
-Readarr and Chaptarr supplied book-management workflow references. See [edition matching, series monitoring and delivery boundaries](docs/READING_ENGINE.md). Prowlarr, download clients, media servers and readers remain connected backends.
+[Chaptarr](https://github.com/Chaptarr/chaptarr) and Readarr are book-management
+references. Stories on Hand already matches books by work and edition, monitors
+series and author collections, validates EPUBs and exposes audiobook format and
+recording preferences. Automated audiobook conversion and tagging coverage still
+differ. The upstream Chaptarr roadmap also includes planned workflows; compare
+published features separately from its roadmap. See
+[edition matching, series monitoring and delivery boundaries](docs/READING_ENGINE.md).
+Prowlarr, download clients, media servers and readers remain connected backends.
 
 ## Native subtitles and audiobook libraries
 

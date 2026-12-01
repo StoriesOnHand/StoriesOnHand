@@ -82,14 +82,23 @@ class Services:
             return [dict(row,chapterNumber=row['number'],_mangaId=binding['key'],_native=row,_nativeHasMore=result['hasMore']) for row in result['items']]
         base=self.config.get('services',{}).get('suwayomi',{}).get('url','').rstrip('/')
         if not base:raise ServiceError('Connect a reading source or enable its native adapter.')
-        titles={normalize(value) for value in [item['title'],*item.get('aliases',[])] if normalize(value)}
+        titles={}
+        for value in [item['title'],*item.get('aliases',[])]:
+            if isinstance(value,str) and 0<len(value.strip())<=250:
+                key=normalize(value)
+                if key:titles.setdefault(key,value.strip())
+        queries=list(titles.values())[:3]
         def search(source):
             try:
                 from .reading import search_source
                 configured=self.config.get('services',{}).get('suwayomi',{}).get('catalog_sources',[])
                 settings=next((row for row in configured if str(row['id'])==str(source)),{'id':str(source)})
-                return [m for m in search_source(self,settings,item['title'],allow_mature=allow_mature) if normalize(m.get('title','')) in titles]
-            except (ServiceError,ValueError,TypeError):return []
+                for query in queries:
+                    matches=[row for row in search_source(self,settings,query,allow_mature=allow_mature)
+                             if normalize(row.get('title','')) in titles]
+                    if matches:return matches,True
+                return [],True
+            except (ServiceError,ValueError,TypeError):return [],False
         bindings=item.get('sourceBindings',[])
         if item.get('_sourceMangaId'):
             from .reading import family_safe
@@ -105,8 +114,10 @@ class Services:
             candidates=[{'id':item['_sourceMangaId']}]
         else:
             with ThreadPoolExecutor(max_workers=4) as pool:
-                candidates=[m for rows in pool.map(search,self.config.get('illustrated_sources',[])) for m in rows]
-            candidates=list({str(m['id']):m for m in candidates}.values())
+                searched=list(pool.map(search,self.config.get('illustrated_sources',[])))
+            if searched and not any(available for _,available in searched):
+                raise ServiceError('The installed English reading sources could not be searched. Check the reading-source connection and try again.')
+            candidates=list({str(row['id']):row for rows,_ in searched for row in rows}.values())
         if not candidates:raise ServiceError('No matching title was found in the installed English reading sources.')
         def chapters(manga):
             try:
