@@ -19,6 +19,7 @@
   <script src="/assets/notifications-ui.js" defer></script>
   <script src="/assets/video-tools.js" defer></script>
   <script src="/assets/plex-watchlist.js" defer></script>
+  <script src="/assets/mihon-import.js" defer></script>
   <script src="/assets/reading-shelves.js" defer></script>
   <script src="/assets/native-reading-ui.js" defer></script>
   <script src="/assets/administration-ui.js" defer></script>
@@ -56,8 +57,17 @@
         <div class="login-divider"><span>or continue with</span></div>
         <div id="media-login-buttons" class="media-login-buttons" role="group" aria-label="Other sign-in options"></div>
       </div>
+      <button id="open-local-invitation" class="text-button" type="button">Accept an invitation</button>
       <small>Your reading and watching, together.</small>
       <small class="login-legal"><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a><span aria-hidden="true"> · </span><a href="/license" target="_blank" rel="noopener">License</a></small>
+    </form>
+    <form id="local-invitation-form" class="login-card" hidden>
+      <h1>Accept an invitation</h1>
+      <label>Invitation code<input name="code" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="32" maxlength="32"></label>
+      <label>New password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
+      <p class="error" role="alert" hidden></p>
+      <button class="primary" type="submit">Set password and sign in</button>
+      <button id="close-local-invitation" class="text-button" type="button">Back to sign in</button>
     </form>
   </section>
   <div id="application" hidden>

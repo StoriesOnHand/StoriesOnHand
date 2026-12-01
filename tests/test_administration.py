@@ -42,6 +42,57 @@ class AdministrationFixture(unittest.TestCase):
         return save(self.db,Principal(1,is_admin=True),self.delegate,{key:key in keys for key in CAPABILITIES})
 
 
+class LocalInvitationTests(AdministrationFixture):
+    def guest(self):
+        client=self.app.test_client()
+        session=client.get('/api/session',base_url=self.config['public_url']).json
+        return client,{'X-CSRF-Token':session['csrf']}
+
+    def test_member_accepts_once_and_can_sign_in_without_media_account(self):
+        route='/api/admin/local-invitations'
+        details={'username':'Fictional-Member','displayName':'Fictional local member'}
+        self.assertEqual(self.post(self.member,route,details).status_code,403)
+        self.assertEqual(self.post(1,route,details,False).status_code,403)
+        invite=self.post(1,route,details)
+        self.assertEqual(invite.status_code,201)
+        self.assertIn('no-store',invite.headers['Cache-Control'])
+        code=invite.json['code']
+        self.assertNotEqual(self.db.execute('SELECT digest FROM local_invitation').fetchone()[0],code)
+        client,headers=self.guest()
+        data={'code':code,'password':'fictional-member-password'}
+        accept='/api/auth/local-invitation'
+        self.assertEqual(client.post(accept,json=data,base_url=self.config['public_url']).status_code,403)
+        response=client.post(accept,json=data,headers=headers,base_url=self.config['public_url'])
+        self.assertEqual(response.status_code,200)
+        session=client.get('/api/session',base_url=self.config['public_url']).json
+        self.assertFalse(session['user']['admin'])
+        self.assertEqual(session['user']['username'],'fictional-member')
+        self.assertEqual(client.get('/api/admin/users',base_url=self.config['public_url']).status_code,403)
+        other,headers=self.guest()
+        self.assertEqual(other.post(accept,json=data,headers=headers,base_url=self.config['public_url']).status_code,400)
+        login=other.post('/api/login',json={'username':'FICTIONAL-MEMBER','password':data['password']},
+                         headers=headers,base_url=self.config['public_url'])
+        self.assertEqual(login.status_code,200)
+
+    def test_local_reset_revokes_old_sessions_and_retains_member_identity(self):
+        route='/api/admin/local-invitations'
+        credentials={'username':'Fictional-Reset','displayName':'Fictional reset member'}
+        first=self.post(1,route,credentials).json
+        first_client,headers=self.guest()
+        accept='/api/auth/local-invitation'
+        response=first_client.post(accept,json={'code':first['code'],'password':'fictional-old-password'},
+                                   headers=headers,base_url=self.config['public_url'])
+        self.assertEqual(response.status_code,200)
+        old_id=first_client.get('/api/session',base_url=self.config['public_url']).json['user']['id']
+        reset=self.post(1,route,{'username':credentials['username'],'reset':True})
+        self.assertEqual(reset.status_code,201)
+        second,headers=self.guest()
+        response=second.post(accept,json={'code':reset.json['code'],'password':'fictional-new-password'},
+                             headers=headers,base_url=self.config['public_url'])
+        self.assertEqual(response.status_code,200)
+        self.assertIsNone(first_client.get('/api/session',base_url=self.config['public_url']).json['user'])
+        self.assertEqual(second.get('/api/session',base_url=self.config['public_url']).json['user']['id'],old_id)
+
 class DelegationTests(AdministrationFixture):
     def test_request_management_does_not_grant_deletion_of_other_members_history(self):
         self.grant('requests.manage');library=Library(self.db)
@@ -84,6 +135,25 @@ class DelegationTests(AdministrationFixture):
         self.assertFalse(result.json['capabilities']['requests.manage']);self.assertFalse(result.json['capabilities']['issues.view'])
         self.assertEqual(self.get(self.delegate,'/api/admin/users').status_code,403)
         self.assertEqual(self.get(self.delegate,'/api/admin/privileges').status_code,403)
+
+    def test_bulk_permissions_are_atomic_and_leave_unselected_permissions_alone(self):
+        self.grant('issues.reply','requests.manage')
+        path='/api/admin/privileges/bulk'
+        body={'userIds':[self.delegate,self.member],'changes':{'requests.view':False,'issues.resolve':True}}
+        self.assertEqual(self.post(self.member,path,body).status_code,403)
+        self.assertEqual(self.post(1,path,body,False).status_code,403)
+        self.assertEqual(self.post(1,path,dict(body,userIds=[self.delegate,1])).status_code,400)
+        original=capabilities(self.db,Principal(self.delegate))
+        self.assertTrue(original['requests.manage'])
+        self.assertFalse(original['issues.resolve'])
+        changed=self.post(1,path,body)
+        self.assertEqual(changed.status_code,200)
+        values={row['id']:row['capabilities'] for row in changed.json['members']}
+        self.assertTrue(values[self.delegate]['issues.reply'])
+        self.assertTrue(values[self.member]['issues.resolve'])
+        self.assertTrue(values[self.member]['issues.view'])
+        self.assertFalse(values[self.delegate]['requests.manage'])
+        self.assertFalse(capabilities(self.db,Principal(self.other))['issues.view'])
 
     def test_delegated_queue_hides_owner_identity_but_allows_only_assigned_tasks(self):
         request_id=Library(self.db).request(Principal(self.member,True),self.catalog)

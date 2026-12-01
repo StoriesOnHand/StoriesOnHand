@@ -50,29 +50,44 @@ allowed = allows
 
 
 def save(db, actor, user_id, body):
-    live=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor.id,)).fetchone()
-    if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only active administrators can delegate access.')
-    if type(user_id) is not int or user_id < 1:
-        raise ValueError('Choose an existing member.')
-    if not isinstance(body, dict) or set(body) != set(CAPABILITIES) or any(type(v) is not bool for v in body.values()):
+    if not isinstance(body,dict) or set(body)!=set(CAPABILITIES):
         raise ValueError('Choose on or off for each delegated permission.')
-    user = db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?', (user_id,)).fetchone()
-    if not user or user[0] or user[1] or user[2] is not None:
-        raise ValueError('Choose an active member. Administrators retain their own access.')
-    chosen = {key for key, value in body.items() if value}
-    if chosen & {'requests.approve', 'requests.manage'}:
-        chosen.add('requests.view')
-    if chosen & {'issues.reply', 'issues.resolve'}:
-        chosen.add('issues.view')
+    return save_many(db,actor,[user_id],body)[user_id]
+
+
+def save_many(db,actor,users,changes):
+    if (not isinstance(users,list) or not 1<=len(users)<=50 or
+            any(type(identity) is not int or not 0<identity<2**63 for identity in users) or
+            len(set(users))!=len(users)):
+        raise ValueError('Choose up to 50 distinct members.')
+    if (not isinstance(changes,dict) or not changes or set(changes)-CAPABILITIES.keys() or
+            any(type(value) is not bool for value in changes.values())):
+        raise ValueError('Choose a valid change for at least one permission.')
+    results={}
     with db:
         db.execute('BEGIN IMMEDIATE')
         live=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor.id,)).fetchone()
-        if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only active administrators can delegate access.')
-        user=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(user_id,)).fetchone()
-        if not user or user[0] or user[1] or user[2] is not None:raise ValueError('Choose an active member.')
-        db.execute('DELETE FROM user_privilege WHERE user_id=?', (user_id,))
-        db.executemany('INSERT INTO user_privilege VALUES(?,?)', [(user_id, key) for key in sorted(chosen)])
-        db.execute('INSERT INTO account_audit(actor_id,event,details,created_at) VALUES(?,?,?,?)',
-            (actor.id, 'delegated-access-updated', json.dumps({'userId': user_id, 'capabilities': sorted(chosen)}),
-             datetime.now(timezone.utc).isoformat()))
-    return {key: key in chosen for key in CAPABILITIES}
+        if not live or not live[0] or live[1] or live[2] is not None:
+            raise PermissionError('Only active administrators can delegate access.')
+        for identity in users:
+            user=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(identity,)).fetchone()
+            if not user or user[0] or user[1] or user[2] is not None:
+                raise ValueError('Choose active members. Administrators retain their own access.')
+            chosen={row[0] for row in db.execute('SELECT capability FROM user_privilege WHERE user_id=?',(identity,))}
+            for key,value in changes.items():
+                if value:chosen.add(key)
+                else:chosen.discard(key)
+            for view,dependent in (
+                ('requests.view',{'requests.approve','requests.manage'}),
+                ('issues.view',{'issues.reply','issues.resolve'}),
+            ):
+                if changes.get(view) is False and not any(changes.get(key) is True for key in dependent):
+                    chosen.difference_update(dependent)
+                if chosen & dependent:chosen.add(view)
+            db.execute('DELETE FROM user_privilege WHERE user_id=?',(identity,))
+            db.executemany('INSERT INTO user_privilege VALUES(?,?)',[(identity,key) for key in sorted(chosen)])
+            db.execute('INSERT INTO account_audit(actor_id,event,details,created_at) VALUES(?,?,?,?)',
+                (actor.id,'delegated-access-updated',json.dumps({'userId':identity,'capabilities':sorted(chosen)}),
+                 datetime.now(timezone.utc).isoformat()))
+            results[identity]={key:key in chosen for key in CAPABILITIES}
+    return results

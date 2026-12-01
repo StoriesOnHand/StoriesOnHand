@@ -51,6 +51,9 @@ async function readingShelves(titleId, restoreId=null) {
           ${local?`<p>${local} local-only title${local===1?' is':'s are'} excluded from export.</p>`:''}
           <label>Import a shelf file<input type="file" accept=".json,application/json" data-shelf-file></label>
           <button type="button" class="secondary" data-shelf-import hidden>Import matched titles</button></details>
+          <details><summary>Bring titles from Mihon or Suwayomi</summary>
+          <p>Choose a .tachibk backup. Your browser reads the file and sends supported series addresses to check for matches.</p>
+          <label>Backup file<input type="file" accept=".tachibk,.gz" data-mihon-file></label><div data-mihon-review></div></details>
           <details><summary>Remove shelf</summary><form data-shelf-remove><label>Enter this shelf’s name<input name="name" required autocomplete="off"></label>
           <small>This removes the list. Your titles and files stay in the library.</small><button class="secondary" type="submit">Remove shelf</button></form></details>`;
         const change = async(id,enabled) => {
@@ -105,6 +108,46 @@ async function readingShelves(titleId, restoreId=null) {
           const result=await api(base+'/import',{method:'POST',body:{manifest,apply:true}});
           if(current())await load(`${result.additions} added · ${result.existing} already on shelf · ${result.unavailable} unavailable.`);
         });
+        const backup=panel.querySelector('[data-mihon-file]'),review=panel.querySelector('[data-mihon-review]');
+        let backupGeneration=0,known=null;
+        backup.onchange=async()=>{
+          const generation=++backupGeneration;review.textContent='Reading the backup…';known=null;
+          const live=()=>current()&&generation===backupGeneration;
+          try{
+            const file=backup.files[0];if(!file){review.replaceChildren();return;}
+            const result=await readMihonBackup(file);if(!live())return;known=result;
+            await previewBackup(0,generation);
+          }catch(error){if(live())review.textContent=error.message;}
+        };
+        async function previewBackup(offset,generation){
+          const live=()=>current()&&generation===backupGeneration;
+          const page=known.items.slice(offset,offset+50);
+          const note=`${known.items.length} supported series · ${known.unsupported} unsupported entries`;
+          if(!page.length){review.textContent=note;return;}
+          review.textContent='Checking catalog matches…';
+          try{
+            const result=await api(base+'/source-matches',{method:'POST',body:{urls:page.map(row=>row.url)}});
+            if(!live())return;
+            review.innerHTML=`<p>${note}</p><p class="subtle">Review the backup titles before adding them. Adding a shelf title does not request a download.</p>
+              <div class="library-move-results">${page.map((row,index)=>`<div class="blocked-row"><span>${escape(row.title)}</span>
+                <button type="button" class="secondary" data-backup-item="${index}">${result.items[index]?'Add to shelf':'Verify source & add'}</button></div>`).join('')}</div>
+              <div class="dialog-actions">${offset?'<button class="secondary" type="button" data-backup-page="-50">Previous</button>':''}${offset+50<known.items.length?'<button class="secondary" type="button" data-backup-page="50">Next</button>':''}<button class="secondary" type="button" data-backup-done>Done</button></div><p role="status"></p>`;
+            const message=review.querySelector('[role=status]');
+            review.querySelector('[data-backup-done]').onclick=()=>load();
+            review.querySelectorAll('[data-backup-page]').forEach(button=>button.onclick=()=>previewBackup(offset+Number(button.dataset.backupPage),++backupGeneration));
+            review.querySelectorAll('[data-backup-item]').forEach(button=>button.onclick=async()=>{
+              const index=Number(button.dataset.backupItem);button.disabled=true;message.textContent='';
+              const panelLive=()=>live()&&button.isConnected;
+              try{
+                const match=result.items[index];
+                const title=match?.id||(await api('/api/reading-source/resolve',{method:'POST',body:{url:page[index].url}})).item.catalogId;
+                if(!panelLive())return;
+                await api(base+'/titles',{method:'POST',body:{catalogId:title,enabled:true}});
+                if(panelLive()){button.textContent='Added';message.textContent='Title added to this shelf.';}
+              }catch(error){if(panelLive()){button.disabled=false;message.textContent=error.message;}}
+            });
+          }catch(error){if(live())review.textContent=error.message;}
+        }
         panel.querySelector('[data-shelf-remove]').onsubmit=async event=>{
           event.preventDefault();
           try {

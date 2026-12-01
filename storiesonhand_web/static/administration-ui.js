@@ -8,6 +8,42 @@ function applyInstanceBranding(value){
   const welcome=document.querySelector('#login-card-welcome')||document.querySelector('#login-form>p');if(welcome)welcome.textContent=value.welcome;
 }
 
+function mountLocalInvitations(container){
+  if(!container||state.demo)return;
+  const panel=document.createElement('details');
+  panel.className='setup-panel member-permissions';
+  panel.innerHTML=`<summary><strong>Local member sign-in</strong></summary><div class="panel-body"><form>
+    <label>Action<select name="mode"><option value="invite">Invite a member</option><option value="reset">Create a password reset code</option></select></label>
+    <label>Username<input name="username" autocomplete="off" maxlength="64" minlength="3" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{2,63}"></label>
+    <label data-display-name>Display name<input name="displayName" autocomplete="off" maxlength="80" required></label>
+    <button class="secondary">Create one-time code</button>
+    <p role="status"></p></form><div data-local-invitation-output></div></div>`;
+  container.prepend(panel);
+  const form=panel.querySelector('form'),status=form.querySelector('[role=status]'),output=panel.querySelector('[data-local-invitation-output]');
+  form.elements.mode.onchange=()=>{
+    const reset=form.elements.mode.value==='reset';
+    form.elements.displayName.required=!reset;
+    form.querySelector('[data-display-name]').hidden=reset;
+    output.replaceChildren();status.textContent='';
+  };
+  panel.addEventListener('toggle',()=>{if(!panel.open){output.replaceChildren();status.textContent='';}});
+  form.onsubmit=async event=>{
+    event.preventDefault();const button=form.querySelector('button');button.disabled=true;output.replaceChildren();
+    try{
+      const reset=form.elements.mode.value==='reset';
+      const result=await api('/api/admin/local-invitations',{method:'POST',body:{
+        username:form.elements.username.value.trim(),displayName:form.elements.displayName.value.trim(),reset
+      }});
+      if(!panel.isConnected||!panel.open)return;
+      status.textContent='One-time code expires in 24 hours.';
+      output.innerHTML='<label>Code<input readonly autocomplete="off"></label><p class="subtle">Share the code privately. The member opens Accept an invitation on the sign-in page and chooses their password.</p>';
+      output.querySelector('input').value=result.code;
+      output.querySelector('input').select();
+    }catch(error){if(panel.isConnected)status.textContent=error.message;}
+    finally{button.disabled=false;}
+  };
+}
+
 async function mountDelegatedAccess(container){
   const data=await api('/api/admin/privileges');if(!container.isConnected)return;
   const section=document.createElement('section');section.className='setup-panel';
@@ -29,6 +65,44 @@ async function mountDelegatedAccess(container){
       catch(error){toast(error.message);}finally{if(form.isConnected)button.disabled=false;}
     };
   };
+  if(users.length>1&&!state.demo){
+    const bulk=document.createElement('details');
+    bulk.className='bulk-permissions';
+    bulk.innerHTML=`<summary>Edit multiple members</summary><form><fieldset><legend>Members</legend><div class="bulk-member-list">${users.map(user=>`<label class="check-row"><input type="checkbox" name="member" value="${Number(user.id)}">${escape(user.name)}</label>`).join('')}</div></fieldset>
+      <fieldset class="permission-groups"><legend>Permission changes</legend>${Object.entries(data.capabilities).map(([key,label])=>`<label>${escape(label)}<select name="${escape(key)}"><option value="">Leave as is</option><option value="grant">Grant</option><option value="revoke">Revoke</option></select></label>`).join('')}</fieldset>
+      <p class="subtle">Revoking view access also revokes related actions unless you explicitly grant one.</p>
+      <button class="secondary" type="submit" disabled>Apply changes</button><p role="status"></p></form>`;
+    section.querySelector('.panel-body').append(bulk);
+    const form=bulk.querySelector('form'),button=form.querySelector('button'),status=form.querySelector('[role=status]');
+    const selection=()=>[...form.querySelectorAll('[name=member]:checked')].map(input=>Number(input.value));
+    const changes=()=>Object.fromEntries(Object.keys(data.capabilities).flatMap(key=>{
+      const value=form.elements.namedItem(key).value;
+      return value?[[key,value==='grant']]:[];
+    }));
+    let busy=false;
+    const update=()=>{
+      const count=selection().length;
+      button.disabled=busy||!count||count>50||!Object.keys(changes()).length;
+      button.textContent=count?`Apply changes to ${count} member${count===1?'':'s'}`:'Apply changes';
+      status.textContent=count>50?'Select up to 50 members per change.':'';
+    };
+    form.onchange=update;
+    form.onsubmit=async event=>{
+      event.preventDefault();if(button.disabled)return;
+      const body={userIds:selection(),changes:changes()};busy=true;update();
+      let message='';
+      try{
+        const response=await api('/api/admin/privileges/bulk',{method:'POST',body});
+        if(!form.isConnected)return;
+        for(const item of response.members){
+          const member=users.find(row=>row.id===item.id);
+          if(member)member.capabilities=item.capabilities;
+        }
+        select.onchange();form.reset();message=response.message;
+      }catch(error){message=error.message;}
+      finally{if(form.isConnected){busy=false;update();status.textContent=message;}}
+    };
+  }
 }
 
 async function instanceSettings(main,id){

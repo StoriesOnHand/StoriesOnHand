@@ -3,7 +3,7 @@ import os, platform
 from importlib.metadata import version, PackageNotFoundError
 from flask import jsonify, request
 from storiesonhand_core.library import Principal
-from storiesonhand_core.privileges import CAPABILITIES,capabilities,save as save_privileges
+from storiesonhand_core.privileges import CAPABILITIES,capabilities,save_many,save as save_privileges
 
 
 def register(app,config,db,account,authenticated,administrator,instance,catalog):
@@ -21,6 +21,16 @@ def register(app,config,db,account,authenticated,administrator,instance,catalog)
     def delegated_access(identity):
         value=save_privileges(db(),account(),identity,request.get_json(silent=True))
         return jsonify(capabilities=value,message='Delegated access saved. Requester names remain administrator-only.')
+
+    @app.post('/api/admin/privileges/bulk')
+    @administrator
+    def bulk_delegated_access():
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict) or set(body)!={'userIds','changes'}:
+            raise ValueError('Choose members and permission changes.')
+        updates=save_many(db(),account(),body['userIds'],body['changes'])
+        return jsonify(members=[{'id':identity,'capabilities':value} for identity,value in updates.items()],
+                       message=f'Permissions updated for {len(updates)} members.')
 
     @app.get('/api/admin/instance')
     @administrator

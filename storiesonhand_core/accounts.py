@@ -129,6 +129,9 @@ class Accounts:
             if not target or any(u is None for u in sources):raise ValueError('An account is no longer available')
             content_policies.merge(target_id,source_ids)
             tables={r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if target['is_admin'] and 'local_identity' in tables and any(
+                    self.db.execute('SELECT 1 FROM local_identity WHERE user_id=?',(source,)).fetchone() for source in source_ids):
+                raise ValueError('Choose a non-administrator target when linking a local member sign-in.')
             if 'reader_account' in tables:self.merge_readers(target_id,source_ids,content_policies,tables)
             for source in sources:
                 source_id=source['id']
@@ -183,6 +186,9 @@ class Accounts:
                 self.db.execute('INSERT INTO user_preferences SELECT ?,settings FROM user_preferences WHERE user_id=? ON CONFLICT DO NOTHING',(target_id,source_id))
                 self.db.execute('DELETE FROM user_preferences WHERE user_id=?',(source_id,))
                 self.db.execute('UPDATE media_identity SET user_id=? WHERE user_id=?',(target_id,source_id))
+                if 'local_identity' in tables:
+                    self.db.execute('UPDATE local_identity SET user_id=? WHERE user_id=?',(target_id,source_id))
+                    self.db.execute('DELETE FROM local_session WHERE user_id=?',(source_id,))
                 if 'collection_request' in tables:
                     from .library import merge_collection_groups
                     merge_collection_groups(self.db,target_id,source_id)

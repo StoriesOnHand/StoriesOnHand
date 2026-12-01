@@ -127,3 +127,8 @@ body.cine .library-collection:is(:hover,:focus-visible) { border-color:#adc7f37d
   body.cine :is(.setup-panel,.activity-panel,.connection-card,.profile-card,.user-card,.library-collection,.issue-row,.empty),
   body.cine dialog:is(#detail-dialog,#help-dialog) { background:#182332; }
 }
+
+.bulk-permissions { margin-top:18px; border-top:1px solid var(--workspace-line);padding-top:14px; }
+.bulk-permissions > summary { cursor:pointer; font-weight:650; }
+.bulk-permissions fieldset { margin:12px 0; min-width:0; }
+.bulk-member-list { max-height:14rem;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:5px 16px; }
