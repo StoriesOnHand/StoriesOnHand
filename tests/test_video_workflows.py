@@ -261,7 +261,7 @@ class VideoWorkflowTests(unittest.TestCase):
         def playing():
             nonlocal calls
             calls+=1
-            if calls==3:source.write_bytes(b'externally changed fictional original')
+            if calls==2:source.write_bytes(b'externally changed fictional original')
             return set()
         self.inventory.active_paths.side_effect=playing
         with patch.object(self.engine,'validate_file',return_value=self.record),self.assertRaises(ServiceError):actions.replace_upgrade(self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(identity,)).fetchone(),self.item,old,new)

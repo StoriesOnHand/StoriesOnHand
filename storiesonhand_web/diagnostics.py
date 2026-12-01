@@ -10,6 +10,7 @@ ACTIONS={'audiobookshelf':'Sync or rescan audiobook libraries','subtitles':'Find
 ACTIONS.update(create_folder='Add a library folder',update_folder='Change a library folder',setup_apply='Prepare library folders',setup_preview='Preview library folders',storage_save='Change library storage',setup_status='Inspect library folders')
 # level, area, plain-language explanation, effect, next step
 PROBLEMS={
+ 'recycle.failed':('warning','engine','Recycle-bin cleanup needs attention.','Some retained files were kept instead of being permanently deleted.','Open Settings → Recycle bin. Check the retained item, approved writable folders and current administrator access before retrying. Do not delete the recycle-bin folder manually.'),
  'catalog.tmdb_missing':('warning','tmdb','The movie/show catalog is not connected.','Movie, TV and anime discovery/search are unavailable; reading catalogs and existing files are unaffected.','Open Settings → Connections → TMDB and add your API key or API Read Access Token. Library scanning and write access are separate settings.'),
  'catalog.tmdb_rejected':('warning','tmdb','TMDB rejected its saved credential.','Movie, TV and anime catalog requests cannot finish.','Test the TMDB connection under Settings → Connections. Both v3 API keys and API Read Access Tokens are supported; keep credentials out of reports.'),
  'catalog.tmdb_busy':('warning','tmdb','TMDB is limiting requests.','Some movie/show results may be delayed.','Wait before retrying. Existing media is unchanged.'),

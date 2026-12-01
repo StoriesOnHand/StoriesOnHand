@@ -93,7 +93,7 @@ test('subtitle language selection cap and empty validation survive search change
 });
 
 test('Settings overview and navigation omit administration for members and include it for administrators',()=>{
- const source=fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/app.js'),'utf8'),section=source.slice(source.indexOf('function settingsSections(){'),source.indexOf('async function personalSettings'));
+ const source=fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/app.js'),'utf8'),section=source.slice(source.indexOf('function settingsSections(){'),source.indexOf('async function recycleSettings'));
  const context={state:{view:'settings',user:{admin:false}},escape:String,icon:()=>'',appVersionText:()=>'',matchMedia:()=>({matches:false})};vm.createContext(context);vm.runInContext(section+';this.sections=settingsSections;this.overview=settingsOverview;this.tabs=settingsTabs;',context);
  const main={innerHTML:''};context.overview(main);assert.match(main.innerHTML,/Account &amp; preferences|Account & preferences/);assert.doesNotMatch(main.innerHTML,/Users & access|Connections|Subtitles/);
  context.state.user.admin=true;context.overview(main);assert.match(main.innerHTML,/Connections/);assert.match(main.innerHTML,/name="settings-overview"/);assert.match(context.tabs(),/settings-nav-group/);

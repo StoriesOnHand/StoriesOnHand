@@ -1,5 +1,32 @@
 # Delegated management and instance preferences
 
+## Recycle bin and deletion retention
+
+In **Settings → Recycle bin**, choose **Delete immediately** or **1–30 days**.
+The initial retention is seven days. The removal confirmation shows the current
+policy before you type the title. Changing it requires a new removal preview.
+
+Retained files move into a private `.storiesonhand-recycle` folder on the same
+approved library filesystem, including older copies retired by opt-in video
+upgrades. They continue using disk space until permanent deletion. Downloads,
+seeding files, unrelated files, requests and recommendation history stay intact.
+The bin is excluded from Stories on Hand's inventory. Keep it excluded in any
+other scanner that is configured to include hidden directories.
+
+Restore returns files to their original names and refuses to overwrite any
+existing file. Restoring a deliberately removed title does not resume automatic
+acquisition; use that title's separate resume action when appropriate. Restoring
+an older upgrade copy does not change the current upgrade's status.
+
+Retention also applies to files already in the bin. Shortening it can expire
+older entries immediately. The background worker checks once per minute and
+permanently removes expired files in bounded batches. Explicit permanent deletion
+also requires the title confirmation. Changed files, lost administrator access,
+unapproved or read-only folders and interrupted operations can stop cleanup;
+the app keeps uncertain files for review and records a plain-language diagnostic.
+Cleanup runs while the app's configured background worker is running, even when
+new acquisition is paused. Restored or permanently deleted files are not backups.
+
 Administrators can assign individual permissions under **Users & access →
 Delegated management**. Request permissions cover queue visibility, approval
 decisions and retries/version selection separately. Issue permissions cover

@@ -194,7 +194,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-    const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && ['account','server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : '/'+view;
   return `<a class="nav-link ${active ? 'active' : ''}" href="${href}" data-nav="${view}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
 }
@@ -211,7 +211,7 @@ function renderNavigation() {
     group('tools','Library tools','settings','')+'<div class="sidebar-footer">'+navLink('settings','Settings','settings')+`<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
   $('#sidebar [data-sidebar-tools]').append($('#sidebar [data-nav="issues"]'));
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='home' && ['browse','charts'].includes(state.view)) || (view==='settings' && ['account','server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (view==='home' && ['browse','charts'].includes(state.view)) || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('');
 }
@@ -225,7 +225,7 @@ function navigate(view, options = {}) {
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
   let url = state.view==='home' ? '/' : state.view==='browse' ? '/?kind='+state.kind : '/'+state.view;
-  if (['account','profiles','server','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
+  if (['account','profiles','server','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
   if (['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.kind!=='all')url+='?kind='+state.kind;
   if(['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.requestPage>1)url+=(url.includes('?')?'&':'?')+'page='+state.requestPage;
   if (state.view==='search') url += '?q='+encodeURIComponent(state.query)+'&kind='+state.kind;
@@ -297,7 +297,7 @@ async function render() {
   const main = $('#main');
   try{const media=await api('/api/media-types');if(id!==state.renderId)return;state.visibleMediaKinds=media.visibleKinds;renderNavigation();}catch(error){if(id===state.renderId)sectionError(main,error);return;}
   if ((['browse','charts','search'].includes(state.view)&&state.kind!=='all'&&!availableKinds().includes(state.kind))||(state.view==='free'&&!hasFree())||(state.view==='explore'&&!availableKinds().some(kind=>['movie','tv','anime'].includes(kind)))){main.innerHTML=intro('Media type unavailable','The administrator controls which types are shown, alongside your content access settings.')+'<button class="secondary" data-nav="home">Back to Discover</button>';return;}
-  if (['server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','instance','setup'].includes(state.view) && !state.user.admin) { navigate('settings',{replace:true}); return; }
+  if (['server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','instance','setup'].includes(state.view) && !state.user.admin) { navigate('settings',{replace:true}); return; }
   if(state.view==='free'){
     main.innerHTML=intro(freeLabel(),'Public-domain and openly licensed stories. No ads or subscriptions.')+`<form id="free-filter" class="free-filter" role="search"><label><span class="sr-only">Search titles or authors</span><input id="free-query" type="search" maxlength="150" placeholder="Search titles or authors" autocomplete="off"></label><label><span class="sr-only">Catalog</span><select id="free-kind">${state.demo?'<option value="featured">Featured sources</option>':(availableKinds().includes('book')?'<option value="standard">Books · Standard Ebooks</option><option value="gutenberg">Books · Project Gutenberg</option>':'')+(availableKinds().includes('movie')?'<option value="archive">Films · Internet Archive</option>':'')+'<option value="featured">Featured sources</option>'}</select></label></form><p id="free-catalog-status" class="free-catalog-status" aria-live="polite"></p><div id="free-results" class="free-shelf" aria-live="polite"></div><div id="free-more" class="browse-more"></div><details class="free-source-note"><summary>About these sources</summary><p>Only public-domain and openly licensed catalogs are included. A source’s copyright declaration can require checking for your country. Open a title for its source and license; books and films are not automatically downloaded to your server.</p><p>Project Gutenberg catalog metadata is provided by Gutendex. If a catalog is unavailable, you can use the others.</p><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a></details>`;
     state.freeOffers=new Map();let version=0,timer,controller,page=1,hasMore=false;
@@ -419,6 +419,8 @@ async function render() {
     await mountAudiobooks(main,id);
   } else if (state.view==='subtitles') {
     await mountSubtitles(main,id);
+  } else if (state.view==='recycle-bin') {
+    await recycleSettings(main,id);
   } else if (state.view==='libraries') {
     await librarySettings(main,id);
   } else if (state.view==='users') {
@@ -678,6 +680,7 @@ function settingsSections(){
       ['setup','Setup guide','cloud','Walk through the initial configuration.'],
       ['server','Connections','cloud','Catalogs, downloads, subtitles and media servers.'],
       ['libraries','Library folders','library','Scan existing folders or configure new imports.'],
+      ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
       ['migration','Import from Seerr','requests','Bring over existing request history.']]],
     ['Media',[
       ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
@@ -708,6 +711,56 @@ function settingsOverview(main){
   const descriptions={'Your account':'Preferences, notifications and updates','Setup & services':'Connections, folders and guided setup','Media':'Quality, subtitles and audiobooks','People & requests':'Users, permissions and request rules','System':'Diagnostics, activity, lists and backups'};
   main.innerHTML=settingsPage('Settings',state.user?.admin?'Choose a section to manage your server, media or account.':'Manage your account and preferences.',`<div class="settings-overview">${settingsSections().map(([name,sections])=>`<details class="settings-overview-group" ${wide?'open':'name="settings-overview"'}><summary><span><strong>${escape(name)}</strong><small>${escape(descriptions[name])}</small></span><span class="settings-overview-chevron" aria-hidden="true">⌄</span></summary><div>${sections.map(([view,title,glyph,description])=>`<a href="/settings/${view}" data-nav="${view}" class="settings-overview-row">${icon(glyph)}<span><strong>${escape(title)}</strong><small>${escape(description)}</small></span><span class="settings-row-arrow" aria-hidden="true">›</span></a>`).join('')}</div></details>`).join('')}</div>`);
 }
+
+let recycleGeneration=0;
+async function recycleSettings(main,id,offset=0){
+  const generation=++recycleGeneration,epoch=state.authEpoch,user=state.user?.id,current=()=>generation===recycleGeneration&&id===state.renderId&&epoch===state.authEpoch&&user===state.user?.id&&state.view==='recycle-bin';
+  main.innerHTML=settingsPage('Recycle bin','Recover library files and control how long deleted files are kept.','<div id="recycle-content" aria-live="polite"><p class="subtle">Loading retained files…</p></div>');
+  try{
+    const data=await api('/api/admin/library/recycle-bin?offset='+offset);
+    if(!current())return;
+    state.recycleItems=new Map(data.items.map(item=>[item.id,item]));
+    $('#recycle-content').innerHTML=`<section class="setup-panel"><div class="panel-heading"><h2>Deletion retention</h2></div><form id="recycle-policy-form" class="panel-body"><label>Keep deleted library files<select name="retentionDays">${Array.from({length:31},(_,days)=>`<option value="${days}" ${data.retentionDays===days?'selected':''}>${days===0?'Delete immediately (no restore)':days+' '+(days===1?'day':'days')}</option>`).join('')}</select></label><p class="subtle">Applies to all library removals. Shortening retention also expires older files already here. Background cleanup permanently deletes expired files; restore is available until they are deleted.</p><label class="inline-check"><input type="checkbox" name="confirmed" required>I understand that expired files are permanently deleted.</label><button class="primary" type="submit">Save retention</button><p id="recycle-policy-status" class="subtle" role="status"></p></form></section><section class="setup-panel"><div class="panel-heading"><h2>Retained files</h2><button type="button" class="secondary" data-recycle-page="${offset}">Refresh</button></div><div class="panel-body">${data.items.length?data.items.map(item=>`<article class="recycle-item"><div><h3>${escape(item.title)}</h3><p class="subtle">${Number(item.fileCount)} files · ${(item.bytes/1024**3).toFixed(2)} GiB · ${escape(item.state==='recycled'?'Ready to restore':item.state==='review'?'Interrupted removal — review and restore':item.state==='purging'?'Permanent cleanup in progress':'Operation interrupted')}</p><p class="subtle">Deleted ${escape(new Date(item.deletedAt*1000).toLocaleString())}<br>Expires ${escape(new Date(item.expiresAt*1000).toLocaleString())}</p></div><div class="dialog-actions"><button type="button" class="secondary" data-recycle-id="${escape(item.id)}" data-recycle-action="restore" ${item.state==='purging'?'disabled':''}>Restore</button><button type="button" class="secondary danger-text" data-recycle-id="${escape(item.id)}" data-recycle-action="purge" ${!['recycled','purging'].includes(item.state)?'disabled':''}>Delete permanently</button></div></article>`).join(''):'<p class="subtle">The recycle bin is empty. Downloads, recommendations and request history are kept separately.</p>'}${offset||data.hasMore?`<div class="dialog-actions"><button type="button" class="secondary" data-recycle-page="${Math.max(0,offset-50)}" ${offset?'':'disabled'}>Previous</button><button type="button" class="secondary" data-recycle-page="${offset+50}" ${data.hasMore?'':'disabled'}>Next</button></div>`:''}</div></section>`;
+  }catch(error){if(current())sectionError($('#recycle-content'),error);}
+}
+
+document.addEventListener('click',event=>{
+  const page=event.target.closest('[data-recycle-page]');
+  if(page){recycleSettings($('#main'),state.renderId,Number(page.dataset.recyclePage));return;}
+  const button=event.target.closest('[data-recycle-action]');if(!button)return;
+  const item=state.recycleItems?.get(button.dataset.recycleId);if(!item)return;
+  const purge=button.dataset.recycleAction==='purge';beginDialog({push:true});
+  $('#detail-content').innerHTML=`<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close confirmation">${icon('close')}</button><h2>${purge?'Permanently delete':'Restore'} ${escape(item.title)}</h2><p>${purge?'This permanently deletes only these retained files. They cannot be restored afterwards.':'Files return to their original library folders. Existing filenames are never overwritten. Restore does not resume acquisition.'}</p><form id="recycle-action-form" data-identity="${escape(item.id)}" data-operation="${purge?'purge':'restore'}" data-title="${escape(item.title)}"><label>Type the title to confirm<input name="confirmation" autocomplete="off" required></label><div class="dialog-actions"><button type="button" class="secondary" data-dialog-back>Cancel</button><button type="submit" class="${purge?'danger':'primary'}">${purge?'Delete permanently':'Restore files'}</button></div><p class="subtle" role="status" id="recycle-action-status"></p></form></section>`;
+});
+
+document.addEventListener('submit',async event=>{
+  const form=event.target;if(!form.matches('#recycle-policy-form,#recycle-action-form'))return;
+  const epoch=state.authEpoch,user=state.user?.id,renderId=state.renderId,version=dialogVersion;
+  const current=()=>epoch===state.authEpoch&&user===state.user?.id&&renderId===state.renderId&&form.isConnected&&(form.id==='recycle-policy-form'||version===dialogVersion&&$('#detail-dialog').open);
+  event.preventDefault();const button=form.querySelector('[type="submit"]');button.disabled=true;
+  const status=form.querySelector('[role="status"]');
+  try{
+    if(form.id==='recycle-policy-form'){
+      const result=await api('/api/admin/library/recycle-bin/policy',{method:'POST',body:{retentionDays:Number(form.elements.retentionDays.value)}});
+      if(!current())return;
+      toast(result.message);await recycleSettings($('#main'),renderId);
+    }else{
+      if(form.elements.confirmation.value!==form.dataset.title)throw new Error('Type the title exactly to confirm.');
+      const result=await api('/api/admin/library/recycle-bin/'+form.dataset.identity+'/'+form.dataset.operation,{method:'POST',body:{confirmation:form.elements.confirmation.value}});
+      if(!current())return;
+      status.textContent='Checking retained files in the background…';
+      let task;
+      do{
+        await new Promise(resolve=>setTimeout(resolve,750));
+        if(!current())return;
+        task=await api('/api/admin/library/operations/'+result.taskId);
+        if(!current())return;
+      }while(['queued','running'].includes(task.state));
+      status.textContent=task.result.message||'Review the current recycle-bin status.';
+      if(task.state==='complete'){toast(status.textContent);if(state.view==='recycle-bin')await recycleSettings($('#main'),renderId);}
+    }
+  }catch(error){if(current())status.textContent=error.message;}finally{if(current())button.disabled=false;}
+});
 
 async function personalSettings(main,id) {
   main.innerHTML=settingsPage('Your account','Your sign-ins and personal discovery preferences.','<div id="personal-settings"><p class="subtle">Loading your preferences…</p></div>');
@@ -1040,7 +1093,7 @@ async function showLibraryRemoval(identity){
   try{
     const plan=await api('/api/admin/catalog/'+identity+'/removal-preview',{method:'POST',body:{}});
     if(version!==dialogVersion||!dialog.open)return;
-    $('#detail-content').innerHTML=`<section class="library-removal"><button class="close-dialog" data-close aria-label="Cancel library removal">${icon('close')}</button><h2>Delete from library</h2><h3>${escape(plan.title)}</h3><p class="removal-warning">These are shared library files. Removing them affects every app using those files. Another media manager may download them again unless its monitoring is handled separately.</p><button type="button" class="help-context-button" data-help-topic="running-alongside-other-managers">? Help with shared folders</button><div class="removal-summary"><strong>${plan.fileCount} matched ${plan.fileCount===1?'file':'files'}</strong><span>${(plan.bytes/1024**3).toFixed(2)} GiB in this library</span><small>Estimated reclaimable: ${(plan.estimatedReclaimedBytes/1024**3).toFixed(2)} GiB. Shared hardlinks may reclaim less.</small></div><p class="subtle">${escape(plan.message)}</p>${plan.activeDownloads?'<p class="removal-warning">This title has an active download or import. Wait for it to finish, then preview again.</p>':''}${!plan.fileCount?'<p class="subtle">No matched files are available for removal. Check the library connection and refresh matches.</p>':''}<details class="removal-file-list"><summary>Review exact files</summary><ul>${plan.files.map(file=>`<li><code>${escape(file.name)}</code>${file.sharedLink?'<small>Shared hardlink · other copies stay intact</small>':''}</li>`).join('')}</ul></details><form id="library-removal-form" data-identity="${identity}" data-plan="${escape(plan.planId)}" data-title="${escape(plan.title)}"><label>Type the title to confirm<input name="confirmation" autocomplete="off" spellcheck="false" required ${plan.canDelete?'':'disabled'}></label><div class="dialog-actions"><button class="secondary" type="button" data-dialog-back>Keep library files</button><button class="danger" type="submit" data-allowed="${plan.canDelete}" disabled>Delete library files</button></div><p class="subtle" role="status" id="library-removal-result">No backup is created. Request history and recommendation signals are kept. Automatic acquisition will stay off until an admin resumes it.</p></form></section>`;
+    $('#detail-content').innerHTML=`<section class="library-removal"><button class="close-dialog" data-close aria-label="Cancel library removal">${icon('close')}</button><h2>${plan.retentionDays?'Move to recycle bin':'Permanently delete from library'}</h2><h3>${escape(plan.title)}</h3><p class="removal-warning">These are shared library files. Removing them affects every app using those files. Another media manager may download them again unless its monitoring is handled separately.</p><button type="button" class="help-context-button" data-help-topic="running-alongside-other-managers">? Help with shared folders</button><div class="removal-summary"><strong>${plan.fileCount} matched ${plan.fileCount===1?'file':'files'}</strong><span>${(plan.bytes/1024**3).toFixed(2)} GiB in this library</span><small>${plan.retentionDays?'Recoverable for '+plan.retentionDays+' days. Space is reclaimed after permanent deletion.':'Immediate deletion · cannot be restored. Estimated reclaimable: '+(plan.estimatedReclaimedBytes/1024**3).toFixed(2)+' GiB; shared hardlinks may reclaim less.'}</small></div><p class="subtle">${escape(plan.message)}</p>${plan.activeDownloads?'<p class="removal-warning">This title has an active download or import. Wait for it to finish, then preview again.</p>':''}${!plan.fileCount?'<p class="subtle">No matched files are available for removal. Check the library connection and refresh matches.</p>':''}<details class="removal-file-list"><summary>Review exact files</summary><ul>${plan.files.map(file=>`<li><code>${escape(file.name)}</code>${file.sharedLink?'<small>Shared hardlink · other copies stay intact</small>':''}</li>`).join('')}</ul></details><form id="library-removal-form" data-identity="${identity}" data-plan="${escape(plan.planId)}" data-title="${escape(plan.title)}"><label>Type the title to confirm<input name="confirmation" autocomplete="off" spellcheck="false" required ${plan.canDelete?'':'disabled'}></label><div class="dialog-actions"><button class="secondary" type="button" data-dialog-back>Keep library files</button><button class="danger" type="submit" data-allowed="${plan.canDelete}" disabled>${plan.retentionDays?'Move to recycle bin':'Permanently delete files'}</button></div><p class="subtle" role="status" id="library-removal-result">${plan.retentionDays?'Restore is available in Settings → Recycle bin until retention expires.':'The admin has selected immediate deletion. These files will not be recoverable from Stories on Hand.'} Request history and recommendation signals are kept. Automatic acquisition will stay off until an admin resumes it.</p></form></section>`;
   }catch(error){if(version===dialogVersion&&dialog.open)$('#detail-content').innerHTML=`<section class="library-removal"><button class="close-dialog" data-close aria-label="Close">${icon('close')}</button><h2>Library files kept</h2><p>${escape(error.message)}</p><button class="secondary" data-dialog-back>Back to title</button></section>`;}
 }
 document.addEventListener('click',event=>{

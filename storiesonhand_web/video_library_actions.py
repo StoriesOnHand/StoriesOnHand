@@ -216,8 +216,14 @@ class VideoLibraryActions:
             destination.parent.mkdir(parents=True,exist_ok=True);self._path(target,exists=False)
             os.link(self.root/source,destination,follow_symlinks=False)
 
-    def _unlink(self,relative):
-        path=self._path(relative);LibraryRemoval.unlink_verified(self.root,relative,fingerprint(path))
+    def _unlink(self,relative,*,authorize=None):
+        path=self._path(relative)
+        if authorize:
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                authorize()
+                LibraryRemoval.unlink_verified(self.root,relative,fingerprint(path),check=authorize)
+        else:LibraryRemoval.unlink_verified(self.root,relative,fingerprint(path))
 
     def _rollback(self,manifest):
         # Restore original names first; a playback-status outage must never keep
@@ -283,7 +289,7 @@ class VideoLibraryActions:
                 if authorize:authorize()
                 # Refuse to unlink if the original path was swapped after staging.
                 if not self._path(row['source']).samefile(self._path(row['stage'])) or fingerprint(self._path(row['stage']))!=row['_checked']:raise ServiceError('An original file changed after verification.')
-                self._unlink(row['source'])
+                self._unlink(row['source'],authorize=authorize)
             return {r['source']:r['target'] for r in manifest}
         except Exception:
             self._rollback(manifest)
@@ -336,8 +342,32 @@ class VideoLibraryActions:
             row=self._entry(self._path(name),None,plan,len(manifest))
             if row['fingerprint']!=captured[name]['fingerprint'] or row['sha256']!=captured[name]['sha256']:raise ServiceError('An earlier copy changed; it was kept.')
             manifest.append(row)
+        from .recycle_bin import RecycleBin
+        recycle=RecycleBin(self.guard);days=recycle.policy()['retentionDays']
+        if days:
+            self._idle([self.root/p for p in [*paths,*new.get('files',[])]])
+            self._authorize(None,job['catalog_id'],item,manifest,job=job)
+            for row in manifest:
+                original=self._path(row['source'])
+                if fingerprint(original)!=row['fingerprint'] or digest(original)!=row['sha256']:raise ServiceError('An earlier copy changed during playback verification. It was kept.')
+            from storiesonhand_core.library import Principal
+            policy=self.db.execute("SELECT value FROM engine_setting WHERE key='recycle-retention'").fetchone()
+            actor=json.loads(policy[0])['actor'] if policy else None
+            if actor is None:
+                if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='gather_user'").fetchone():
+                    owner=self.db.execute('SELECT id FROM gather_user WHERE is_admin=1 AND disabled=0 AND merged_into IS NULL ORDER BY id LIMIT 1').fetchone()
+                    if not owner:raise ServiceError('An administrator must review recycle-bin retention before earlier copies can be retired.')
+                    actor=owner[0]
+                else:actor=1
+            recycle.stage(Principal(actor,is_admin=True),job['catalog_id'],item,[{'path':row['source'],'fingerprint':row['fingerprint']} for row in manifest],days,
+                          authorize=lambda:self._authorize(None,job['catalog_id'],item,manifest,job=job))
+            with self.db:self._remap({row['source']:None for row in manifest})
+            return True
         with self.db:self.db.execute('INSERT INTO video_file_plan VALUES(?,?,?,?,?,?,?,?)',(plan,0,job['catalog_id'],item['title'],'replace',json.dumps(manifest),time.time()+600,'preview'))
-        mapping=self._apply(plan,manifest,job['catalog_id'],worker=True,authorize=lambda:self._authorize(None,job['catalog_id'],item,manifest,job=job))
+        def authorize_replacement():
+            self._authorize(None,job['catalog_id'],item,manifest,job=job)
+            if recycle.policy()['retentionDays']!=days:raise ServiceError('Recycle-bin retention changed. Earlier copies were kept; retry after reviewing the new policy.')
+        mapping=self._apply(plan,manifest,job['catalog_id'],worker=True,authorize=authorize_replacement)
         with self.db:self._remap(mapping);self.db.execute("UPDATE video_file_plan SET state='complete' WHERE id=?",(plan,))
         self.recover();return True
 

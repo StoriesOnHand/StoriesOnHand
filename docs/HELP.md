@@ -528,7 +528,7 @@ problems**; the other settings sections can stay collapsed.
 ## Deletion and blocking
 
 - **Delete request:** remove a request record without removing library files.
-- **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. No backup is created by this action.
+- **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. **Settings → Recycle bin** controls immediate permanent deletion or retention for 1–30 days (initially seven). Retained files can be restored without overwriting an existing filename; they still use disk space until expiry. Retention also covers older copies retired by opt-in upgrades. Changing retention applies to files already retained. See [administrator deletion controls](ADMINISTRATION.md#recycle-bin-and-deletion-retention).
 - **Block title:** hide or prevent the title according to the administrator's blocklist policy. This is different from deleting media while retaining recommendation signals.
 
 After library deletion, automatic acquisition stays suppressed. An administrator

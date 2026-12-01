@@ -452,6 +452,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/setup')
     @app.get('/setup')
     @app.get('/settings/libraries')
+    @app.get('/settings/recycle-bin')
     @app.get('/settings/subtitles')
     @app.get('/settings/audiobooks')
     @app.get('/settings/users')

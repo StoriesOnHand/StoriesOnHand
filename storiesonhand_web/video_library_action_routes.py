@@ -55,7 +55,7 @@ class VideoWork:
                 user=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor,)).fetchone()
                 if not user or not user[0] or user[1] or user[2]:raise PermissionError()
                 row=db.execute('SELECT kind,metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()
-                if not row or row['kind'] not in ('movie','tv','anime'):raise ValueError('Choose an existing video title.')
+                if not row or (not phase.startswith('recycle-') and row['kind'] not in ('movie','tv','anime')):raise ValueError('Choose an existing title.')
                 item=dict(json.loads(row['metadata']),catalogId=catalog_id)
                 policies=ContentPolicies(db)
                 if not policies.permits(policies.get(actor),item):raise PermissionError()
@@ -64,6 +64,14 @@ class VideoWork:
                 elif phase=='execute':result=actions.execute(principal,catalog_id,item,body.get('planId'),body.get('confirmation'))
                 elif phase=='adoption-preview':result=actions.adoption_preview(principal,catalog_id,item,body.get('requestId'),offset=body.get('offset',0))
                 elif phase=='adoption-apply':result=actions.adopt(principal,catalog_id,item,body.get('planId'),body.get('confirmation'),body.get('selections'),monitor=body.get('monitor',False))
+                elif phase in ('recycle-restore','recycle-purge'):
+                    from .recycle_bin import RecycleBin
+                    with self.engine.video_library_lock,actions._exclusive():
+                        recycle=RecycleBin(actions.guard)
+                        batch,_=recycle._batch(principal,body['id'])
+                        if batch['catalog_id']!=catalog_id:raise ValueError('This recycle-bin item changed.')
+                        result=(recycle.restore if phase=='recycle-restore' else recycle.purge)(principal,body['id'],body['confirmation'])
+                    if self.engine.inventory:self.engine.inventory.trigger.set()
                 else:raise ValueError('Choose a supported library operation.')
                 state='complete'
             except PermissionError:
@@ -96,6 +104,42 @@ def register(app,engine,db,account,administrator,catalog_item):
     def save_policy():
         result=VideoLibraryActions(engine,db()).set_policy(account(),request.get_json())
         return jsonify(**result,message='Video file policies saved. Existing files were not changed.')
+
+    def recycle_bin():
+        from .recycle_bin import RecycleBin
+        return RecycleBin(VideoLibraryActions(engine,db()).guard)
+
+    @routes.get('/api/admin/library/recycle-bin')
+    @administrator
+    def recycle_items():
+        try:offset=int(request.args.get('offset','0'))
+        except ValueError:raise ValueError('Choose a valid recycle-bin page.') from None
+        return jsonify(**recycle_bin().list(account(),offset))
+
+    @routes.post('/api/admin/library/recycle-bin/policy')
+    @administrator
+    def recycle_policy():
+        if not engine.video_library_lock.acquire(blocking=False):raise ServiceError('A library file operation is finishing. Retry retention shortly.')
+        try:
+            actions=VideoLibraryActions(engine,db())
+            try:
+                with actions._exclusive():
+                    from .recycle_bin import RecycleBin
+                    result=RecycleBin(actions.guard).set_policy(account(),request.get_json())
+            except BlockingIOError:raise ServiceError('A library file operation is finishing. Retry retention shortly.') from None
+        finally:engine.video_library_lock.release()
+        engine.wake.set()
+        return jsonify(**result,message='Retention saved. It also applies to files already in the recycle bin; expired files are removed by background cleanup.')
+
+    @routes.post('/api/admin/library/recycle-bin/<identity>/<operation>')
+    @administrator
+    def recycle_operation(identity,operation):
+        if operation not in ('restore','purge'):raise ValueError('Choose restore or permanent deletion.')
+        body=request.get_json()
+        if not isinstance(body,dict) or set(body)!={'confirmation'} or not isinstance(body['confirmation'],str) or len(body['confirmation'])>500:
+            raise ValueError('Confirm the exact title before changing retained files.')
+        row,_=recycle_bin()._batch(account(),identity)
+        return jsonify(**work.queue(account(),row['catalog_id'],'recycle-'+operation,dict(body,id=identity))),202
 
     @routes.post('/api/admin/catalog/<int:identity>/organize-preview')
     @administrator

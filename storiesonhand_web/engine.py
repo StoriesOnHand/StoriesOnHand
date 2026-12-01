@@ -107,9 +107,24 @@ class Engine:
             db.execute("UPDATE acquisition_job SET state='queued',client_id=NULL WHERE client_id LIKE 'public:%' AND state IN ('downloading','importing') AND detached=0")
             db.execute("UPDATE acquisition_job SET state='queued',client_id=NULL WHERE client_id LIKE 'native-chapter:%' AND state IN ('downloading','importing') AND detached=0")
         self.release_feed.start()
+        next_recycle_cleanup=0
         while not self.stop.is_set():
             if time.monotonic()>=next_diagnostic_prune:
                 self.events.prune();next_diagnostic_prune=time.monotonic()+3600
+            if time.monotonic()>=next_recycle_cleanup:
+                next_recycle_cleanup=time.monotonic()+60
+                acquired=self.video_library_lock.acquire(blocking=False)
+                try:
+                    if acquired:
+                        with closing(self.connection()) as cleanup:
+                            from .video_library_actions import VideoLibraryActions
+                            from .recycle_bin import RecycleBin
+                            actions=VideoLibraryActions(self,cleanup)
+                            with actions._exclusive():RecycleBin(actions.guard).cleanup_expired()
+                except BlockingIOError:pass
+                except Exception as error:self.events.record('recycle.failed',error,component='engine')
+                finally:
+                    if acquired:self.video_library_lock.release()
             try:self.tick()
             except Exception as error:self.events.record('engine.failed',error,component='engine')
             self.wake.wait(15);self.wake.clear()

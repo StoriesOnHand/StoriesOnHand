@@ -141,3 +141,10 @@
  .settings-overview-group>div{padding:0 0 14px}
  .settings-workspace .connection-card{background:var(--settings-fill);border-radius:10px}
 }
+/* Retained-file actions wrap rather than forcing horizontal scrolling. */
+.recycle-item{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:18px 0;border-bottom:1px solid var(--border,#ffffff18)}
+.recycle-item:first-child{padding-top:0}
+.recycle-item:last-child{border-bottom:0}
+.recycle-item h3{margin:0 0 8px}
+.recycle-item .dialog-actions{display:flex;flex-wrap:wrap;gap:10px;flex-shrink:0}
+@media(max-width:700px){.recycle-item{align-items:stretch;flex-direction:column;gap:8px}.recycle-item .dialog-actions{justify-content:flex-start}.recycle-item .dialog-actions button{flex:1}}

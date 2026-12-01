@@ -17,6 +17,11 @@ from storiesonhand_core.naming import Naming
 
 
 class SharedLibraryDeliveryTests(unittest.TestCase):
+    def test_request_label_before_library_folders_are_configured(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            Jobs(db)
+            self.assertEqual(LibraryDelivery(self.config).request_library(db,1,dict(self.item,destination='Books')),'Books')
+
     def test_request_label_uses_actual_delivered_folder_when_catalog_label_changes(self):
         target=self.books/'kept.epub';target.write_bytes(b'fixture')
         with closing(sqlite3.connect(self.base/'gather.sqlite3')) as db:
