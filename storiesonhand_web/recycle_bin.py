@@ -94,6 +94,12 @@ def move(root, source, destination, expected, *, check=None):
         return actual
 
 
+def retention_policy(db):
+    row = db.execute("SELECT value FROM engine_setting WHERE key='recycle-retention'").fetchone()
+    value = json.loads(row[0]) if row else {'days': 7, 'actor': None}
+    return {'retentionDays': value['days']}
+
+
 class RecycleBin:
     def __init__(self, guard):
         self.guard = guard
@@ -102,9 +108,7 @@ class RecycleBin:
         self.db.executescript(SCHEMA)
 
     def policy(self):
-        row = self.db.execute("SELECT value FROM engine_setting WHERE key='recycle-retention'").fetchone()
-        value = json.loads(row[0]) if row else {'days': 7, 'actor': None}
-        return {'retentionDays': value['days']}
+        return retention_policy(self.db)
 
     def set_policy(self, principal, body):
         self.admin(principal)

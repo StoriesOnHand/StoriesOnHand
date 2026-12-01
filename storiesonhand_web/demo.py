@@ -198,6 +198,9 @@ def create_demo():
     @app.get('/api/requests/shared')
     def requests_list():
         rows=[dict(deepcopy(ITEMS[n]),id=n+1,state='available' if n==2 else 'waiting',message='Ready in the fictional library' if n==2 else 'Illustrative pending request',created_at='2026-01-15T16:00:00Z',canManage=True) for n in (0,2,35)]
+        rows[-1].update(state='downloading', message='Simulated episode downloads', total=2,
+                        transfers=[{'label':'S01E01','percent':64,'secondsLeft':480},
+                                   {'label':'S01E02','percent':27,'secondsLeft':1140}])
         kind=request.args.get('kind');rows=[r for r in rows if not kind or kind=='all' or r['kind']==kind]
         return jsonify(**listing(rows),collections=[],downloadsEnabled=False,requesters=[{'id':1,'name':'Demo Visitor'}])
 
@@ -354,6 +357,9 @@ def create_demo():
     def library_setup():
         from .library_setup import CATEGORY_NAMES
         return jsonify(mode='isolated',roots=[{'path':'/library','available':True,'writable':True,'library':True}],writeRoots=[],categories=CATEGORY_NAMES,readOnly=True)
+
+    @app.get('/api/admin/settings/overview')
+    def settings_overview():return jsonify(libraryImports=False,configuredServices=0,retentionDays=7)
 
     @app.get('/api/admin/setup')
     def setup_guide():

@@ -10,7 +10,18 @@ def setting(db,key,default=None):
 
 def required(db,config):return bool(config.get('initial_setup_required') and setting(db,'onboarding-complete')!='1')
 
-def register(app,config,db,account,administrator,connections):
+def register(app,config,db,account,administrator,connections,library_setup):
+    @app.get('/api/admin/settings/overview')
+    @administrator
+    def overview():
+        from .recycle_bin import retention_policy
+        database=db()
+        LibrarySetup.admin(database,account())
+        engine=config.get('engine',{})
+        return jsonify(libraryImports=engine.get('import_mode')=='shared-library' and bool(library_setup.approved()),
+                       configuredServices=sum(bool(row['configured']) for row in connections.describe()),
+                       retentionDays=retention_policy(database)['retentionDays'])
+
     @app.get('/api/admin/setup')
     @administrator
     def status():
