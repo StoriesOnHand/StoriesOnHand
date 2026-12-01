@@ -82,6 +82,7 @@ class EditionWorkflowTests(unittest.TestCase):
     def test_parallel_hd_cuts_have_distinct_jobs_and_delivery_folders(self):
         from storiesonhand_web.library_delivery import LibraryDelivery
 
+        self.config['engine']['minimum_free_gb']=0
         jobs, published = set(), set()
         for edition, label in [('theatrical','Theatrical'),('extended','Extended Edition')]:
             request=self.lib.request(self.admin,self.identity,edition=edition,video_options={'edition':edition})
