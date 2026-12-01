@@ -123,7 +123,7 @@ identity, permission and file-safety checks still apply.
 
 On a title, choose **More → Request for a member**, search for their name and
 save. The request appears in that member's history. Their content permissions,
-weekly allowance and approval rules apply. Retrying the same request uses its
+rolling category allowance and approval rules apply. Retrying the same request uses its
 existing record. Public editions that require confirmation must be requested
 by the member.
 

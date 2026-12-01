@@ -15,7 +15,7 @@ def evidence(release):
         return {}
     name = re.sub(r'\.(?:mkv|m4v|mp4|avi)$', '', title, flags=re.I).strip()
     group = GROUP.search(name)
-    if not group or group[1].casefold() in {'dl', 'rip', 'ray', 'proper', 'repack'}:
+    if not group or MARK.fullmatch(group[1]) or group[1].casefold() in {'dl', 'rip', 'ray'}:
         return {}
     known_group = release.get('releaseGroup')
     if known_group and str(known_group).casefold() != group[1].casefold():

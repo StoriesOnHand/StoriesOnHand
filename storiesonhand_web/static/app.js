@@ -1266,7 +1266,7 @@ document.addEventListener('click',async event=>{
   if(requestFor){
     const catalogId=Number(requestFor.dataset.requestFor),epoch=state.authEpoch;
     const content=$('#detail-content');
-    content.innerHTML=`<form class="confirm-dialog" id="request-member-form"><button type="button" class="close-dialog" data-close aria-label="Close">${icon('close')}</button><h2>Request for a member</h2><p>Their content limits, weekly allowance and approval settings apply. This requests the full title.</p><label>Find member<input type="search" name="search"></label><label>Member<select name="member" required></select></label><p role="status"></p><button class="primary" type="submit" disabled>Save request</button></form>`;
+    content.innerHTML=`<form class="confirm-dialog" id="request-member-form"><button type="button" class="close-dialog" data-close aria-label="Close">${icon('close')}</button><h2>Request for a member</h2><p>Their content limits, category allowance and approval settings apply. This requests the full title.</p><label>Find member<input type="search" name="search"></label><label>Member<select name="member" required></select></label><p role="status"></p><button class="primary" type="submit" disabled>Save request</button></form>`;
     const form=content.firstElementChild, status=form.querySelector('[role=status]'),submit=form.querySelector('[type=submit]');
     let generation=0,timer,saving=false;
     const active=()=>epoch===state.authEpoch&&form.isConnected&&$('#detail-dialog').open;
@@ -1547,7 +1547,7 @@ async function requestPolicySettings(main,id){
     let generation=0;
     form.addEventListener('click',async event=>{
       const reset=event.target.closest('[data-use-default]');
-      if(!reset||scope.value==='0')return;
+      if(!reset||scope.disabled||scope.value==='0')return;
       const submit=form.querySelector('[type="submit"]');
       scope.disabled=submit.disabled=reset.disabled=true;
       try {
@@ -1575,7 +1575,9 @@ async function requestPolicySettings(main,id){
 document.addEventListener('submit',async event=>{
   const form=event.target;
   if(!form.matches('[data-video-policy],#request-policy-form'))return;
-  event.preventDefault();const button=form.querySelector('button[type="submit"]');button.disabled=true;
+  event.preventDefault();const button=form.querySelector('button[type="submit"]');
+  if(button.disabled)return;
+  button.disabled=true;
   try{
     let result;
     if(form.matches('[data-video-policy]')){

@@ -1800,24 +1800,34 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/admin/request-policy')
     @administrator
     def admin_request_policy():
-        from storiesonhand_core.request_policy import settings
+        from storiesonhand_core.request_policy import settings,check_scope
         identity=int(request.args.get('userId','0'))
-        if identity<0:raise ValueError('Choose a policy scope.')
+        check_scope(db(),identity)
         return jsonify(hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
 
     @app.post('/api/admin/request-policy')
     @administrator
     def save_request_policy():
-        from storiesonhand_core.request_policy import save
-        body=request.get_json(silent=True) or {}
-        if isinstance(body,dict) and set(body)=={'userId','useDefault'} and body['useDefault'] is True:
-            from storiesonhand_core.request_policy import settings
-            identity=body['userId']
-            if type(identity) is not int or not 0<identity<2**63:raise ValueError('Choose a member account.')
-            with db():
-                db().execute('DELETE FROM request_policy WHERE scope=?',(identity,))
-            return jsonify(settings=settings(db(),identity),message='This member now uses the default policy.')
-        return jsonify(settings=save(db(),account(),body.get('userId',0),body.get('settings')),message='Request policy saved.')
+        from storiesonhand_core.request_policy import check_scope, save, settings
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict):
+            raise ValueError('Choose a member policy or the server default.')
+        identity=body.get('userId',0)
+        connection=db()
+        principal=account()
+        with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            if not connection.execute('SELECT 1 FROM gather_user WHERE id=? AND is_admin=1 AND disabled=0 AND merged_into IS NULL',(principal.id,)).fetchone():
+                raise PermissionError('Administrator access is required.')
+            check_scope(connection,identity)
+            if set(body)=={'userId','useDefault'} and identity and body['useDefault'] is True:
+                connection.execute('DELETE FROM request_policy WHERE scope=?',(identity,))
+                return jsonify(settings=settings(connection,identity),message='This member now uses the default policy.')
+            if set(body) not in ({'settings'},{'userId','settings'}):
+                raise ValueError('Choose a member policy or the server default.')
+            # Read inherited fields and save the override under the same lock.
+            value=save(connection,principal,identity,body['settings'])
+        return jsonify(settings=value,message='Request policy saved.')
 
     @app.post('/api/admin/requests/<int:identity>/decision')
     @delegated('requests.approve')

@@ -31,6 +31,16 @@ class RequestPolicyAPITests(unittest.TestCase):
         self.config['engine']={'configured':True};Jobs(self.db).set_enabled(True)
         result=self.post(f'/api/requests/{request}/start',{});self.assertEqual(result.status_code,403)
         self.assertEqual(self.db.execute('SELECT count(*) FROM job_subscription WHERE request_id=?',(request,)).fetchone()[0],0)
+    def test_scope_validation_does_not_change_default_policy(self):
+        route='/api/admin/request-policy'
+        before=self.get(route,True).json['settings']
+        for payload in (True,['invalid'],{'userId':2**70,'settings':DEFAULT},
+                        {'userId':2**70,'useDefault':True},{'userId':999999,'useDefault':True},
+                        {'userId':0,'useDefault':True},{'userId':True,'settings':DEFAULT}):
+            with self.subTest(payload=type(payload).__name__):
+                self.assertEqual(self.post(route,payload,True).status_code,400)
+        self.assertEqual(self.get(route+'?userId='+str(2**70),True).status_code,400)
+        self.assertEqual(self.get(route,True).json['settings'],before)
     def test_category_windows_legacy_save_and_reset_to_default(self):
         target='/api/admin/request-policy'
         value=copy.deepcopy(DEFAULT)

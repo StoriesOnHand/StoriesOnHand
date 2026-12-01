@@ -26,10 +26,16 @@ def settings(db,owner_id=0):
     return value
 
 
+def check_scope(db, owner_id):
+    if type(owner_id) is not int or not 0 <= owner_id < 2**63:
+        raise ValueError('Choose a request policy scope.')
+    if owner_id and not db.execute('SELECT 1 FROM gather_user WHERE id=?', (owner_id,)).fetchone():
+        raise ValueError('Choose an existing account.')
+
+
 def save(db,principal,owner_id,value):
     if not principal.is_admin:raise PermissionError('Only administrators can change request policies.')
-    if type(owner_id) is not int or owner_id<0:raise ValueError('Choose a request policy scope.')
-    if owner_id and not db.execute('SELECT 1 FROM gather_user WHERE id=?',(owner_id,)).fetchone():raise ValueError('Choose an existing account.')
+    check_scope(db,owner_id)
     if not isinstance(value,dict) or not {'approvalRequired','weeklyLimits'} <= set(value) <= set(DEFAULT) or type(value['approvalRequired']) is not bool:
         raise ValueError('Choose approval requirements and request limits.')
     # Older clients post only the original fields. Preserve newer controls.

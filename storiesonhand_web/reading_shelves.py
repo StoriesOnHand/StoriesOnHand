@@ -84,6 +84,8 @@ def register(app, database, account, authenticated):
             db.execute('BEGIN IMMEDIATE' if writing else 'BEGIN')
             if not active(db, user):
                 raise PermissionError()
+            if shelf is not None and not 0 < shelf < 2**63:
+                raise ValueError('Choose one of your reading shelves.')
             if shelf is not None and not db.execute('SELECT 1 FROM reading_shelf WHERE id=? AND owner_id=?',
                                                     (shelf, user.id)).fetchone():
                 raise ValueError('Choose one of your reading shelves.')

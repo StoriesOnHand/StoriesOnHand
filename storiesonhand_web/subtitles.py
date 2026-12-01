@@ -346,9 +346,17 @@ class Subtitles:
                     return
                 candidates,partial=self.providers.search(identity,policy['language'],hearing=policy['hearing'],forced=policy['forced'])
                 self.authorize(db,row)
-                excluded=self.excluded(db,row['id'])
-                candidates=[candidate for candidate in candidates if self.release_key(candidate) not in excluded]
-                for candidate in candidates:candidate['id']=secrets.token_hex(12)
+                # Rank first, then skip excluded and duplicate provider files before
+                # limiting what is saved. A skipped file should reveal the next match.
+                seen=self.excluded(db,row['id'])
+                choices=[]
+                for candidate in candidates:
+                    key=self.release_key(candidate)
+                    if key in seen:continue
+                    seen.add(key)
+                    choices.append(dict(candidate,id=secrets.token_hex(12)))
+                    if len(choices)==100:break
+                candidates=choices
                 with db:db.execute('UPDATE subtitle_job SET candidates=?,updated=? WHERE id=? AND identity=?',(json.dumps(candidates),time.time(),row['id'],row['identity']))
                 candidate=next((v for v in candidates if v['exact']),None)
                 if candidate is None:

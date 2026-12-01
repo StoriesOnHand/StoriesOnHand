@@ -18,6 +18,13 @@ class TimingTransformTests(unittest.TestCase):
         literal=fixtures.SRT.replace(b'A fictional caption.',b'00:01:00,000 --> 00:01:01,000')
         self.assertIn(b'\n00:01:00,000 --> 00:01:01,000\n',adjust(literal,OPTIONS))
 
+    def test_markup_only_caption_line_cannot_split_a_cue(self):
+        source=fixtures.SRT.replace(b'A fictional caption.',b'First speaker\n<i></i>\nSecond speaker')
+        out=adjust(source,dict(OPTIONS,captionLayout='spacing'))
+        before,after=review_samples(source,out)
+        self.assertEqual(before[0]['text'],'First speaker\nSecond speaker')
+        self.assertEqual(after[0]['text'],before[0]['text'])
+
     def test_layout_preserves_speakers_cues_and_nonbreaking_spaces(self):
         original = fixtures.SRT.replace(b'A fictional caption.', (
             '- First  speaker discusses a mysterious arrival before sunrise.\n'

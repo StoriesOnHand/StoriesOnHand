@@ -104,3 +104,38 @@ class ReadingShelfTests(unittest.TestCase):
         self.assertEqual(self.get(self.owner,self.shelf+'/export').json['titles'],['free-source:book:gutenberg:12'])
         self.assertEqual(self.app.test_client().get(self.shelf+'/export',base_url=self.url).status_code,401)
         self.assertEqual(self.post(self.owner,self.base,{'name':'Refused'},proof=False).status_code,403)
+
+
+    def test_merge_keeps_individual_shelves_and_resolves_duplicate_names(self):
+        source_name='Fictional Reading'
+        other_shelf=self.post(self.other,self.base,{'name':source_name}).json['id']
+        self.post(self.other,self.base,{'name':source_name+' (2)'})
+        self.update(self.book)
+        self.assertEqual(self.post(self.other,self.base+'/'+str(other_shelf)+'/titles',
+                                   {'catalogId':self.manga,'enabled':True}).status_code,200)
+        response=self.post(1,'/api/admin/users/merge',{'targetId':self.other,'sourceIds':[self.owner],'confirmed':True})
+        self.assertEqual(response.status_code,200)
+        shelves=self.get(self.other,self.base).json['shelves']
+        self.assertEqual(len(shelves),3)
+        self.assertEqual(len({row['name'].casefold() for row in shelves}),3)
+        self.assertEqual(self.get(self.other,self.shelf).json['items'][0]['id'],self.book)
+        self.assertEqual(self.get(self.other,self.base+'/'+str(other_shelf)).json['items'][0]['id'],self.manga)
+        self.assertEqual(self.get(self.owner,self.shelf+'/export').status_code,401)
+
+    def test_merge_rechecks_actor_after_admin_session_is_loaded(self):
+        from unittest.mock import patch
+        from storiesonhand_core.accounts import Accounts
+        original=Accounts.merge
+        def revoke_before_lock(accounts, actor, **kwargs):
+            with self.db:
+                self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=?',(self.other,))
+            return original(accounts,actor,**kwargs)
+        with patch.object(Accounts,'merge',new=revoke_before_lock):
+            result=self.post(self.other,'/api/admin/users/merge',
+                             {'targetId':self.other,'sourceIds':[self.owner],'confirmed':True})
+        self.assertEqual(result.status_code,403)
+        self.assertEqual(self.get(self.owner,self.shelf).status_code,200)
+        self.assertEqual(self.get(self.other,self.shelf).status_code,400)
+
+    def test_shelf_outside_database_identifier_range_is_unavailable(self):
+        self.assertEqual(self.get(self.owner,self.base+'/'+str(2**63)).status_code,400)

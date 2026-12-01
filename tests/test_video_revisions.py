@@ -44,6 +44,8 @@ class CorrectedReleaseTests(unittest.TestCase):
                      'Fictional.S01E03.A.Proper.Name.1080p.WEB-DL-Group'):
             self.assertEqual(evidence({'title':name})['revision'],0)
         for release in ({'title':'Fictional.2024.1080p.WEB-DL-PROPER'},
+                        {'title':'Fictional.2024.1080p.WEB-DL-PROPER2'},
+                        {'title':'Fictional.2024.1080p.WEB-DL-REPACK9'},
                         {'title':'Fictional.2024.1080p.WEB-DL.REPACK'},
                         {'title':'Fictional.2024.1080p.WEB-DL.REPACK-X','releaseGroup':'Y'},
                         {'title':'Fictional.2024.1080p.WEB-DL-X','baselineOnly':True}):

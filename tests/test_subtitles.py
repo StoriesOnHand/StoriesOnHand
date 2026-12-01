@@ -153,6 +153,21 @@ class SubtitleWorkTests(unittest.TestCase):
         download.assert_called_once()
         self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT)
 
+    def test_skipped_and_duplicate_results_reveal_next_provider_files(self):
+        row=self.scan()
+        provider=self.work.providers
+        results=[dict(self.candidate,provider='opensubtitles',fileId=i,exact=False) for i in range(1,104)]
+        with self.db:
+            self.db.execute('INSERT INTO subtitle_exclusion VALUES(?,?,?)',(row['id'],'opensubtitles','1'))
+        with patch.object(provider,'config',{'services':{'opensubtitles':{'api_key':'fixture'}}}), \
+             patch.object(provider,'opensubtitles',return_value=[results[0]]+results), \
+             patch.object(self.work,'embedded',return_value=[]),patch.object(provider,'download') as fetch:
+            self.work.process(self.db,row)
+        stored=self.db.execute('SELECT state,candidates FROM subtitle_job').fetchone()
+        self.assertEqual(stored['state'],'review')
+        self.assertEqual([r['fileId'] for r in json.loads(stored['candidates'])],list(range(2,102)))
+        fetch.assert_not_called()
+
     def test_rescanning_replaced_video_reconsiders_previous_exclusion(self):
         row=self.scan()
         with self.db:
