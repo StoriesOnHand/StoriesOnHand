@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.15",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Find previously available subtitles again when their external files disappear, while keeping confirmed embedded tracks.",
+        "Keep external subtitles that arrive during a provider download, even when they use a different format.",
+        "Reduce repeat provider calls for titles that keep returning no results."
+      ]
+    },
+    {
       "version": "0.4.0-beta.14",
       "date": "2026-12-01",
       "severity": "normal",

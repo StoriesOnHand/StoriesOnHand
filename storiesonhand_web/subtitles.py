@@ -37,6 +37,8 @@ SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
  content BLOB NOT NULL,before_sample TEXT NOT NULL,after_sample TEXT NOT NULL,expires REAL NOT NULL);'''
 DEFAULTS={'enabled':False,'languages':['en'],'hearing':'any','forced':False}
 VIDEO_SUFFIXES={'.mkv','.mp4','.m4v','.avi','.mov','.webm'}
+EMBEDDED_AVAILABLE='A matching embedded subtitle is already in the video.'
+SIDECAR_AVAILABLE='An existing subtitle was kept.'
 
 
 def acquisition_enabled(db):
@@ -191,7 +193,13 @@ class Subtitles:
     def existing_sidecar(path,policy):
         codes=sidecar_codes(policy['language'])
         flags=[('.forced' if policy['forced'] else '')+extra for extra in ['',*(['.sdh','.hi'] if policy['hearing']!='exclude' else [])]]
-        return any(path.with_name(path.stem+'.'+code+flag+ext).is_file() for code in codes for flag in flags for ext in ('.srt','.vtt','.ass','.ssa','.sub'))
+        for code in codes:
+            for flag in flags:
+                for ext in ('.srt','.vtt','.ass','.ssa','.sub'):
+                    try:entry=path.with_name(path.stem+'.'+code+flag+ext).lstat()
+                    except FileNotFoundError:continue
+                    if stat.S_ISREG(entry.st_mode) and entry.st_size:return True
+        return False
 
     def scan(self,db,principal,catalog_id,*,offset=0,automatic=False):
         administrator(db,principal)
@@ -227,8 +235,12 @@ class Subtitles:
             for language in settings['languages']:
                 policy={'language':language,'hearing':settings['hearing'],'forced':settings['forced']};payload=json.dumps(policy,sort_keys=True)
                 if self.existing_sidecar(path,policy):existing+=1;continue
-                previous=db.execute('SELECT identity,signature FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=?',(catalog_id,relative,payload)).fetchone()
-                if automatic and previous and previous['signature']==signature and json.loads(previous['identity'])['fingerprint']==identity['fingerprint']:continue
+                previous=db.execute('SELECT identity,signature,state,message FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=?',(catalog_id,relative,payload)).fetchone()
+                if automatic and previous and previous['signature']==signature and json.loads(previous['identity'])['fingerprint']==identity['fingerprint']:
+                    # A sidecar can disappear without the video changing. Keep
+                    # the no-rescan behavior for embedded tracks, paused work,
+                    # manually skipped matches and jobs with their own retries.
+                    if previous['state']!='available' or previous['message']==EMBEDDED_AVAILABLE:continue
                 identity['scan']=secrets.token_hex(12)
                 administrator(db,principal)
                 if signature!=self.signature(db,catalog_id):raise ServiceError('Subtitle preferences changed during the scan. Retry this title.')
@@ -311,6 +323,9 @@ class Subtitles:
                         current_stage=os.stat(stage,follow_symlinks=False,**options)
                         if not stat.S_ISREG(current_stage.st_mode) or (current_stage.st_dev,current_stage.st_ino,current_stage.st_size,current_stage.st_mtime_ns)!=(stage_stat.st_dev,stage_stat.st_ino,stage_stat.st_size,stage_stat.st_mtime_ns):raise ServiceError('The temporary subtitle changed. No file was published.')
                         if not db.in_transaction:raise ServiceError('The subtitle publication lock was lost. Retry this job.')
+                        if self.existing_sidecar(path,policy):
+                            db.execute("UPDATE subtitle_job SET state='available',message=?,candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
+                            return
                         try:
                             if parent is not None:os.link(stage,target_name,src_dir_fd=parent,dst_dir_fd=parent,follow_symlinks=False)
                             else:os.link(stage,target_name)
@@ -326,7 +341,7 @@ class Subtitles:
         try:
             item,path,guard=self.authorize(db,row);policy=json.loads(row['policy'])
             if self.existing_sidecar(path,policy):
-                with db:db.execute("UPDATE subtitle_job SET state='available',message='An existing subtitle was kept.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
+                with db:db.execute("UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
                 return
             with db:db.execute("UPDATE subtitle_job SET state='searching',message='Searching subtitle providers.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
             if row['selected']:
@@ -342,7 +357,7 @@ class Subtitles:
                                    (time.time(),row['id'],row['identity']))
                     return
                 if any(v.get('kind','subtitle')=='subtitle' and v['language']==policy['language'] and v['forced']==policy['forced'] and (policy['hearing']!='exclude' or not v['hearingImpaired']) for v in identity.get('embedded',[])):
-                    with db:db.execute("UPDATE subtitle_job SET state='available',message='A matching embedded subtitle is already in the video.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
+                    with db:db.execute("UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=? AND identity=?",(EMBEDDED_AVAILABLE,time.time(),row['id'],row['identity']))
                     return
                 candidates,partial=self.providers.search(identity,policy['language'],hearing=policy['hearing'],forced=policy['forced'])
                 self.authorize(db,row)
@@ -362,7 +377,12 @@ class Subtitles:
                 if candidate is None:
                     message='Choose a release match; timing could not be verified automatically.' if candidates else 'No matching subtitles were found. A later search is scheduled.'
                     if partial:message+=' One provider is temporarily unavailable.'
-                    with db:db.execute("UPDATE subtitle_job SET state=?,message=?,due=?,attempts=attempts+1,updated=? WHERE id=? AND identity=?",('review' if candidates else 'missing',message,time.time()+21600,time.time(),row['id'],row['identity']))
+                    # Search first at 6 hours, then back off to at most a week
+                    # for persistent misses. A provider outage must not push a
+                    # search out by days, and "Search again" resets attempts.
+                    delay=21600 if partial else min(604800,21600*2**min(5,max(0,row['attempts'])))
+                    now=time.time()
+                    with db:db.execute("UPDATE subtitle_job SET state=?,message=?,due=?,attempts=attempts+1,updated=? WHERE id=? AND identity=?",('review' if candidates else 'missing',message,now+delay,now,row['id'],row['identity']))
                     return
             self.authorize(db,row)
             with db:db.execute("UPDATE subtitle_job SET state='downloading',message='Downloading and checking subtitle timing.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))

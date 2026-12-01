@@ -230,6 +230,41 @@ class SubtitleWorkTests(unittest.TestCase):
             self.work.tick()
         search.assert_called_once();self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'missing')
 
+    def test_automatic_scan_recovers_a_removed_sidecar_without_reprobing_embedded(self):
+        self.work.save(self.db,self.admin,dict(self.work.settings(self.db),enabled=True))
+        first=self.scan()
+        self.run_job(first)
+        sidecar=self.path.with_suffix('.en.srt')
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['existing'],1)
+        sidecar.unlink()
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],1)
+        job=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(job['id'],first['id'])
+        self.assertNotEqual(job['identity'],first['identity'])
+        search,download=self.run_job(job,embedded=[{'language':'en','forced':False,'hearingImpaired':False}])
+        search.assert_not_called();download.assert_not_called()
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_empty_sidecar_is_not_a_match_or_overwritten(self):
+        empty=self.path.with_suffix('.en.srt')
+        empty.touch()
+        row=self.scan();self.run_job(row)
+        self.assertEqual(empty.read_bytes(),b'')
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'failed')
+
+    def test_persistent_missing_subtitles_back_off_but_partial_outages_retry_soon(self):
+        row=self.scan()
+        with self.db:self.db.execute('UPDATE subtitle_job SET attempts=12 WHERE id=?',(row['id'],))
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.run_job(row,candidates=[])
+        result=self.db.execute('SELECT state, due-updated AS delay FROM subtitle_job').fetchone()
+        self.assertEqual((result['state'],result['delay']),('missing',604800))
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',return_value=([],True)):
+            self.work.process(self.db,row)
+        result=self.db.execute('SELECT state, due-updated AS delay FROM subtitle_job').fetchone()
+        self.assertEqual((result['state'],result['delay']),('missing',21600))
+
     def test_two_worker_instances_do_not_duplicate_downloads_after_elapsed_lease_time(self):
         self.scan();second=Subtitles(self.engine);downloads=[]
         def download(candidate):
@@ -292,6 +327,15 @@ class SubtitleWorkTests(unittest.TestCase):
         def download(candidate):self.path.with_suffix('.en.srt').write_bytes(b'kept existing subtitle');return SRT
         self.run_job(row,download=download)
         self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),b'kept existing subtitle')
+
+    def test_existing_subtitle_in_another_format_wins_during_provider_wait(self):
+        row=self.scan()
+        alternative=self.path.with_suffix('.en.vtt')
+        def download(candidate):alternative.write_bytes(b'WEBVTT\n');return SRT
+        self.run_job(row,download=download)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        self.assertEqual(alternative.read_bytes(),b'WEBVTT\n')
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'available')
 
     def test_rescan_invalidates_inflight_result(self):
         row=self.scan()
