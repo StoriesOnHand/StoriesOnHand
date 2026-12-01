@@ -277,8 +277,9 @@ class RecycleBinTests(unittest.TestCase):
         from storiesonhand_web import recycle_bin
         first,second=self.two_linked_batches();actual=recycle_bin.move
         def crash(*args,**kwargs):
-            actual(*args,**kwargs)
-            raise SystemExit('simulated crash')
+            result=actual(*args,**kwargs)
+            if Path(args[1]).suffix=='.mkv':raise SystemExit('simulated crash after restoring linked media')
+            return result
         with patch.object(recycle_bin,'move',side_effect=crash),self.assertRaises(SystemExit):self.bin.restore(self.owner,first,'Example')
         self.bin.restore(self.owner,first,'Example')
         self.bin.purge(self.owner,second,'Example')
