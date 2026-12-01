@@ -33,8 +33,23 @@ def validate_mapping(config,remote,local):
     if not path.is_absolute() or '..' in path.parts or (not native_windows and '\\' in local) or not path.is_relative_to(root):raise ValueError('Use a folder inside the app’s completed-download mount.')
     return str(remote_path(remote)[0]),str(path)
 
+def manual_source_mounts(config):
+    options=config.get('engine',{})
+    downloads=Path(defaults(config)[1]).resolve()
+    roots={'downloads':downloads}
+    value=options.get('manual_import_root','/imports')
+    if not isinstance(value,str) or not Path(value).is_absolute():return roots
+    staging=Path(value)
+    protected=[downloads,*[Path(options.get(key,default)).resolve() for key,default in
+                           (('library_root','/library'),('existing_root','/existing'),('test_library','/testing'))]]
+    if staging.is_symlink() or not staging.is_dir():return roots
+    staging=staging.resolve()
+    if all(not staging.is_relative_to(path) and not path.is_relative_to(staging) for path in protected):
+        roots['staging']=staging
+    return roots
+
 def fingerprint(config):
-    values=[defaults(config),{client:{k:v for k,v in config.get('download_clients',{}).get(client,{}).items() if k in ('remote_download_root','local_download_root')} for client in CLIENTS}]
+    values=[defaults(config),config.get('engine',{}).get('manual_import_root','/imports'),{client:{k:v for k,v in config.get('download_clients',{}).get(client,{}).items() if k in ('remote_download_root','local_download_root')} for client in CLIENTS}]
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
 
 def resolve(config,client,source):

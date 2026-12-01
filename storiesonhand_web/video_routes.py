@@ -4,19 +4,26 @@ from pathlib import Path
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.seasons import SeasonRequests,includes
 from .video_tools import VideoTools
+from storiesonhand_core.languages import LanguagePreferences
 
 
 def register(app,config,catalog,db,account,authenticated,catalog_item,filter_content,remember,inventory):
     routes=Blueprint('video_tools',__name__);tools=VideoTools(catalog)
 
+    def discovery_preferences():return LanguagePreferences(db()).settings(account().id)
+
     @routes.get('/api/explore/options')
     @authenticated
-    def options():return jsonify(tools.options(request.args.get('kind','movie'),request.args.get('region','US')))
+    def options():return jsonify(tools.options(request.args.get('kind','movie'),request.args.get('region',discovery_preferences()['discoveryRegion'])))
 
     @routes.get('/api/explore')
     @authenticated
     def discover():
-        result=tools.discover(dict(request.args));result['items']=remember(filter_content(result['items']));return jsonify(result)
+        args=dict(request.args)
+        preferences=discovery_preferences()
+        args.setdefault('region',preferences['discoveryRegion'])
+        if args.get('kind')!='anime':args.setdefault('language',preferences['discoveryLanguage'])
+        result=tools.discover(args);result['items']=remember(filter_content(result['items']));return jsonify(result)
 
     @routes.get('/api/catalog/<int:identity>/episodes')
     @authenticated
@@ -39,7 +46,7 @@ def register(app,config,catalog,db,account,authenticated,catalog_item,filter_con
 
     @routes.get('/api/catalog/<int:identity>/providers')
     @authenticated
-    def providers(identity):return jsonify(tools.providers(catalog_item(identity),request.args.get('region','US')))
+    def providers(identity):return jsonify(tools.providers(catalog_item(identity),request.args.get('region',discovery_preferences()['discoveryRegion'])))
 
     @routes.get('/api/people/<int:identity>')
     @authenticated

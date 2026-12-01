@@ -37,7 +37,7 @@ class LanguagePreferences:
 
  def settings(self,user_id):
   row=self.db.execute('SELECT settings FROM user_preferences WHERE user_id=?',(user_id,)).fetchone()
-  return {'recommendationsEnabled':True,'hideRequested':True,**(json.loads(row[0]) if row else {})}
+  return {'recommendationsEnabled':True,'hideRequested':True,'discoveryRegion':'US','discoveryLanguage':'',**(json.loads(row[0]) if row else {})}
 
  def detect(self,user_id,header):
   settings=self.settings(user_id);detected=browser_language(header)

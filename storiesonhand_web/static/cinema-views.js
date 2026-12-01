@@ -115,16 +115,18 @@
   }
 
   /* ---------------- Manual import (drawer) ---------------- */
-  async function manualBrowser(jobId, label, path = '') {
+  async function manualBrowser(jobId,label,path='',mount='downloads') {
     beginDialog({reset: !path});
-    $('#detail-content').innerHTML = `<section class="cine-manual"><button class="close-dialog" data-close aria-label="Close">${icon('close')}</button><h2>Import a file</h2><p class="subtle">Choose the downloaded file for <strong>${escape(label)}</strong>. It is checked against this title and copied into the library; the original stays in your downloads folder.</p><div id="manual-list"><div class="skeleton cine-skeleton-row"></div></div></section>`;
+    $('#detail-content').innerHTML = `<section class="cine-manual"><button class="close-dialog" data-close aria-label="Close">${icon('close')}</button><h2>Import a file</h2><p class="subtle">Choose a source file for <strong>${escape(label)}</strong>. It is checked against this title and copied into the library; the source file is kept.</p><div id="manual-list"><div class="skeleton cine-skeleton-row"></div></div></section>`;
     try {
-      const data = await api('/api/admin/manual-import?' + new URLSearchParams({path}));
+      const data = await api('/api/admin/manual-import?' + new URLSearchParams({path,mount}));
       const row = (entry) => entry.type === 'folder'
         ? `<li><button type="button" class="cine-file" data-manual-folder="${escape(entry.path)}"><span aria-hidden="true">📁</span><strong>${escape(entry.name)}</strong></button></li>`
         : `<li><button type="button" class="cine-file" data-manual-file="${escape(entry.path)}"><span aria-hidden="true">🎞</span><strong>${escape(entry.name)}</strong><small>${(entry.size / 1048576).toFixed(1)} MB</small></button></li>`;
-      $('#manual-list').innerHTML = `<p class="cine-crumb">downloads/${escape(data.path)}</p><ul class="cine-file-list">${data.parent !== null ? `<li><button type="button" class="cine-file" data-manual-folder="${escape(data.parent)}"><span aria-hidden="true">↩</span><strong>Up one folder</strong></button></li>` : ''}${data.items.map(row).join('') || '<li class="subtle">No supported files here.</li>'}</ul>`;
-      $('#manual-list').dataset.job = String(jobId); $('#manual-list').dataset.label = label;
+      const folderLabels={downloads:'Downloads',staging:'Import staging'};
+      const sourceButtons=(data.mounts||[]).length>1?`<nav class="dialog-actions" aria-label="Import sources">${data.mounts.map(choice=>`<button type="button" class="secondary" data-manual-mount="${escape(choice)}" ${choice===mount?'disabled':''}>${escape(folderLabels[choice])}</button>`).join('')}</nav>`:'';
+      $('#manual-list').innerHTML = `${sourceButtons}<p class="cine-crumb">${escape(folderLabels[mount])}/${escape(data.path)}</p><ul class="cine-file-list">${data.parent !== null ? `<li><button type="button" class="cine-file" data-manual-folder="${escape(data.parent)}"><span aria-hidden="true">↩</span><strong>Up one folder</strong></button></li>` : ''}${data.items.map(row).join('') || '<li class="subtle">No supported files here.</li>'}</ul>`;
+      $('#manual-list').dataset.job = String(jobId); $('#manual-list').dataset.label = label; $('#manual-list').dataset.mount=mount;
     } catch (error) { sectionError($('#manual-list'), error); }
   }
 
@@ -139,22 +141,29 @@
       $('#lists-content').innerHTML = `
         <section class="automation-settings cine-panel"><h3>Add a list</h3>
           <form id="list-add" class="cine-form">
-            <label>Source<select name="source"><option value="trakt">Trakt (user/list or user/watchlist)</option><option value="imdb">IMDb (ls… list or ur… watchlist)</option><option value="tmdb">TMDB list ID</option></select></label>
+            <label>Source<select name="source"><option value="trakt">Trakt (user/list or user/watchlist)</option><option value="imdb">IMDb (ls… list or ur… watchlist)</option><option value="tmdb">TMDB list ID</option>${data.hardcoverConfigured?'<option value="hardcover">Hardcover list ID</option>':''}</select></label>
             <label>List<input name="identifier" required maxlength="170" placeholder="someone/watchlist" autocomplete="off"></label>
             <label>Name<input name="name" maxlength="80" placeholder="Optional"></label>
-            <label>Add<select name="kind"><option value="both">Movies and shows</option><option value="movie">Movies only</option><option value="tv">Shows only</option></select></label>
+            <label>Add<select name="kind"><option value="both">Movies and shows</option><option value="movie">Movies only</option><option value="tv">Shows only</option><option value="book" hidden>Books</option></select></label>
             <button type="submit" class="primary">Add list</button>
           </form>
-          <p class="subtle">Lists must be public. They sync every six hours; new titles become your requests and start automatically when downloads are on. Removing a list keeps the requests it created.</p>
+          <p class="subtle">Video lists must be public. Hardcover lists use the connected API key’s access. Lists sync every six hours; new titles become your requests and start automatically when downloads are on. Removing a list keeps the requests it created.</p>
         </section>
         <section class="automation-settings cine-panel"><h3>Lists</h3>
-          ${data.items.length ? `<ul class="cine-backup-list">${data.items.map((row) => `<li><span><strong>${escape(row.name)}</strong><small>${escape(row.source.toUpperCase())} · ${escape(row.identifier)} · ${escape({both: 'movies and shows', movie: 'movies', tv: 'shows'}[row.kind])}</small><small>${result(row)}</small></span><span class="cine-list-actions"><button type="button" class="secondary" data-list-sync="${Number(row.id)}">Sync now</button><button type="button" class="secondary" data-list-remove="${Number(row.id)}">Remove</button></span></li>`).join('')}</ul>` : '<p class="subtle">No lists yet.</p>'}
+          ${data.items.length ? `<ul class="cine-backup-list">${data.items.map((row) => `<li><span><strong>${escape(row.name)}</strong><small>${escape(row.source.toUpperCase())} · ${escape(row.identifier)} · ${escape({both: 'movies and shows', movie: 'movies', tv: 'shows', book:'books'}[row.kind])}</small><small>${result(row)}</small></span><span class="cine-list-actions"><button type="button" class="secondary" data-list-sync="${Number(row.id)}">Sync now</button><button type="button" class="secondary" data-list-remove="${Number(row.id)}">Remove</button></span></li>`).join('')}</ul>` : '<p class="subtle">No lists yet.</p>'}
         </section>
         <section class="automation-settings cine-panel"><h3>Trakt</h3>
           <form id="trakt-settings" class="cine-form"><label>Client ID<input name="traktClientId" maxlength="128" autocomplete="off" placeholder="${data.traktConfigured ? 'Saved — enter a new one to replace it' : 'From trakt.tv/oauth/applications'}"></label><button type="submit" class="secondary">Save</button></form>
           <p class="subtle">Create a free API application at trakt.tv (any redirect URI) and paste its Client ID. Only public lists are read.</p>
         </section>`;
     if (data.readOnly || state.demo) markReadOnly($('#lists-content'));
+      const listForm=$('#list-add');
+      listForm.elements.source.addEventListener('change',()=>{
+        const reading=listForm.elements.source.value==='hardcover';
+        for(const option of listForm.elements.kind.options)option.hidden=reading!==(option.value==='book');
+        listForm.elements.kind.value=reading?'book':'both';
+        listForm.elements.identifier.placeholder=reading?'Numeric Hardcover list ID':'List identifier';
+      });
     } catch (error) { if (id === state.renderId) sectionError($('#lists-content'), error); }
   }
 
@@ -197,8 +206,10 @@
     }
     const start = event.target.closest('[data-manual-import]');
     if (start) { manualBrowser(Number(start.dataset.manualImport), start.dataset.manualLabel); return; }
+    const sourceMount=event.target.closest('[data-manual-mount]');
+    if(sourceMount){const list=$('#manual-list');manualBrowser(Number(list.dataset.job),list.dataset.label,'',sourceMount.dataset.manualMount);return;}
     const folder = event.target.closest('[data-manual-folder]');
-    if (folder) { const list = $('#manual-list'); manualBrowser(Number(list.dataset.job), list.dataset.label, folder.dataset.manualFolder); return; }
+    if (folder) { const list = $('#manual-list'); manualBrowser(Number(list.dataset.job), list.dataset.label,folder.dataset.manualFolder,list.dataset.mount); return; }
     const file = event.target.closest('[data-manual-file]');
     if (file) {
       const list = $('#manual-list');
@@ -208,7 +219,7 @@
     const confirm = event.target.closest('[data-manual-confirm]');
     if (confirm) {
       const list = $('#manual-list'); confirm.disabled = true; confirm.textContent = 'Checking the file…';
-      try { const result = await api('/api/admin/manual-import', {method: 'POST', body: {path: confirm.dataset.manualConfirm, jobId: Number(list.dataset.job)}}); toast(result.message); $('#detail-dialog').close(); render(); }
+      try { const result = await api('/api/admin/manual-import', {method: 'POST', body: {path: confirm.dataset.manualConfirm, jobId:Number(list.dataset.job),mount:list.dataset.mount}}); toast(result.message); $('#detail-dialog').close(); render(); }
       catch (error) { toast(error.message); confirm.disabled = false; confirm.textContent = 'Import'; }
       return;
     }

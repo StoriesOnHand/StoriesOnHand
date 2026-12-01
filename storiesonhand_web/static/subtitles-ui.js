@@ -119,3 +119,51 @@ document.addEventListener('click',async event=>{
   }catch(error){if(epoch===state.authEpoch&&user===state.user?.id)toast(error.message);}
   finally{if(button.isConnected&&epoch===state.authEpoch&&user===state.user?.id)button.disabled=false;}
 });
+
+async function localSubtitleDialog(identity){
+  const version=beginDialog({push:true}),host=document.querySelector('#detail-content');
+  const endpoint='/api/admin/catalog/'+identity+'/subtitles/local';
+  let offset=0;
+  async function load(){
+    host.innerHTML='<section class="profile-dialog"><button class="close-dialog" data-close aria-label="Close">×</button><h2>Adjust an existing subtitle</h2><p role="status">Finding matching SRT files…</p></section>';
+    const panel=host.firstElementChild,current=()=>panel.isConnected&&version===dialogVersion&&document.querySelector('#detail-dialog').open;
+    try{
+      const data=await api(endpoint+'?offset='+offset);if(!current())return;
+      const rates=['same','23.976','24','25','29.97','30'].map(rate=>`<option value="${rate}">${rate==='same'?'Keep unchanged':rate}</option>`).join('');
+      panel.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Adjust an existing subtitle</h2><p class="subtle">Preview the corrected timing and download a new SRT. Your library copy stays in place.</p>${data.items.length?`<form><label>Subtitle<select name="subtitle">${data.items.map(row=>`<option value="${escape(row.id)}">${escape(row.name)} · ${escape(row.video)}</option>`).join('')}</select></label><div class="folder-form"><label>Delay (seconds)<input name="delay" type="number" min="-600" max="600" step="0.001" value="0" required></label><label>Subtitle frame rate<select name="fromFps">${rates}</select></label><label>Video frame rate<select name="toFps">${rates}</select></label></div><button class="secondary" type="submit">Preview timing</button></form>`:'<p>No matching, readable SRT files on this page.</p>'}<div class="dialog-actions">${offset?'<button class="secondary" data-subtitle-page="-20">Previous files</button>':''}${data.hasMore?'<button class="secondary" data-subtitle-page="20">More files</button>':''}</div><p role="status"></p><div data-local-subtitle-preview></div>`;
+      panel.querySelectorAll('[data-subtitle-page]').forEach(button=>button.onclick=()=>{offset+=Number(button.dataset.subtitlePage);load();});
+      const form=panel.querySelector('form');if(!form)return;
+      const status=panel.querySelector('[role=status]'),preview=panel.querySelector('[data-local-subtitle-preview]'),submit=form.querySelector('button');
+      let revision=0;
+      form.addEventListener('input',()=>{revision++;preview.replaceChildren();});
+      form.onsubmit=async event=>{
+        event.preventDefault();const currentPreview=++revision;submit.disabled=true;preview.replaceChildren();
+        const body={id:form.elements.subtitle.value,offset,
+          timing:{offsetMs:Math.round(Number(form.elements.delay.value)*1000),fromFps:form.elements.fromFps.value,toFps:form.elements.toFps.value}};
+        try{
+          const result=await api(endpoint,{method:'POST',body});if(!current()||revision!==currentPreview)return;
+          status.textContent='';
+          preview.innerHTML=`<div class="folder-form">${[['Before',result.before],['After',result.after]].map(([label,cues])=>`<div><h3>${label}</h3>${cues.map(cue=>`<p><strong>${escape(cue.timing)}</strong><br>${escape(cue.text)}</p>`).join('')}</div>`).join('')}</div><button class="primary" type="button">Download corrected SRT</button>`;
+          const download=preview.querySelector('button');
+          download.onclick=async()=>{
+            download.disabled=true;
+            try{
+              const file=await api(endpoint,{method:'POST',body:{...body,previewId:result.previewId}});
+              if(!current()||revision!==currentPreview)return;
+              const url=URL.createObjectURL(new Blob([file.content],{type:'application/x-subrip;charset=utf-8'}));
+              const link=document.createElement('a');link.href=url;link.download=file.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+            }catch(error){if(current())status.textContent=error.message;}
+            finally{download.disabled=false;}
+          };
+        }catch(error){if(current()&&revision===currentPreview)status.textContent=error.message;}
+        finally{submit.disabled=false;}
+      };
+    }catch(error){if(current())panel.querySelector('[role=status]').textContent=error.message;}
+  }
+  await load();
+}
+
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-adjust-local-subtitle]');
+  if(button&&!state.demo)localSubtitleDialog(Number(button.dataset.adjustLocalSubtitle));
+});

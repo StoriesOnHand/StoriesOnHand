@@ -37,6 +37,8 @@ services:
       # The container user (1000:1000) needs read access to completed files
       # and write access to your library parent.
       # - /path/to/downloads:/downloads:ro
+      # Optional separate source for administrator manual imports.
+      # - /path/to/incoming:/imports:ro
       # - /path/to/library:/library:rw
       #
       # Settings → Library folders: recognize existing category folders or

@@ -161,3 +161,12 @@ destination space, conflicting paths and approved write access. It skips linked
 or special entries and marks capped results as partial. This is a read-only
 check. Existing files, library mappings and future import destinations stay as
 configured until you change them separately.
+
+### Move an existing video title
+
+Open a movie or show, then choose **More → Move video files**. Select an approved
+library folder on the same filesystem, review the files, and confirm the title.
+Each batch keeps filenames and moves verified matching sidecars. Update future
+import routing separately when a title should keep receiving files in its new
+folder. The destination must already be mounted where the media server can scan
+it. Playback and active imports are checked before file changes.
