@@ -2,6 +2,14 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.4.0-beta.12",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "When a reading folder denies access, library matching refreshes accessible folders and keeps the last known entries for the restricted paths. Diagnostics explains what to check."
+      ]
+    },
+    {
       "version": "0.4.0-beta.11",
       "date": "2026-12-01",
       "severity": "normal",
