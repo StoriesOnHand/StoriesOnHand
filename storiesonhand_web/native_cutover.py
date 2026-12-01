@@ -11,14 +11,26 @@ from .native_reading import NativeReading, SOURCES, series_url
 from .services import ServiceError, Services
 
 
+def check_access(db,actor,item,identity=None):
+    from .library_removal import retired
+    ref=item['ref']
+    if db.execute('SELECT 1 FROM blocked_title WHERE ref=? OR catalog_id=?',(ref,identity)).fetchone() or retired(db,ref):
+        raise PermissionError('This series is blocked or retired.')
+    policies=ContentPolicies(db)
+    if not policies.permits(policies.get(actor),item):raise PermissionError()
+
+
 def snapshot(db, config, actor, identity):
     user=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor,)).fetchone()
     if not user or not user[0] or user[1] or user[2] is not None:raise PermissionError()
-    row=db.execute('SELECT provider,provider_id,metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+    row=db.execute('SELECT provider,provider_id,metadata,kind FROM catalog WHERE id=?',(identity,)).fetchone()
     if not row or row[0]!='suwayomi' or not re.fullmatch(r'[1-9]\d{0,9}',row[1]):
         raise ValueError('Choose an existing Suwayomi series.')
     item=json.loads(row[2]);policy=ContentPolicies(db)
-    if not policy.permits(policy.get(actor),item):raise PermissionError()
+    if (not isinstance(item,dict) or row[3] not in ('manga','manhwa','webtoon') or item.get('kind')!=row[3]
+            or item.get('provider')!=row[0] or item.get('providerId')!=row[1] or item.get('ref')!=f'{row[0]}:{row[3]}:{row[1]}'):
+        raise ValueError('The saved connector record has an inconsistent identity.')
+    check_access(db,actor,item,identity)
     if item.get('nativeMigration'):raise ValueError('This series already uses a built-in source.')
     connector=config.get('services',{}).get('suwayomi',{})
     sources={str(v) for v in config.get('illustrated_sources',[])}
@@ -75,9 +87,8 @@ def preview(db,config,actor,identity):
     mature=ContentPolicies(db).get(actor)['matureSources']
     if not reader.enabled(name):raise ValueError('Enable this publisher under Built-in reading sources before checking the series.')
     native=reader.resolve(canonical,allow_mature=mature)
-    policies=ContentPolicies(db)
-    if not policies.permits(policies.get(actor),native):raise PermissionError()
-    if (native['nativeSource']['source']!=name or native['nativeSource']['url']!=canonical
+    check_access(db,actor,native)
+    if (native.get('ref')!=f"native-reading:{native['kind']}:{native['nativeSource']['key']}" or native['nativeSource']['source']!=name or native['nativeSource']['url']!=canonical
             or item['kind']!=native['kind']):
         raise ValueError('The publisher could not verify the same series and format.')
     old_chapters=connector_json(source,resource+'/chapters',deadline)
@@ -103,12 +114,14 @@ def preview(db,config,actor,identity):
              'through':highest,'nativeChapters':len(known),'connectorChapters':len(old_chapters),'historicalJobs':retained}
     if time.monotonic()>deadline:raise ValueError('The full catalog could not be verified in time.')
     review=uuid.uuid4().hex
-    plan={'summary':summary,'binding':native['nativeSource'],'mature':bool(native.get('requiresMature')),
+    plan={'summary':summary,'binding':native['nativeSource'],'mature':bool(native.get('requiresMature') or native.get('isAdult')),
+          'audience':{field:native[field] for field in ('kind','ref','categories','isAdult','requiresMature') if field in native},
           'cover':native.get('cover'),'ids':sorted(known)}
     with db:
         db.execute('BEGIN IMMEDIATE')
         if snapshot(db,config,actor,identity)[-1]!=digest:
             raise ValueError('The series changed during review. Check it again.')
+        check_access(db,actor,plan['audience'])
         check_available(db,plan['binding']['key'])
         db.execute('DELETE FROM native_cutover_preview WHERE expires<=?',(time.time(),))
         db.execute('INSERT OR REPLACE INTO native_cutover_preview VALUES(?,?,?,?,?,?)',
@@ -134,6 +147,7 @@ def apply(db,config,actor,identity,body):
         if not row or row[1]!=digest or body['confirmation']!=item['title']:
             raise ValueError('Preview this series again and enter its exact title.')
         plan=json.loads(row[0]);key=plan['binding']['key']
+        check_access(db,actor,plan['audience'])
         check_available(db,key)
         item['nativeSource']=plan['binding']
         item['requiresMature']=bool(item.get('requiresMature') or plan['mature'])

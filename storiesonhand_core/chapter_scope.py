@@ -29,6 +29,27 @@ def includes(policy, unit):
             and any(start <= number <= end for start, end in policy["ranges"]))
 
 
+def cutover_allows(db, catalog_id, migration, unit):
+    """Preserve both the publisher ID and the chapter number across later feed pages."""
+    chapter=unit.get('chapterId')
+    native=unit.get('_native') or {}
+    if (not migration or not isinstance(chapter,str) or not chapter or native.get('id')!=chapter
+            or unit.get('sourceMangaId')!=migration['sourceKey'] or unit.get('key')!='chapter:'+chapter):
+        return False
+    number=chapter_number(unit.get('number'))
+    if number<=migration['after'] or db.execute(
+            'SELECT 1 FROM native_cutover_chapter WHERE catalog_id=? AND chapter_id=?',(catalog_id,chapter)).fetchone():
+        return False
+    # Existing jobs retain their source identity even if a distributor later
+    # replaces an English translation or renumbers a chapter in its catalog.
+    return not db.execute("""SELECT 1 FROM acquisition_job WHERE catalog_id=?
+        AND json_valid(unit) AND json_type(unit,'$._native')='object'
+        AND json_extract(unit,'$.number')=? AND unit_key<>?
+        UNION ALL SELECT 1 FROM acquisition_job WHERE catalog_id=? AND unit_key=?
+        AND json_extract(unit,'$.number')<>? LIMIT 1""",
+        (catalog_id,number,unit['key'],catalog_id,unit['key'],number)).fetchone()
+
+
 def save(db, request_id, item, selection, *, existing):
     binding = item.get("nativeSource") or {}
     if item.get("kind") not in ("manga", "manhwa", "webtoon") or not binding.get("key"):

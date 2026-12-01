@@ -159,3 +159,24 @@ test('invalid subtitle title links cannot change server preferences', async () =
  assert.match(f.root.textContent,/Choose a valid title/);
  assert.equal(f.nodes.has('#subtitle-preferences'),false);
 });
+
+test('series migration asks for the exact title and submits the reviewed token only once', async () => {
+ const calls=[],button={disabled:false},status={},form={isConnected:true,elements:{confirmation:{value:'Fictional'}},querySelector:()=>button};
+ const result={isConnected:true,querySelector:()=>form};
+ const panel={querySelector:s=>s==='[role=status]'?status:result};
+ const approval=deferred(),details=[];
+ const context={state:{authEpoch:3},dialogVersion:1,$:()=>panel,beginDialog(){},escape:String,icon:()=>'',toast(){},
+   showDetails:async(...args)=>details.push(args),document:{addEventListener(){}},
+   api:async(path,options)=>{calls.push([path,options.body]);return path.endsWith('/preview')?
+    {title:'Fictional',publisherTitle:'Fictional',publisherUrl:'https://fictional.test',source:'Publisher',nativeChapters:4,connectorChapters:3,through:4,review:'fictional'}:approval.promise;}};
+ vm.createContext(context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/native-reading-ui.js'),'utf8'),context);
+ await context.reviewNativeMigration(9);
+ assert.match(result.innerHTML,/after 4/);
+ const submitting=form.onsubmit({preventDefault(){}});
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(calls.length,2);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),['/api/admin/native-reading/9/migration/apply',{review:'fictional',confirmation:'Fictional'}]);
+ approval.resolve({});await submitting;
+ assert.deepEqual(details,[[9,false]]);
+});

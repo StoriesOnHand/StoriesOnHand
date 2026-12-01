@@ -30,7 +30,7 @@ class NativeMigrationTests(unittest.TestCase):
         self.key=series_key('webtoon',self.url)
         self.item={'provider':'suwayomi','providerId':'42','kind':'webtoon','title':'Fictional Migration',
                    'ref':'suwayomi:webtoon:42','sourceBindings':[{'sourceId':'5','mangaId':42}]}
-        self.native=dict(self.item,provider='native-reading',providerId=self.key,nativeSource={'key':self.key,'source':'webtoon','url':self.url})
+        self.native=dict(self.item,provider='native-reading',providerId=self.key,ref='native-reading:webtoon:'+self.key,nativeSource={'key':self.key,'source':'webtoon','url':self.url})
         with closing(sqlite3.connect(self.path)) as db:
             lib=Library(db)
             self.identity=lib.catalog(kind='webtoon',provider='suwayomi',provider_id='42',title=self.item['title'],metadata=self.item)
@@ -53,14 +53,24 @@ class NativeMigrationTests(unittest.TestCase):
         self.assertEqual(result.status_code,200,result.json)
         self.assertEqual(result.json['through'],4)
         review=result.json['review']
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory=sqlite3.Row
+            stale_job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.parent,)).fetchone()
         self.assertEqual(self.apply(review,'wrong').status_code,400)
         self.assertEqual(self.apply(review).status_code,200)
         self.assertEqual(self.apply(review).status_code,400)
+        restarted=test_web.create_app(self.config,catalog=test_web.FakeCatalog())
+        self.engine=restarted.extensions['engine']
+        self.assertIn('webtoon',self.engine.config['native_reading_sources'])
         with closing(sqlite3.connect(self.path)) as db:
             lib=Library(db)
             self.assertEqual(lib.catalog(kind='webtoon',provider='native-reading',provider_id=self.key,title=self.native['title'],metadata=self.native),self.identity)
             lib.catalog(kind='webtoon',provider='suwayomi',provider_id='42',title=self.item['title'],metadata=self.item)
+            with patch.object(self.engine.services,'illustrated_chapters') as upstream:
+                self.engine.process(db,stale_job)
+                upstream.assert_not_called()
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.parent,)).fetchone()
+            self.assertNotEqual(job['state'],'expanding')
             self.assertEqual(self.engine.item(db,job)['nativeMigration']['sourceKey'],self.key)
             def chapter(key,n):
                 return {'id':key,'chapterNumber':n,'name':'Fictional','_mangaId':self.key,'_native':{'id':key}}
@@ -70,6 +80,28 @@ class NativeMigrationTests(unittest.TestCase):
             self.assertEqual(set(units),{'title','chapter:99','chapter:new'})
             self.assertEqual(units['chapter:99'],(self.old,'available'))
             self.assertEqual(db.execute('SELECT catalog_id FROM request WHERE id=?',(self.request,)).fetchone()[0],self.identity)
+
+    def test_new_chapter_number_and_source_id_cannot_be_rebound_by_later_feed_pages(self):
+        self.assertEqual(self.apply(self.preview().json['review']).status_code,200)
+        def chapter(key,number):
+            return {'id':key,'chapterNumber':number,'name':'Fictional','_mangaId':self.key,'_native':{'id':key}}
+        for rows in ([chapter('original',7)],[chapter('replacement',7),chapter('original',8),chapter('next',9)]):
+            with closing(sqlite3.connect(self.path)) as db:
+                db.row_factory=sqlite3.Row
+                with patch.object(self.engine.services,'illustrated_chapters',return_value=rows):
+                    parent=db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.parent,)).fetchone()
+                    self.engine.process(db,parent)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory=sqlite3.Row
+            jobs=Jobs(db)
+            self.assertEqual({r[0] for r in db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key LIKE 'chapter:%'")},
+                             {'chapter:99','chapter:original','chapter:next'})
+            for key,number in [('other',7),('known',12),('original',8),('historic',2)]:
+                unit={'key':'chapter:'+key,'chapterId':key,'sourceMangaId':self.key,'number':number,'_native':{'id':key}}
+                with self.assertRaisesRegex(ValueError,'protected series history'):jobs.enqueue(self.request,self.identity,unit)
+            unit={'key':'chapter:original','chapterId':'original','sourceMangaId':self.key,'number':7,'_native':{'id':'original'}}
+            original=db.execute("SELECT id FROM acquisition_job WHERE unit_key='chapter:original'").fetchone()[0]
+            self.assertEqual(jobs.enqueue(self.request,self.identity,unit),original)
 
     def test_stale_history_and_unverified_identity_rejected(self):
         self.assertEqual(self.preview({'id':41,'sourceId':'5','realUrl':self.url}).status_code,400)
@@ -84,6 +116,41 @@ class NativeMigrationTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             Library(db).catalog(kind='webtoon',provider='native-reading',provider_id=self.key,title=self.native['title'],metadata=self.native)
         self.assertEqual(self.preview().status_code,400)
+
+    def test_resolving_publisher_link_checks_canonical_title_block(self):
+        review=self.preview().json['review']
+        self.assertEqual(self.apply(review).status_code,200)
+        with closing(sqlite3.connect(self.path)) as db:
+            with db:db.execute("INSERT INTO blocked_title VALUES(?,?,datetime('now'))",(self.item['ref'],self.identity))
+        with patch.object(NativeReading,'resolve',return_value=self.native):
+            response=self.post('/api/reading-source/resolve',{'url':self.url})
+        self.assertEqual(response.status_code,403)
+        self.assertNotIn('item',response.json)
+
+    def test_inconsistent_saved_identity_fails_before_connecting(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            changed=dict(self.item,providerId='46')
+            with db:db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(changed),self.identity))
+        with patch.object(native_cutover,'connector_json') as network:
+            self.assertEqual(self.post(self.route+'preview',{}).status_code,400)
+            network.assert_not_called()
+
+    def test_block_on_original_or_native_record_invalidates_review(self):
+        result=self.preview()
+        self.assertEqual(result.status_code,200,result.json)
+        with closing(sqlite3.connect(self.path)) as db:
+            with db:db.execute("INSERT INTO blocked_title VALUES(?,?,datetime('now'))",(self.native['ref'],self.identity))
+        self.assertEqual(self.apply(result.json['review']).status_code,403)
+        self.assertEqual(self.preview().status_code,403)
+
+    def test_disabled_admin_or_source_invalidates_review(self):
+        review=self.preview().json['review']
+        self.post('/api/admin/native-reading',{'sources':[]})
+        self.assertEqual(self.apply(review).status_code,400)
+        with closing(sqlite3.connect(self.path)) as db:
+            with db:db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.apply(review).status_code,403)
+        self.assertEqual(self.preview().status_code,403)
 
     def test_disabled_native_source_never_falls_back(self):
         with patch.object(Services,'call') as network:

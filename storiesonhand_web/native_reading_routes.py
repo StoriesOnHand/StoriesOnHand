@@ -62,5 +62,7 @@ def register(app,config,catalog,searches,db,account,administrator,authenticated,
         try:item=NativeReading(config).resolve(request.get_json().get('url'),allow_mature=mature_allowed())
         except (ServiceError,ValueError):return jsonify(message='This public series page could not be verified. Check that its native source is enabled; a source may reject direct access.'),422
         if not filter_content([item]):raise PermissionError()
-        return jsonify(item=remember([item])[0])
+        visible=remember([item])
+        if not visible:raise PermissionError()
+        return jsonify(item=visible[0])
     app.register_blueprint(routes)

@@ -41,13 +41,15 @@ def deferred_schema(db):
             db.execute('BEGIN IMMEDIATE')
             if 'pending' not in {row[1] for row in db.execute('PRAGMA table_info(saved_request_start)')}:db.execute('ALTER TABLE saved_request_start ADD COLUMN pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0,1))')
 
-def copy_verified(source, temporary, expected):
+def copy_verified(source, temporary, expected, *, on_created=None):
     """Hash the source as it is read, then verify the bytes written to disk."""
     def identity(stat):
         return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
     digest = hashlib.sha256()
     with source.open('rb') as reader, temporary.open('xb') as writer:
+        if on_created is not None:
+            on_created(os.fstat(writer.fileno()))
         opened = identity(os.fstat(reader.fileno()))
         # Windows path and handle ctime can describe different timestamps.
         if opened[:4] != identity(expected)[:4] or (os.name != 'nt' and opened != identity(expected)):
@@ -577,15 +579,11 @@ class Engine:
                     matched_count=0
                     migration=item.get('nativeMigration')
                     for chapter in chapters:
-                        if migration:
-                            if not chapter.get('_native') or chapter['_mangaId']!=migration['sourceKey']:continue
-                            if chapter['chapterNumber']<=migration['after']:continue
-                            if db.execute('SELECT 1 FROM native_cutover_chapter WHERE catalog_id=? AND chapter_id=?',
-                                          (job['catalog_id'],chapter['id'])).fetchone():continue
                         unit={'key':'chapter:'+str(chapter['id']),'chapterId':chapter['id'],'sourceMangaId':chapter['_mangaId'],'name':chapter['name'],'number':chapter['chapterNumber']}
                         if not chapter_scope.includes(selected_scope,unit):continue
-                        matched_count+=1
                         if chapter.get('_native'):unit['_native']=chapter['_native']
+                        if migration and not chapter_scope.cutover_allows(db,job['catalog_id'],migration,unit):continue
+                        matched_count+=1
                         self.child(db,subscriptions,item,unit,json.loads(job['unit']).get('manual',False),parent=job)
                     if chapters[0].get('_nativeHasMore'):
                         parent=json.loads(db.execute('SELECT unit FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()[0]);parent['nativePage']=parent.get('nativePage',1)+1
@@ -1262,10 +1260,14 @@ class Engine:
                 # Copy by default. Explicit video hardlinks preserve source names
                 # and bytes; this application never edits published media in place.
                 temp=destination/('.gather-'+uuid.uuid4().hex)
+                owned=None
+                def remember_created(info):
+                    nonlocal owned
+                    owned=info
                 try:
                     linked=False
                     if hardlinks:
-                        try:os.link(file,temp,follow_symlinks=False);linked=True
+                        try:os.link(file,temp,follow_symlinks=False);linked=True;owned=before
                         except OSError as error:
                             if error.errno not in (errno.EXDEV,errno.EPERM,errno.EACCES,errno.EROFS,errno.ENOSYS,errno.ENOTSUP,getattr(errno,'EOPNOTSUPP',errno.ENOTSUP)):raise
                     if linked:
@@ -1273,7 +1275,7 @@ class Engine:
                         if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or not temp.samefile(file):raise ServiceError('The source changed before its verified hardlink was published.')
                         staged=temp.lstat()
                     else:
-                        staged=copy_verified(file, temp, before)
+                        staged=copy_verified(file, temp, before, on_created=remember_created)
                     if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
                     with publication_guard() if publication_guard else nullcontext():
                         delivery.check_writable(target)
@@ -1289,7 +1291,12 @@ class Engine:
                         except JobChanged:raise
                         except (OSError,ValueError,ServiceError,sqlite3.Error) as error:
                             self.events.record('metadata.sidecar_failed',error,action='import',job_id=dict(job).get('id'))
-                finally:temp.unlink(missing_ok=True)
+                finally:
+                    if owned is not None:
+                        try:
+                            if os.path.samestat(temp.lstat(),owned):
+                                temp.unlink()
+                        except FileNotFoundError:pass
             if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
             with publication_guard() if publication_guard else nullcontext():delivery.check_writable(target)
             imported.append(str(target.relative_to(test)))

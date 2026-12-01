@@ -125,6 +125,14 @@ class Library:
 
     def catalog(self, *, kind: str, provider: str, provider_id: str,
                 title: str, metadata: dict | None = None, commit: bool = True) -> int:
+        if provider in ('native-reading','suwayomi','anilist'):
+            # A concurrent source switch must be serialized with both identity resolution and this upsert.
+            with self.db if commit else nullcontext():
+                if not self.db.in_transaction:self.db.execute('BEGIN IMMEDIATE')
+                return self._catalog(kind,provider,provider_id,title,metadata,False)
+        return self._catalog(kind,provider,provider_id,title,metadata,commit)
+
+    def _catalog(self,kind,provider,provider_id,title,metadata,commit):
         if kind not in KINDS:
             raise ValueError('Unsupported media kind')
         if not all(isinstance(v, str) and v.strip() for v in (provider, provider_id, title)):

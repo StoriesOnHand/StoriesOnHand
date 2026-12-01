@@ -266,6 +266,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 identity = g.library.catalog(kind=item['kind'], provider=item['provider'],
                                              provider_id=item['providerId'], title=item['title'], metadata=item,commit=False)
                 stored=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
+                if stored.get('nativeMigration'):
+                    from .native_cutover import check_access
+                    try:check_access(db(),account().id,stored,identity)
+                    except PermissionError:continue
                 if stored.get('provider')=='suwayomi' and not stored.get('nativeMigration'):stored['cover']=f'/api/catalog/{identity}/cover'
                 result.append(dict(stored, catalogId=identity,**g.availability.get(stored,identity)))
         return result
@@ -767,7 +771,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         try:item=catalogs.details(stored,allow_mature=mature_allowed()) if isinstance(catalogs,Catalog) else catalogs.details(stored)
         except CatalogUnavailable:item=stored;metadata_unavailable=True
         if not filter_content([item]):raise PermissionError()
-        item = remember([item])[0]
+        visible=remember([item])
+        if not visible:raise PermissionError()
+        item=visible[0]
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=?', (account().id,identity,variant)).fetchone()
@@ -1142,7 +1148,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             item=json.loads(row['metadata'])
             if kind and kind not in item.get('categories',[item['kind']]):continue
             if not filter_content([item]):continue
-            displayed=remember([item])[0]
+            visible=remember([item])
+            if not visible:raise PermissionError()
+            displayed=visible[0]
             own=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=?',(principal.id,row['id'])).fetchone()
             states={v[0] for v in db().execute('SELECT state FROM acquisition_job WHERE catalog_id=? AND detached=0',(row['id'],))}
             public_state='available' if displayed['availability']=='available' else 'partial' if displayed['inLibrary'] else next((s for s in ('downloading','importing','searching','queued') if s in states),'requested')

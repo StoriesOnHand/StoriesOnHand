@@ -18,6 +18,7 @@ class VideoMetadataTests(TestCase):
     def inputs(self):
         engine=self.app.extensions['engine']
         LibraryDelivery(engine.config).root.mkdir(parents=True,exist_ok=True)
+        engine.config['engine']['minimum_free_gb']=0  # Keep fixture independent of runner capacity.
         root=self.root/'downloads';root.mkdir()
         engine.config['engine']['downloads_root']=str(root)
         source=root/'Fictional.mkv';source.write_bytes(b'fictional video'*22)
@@ -48,6 +49,17 @@ class VideoMetadataTests(TestCase):
         with patch.object(engine,'validate_file',return_value={}):
             self.assertEqual(engine.import_files(job,None,item,local_source=source),files)
         self.assertFalse(nfo.exists(),'retrying an existing video cannot adopt it for new sidecar writes')
+
+    def test_existing_staging_name_is_preserved_on_collision(self):
+        from types import SimpleNamespace
+        engine,source,job,item=self.inputs()
+        folder=LibraryDelivery(engine.config).destination(item,job)
+        folder.mkdir(parents=True)
+        existing=folder/'.gather-fixture'
+        existing.write_bytes(b'existing content')
+        with patch.object(engine,'validate_file',return_value={}),patch('storiesonhand_web.engine.uuid.uuid4',return_value=SimpleNamespace(hex='fixture')),self.assertRaises(FileExistsError):
+            engine.import_files(job,None,item,local_source=source)
+        self.assertEqual(existing.read_bytes(),b'existing content')
 
     def test_download_changed_by_another_process_after_validation_is_rejected(self):
         from storiesonhand_web.services import ServiceError

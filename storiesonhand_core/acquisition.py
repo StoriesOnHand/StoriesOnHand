@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS acquisition_job(
  message TEXT NOT NULL DEFAULT '', selected_release INTEGER, client_id TEXT,
  progress REAL NOT NULL DEFAULT 0, imported TEXT, updated TEXT NOT NULL,
  detached INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS acquisition_catalog_unit ON acquisition_job(catalog_id,unit_key);
+CREATE INDEX IF NOT EXISTS acquisition_native_number ON acquisition_job(catalog_id,json_extract(unit,'$.number'))
+ WHERE json_valid(unit) AND json_type(unit,'$._native')='object';
 CREATE TABLE IF NOT EXISTS acquisition_timing_wait(
  job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
  reason TEXT NOT NULL, due REAL, job_updated TEXT NOT NULL);
@@ -251,6 +254,11 @@ class Jobs:
                 raise ValueError('These episodes are outside this request’s selection.')
             if key!='title' and not chapter_scope.includes(current_chapters,unit):
                 raise ValueError('This chapter is outside the request selection.')
+            if unit.get('chapterId') is not None:
+                binding=self.db.execute("""SELECT c.metadata FROM native_cutover_binding b
+                    JOIN catalog c ON c.id=b.catalog_id WHERE b.catalog_id=?""",(catalog_id,)).fetchone()
+                if binding and not chapter_scope.cutover_allows(self.db,catalog_id,json.loads(binding[0]).get('nativeMigration'),unit):
+                    raise ValueError('This chapter conflicts with the protected series history.')
             current_scope=editions.scope(request_id) or fingerprint((SeasonRequests(self.db).get(request_id) or current_chapters) if key=='title' else None)
             language=self.db.execute('SELECT policy FROM request_language WHERE request_id=?',(request_id,)).fetchone()
             if options.scope(request_id,current_scope)!=scope_key or not language or json.loads(language[0])!=policy:raise ValueError('Request options changed before scheduling. Retry with the current request.')
