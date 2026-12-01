@@ -266,7 +266,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 identity = g.library.catalog(kind=item['kind'], provider=item['provider'],
                                              provider_id=item['providerId'], title=item['title'], metadata=item,commit=False)
                 stored=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
-                if stored.get('provider')=='suwayomi':stored['cover']=f'/api/catalog/{identity}/cover'
+                if stored.get('provider')=='suwayomi' and not stored.get('nativeMigration'):stored['cover']=f'/api/catalog/{identity}/cover'
                 result.append(dict(stored, catalogId=identity,**g.availability.get(stored,identity)))
         return result
 
@@ -850,7 +850,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             result=catalogs.cached(('native-chapter-preview',identity,page,mature_allowed()),lambda:NativeReading(config).chapters(item,page,mature_allowed()),ttl=300)
             own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard'",(account().id,identity)).fetchone()
             selection=chapter_scope.get(db(),own[0]) if own else None
-            return jsonify(chapterRanges=selection['ranges'] if selection else [],wholeSeries=bool(own and not selection),
+            return jsonify(protectedThrough=(item.get('nativeMigration') or {}).get('after'),chapterRanges=selection['ranges'] if selection else [],wholeSeries=bool(own and not selection),
                            items=[{'number':row['number'],'name':row['name']} for row in result['items']],total=None,page=page,hasNext=result['hasMore'],source=SOURCES[item['nativeSource']['source']]['name'],completeCatalog=False,message='Public chapters are checked page by page. New chapters stay monitored; restricted episodes are never bypassed.')
         chapters=catalogs.cached(('chapter-preview',identity,mature_allowed()),lambda:engine.services.illustrated_chapters(item,allow_mature=mature_allowed()),ttl=300)
         source=next((row['name'] for row in item.get('sourceBindings',[]) if chapters and row['mangaId']==chapters[0].get('_mangaId')),'Reading source')
@@ -876,7 +876,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not current_artwork():return '',404
             if not isinstance(cover,str) or not allowed_url(cover,COVER_HOSTS):return '',404
             result=redirect(cover);result.headers['Cache-Control']='private, no-store';return result
-        if item.get('provider')!='suwayomi' or not str(item.get('providerId','')).isdigit():return '',404
+        if item.get('nativeMigration') or item.get('provider')!='suwayomi' or not str(item.get('providerId','')).isdigit():return '',404
         base=config.get('services',{}).get('suwayomi',{}).get('url','').rstrip('/')
         if not base:return '',404
         response=engine.services.call('GET',base+'/api/v1/manga/'+item['providerId']+'/thumbnail',stream=True)

@@ -116,3 +116,9 @@ Only the documented public layouts and fixed image hosts are supported. Do not
 disable access controls or add unrestricted outbound host matching to work around
 an inaccessible source. Source permission and operator acceptance remain separate
 from automated tests. Download only material you have permission to copy.
+
+### Switch a Suwayomi series to a built-in source
+
+On the existing series, open its administrator menu and select **Review built-in source**. Stories on Hand checks the publisher address reported by Suwayomi, the current chapter lists, and the chapter history in this library. Review the publisher title and last protected chapter. Type the existing series title and select **Switch future chapters** to confirm. The review expires after ten minutes.
+
+This switch covers future chapters only. The same library entry keeps its requests, chapter history and files. Chapters listed at review time and numbers at or below the displayed cutoff are skipped. Older gaps need separate handling. If a separate native catalog record exists, an active chapter job is unfinished, or the source identity cannot be verified, the current series keeps using its connector. A disabled native source pauses its chapter checks.

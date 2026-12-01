@@ -1,5 +1,6 @@
 """Administrator source selection and policy-checked public series links."""
-import json,time
+import json,time,threading
+from . import native_cutover
 from flask import Blueprint,jsonify,request
 from .native_reading import NativeReading,SOURCES
 from .services import ServiceError
@@ -7,6 +8,24 @@ from .services import ServiceError
 
 def register(app,config,catalog,searches,db,account,administrator,authenticated,filter_content,remember,mature_allowed):
     routes=Blueprint('native_reading',__name__)
+    migration_lock=threading.Lock()
+    @routes.post('/api/admin/native-reading/<int:identity>/migration/preview')
+    @administrator
+    def migration_preview(identity):
+        if not migration_lock.acquire(blocking=False):
+            return jsonify(message='Another series check is running. Try again shortly.'),409
+        try:
+            return jsonify(native_cutover.preview(db(),config,account().id,identity))
+        except ServiceError:
+            return jsonify(message='The connector or publisher could not verify this series. Check its connection and try again.'),422
+        finally:
+            migration_lock.release()
+    @routes.post('/api/admin/native-reading/<int:identity>/migration/apply')
+    @administrator
+    def migration_apply(identity):
+        result=native_cutover.apply(db(),config,account().id,identity,request.get_json())
+        if hasattr(catalog,'clear_cache'):catalog.clear_cache()
+        return jsonify(result)
     @routes.get('/api/admin/native-reading')
     @administrator
     def settings():return jsonify(mangadexDataSaver=config.get('mangadex_data_saver') is True,sources=[{'id':key,'name':value['name'],'enabled':key in config.get('native_reading_sources',[]),'matureGrantRequired':key=='toonily'} for key,value in SOURCES.items()])

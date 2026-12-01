@@ -39,6 +39,8 @@ def save(db, request_id, item, selection, *, existing):
     if not isinstance(selection, dict) or set(selection) != {"from", "through"}:
         raise ValueError("Choose the first and last chapter to monitor.")
     start, end = chapter_number(selection["from"]), chapter_number(selection["through"])
+    if item.get('nativeMigration') and start <= item['nativeMigration']['after']:
+        raise ValueError('Choose a range after the chapter protected during source migration.')
     if start > end:
         raise ValueError("The last chapter must be at or after the first.")
     previous = get(db, request_id)

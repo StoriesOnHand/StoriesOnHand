@@ -39,6 +39,14 @@ CREATE TABLE IF NOT EXISTS catalog (
  metadata TEXT NOT NULL DEFAULT '{}',
  UNIQUE(kind, provider, provider_id)
 );
+CREATE TABLE IF NOT EXISTS native_cutover_binding(
+ catalog_id INTEGER PRIMARY KEY REFERENCES catalog(id) ON DELETE CASCADE, source_key TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS native_cutover_chapter(
+ catalog_id INTEGER REFERENCES catalog(id) ON DELETE CASCADE, chapter_id TEXT NOT NULL,
+ PRIMARY KEY(catalog_id,chapter_id));
+CREATE TABLE IF NOT EXISTS native_cutover_preview(
+ actor INTEGER, catalog_id INTEGER, review TEXT, expires REAL, snapshot TEXT, plan TEXT,
+ PRIMARY KEY(actor,catalog_id));
 CREATE TABLE IF NOT EXISTS collection (
  id INTEGER PRIMARY KEY,
  title TEXT NOT NULL,
@@ -122,6 +130,10 @@ class Library:
         if not all(isinstance(v, str) and v.strip() for v in (provider, provider_id, title)):
             raise ValueError('A stable provider identity and title are required')
         metadata=dict(metadata or {})
+        if provider=='native-reading':
+            alias=self.db.execute('SELECT catalog_id FROM native_cutover_binding WHERE source_key=?',(provider_id,)).fetchone()
+            if alias:return alias[0]
+        metadata.pop('nativeMigration',None)
         if provider in ('hardcover','openlibrary') and kind in ('book','audiobook','comic'):
             from .acquisition import normalize
             exact=self.db.execute('SELECT * FROM catalog WHERE kind=? AND provider=? AND provider_id=?',(kind,provider,provider_id)).fetchone()
@@ -170,6 +182,9 @@ class Library:
             if kind in ('movie','tv','anime'):
                 for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears'):
                     if key not in metadata and key in stored:metadata[key]=stored[key]
+            if stored.get('nativeMigration'):
+                for key in ('nativeMigration','nativeSource','cover'):metadata[key]=stored.get(key)
+                metadata['requiresMature']=bool(stored.get('requiresMature') or metadata.get('requiresMature'))
             for key in ('seriesRef','seriesPosition','wantedEdition','editions','nativeSource','requiresMature'):
                 if metadata.get(key) is None and stored.get(key) is not None:metadata[key]=stored[key]
             if kind in ('movie','tv','anime') and stored.get('usRatingChecked') and not metadata.get('usRatingChecked'):

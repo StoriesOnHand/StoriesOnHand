@@ -4,7 +4,7 @@ import hashlib
 import re
 import os
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.quality_policy import policy
 from storiesonhand_core.season_packs import reconcile,episodes
@@ -29,19 +29,29 @@ def source_identity(path,folder):
 
 def pack_files(folder):
     """Bound directory enumeration even when a download contains only unrelated files."""
-    pending=[(folder,0)]
+    pending=[(Path(folder),0)]
     inspected=0
     while pending:
         current,depth=pending.pop()
-        with os.scandir(current) as entries:
+        # Queued directories may have been replaced since enumeration.
+        if current.resolve()!=current:
+            raise InvalidDownload('Pack directory changed while inspecting the download.')
+        with ExitStack() as stack:
+            if os.scandir in os.supports_fd and hasattr(os,'O_NOFOLLOW'):
+                handle=os.open(current,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+                stack.callback(os.close,handle)
+                scan=os.scandir(handle)
+            else:
+                scan=os.scandir(current)
+            entries=stack.enter_context(scan)
             for entry in entries:
                 inspected+=1
                 if inspected>10000:raise InvalidDownload('Pack contains too many directory entries.')
                 if entry.is_dir(follow_symlinks=False):
                     if depth>=20:raise InvalidDownload('Pack directories are too deeply nested.')
-                    pending.append((entry.path,depth+1))
+                    pending.append((current/entry.name,depth+1))
                 else:
-                    yield Path(entry.path)
+                    yield current/entry.name
 
 
 class SeasonPacks:
@@ -67,8 +77,8 @@ class SeasonPacks:
         if not subscriptions:return False
         scopes=SeasonRequests(db)
         for request_id in subscriptions:
-            policy=scopes.get(request_id)
-            if any(not includes(policy,s,n) for s,n in wanted):return False
+            selection=scopes.get(request_id)
+            if any(not includes(selection,s,n) for s,n in wanted):return False
         for episode in manifest:
             child=db.execute('SELECT state FROM acquisition_job WHERE catalog_id=? AND language_key=? AND scope_key=? AND unit_key=? AND detached=0',
                              (job['catalog_id'],job['language_key'],job['scope_key'],f"s{episode['season']:02}e{episode['episode']:02}")).fetchone()

@@ -362,6 +362,20 @@ class Catalog:
             row = self.cached(('details', item['ref']), lambda: self.remote('https://openlibrary.org/works/' + item['providerId'] + '.json'))
             description = row.get('description', '')
             item['description'] = plain(description.get('value', '') if isinstance(description, dict) else description)
+        elif item.get('nativeMigration'):
+            from .native_reading import NativeReading
+            from .services import ServiceError
+            reader=NativeReading(self.config)
+            binding=item['nativeSource']
+            if reader.enabled(binding['source']):
+                try:
+                    fresh=self.cached(('native-series-details',binding['key'],allow_mature),
+                                      lambda:reader.resolve(binding['url'],allow_mature=allow_mature),ttl=300)
+                except (ServiceError,ValueError,PermissionError):raise CatalogUnavailable() from None
+                if fresh['nativeSource']!=binding:raise CatalogUnavailable()
+                for field in ('description','authors','subjects','publicationStatus','chapters'):
+                    if fresh.get(field) is not None:item[field]=fresh[field]
+                item['requiresMature']=bool(item.get('requiresMature') or fresh.get('requiresMature'))
         elif item['provider']=='native-reading':
             from .native_reading import NativeReading
             from .services import ServiceError

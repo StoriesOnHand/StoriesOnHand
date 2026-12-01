@@ -80,3 +80,20 @@ class QbSubmissionTests(unittest.TestCase):
     def test_documented_invalid_torrent_response_is_a_definite_rejection(self):
         with self.assertRaises(ServiceError) as error:self.check(None,status=415)
         self.assertNotIsInstance(error.exception,SubmissionUncertain)
+
+class TorrentIdentityTests(unittest.TestCase):
+    def test_poll_and_stop_check_identity_even_if_server_ignores_query(self):
+        service = Services({})
+        session = mock.MagicMock()
+        good = {'hash': 'a'*40, 'category': 'gather', 'tags': 'gather-11', 'progress': 0.5}
+        with mock.patch.object(service, 'qb', return_value=(session, 'http://download.test')):
+            for row in [dict(good,tags='gather-12'), dict(good,hash='invalid'), dict(good,category='another')]:
+                session.get.return_value.json.return_value = [row]
+                self.assertEqual(service.progress('qbittorrent:gather-11')['state'], 'blocked')
+                with self.assertRaises(ServiceError):
+                    service.stop_owned('qbittorrent:gather-11')
+                session.post.assert_not_called()
+            session.get.return_value.json.return_value = [good]
+            self.assertEqual(service.progress('qbittorrent-shared:'+'b'*40)['state'], 'blocked')
+            self.assertEqual(service.progress('qbittorrent-shared:'+'A'*40)['state'], 'downloading')
+            self.assertEqual(service.progress('qbittorrent:gather-11')['progress'], 50)

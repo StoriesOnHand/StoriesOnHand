@@ -22,3 +22,11 @@ class ProviderResponseTests(unittest.TestCase):
         response.iter_content.return_value=[b'['*5000+b']'*5000]
         with self.assertRaises(ValueError):
             read_json(response,11000)
+
+    def test_brackets_and_escaped_quotes_in_a_title_are_literal(self):
+        import json
+        title = 'The "Vault" ' + '['*80 + ' ' + chr(92)
+        body = json.dumps({"title":title}).encode("utf-8")
+        response=Mock()
+        response.iter_content.return_value=[body]
+        self.assertEqual(read_json(response,512),{"title":title})

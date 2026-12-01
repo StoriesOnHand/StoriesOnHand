@@ -90,6 +90,18 @@ class SeasonScopeTests(unittest.TestCase):
         self.select(self.a,[1])
         self.assertTrue(includes(self.scope.get(self.a),1,1))
 
+    def test_restart_resumes_scope_change_before_worker_checks_the_series(self):
+        self.select(self.a,[1])
+        first=self.jobs.enqueue(self.a,self.catalog)
+        with self.db:self.scope.unmonitor(self.a,1,1)
+        self.jobs.set_enabled(True)
+        resumed=Engine({'data_dir':self.tmp.name},None)
+        with patch.object(resumed,'process') as process:resumed.tick()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request_tv_refresh').fetchone()[0],0)
+        self.assertTrue(self.job(first)['detached'])
+        checked=json.loads(process.call_args.args[1]['unit'])['_tvScope']
+        self.assertFalse(includes(checked,1,1));self.assertTrue(includes(checked,1,2))
+
     def test_expansion_for_individual_episode_does_not_reserve_the_season(self):
         with self.db:self.scope.merge(self.a,{'mode':'selected','knownMax':3,'futureSeasons':False,'seasons':[],'episodes':{'1':[2]}})
         parent=self.jobs.enqueue(self.a,self.catalog)

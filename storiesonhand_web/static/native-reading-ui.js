@@ -41,12 +41,47 @@ document.addEventListener('click',event=>{if(event.target.closest('[data-native-
 
 document.addEventListener('submit',async event=>{if(event.target.id!=='native-series-link')return;event.preventDefault();const form=event.target,button=form.querySelector('button[type=submit]');button.disabled=true;try{const data=await api('/api/reading-source/resolve',{method:'POST',body:{url:form.elements.url.value}});state.cards.set(data.item.catalogId,data.item);form.elements.url.setAttribute('value',form.elements.url.value);button.disabled=false;await showDetails(data.item.catalogId,true);}catch(error){if(form.isConnected){$('#native-series-feedback').textContent=error.message;button.disabled=false;}}});
 
+async function reviewNativeMigration(identity){
+  beginDialog({push:true});
+  const panel=$('#detail-content'),epoch=state.authEpoch,version=dialogVersion;
+  panel.innerHTML=`<section class="connection-editor"><button class="close-dialog" data-close aria-label="Close source review">${icon('close')}</button><h2>Review built-in source</h2>
+    <p>Future chapters can use the publisher directly. Existing chapters, files and requests stay with this library record.</p>
+    <p role="status">Checking the connector and publisher chapter lists…</p><div data-cutover-review></div></section>`;
+  const result=panel.querySelector('[data-cutover-review]'),status=panel.querySelector('[role=status]');
+  const current=()=>epoch===state.authEpoch&&version===dialogVersion&&result.isConnected;
+  const path='/api/admin/native-reading/'+identity+'/migration/';
+  try{
+    const data=await api(path+'preview',{method:'POST',body:{}});
+    if(!current())return;
+    status.textContent=data.source+' lists '+data.nativeChapters+' chapters. The connector lists '+data.connectorChapters+'.';
+    result.innerHTML=`<p><strong>${escape(data.publisherTitle)}</strong><br>${escape(data.publisherUrl)}</p>
+      <p>Only newly listed chapters after ${escape(String(data.through))} will be eligible. Earlier gaps must be handled separately.</p>
+      <form><label>Type “${escape(data.title)}” to switch sources<input name="confirmation" required autocomplete="off"></label>
+        <button type="submit" class="primary">Switch future chapters</button></form>`;
+    const form=result.querySelector('form'),button=form.querySelector('button');
+    form.onsubmit=async event=>{
+      event.preventDefault();if(button.disabled)return;
+      button.disabled=true;
+      try{
+        await api(path+'apply',{method:'POST',body:{review:data.review,confirmation:form.elements.confirmation.value}});
+        if(current()){toast('Future chapters now use '+data.source+'.');await showDetails(identity,false);}
+      }catch(error){if(current())status.textContent=error.message;}
+      finally{if(current())button.disabled=false;}
+    };
+  }catch(error){if(current())status.textContent=error.message;}
+}
+document.addEventListener('click',event=>{
+  const trigger=event.target.closest('[data-native-migration]');
+  if(trigger)void reviewNativeMigration(Number(trigger.dataset.nativeMigration));
+});
 function nativeChapterControls(identity,data){
-  if(data.wholeSeries)return '<p class="subtle">You are monitoring all chapters.</p>';
+  const migrated=data.protectedThrough!=null;
+  const scopeNote=migrated?'<p class="subtle">Only new chapters after '+escape(String(data.protectedThrough))+' are eligible after the source switch.</p>':'';
+  if(data.wholeSeries)return migrated?scopeNote:'<p class="subtle">You are monitoring all chapters.</p>';
   const ranges=data.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last);
-  return `<div class="chapter-controls">
+  return `<div class="chapter-controls">${scopeNote}
     ${ranges.length?`<p>Monitoring chapters ${escape(ranges.join(', '))}</p>`:''}
-    <button class="primary" type="button" data-monitor-all-chapters="${identity}">Monitor all chapters</button>
+    <button class="primary" type="button" data-monitor-all-chapters="${identity}">${migrated?'Monitor future chapters':'Monitor all chapters'}</button>
     <details><summary>${ranges.length?'Add another chapter range':'Choose a chapter range'}</summary>
       <form data-native-chapter-range="${identity}">
         <label>First chapter<input name="first" type="number" required min="0" max="999999" step="0.001"></label>

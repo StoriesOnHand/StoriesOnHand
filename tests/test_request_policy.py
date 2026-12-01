@@ -34,6 +34,30 @@ class RequestPolicyTests(unittest.TestCase):
         self.assertEqual(policy.state(self.db,second),'pending')
         policy.save(self.db,self.admin,0,{'approvalRequired':False,'weeklyLimits':value['weeklyLimits']})
         self.assertEqual(policy.settings(self.db)['pendingLimit'],1)
+    def test_competing_4k_requests_cannot_exceed_pending_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'fictional.sqlite'
+            seed=sqlite3.connect(path)
+            lib=Library(seed)
+            ids=[lib.catalog(kind='movie',provider='fixture',provider_id=str(i),title='Example') for i in range(2)]
+            policy.save(seed,self.admin,0,dict(copy.deepcopy(policy.DEFAULT),approve4k=True,pendingLimit=1))
+            seed.close()
+            def submit(identity):
+                db=sqlite3.connect(path,timeout=5)
+                try:
+                    lib=Library(db)
+                    barrier.wait(timeout=5)
+                    return lib.request(self.member,identity,variant='4k')
+                except ValueError as error:
+                    if 'awaiting approval' not in str(error):raise
+                    return None
+                finally:db.close()
+            from concurrent.futures import ThreadPoolExecutor
+            barrier=threading.Barrier(2)
+            with ThreadPoolExecutor(2) as pool:
+                results=list(pool.map(submit,ids))
+            self.assertEqual(sum(i is not None for i in results),1)
+
     def test_collection_budget_is_atomic(self):
         self.configure(2);collection=self.library.collection(title='Fictional series',members=self.items[:3],expected_count=3,source_complete=True)
         with self.assertRaises(ValueError):self.library.request_collection(self.member,collection)

@@ -63,7 +63,9 @@ async function changeEpisodeMonitoring(button){
   list.dataset.busy='true';button.disabled=true;
   try{
     const result=await api(path,{method:'POST',body});if(!current())return;
+    const dialog=$('#detail-dialog'),scroll=dialog.scrollTop;
     toast(result.message);await showEpisodes(identity,season,page,false,manual);
+    if(dialogVersion===version+1&&state.authEpoch===epoch&&dialog.open)dialog.scrollTop=scroll;
   }catch(error){if(current())$('#episode-feedback').textContent=error.message;}
   finally{delete list.dataset.busy;button.disabled=false;}
 }

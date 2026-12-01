@@ -66,6 +66,8 @@ def publish(delivery, target, staged_media, payload, guard, database):
         directory={'dir_fd':fd} if fd is not None else {}
         def check():
             delivery.check_writable(sidecar)
+            if target.parent.resolve()!=target.parent:
+                raise ServiceError('The video folder changed before metadata publication.')
             info=os.stat(media_name,follow_symlinks=False,**directory)
             if (not stat.S_ISREG(info.st_mode) or not os.path.samestat(info,expected)
                     or (info.st_size,info.st_mtime_ns)!=(expected.st_size,expected.st_mtime_ns)):

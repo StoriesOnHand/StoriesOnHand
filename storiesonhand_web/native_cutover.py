@@ -11,15 +11,6 @@ from .native_reading import NativeReading, SOURCES, series_url
 from .services import ServiceError, Services
 
 
-def schema(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS native_cutover_preview(
-        actor INTEGER, catalog_id INTEGER, review TEXT, expires REAL, snapshot TEXT, plan TEXT,
-        PRIMARY KEY(actor,catalog_id))""")
-    db.execute("""CREATE TABLE IF NOT EXISTS native_cutover_chapter(
-        catalog_id INTEGER REFERENCES catalog(id) ON DELETE CASCADE, chapter_id TEXT,
-        PRIMARY KEY(catalog_id,chapter_id))""")
-
-
 def snapshot(db, config, actor, identity):
     user=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor,)).fetchone()
     if not user or not user[0] or user[1] or user[2] is not None:raise PermissionError()
@@ -75,12 +66,19 @@ def preview(db,config,actor,identity):
     if (not isinstance(old,dict) or str(old.get('id'))!=item['providerId']
             or str(old.get('sourceId')) not in sources or not old.get('realUrl')):
         raise ValueError('The connector could not verify its publisher address and source identity.')
+    bindings=item.get('sourceBindings') or []
+    if bindings and not any(str(binding.get('sourceId'))==str(old['sourceId'])
+                            and str(binding.get('mangaId'))==item['providerId'] for binding in bindings):
+        raise ValueError('The connector source no longer matches this saved library record.')
     name,canonical=series_url(old['realUrl'])
     reader=NativeReading(config)
     mature=ContentPolicies(db).get(actor)['matureSources']
+    if not reader.enabled(name):raise ValueError('Enable this publisher under Built-in reading sources before checking the series.')
     native=reader.resolve(canonical,allow_mature=mature)
+    policies=ContentPolicies(db)
+    if not policies.permits(policies.get(actor),native):raise PermissionError()
     if (native['nativeSource']['source']!=name or native['nativeSource']['url']!=canonical
-            or item['kind']!=native['kind'] and name!='webtoon'):
+            or item['kind']!=native['kind']):
         raise ValueError('The publisher could not verify the same series and format.')
     old_chapters=connector_json(source,resource+'/chapters',deadline)
     if not isinstance(old_chapters,list) or len(old_chapters)>15000:
@@ -103,17 +101,26 @@ def preview(db,config,actor,identity):
     else:raise ValueError('This catalog exceeds the migration page limit.')
     summary={'title':item['title'],'publisherTitle':native['title'],'publisherUrl':canonical,'source':SOURCES[name]['name'],
              'through':highest,'nativeChapters':len(known),'connectorChapters':len(old_chapters),'historicalJobs':retained}
+    if time.monotonic()>deadline:raise ValueError('The full catalog could not be verified in time.')
+    review=uuid.uuid4().hex
     plan={'summary':summary,'binding':native['nativeSource'],'mature':bool(native.get('requiresMature')),
           'cover':native.get('cover'),'ids':sorted(known)}
-    review=uuid.uuid4().hex
     with db:
         db.execute('BEGIN IMMEDIATE')
         if snapshot(db,config,actor,identity)[-1]!=digest:
-            raise ValueError('The series, source or account changed during review. Preview it again.')
+            raise ValueError('The series changed during review. Check it again.')
+        check_available(db,plan['binding']['key'])
         db.execute('DELETE FROM native_cutover_preview WHERE expires<=?',(time.time(),))
         db.execute('INSERT OR REPLACE INTO native_cutover_preview VALUES(?,?,?,?,?,?)',
                    (actor,identity,review,time.time()+600,digest,json.dumps(plan)))
     return dict(summary,review=review)
+
+
+def check_available(db,key):
+    if db.execute('SELECT 1 FROM native_cutover_binding WHERE source_key=?',(key,)).fetchone():
+        raise ValueError('This built-in series is already connected to another library record.')
+    if db.execute("SELECT 1 FROM catalog WHERE provider='native-reading' AND provider_id=?",(key,)).fetchone():
+        raise ValueError('This built-in series already has a separate catalog record. An automatic merge would be ambiguous.')
 
 
 def apply(db,config,actor,identity,body):
@@ -126,20 +133,22 @@ def apply(db,config,actor,identity,body):
                        (actor,identity,body['review'],time.time())).fetchone()
         if not row or row[1]!=digest or body['confirmation']!=item['title']:
             raise ValueError('Preview this series again and enter its exact title.')
-        plan=json.loads(row[0])
+        plan=json.loads(row[0]);key=plan['binding']['key']
+        check_available(db,key)
         item['nativeSource']=plan['binding']
         item['requiresMature']=bool(item.get('requiresMature') or plan['mature'])
-        item['nativeMigration']={'after':plan['summary']['through'],'sourceKey':plan['binding']['key']}
+        item['nativeMigration']={'after':plan['summary']['through'],'sourceKey':key}
         item['cover']=plan['cover']
         policies=ContentPolicies(db)
         if not policies.permits(policies.get(actor),item):raise PermissionError()
-        db.executemany('INSERT INTO native_cutover_chapter VALUES(?,?)',((identity,key) for key in plan['ids']))
+        db.execute('INSERT INTO native_cutover_binding VALUES(?,?)',(identity,key))
+        db.executemany('INSERT INTO native_cutover_chapter VALUES(?,?)',((identity,chapter) for chapter in plan['ids']))
         db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(item),identity))
         parents=db.execute("SELECT id,unit FROM acquisition_job WHERE catalog_id=? AND unit_key='title' AND detached=0",(identity,)).fetchall()
         for job,encoded in parents:
             unit=json.loads(encoded)
             unit.pop('illustratedMangaId',None);unit.pop('nativePage',None)
-            unit['_nativeCutover']=plan['binding']['key']
+            unit['_nativeCutover']=key
             db.execute("""UPDATE acquisition_job SET unit=?,state=CASE WHEN state='expanded' THEN 'monitoring' ELSE state END
                 WHERE id=?""",(json.dumps(unit),job))
         db.execute('DELETE FROM native_cutover_preview WHERE catalog_id=?',(identity,))

@@ -146,3 +146,9 @@ Run `python scripts/benchmark_resources.py --items 5000` to measure a disposable
 offline metadata workload on your machine. It reports process memory, CPU time,
 inventory/cache timings and local response times, then removes its fictional
 files. It never scans a real library or measures provider latency/video encoding.
+
+### Local video metadata
+
+In **Settings → Libraries → Video file handling**, enable **Write NFO metadata for new movies and single episodes** to create a small XML file alongside each newly imported video, using the same filename stem. The option starts off. Jellyfin and Kodi can read local NFO metadata. Movie files can include their TMDB identifier. Episode files include the show name, season and episode number.
+
+Existing videos, existing NFO files and combined multi-episode files are skipped. If a metadata write fails, the video can still import. Check the admin diagnostics for the affected operation. An interrupted import can leave a video without its optional NFO.

@@ -37,7 +37,7 @@ class SubtitleLanguageTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryFile() as stream,patch('storiesonhand_web.subtitles.subprocess.run') as run:
             def probe(*args,**kwargs):
-                kwargs['stdout'].write(json.dumps({'streams':[{'tags':{'language':code}} for code in ('afr','por-BR','zho')]}).encode());return Mock(returncode=0)
+                kwargs['stdout'].write(json.dumps({'streams':[{'codec_type':'subtitle','tags':{'language':code}} for code in ('afr','por-BR','zho')]}).encode());return Mock(returncode=0)
             run.side_effect=probe
             self.assertEqual([row['language'] for row in Subtitles.embedded(stream,Path('fictional.mkv'))],['af','pt-br','zh'])
         import tempfile

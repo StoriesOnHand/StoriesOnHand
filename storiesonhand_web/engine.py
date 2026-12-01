@@ -54,7 +54,12 @@ def copy_verified(source, temporary, expected):
             raise ServiceError('The download changed before it could be copied.')
 
         class HashingWriter:
+            count = 0
+
             def write(self, chunk):
+                self.count += len(chunk)
+                if self.count > expected.st_size:
+                    raise ServiceError('The download grew while it was being copied.')
                 writer.write(chunk)
                 digest.update(chunk)
 
@@ -63,11 +68,19 @@ def copy_verified(source, temporary, expected):
         os.fsync(writer.fileno())
         if identity(os.fstat(reader.fileno())) != opened:
             raise ServiceError('The download changed while it was being copied.')
+    staged = temporary.lstat()
+    if staged.st_size != expected.st_size:
+        raise ServiceError('The verified copy has an unexpected size.')
     with temporary.open('rb') as written:
+        if not os.path.samestat(os.fstat(written.fileno()), staged):
+            raise ServiceError('The staged copy changed before verification.')
         if hashlib.file_digest(written, 'sha256').digest() != digest.digest():
             raise ServiceError('The verified copy did not match its source.')
+    if identity(temporary.lstat()) != identity(staged):
+        raise ServiceError('The staged copy changed during verification.')
     if identity(source.stat()) != identity(expected):
         raise ServiceError('The source changed during copy verification.')
+    return staged
 
 
 class Engine:
@@ -186,6 +199,9 @@ class Engine:
             if manual and previous is None and selected['state']=='queued' and item['kind'] not in ('tv','anime','manga','manhwa','webtoon'):
                 Jobs(db).update(identity,state='manual',message='Waiting for an administrator to choose a version.')
             with db:
+                db.execute('BEGIN IMMEDIATE')
+                if item['kind'] in ('tv','anime') and SeasonRequests(db).get(request_id)!=scope:
+                    raise ValueError('Episode choices changed during scheduling. The saved choices will be checked again.')
                 # Replace only this member's expansion subscription. Shared episode
                 # jobs, active downloads and other members' selections stay intact.
                 db.execute("DELETE FROM job_subscription WHERE request_id=? AND job_id IN (SELECT id FROM acquisition_job WHERE unit_key='title' AND id<>?)",(request_id,identity))
@@ -250,7 +266,7 @@ class Engine:
                     refresh=db.execute("""SELECT r.id,r.catalog_id,c.metadata FROM request_tv_refresh f
                         JOIN request r ON r.id=f.request_id JOIN catalog c ON c.id=r.catalog_id
                         WHERE NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved')
-                        ORDER BY f.request_id LIMIT 1""").fetchone() if db.execute("SELECT 1 FROM sqlite_master WHERE name='request_approval'").fetchone() else None
+                        ORDER BY f.request_id LIMIT 1""").fetchone()
                     if refresh:
                         from storiesonhand_core.request_policy import allowed
                         from .library_removal import retired
@@ -544,7 +560,10 @@ class Engine:
                 if selected_scope and (binding.get('key')!=selected_scope['source']
                                        or binding.get('source') not in self.config.get('native_reading_sources',[])):
                     jobs.update(job['id'],state='waiting',message='Your selected chapters belong to a reading source that changed or was disabled.');return
-                jobs.update(job['id'],state='expanding',message='Checking your illustrated reading sources')
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if superseded():return
+                    jobs.update_in_transaction(job['id'],state='expanding',message='Checking your illustrated reading sources')
                 expected_state='expanding'
                 try:chapters=self.services.illustrated_chapters(dict(item,_sourceMangaId=unit.get('illustratedMangaId'),_nativePage=unit.get('nativePage',1)),allow_mature=self.mature_access(db,job)) if self.config.get('illustrated_sources') or item.get('nativeSource') else []
                 except ServiceError:chapters=[]
@@ -556,7 +575,13 @@ class Engine:
                         job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
                     subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
                     matched_count=0
+                    migration=item.get('nativeMigration')
                     for chapter in chapters:
+                        if migration:
+                            if not chapter.get('_native') or chapter['_mangaId']!=migration['sourceKey']:continue
+                            if chapter['chapterNumber']<=migration['after']:continue
+                            if db.execute('SELECT 1 FROM native_cutover_chapter WHERE catalog_id=? AND chapter_id=?',
+                                          (job['catalog_id'],chapter['id'])).fetchone():continue
                         unit={'key':'chapter:'+str(chapter['id']),'chapterId':chapter['id'],'sourceMangaId':chapter['_mangaId'],'name':chapter['name'],'number':chapter['chapterNumber']}
                         if not chapter_scope.includes(selected_scope,unit):continue
                         matched_count+=1
@@ -567,7 +592,7 @@ class Engine:
                         with db:db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(parent),job['id']))
                         jobs.update(job['id'],state='queued',message='Checking the next source chapter page.');return
                     complete=item.get('publicationStatus')=='FINISHED' and item.get('chapters') and len(chapters)>=item['chapters']
-                    message=(f'{matched_count} chapters matched your selected ranges on this page.' if selected_scope else f'{len(chapters)} source chapters scheduled.')
+                    message=(f'{matched_count} chapters matched your selected ranges on this page.' if selected_scope else f'{matched_count} source chapters scheduled.')
                     jobs.update(job['id'],state='expanded' if complete and not selected_scope else 'monitoring',message=message);return
                 jobs.update(job['id'],state='waiting',message='No accessible chapters found yet. Stories on Hand keeps checking; the series is not marked complete.');return
                 # If no installed source matches, search the configured reading indexers.
@@ -596,10 +621,13 @@ class Engine:
                 expected_state='expanding'
                 today=datetime.now(timezone.utc).date().isoformat();count=0
                 if 'seasons' not in unit:
+                    scope=unit.get('_tvScope')
+                    if scope and scope.get('mode')=='selected' and not (scope['seasons'] or scope.get('episodes') or scope['futureSeasons']):
+                        jobs.update(job['id'],state='expanded',message='Episode monitoring is off for this request.')
+                        return
                     data=self.catalog.tmdb('tv/'+item['providerId'])
                     if superseded() or not self.permitted(db,job,self.item(db,job),local_only=True):return
                     unit['ongoing']=data.get('status') not in ('Ended','Canceled')
-                    scope=unit.get('_tvScope')
                     unit['seasons']=[s['season_number'] for s in data.get('seasons',[]) if type(s.get('season_number')) is int and includes(scope,s['season_number']) and s.get('air_date') and s['air_date']<=today]
                     unit['seasonCounts']={str(s['season_number']):s.get('episode_count') for s in data.get('seasons',[]) if type(s.get('season_number')) is int}
                     unit['packSeasons']={}
@@ -1176,7 +1204,9 @@ class Engine:
                 if not selected or not edition_matches(json.loads(selected[0]).get('title',''),item,declared=json.loads(selected[0]).get('edition')):
                     raise InvalidDownload('The requested movie edition cannot be verified from this filename or selected release.')
             item['editionTags']=filename_evidence['text'] or item.get('_release',{}).get('editionTags','')
+        validated={}
         for file in sorted(files):
+            validated[file]=file.lstat()
             if not file.resolve().is_relative_to(root):raise ServiceError('Download contains an unsafe path.')
             if item['kind'] in ('tv','anime'):
                 from storiesonhand_core.episode_identity import matches as episode_matches
@@ -1218,6 +1248,11 @@ class Engine:
         imported=[]
         for file in files:
             target=destination/delivery.filename(file,item,dict(job),video_source=video_source)
+            before=validated.get(file) or file.lstat()
+            current=file.lstat()
+            if (file.is_symlink() or not os.path.samestat(before,current) or before.st_size!=current.st_size
+                    or before.st_mtime_ns!=current.st_mtime_ns or before.st_ctime_ns!=current.st_ctime_ns):
+                raise ServiceError('The download changed after validation.')
             if target.exists():
                 if target.is_symlink() or target.stat().st_size!=file.stat().st_size:raise ServiceError('A different file already exists; nothing was replaced.')
                 if not target.samefile(file):
@@ -1228,7 +1263,7 @@ class Engine:
                 # and bytes; this application never edits published media in place.
                 temp=destination/('.gather-'+uuid.uuid4().hex)
                 try:
-                    linked=False;before=file.stat()
+                    linked=False
                     if hardlinks:
                         try:os.link(file,temp,follow_symlinks=False);linked=True
                         except OSError as error:
@@ -1236,11 +1271,17 @@ class Engine:
                     if linked:
                         after=file.stat()
                         if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or not temp.samefile(file):raise ServiceError('The source changed before its verified hardlink was published.')
+                        staged=temp.lstat()
                     else:
-                        copy_verified(file, temp, before)
+                        staged=copy_verified(file, temp, before)
                     if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
                     with publication_guard() if publication_guard else nullcontext():
-                        delivery.check_writable(target);os.link(temp,target)
+                        delivery.check_writable(target)
+                        current=temp.lstat()
+                        if (not os.path.samestat(current,staged) or current.st_size!=staged.st_size
+                                or current.st_mtime_ns!=staged.st_mtime_ns or current.st_ctime_ns!=staged.st_ctime_ns):
+                            raise ServiceError('The verified file changed before publication.')
+                        os.link(temp,target,follow_symlinks=False)
                     if nfo and file==video_source:
                         # A pre-existing or recovered video is never retroactively
                         # assigned a companion. Only the successful new-link path writes.
