@@ -139,6 +139,9 @@ jobs:
             --tmpfs /tmp/soh-move/Archive:rw,nosuid,size=64m,mode=1777 \
             --memory 512m --cpus 1 "$TEST_IMAGE" python tests/check_cross_volume.py
           docker run --rm --platform linux/amd64 --network none --read-only \
+            --tmpfs /tmp:rw,nosuid,size=96m,mode=1777 --memory 512m --cpus 1 \
+            "$TEST_IMAGE" python tests/check_audio_conversion.py
+          docker run --rm --platform linux/amd64 --network none --read-only \
             --tmpfs /tmp:rw,nosuid,size=128m,mode=1777 --memory 512m --cpus 1 \
             "$TEST_IMAGE" python scripts/benchmark_resources.py --items 5000
       - name: Preserve numbered builds and promote the selected channel

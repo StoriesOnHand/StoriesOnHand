@@ -8,7 +8,8 @@
       "changes": [
         "Move verified movie and episode files between approved storage volumes, including matching sidecars.",
         "Verify transfers before removing any original files and recover interrupted transfers without overwriting existing media.",
-        "Review and revoke pending member invites or reset codes without showing the original codes again."
+        "Review and revoke pending member invites or reset codes without showing the original codes again.",
+        "Optionally convert verified MP3 or FLAC audiobook imports into a chaptered M4B while keeping the original files."
       ]
     },
     {

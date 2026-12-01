@@ -111,7 +111,7 @@ def formats(title):
 
 
 DEFAULTS={'book':{'formats':['epub','pdf'],'maximumGB':2},
-          'audiobook':{'formats':['m4b','mp3','flac'],'maximumGB':8,'allowAbridged':False,'production':'standard'}}
+          'audiobook':{'formats':['m4b','mp3','flac'],'maximumGB':8,'allowAbridged':False,'production':'standard','convertM4b':False}}
 
 
 class ReadingProfiles:
@@ -126,12 +126,16 @@ class ReadingProfiles:
     def save(self,kind,definition):
         if kind not in DEFAULTS or not isinstance(definition,dict):raise ValueError('Choose books or audiobooks.')
         keys=set(DEFAULTS[kind])
+        if kind=='audiobook' and set(definition)==keys-{'convertM4b'}:
+            definition=dict(definition,convertM4b=self.all()[kind]['convertM4b'])
         if set(definition)!=keys:raise ValueError('Check the reading profile settings.')
         allowed=DEFAULTS[kind]['formats'];ordered=definition['formats']
         if not isinstance(ordered,list) or not ordered or any(not isinstance(f,str) or f not in allowed for f in ordered) or len(set(ordered))!=len(ordered):raise ValueError('Choose supported formats in preference order.')
         maximum=definition['maximumGB']
         if type(maximum) not in (float,int) or not .01<=maximum<=32:raise ValueError('Set a size limit between 0.01 and 32 GB.')
         if kind=='audiobook' and (type(definition['allowAbridged']) is not bool or definition['production'] not in ('standard','dramatized','any')):raise ValueError('Choose the audiobook recording preference.')
+        if kind=='audiobook' and (type(definition['convertM4b']) is not bool or definition['convertM4b'] and ordered[0]!='m4b'):
+            raise ValueError('Choose M4B as the preferred format before enabling conversion.')
         with self.db:self.db.execute('INSERT INTO reading_profile VALUES(?,?) ON CONFLICT(kind) DO UPDATE SET definition=excluded.definition',(kind,json.dumps(definition)))
 
 

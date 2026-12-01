@@ -28,9 +28,10 @@ The upstream links describe the workflows used for comparison. The named tests e
 
 [Chaptarr](https://github.com/Chaptarr/chaptarr) and Readarr are book-management
 references. Stories on Hand already matches books by work and edition, monitors
-series and author collections, validates EPUBs and exposes audiobook format and
-recording preferences. Automated audiobook conversion and tagging coverage still
-differ. The upstream Chaptarr roadmap also includes planned workflows; compare
+series and author collections, validates EPUBs and offers opt-in conversion of
+new MP3/FLAC imports into chaptered M4Bs. Existing-library audio edits, automatic
+cover embedding and other conversion formats remain separate. The upstream
+Chaptarr roadmap also includes planned workflows; compare
 published features separately from its roadmap. See
 [edition matching, series monitoring and delivery boundaries](docs/READING_ENGINE.md).
 Prowlarr, download clients, media servers and readers remain connected backends.

@@ -479,6 +479,8 @@ class Engine:
         if item['kind'] in ('book','audiobook'):
             from storiesonhand_core.reading_identity import ReadingProfiles
             definition=ReadingProfiles(db).all()[item['kind']]
+            # Do not invalidate in-flight imports when the new opt-in is off.
+            if definition.get('convertM4b') is False:definition.pop('convertM4b')
             return hashlib.sha256(json.dumps([definition,[folder['id'],folder['path']] if folder else None],sort_keys=True).encode()).hexdigest()
         options=item.get('_requestOptions',{});default=db.execute('SELECT profile_id FROM profile_default WHERE kind=?',(item['kind'],)).fetchone()
         selected=default[0] if default else None
@@ -1241,6 +1243,10 @@ class Engine:
         require_free(self.config,delivery.folder(item),sum(f.stat().st_size for f in files),'a verified library copy')
         destination=delivery.destination(item,dict(job))
         destination.mkdir(parents=True,exist_ok=True)
+        if (audio_records and item.get('_readingProfile',{}).get('convertM4b') and
+                any(file.suffix.lower()!='.m4b' for file in files)):
+            from .audio_conversion import convert
+            return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
         hardlinks=False;nfo=None
         if item['kind'] in ('movie','tv','anime'):
             with closing(sqlite3.connect(self.database)) as settings:
