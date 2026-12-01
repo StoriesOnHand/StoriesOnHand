@@ -58,13 +58,15 @@ def tag(value,maximum):
 @contextmanager
 def pinned_destination(root,destination):
     flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
-    fd=os.open(root,flags)
+    fd=os.open('/',flags)
     try:
-        for name in destination.relative_to(root).parts:
-            try:
-                os.mkdir(name,0o755,dir_fd=fd)
-                os.fsync(fd)
-            except FileExistsError:pass
+        if not destination.is_relative_to(root):raise ServiceError('The conversion destination is outside the approved library.')
+        for index,name in enumerate(destination.parts[1:],1):
+            if index>=len(root.parts):
+                try:
+                    os.mkdir(name,0o755,dir_fd=fd)
+                    os.fsync(fd)
+                except FileExistsError:pass
             try:child=os.open(name,flags,dir_fd=fd)
             except OSError:raise ServiceError('The conversion destination is not an approved, direct library folder.') from None
             os.close(fd);fd=child
@@ -77,9 +79,9 @@ def convert(engine, delivery, destination, job, item, files, records, snapshots,
     parts=ordered_parts(files,records)
     if os.name!='posix' or not Path('/proc/self/fd').is_dir():
         raise ServiceError('Audiobook conversion requires the Linux container. Disable conversion to import the original files.')
-    if not destination.is_relative_to(delivery.folder(item)) or destination.resolve()!=destination:
+    if not destination.is_relative_to(delivery.folder(item,direct=True)) or destination.resolve()!=destination:
         raise ServiceError('The conversion destination is not an approved, direct library folder.')
-    with pinned_destination(delivery.root,destination) as directory_fd:
+    with pinned_destination(delivery.direct_root(),destination) as directory_fd:
         return encode(engine,delivery,destination,job,item,parts,snapshots,cancelled,guard,directory_fd)
 
 
@@ -170,7 +172,7 @@ def encode(engine,delivery,destination,job,item,parts,snapshots,cancelled,guard,
         current()
         with guard():
             delivery.check_writable(target)
-            if (not destination.is_relative_to(delivery.folder(item)) or destination.resolve()!=destination or
+            if (not destination.is_relative_to(delivery.folder(item,direct=True)) or destination.resolve()!=destination or
                     not os.path.samestat(destination.stat(),os.fstat(directory_fd))):
                 raise ServiceError('The conversion destination changed. Nothing was published.')
             for _,path,_,_ in parts:

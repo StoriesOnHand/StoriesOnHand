@@ -1239,11 +1239,12 @@ class Engine:
         if item['kind'] in ('movie','tv','anime'):
             for file in list(files):files.extend(path for path,code in self.subtitle_files(file))
         delivery=LibraryDelivery(self.config);test=delivery.root
-        destination=delivery.destination(item,dict(job))
         if (audio_records and item.get('_readingProfile',{}).get('convertM4b') and
                 any(file.suffix.lower()!='.m4b' for file in files)):
             from .audio_conversion import convert
+            destination=delivery.destination(item,dict(job),direct=True)
             return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
+        destination=delivery.destination(item,dict(job))
         from .storage import require_free
         require_free(self.config,delivery.folder(item),sum(f.stat().st_size for f in files),'a verified library copy')
         destination.mkdir(parents=True,exist_ok=True)

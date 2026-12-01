@@ -4,6 +4,7 @@ from array import array
 import json
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 
@@ -11,6 +12,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 from storiesonhand_web.engine import Engine, JobChanged
 from storiesonhand_web.services import ServiceError
+from storiesonhand_core.library import Principal
+from storiesonhand_core.profiles import Profiles
 
 
 def main():
@@ -66,6 +69,15 @@ def main():
         try:run()
         except ServiceError as error:assert 'approved, direct library folder' in str(error)
         else:raise AssertionError('An intermediate link must never redirect a conversion.')
+        assert list(other.iterdir())==[]
+        with sqlite3.connect(engine.database) as db:
+            folder=Profiles(db).save_folder(Principal(1,True,True),name='Audiobooks',path='/fixture-books',kind='audiobook')
+            db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(testing/'Audiobooks'),folder))
+        config['engine'].update(import_mode='shared-library',library_root=str(testing),
+                                library_write_roots=[str(testing/'Audiobooks')])
+        try:run()
+        except ServiceError as error:assert 'approved, direct library folder' in str(error)
+        else:raise AssertionError('A symlinked write root must never authorize another shared-library folder.')
         assert list(other.iterdir())==[]
     print('Verified album order, chapters, metadata, safe retry, cancellation and source preservation.')
 
