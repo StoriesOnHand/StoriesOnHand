@@ -33,12 +33,26 @@ class AcquisitionTests(unittest.TestCase):
         with patch('storiesonhand_core.acquisition.time.time',return_value=1000):
             self.jobs.update(job,state='downloading',client_id='sabnzbd:example',progress=64,eta_seconds=480)
         with patch('storiesonhand_core.acquisition.time.time',return_value=1010):
-            self.assertEqual(self.jobs.transfer(request_id=1),{'percent':64,'secondsLeft':470,'activeCount':1})
-            self.assertEqual(self.jobs.transfer(catalog_id=self.catalog_id),self.jobs.transfer(request_id=1))
+            self.assertEqual(self.jobs.transfers(request_id=1),[{'label':'Download','percent':64,'secondsLeft':470}])
+            self.assertEqual(self.jobs.transfers(catalog_id=self.catalog_id),self.jobs.transfers(request_id=1))
         with patch('storiesonhand_core.acquisition.time.time',return_value=1150):
-            self.assertIsNone(self.jobs.transfer(request_id=1)['secondsLeft'])
+            self.assertIsNone(self.jobs.transfers(request_id=1)[0]['secondsLeft'])
         self.jobs.update(job,state='importing',progress=100)
-        self.assertIsNone(self.jobs.transfer(request_id=1))
+        self.assertEqual(self.jobs.transfers(request_id=1),[])
+
+    def test_independent_request_transfer_bars(self):
+        with patch('storiesonhand_core.acquisition.time.time',return_value=1000):
+            for unit,percent,seconds in [({'key':'s01e01'},15,600),({'key':'s01e02'},80,50),
+                                          ({'key':'chapter:12345','number':4.5},33,None),
+                                          ({'key':'season-pack:02'},41,200)]:
+                job=self.jobs.enqueue(1,self.catalog_id,unit)
+                self.jobs.update(job,state='downloading',client_id='example:'+unit['key'],progress=percent,eta_seconds=seconds)
+            expected=[('S01E01',15,600),('S01E02',80,50),('Chapter 4.5',33,None),('Season 02 pack',41,200)]
+            for scope in ({'request_id':1},{'catalog_id':self.catalog_id}):
+                transfers=self.jobs.transfers(**scope)
+                self.assertEqual([(t['label'],t['percent'],t['secondsLeft']) for t in transfers],expected)
+            self.jobs.update(job,state='importing')
+            self.assertEqual(len(self.jobs.transfers(request_id=1)),3)
 
     def test_movie_prefers_matching_4k_within_limit(self):
         a=assess(self.release(),self.item,{});self.assertTrue(a['eligible']);self.assertEqual(a['resolution'],2160)

@@ -177,7 +177,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         jobs=job_service()
         summary=jobs.summary(identity)
         if summary['state'] in ('downloading','partial'):
-            summary['transfer']=jobs.transfer(request_id=identity)
+            summary['transfers']=jobs.transfers(request_id=identity)
         summary['retryImport']=bool(engine.import_retry_jobs(db(),identity))
         if summary['state']=='saved':
             historical=imported_summary(db(),identity,item,inventory)
@@ -1160,7 +1160,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             public_message={'available':'In your library','partial':'Partly in your library','downloading':'A copy is downloading','importing':'Files are being checked','searching':'Finding a matching copy','queued':'Queued','requested':'Requested'}[public_state]
             summary=request_summary(own['id'],item) if own else {'state':public_state,'message':public_message,'progress':0}
             if not own and 'downloading' in states:
-                summary['transfer']=job_service().transfer(catalog_id=row['id'])
+                summary['transfers']=job_service().transfers(catalog_id=row['id'])
             actual_request=own['id'] if own else db().execute('SELECT id FROM request WHERE catalog_id=? ORDER BY id DESC LIMIT 1',(row['id'],)).fetchone()[0]
             items.append({'id':own['id'] if own else None,'catalogId':row['id'],'kind':item['kind'],'title':item['title'],'destination':LibraryDelivery(config).request_library(db(),actual_request,item),
                           'cover':displayed.get('cover'),'created_at':row['created_at'],'canManage':bool(own),'requestedGlobally':True,**(request_dates(own['id'],row['created_at']) if own else {}),**summary})
