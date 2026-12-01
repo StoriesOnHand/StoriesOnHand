@@ -163,9 +163,14 @@ class Collections:
             provider,scope,identity=key.split(':');identity=int(identity)
             if provider=='tmdb':
                 data=self.catalog.tmdb('collection/'+str(identity))
-                members=[self.catalog.video(row,'movie') for row in data.get('parts',[])]
-                members=[member for member in members if member]
-                members.sort(key=lambda member:(member.get('year') or '9999',member['title']))
+                if 'id' in data and data['id']!=identity:raise CatalogUnavailable()
+                parts=data.get('parts',[])
+                if not isinstance(parts,list) or len(parts)>1000:raise CatalogUnavailable()
+                members=[];seen=set()
+                for row in sorted((r for r in parts if isinstance(r,dict) and type(r.get('id')) is int),
+                                  key=lambda r:(str(r.get('release_date') or '9999'),r['id'])):
+                    member=self.catalog.video(row,'movie')
+                    if member and member['ref'] not in seen:members.append(member);seen.add(member['ref'])
                 return dict(option,members=members,expectedCount=len(members),complete=bool(members),description=plain(data.get('overview')),reason='All titles currently listed in the movie collection.')
             members=[];seen=set();expected=None;raw_count=0;exhausted=False;counts=set();entries=[]
             page_signatures=set();pages_read=0;repeated_page=False;missing_total=False;metadata_bytes=0

@@ -162,6 +162,7 @@ class Library:
             raise ValueError('Unsupported media kind')
         if not all(isinstance(v, str) and v.strip() for v in (provider, provider_id, title)):
             raise ValueError('A stable provider identity and title are required')
+        original_metadata=metadata
         metadata=dict(metadata or {})
         if provider=='native-reading':
             alias=self.db.execute('SELECT catalog_id FROM native_cutover_binding WHERE source_key=?',(provider_id,)).fetchone()
@@ -213,8 +214,11 @@ class Library:
         if previous:
             stored=json.loads(previous[0])
             if kind in ('movie','tv','anime'):
-                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears'):
+                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres'):
                     if key not in metadata and key in stored:metadata[key]=stored[key]
+                if stored.get('routingMetadataVerified') and 'routingCheckedAt' not in (original_metadata or {}):
+                    for key in ('language','originCountries','genreIds'):
+                        if key in stored:metadata[key]=stored[key]
             if stored.get('nativeMigration'):
                 for key in ('nativeMigration','nativeSource','cover'):metadata[key]=stored.get(key)
                 metadata['requiresMature']=bool(stored.get('requiresMature') or metadata.get('requiresMature'))
@@ -225,6 +229,9 @@ class Library:
                 # a verified Kids/regular destination while a request is active.
                 for key in ('certification','usRatings','usRatingChecked','usRatingCheckedAt','destination'):
                     if key in stored:metadata[key]=stored[key]
+        if provider=='tmdb' and kind in ('movie','tv','anime') and metadata.get('destination') in ('Asian Movies','Asian TV'):
+            from .catalog_tags import video_destination
+            metadata['destination']=video_destination(dict(metadata,kind=kind))
         # Preserve identity across covers/titles changing, and separate anime from TV.
         # Batch catalog pages in the caller's transaction. Ordinary callers
         # retain the original automatic-commit behavior.
@@ -364,7 +371,9 @@ class Library:
                 group=existing['id'];collection=existing['collection_id']
                 previous=[r[0] for r in self.db.execute('SELECT catalog_id FROM collection_member WHERE collection_id=? ORDER BY position',(collection,))]
                 all_members=members+[identity for identity in previous if identity not in members]
-                if len(all_members)!=len(members):source_complete=False
+                if source_ref.endswith(':selected'):
+                    expected_count=len(all_members);source_complete=True
+                elif len(all_members)!=len(members):source_complete=False
                 expected_count=max(expected_count or 0,len(all_members)) if expected_count is not None else None
                 self.db.execute('UPDATE collection SET title=?,expected_count=?,source_complete=? WHERE id=?',(title,expected_count,int(source_complete),collection))
                 self.db.execute('DELETE FROM collection_member WHERE collection_id=?',(collection,))
@@ -382,7 +391,7 @@ class Library:
                 self.db.execute('INSERT INTO collection_request_member VALUES(?,?,?) ON CONFLICT DO NOTHING',(group,request_id,int(previous is None)))
                 request_ids.append(request_id)
             root=self.db.execute('SELECT kind FROM catalog WHERE id=?',(root_catalog_id,)).fetchone()
-            if root and root[0] in ('book','audiobook') and source_ref.startswith(('hardcover:series:','hardcover:author:')):
+            if root and root[0] in ('book','audiobook') and source_ref.count(':')==2 and source_ref.startswith(('hardcover:series:','hardcover:author:')):
                 self.db.execute('INSERT OR IGNORE INTO reading_collection_monitor(group_id) VALUES(?)',(group,))
             self.db.commit();return group,request_ids
         except Exception:self.db.rollback();raise

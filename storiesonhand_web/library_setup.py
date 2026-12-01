@@ -125,6 +125,8 @@ class LibrarySetup:
         if not isinstance(body,dict):raise ValueError('Enter a library folder.')
         profiles=Profiles(db);naming=Naming(db).get()
         values=profiles.folder_values(actor,name=body.get('name'),path=body.get('path'),kind=body.get('kind'),profile_id=body.get('profileId'))
+        from storiesonhand_core.catalog_tags import validate as validate_tags
+        routing=validate_tags(body['routingTags'],values[2]) if 'routingTags' in body else None
         with ExitStack() as locks:
             if self.engine:
                 for lock in (self.engine.worker_lock,self.engine.video_library_lock):
@@ -138,6 +140,7 @@ class LibrarySetup:
             prior=next((folder for folder in profiles.folders() if folder['id']==identity),None)
             writable=bool(any(path.is_relative_to(root) for root in self.approved()) and not scan_only_path(db,path))
             write_enabled=writable or bool(prior and prior['path']==values[1] and not prior['scanOnly'])
+            if routing and not write_enabled:raise ValueError('Enable this folder for new imports before adding routing tags.')
             prepared=bool(naming['createMissingFolders'] and writable)
             if prepared:self.prepare(path)
             elif path.exists():safe_directory(read_root,path)
@@ -148,6 +151,8 @@ class LibrarySetup:
                 if identity is not None and not db.execute('SELECT 1 FROM library_folder WHERE id=?',(identity,)).fetchone():raise ValueError('Choose an existing library folder.')
                 if identity is None:identity=db.execute('INSERT INTO library_folder(name,path,kind,profile_id) VALUES(?,?,?,?)',values).lastrowid
                 else:db.execute('UPDATE library_folder SET name=?,path=?,kind=?,profile_id=? WHERE id=?',(*values,identity))
+                if routing is not None or values[2] not in ('movie','tv','anime'):
+                    db.execute('UPDATE library_folder SET routing_tags=? WHERE id=?',(json.dumps(routing or []),identity))
                 if write_enabled:db.execute('DELETE FROM library_scan_only WHERE folder_id=?',(identity,))
                 else:db.execute('INSERT OR IGNORE INTO library_scan_only VALUES(?)',(identity,))
         self.refresh_inventory()

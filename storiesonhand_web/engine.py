@@ -320,6 +320,9 @@ class Engine:
     def item(self,db,job):
         row=db.execute('SELECT metadata FROM catalog WHERE id=?',(job['catalog_id'],)).fetchone()
         item=dict(json.loads(row[0]),catalogId=job['catalog_id'])
+        if item.get('provider')=='tmdb' and item.get('kind') in ('movie','tv','anime') and item.get('destination') in ('Asian Movies','Asian TV'):
+            from storiesonhand_core.catalog_tags import video_destination
+            item['destination']=video_destination(item)
         policy=json.loads(job['unit']).get('_language')
         if policy:item['_language']=policy
         edition=json.loads(job['unit']).get('_edition')
@@ -327,6 +330,27 @@ class Engine:
         options=json.loads(job['unit']).get('_requestOptions')
         if options:item['_requestOptions']=options;item['_variant']=options['variant']
         return item
+
+    def route_metadata(self,db,job,item):
+        from storiesonhand_core.profiles import has_routing_rules
+        checked=item.get('routingCheckedAt')
+        fresh=bool(item.get('routingMetadataVerified') and isinstance(checked,(int,float)) and 0<=time.time()-checked<30*86400)
+        if (item.get('provider')!='tmdb' or item.get('kind') not in ('movie','tv','anime') or fresh or
+                item.get('_requestOptions',{}).get('folderId')):return item
+        legacy=item['kind']=='movie' and item.get('language') in ('ko','cn','zh','ja') and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone() and db.execute(
+            "SELECT 1 FROM library_folder WHERE kind='movie' AND name='Asian Movies' LIMIT 1").fetchone()
+        if not legacy and not has_routing_rules(db,item['kind']):return item
+        if not self.catalog:raise ServiceError('TMDB metadata is required to match this library’s routing tags.')
+        from .catalog import CatalogUnavailable
+        try:fresh=self.catalog.details(dict(item))
+        except CatalogUnavailable:raise ServiceError('TMDB metadata is temporarily unavailable. Tag-based imports need a verified match.') from None
+        if not fresh.get('routingMetadataVerified'):raise ServiceError('The title’s routing metadata could not be verified.')
+        keys=('language','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres','genreIds',
+              'certification','usRatings','usRatingChecked','usRatingCheckedAt','destination')
+        with db:db.execute('UPDATE catalog SET metadata=json_patch(metadata,?) WHERE id=?',
+                           (json.dumps({k:fresh[k] for k in keys if k in fresh}),job['catalog_id']))
+        return self.item(db,job)
 
     def enqueue_collections(self,db):
         if not Jobs(db).enabled():return
@@ -456,10 +480,12 @@ class Engine:
             titles=[edition['title'] for edition in item.get('editions',[]) if edition.get('language')==preferred and edition.get('title')]
             return dict(item,_readingProfile=ReadingProfiles(db).all()[item['kind']],_profileSignature=self.profile_signature(db,item),aliases=list(dict.fromkeys([*item.get('aliases',[]),*titles]))[:12])
         if item['kind'] not in ('movie','tv','anime'):return item
-        from storiesonhand_core.profiles import Profiles,library_folder
+        from storiesonhand_core.profiles import Profiles,library_folder,has_routing_rules
         profiles=Profiles(db);selected=profiles.defaults()[item['kind']]
         options=item.get('_requestOptions',{})
         folder=library_folder(db,item)
+        if not folder and self.config.get('engine',{}).get('import_mode')=='shared-library' and has_routing_rules(db,item['kind']):
+            raise ServiceError('Library routing did not select one folder. Review matching tags or configure a default folder.')
         if folder and folder['profile_id'] is not None:selected=folder['profile_id']
         if options.get('profileId'):profiles.validate(item['kind'],options['profileId']);selected=options['profileId']
         profile=next(p for p in profiles.all() if p['id']==selected)
@@ -722,7 +748,7 @@ class Engine:
                 if unit.get('manual') or unit.get('_pickedManually'):
                     jobs.update(job['id'],state='manual',message='Public editions use their publisher source. Start the request to fetch the reviewed free edition.');return
                 self.public_imports.start(db,job,item);return
-            item=self.with_profile(db,item)
+            item=self.with_profile(db,self.route_metadata(db,job,item))
             item=self.ensure_runtime(db,job,item)
             if superseded():return
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone();unit=json.loads(job['unit'])

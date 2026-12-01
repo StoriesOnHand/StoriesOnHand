@@ -825,6 +825,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         visible=remember([item])
         if not visible:raise PermissionError()
         item=visible[0]
+        if item['kind'] in ('movie','tv','anime') and config.get('engine',{}).get('import_mode')=='shared-library':
+            from storiesonhand_core.profiles import has_routing_rules,library_folder
+            if has_routing_rules(db(),item['kind']):
+                folder=library_folder(db(),item) if item.get('routingMetadataVerified') else None
+                item['automaticFolder']=folder['name'] if folder else None
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
@@ -988,12 +993,24 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if type(partial) is not bool:raise ValueError('Confirm the collection scope.')
         plan=collection_catalog.resolve(item,key,preferred_language=LanguagePreferences(db()).policy(account().id)['language'])
         visible=filter_content(plan['members'])
-        if len(visible)!=len(plan['members']):raise PermissionError()
+        selection=request.json.get('catalogIds')
+        subset='catalogIds' in request.json
+        if subset and (not isinstance(selection,list) or not 1<=len(selection)<=1000 or
+                       any(type(i) is not int or not 0<i<2**63 for i in selection) or len(set(selection))!=len(selection)):
+            raise ValueError('Choose the individual titles to request.')
+        if not subset and len(visible)!=len(plan['members']):raise PermissionError()
         members=remember(visible)
-        group,request_ids=g.library.request_group(account(),root_catalog_id=identity,source_ref=key,title=plan['title'],
-            members=[member['catalogId'] for member in members],expected_count=plan['expectedCount'],source_complete=plan['complete'],allow_partial=partial)
+        eligible=list(dict.fromkeys(member['catalogId'] for member in members))
+        chosen=set(selection) if subset else set()
+        if subset and not chosen<=set(eligible):raise ValueError('A selected title is no longer available in this collection.')
+        selected=[i for i in eligible if i in chosen] if subset else eligible
+        group,request_ids=g.library.request_group(account(),root_catalog_id=identity,source_ref=('selection:'+key+':selected') if subset else key,
+            title=plan['title']+(' · Selected titles' if subset else ''),members=selected,
+            expected_count=len(selected) if subset else plan['expectedCount'],source_complete=True if subset else plan['complete'],
+            allow_partial=partial)
         engine.wake.set()
-        return jsonify(id=group,requests=len(request_ids),completeCatalog=plan['complete'],message=f"{len(request_ids)} titles requested. Stories on Hand will find matching copies automatically."),201
+        count=len(selected) if subset else len(request_ids)
+        return jsonify(id=group,requests=count,completeCatalog=plan['complete'] and not subset,message=f"{count} {'title' if count==1 else 'titles'} requested."),201
 
     @app.delete('/api/collection-requests/<int:identity>')
     @authenticated
