@@ -36,3 +36,6 @@
 .reader-library-selection input[type=checkbox]{width:18px;height:18px;flex-shrink:0}
 .reader-account-grid>.settings-note{grid-column:1/-1;margin:0}
 .reader-policy-libraries{margin:20px 0}
+
+.request-transfer { display: grid; gap: .3rem; margin-block: .45rem; max-width: 32rem; }
+.request-transfer progress { width: 100%; height: .45rem; accent-color: #91b7ff; }

@@ -14,6 +14,26 @@ class ServiceError(Exception):pass
 class SubmissionUncertain(ServiceError):pass
 class InvalidDownload(ServiceError):pass
 
+def download_eta(client, slot):
+    """Return the client's estimate in seconds only while it is transferring."""
+    if client == 'sabnzbd':
+        if str(slot.get('status', '')).casefold() != 'downloading':
+            return None
+        match = re.fullmatch(r'(\d{1,4}):([0-5]\d):([0-5]\d)', str(slot.get('timeleft', '')))
+        if not match:
+            return None
+        hours, minutes, seconds = map(int, match.groups())
+        value = hours * 3600 + minutes * 60 + seconds
+    else:
+        if slot.get('state') not in ('downloading', 'forcedDL', 'metaDL', 'forcedMetaDL'):
+            return None
+        value = slot.get('eta')
+        # qBittorrent represents an unknown ETA with 8640000 seconds.
+        if type(value) is not int or value >= 8640000:
+            return None
+    return value if value > 0 else None
+
+
 class Services:
     def __init__(self,config):self.config=config
 
@@ -416,7 +436,7 @@ class Services:
         if client=='sabnzbd':
             for slot in self.sab('queue',limit=200).get('queue',{}).get('slots',[]):
                 if slot.get('nzo_id')==identifier:
-                    return {'state':'downloading','progress':float(str(slot.get('percentage',0)).strip('%')),'message':str(slot.get('status','Downloading'))[:100]}
+                    return {'state':'downloading','progress':float(str(slot.get('percentage',0)).strip('%')),'eta_seconds':download_eta(client,slot),'message':str(slot.get('status','Downloading'))[:100]}
             for slot in self.sab('history',limit=100).get('history',{}).get('slots',[]):
                 if slot.get('nzo_id')==identifier:
                     if slot.get('status')=='Completed':return {'state':'importing','progress':100,'path':slot.get('storage'),'message':'Checking downloaded files'}
@@ -430,4 +450,4 @@ class Services:
         if not isinstance(slots,list) or len(slots)!=1 or not self.matches_torrent(slots[0],identifier,client=='qbittorrent-shared'):return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
         slot=slots[0];done=slot.get('progress',0)>=1 and slot.get('state') not in ('checkingDL','moving','checkingResumeData','error','missingFiles')
         return {'state':'importing' if done else 'downloading','progress':slot.get('progress',0)*100,
-                'path':slot.get('content_path') if done else None,'message':'Checking downloaded files' if done else 'Downloading'}
+                'eta_seconds':None if done else download_eta(client,slot),'path':slot.get('content_path') if done else None,'message':'Checking downloaded files' if done else 'Downloading'}
