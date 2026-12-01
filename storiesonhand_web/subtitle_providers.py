@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, urljoin, quote
 import requests
 from storiesonhand_core.languages import LANGUAGES
 from .services import ServiceError
+from .subtitle_languages import SubtitleLanguages
 
 API='https://api.opensubtitles.com/api/v1'
 GEST='https://api.gestdown.info'
@@ -114,21 +115,22 @@ def clean_srt(content):
 
 
 class SubtitleProviders:
-    def __init__(self,config):self.config=config
+    def __init__(self,config):
+        self.config=config;self.language_catalog=SubtitleLanguages(lambda:document('GET',API+'/infos/languages',limit=65536))
 
     def search(self,identity,language,*,hearing='any',forced=False):
-        if language not in LANGUAGES:raise ValueError('Choose a supported subtitle language.')
+        if not isinstance(language,str) or not re.fullmatch(r'[a-z]{2,3}(?:-[a-z]{2,3})?',language):raise ValueError('Choose a supported subtitle language.')
         settings=self.config.get('services',{}).get('opensubtitles',{})
         results=[];errors=[];responded=False
         if settings.get('api_key'):
             try:results.extend(self.opensubtitles(identity,language,settings,hearing=hearing,forced=forced));responded=True
             except SubtitleProviderError as error:errors.append(error)
         subdl=self.config.get('services',{}).get('subdl',{})
-        if subdl.get('api_key'):
+        if subdl.get('api_key') and language in LANGUAGES:
             from .subdl import search
             try:results.extend(search(identity,language,subdl,hearing=hearing,forced=forced));responded=True
             except SubtitleProviderError as error:errors.append(error)
-        if identity.get('tvdbId') and not forced:
+        if identity.get('tvdbId') and not forced and language in LANGUAGES:
             try:results.extend(self.gestdown(identity,language,hearing=hearing));responded=True
             except SubtitleProviderError as error:errors.append(error)
         if not responded and errors:raise errors[0]

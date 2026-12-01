@@ -8,7 +8,6 @@ import time
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.content_policy import ContentPolicies
-from storiesonhand_core.languages import LANGUAGES
 from .subtitles import Subtitles,administrator
 
 
@@ -18,11 +17,15 @@ def register(app,engine,db,account,admin,catalog_item):
     @routes.get('/api/admin/subtitles/settings')
     @admin
     def subtitle_settings():
-        return jsonify(**work.settings(db()),languagesAvailable=LANGUAGES,
+        settings=work.settings(db());catalog=work.providers.language_catalog
+        languages=catalog.get(refresh=True if request.args.get('refreshLanguages')=='1' else None)
+        languages.update({code:catalog.supported().get(code,code) for code in settings['languages'] if code not in languages})
+        paused=not Jobs(db()).enabled();administrator(db(),account())
+        return jsonify(**settings,languagesAvailable=languages,languageCatalogSource=catalog.source,languageCatalogRefreshed=catalog.last_refresh_ok,
             providers=[{'id':'gestdown','name':'Gestdown','configured':True,'scope':'TV with verified TVDB identities'},
                 {'id':'subdl','name':'SubDL','configured':bool(engine.config.get('services',{}).get('subdl',{}).get('api_key')),'scope':'Movies and television · free API key'},
                 {'id':'opensubtitles','name':'OpenSubtitles','configured':bool(engine.config.get('services',{}).get('opensubtitles',{}).get('api_key')),'scope':'Movies and television'}],
-            acquisitionPaused=not Jobs(db()).enabled())
+            acquisitionPaused=paused)
 
     @routes.post('/api/admin/subtitles/settings')
     @admin

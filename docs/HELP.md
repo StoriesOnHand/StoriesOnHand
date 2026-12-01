@@ -657,6 +657,20 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+Choose **Media → Subtitles** from the Settings overview. The language box
+includes OpenSubtitles’ full catalog. Search by language name or code, then
+check up to five choices. Selected chips stay visible when you filter; removing
+a chip deselects it. Choose **Save preferences** to keep your changes.
+Regional choices such as Portuguese (BR) and Chinese (traditional) remain distinct.
+The complete bundled list works offline; **Refresh list** updates public language
+metadata without sending credentials or library information. If unavailable, the
+last complete list remains usable. Other providers may support fewer languages.
+
+Find API credentials under **Settings → Connections → Subtitles**. OpenSubtitles
+and SubDL each have their own connection card. The OpenSubtitles editor links to
+its API Consumers page. Keep keys out of chat and bug reports.
+
+
 Administrators open **Settings → Subtitles**. Select up to five languages, choose
 hearing-impaired or forced-dialogue preferences, and enable automatic checks when
 ready. Acquisition must also be resumed. The feature starts off; existing video

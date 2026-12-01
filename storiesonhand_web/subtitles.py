@@ -15,7 +15,7 @@ import time
 
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.content_policy import ContentPolicies
-from storiesonhand_core.languages import LANGUAGES,ALIASES,language as language_code
+from .subtitle_languages import subtitle_language,sidecar_codes
 from storiesonhand_core.library import Principal
 from .library_removal import LibraryRemoval, fingerprint, retired
 from .services import ServiceError
@@ -81,7 +81,8 @@ class Subtitles:
         administrator(db,principal)
         if not isinstance(body,dict) or set(body)!=set(DEFAULTS) or type(body['enabled']) is not bool or type(body['forced']) is not bool or body['hearing'] not in ('any','prefer','exclude'):
             raise ValueError('Check the subtitle preferences.')
-        if not isinstance(body['languages'],list) or not 1<=len(body['languages'])<=5 or any(not isinstance(v,str) or v not in LANGUAGES for v in body['languages']):raise ValueError('Choose one to five subtitle languages.')
+        supported=set(self.providers.language_catalog.supported())|set(self.settings(db)['languages'])
+        if not isinstance(body['languages'],list) or not 1<=len(body['languages'])<=5 or any(not isinstance(v,str) or v not in supported or not re.fullmatch(r'[a-z]{2,3}(?:-[a-z]{2,3})?',v) for v in body['languages']):raise ValueError('Choose one to five subtitle languages.')
         value=dict(body,languages=list(dict.fromkeys(body['languages'])))
         with db:
             db.execute('BEGIN IMMEDIATE');administrator(db,principal)
@@ -122,7 +123,7 @@ class Subtitles:
 
     @staticmethod
     def existing_sidecar(path,policy):
-        codes=[policy['language'],*[k for k,v in ALIASES.items() if v==policy['language'] and len(k)==3]]
+        codes=sidecar_codes(policy['language'])
         flags=[('.forced' if policy['forced'] else '')+extra for extra in ['',*(['.sdh','.hi'] if policy['hearing']!='exclude' else [])]]
         return any(path.with_name(path.stem+'.'+code+flag+ext).is_file() for code in codes for flag in flags for ext in ('.srt','.vtt','.ass','.ssa','.sub'))
 
@@ -206,7 +207,7 @@ class Subtitles:
                 output.seek(0);raw=output.read(200001)
                 if result.returncode or len(raw)>200000:raise ValueError()
                 rows=json.loads(raw).get('streams',[])
-                return [{'language':language_code(row.get('tags',{}).get('language')),'forced':bool(row.get('disposition',{}).get('forced')),
+                return [{'language':subtitle_language(row.get('tags',{}).get('language')),'forced':bool(row.get('disposition',{}).get('forced')),
                     'hearingImpaired':bool(row.get('disposition',{}).get('hearing_impaired'))} for row in rows[:100]]
             except (OSError,subprocess.TimeoutExpired,ValueError,TypeError):
                 raise ServiceError('The video’s embedded subtitles could not be checked. Verify ffprobe and the file, then retry.') from None

@@ -194,7 +194,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-    const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && ['server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','instance','updates','setup'].includes(state.view));
+    const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && ['account','server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : '/'+view;
   return `<a class="nav-link ${active ? 'active' : ''}" href="${href}" data-nav="${view}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
 }
@@ -211,7 +211,7 @@ function renderNavigation() {
     group('tools','Library tools','settings','')+'<div class="sidebar-footer">'+navLink('settings','Settings','settings')+`<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
   $('#sidebar [data-sidebar-tools]').append($('#sidebar [data-nav="issues"]'));
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='home' && ['browse','charts'].includes(state.view)) || (view==='settings' && ['server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','instance','updates','setup'].includes(state.view));
+    const active = state.view === view || (view==='home' && ['browse','charts'].includes(state.view)) || (view==='settings' && ['account','server','profiles','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('');
 }
@@ -225,7 +225,7 @@ function navigate(view, options = {}) {
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
   let url = state.view==='home' ? '/' : state.view==='browse' ? '/?kind='+state.kind : '/'+state.view;
-  if (['profiles','server','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
+  if (['account','profiles','server','libraries','subtitles','audiobooks','users','migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
   if (['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.kind!=='all')url+='?kind='+state.kind;
   if(['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.requestPage>1)url+=(url.includes('?')?'&':'?')+'page='+state.requestPage;
   if (state.view==='search') url += '?q='+encodeURIComponent(state.query)+'&kind='+state.kind;
@@ -398,6 +398,8 @@ async function render() {
   } else if (state.view==='updates') {
     updatesPage(main);
   } else if (state.view==='settings') {
+    settingsOverview(main);
+  } else if (state.view==='account') {
     await personalSettings(main,id);
   } else if (state.view==='explore') {
     await videoExplore(main,id);
@@ -525,12 +527,12 @@ async function loadConnections(id){
     const configuration=await api('/api/admin/connections/configuration');
     if(id!==state.renderId||!$('#connection-health'))return;
     state.connectionConfiguration=configuration.items;
-    const groups=['Search','Downloads','Catalogs','Accounts & libraries','Reading sources','Library apps'];
-    const role={kavita:'Books, manga and webtoon reading',prowlarr:'All indexers, one connector',sabnzbd:'Usenet downloads',qbittorrent:'Torrent downloads',tmdb:'Movie and TV metadata',hardcover:'Book series and author collections',plex:'Plex users and library',emby:'Emby users and library',jellyfin:'Jellyfin users and library',suwayomi:'Manga, manhwa, and webtoons',grimmory:'Reading library',audiobookshelf:'Audiobooks',bazarr:'Subtitles'};
+    const groups=[...new Set(['Search','Downloads','Catalogs','Subtitles','Accounts & libraries','Reading sources','Library apps',...configuration.items.map(item=>item.group)])];
+    const role={kavita:'Books, manga and webtoon reading',prowlarr:'All indexers, one connector',sabnzbd:'Usenet downloads',qbittorrent:'Torrent downloads',tmdb:'Movie and TV metadata',hardcover:'Book series and author collections',opensubtitles:'Movie and TV subtitles',subdl:'Movie and TV subtitles',plex:'Plex users and library',emby:'Emby users and library',jellyfin:'Jellyfin users and library',suwayomi:'Manga, manhwa, and webtoons',grimmory:'Reading library',audiobookshelf:'Audiobooks',bazarr:'Subtitles'};
     $('#connection-health').innerHTML=groups.map(group=>{
       const list=configuration.items.filter(item=>item.group===group);
       if(!list.length)return '';
-      return `<section class="connection-group"><h3>${group}</h3><div class="connection-grid">${list.map(item=>{
+      return `<section class="connection-group"><h3>${escape(group)}</h3><div class="connection-grid">${list.map(item=>{
         const status=item.configured?'configured':'missing';
         const label=status==='connected'?'Connected':status==='configured'?'Configured':status==='missing'?'Not connected':'Needs attention';
         return `<article class="connection-card" data-connection-card="${item.id}"><div class="connection-summary"><div><strong>${escape(item.name)}</strong><p>${role[item.id]||''}</p><span class="connection-status ${status}">${label}</span></div><button class="secondary" data-edit-connection="${item.id}">${item.configured?'Edit':'Connect'}</button></div><small class="connection-error" hidden></small></article>`;
@@ -549,6 +551,7 @@ function editConnection(key){
   const fields=Object.entries(item.fields).map(([name,value])=>`<label>${name==='url'?'Server address':name==='public_url'?'Address users open in their browser':name==='save_path'?'Stories on Hand category folder in the client':name==='remote_download_root'?'Completed-download parent in the download client':name==='local_download_root'?'Same completed-download parent inside Stories on Hand':'Username'}<input name="${name}" value="${escape(value)}" ${['url','public_url'].includes(name)?'type="url"':''} autocomplete="off" required ${['tmdb','hardcover','opensubtitles','subdl'].includes(key)&&name==='url'?'readonly':''}></label>`).join('');
   $('#detail-content').innerHTML=`<section class="connection-editor"><button class="close-dialog" data-close aria-label="Close connection">${icon('close')}</button><h2>${escape(item.name)}</h2><p class="subtle">Test the connection before saving.</p><form id="connection-form" data-connection="${key}">${fields}${item.credentialField?`<label>${item.credentialField==='password'?'Password':key==='plex'?'Plex owner token':key==='tmdb'?'TMDB API key or API Read Access Token':'API key'}<input name="credential" type="password" value="" autocomplete="new-password" placeholder="${item.credentialConfigured?'Saved · leave blank to keep':'Required'}" ${item.credentialConfigured?'':'required'}></label><small>Saved credentials are never displayed.</small>`:''}<p id="connection-result" class="subtle" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" id="test-connection">Test connection</button><button type="submit" class="primary">Save</button></div></form></section>`;
   const dialog=$('#detail-dialog');if(!dialog.open)dialog.showModal();
+  if(key==='opensubtitles')$('#connection-form').insertAdjacentHTML('afterbegin','<p class="subtle">Sign into OpenSubtitles.com and create an API consumer named Stories on Hand. Paste its API key below, then test and save. <a href="https://www.opensubtitles.com/consumers" target="_blank" rel="noopener noreferrer">Get an OpenSubtitles key ↗</a></p>');
   if(key==='tmdb')$('#connection-form').insertAdjacentHTML('afterbegin','<p class="subtle">Required for movie, TV and anime search and posters. Sign into TMDB, open Settings → API, and request API access if needed. Copy your API Read Access Token or API key below. <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Get a TMDB key ↗</a></p>');
   if(['sabnzbd','qbittorrent'].includes(key))$('#connection-result').insertAdjacentHTML('beforebegin','<p class="subtle">These two parent paths must refer to the same completed files. Client examples: /data/downloads or D:\\Downloads. App example: /downloads. Sources remain read-only; existing files are never moved.</p>');
   if(key==='kavita')$('#connection-result').insertAdjacentHTML('beforebegin',`<label class="reading-check"><input name="invitation_logging_safe" type="checkbox" ${item.invitationLoggingSafe?'checked':''}>This Kavita version omits account setup links from its logs</label><p class="subtle">Required for automatic accounts. Leave it unchecked if you have not verified this; existing accounts can still be linked.</p>`);
@@ -665,17 +668,45 @@ function editAccess(identity){
   beginDialog({push:true});$('#detail-content').innerHTML=`<section class="issue-dialog"><button class="close-dialog" data-close aria-label="Close account access">${icon('close')}</button><span class="eyebrow">Administration</span><h2>${escape(user.display_name)}</h2><form id="account-access-form" data-identity="${identity}"><label class="inline-check"><input type="checkbox" name="isAdmin" ${user.is_admin?'checked':''}>Stories on Hand administrator</label><p class="subtle">Administrators can manage users, private requests, settings and library connections.</p><label class="inline-check"><input type="checkbox" name="canRequest" ${user.can_request?'checked':''}>Allow requests</label><label class="inline-check"><input type="checkbox" name="disabled" ${user.disabled?'checked':''}>Disable this Stories on Hand account</label><p class="subtle">Server accounts, passwords, request history and library files are kept. Changes take effect on the next request.</p><button class="primary" type="submit">Save access</button></form></section>`;
 }
 
-function settingsTabs() {
-  const personal=[['settings','Your account','settings'],['notification-settings','Notifications','requests'],['updates','Version & updates','cloud']];
-  const admin=[['setup','Setup guide','cloud'],['instance','Instance & diagnostics','settings'],['server','Connections','cloud'],['profiles','Quality profiles','movie'],['libraries','Library folders','book'],['subtitles','Subtitles','tv'],['audiobooks','Audiobooks','audiobook'],['users','Users & access','shield'],['policies','Request policies','shield'],['notifications-admin','Administrator alerts','requests'],['migration','Import from Seerr','requests'],['activity','Activity & maintenance','settings'],['blocklist','Blocked titles','shield']];
-  const links=sections=>sections.map(([view,title,glyph])=>`<a href="${view==='settings'?'/settings':'/settings/'+view}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${title}</span></a>`).join('');
-  const selected=[...personal,...admin].find(([view])=>view===state.view)?.[1]||'Your account';
-  return `<aside class="settings-menu"><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>${selected}</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><nav id="settings-sections" aria-label="Settings sections"><div class="settings-menu-group"><h2>Your settings</h2>${links(personal)}</div>${state.user.admin?`<div class="settings-menu-group settings-admin-nav"><h2>${icon('shield')}Administration</h2>${links(admin)}</div>`:''}</nav></aside>`;
+function settingsSections(){
+  const groups=[['Your account',[
+    ['account','Account & preferences','settings','Sign-ins, language and recommendations.'],
+    ['notification-settings','Notifications','requests','Choose the updates you receive.'],
+    ['updates','Version & updates','cloud','Installed version, update status and changes.']]]];
+  if(state.user?.admin)groups.push(
+    ['Setup & services',[
+      ['setup','Setup guide','cloud','Walk through the initial configuration.'],
+      ['server','Connections','cloud','Catalogs, downloads, subtitles and media servers.'],
+      ['libraries','Library folders','library','Scan existing folders or configure new imports.'],
+      ['migration','Import from Seerr','requests','Bring over existing request history.']]],
+    ['Media',[
+      ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
+      ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
+      ['audiobooks','Audiobooks','audiobook','Connect and sync audiobook libraries.'],
+      ['blocklist','Blocked titles','shield','Manage titles hidden from discovery.']]],
+    ['People & requests',[
+      ['users','Users & access','shield','Members, linked accounts and permissions.'],
+      ['policies','Request policies','shield','Approvals and request limits.'],
+      ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.']]],
+    ['System',[
+      ['instance','Instance & diagnostics','settings','Media types, general settings and recent errors.'],
+      ['activity','Activity & maintenance','settings','Jobs, maintenance and troubleshooting.'],
+      ['lists','Import lists','requests','Monitor lists for new requests.'],
+      ['backups','Backups','cloud','Manage application backup settings.']]]);
+  return groups;
 }
-
+function settingsTabs() {
+  const groups=settingsSections(),links=sections=>sections.map(([view,title,glyph])=>`<a href="/settings/${view}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${escape(title)}</span></a>`).join('');
+  return `<aside class="settings-menu"><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<details class="settings-nav-group" name="settings-groups" ${sections.some(([view])=>view===state.view)?'open':''}><summary>${escape(name)}<span aria-hidden="true">⌄</span></summary><div>${links(sections)}</div></details>`).join('')}</nav></aside>`;
+}
 function settingsPage(title,description,body) {
-  const admin=!['settings','notification-settings','updates'].includes(state.view);
-  return intro('Settings','')+`<div class="settings-layout">${settingsTabs()}<div class="settings-body"><header class="settings-heading"><div><h2>${escape(title)}</h2><p>${escape(description)}</p></div>${admin?'<span class="admin-scope">'+icon('shield')+'Admin only</span>':''}<button class="help-context-button" type="button" data-help-context aria-label="Help with these settings">? Help</button></header>${body}<footer class="settings-release" data-app-version>${escape(appVersionText())}</footer></div></div>`;
+  const admin=!['settings','account','notification-settings','updates'].includes(state.view);
+  return `<section class="settings-workspace"><div class="settings-breadcrumb"><a href="/settings" data-nav="settings">Settings</a>${state.view!=='settings'?'<span aria-hidden="true">/</span><span>'+escape(title)+'</span>':''}</div><div class="settings-layout">${settingsTabs()}<div class="settings-body"><header class="settings-heading"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${admin?'<span class="admin-scope">'+icon('shield')+'Admin only</span>':''}<button class="help-context-button" type="button" data-help-context aria-label="Help with these settings">? Help</button></header>${body}<footer class="settings-release" data-app-version>${escape(appVersionText())}</footer></div></div></section>`;
+}
+function settingsOverview(main){
+  const wide=matchMedia('(min-width:901px)').matches;
+  const descriptions={'Your account':'Preferences, notifications and updates','Setup & services':'Connections, folders and guided setup','Media':'Quality, subtitles and audiobooks','People & requests':'Users, permissions and request rules','System':'Diagnostics, activity, lists and backups'};
+  main.innerHTML=settingsPage('Settings',state.user?.admin?'Choose a section to manage your server, media or account.':'Manage your account and preferences.',`<div class="settings-overview">${settingsSections().map(([name,sections])=>`<details class="settings-overview-group" ${wide?'open':'name="settings-overview"'}><summary><span><strong>${escape(name)}</strong><small>${escape(descriptions[name])}</small></span><span class="settings-overview-chevron" aria-hidden="true">⌄</span></summary><div>${sections.map(([view,title,glyph,description])=>`<a href="/settings/${view}" data-nav="${view}" class="settings-overview-row">${icon(glyph)}<span><strong>${escape(title)}</strong><small>${escape(description)}</small></span><span class="settings-row-arrow" aria-hidden="true">›</span></a>`).join('')}</div></details>`).join('')}</div>`);
 }
 
 async function personalSettings(main,id) {

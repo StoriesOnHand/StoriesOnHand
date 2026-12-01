@@ -5,7 +5,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 function fixture(kind,api){
  const nodes=new Map(),timers=new Map(),state={authEpoch:1,renderId:1,user:{id:1},demo:false};let nextTimer=0;
- function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',value:'',listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
+ function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',value:'',listeners:{},focus(){},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
  const root=node('#'+(kind==='subtitles'?'subtitle':'audiobook')+'-page');
  const context={state,api,$:node,settingsPage:()=>'',escape:String,URLSearchParams,document:{addEventListener(){}},toast:()=>{},setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);}};
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/'+kind+'-ui.js'),'utf8')+';this.mount=mount'+(kind==='subtitles'?'Subtitles':'Audiobooks')+';',context);
@@ -65,4 +65,41 @@ test('leaving audiobook settings prevents a late response from rendering or poll
  const pending=deferred();const f=fixture('audiobookshelf',url=>url.includes('/books?')?pending.promise:Promise.resolve(info));
  const mounted=f.start();await tick();f.root.isConnected=false;f.state.renderId++;
  pending.resolve(books('Old audiobook'));await mounted;assert.equal(f.node('#audiobook-rows').innerHTML,'');assert.equal(f.timers.size,0);
+});
+
+
+test('searching subtitle languages preserves other selections and saves exact region codes',async()=>{
+ const calls=[],settings={...preferences,languagesAvailable:{en:'English',ko:'Korean','pt-br':'Portuguese (BR)','zh-tw':'Chinese (traditional)',fr:'French',ja:'Japanese'}};
+ const f=fixture('subtitles',(url,options)=>{calls.push({url,options});return Promise.resolve(options?{message:'Saved'}:url.endsWith('/settings')?settings:{items:[],page:1,totalPages:1,total:0});});
+ await f.start();const list=f.node('#subtitle-language-options'),search=f.node('#subtitle-language-search');
+ search.value='korean';search.listeners.input();assert.match(list.innerHTML,/Korean/);assert.doesNotMatch(list.innerHTML,/Portuguese/);
+ list.listeners.change({target:{dataset:{subtitleLanguage:'ko'},checked:true}});
+ search.value='pt-br';search.listeners.input();list.listeners.change({target:{dataset:{subtitleLanguage:'pt-br'},checked:true}});
+ assert.match(f.node('#subtitle-selected-languages').innerHTML,/English/);assert.match(f.node('#subtitle-selected-languages').innerHTML,/Korean/);
+ const form=f.node('#subtitle-preferences');form.elements={enabled:{checked:false},hearing:{value:'prefer'},forced:{checked:false}};
+ await form.listeners.submit({preventDefault(){},currentTarget:form});
+ const saved=calls.find(call=>call.options?.method==='POST');assert.deepEqual(Array.from(saved.options.body.languages),['en','ko','pt-br']);assert.equal(saved.options.body.hearing,'prefer');
+});
+
+test('subtitle language selection cap and empty validation survive search changes',async()=>{
+ let writes=0;const languagesAvailable={en:'English',ko:'Korean',fr:'French',ja:'Japanese','zh-tw':'Chinese (traditional)','pt-br':'Portuguese (BR)'};
+ const f=fixture('subtitles',(url,options)=>{if(options)writes++;return Promise.resolve(url.endsWith('/settings')?{...preferences,languagesAvailable}:{items:[],page:1,totalPages:1,total:0});});await f.start();
+ const list=f.node('#subtitle-language-options');for(const code of ['ko','fr','ja','zh-tw'])list.listeners.change({target:{dataset:{subtitleLanguage:code},checked:true}});
+ assert.match(f.node('#subtitle-language-count').textContent,/5 of 5/);assert.match(list.innerHTML,/data-subtitle-language="pt-br"[^>]*disabled/);
+ f.state.authEpoch++;const before=f.node('#subtitle-selected-languages').innerHTML;list.listeners.change({target:{dataset:{subtitleLanguage:'en'},checked:false}});assert.equal(f.node('#subtitle-selected-languages').innerHTML,before);
+ const empty=fixture('subtitles',url=>Promise.resolve(url.endsWith('/settings')?{...preferences,languagesAvailable}:{items:[],page:1,totalPages:1,total:0}));await empty.start();
+ empty.node('#subtitle-selected-languages').listeners.click({target:{closest:()=>({dataset:{removeLanguage:'en'}})}});
+ const form=empty.node('#subtitle-preferences');await form.listeners.submit({preventDefault(){},currentTarget:form});assert.match(empty.node('#subtitle-save-status').textContent,/one to five/);assert.equal(writes,0);
+});
+
+test('Settings overview and navigation omit administration for members and include it for administrators',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/app.js'),'utf8'),section=source.slice(source.indexOf('function settingsSections(){'),source.indexOf('async function personalSettings'));
+ const context={state:{view:'settings',user:{admin:false}},escape:String,icon:()=>'',appVersionText:()=>'',matchMedia:()=>({matches:false})};vm.createContext(context);vm.runInContext(section+';this.sections=settingsSections;this.overview=settingsOverview;this.tabs=settingsTabs;',context);
+ const main={innerHTML:''};context.overview(main);assert.match(main.innerHTML,/Account &amp; preferences|Account & preferences/);assert.doesNotMatch(main.innerHTML,/Users & access|Connections|Subtitles/);
+ context.state.user.admin=true;context.overview(main);assert.match(main.innerHTML,/Connections/);assert.match(main.innerHTML,/name="settings-overview"/);assert.match(context.tabs(),/settings-nav-group/);
+});
+
+test('Connections renders subtitle and future provider groups instead of silently dropping them',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/app.js'),'utf8');const holder={innerHTML:''},context={state:{renderId:1},$:selector=>selector==='#connection-health'?holder:null,escape:String,api:async url=>url.endsWith('/configuration')?{items:[{id:'opensubtitles',name:'OpenSubtitles',group:'Subtitles',configured:false},{id:'fixture',name:'Fictional provider',group:'Future group',configured:false}]}:{items:[]}};
+ vm.createContext(context);vm.runInContext(source.slice(source.indexOf('async function loadConnections('),source.indexOf('function editConnection('))+';this.load=loadConnections;',context);await context.load(1);assert.match(holder.innerHTML,/OpenSubtitles/);assert.match(holder.innerHTML,/Future group/);assert.match(holder.innerHTML,/data-edit-connection="opensubtitles"/);
 });
