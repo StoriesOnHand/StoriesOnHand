@@ -1046,7 +1046,7 @@ async function librarySettings(main,id) {
     mountFolderProfileEditor($('#libraries-content'),data,id);
     $('#libraries-content').insertAdjacentHTML('beforeend','<div id="naming-content" aria-live="polite"></div>');
     loadNaming(id);
-    await mountLibrarySetup($('#libraries-content'));await mountInventorySettings($('#libraries-content'));await mountVideoLibraryActions($('#libraries-content'));
+    await mountLibrarySetup($('#libraries-content'));if(window.mountReadingAccess)await mountReadingAccess($('#libraries-content'));await mountInventorySettings($('#libraries-content'));await mountVideoLibraryActions($('#libraries-content'));
     if(state.demo)$('#libraries-content').querySelectorAll('[data-inventory-mappings] input,[data-inventory-mappings] select,[data-inventory-mappings] button,[data-video-file-policies] input,[data-video-file-policies] button').forEach(control=>control.disabled=true);
   } catch(error) {if(id===state.renderId)sectionError($('#libraries-content'),error);}
 }

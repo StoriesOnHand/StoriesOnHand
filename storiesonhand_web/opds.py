@@ -7,12 +7,6 @@ from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS reader_device(
-    id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
-    label TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL
-)
-"""
 FEED = 'application/atom+xml;profile=opds-catalog;kind=acquisition'
 EPUB = 'application/epub+zip'
 TOKEN = re.compile(r'[a-zA-Z0-9_-]{43}')

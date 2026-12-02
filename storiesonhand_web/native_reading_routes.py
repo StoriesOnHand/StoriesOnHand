@@ -53,7 +53,6 @@ def register(app,config,catalog,searches,db,account,administrator,authenticated,
     @routes.post('/api/reading-source/resolve')
     @authenticated
     def resolve():
-        db().execute('CREATE TABLE IF NOT EXISTS native_source_check(owner_id INTEGER PRIMARY KEY,checked REAL NOT NULL)')
         with db():
             db().execute('BEGIN IMMEDIATE')
             previous=db().execute('SELECT checked FROM native_source_check WHERE owner_id=?',(account().id,)).fetchone()
