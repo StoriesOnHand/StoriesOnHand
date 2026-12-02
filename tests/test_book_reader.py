@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from storiesonhand_web.app import create_app
 from storiesonhand_web import book_reader
+from storiesonhand_core.library import Principal
 from werkzeug.security import generate_password_hash
 
 
@@ -134,3 +135,21 @@ class BookReaderTests(unittest.TestCase):
             malicious.writestr('META-INF/container.xml','<!DOCTYPE x [<!ENTITY x SYSTEM "file:///secret">]><x>&x;</x>')
         with self.assertRaisesRegex(ValueError,'metadata'):
             book_reader.read_chapter((self.reading,Path(path.name)),book_reader.edition_key(path,path.stat()),0)
+
+    def test_matching_for_discovery_does_not_grant_member_file_access(self):
+        class VisibleInventory:
+            def matches(_,item):
+                return [str(self.book)]
+        config={'engine':{'existing_root':str(self.reading)}}
+        item={'kind':'book','title':'Fictional Book','ref':'hardcover:fiction51'}
+        manager,member,other=Principal(1,True,True),Principal(2,True,False),Principal(3,True,False)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            def editions(person):
+                return book_reader.candidates(config,VisibleInventory(),db,self.catalog_id,item,person)
+            self.assertIn(self.edition,editions(manager))
+            self.assertEqual(editions(member),{})
+            db.execute('INSERT INTO request(id,owner_id,catalog_id,created_at) VALUES(?,?,?,?)',
+                       (22,member.id,self.catalog_id,'2026-12-01'))
+            db.execute('INSERT INTO job_subscription VALUES(?,?)',(22,1))
+            self.assertIn(self.edition,editions(member))
+            self.assertEqual(editions(other),{})

@@ -55,6 +55,9 @@ recommendations or hide titles you have already requested.
 On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
+Administrators can read matched library books. Members can access files they
+already have permission to get through their own requests. Catalog visibility
+by itself does not grant access to the underlying files.
 
 For compatible phone apps, go to **Settings → Your account → Phone reading
 apps** over HTTPS. Add a named device and enter the displayed catalog address,

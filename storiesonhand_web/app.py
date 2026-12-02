@@ -835,7 +835,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
-        return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item)), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+        return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
                        collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
@@ -844,7 +844,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @authenticated
     def catalog_readers(identity):
         item=catalog_item(identity)
-        choices=book_reader.candidates(config,inventory,db(),identity,item)
+        choices=book_reader.candidates(config,inventory,db(),identity,item,account())
         result={'items':reading_targets(config,inventory,item),'libraries':public_readers(config)}
         if not choices:
             return jsonify(result)
@@ -865,7 +865,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=catalog_item(identity)
         if not re.fullmatch(r'[0-9a-f]{64}',edition) or chapter>=book_reader.MAX_SPINE:
             return jsonify(message='Book or chapter not found.'),404
-        location=book_reader.candidates(config,inventory,db(),identity,item).get(edition)
+        location=book_reader.candidates(config,inventory,db(),identity,item,account()).get(edition)
         if location is None:
             return jsonify(message='Book or chapter not found.'),404
         if request.method=='POST':
@@ -963,7 +963,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         next_id=None
         for index,(identity,item) in enumerate(catalog_rows):
             if item.get('ref') in visible:
-                choices=book_reader.candidates(config,inventory,connection,identity,item)
+                choices=book_reader.candidates(config,inventory,connection,identity,item,principal)
                 if choices:
                     results.append((identity,item,choices))
             if len(results)>=30 or index==119:
@@ -983,7 +983,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=json.loads(row['metadata'])
         if not filter_content([item],principal):
             return jsonify(message='Book not found.'),404
-        location=book_reader.candidates(config,inventory,db(),identity,item).get(edition)
+        location=book_reader.candidates(config,inventory,db(),identity,item,principal).get(edition)
         if location is None:
             return jsonify(message='Book not found.'),404
         file=book_reader.open_book(*location,edition)

@@ -30,15 +30,21 @@ CREATE TABLE IF NOT EXISTS book_position(
 """
 
 
-def candidates(config, inventory, db, identity, item):
+def candidates(config, inventory, db, identity, item, principal):
     if item['kind'] != 'book':
         return {}
     roots = {key: Path(config.get('engine', {}).get(key, default)).resolve()
              for key, default in ROOTS.items()}
+    # Matching a file for discovery must not silently grant download access to
+    # an existing library. Until there are native folder grants, members may
+    # read only a file they already have permission to get through their request.
     paths = [(roots[k], Path(path)) for path in inventory.matches(item)[:120]
-             for k in ('existing_root', 'library_root')]
-    rows = db.execute("""SELECT imported FROM acquisition_job WHERE catalog_id=?
-                      AND state='available' AND detached=0 ORDER BY id DESC LIMIT 30""", (identity,))
+             for k in ('existing_root', 'library_root')] if principal.is_admin else []
+    rows = db.execute("""SELECT j.imported FROM acquisition_job j WHERE j.catalog_id=?
+                      AND j.state='available' AND j.detached=0
+                      AND (? OR EXISTS (SELECT 1 FROM job_subscription s JOIN request r ON r.id=s.request_id
+                                       WHERE s.job_id=j.id AND r.owner_id=?))
+                      ORDER BY j.id DESC LIMIT 30""", (identity,principal.is_admin,principal.id))
     for (payload,) in rows:
         data = json.loads(payload or '{}')
         key = 'existing_root' if data.get('existing') else 'library_root' if data.get('root') == 'library' else 'test_library'
