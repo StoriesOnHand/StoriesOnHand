@@ -56,7 +56,7 @@ class FirstRun:
         def index():return send_from_directory(ROOT,'first-run.html')
         @app.get('/assets/<path:name>')
         def asset(name):
-            if name not in ('first-run.js','first-run.css','stories-brand.svg'):return jsonify(message='Not found.'),404
+            if name not in ('first-run.js','first-run.css','stories-brand.svg','fonts/source-sans-3.ttf','fonts/outfit.ttf'):return jsonify(message='Not found.'),404
             return send_from_directory(ROOT,name)
         @app.get('/api/setup/session')
         def setup_session():

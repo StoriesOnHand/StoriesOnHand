@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.6.0-beta.2",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Browse more titles at a glance with a shorter featured panel and a clearer glass layout.",
+        "Use a roomier phone header and More menu, with clearer request actions and individual episode progress.",
+        "Read EPUBs full screen with adjustable text size, paper and night themes, and chapter navigation."
+      ]
+    },
+    {
       "version": "0.6.0-beta.1",
       "date": "2026-12-01",
       "severity": "normal",
