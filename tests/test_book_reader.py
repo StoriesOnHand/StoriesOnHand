@@ -10,6 +10,8 @@ import unittest
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from PIL import Image
+
 from storiesonhand_web.app import create_app
 from storiesonhand_web import book_reader
 from storiesonhand_core.library import Principal
@@ -25,6 +27,37 @@ def epub(path):
              </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>''')
         book.writestr('book/ch1.xhtml','<html><head><title>Ignored</title></head><body><h1>Chapter One</h1><script>do_not_show()</script><p>Read &amp; enjoy.</p><img src="https://example.invalid/tracker" alt="Illustration"></body></html>')
         book.writestr('book/ch2.xhtml','<p>Chapter two text &lt;script&gt;.</p>')
+
+
+def structured_epub(path):
+    with BytesIO() as image:
+        pixels = Image.new('RGB', (30, 20), 'navy')
+        pixels.save(image, 'PNG')
+        pixels.close()
+        picture = image.getvalue()
+    with ZipFile(path, 'w') as archive:
+        archive.writestr('META-INF/container.xml', '<container><rootfiles><rootfile full-path="book/package.opf"/></rootfiles></container>')
+        archive.writestr('book/package.opf', '''<package><manifest>
+            <item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
+            <item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>
+            <item id="toc" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+            <item id="cover" href="art/cover.png" media-type="image/png"/>
+            <item id="fake" href="art/fake.png" media-type="image/png"/>
+            </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>''')
+        archive.writestr('book/one.xhtml', '''<html><body><h1>Opening</h1><ul><li>First</li><li>Second</li></ul>
+            <script>omit_me()</script>
+            <figure><img src="art/cover.png" alt="Fictional cover"/><figcaption>A sample caption</figcaption></figure>
+            <img src="https://example.invalid/tracker" alt="Remote illustration"/>
+            <img src="art/unlisted.png" alt="Unlisted illustration"/>
+            </body></html>''')
+        archive.writestr('book/two.xhtml', '<p>Finis</p>')
+        archive.writestr('book/nav.xhtml', '''<!DOCTYPE html><nav epub:type="toc"><ol>
+             <li><a href="one.xhtml#opening">Opening &amp; prologue</a></li>
+             <li><a href="two.xhtml">Closing</a></li>
+             <li><a href="https://example.invalid/tracker">No remote link</a></li></ol></nav>''')
+        archive.writestr('book/art/cover.png', picture)
+        archive.writestr('book/art/unlisted.png', picture)
+        archive.writestr('book/art/fake.png', '<svg xmlns="http://www.w3.org/2000/svg"/>')
 
 
 class BookReaderTests(unittest.TestCase):
@@ -83,6 +116,35 @@ class BookReaderTests(unittest.TestCase):
         self.assertEqual((self.get(self.readers).json['books'][0]['chapter'],self.get(self.readers).json['books'][0]['offset']),(1,6250))
         self.assertEqual(self.change(self.chapter+'/1',{'offset':10001}).status_code,400)
         self.assertEqual(self.client.post(self.chapter+'/1',json={'offset':4},base_url=self.url).status_code,403)
+
+    def test_structured_chapter_only_serves_embedded_allowed_raster_images(self):
+        structured_epub(self.book)
+        edition = book_reader.edition_key(self.book, self.book.stat())
+        path = f'/api/catalog/{self.catalog_id}/book/{edition}'
+        asset = lambda name: path + '/image/' + book_reader.asset_id('book/art/' + name)
+        self.assertEqual(self.get(asset('cover.png')).status_code, 401)
+        self.login()
+        response = self.get(path + '/0')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['contents'], [
+            {'chapter': 0, 'title': 'Opening & prologue'}, {'chapter': 1, 'title': 'Closing'}])
+        self.assertEqual([b['kind'] for b in response.json['blocks']],
+                         ['heading', 'ul', 'ul', 'image', 'caption', 'p'])
+        self.assertNotIn('omit_me', response.get_data(as_text=True))
+        self.assertNotIn('example.invalid', response.get_data(as_text=True))
+        self.assertEqual(response.json['blocks'][3]['asset'], book_reader.asset_id('book/art/cover.png'))
+        image = self.get(asset('cover.png'))
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(image.mimetype, 'image/png')
+        self.assertIn('no-store', image.headers['Cache-Control'])
+        with Image.open(BytesIO(image.data)) as parsed:
+            self.assertEqual(parsed.size, (30, 20))
+        for denied in ('unlisted.png', 'fake.png'):
+            self.assertEqual(self.get(asset(denied)).status_code, 404)
+        from storiesonhand_core.content_policy import ContentPolicies
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db:
+            ContentPolicies(db).save(1, {'age': 12})
+        self.assertEqual(self.get(asset('cover.png')).status_code, 403)
 
     def test_paths_outside_roots_and_stale_editions_are_denied(self):
         self.login()

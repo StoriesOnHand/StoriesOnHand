@@ -142,7 +142,7 @@ def register(app,engine,db,account,admin,catalog_item):
         languages=catalog.get(refresh=True if request.args.get('refreshLanguages')=='1' else None)
         languages.update({code:catalog.supported().get(code,code) for code in settings['languages'] if code not in languages})
         paused=not Jobs(db()).enabled();administrator(db(),account())
-        return jsonify(**settings,languagesAvailable=languages,languageCatalogSource=catalog.source,languageCatalogRefreshed=catalog.last_refresh_ok,
+        return jsonify(**settings,folderProfiles=work.folder_profiles(db()),languagesAvailable=languages,languageCatalogSource=catalog.source,languageCatalogRefreshed=catalog.last_refresh_ok,
             providers=[{'id':'gestdown','name':'Gestdown','configured':True,'scope':'TV with verified TVDB identities'},
                 {'id':'subdl','name':'SubDL','configured':bool(engine.config.get('services',{}).get('subdl',{}).get('api_key')),'scope':'Movies and television · free API key'},
                 {'id':'opensubtitles','name':'OpenSubtitles','configured':bool(engine.config.get('services',{}).get('opensubtitles',{}).get('api_key')),'scope':'Movies and television'}],
@@ -153,6 +153,14 @@ def register(app,engine,db,account,admin,catalog_item):
     def subtitle_save_settings():
         result=work.save(db(),account(),request.get_json(silent=True))
         return jsonify(**result,message='Subtitle preferences saved. Existing video and subtitle files are kept.')
+
+    @routes.post('/api/admin/subtitles/folders/<int:folder_id>')
+    @admin
+    def subtitle_folder(folder_id):
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict) or set(body)!={'languages'}:raise ValueError('Check the folder subtitle preferences.')
+        return jsonify(folderProfiles=work.save_folder(db(),account(),folder_id,body['languages']),
+                       message='Folder subtitle languages saved.')
 
     @routes.get('/api/admin/subtitles')
     @admin
@@ -176,7 +184,7 @@ def register(app,engine,db,account,admin,catalog_item):
             choice=json.loads(row['policy'])
             preview=db().execute('SELECT before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone() if row['state']=='preview' and row['actor_id']==account().id else None
             return {'id':row['id'],'catalogId':row['catalog_id'],'title':row['title'],'file':Path(row['media']).name,'state':row['state'],'message':row['message'],
-                'language':choice['language'],'forced':choice['forced'],'updated':row['updated'],'attempts':row['attempts'],'excludedCount':row['excluded'],
+                'language':choice['language'],'forced':choice['forced'],'upgrade':choice.get('upgrade',False),'updated':row['updated'],'attempts':row['attempts'],'excludedCount':row['excluded'],
                 'timingPreview':{'before':json.loads(preview[0]),'after':json.loads(preview[1]),'expired':preview[2]<time.time()} if preview else None,
                 'candidates':[{key:c[key] for key in ('id','provider','release','language','hearingImpaired','forced','exact','hashMatch')} for c in json.loads(row['candidates'])]}
         return jsonify(items=[public(row) for row in rows],total=total,page=page,totalPages=pages,perPage=20)
@@ -185,8 +193,12 @@ def register(app,engine,db,account,admin,catalog_item):
     @admin
     def subtitle_scan(identity):
         catalog_item(identity);body=request.get_json(silent=True) or {}
-        if not isinstance(body,dict) or set(body)-{'offset'}:raise ValueError('Check the subtitle scan page.')
-        result=work.scan(db(),account(),identity,offset=body.get('offset',0))
+        if not isinstance(body,dict) or set(body)-{'offset','upgrade'} or type(body.get('upgrade',False)) is not bool:raise ValueError('Check the subtitle scan page.')
+        upgrade=body.get('upgrade',False)
+        result=work.scan(db(),account(),identity,offset=body.get('offset',0),upgrade=upgrade)
+        if upgrade:
+            return jsonify(**result,message='Alternate subtitle searches queued. Preview candidates in Settings → Subtitles.'
+                           if result['queued'] else 'No existing subtitle matches the language preferences on this page.'),202
         return jsonify(**result,message='Subtitle checks queued. Follow progress in Settings → Subtitles.'),202
 
     @routes.post('/api/admin/subtitles/<identity>/<action>')
@@ -206,9 +218,11 @@ def register(app,engine,db,account,admin,catalog_item):
             row=db().execute('SELECT * FROM subtitle_job WHERE id=?',(identity,)).fetchone()
             if not row:raise ValueError('This subtitle job is unavailable.')
             work.title_for_admin(db(),account(),row['catalog_id'])
+            path=(Path(engine.config.get('engine',{}).get('library_root','/library'))/row['media']).resolve()
             if action!='cancel':
-                settings=work.settings(db(),row['catalog_id'])
+                settings=work.settings(db(),row['catalog_id'],path)
                 chosen=json.loads(row['policy'])
+                if chosen.get('upgrade') and action=='choose':raise ValueError('Preview the alternate subtitle before saving it.')
                 if (chosen['language'] not in settings['languages'] or chosen['hearing']!=settings['hearing']
                         or chosen['forced']!=settings['forced']):
                     raise ValueError('Subtitle preferences changed. Scan this title again.')
@@ -233,7 +247,7 @@ def register(app,engine,db,account,admin,catalog_item):
                 if action=='preview':media.update(timing=timing,timingConfirmed=False)
                 db().execute('DELETE FROM subtitle_preview WHERE job_id=?',(identity,))
                 db().execute('UPDATE subtitle_job SET actor_id=?,identity=?,signature=?,state=?,message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?',
-                    (account().id,json.dumps(media),work.signature(db(),row['catalog_id']),'cancelled' if action=='cancel' else 'queued','Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.',selected,time.time(),time.time(),identity))
+                    (account().id,json.dumps(media),work.signature(db(),row['catalog_id'],path),'cancelled' if action=='cancel' else 'queued','Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.',selected,time.time(),time.time(),identity))
         if action!='cancel':work.start()
         work.wake.set();return jsonify(ok=True,message='Subtitle work cancelled.' if action=='cancel' else 'Subtitle check queued.')
 

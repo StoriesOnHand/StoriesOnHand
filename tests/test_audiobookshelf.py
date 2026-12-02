@@ -150,3 +150,61 @@ class AudiobookRouteTests(unittest.TestCase):
         self.assertEqual(self.post('/api/admin/audiobookshelf/settings',body).status_code,200)
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.client.get('/api/admin/audiobookshelf/books',base_url=self.url).status_code,403)
+
+    def edit_fixture(self):
+        config=self.engine.config
+        config.update(services={'audiobookshelf':{'url':'https://books.example.invalid','api_key':'fictional-server-key','public_url':'https://listen.example.invalid'}},
+                      _audiobookshelf={'enabled':True,'libraries':['fictional-library'],'notifyImports':False})
+        link={'provider':'audiobookshelf','itemId':'fictional-book','libraryId':'fictional-library'}
+        record={'kind':'audiobook','title':'Fictional Book','sourceKey':signature(config),'reader':link}
+        with self.db:self.db.execute("INSERT INTO inventory_item VALUES('audiobookshelf','fictional-book',?)",(json.dumps(record),))
+        return {'id':'fictional-book','libraryId':'fictional-library','mediaType':'book','media':{'metadata':{'title':'Fictional Book'}}}
+
+    def test_metadata_preview_only_patches_exact_reviewed_fields(self):
+        book=self.edit_fixture();endpoint='/api/admin/audiobookshelf/books/fictional-book/metadata'
+        changes={'title':'Renamed Fictional Book'}
+        calls=[]
+        def remote(method,path,**kwargs):
+            calls.append(method)
+            if method=='PATCH':book['media']['metadata'].update(kwargs['body']['metadata'])
+            return book
+        with patch.object(Audiobookshelf,'request',side_effect=remote):
+            self.assertEqual(self.client.get(endpoint,base_url=self.url).json['fields']['title'],'Fictional Book')
+            preview=self.post(endpoint,{'changes':changes})
+            self.assertEqual(preview.status_code,200);self.assertEqual(preview.json['after'],changes)
+            self.assertNotIn('PATCH',calls)
+            bad=self.post(endpoint,{'changes':{'title':'Wrong change'},'preview':preview.json['preview']})
+            self.assertGreaterEqual(bad.status_code,400);self.assertNotIn('PATCH',calls)
+            result=self.post(endpoint,{'changes':changes,'preview':preview.json['preview']})
+            self.assertEqual(result.status_code,200);self.assertEqual(calls.count('PATCH'),1)
+            self.assertGreaterEqual(self.post(endpoint,{'changes':changes,'preview':preview.json['preview']}).status_code,400)
+            self.assertEqual(calls.count('PATCH'),1)
+
+    def test_progress_uses_only_the_member_key_and_refuses_older_snapshots(self):
+        book=self.edit_fixture()
+        book['userMediaProgress']={'libraryItemId':'fictional-book','currentTime':42,'duration':120,'lastUpdate':1700000000100,'isFinished':False}
+        audiobook=self.library.catalog(kind='audiobook',provider='fixture',provider_id='ab',title='Fictional Book',
+            metadata={'kind':'audiobook','title':'Fictional Book','provider':'fixture','providerId':'ab','ref':'fixture:audiobook:ab'})
+        endpoint=f'/api/catalog/{audiobook}/audiobookshelf/fictional-book/progress'
+        def remote(client,method,path,**kwargs):
+            self.assertEqual((method,path),('GET','/api/items/fictional-book'))
+            self.assertEqual(client.key,'fictional-one-use-key')
+            self.assertEqual(kwargs['params'],{'expanded':1,'include':'progress'})
+            return book
+        with patch('storiesonhand_web.audiobookshelf_routes.reading_targets',return_value=[{'progressId':'fictional-book'}]),patch.object(Audiobookshelf,'request',autospec=True,side_effect=remote) as request_mock:
+            initial=self.client.get(endpoint,base_url=self.url).json
+            self.assertIsNone(initial['progress'])
+            body={'key':'fictional-one-use-key','context':initial['context']}
+            wrong=self.post(endpoint,dict(body,context='unverified'))
+            self.assertGreaterEqual(wrong.status_code,400)
+            request_mock.assert_not_called()
+            result=self.post(endpoint,body)
+            self.assertEqual(result.status_code,200);self.assertEqual(result.json['progress']['position'],42)
+            book['userMediaProgress'].update(lastUpdate=1,currentTime=24)
+            self.assertEqual(self.post(endpoint,body).json['progress']['position'],42)
+            with self.db:
+                self.db.execute("INSERT INTO gather_user(id,username,display_name) VALUES(99,'fictional-member','Fictional member')")
+                self.db.execute('UPDATE audiobook_progress_snapshot SET user_id=99')
+            self.assertIsNone(self.client.get(endpoint,base_url=self.url).json['progress'])
+            self.assertEqual(request_mock.call_count,2)
+        self.assertGreaterEqual(self.client.get(endpoint,base_url=self.url).status_code,400)

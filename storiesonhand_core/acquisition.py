@@ -6,7 +6,7 @@ import time
 import unicodedata
 from .episode_identity import episode_count
 from .languages import LanguagePreferences,policy_key,assess_language
-from . import chapter_scope
+from . import chapter_scope,release_management
 from .seasons import SCHEMA as SEASON_SCHEMA,SeasonRequests,fingerprint,includes_unit
 
 SCHEMA='''
@@ -208,7 +208,9 @@ class Jobs:
         with self.db:self.db.execute("INSERT INTO engine_setting VALUES('download-preference',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(value,))
 
     def reject(self,job_id,release_id):
-        with self.db:self.db.execute('UPDATE acquisition_release SET rejected=1,failed_at=? WHERE id=? AND job_id=?',(time.time(),release_id,job_id))
+        with self.db:
+            changed=self.db.execute('UPDATE acquisition_release SET rejected=1,failed_at=? WHERE id=? AND job_id=?',(time.time(),release_id,job_id))
+            if changed.rowcount:release_management.record(self.db,job_id,release_id,'failed')
         return self.db.execute('SELECT count(*) FROM acquisition_release WHERE job_id=? AND failed_at>=?',(job_id,time.time()-21600)).fetchone()[0]
 
     def enabled(self):
@@ -290,7 +292,17 @@ class Jobs:
         estimate=values.pop('eta_seconds',None)
         allowed={'state','message','selected_release','client_id','progress','imported','detached'}
         if not values or set(values)-allowed:raise ValueError('Invalid job update')
+        state=values.get('state')
+        previous=None
+        if state in ('downloading','available') and release_management.installed(self.db):
+            previous=self.db.execute('SELECT state,selected_release FROM acquisition_job WHERE id=?',(identity,)).fetchone()
         self.db.execute('UPDATE acquisition_job SET '+','.join(k+'=?' for k in values)+',updated=? WHERE id=?',(*values.values(),now(),identity))
+        if previous:
+            release=values.get('selected_release',previous[1])
+            if state=='downloading' and previous[0] in ('submitting','uncertain'):
+                release_management.record(self.db,identity,release,'grabbed')
+            if state=='available' and previous[0]=='importing' and values.get('imported'):
+                release_management.record(self.db,identity,release,'imported')
         if 'state' in values:
             self.db.execute('DELETE FROM acquisition_transfer_estimate WHERE job_id=?',(identity,))
             if values['state']=='downloading' and type(estimate) is int and estimate>0:
@@ -345,8 +357,7 @@ class Jobs:
 
     def record_release(self,job_id,release):
         """Return the stable release identity in the caller's transaction."""
-        import hashlib
-        fingerprint=hashlib.sha256((release['provider']+'\0'+release['guid']).encode()).hexdigest()
+        fingerprint=release_management.fingerprint(release)
         row=self.db.execute("""INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?)
             ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload RETURNING id""",
             (job_id,fingerprint,json.dumps(release))).fetchone()
@@ -359,11 +370,14 @@ class Jobs:
     def choices(self,job_id):
         import time
         result=[]
-        for row in self.db.execute('SELECT id,payload,rejected FROM acquisition_release WHERE job_id=?',(job_id,)):
+        blocked=release_management.blocked_fingerprints(self.db)
+        for row in self.db.execute('SELECT id,payload,rejected,fingerprint FROM acquisition_release WHERE job_id=?',(job_id,)):
             r=json.loads(row['payload'])
             if r.get('baselineOnly'):continue
             if r.get('fetched') and r['fetched']<time.time()-3600:continue
             if row['rejected']:r['assessment']=dict(r['assessment'],eligible=False,selectable=False,reasons=r['assessment']['reasons']+['This copy previously failed; skipped automatically'])
+            if row['fingerprint'] in blocked:
+                r['assessment']=dict(r['assessment'],eligible=False,selectable=False,releaseBlocked=True,reasons=r['assessment']['reasons']+['This release is blocked by an administrator'])
             result.append({key:r.get(key) for key in ('title','provider','protocol','size','seeders','assessment')}|{'id':row['id']})
         preferred='torrent' if self.preference()=='torrent-first' else 'usenet'
         return sorted(result,key=lambda r:(not r['assessment']['eligible'],not r['assessment'].get('selectable',r['assessment']['identityMatches']),r['protocol']!=preferred,-r['assessment'].get('qualityRank',0),-r['assessment'].get('customFormatScore',0),-r['assessment']['score'],-r['assessment'].get('correction',{}).get('revision',0)))

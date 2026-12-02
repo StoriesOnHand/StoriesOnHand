@@ -23,9 +23,11 @@ def match_account(db, identities):
         if not row:continue
         user=row[0];seen=set()
         while user not in seen:
-            seen.add(user);target=db.execute('SELECT merged_into FROM gather_user WHERE id=?',(user,)).fetchone()
+            seen.add(user);target=db.execute('SELECT merged_into,disabled FROM gather_user WHERE id=?',(user,)).fetchone()
             if target is None:break
-            if target[0] is None:matches.add(user);break
+            if target[0] is None:
+                if not target[1]:matches.add(user)
+                break
             user=target[0]
     return next(iter(matches)) if len(matches)==1 else None
 
@@ -37,7 +39,7 @@ def import_record(library, source, row, item, owner):
     if row.get('type') not in ('movie','tv') or row.get('status') not in (1,2,3,4,5):raise ValueError('Invalid source request')
     if item.get('provider')!='tmdb' or str(item.get('providerId'))!=str(row['tmdbId']):raise ValueError('Metadata identity mismatch')
     if item.get('kind') not in (('movie',) if row['type']=='movie' else ('tv','anime')):raise ValueError('Metadata media type mismatch')
-    if not db.execute('SELECT 1 FROM gather_user WHERE id=? AND merged_into IS NULL',(owner,)).fetchone():raise ValueError('Account match is no longer valid')
+    if not db.execute('SELECT 1 FROM gather_user WHERE id=? AND merged_into IS NULL AND disabled=0',(owner,)).fetchone():raise ValueError('Account match is no longer valid')
     previous=db.execute('SELECT request_id FROM history_import WHERE source=? AND source_request_id=?',(source,str(row['id']))).fetchone()
     if previous is not None:return {'newRequest':False,'imported':False,'deletedPreviously':previous[0] is None}
     existing=db.execute('''SELECT r.id,r.catalog_id FROM request r JOIN catalog c ON c.id=r.catalog_id

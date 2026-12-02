@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 3
+LATEST = 7
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -161,6 +161,65 @@ MIGRATIONS: tuple[str, ...] = (
       PRIMARY KEY (batch_id, ordinal)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS bulk_import_batch_state ON bulk_import_batch(state);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS book_annotation(
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+        catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,
+        edition TEXT NOT NULL CHECK(length(edition)=64),
+        kind TEXT NOT NULL CHECK(kind IN ('bookmark', 'note')),
+        chapter INTEGER NOT NULL CHECK(chapter>=0 AND chapter<2500),
+        offset INTEGER NOT NULL CHECK(offset BETWEEN 0 AND 10000),
+        text TEXT NOT NULL CHECK((kind='bookmark' AND text='') OR (kind='note' AND length(text) BETWEEN 1 AND 1000)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS book_annotation_scope ON book_annotation(owner_id,catalog_id,edition,id);
+    CREATE UNIQUE INDEX IF NOT EXISTS book_bookmark_position
+        ON book_annotation(owner_id,catalog_id,edition,chapter,offset) WHERE kind='bookmark';
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS subtitle_folder_language (
+      folder_id INTEGER NOT NULL REFERENCES library_folder(id) ON DELETE CASCADE,
+      language TEXT NOT NULL,
+      ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 4),
+      PRIMARY KEY(folder_id, language), UNIQUE(folder_id, ordinal)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS audiobook_progress_snapshot (
+      user_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      source_key TEXT NOT NULL, item_id TEXT NOT NULL,
+      position REAL NOT NULL CHECK(position >= 0),
+      duration REAL NOT NULL CHECK(duration >= position),
+      finished INTEGER NOT NULL CHECK(finished IN (0,1)),
+      updated INTEGER NOT NULL CHECK(updated >= 0),
+      PRIMARY KEY(user_id, source_key, item_id)
+    ) STRICT;
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS release_block (
+      fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint)=64),
+      catalog_id INTEGER NOT NULL, title TEXT NOT NULL, provider TEXT NOT NULL,
+      protocol TEXT NOT NULL, created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS release_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, catalog_id INTEGER NOT NULL,
+      job_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+      title TEXT NOT NULL, provider TEXT NOT NULL, protocol TEXT NOT NULL,
+      event TEXT NOT NULL CHECK(event IN ('grabbed','imported','failed')),
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS release_history_age ON release_history(created_at);
+    CREATE INDEX IF NOT EXISTS release_history_event ON release_history(event,id DESC);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS seerr_list_import (
+      source TEXT NOT NULL,
+      list_kind TEXT NOT NULL CHECK(list_kind IN ('watchlist','blocklist')),
+      source_user_id INTEGER NOT NULL, media_type TEXT NOT NULL,
+      tmdb_id TEXT NOT NULL,
+      PRIMARY KEY(source,list_kind,source_user_id,media_type,tmdb_id)
+    ) STRICT;
     """,
 )
 

@@ -53,6 +53,15 @@ recommendations or hide titles you have already requested.
 ## Read a book here or on your phone
 
 On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
+Contents uses the publisher’s chapter titles when available. The reader shows
+embedded raster illustrations, captions and lists. It does not fetch remote
+images or run code from a book. **Bookmarks & notes** are private and saved per
+EPUB edition. Fixed-layout and DRM-protected books still
+need a compatible external reader.
+Matched CBZ comics offer one-page and vertical-scroll reading. The PDF
+reader renders pages locally in your browser for unprotected files up to 48 MiB.
+It does not run PDF scripts or open links inside the document. CBR remains
+unsupported in the built-in reader. OPDS still offers EPUB downloads only.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
 Administrators can read matched library books. Members can read files from
@@ -424,7 +433,13 @@ applying. Checks run in the background so ordinary browsing remains usable. A
 changed file, current playback, unavailable playback checks or changed permissions
 can require waiting or making a new preview.
 
-**Manage → Library tools → Bulk library** previews a whole registered folder before moving it. The preview is paged and includes every file; it does not stop at a hidden limit. A queued move copies and verifies each file, refuses to overwrite an existing destination name, and will not run while a matched file is playing. If the server restarts mid-move, verified originals are restored or finished copies are kept. Bulk import matches files in an approved downloads or staging folder to wanted items and imports one confirmed batch. The duplicate and edition report lists paths that share a provider id or ISBN, with edition and quality details. It never deletes or merges files. Renaming unknown files and a full grab history browser are separate workflows.
+**Manage → Library tools → Bulk library** previews a whole registered folder before moving it. The preview is paged and includes every file; it does not stop at a hidden limit. A queued move copies and verifies each file, refuses to overwrite an existing destination name, and will not run while a matched file is playing. If the server restarts mid-move, verified originals are restored or finished copies are kept. Bulk import matches files in an approved downloads or staging folder to wanted items and imports one confirmed batch. The duplicate and edition report lists paths that share a provider id or ISBN, with edition and quality details. It never deletes or merges files. For an unmatched or ambiguous file, choose **Match manually**. Search for a compatible
+Wanted item, including a specific TV episode, then preview its library path and
+confirm the copy. The original staging file is kept. File validation and current
+content permissions still apply. Changed sources or naming rules require a new
+preview, and occupied destination names are never replaced. This does not rename
+files in place or create new Wanted items. After an interrupted copy, check the
+proposed destination before trying again. The staged source is kept.
 
 **Review existing copy quality** measures files and requires an explicit source
 quality choice where it cannot be established. Choose one copy per movie/episode
@@ -463,13 +478,35 @@ title in a granted library. Reader age-access improvements are currently on hold
 do not assume per-title filtering in this app automatically protects an external
 reader. Review the native reader's permissions before granting a library.
 
+## Transferring EPUB progress
+
+Open a title's reading choices and expand **Transfer EPUB progress**. Download the
+saved position from one Stories on Hand installation, then select the matching EPUB
+edition on the other installation. Choose the position JSON, preview the section
+and scroll position, then confirm. The new installation must have access to an
+identical copy of the EPUB (up to 128 MiB). If progress already exists for that
+edition, it is kept, even if it was saved after the preview.
+
+The versioned JSON format uses four fields: `format` (`storiesonhand-epub-position-v1`),
+`sha256` (lowercase SHA-256 of the EPUB bytes), `chapter` (zero-based reflow section),
+and `offset` (integer scroll position from 0 to 10000). It contains no book bytes,
+notes, paths or credentials. Kavita and Grimmory exports, PDF pages and comic
+positions are not supported by this format.
+
 ## Importing history
 
 **Import from Seerr** previews old requests using the old server address and API
-access. Inspect matched and unmatched accounts before confirming. Verified linked
-server identities provide evidence; a matching name alone does not link people.
-Matched history preserves dates and season choices and avoids repeated imports.
-Importing history does not start downloads automatically.
+access. Review and select verified Plex, Jellyfin or Emby account matches. A
+matching name or email alone does not link people. Matched history preserves
+dates and season choices and avoids repeated imports.
+
+Include watchlists for selected accounts when Seerr returns them. A watchlist
+that cannot be read in full is skipped and reported. You can also opt in to
+copying the manually blocked titles available from Seerr. Those blocks affect
+everyone on this Stories on Hand instance. Blocks generated from Seerr's tag
+rules are not imported. If a list item is removed in Stories on Hand, repeating
+the same import does not add it back. The import does not start downloads,
+modify existing media or change account permissions.
 
 Shelfmark uses a separate local import procedure, described below. Keep old
 applications and their data until you have verified your own migration. Never
@@ -580,6 +617,19 @@ outside the app may still require the host's logs. On phones, expand **Recent
 problems**; the other settings sections can stay collapsed.
 
 ## Deletion and blocking
+
+**Blocklists & release history** is in Settings and linked from Activity. Use
+the event filter to review confirmed grabs, completed imports and failed release
+attempts. History starts after the update and keeps at most 5,000 entries for
+90 days. Existing jobs are not backfilled.
+
+Choose **Block…** on a search result or **Block this release…** in history.
+Confirm the preview to exclude that specific result from future grabs. This
+does not hide the title, stop a submitted download or remove a file. Results
+with a different provider or release ID are evaluated separately. To reverse
+it, choose **Blocked releases → Unblock**. An individual job can still skip
+a copy that failed previously.
+
 
 - **Delete request:** remove a request record without removing library files.
 - **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. **Settings → Recycle bin** controls immediate permanent deletion or retention for 1–30 days (initially seven). Retained files can be restored without overwriting an existing filename; they still use disk space until expiry. Retention also covers older copies retired by opt-in upgrades. Changing retention applies to files already retained. See [administrator deletion controls](ADMINISTRATION.md#recycle-bin-and-deletion-retention).
@@ -711,8 +761,20 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
+video library folder. A folder can have up to five languages. Clear its selections
+and save to inherit server languages. The most specific folder applies, and a
+title’s explicit preferences take precedence over folder settings.
+
+To look for a better copy without replacing a subtitle, use **More → Find
+alternate subtitles** on the movie or show. The search checks files that already
+have an external subtitle in a preferred language. In **Subtitle activity**, choose
+a candidate, preview its cues and save a separate SRT. The original remains in place.
+Player support for picking up an alternate automatically varies; select it manually
+if necessary.
+
 For different languages on one movie or series, open its **More** menu and choose
-**Subtitle preferences**. Use **Use server preferences** to inherit the defaults
+**Subtitle preferences**. Use **Use folder or server defaults** to inherit the defaults
 again. Automatic checks require the server-wide automatic search setting.
 
 If a new subtitle starts in sync but drifts, open **Adjust text and timing**
@@ -821,6 +883,16 @@ Administrators add the Audiobookshelf server address, API key and public browser
 address under **Connections**, then open **Settings → Audiobooks**. Select only
 the book libraries to sync. Podcasts and ebook-only items are excluded. This
 integration starts off and preserves existing listening accounts and progress.
+
+From **Settings → Audiobooks**, select **Edit metadata** on a synced book.
+Preview title, subtitle, description, publisher, year or language before committing
+those fields to Audiobookshelf. This does not tag or convert the audio files in
+Stories on Hand. Sync books afterward to refresh the Stories on Hand catalog.
+
+On a matched audiobook’s reader picker, choose **Listening progress** to import a
+position from your own Audiobookshelf account over HTTPS. The key is used for that
+request only and is not saved. Stories on Hand stores the position privately under
+your account and does not write back, start playback or link listening accounts.
 
 **Sync books now** reads paginated metadata in the background. Verified ISBN,
 author/title evidence and recording preferences help match editions. A remote

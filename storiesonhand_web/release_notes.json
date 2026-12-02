@@ -2,6 +2,20 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.7.0-beta.1",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Read EPUBs with embedded illustrations, chapter titles, lists, and private bookmarks and notes.",
+        "Open matched PDFs and CBZ comics in the browser. CBZ supports single-page and vertical reading.",
+        "Apply the same shared-folder and content checks to each reader and media endpoint.",
+        "Set subtitle languages per folder and preview alternate subtitles without replacing the original. Review Audiobookshelf metadata changes and copy your own listening position.",
+        "Review release history and block exact releases without hiding titles. Match an unmatched staging file to a Wanted item and preview its library name before copying.",
+        "Review Seerr account matches, including Emby, and import available watchlists and optional manual title blocks. Existing permissions are unchanged.",
+        "Transfer an EPUB position between Stories on Hand installations with the exact same file. Existing progress is kept."
+      ]
+    },
+    {
       "version": "0.6.0-beta.4",
       "date": "2026-12-02",
       "severity": "normal",

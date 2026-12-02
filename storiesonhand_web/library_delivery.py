@@ -40,7 +40,7 @@ class LibraryDelivery:
             raise ServiceError('The conversion destination is not an approved, direct library folder.')
         return path
 
-    def folder(self, item, *, direct=False):
+    def folder(self, item, *, direct=False, preview=False):
         if not self.enabled:
             return self.direct_root() if direct else self.root
         database = Path(self.config.get('data_dir', '/data')) / 'gather.sqlite3'
@@ -69,7 +69,7 @@ class LibraryDelivery:
         if not path.is_dir():
             if path.exists() or not self.naming['createMissingFolders']:
                 raise ServiceError('The configured library folder is not available. Check its mount and permissions.')
-            if not direct:path.mkdir(parents=True, exist_ok=True)
+            if not direct and not preview:path.mkdir(parents=True, exist_ok=True)
         return path
 
     def request_library(self, db, request_id, item):
@@ -95,14 +95,14 @@ class LibraryDelivery:
                 if matches:labels.add(max(matches,key=lambda pair:len(pair[1].parts))[0])
         return ' · '.join(sorted(labels)) if labels else fallback
 
-    def destination(self, item, job, *, chapter=False, direct=False):
+    def destination(self, item, job, *, chapter=False, direct=False, preview=False):
         root = self.direct_root() if direct else self.root
         if not self.enabled:
             path = root / str(item['destination']) / (component(item['title'])+'-'+str(job['catalog_id']))
             if not chapter:
                 path = path / ('release-'+str(job['selected_release']))
         else:
-            base = self.folder(item,direct=direct)
+            base = self.folder(item,direct=direct,preview=preview)
             title = component(item['title'])
             unit = json.loads(job.get('unit') or '{}')
             if item['kind'] in ('movie', 'tv', 'anime'):
@@ -132,11 +132,11 @@ class LibraryDelivery:
             with closing(sqlite3.connect(Path(self.config.get('data_dir','/data'))/'gather.sqlite3')) as db:
                 if scan_only_path(db,path):raise ServiceError('This destination is scan-only. Enable it for new imports in Library folders first.')
 
-    def filename(self, source, item, job, *, video_source=None):
+    def filename(self, source, item, job, *, video_source=None, reviewed=False):
         unit = json.loads(job.get('unit') or '{}')
         preferred=unit.get('_language',{}).get('language')
         language_suffix='.'+preferred if preferred and preferred!='en' else ''
-        if self.enabled and item['kind'] in ('movie','tv','anime'):
+        if (self.enabled or reviewed) and item['kind'] in ('movie','tv','anime'):
             if item['kind']!='movie' and any(type(unit.get(n)) is not int or unit[n]<0 for n in ('season','episode')):
                 raise ServiceError('A verified season and episode are required before importing television.')
             original=video_source or source
@@ -163,7 +163,7 @@ class LibraryDelivery:
             stem,separator,sub=source.stem.rpartition('.')
             return stem+language_suffix+separator+sub+source.suffix.lower()
         if item.get('provider')=='free-source':return component(item['title'])+language_suffix+source.suffix.lower()
-        if self.enabled and item['kind']=='book' and self.naming.get('renameBooks',True) and source.suffix.lower() in ('.epub','.pdf'):
+        if (self.enabled or reviewed) and item['kind']=='book' and self.naming.get('renameBooks',True) and source.suffix.lower() in ('.epub','.pdf'):
             # Downloaded book names are often obfuscated; name them like Readarr
             # ("Title - Author"). Audiobook tracks keep their order-bearing names.
             author=(item.get('authors') or [''])[0]

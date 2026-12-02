@@ -176,3 +176,8 @@
 .folder-profile-editor button { justify-self: start; }
 
 .subtitle-timing-cue .subtitle-cue-text{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.release-option>.release-option-actions{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.release-option-actions>button{font-size:12px;padding:10px 13px;min-height:40px}
+.release-history-row>span:first-child{min-width:0;overflow-wrap:anywhere}
+.release-history-row>button{flex:0 0 auto}
