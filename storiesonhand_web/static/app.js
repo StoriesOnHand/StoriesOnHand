@@ -1326,14 +1326,38 @@ async function readBook(identity,edition,chapter,offset=0,push=false) {
     const page=await api(chapterUrl(chapter));
     if(version!==dialogVersion||!$('#detail-dialog').open)return;
     const pageCount=Number(page.chapters), current=chapter+1;
-    const blocks=page.blocks.map(block=>{
+    const article = [];
+    const list = [];
+    let listTag = '';
+    function flushList(){
+      if(list.length)article.push(`<${listTag}>${list.splice(0).join('')}</${listTag}>`);
+      listTag='';
+    }
+    for(const [index,block] of page.blocks.entries()){
+      if(['ol','ul'].includes(block.kind)){
+        if(listTag!==block.kind){flushList();listTag=block.kind;}
+        list.push(`<li>${escape(block.text)}</li>`);
+        continue;
+      }
+      flushList();
+      if(block.kind==='image'){
+        if(/^[0-9a-f]{64}$/.test(block.asset)){
+          const caption=page.blocks[index+1]?.kind==='caption'?page.blocks[index+1].text:'';
+          article.push(`<figure><img src="/api/catalog/${identity}/book/${edition}/image/${block.asset}" alt="${escape(block.text)}" loading="lazy" decoding="async">${caption?`<figcaption>${escape(caption)}</figcaption>`:''}</figure>`);
+        }
+        continue;
+      }
+      if(block.kind==='caption'&&page.blocks[index-1]?.kind==='image')continue;
       const tag=block.kind==='heading'?'h3':block.kind==='quote'?'blockquote':'p';
-      return `<${tag}>${escape(block.text)}</${tag}>`;
-    }).join('')||'<p class="subtle">This section has no readable text.</p>';
+      article.push(`<${tag}>${escape(block.text)}</${tag}>`);
+    }
+    flushList();
+    const blocks=article.join('')||'<p class="subtle">This section has no readable text.</p>';
+    const toc=new Map((page.contents||[]).filter(entry=>Number.isSafeInteger(entry.chapter)).map(entry=>[entry.chapter,entry.title]));
     const heading=page.blocks.find(block=>block.kind==='heading'&&block.text);
     const sectionLabel=heading?`Section ${current} of ${pageCount} · ${escape(heading.text)}`:`Section ${current} of ${pageCount}`;
     const prefs=readReaderPrefs();
-    content.innerHTML=`<section class="book-reader" data-reader-theme="${prefs.theme}" data-reader-size="${prefs.size}"><header><div class="book-reader-bar"><button class="close-dialog" data-close aria-label="Close reader">${icon('close')}</button><div class="book-reader-tools"><button class="secondary" type="button" data-reader-size="-1" aria-label="Smaller text">A-</button><button class="secondary" type="button" data-reader-size="1" aria-label="Larger text">A+</button><button class="secondary" type="button" data-reader-theme aria-pressed="${prefs.theme==='paper'}">${prefs.theme==='paper'?'Night':'Paper'}</button></div></div><h2>${escape(page.title)}</h2><p>${sectionLabel}</p></header><article tabindex="0" aria-label="Book text" class="book-text">${blocks}</article><nav aria-label="Book sections"><button class="secondary" type="button" data-book-step="-1" ${chapter===0?'disabled':''}>Previous</button><label>Go to section <select data-book-jump>${Array.from({length:pageCount},(_,n)=>`<option value="${n}" ${chapter===n?'selected':''}>${n+1}</option>`).join('')}</select></label><button class="secondary" type="button" data-book-step="1" ${current>=pageCount?'disabled':''}>Next</button></nav><p data-book-save role="status"></p></section>`;
+    content.innerHTML=`<section class="book-reader" data-reader-theme="${prefs.theme}" data-reader-size="${prefs.size}"><header><div class="book-reader-bar"><button class="close-dialog" data-close aria-label="Close reader">${icon('close')}</button><div class="book-reader-tools"><button class="secondary" type="button" data-reader-size="-1" aria-label="Smaller text">A-</button><button class="secondary" type="button" data-reader-size="1" aria-label="Larger text">A+</button><button class="secondary" type="button" data-reader-theme aria-pressed="${prefs.theme==='paper'}">${prefs.theme==='paper'?'Night':'Paper'}</button></div></div><h2>${escape(page.title)}</h2><p>${sectionLabel}</p></header><article tabindex="0" aria-label="Book text" class="book-text">${blocks}</article><nav aria-label="Book sections"><button class="secondary" type="button" data-book-step="-1" ${chapter===0?'disabled':''}>Previous</button><label>${toc.size?'Contents':'Go to section'} <select data-book-jump>${Array.from({length:pageCount},(_,n)=>`<option value="${n}" ${chapter===n?'selected':''}>${escape(toc.get(n)||'Section '+(n+1))}</option>`).join('')}</select></label><button class="secondary" type="button" data-book-step="1" ${current>=pageCount?'disabled':''}>Next</button></nav><p data-book-save role="status"></p></section>`;
     const view=content.querySelector('.book-reader'), text=view.querySelector('.book-text'), notice=view.querySelector('[data-book-save]');
     const epoch=state.authEpoch;
     let timer=0;

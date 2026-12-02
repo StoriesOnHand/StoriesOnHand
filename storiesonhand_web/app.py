@@ -884,6 +884,24 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         except book_reader.READ_ERRORS:
             return jsonify(message='This edition or chapter could not be opened. It may be protected, damaged, or use an unsupported format.'),422
 
+    @app.get('/api/catalog/<int:identity>/book/<edition>/image/<asset>')
+    @authenticated
+    def catalog_book_image(identity, edition, asset):
+        item = catalog_item(identity)
+        if not all(re.fullmatch(r'[0-9a-f]{64}', value) for value in (edition, asset)):
+            return jsonify(message='Book image not found.'), 404
+        location = book_reader.candidates(config, inventory, db(), identity, item, account()).get(edition)
+        if location is None:
+            return jsonify(message='Book image not found.'), 404
+        try:
+            image = book_reader.read_image(location, edition, asset)
+        except book_reader.READ_ERRORS:
+            return jsonify(message='Book image not found.'), 404
+        return app.response_class(image, mimetype='image/png', headers={
+            'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+        })
+
     def reader_https():
         # The app port belongs behind the trusted HTTPS reverse proxy.
         return public_https and (request.is_secure or request.headers.get('X-Forwarded-Proto')=='https')

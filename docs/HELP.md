@@ -53,6 +53,10 @@ recommendations or hide titles you have already requested.
 ## Read a book here or on your phone
 
 On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
+Contents uses the publisher’s chapter titles when available. The reader shows
+embedded raster illustrations, captions and lists. It does not fetch remote
+images or run code from a book. Fixed-layout and DRM-protected books still
+need a compatible external reader.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
 Administrators can read matched library books. Members can read files from
