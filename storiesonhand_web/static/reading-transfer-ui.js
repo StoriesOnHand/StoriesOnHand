@@ -47,6 +47,7 @@ document.addEventListener('submit',async event=>{
       ${result.external?`<p class="subtle">Confirm this Notebook export contains only this book.</p><pre class="reader-notebook-text">${escape(raw.slice(0,500))}</pre>`:''}
       <button type="button" class="primary" data-confirm-reading-transfer>Import reading data</button>`;
     preview.querySelector('button').onclick=async event=>{
+      if(!current())return;
       const button=event.currentTarget;button.disabled=true;
       try{
         const saved=await api(endpoint,{method:'POST',body:legacy?{preview:result.preview}:{preview:result.preview,bundle}});

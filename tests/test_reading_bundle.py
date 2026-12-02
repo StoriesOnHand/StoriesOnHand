@@ -1,7 +1,10 @@
 """Synthetic portability fixtures. No real notebooks or reading accounts."""
 import hashlib
 import json
+from pathlib import Path
+import shutil
 import sqlite3
+import subprocess
 import unittest
 from contextlib import closing
 
@@ -125,3 +128,11 @@ class ReadingBundleTests(unittest.TestCase):
         self.assertEqual(call(transfer,'POST',request_body).status_code,403)
         self.assertEqual(call(notebooks+'/'+str(note),'DELETE',{}).status_code,200)
         self.assertEqual(self.get(notebooks).json['items'][0]['id'],note)
+
+
+@unittest.skipUnless(shutil.which('node'),'Node is required for browser behavior tests')
+class TransferBrowserTests(unittest.TestCase):
+    def test_file_review_and_account_switch(self):
+        result=subprocess.run(['node','--test',str(Path(__file__).with_name('browser_reading_transfer.cjs'))],
+                              capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
