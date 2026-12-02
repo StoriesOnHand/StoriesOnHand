@@ -1,21 +1,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const {webcrypto} = require('node:crypto');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '..', 'storiesonhand_web', 'static', 'reading-transfer-ui.js'), 'utf8');
-function browser(file, responses) {
+function browser(file, responses, source=null) {
   const actions = [], written = [], callbacks = {};
   const status = {}, button = {};
   const preview = {html:'', replaceChildren(){this.html=''; button.onclick=null;},
                    set innerHTML(value){this.html=value;}, querySelector(){return button;}};
   const form = {isConnected:true, dataset:{readingTransfer:'51'},
-    elements:{edition:{value:'a'.repeat(64)},file:{files:[file]}},
+    elements:{edition:{value:'a'.repeat(64)},file:{files:[file]},sourceEpub:{files:source?[source]:[]}},
     querySelector:selector=>selector==='[data-transfer-status]'?status:preview};
   const state = {demo:false,authEpoch:1};
   vm.runInNewContext(script,{
-    state,document:{addEventListener:(name,fn)=>{callbacks[name]=fn;}},
+    state,crypto:webcrypto,document:{addEventListener:(name,fn)=>{callbacks[name]=fn;}},
     escape:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
     api:async (url,options)=>{
       written.push([url,JSON.parse(JSON.stringify(options.body))]);
@@ -60,4 +61,17 @@ test('an already displayed preview cannot submit a file from an earlier account'
   context.state.authEpoch++;
   await context.button.onclick({currentTarget:context.button});
   assert.equal(context.written.length,1);
+});
+
+test('Grimmory JSON sends a browser-computed fingerprint and only reviewed fields',async()=>{
+  const raw=JSON.stringify({primaryFile:{bookType:'EPUB',filePath:'/fictional/path'},epubProgress:{href:'book/ch2.xhtml#marker',cfi:'not-used'},
+    shelves:[{name:'Fictional shelf',userId:123}],metadata:{description:'not sent'}});
+  const bytes=new Uint8Array([97,98,99]);
+  const ctx=browser({name:'grimmory-book.json',size:raw.length,text:async()=>raw},[
+    {title:'Fictional',grimmory:true,position:{chapter:1,offset:0},shelfNames:['Fictional shelf'],shelvesAdded:1,preview:'fixture-token'}
+  ],{name:'origin.epub',size:3,arrayBuffer:async()=>bytes.buffer});
+  await ctx.submit();
+  assert.deepEqual(ctx.written[0][1],{bundle:{format:'grimmory-epub-details-v1',
+    sha256:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',href:'book/ch2.xhtml',shelves:['Fictional shelf']}});
+  assert.match(ctx.preview.html,/start of section 2/);
 });

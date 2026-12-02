@@ -1,13 +1,16 @@
 """Owner-scoped shelves. Portable manifests contain only public catalog identifiers."""
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import re
 
 from flask import jsonify, request
+from itsdangerous import BadData, URLSafeTimedSerializer
 from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.media_types import MediaTypes, type_visible
 from storiesonhand_core.privileges import active
 from .library_removal import retired
+from . import cbl_shelf
 
 READING = {'book', 'audiobook', 'comic', 'manga', 'manhwa', 'webtoon'}
 PORTABLE = {
@@ -76,6 +79,10 @@ class VisibleTitles:
 
 
 def register(app, database, account, authenticated):
+    cbl_sign=URLSafeTimedSerializer(app.secret_key,salt='cbl-reading-shelf-v1')
+
+    def ref_digest(row):
+        return sha256(json.dumps([row['kind'],row['provider'],row['provider_id']],separators=(',',':')).encode()).hexdigest()
     @contextmanager
     def access(shelf=None, writing=False):
         user = account()
@@ -127,6 +134,58 @@ def register(app, database, account, authenticated):
         with access() as (db, user):
             rows = db.execute('SELECT id,name FROM reading_shelf WHERE owner_id=? ORDER BY name COLLATE NOCASE,id', (user,))
             return jsonify(shelves=[dict(row) for row in rows])
+
+    @app.post('/api/reading-shelves/<int:shelf>/cbl')
+    @authenticated
+    def cbl(shelf):
+        body=object_body()
+        if set(body)=={'file'}:
+            name,entries=cbl_shelf.parse(body['file'])
+            with access(shelf) as (db,user):
+                guard=VisibleTitles(db,user)
+                titles=sorted({entry['series'] for entry in entries if entry['series']})
+                choices={};proof={}
+                if titles:
+                    query=','.join('?' for _ in titles)
+                    rows=db.execute(f"""SELECT * FROM catalog WHERE kind IN ('comic','manga','manhwa','webtoon')
+                        AND title COLLATE NOCASE IN ({query}) LIMIT 1001""",titles).fetchall()
+                    if len(rows)>1000:
+                        raise ValueError('Too many matching catalog entries. Choose a smaller list to review.')
+                    for row in rows:
+                        if item:=guard.describe(row):
+                            choices.setdefault(item['title'].casefold(),[]).append(item)
+                            proof[item['id']]=ref_digest(row)
+                used={}
+                for entry in entries:
+                    matched=choices.get(entry['series'].casefold(),[])
+                    entry['match']=matched[0] if len(matched)==1 else None
+                    entry['ambiguous']=len(matched)>1
+                    if len(matched)==1:
+                        identity=matched[0]['id'];used[str(identity)]=proof[identity]
+                return jsonify(name=name,entries=entries,preview=cbl_sign.dumps([user,shelf,used]))
+        if set(body)!={'preview','titles'} or not isinstance(body['preview'],str) or len(body['preview'])>24576:
+            raise ValueError('Review a CBL file and select series before importing.')
+        try:owner,chosen_shelf,proof=cbl_sign.loads(body['preview'],max_age=600)
+        except BadData:raise ValueError('This reading-list preview expired. Preview the file again.') from None
+        chosen=body['titles']
+        if (not isinstance(chosen,list) or not 1<=len(chosen)<=cbl_shelf.MAX_ENTRIES
+                or any(type(i) is not int or str(i) not in proof for i in chosen)):
+            raise ValueError('Select only the reviewed series to add.')
+        with access(shelf,True) as (db,user):
+            if (owner,chosen_shelf)!=(user,shelf):
+                raise PermissionError('This preview belongs to another shelf or account.')
+            guard=VisibleTitles(db,user)
+            existing={row[0] for row in db.execute('SELECT catalog_id FROM reading_shelf_title WHERE shelf_id=?',(shelf,))}
+            matched=[]
+            for identity in dict.fromkeys(chosen):
+                row=db.execute('SELECT * FROM catalog WHERE id=?',(identity,)).fetchone()
+                if row and ref_digest(row)==proof[str(identity)] and guard.describe(row):
+                    matched.append(identity)
+            additions=set(matched)-existing
+            if len(existing)+len(additions)>LIMIT:
+                raise ValueError('These titles would exceed the 500-title shelf limit.')
+            db.executemany('INSERT INTO reading_shelf_title VALUES(?,?)',((shelf,i) for i in additions))
+            return jsonify(additions=len(additions),existing=len(matched)-len(additions),unavailable=len(set(chosen))-len(matched))
 
     @app.post('/api/reading-shelves')
     @authenticated

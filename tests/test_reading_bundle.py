@@ -10,7 +10,7 @@ from contextlib import closing
 
 import test_book_reader as fixture
 from storiesonhand_core.accounts import AuthSessions
-from storiesonhand_web.reading_bundle import FORMAT, NOTEBOOK
+from storiesonhand_web.reading_bundle import FORMAT, GRIMMORY, NOTEBOOK
 
 
 class ReadingBundleTests(unittest.TestCase):
@@ -106,6 +106,26 @@ class ReadingBundleTests(unittest.TestCase):
         self.assertGreater(len(json.dumps(data)),65536)
         self.assertEqual(self.change(endpoint,{'bundle':data}).status_code,200)
         self.assertEqual(self.change(endpoint,{'bundle':dict(data,annotations=data['annotations']*4)}).status_code,413)
+
+    def test_grimmory_matches_the_original_epub_and_adds_shelves_with_section_start(self):
+        self.canonicalize();self.login();endpoint=self.chapter+'/edition-transfer'
+        bundle={'format':GRIMMORY,'sha256':self.make_bundle()['sha256'],'href':'ch2.xhtml#place','shelves':['Fictional shelf']}
+        self.assertEqual(self.change(endpoint,{'bundle':dict(bundle,sha256='b'*64)}).status_code,400)
+        self.assertEqual(self.change(endpoint,{'bundle':dict(bundle,href='https://example.invalid/ch2.xhtml',shelves=[])}).status_code,400)
+        shelf_only=self.change(endpoint,{'bundle':dict(bundle,href='missing.xhtml')})
+        self.assertEqual(shelf_only.status_code,200,shelf_only.json)
+        self.assertIsNone(shelf_only.json['position'])
+        review=self.change(endpoint,{'bundle':bundle})
+        self.assertEqual(review.json['position'],{'chapter':1,'offset':0})
+        self.assertEqual(review.json['shelfNames'],['Fictional shelf'])
+        self.assertEqual(self.get('/api/reading-shelves').json['shelves'],[])
+        result=self.change(endpoint,{'bundle':bundle,'preview':review.json['preview']})
+        self.assertTrue(result.json['positionSaved'])
+        self.assertEqual(result.json['shelvesAdded'],1)
+        self.assertEqual(self.get(self.readers).json['books'][0]['chapter'],1)
+        replay=self.change(endpoint,{'bundle':bundle,'preview':review.json['preview']})
+        self.assertTrue(replay.json['positionKept'])
+        self.assertEqual(replay.json['shelvesAdded'],0)
 
     def test_other_authorized_reader_cannot_read_delete_or_apply_private_notebook(self):
         self.login()

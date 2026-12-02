@@ -4,6 +4,8 @@ function mountReadingTransfer(host,identity,books){
     <p class="subtle">Use a Stories on Hand transfer file with the identical EPUB. Or filter your Grimmory Notebook to this book and choose its Markdown export. Grimmory notes are kept as a private notebook without made-up page locations.</p>
     <form data-reading-transfer="${Number(identity)}"><label>EPUB edition<select name="edition">${books.map(book=>`<option value="${escape(book.edition)}">${escape(book.label)}</option>`).join('')}</select></label>
     <label>Reading file<input name="file" type="file" accept="application/json,text/markdown,.json,.md"></label>
+    <details><summary>Import Grimmory progress or shelves</summary><p class="subtle">Choose this book’s Grimmory book-details JSON above and the original EPUB below. Only its section path, shelf names and EPUB fingerprint are sent.</p>
+      <label>Original EPUB from Grimmory<input name="sourceEpub" type="file" accept=".epub,application/epub+zip"></label></details>
     <div class="dialog-actions"><button class="secondary" type="submit">Preview import</button><button class="secondary" type="button" data-export-reading-position>Download EPUB reading data</button></div>
     <p role="status" data-transfer-status></p><div data-transfer-preview></div></form></details>`);
 }
@@ -20,10 +22,11 @@ document.addEventListener('submit',async event=>{
   if(!form||state.demo)return;
   event.preventDefault();
   const file=form.elements.file.files[0],path=readingTransferPath(form),epoch=state.authEpoch;
+  const source=form.elements.sourceEpub?.files[0];
   const status=form.querySelector('[data-transfer-status]'),preview=form.querySelector('[data-transfer-preview]');
-  const current=()=>form.isConnected&&state.authEpoch===epoch&&readingTransferPath(form)===path&&form.elements.file.files[0]===file;
+  const current=()=>form.isConnected&&state.authEpoch===epoch&&readingTransferPath(form)===path&&form.elements.file.files[0]===file&&form.elements.sourceEpub?.files[0]===source;
   preview.replaceChildren();
-  if(!file||file.size>188*1024){status.textContent='Choose a Stories on Hand JSON or a single-book Grimmory Markdown file.';return;}
+  if(!file||file.size>188*1024){status.textContent='Choose a Stories on Hand or Grimmory reading file under 188 KB.';return;}
   status.textContent='Checking the EPUB and reading data…';
   try{
     const raw=await file.text();
@@ -34,6 +37,17 @@ document.addEventListener('submit',async event=>{
       bundle={format:'grimmory-notebook-markdown-v1',markdown:raw};
     }else{
       try{bundle=JSON.parse(raw);}catch{throw new Error('This is not a valid reading JSON file.');}
+      if(!bundle?.format&&bundle?.primaryFile?.bookType==='EPUB'&&('epubProgress' in bundle||Array.isArray(bundle.shelves))){
+        if(!source||!source.name.toLowerCase().endsWith('.epub')||!source.size||source.size>128*1024*1024)
+          throw new Error('Choose the original EPUB you used in Grimmory (up to 128 MiB).');
+        if(!globalThis.crypto?.subtle)throw new Error('Use HTTPS or localhost to verify the original EPUB.');
+        const href=bundle.epubProgress?.href;
+        const relative=typeof href==='string'&&!/^[\s/]|[:?\\]/u.test(href)?href.split('#',1)[0]:'';
+        const shelves=Array.isArray(bundle.shelves)?bundle.shelves.map(s=>s?.name).filter(n=>typeof n==='string'):[];
+        const hash=await globalThis.crypto.subtle.digest('SHA-256',await source.arrayBuffer());
+        if(!current())return;
+        bundle={format:'grimmory-epub-details-v1',sha256:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''),href:relative,shelves};
+      }
     }
     const legacy=bundle?.format==='storiesonhand-epub-position-v1';
     const endpoint=legacy?path.replace(/edition-transfer$/,'position-transfer'):path;
@@ -41,10 +55,12 @@ document.addEventListener('submit',async event=>{
     if(!current())return;
     const summary=legacy?`Section ${result.chapter+1} · ${Math.round(result.offset/100)}% through this section`:
       result.external?(result.notebooksAdded?'One private notebook. No reading position or chapter anchors will be changed.':'This notebook is already saved.'):
+      result.grimmory?`${result.positionKept?'Current reading position will be kept.':result.position?`Resume at the start of section ${result.position.chapter+1}.`:'No readable section matched. Reading position won’t change.'} ${Number(result.shelvesAdded)} shelf additions.`:
       `${result.positionSaved?'Saved place will be added. ':result.positionKept?'Current reading position will be kept. ':''}${Number(result.annotationsAdded)} bookmarks or notes · ${Number(result.shelvesAdded)} shelf additions${result.notebooksAdded?' · '+Number(result.notebooksAdded)+' imported notebooks':''}`;
     status.textContent='Review what will be added before importing.';
     preview.innerHTML=`<p><strong>${escape(result.title)}</strong></p><p>${escape(summary)}</p>
       ${result.external?`<p class="subtle">Confirm this Notebook export contains only this book.</p><pre class="reader-notebook-text">${escape(raw.slice(0,500))}</pre>`:''}
+      ${result.grimmory&&result.shelfNames.length?`<p>Source shelves: ${escape(result.shelfNames.join(', '))}</p>`:''}
       <button type="button" class="primary" data-confirm-reading-transfer>Import reading data</button>`;
     preview.querySelector('button').onclick=async event=>{
       if(!current())return;
@@ -54,7 +70,7 @@ document.addEventListener('submit',async event=>{
         if(!current())return;
         status.textContent=saved.positionKept?'Reading data imported. Your current reading position was kept.':saved.message;preview.replaceChildren();
         if(!legacy&&!saved.positionSaved)return;
-        const position=legacy?result:bundle.position;
+        const position=legacy?result:saved.position||bundle.position;
         const picker=form.closest('.reading-picker');
         for(const entry of picker.querySelectorAll('[data-book-edition]')){
           if(entry.dataset.bookEdition!==form.elements.edition.value)continue;

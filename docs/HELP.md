@@ -497,13 +497,30 @@ book before using **Export**. Select that Markdown file (up to 32 KB) from the
 matching book's reading choices. Review the destination before confirming.
 The text opens under **Bookmarks & notes → Imported notebooks**. It keeps
 Grimmory's chapter headings and text without guessing positions or rendering
-Markdown links. This does not copy Grimmory reading progress or shelves.
+Markdown links.
+
+To transfer this book's Grimmory progress or shelves, save the JSON returned by
+the authenticated [Grimmory book details API](https://grimmory.org/api/operations/getbook_2/)
+as a local file. In **Move progress, notes & shelves**, select that JSON as the
+reading file, then expand **Import Grimmory progress or shelves** and select the
+original Grimmory EPUB. Your browser hashes the file and sends the fingerprint,
+section path and shelf names, not the EPUB or complete source JSON. Do not
+include a credential in the JSON. A matching section resumes at its start.
+A CFI-only or unresolved location does not change progress. Shelf memberships
+are copied into private shelves and existing progress is kept.
+
+To bring over a [Kavita reading list](https://wiki.kavitareader.com/guides/features/readinglists/),
+export it as CBL XML or JSON. Select the destination in **Reading shelves**,
+expand **Import a Kavita reading list**, and review the exact series-title
+suggestions. Lists are limited to 32 KB and 200 entries. Ambiguous or unavailable
+series are skipped. Shelves store titles, not an ordered list of individual
+issues. Keep your original CBL for that information.
 
 The versioned JSON format uses four fields: `format` (`storiesonhand-epub-position-v1`),
 `sha256` (lowercase SHA-256 of the EPUB bytes), `chapter` (zero-based reflow section),
 and `offset` (integer scroll position from 0 to 10000). It contains no book bytes,
-notes, paths or credentials. Legacy position files still import. Kavita
-migration, direct sync, PDF page positions and comic positions are not
+notes, paths or credentials. Legacy position files still import. Direct sync,
+Kavita reading positions, PDF page positions and comic positions are not
 supported by these transfers.
 
 ## Importing history

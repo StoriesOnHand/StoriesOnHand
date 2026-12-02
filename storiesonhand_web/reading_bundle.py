@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
+import posixpath
 
 from flask import Blueprint, jsonify, request
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -16,6 +17,7 @@ from .reading_transfer import HEX, edition_digest
 
 FORMAT = 'storiesonhand-epub-library-v1'
 NOTEBOOK = 'grimmory-notebook-markdown-v1'
+GRIMMORY = 'grimmory-epub-details-v1'
 MAX_BYTES = 192 * 1024
 MARKDOWN_BYTES = 32 * 1024
 
@@ -37,11 +39,27 @@ def markdown_text(value):
     return note
 
 
+def shelf_names(values):
+    if (not isinstance(values,list) or len(values)>32
+            or any(not isinstance(n,str) or not 1<=len(n.strip())<=64 or not n.isprintable() for n in values)):
+        raise ValueError('The file contains an invalid shelf name.')
+    return list({n.strip().casefold():n.strip() for n in reversed(values)}.values())
+
+
 def document(value):
     if not isinstance(value,dict):
         raise ValueError('Choose a supported EPUB transfer file.')
     if value.get('format') == NOTEBOOK and set(value)=={'format','markdown'}:
         return {'format':NOTEBOOK,'markdown':markdown_text(value['markdown'])}
+    if value.get('format') == GRIMMORY and set(value)=={'format','sha256','href','shelves'}:
+        sha,href=value['sha256'],value['href']
+        if (not isinstance(sha,str) or not HEX.fullmatch(sha) or not isinstance(href,str)
+                or len(href)>1024 or (href and not href.isprintable())):
+            raise ValueError('Choose the original EPUB and a valid Grimmory reading location.')
+        names=shelf_names(value['shelves'])
+        if not href and not names:
+            raise ValueError('This book has no named shelves or supported EPUB section to import.')
+        return {'format':GRIMMORY,'sha256':sha,'href':href,'shelves':names}
     if (set(value)-{'notebooks'}!={'format','sha256','position','annotations','shelves'} or value.get('format')!=FORMAT
             or not isinstance(value['sha256'],str) or not HEX.fullmatch(value['sha256'])):
         raise ValueError('Choose a Stories on Hand EPUB data file or a Grimmory Notebook export.')
@@ -61,11 +79,7 @@ def document(value):
         elif kind!='bookmark' or note!='':
             raise ValueError('The file contains an invalid bookmark.')
         annotations[(kind,chapter,offset,note)]={'kind':kind,'chapter':chapter,'offset':offset,'text':note}
-    shelves=value['shelves']
-    if (not isinstance(shelves,list) or len(shelves)>32
-            or any(not isinstance(n,str) or not 1<=len(n.strip())<=64 or not n.isprintable() for n in shelves)):
-        raise ValueError('The file contains an invalid shelf name.')
-    names={n.strip().casefold():n.strip() for n in reversed(shelves)}
+    names=shelf_names(value['shelves'])
     originals=value.get('notebooks',[])
     if not isinstance(originals,list) or len(originals)>10:
         raise ValueError('An EPUB data file can contain up to ten imported notebooks.')
@@ -73,11 +87,24 @@ def document(value):
     if not position and not annotations and not names and not notebooks:
         raise ValueError('The EPUB data file contains no reading data.')
     return {'format':FORMAT,'sha256':value['sha256'],'position':position,
-            'annotations':list(annotations.values()),'shelves':list(names.values()),'notebooks':notebooks}
+            'annotations':list(annotations.values()),'shelves':names,'notebooks':notebooks}
 
 
 def fingerprint(value):
     return sha256(json.dumps(value,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')).hexdigest()
+
+
+def grimmory_section(archive,href):
+    if not href:return None
+    sections=book_reader.spine(archive)
+    root=book_reader.xml(archive,'META-INF/container.xml').find('.//{*}rootfile')
+    package=book_reader.member_path(root.get('full-path',''))
+    paths=set()
+    for parent in ('',posixpath.dirname(package)):
+        try:paths.add(book_reader.member_path(href,parent))
+        except ValueError:pass
+    matches=[index for index,path in enumerate(sections) if path in paths]
+    return matches[0] if len(matches)==1 else None
 
 
 def notebook_changes(db,scope,notes,apply):
@@ -172,13 +199,19 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
             raise ValueError('Preview a reading bundle before importing.')
         data=document(body['bundle']);digest=fingerprint(data)
         external=data['format']==NOTEBOOK
+        grimmory=data['format']==GRIMMORY
 
-        def changes(apply=False):
+        def changes(apply=False,section=None):
+            if grimmory:
+                position={'chapter':section,'offset':0} if section is not None else None
+                return dict(position=position,**native_changes(connection,scope,
+                    dict(position=position,shelves=data['shelves'],annotations=[],notebooks=[]),apply=apply))
             if not external:
                 return native_changes(connection,scope,data,apply=apply)
             return dict(notebooksAdded=notebook_changes(connection,scope,[data['markdown']],apply))
 
         if 'preview' not in body:
+            section=None
             if external:
                 with book_reader.open_book(*location,edition) as stream:stamp=os.fstat(stream.fileno()).st_ctime_ns
             else:
@@ -186,11 +219,18 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
                 if content_hash!=data['sha256']:
                     raise ValueError('This data belongs to a different EPUB edition.')
                 with book_reader.open_archive(location,edition) as archive:
-                    chapters=len(book_reader.spine(archive))
-                if any(row['chapter']>=chapters for row in [*data['annotations'],data['position'] or {'chapter':0}]):
-                    raise ValueError('The data contains a section outside this edition.')
+                    if grimmory:
+                        section=grimmory_section(archive,data['href'])
+                        if section is None and not data['shelves']:
+                            raise ValueError('The Grimmory location did not match one readable EPUB section.')
+                    else:
+                        chapters=len(book_reader.spine(archive))
+                        if any(row['chapter']>=chapters for row in [*data['annotations'],data['position'] or {'chapter':0}]):
+                            raise ValueError('The data contains a section outside this edition.')
             target(identity,edition)
-            return jsonify(title=item['title'],external=external,**changes(),preview=sign.dumps([*scope,digest,stamp]))
+            return jsonify(title=item['title'],external=external,grimmory=grimmory,
+                           shelfNames=data['shelves'] if grimmory else [],
+                           **changes(section=section),preview=sign.dumps([*scope,digest,stamp,section]))
 
         token=body['preview']
         if not isinstance(token,str) or len(token)>2048:raise ValueError('Preview the reading data first.')
@@ -205,7 +245,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
             with book_reader.open_book(*checked,edition) as stream:
                 if os.fstat(stream.fileno()).st_ctime_ns!=review[4]:
                     raise ValueError('The EPUB changed after preview.')
-            result=changes(apply=True)
+            result=changes(apply=True,section=review[5] if grimmory else None)
         return jsonify(message='Reading data imported.',**result)
 
     @routes.get(prefix+'/notebooks')
