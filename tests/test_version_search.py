@@ -63,6 +63,20 @@ class VersionSearchTests(unittest.TestCase):
             results,_=services.search(item,{},broaden=broaden,rejected=rejected)
         return queries,results
 
+    def test_alternate_pack_queries_exact_release_numbers_and_reserves_title_fallback(self):
+        item={'kind':'tv','title':'Fictional Show','aliases':['Alias A','Alias B','Alias C']}
+        services=Services({'indexer_connector':{'url':'https://connector.invalid','api_key':'fictional'}})
+        unit={'season':1,'_pack':[{'season':1,'episode':n,'_numberingScheme':'alternate',
+                                   'scene':{'season':5,'episode':8+n}} for n in (1,2)]}
+        response=Mock(status_code=200)
+        response.iter_content.return_value=[b'[]']
+        with patch('storiesonhand_web.services.requests.get',return_value=response) as remote:
+            services.search(item,unit,broaden=True)
+        queries=[call.kwargs['params']['query'] for call in remote.call_args_list]
+        self.assertEqual(queries[0],'Fictional Show S05E09-E10')
+        self.assertIn('Fictional Show',queries)
+        self.assertLessEqual(len(queries),4)
+
     def test_manual_refresh_broadens_even_when_first_query_is_eligible(self):
         queries,results=self.search(broaden=True)
         self.assertGreater(len(queries),1);self.assertLessEqual(len(queries),4)

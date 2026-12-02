@@ -26,6 +26,27 @@ class SeasonPackTests(unittest.TestCase):
         self.assertEqual(reconcile([double],self.unit),{1:double,2:double})
         for bad in (files[:1],files+[Path('Fictional.S01E03.mkv')],files+[files[0]],files[:1]+[Path('Fictional.S02E02.mkv')],[double,files[1]],[Path('Fictional.S01E01-E03.mkv')],[Path('Fictional.S01E01-E02-E03.mkv')],[Path('Fictional.S01E01-E02.S02E02.mkv')],files[:1]+[Path('Fictional.S01E02-03.mkv')]):
             with self.assertRaises(ValueError):reconcile(bad,self.unit)
+    def test_alternate_pack_requires_explicit_scope(self):
+        unit=copy.deepcopy(self.unit)
+        for index,row in enumerate(unit['_pack'],9):
+            row.update(_numberingScheme='alternate',scene={'season':5,'episode':index})
+        release='Fictional.Show.S05E09-E10.720p.WEB-DL'
+        self.assertTrue(pack_identity(release,unit))
+        for other in ('S05.COMPLETE','S05E09-E11','S01E01-E02','S05E09-E10.S06'):
+            self.assertFalse(pack_identity(f'Fictional.Show.{other}.720p',unit))
+        file=Path('Fictional.Show.S05E09-E10.mkv')
+        self.assertEqual(reconcile([file],unit),{1:file,2:file})
+        for changes in ({'episode':4},{'season':2}):
+            ambiguous=copy.deepcopy(unit);ambiguous['_pack'][1].update(changes)
+            self.assertTrue(pack_identity(release,ambiguous))
+            with self.assertRaisesRegex(ValueError,'consecutive'):reconcile([file],ambiguous)
+        reversed_order=copy.deepcopy(unit);reversed_order['_pack'][0]['episode']=2;reversed_order['_pack'][1]['episode']=1
+        with self.assertRaisesRegex(ValueError,'in order'):reconcile([file],reversed_order)
+        for scene in (None,{'season':5,'episode':9}):
+            ambiguous=copy.deepcopy(unit);ambiguous['_pack'][1]['scene']=scene
+            self.assertFalse(pack_identity(release,ambiguous))
+            with self.assertRaises(ValueError):reconcile([file],ambiguous)
+
     def test_single_episode_cannot_be_fulfilled_by_pack(self):
         item={'kind':'tv','title':'Fictional Show'};release={'title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}
         self.assertTrue(assess(release,item,self.unit)['eligible'])
