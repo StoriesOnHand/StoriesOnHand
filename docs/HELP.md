@@ -478,6 +478,21 @@ title in a granted library. Reader age-access improvements are currently on hold
 do not assume per-title filtering in this app automatically protects an external
 reader. Review the native reader's permissions before granting a library.
 
+## Transferring EPUB progress
+
+Open a title's reading choices and expand **Transfer EPUB progress**. Download the
+saved position from one Stories on Hand installation, then select the matching EPUB
+edition on the other installation. Choose the position JSON, preview the section
+and scroll position, then confirm. The new installation must have access to an
+identical copy of the EPUB (up to 128 MiB). If progress already exists for that
+edition, it is kept, even if it was saved after the preview.
+
+The versioned JSON format uses four fields: `format` (`storiesonhand-epub-position-v1`),
+`sha256` (lowercase SHA-256 of the EPUB bytes), `chapter` (zero-based reflow section),
+and `offset` (integer scroll position from 0 to 10000). It contains no book bytes,
+notes, paths or credentials. Kavita and Grimmory exports, PDF pages and comic
+positions are not supported by this format.
+
 ## Importing history
 
 **Import from Seerr** previews old requests using the old server address and API

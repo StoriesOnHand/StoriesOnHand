@@ -965,6 +965,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
 
     from .reader_annotations import register as register_reader_annotations
     register_reader_annotations(app, config, inventory, db, account, authenticated, catalog_item)
+    from .reading_transfer import register as register_reading_transfer
+    register_reading_transfer(app,config,inventory,db,account,authenticated,catalog_item)
 
     def reader_https():
         # The app port belongs behind the trusted HTTPS reverse proxy.
