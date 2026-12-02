@@ -176,6 +176,67 @@ class SubtitleWorkTests(unittest.TestCase):
             self.work.process(self.db,row)
         return search,fetch
 
+    def queue_verified_upgrade(self):
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':14})
+        initial=self.scan()
+        self.run_job(initial)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],1)
+        row=self.db.execute("SELECT * FROM subtitle_job WHERE json_extract(policy,'$.automaticUpgrade')=1").fetchone()
+        original=self.path.with_suffix('.en.srt')
+        self.assertEqual(original.read_bytes(),SRT)
+        better=dict(self.candidate,fileId='verified-fixture',hashMatch=True)
+        return row,original,better
+
+    def test_automatic_verified_upgrade_is_additive_and_not_repeated(self):
+        row,original,better=self.queue_verified_upgrade()
+        upgraded=SRT.replace(b'fictional',b'revised')
+        _,download=self.run_job(row,candidates=[
+            dict(better,fileId='wrong-variant',hearingImpaired=True),dict(better,fileId='unproven',hashMatch=False),better],
+            download=lambda _:upgraded)
+        self.assertEqual(download.call_args.args[0]['fileId'],'verified-fixture')
+        self.assertEqual(original.read_bytes(),SRT)
+        self.assertEqual(self.path.with_suffix('.en.verified.srt').read_bytes(),upgraded)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_verified_upgrade_refuses_changed_baseline_after_provider_wait(self):
+        row,original,better=self.queue_verified_upgrade()
+        edited=SRT.replace(b'fictional',b'user edit')
+        def changed(_):
+            original.write_bytes(edited)
+            return SRT.replace(b'fictional',b'revised')
+        self.run_job(row,candidates=[better],download=changed)
+        self.assertEqual(original.read_bytes(),edited)
+        self.assertFalse(self.path.with_suffix('.en.verified.srt').exists())
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()[0],'failed')
+
+    def test_verified_upgrade_never_overwrites_an_existing_alternate(self):
+        row,original,better=self.queue_verified_upgrade()
+        alternate=self.path.with_suffix('.en.verified.srt')
+        alternate.write_bytes(SRT.replace(b'fictional',b'existing'))
+        self.run_job(row,candidates=[better],download=lambda _:SRT.replace(b'fictional',b'revised'))
+        self.assertEqual(original.read_bytes(),SRT)
+        self.assertEqual(alternate.read_bytes(),SRT.replace(b'fictional',b'existing'))
+
+    def test_verified_upgrade_requires_new_hash_evidence_and_opt_in(self):
+        row,original,better=self.queue_verified_upgrade()
+        _,download=self.run_job(row,candidates=[dict(better,hashMatch=False),dict(better,fileId=self.candidate['fileId'])])
+        download.assert_not_called()
+        self.assertEqual(original.read_bytes(),SRT)
+        self.assertFalse(self.path.with_suffix('.en.verified.srt').exists())
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':0})
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_automatic_upgrade_ignores_unmanaged_and_expired_subtitles(self):
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':2})
+        original=self.path.with_suffix('.en.srt')
+        original.write_bytes(SRT)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+        original.unlink()
+        initial=self.scan()
+        self.run_job(initial)
+        with self.db:self.db.execute("UPDATE subtitle_job SET identity=json_set(identity,'$.managedSubtitle.saved',?)",(time.time()-3*86400,))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
     def test_excluded_provider_file_stays_out_after_rescan(self):
         row=self.scan()
         first=dict(self.candidate,exact=False)

@@ -19,7 +19,7 @@ from .subtitle_languages import subtitle_language,sidecar_codes
 from storiesonhand_core.library import Principal
 from .library_removal import LibraryRemoval, fingerprint, retired
 from .services import ServiceError
-from .subtitle_providers import SubtitleProviders, SubtitleProviderError, movie_hash
+from .subtitle_providers import SubtitleProviders, SubtitleProviderError, MAX_FILE, movie_hash
 from .video_library_actions import VideoLibraryActions
 
 SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
@@ -179,13 +179,19 @@ class Subtitles:
 
     def save(self,db,principal,body,catalog_id=None):
         administrator(db,principal)
-        if not isinstance(body,dict) or set(body)-{'skipMatchingAudio'}!=set(DEFAULTS) or type(body.get('skipMatchingAudio',False)) is not bool or type(body['enabled']) is not bool or type(body['forced']) is not bool or body['hearing'] not in ('any','prefer','exclude'):
+        optional={'skipMatchingAudio'}|({'upgradeDays'} if catalog_id is None else set())
+        if not isinstance(body,dict) or set(body)-optional!=set(DEFAULTS) or type(body.get('skipMatchingAudio',False)) is not bool or type(body['enabled']) is not bool or type(body['forced']) is not bool or body['hearing'] not in ('any','prefer','exclude'):
             raise ValueError('Check the subtitle preferences.')
+        days=body.get('upgradeDays',self.settings(db).get('upgradeDays',0)) if catalog_id is None else 0
+        if type(days) is not int or not 0<=days<=30:
+            raise ValueError('Choose 0 to 30 days for verified subtitle upgrades.')
         supported=set(self.providers.language_catalog.supported())|set(self.settings(db,catalog_id)['languages'])
         if not isinstance(body['languages'],list) or not 1<=len(body['languages'])<=5 or any(not isinstance(v,str) or v not in supported or not re.fullmatch(r'[a-z]{2,3}(?:-[a-z]{2,3})?',v) for v in body['languages']):raise ValueError('Choose one to five subtitle languages.')
         value=dict(body,languages=list(dict.fromkeys(body['languages'])))
         if not value.get('skipMatchingAudio'):
             value.pop('skipMatchingAudio',None)
+        if days:value['upgradeDays']=days
+        else:value.pop('upgradeDays',None)
         with db:
             db.execute('BEGIN IMMEDIATE');administrator(db,principal)
             if catalog_id is not None:
@@ -226,11 +232,37 @@ class Subtitles:
         if fingerprint(path)!=identity['fingerprint']:raise ServiceError('The video changed. Scan this title again before adding subtitles.')
         folders=[Path(r[0]).resolve() for r in db.execute('SELECT path FROM library_folder WHERE kind=?',(item['kind'],))]
         if not any(path.is_relative_to(folder) for folder in folders):raise ServiceError('The video is outside this title’s configured library folders.')
+        if json.loads(row['policy']).get('automaticUpgrade'):
+            master=self.settings(db)
+            if (not master['enabled'] or not self.settings(db,row['catalog_id'],path)['enabled']
+                    or not self.recent_baseline(identity.get('subtitleBaseline'),master.get('upgradeDays',0))):
+                raise ServiceError('Verified subtitle upgrades are disabled or this subtitle is outside the review window.')
         return item,path,guard
 
     @staticmethod
     def target(path,policy,candidate=None):
         return path.with_name(path.stem+'.'+policy['language']+('.forced' if policy['forced'] else '')+('.sdh' if candidate and candidate.get('hearingImpaired') else '')+'.srt')
+
+    @staticmethod
+    def recent_baseline(baseline,days):
+        if not isinstance(baseline,dict) or not days:return False
+        stamp=baseline.get('saved')
+        return type(stamp) in (int,float) and 0<=time.time()-stamp<=days*86400
+
+    def verify_baseline(self,path,policy,baseline,parent=None):
+        original=self.target(path,policy,baseline)
+        source=original.name if parent is not None else original
+        options={'dir_fd':parent} if parent is not None else {}
+        try:
+            if parent is None and original.is_symlink():raise OSError()
+            fd=os.open(source,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0),**options)
+            with os.fdopen(fd,'rb') as stream:
+                info=os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=MAX_FILE:raise OSError()
+                digest=hashlib.sha256(stream.read(MAX_FILE+1)).hexdigest()
+            if digest!=baseline.get('sha256'):raise OSError()
+        except OSError:
+            raise ServiceError('The managed subtitle is missing or has been edited. No upgrade was saved.') from None
 
     @staticmethod
     def existing_sidecar(path,policy):
@@ -277,20 +309,33 @@ class Subtitles:
                 release=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
                 if release:identity['release']=str(json.loads(release[0]).get('title') or path.stem)[:500]
             for language in settings['languages']:
+                job_identity=dict(identity)
                 policy={'language':language,'hearing':settings['hearing'],'forced':settings['forced']}
                 has_sidecar=self.existing_sidecar(path,policy)
                 if upgrade:
                     if automatic or not has_sidecar:continue
                     policy['upgrade']=True
-                elif has_sidecar:existing+=1;continue
+                elif has_sidecar:
+                    existing+=1
+                    days=self.settings(db).get('upgradeDays',0)
+                    if not automatic or not days:continue
+                    normal=db.execute("SELECT identity FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=? AND state='available'",
+                                      (catalog_id,relative,json.dumps(policy,sort_keys=True))).fetchone()
+                    if not normal:continue
+                    known=json.loads(normal['identity']);baseline=known.get('managedSubtitle')
+                    if known.get('fingerprint')!=identity['fingerprint'] or not self.recent_baseline(baseline,days):continue
+                    policy.update(upgrade=True,automaticUpgrade=True)
+                    job_identity['subtitleBaseline']=baseline
                 payload=json.dumps(policy,sort_keys=True)
                 previous=db.execute('SELECT identity,signature,state,message FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=?',(catalog_id,relative,payload)).fetchone()
                 if automatic and previous and previous['signature']==signature and json.loads(previous['identity'])['fingerprint']==identity['fingerprint']:
                     # A sidecar can disappear without the video changing. Keep
                     # the no-rescan behavior for embedded tracks, paused work,
                     # manually skipped matches and jobs with their own retries.
-                    if previous['state']!='available' or previous['message']==EMBEDDED_AVAILABLE:continue
-                identity['scan']=secrets.token_hex(12)
+                    if policy.get('automaticUpgrade'):
+                        if json.loads(previous['identity']).get('subtitleBaseline')==job_identity['subtitleBaseline']:continue
+                    elif previous['state']!='available' or previous['message']==EMBEDDED_AVAILABLE:continue
+                job_identity['scan']=secrets.token_hex(12)
                 administrator(db,principal)
                 if signature!=self.signature(db,catalog_id,path):raise ServiceError('Subtitle preferences changed during the scan. Retry this title.')
                 with db:
@@ -304,7 +349,7 @@ class Subtitles:
                     db.execute('''INSERT INTO subtitle_job(id,actor_id,catalog_id,media,identity,policy,signature,state,message,due,updated)
                         VALUES(?,?,?,?,?,?,?,'queued','Waiting to search for subtitles.',?,?)
                         ON CONFLICT(catalog_id,media,policy) DO UPDATE SET actor_id=excluded.actor_id,identity=excluded.identity,signature=excluded.signature,state='queued',message=excluded.message,candidates='[]',selected=NULL,attempts=0,due=excluded.due,updated=excluded.updated''',
-                        (secrets.token_hex(16),principal.id,catalog_id,relative,json.dumps(identity),payload,signature,time.time(),time.time()))
+                        (secrets.token_hex(16),principal.id,catalog_id,relative,json.dumps(job_identity),payload,signature,time.time(),time.time()))
                     queued+=1
         self.wake.set();self.start()
         return {'queued':queued,'existing':existing,'hasMore':len(contexts)>offset+20,'nextOffset':offset+20}
@@ -356,11 +401,24 @@ class Subtitles:
         with self.engine.video_library_lock,actions._exclusive():
             item,path,guard=self.authorize(db,row);policy=json.loads(row['policy']);target=self.target(path,policy,candidate)
             upgrade=policy.get('upgrade',False)
+            automatic=policy.get('automaticUpgrade',False)
+            media=json.loads(row['identity'])
             if upgrade:
-                if json.loads(row['identity']).get('timingConfirmed') is not True:
+                if not automatic and media.get('timingConfirmed') is not True:
                     raise ServiceError('Review the alternate subtitle before saving it.')
-                mark=hashlib.sha256(content).hexdigest()[:12]
-                target=target.with_name(target.stem+'.alternate-'+mark+target.suffix)
+                digest=hashlib.sha256(content).hexdigest()
+                if automatic:
+                    baseline=media['subtitleBaseline']
+                    if not self.is_verified_upgrade(candidate,baseline) or row['selected']:
+                        raise ServiceError('This alternate is not verified against the same video file and subtitle type.')
+                    if digest==baseline['sha256']:
+                        with db:db.execute("""UPDATE subtitle_job SET state='skipped',message=?,candidates='[]',updated=?
+                            WHERE id=? AND identity=? AND state='downloading'""",
+                            ('The verified release is identical to the existing subtitle.',time.time(),row['id'],row['identity']))
+                        return
+                    target=target.with_name(target.stem+'.verified'+target.suffix)
+                else:
+                    target=target.with_name(target.stem+'.alternate-'+digest[:12]+target.suffix)
             with video_parent(guard.root,row['media']) as (parent,name):
                 options={'dir_fd':parent} if parent is not None else {}
                 target_name=target.name if parent is not None else target
@@ -380,6 +438,7 @@ class Subtitles:
                         if not db.in_transaction:raise ServiceError('The subtitle publication lock was lost. Retry this job.')
                         if upgrade and not self.existing_sidecar(path,policy):
                             raise ServiceError('The original subtitle is no longer present. Scan this title again.')
+                        if automatic:self.verify_baseline(path,policy,baseline,parent)
                         if not upgrade and self.existing_sidecar(path,policy):
                             db.execute("UPDATE subtitle_job SET state='available',message=?,candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
                             return
@@ -387,17 +446,34 @@ class Subtitles:
                             if parent is not None:os.link(stage,target_name,src_dir_fd=parent,dst_dir_fd=parent,follow_symlinks=False)
                             else:os.link(stage,target_name)
                         except FileExistsError:raise ServiceError('A subtitle with this language already exists. It was kept.') from None
-                        db.execute("UPDATE subtitle_job SET state='available',message=?,candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",('Alternate subtitle saved. The original was kept.' if upgrade else 'Subtitle saved alongside its video.',time.time(),row['id'],row['identity']))
+                        if not upgrade and not row['selected'] and candidate['exact'] and not candidate.get('hashMatch'):
+                            media['managedSubtitle']={'sha256':hashlib.sha256(content).hexdigest(),
+                                'hearingImpaired':bool(candidate.get('hearingImpaired')),'saved':time.time(),
+                                'release':list(self.release_key(candidate))}
+                        message=('File-hash-verified alternate saved. The original was kept.' if automatic else
+                                 'Alternate subtitle saved. The original was kept.' if upgrade else 'Subtitle saved alongside its video.')
+                        db.execute("UPDATE subtitle_job SET state='available',identity=?,message=?,candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",
+                                   (json.dumps(media),message,time.time(),row['id'],row['identity']))
                 finally:
                     try:
                         current_stage=os.stat(stage,follow_symlinks=False,**options)
                         if (current_stage.st_dev,current_stage.st_ino)==(stage_stat.st_dev,stage_stat.st_ino):os.unlink(stage,**options)
                     except FileNotFoundError:pass
 
+    def is_verified_upgrade(self,candidate,baseline):
+        return (candidate['exact'] and candidate.get('hashMatch') is True
+                and bool(candidate.get('hearingImpaired'))==baseline['hearingImpaired']
+                and list(self.release_key(candidate))!=baseline['release'])
+
     def process(self,db,row):
         try:
             item,path,guard=self.authorize(db,row);policy=json.loads(row['policy'])
             upgrade=policy.get("upgrade",False)
+            automatic=policy.get('automaticUpgrade',False)
+            if automatic:
+                baseline=json.loads(row['identity'])['subtitleBaseline']
+                with video_parent(guard.root,row['media']) as (parent,_):
+                    self.verify_baseline(path,policy,baseline,parent)
             if not upgrade and self.existing_sidecar(path,policy):
                 with db:db.execute("UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
                 return
@@ -407,6 +483,9 @@ class Subtitles:
                 if not candidate or self.release_key(candidate) in self.excluded(db,row['id']):raise ValueError('Search again before choosing this subtitle.')
             else:
                 identity=self.identity(db,row,path);self.authorize(db,row)
+                if automatic and not identity.get('hash'):
+                    self.fail(db,row,'This file cannot be checked by hash. Its existing subtitle was kept.',86400,state='skipped')
+                    return
                 if (not upgrade and not policy['forced'] and policy['hearing']=='any' and
                         self.settings(db,row['catalog_id'],path).get('skipMatchingAudio') and
                         any(v.get('kind')=='audio' and v['language']==policy['language'] for v in identity['embedded'])):
@@ -430,9 +509,15 @@ class Subtitles:
                     choices.append(dict(candidate,id=secrets.token_hex(12)))
                     if len(choices)==100:break
                 candidates=choices
-                with db:db.execute('UPDATE subtitle_job SET candidates=?,updated=? WHERE id=? AND identity=?',(json.dumps(candidates),time.time(),row['id'],row['identity']))
-                candidate=next((v for v in candidates if v['exact']),None)
-                if upgrade or candidate is None:
+                if automatic:
+                    candidate=next((v for v in candidates if self.is_verified_upgrade(v,baseline)),None)
+                    if candidate is None:
+                        self.fail(db,row,'No better file-hash match yet. The original subtitle was kept.',21600 if partial else 86400)
+                        return
+                else:
+                    with db:db.execute('UPDATE subtitle_job SET candidates=?,updated=? WHERE id=? AND identity=?',(json.dumps(candidates),time.time(),row['id'],row['identity']))
+                    candidate=next((v for v in candidates if v['exact']),None)
+                if upgrade and not automatic or candidate is None:
                     message=('Choose and preview an alternate subtitle. The existing subtitle will stay in place.' if upgrade else 'Choose a release match; timing could not be verified automatically.') if candidates else 'No matching subtitles were found. A later search is scheduled.'
                     if upgrade and not candidates:message='No alternate subtitles were found. Search again when ready.'
                     if partial:message+=' One provider is temporarily unavailable.'
