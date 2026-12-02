@@ -61,7 +61,7 @@ need a compatible external reader.
 Matched CBZ comics offer one-page and vertical-scroll reading. The PDF
 reader renders pages locally in your browser for unprotected files up to 48 MiB.
 It does not run PDF scripts or open links inside the document. CBR remains
-unsupported in the built-in reader. OPDS still offers EPUB downloads only.
+unsupported in the built-in reader.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
 Administrators can read matched library books. Members can read files from
@@ -75,6 +75,9 @@ access to the underlying files.
 For compatible phone apps, go to **Settings → Your account → Phone reading
 apps** over HTTPS. Add a named device and enter the displayed catalog address,
 device username and device password in your reader's OPDS catalog settings.
+The catalog offers matched EPUBs, PDFs up to 48 MiB, and CBZ comics. Your phone
+app must support the file format. Existing reading permissions still apply,
+and OPDS does not sync external reading position or notes.
 This only grants access to permitted EPUBs. It is not your normal password.
 Each device password is shown once, expires after 90 days and can be revoked
 with **Disconnect**. Serve the app behind a trusted HTTPS proxy and keep the

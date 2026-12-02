@@ -15,7 +15,7 @@ manhwa, comics and webtoons from one self-hosted app.
 
 - **Find your next story.** Search across reading and watching, get personal recommendations, and browse completely free public-domain and openly licensed titles.
 - **Request what you want.** Choose individual seasons, movie collections or book series. Follow progress and see what is already in your library.
-- **Read your EPUBs.** Read matched books directly in Stories on Hand, or browse and download them in compatible phone apps using a private OPDS catalog. Kavita and Grimmory remain optional.
+- **Read books and comics.** Open matched EPUB, PDF and CBZ files in Stories on Hand, or browse and download them in compatible phone apps through a private OPDS catalog. Kavita and Grimmory remain optional.
 - **Bring your existing setup.** Connect Plex, Emby or Jellyfin for sign-in and library matching.
 - **Manage acquisition in one place.** Use Prowlarr with SABnzbd or qBittorrent, native quality profiles, naming, folder setup, monitored requests and matched subtitle sidecars.
 - **Show only what you use.** Administrators can show movies and shows only, reading only, or selected media types for everyone. Unused browsing sections disappear; saved data stays intact.
