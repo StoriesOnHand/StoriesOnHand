@@ -214,4 +214,7 @@ class SeasonPacks:
                         release_id=jobs.record_release(child['id'],child_release)
                     jobs.update_in_transaction(child['id'],state='available',progress=100,imported=json.dumps(imported),
                                                selected_release=release_id,message='Ready from a verified season pack.')
-        with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):jobs.update(job['id'],state='expanded',progress=100,message='Season pack imported. All verified episodes are ready.')
+        with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):
+            from storiesonhand_core.release_management import record
+            jobs.update_in_transaction(job['id'],state='expanded',progress=100,message='Season pack imported. All verified episodes are ready.')
+            record(db,job['id'],job['selected_release'],'imported')

@@ -747,7 +747,7 @@ function renderReleases(items){
   const preference=state.releasePreference==='torrent-first'?'Torrents preferred':'Usenet preferred';
   target.innerHTML=`<p class="subtle">${count} meet your profile · ${shown.length} shown · ${preference}</p>`+(shown.length?`<div class="release-list">${shown.map(item=>{
     const canSelect=item.assessment.selectable??item.assessment.identityMatches,current=item.id===state.releaseSelected;
-    return `<article class="release-option"><div><strong>${escape(item.title)}</strong><div class="release-meta"><span>${item.assessment.resolution?item.assessment.resolution+'p':'Reading'}</span><span>${item.size?(item.size/1024**3).toFixed(2)+' GB':'Size unknown'}</span><span>${escape(item.provider)}</span><span>${item.protocol==='usenet'?'Usenet':item.protocol==='torrent'?'Torrent · '+item.seeders+' seeders':'Chapters'}</span></div><p class="${item.assessment.eligible?'release-match':'subtle'}">${current?'Current version · ':''}${item.assessment.eligible?'Recommended match':escape(item.assessment.reasons.join(' · '))}</p></div><button class="secondary" data-select-release="${item.id}" ${!canSelect||current?'disabled':''}>${current?'Current version':!canSelect?'Unavailable':item.assessment.eligible?'Get this version':'Choose anyway'}</button></article>`;
+    return `<article class="release-option"><div><strong>${escape(item.title)}</strong><div class="release-meta"><span>${item.assessment.resolution?item.assessment.resolution+'p':'Reading'}</span><span>${item.size?(item.size/1024**3).toFixed(2)+' GB':'Size unknown'}</span><span>${escape(item.provider)}</span><span>${item.protocol==='usenet'?'Usenet':item.protocol==='torrent'?'Torrent · '+item.seeders+' seeders':'Chapters'}</span></div><p class="${item.assessment.eligible?'release-match':'subtle'}">${current?'Current version · ':''}${item.assessment.eligible?'Recommended match':escape(item.assessment.reasons.join(' · '))}</p></div><div class="release-option-actions"><button class="secondary" data-select-release="${item.id}" ${!canSelect||current?'disabled':''}>${current?'Current version':!canSelect?'Unavailable':item.assessment.eligible?'Get this version':'Choose anyway'}</button>${state.user.admin&&!state.demo&&!item.assessment.releaseBlocked?`<button class="text-button" data-block-release="${item.id}" type="button">Block…</button>`:''}</div></article>`;
   }).join('')}</div>`:`<div class="empty compact"><h3>${items.length?'No copies match this filter':'No copies found yet'}</h3><p>${items.length?'Choose All search results to see why copies were skipped.':'Stories on Hand keeps checking automatically. You can refresh versions whenever you want.'}</p></div>`);
 }
 
@@ -854,7 +854,7 @@ function settingsSections(){
       ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
       ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
       ['audiobooks','Audiobooks','audiobook','Connect and sync audiobook libraries.'],
-      ['blocklist','Blocked titles','shield','Manage titles hidden from discovery.']]],
+      ['blocklist','Blocklists & release history','shield','Review grabs and manage blocked releases or titles.']]],
     ['People & requests',[
       ['users','Users & access','shield','Members, linked accounts and permissions.'],
       ['policies','Request policies','shield','Approvals and request limits.'],
@@ -1450,7 +1450,7 @@ function activityMarkup(data){
   const metrics=[['In progress',count(['searching','expanding','submitting','downloading','downloaded','importing']),'active'],['Waiting',count(['requested','queued','waiting','paused','manual','retrying','monitoring']),'waiting'],['Ready',count(['available','ready']),'ready'],['Needs attention',count(['failed','error','blocked','uncertain']),'attention']];
   const date=value=>{const parsed=new Date(value);return value&&!Number.isNaN(parsed.valueOf())?parsed.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';};
   const actions=data.recentActions||[],enabled=!!data.downloadsEnabled;
-  return `<div class="activity-page">
+  return `<div class="activity-page"><p><a class="secondary" href="/settings/blocklist" data-nav="blocklist">Release history &amp; blocks</a></p>
     <section class="activity-engine" aria-label="Download engine status">
       <div><span class="activity-running ${enabled?'is-running':'is-paused'}">${enabled?'Downloads enabled':'New downloads paused'}</span><p>${enabled?'Requests are being matched to your quality and language preferences.':'Existing downloads and your library stay in place.'}</p></div>
       <button class="secondary" data-engine-toggle="${!enabled}">${enabled?'Pause new downloads':'Resume downloads'}</button>
@@ -1473,14 +1473,19 @@ function activityMarkup(data){
 
 async function communityPage(main,id){
   const view=state.view;
-  const title={watchlist:'Saved for later',issues:'Issues',activity:'Activity & maintenance',blocklist:'Blocked titles'}[view];
-  const shell=content=>['activity','blocklist'].includes(view)?settingsPage(title,view==='activity'?'Follow requests and keep your library up to date.':'Hidden from discovery and new requests. Existing files are kept.',content):intro(title,view==='watchlist'?'Your private watchlist. Saving a title does not request it.':'Report a problem and follow replies. Only you and authorized issue managers see your reports.')+content;
+  const title={watchlist:'Saved for later',issues:'Issues',activity:'Activity & maintenance',blocklist:'Blocklists & release history'}[view];
+  const shell=content=>['activity','blocklist'].includes(view)?settingsPage(title,view==='activity'?'Follow requests and keep your library up to date.':'Keep unwanted titles and specific releases out of future searches.',content):intro(title,view==='watchlist'?'Your private watchlist. Saving a title does not request it.':'Report a problem and follow replies. Only you and authorized issue managers see your reports.')+content;
   main.innerHTML=shell('<p class="subtle">Loading…</p>');
   try{
     const data=await api(view==='watchlist'?'/api/watchlist?page='+(state.requestPage||1):view==='issues'?'/api/issues?state='+(state.issueFilter||'open')+'&page='+(state.requestPage||1):view==='activity'?activityUrl():'/api/admin/'+view);if(id!==state.renderId)return;
     if(view==='watchlist')main.innerHTML=shell((!state.demo&&availableKinds().some(k=>['book','audiobook','manga','manhwa','comic','webtoon'].includes(k))?'<button class="secondary" data-reading-shelves="">My reading shelves</button>':'')+(data.items.length?'<div class="grid">'+data.items.map(card).join('')+'</div>':'<div class="empty"><h2>Keep a few ideas for later</h2><p>Open a title and choose Save for later.</p></div>')+requestPagination(data));
     if(view==='issues')main.innerHTML=shell('<div class="chips">'+['open','resolved','all'].map(value=>`<button class="chip ${(state.issueFilter||'open')===value?'active':''}" data-issue-filter="${value}">${value==='open'?'Open':value==='resolved'?'Resolved':'All issues'}</button>`).join('')+'</div>'+((data.items||[]).map(item=>`<button class="issue-row" data-issue="${item.id}"><span><strong>${escape(item.title)}</strong><small>${escape(data.types[item.type]||item.type)}${state.user.admin&&item.owner?' · '+escape(item.owner):''}</small><span>${escape(item.body.slice(0,160))}</span></span><span class="status">${item.state==='open'?'Open':'Resolved'}</span></button>`).join('')||'<p class="subtle">No issues in this view.</p>')+requestPagination(data));
     if(view==='blocklist')main.innerHTML=shell((data.items||[]).map(item=>`<div class="blocked-row"><span><strong>${escape(item.title)}</strong><small>${labels[item.kind]}</small></span><button class="secondary" data-unblock="${item.id}">Unblock</button></div>`).join('')||'<p class="subtle">No titles are blocked. Administrators can block a title from its details.</p>');
+    if(view==='blocklist'){
+      const content=main.querySelector('.settings-body')||main;
+      if(content.querySelector('.blocked-row'))content.querySelector('.blocked-row').insertAdjacentHTML('beforebegin','<h2>Blocked titles</h2>');
+      const panel=document.createElement('section');panel.className='setup-panel';content.insertBefore(panel,content.querySelector(':scope > .settings-release'));void mountReleaseManagement(panel);
+    }
     if(view==='activity')main.innerHTML=shell(activityMarkup(data));
   }catch(error){if(id===state.renderId)main.innerHTML=shell('<p class="subtle">'+escape(error.message)+'</p>');}
 }
@@ -1664,6 +1669,8 @@ document.addEventListener('click',async event=>{
   const edit=event.target.closest('[data-edit-connection]');
   if(edit){editConnection(edit.dataset.editConnection);return;}
   if(event.target.closest('#test-connection')){await submitConnection(false);return;}
+  const blockRelease=event.target.closest('[data-block-release]');
+  if(blockRelease){const jobId=Number(state.releaseJob),releaseId=Number(blockRelease.dataset.blockRelease),requestId=state.releaseRequest;await reviewReleaseBlock({jobId,releaseId},()=>showReleases(requestId,jobId));return;}
   const selectRelease=event.target.closest('[data-select-release]');
   if(selectRelease){
     if(state.releaseBusy){$('#release-results').innerHTML=`<div class="confirm-dialog"><h3>Switch this download?</h3><p class="subtle">Stories on Hand stops its current download and keeps its files before starting this version. Torrents managed by other apps cannot be stopped here, and completed copies keep seeding.</p><div class="dialog-actions"><button class="secondary" data-releases="${state.releaseRequest}">Keep current version</button><button class="primary" data-confirm-version="${selectRelease.dataset.selectRelease}">Switch version</button></div></div>`;return;}

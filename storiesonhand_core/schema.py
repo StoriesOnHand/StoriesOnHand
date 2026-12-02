@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 5
+LATEST = 6
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -195,6 +195,22 @@ MIGRATIONS: tuple[str, ...] = (
       updated INTEGER NOT NULL CHECK(updated >= 0),
       PRIMARY KEY(user_id, source_key, item_id)
     ) STRICT;
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS release_block (
+      fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint)=64),
+      catalog_id INTEGER NOT NULL, title TEXT NOT NULL, provider TEXT NOT NULL,
+      protocol TEXT NOT NULL, created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS release_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, catalog_id INTEGER NOT NULL,
+      job_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+      title TEXT NOT NULL, provider TEXT NOT NULL, protocol TEXT NOT NULL,
+      event TEXT NOT NULL CHECK(event IN ('grabbed','imported','failed')),
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS release_history_age ON release_history(created_at);
+    CREATE INDEX IF NOT EXISTS release_history_event ON release_history(event,id DESC);
     """,
 )
 

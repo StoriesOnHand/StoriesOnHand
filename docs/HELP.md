@@ -590,6 +590,19 @@ problems**; the other settings sections can stay collapsed.
 
 ## Deletion and blocking
 
+**Blocklists & release history** is in Settings and linked from Activity. Use
+the event filter to review confirmed grabs, completed imports and failed release
+attempts. History starts after the update and keeps at most 5,000 entries for
+90 days. Existing jobs are not backfilled.
+
+Choose **Block…** on a search result or **Block this release…** in history.
+Confirm the preview to exclude that specific result from future grabs. This
+does not hide the title, stop a submitted download or remove a file. Results
+with a different provider or release ID are evaluated separately. To reverse
+it, choose **Blocked releases → Unblock**. An individual job can still skip
+a copy that failed previously.
+
+
 - **Delete request:** remove a request record without removing library files.
 - **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. **Settings → Recycle bin** controls immediate permanent deletion or retention for 1–30 days (initially seven). Retained files can be restored without overwriting an existing filename; they still use disk space until expiry. Retention also covers older copies retired by opt-in upgrades. Changing retention applies to files already retained. See [administrator deletion controls](ADMINISTRATION.md#recycle-bin-and-deletion-retention).
 - **Block title:** hide or prevent the title according to the administrator's blocklist policy. This is different from deleting media while retaining recommendation signals.

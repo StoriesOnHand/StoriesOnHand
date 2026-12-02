@@ -2422,6 +2422,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_library_setup(app,config,db,account,administrator,library_setup)
     from .bulk_library import register as register_bulk_library
     register_bulk_library(app,db,account,administrator,library_setup,engine)
+    from .release_management_routes import register as register_release_management
+    register_release_management(app,db,account,administrator)
     from .onboarding import register as register_onboarding,required as onboarding_required
     register_onboarding(app,config,db,account,administrator,connection_settings,library_setup)
     from .diagnostics import register as register_problems

@@ -5,6 +5,7 @@ from pathlib import Path,PurePosixPath
 from zipfile import ZipFile,BadZipFile
 import json
 import hashlib
+from storiesonhand_core import release_management
 import errno
 import logging
 import traceback
@@ -246,7 +247,10 @@ class Engine:
                     row=db.execute("SELECT value FROM engine_setting WHERE key='worker-lease'").fetchone()
                     if row and float(row[0])>stamp:db.rollback();return
                     db.execute("INSERT INTO engine_setting VALUES('worker-lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(stamp+300),))
+                    prune=stamp>=getattr(self,'release_prune_after',0)
+                    if prune:release_management.prune(db,stamp)
                     db.commit()
+                    if prune:self.release_prune_after=stamp+86400
                 except Exception:db.rollback();raise
                 try:
                     # Claim the lease before any remote selection work; never
@@ -770,6 +774,7 @@ class Engine:
             jobs.update(job['id'],state='searching',message='Finding the best matching copy through Prowlarr')
             expected_state='searching'
             rejected={row[0] for row in db.execute('SELECT fingerprint FROM acquisition_release WHERE job_id=? AND rejected=1',(job['id'],))}
+            rejected.update(release_management.blocked_fingerprints(db))
             releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
             if superseded():return
             jobs.releases(job['id'],releases)
@@ -847,6 +852,7 @@ class Engine:
         release=json.loads(row[0])
         if release.get('baselineOnly'):raise ValueError('This record describes an existing library copy. Search for a new version instead.')
         if row['rejected']:raise ValueError('This version previously failed. Choose a different copy.')
+        if release_management.blocked_release(db,job['id'],release_id):raise ValueError('This release is blocked. Choose a different copy.')
         if time.time()-release['fetched']>3600:raise ValueError('These results expired. Search again.')
         from storiesonhand_core.acquisition import assess
         checked=self.with_profile(db,self.item(db,job))
@@ -888,6 +894,7 @@ class Engine:
                 if delay:
                     hold(jobs,job['id'],delay+'. Stories on Hand checks again automatically.','age',due)
                     return
+            if release_management.blocked_release(db,job['id'],release_id):raise JobChanged('This release was blocked before submission.')
             fresh_release=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job['id'])).fetchone()
             if not fresh_release or fresh_release[1] or fresh_release[0]!=row[0]:raise JobChanged('The release changed. Search again before submitting.')
             if db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]>=2:raise ServiceError('Two downloads are already active.')
@@ -927,7 +934,8 @@ class Engine:
                 if lease and float(lease[0])>time.time():raise ValueError('The download worker is busy. Try again shortly.')
                 if not self.permitted(db,current,self.item(db,current),local_only=True):raise ValueError('Content restrictions prevent recovery of this request.')
                 if identity:
-                    db.execute("UPDATE acquisition_job SET client_id=?,state='downloading',progress=0,message=?,updated=? WHERE id=?",(identity,'Existing download found. Tracking it without submitting again.',now(),job_id));db.commit();self.wake.set()
+                    db.execute("UPDATE acquisition_job SET client_id=?,state='downloading',progress=0,message=?,updated=? WHERE id=?",(identity,'Existing download found. Tracking it without submitting again.',now(),job_id))
+                    release_management.record(db,job_id,job['selected_release'],'grabbed');db.commit();self.wake.set()
                     return {'ok':True,'recovered':True,'message':'Existing download found. Tracking has resumed; nothing was submitted again.'}
                 if confirm_absent:
                     unit=json.loads(current['unit'])
@@ -945,6 +953,7 @@ class Engine:
             if not Jobs(db).enabled():raise ValueError('Resume requests before selecting a version.')
             release=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job_id)).fetchone()
             if not release:raise ValueError('Search again before choosing a version.')
+            if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release is blocked. Choose a different copy.')
             data=json.loads(release[0])
             from storiesonhand_core.acquisition import assess
             data['assessment']=assess(data,self.with_profile(db,self.item(db,job)),json.loads(job['unit']))
@@ -962,6 +971,7 @@ class Engine:
         if not self.permitted(db,job,self.item(db,job)):raise ValueError('Content restrictions prevent this download.')
         candidate=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job_id)).fetchone()
         if not candidate:raise ValueError('Search again before switching.')
+        if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release is blocked. Choose a different copy.')
         release=json.loads(candidate[0])
         from storiesonhand_core.acquisition import assess
         release['assessment']=assess(release,self.with_profile(db,self.item(db,job)),json.loads(job['unit']))
@@ -973,6 +983,7 @@ class Engine:
         if job['state'] in ('downloading','importing'):
             if not replace:raise ValueError('Confirm that you want to stop the current Stories on Hand download first.')
             if job['selected_release']==release_id:raise ValueError('This version is already selected.')
+            if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release was blocked. The current download was kept.')
             self.services.stop_owned(job['client_id'])
             Jobs(db).update(job_id,state='manual',client_id=None)
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()

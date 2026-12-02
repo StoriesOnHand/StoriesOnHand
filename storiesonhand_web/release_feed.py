@@ -7,6 +7,7 @@ content permissions, library inventory, current profiles and language at dispatc
 from contextlib import closing
 from email.utils import parsedate_to_datetime
 import hashlib
+from storiesonhand_core import release_management
 import json
 import threading
 import time
@@ -222,7 +223,7 @@ class ReleaseFeed:
                         if due and soonest is not None and soonest<=due:continue
                         fingerprint=hashlib.sha256((release['provider']+'\0'+release['guid']).encode()).hexdigest()
                         rejected=db.execute('SELECT rejected FROM acquisition_release WHERE job_id=? AND fingerprint=?',(job['id'],fingerprint)).fetchone()
-                        if rejected and rejected[0]:continue
+                        if rejected and rejected[0] or release_management.is_blocked(db,fingerprint):continue
                         db.execute('INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload',(job['id'],fingerprint,json.dumps(release)))
                         inserted+=1
                         if due:
