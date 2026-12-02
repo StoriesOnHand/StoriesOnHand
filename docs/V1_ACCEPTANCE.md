@@ -31,7 +31,7 @@ documented workflows and verify them before marking a target complete.
 
 | Replacement | Open work or verification needed |
 | --- | --- |
-| Sonarr and Radarr | Bulk existing-library moves with recoverable execution. Advanced alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients and filesystems. |
+| Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
 | Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Remaining quota usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
 | Shelfmark and book managers | Broader source/edition coverage, all supported delivery and authentication options, Calibre ecosystem interoperability, and representative unattended author/series upgrades. Keep unsupported formats and authentication methods explicit. |
 | Suwayomi | Replace the remaining external-source workflows using authorized publisher interfaces. Verify source migration and tracker/progress transfer. Test chapter sorting, offline imports, out-of-order updates and recovery without bypassing provider restrictions. |

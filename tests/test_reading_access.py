@@ -17,7 +17,7 @@ from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.library import Library, Principal
 from storiesonhand_core.profiles import Profiles
 from storiesonhand_core.reading_access import ReadingAccess
-from storiesonhand_core.schema import LATEST, apply, version
+from storiesonhand_core.schema import LATEST, MIGRATIONS, apply, version
 from storiesonhand_web import book_reader
 from storiesonhand_web.app import create_app
 
@@ -33,6 +33,32 @@ def epub(path):
 
 
 class SchemaTests(unittest.TestCase):
+    def test_combined_migrations_reconcile_each_previous_schema_eight(self):
+        for origin in ('reader','seerr'):
+            with self.subTest(origin=origin),closing(sqlite3.connect(':memory:')) as db:
+                db.executescript("""PRAGMA foreign_keys=ON;
+                    CREATE TABLE gather_user(id INTEGER PRIMARY KEY);
+                    CREATE TABLE catalog(id INTEGER PRIMARY KEY);
+                    INSERT INTO gather_user VALUES(1);
+                    INSERT INTO catalog VALUES(2);
+                    CREATE TABLE schema_version(id INTEGER PRIMARY KEY,version INTEGER NOT NULL);
+                    INSERT INTO schema_version VALUES(1,8);
+                """)
+                for migration in MIGRATIONS[:7]:db.executescript(migration)
+                if origin=='reader':
+                    db.executescript(MIGRATIONS[7])
+                    db.execute("INSERT INTO imported_reader_notebook VALUES(1,1,2,?,?,'Fictional notebook')",('a'*64,'b'*64))
+                else:
+                    db.executescript(MIGRATIONS[9])
+                    db.execute('DROP TABLE imported_reader_notebook')
+                    db.execute("INSERT INTO imported_video_policy VALUES(1,'{}')")
+                db.commit()
+                self.assertEqual(apply(db),LATEST)
+                self.assertEqual(apply(db),LATEST)
+                self.assertEqual(db.execute('SELECT count(*) FROM imported_reader_notebook').fetchone()[0],int(origin=='reader'))
+                self.assertEqual(db.execute('SELECT count(*) FROM imported_video_policy').fetchone()[0],int(origin=='seerr'))
+                self.assertEqual(db.execute('SELECT count(*) FROM native_audio_position').fetchone()[0],0)
+
     def test_migrations_apply_in_order_and_are_idempotent(self):
         with tempfile.TemporaryDirectory() as directory, closing(
                 sqlite3.connect(Path(directory) / 'gather.sqlite3')) as db:
