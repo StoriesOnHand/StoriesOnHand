@@ -505,3 +505,27 @@ body.cine:not(.cine-rail-pinned) .sidebar:not(:hover):not(:focus-within) .sideba
 .library-import-access{padding:16px;border:1px solid var(--cine-line);border-radius:12px;margin-bottom:24px}.library-access-actions{display:flex;gap:12px;flex-wrap:wrap}.library-write-warning{padding:14px;border:1px solid var(--cine-line);border-radius:10px;margin:12px 0}.library-matching-help{margin-top:18px}.library-matching-help summary{cursor:pointer}
 
 .onboarding-catalog{padding:1.25rem;margin:0 0 1.5rem;border:1px solid rgba(125,166,244,.35);border-radius:14px;background:rgba(94,138,222,.07)}.onboarding-catalog h3{margin:.45rem 0 .8rem}.onboarding-catalog-status{font-weight:700;color:var(--text,#edf3ff)}.onboarding-catalog ol{padding-left:1.3rem;line-height:1.7}.onboarding-catalog li+li{margin-top:.4rem}.onboarding-skip{margin:1rem 0 1.5rem}
+/* In-app EPUB reader and private phone catalog. */
+.book-reader{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:12px;height:min(74dvh,780px);min-height:300px;padding:clamp(17px,3vw,32px);background:var(--cine-panel,#141924)}
+.book-reader header{padding-inline:38px;text-align:center;overflow-wrap:anywhere}
+.book-reader header h2{margin:0;font-size:clamp(17px,3vw,24px);line-height:1.25}
+.book-reader header p,.book-reader [data-book-save]{margin:4px 0 0;color:#bcc7db;font-size:13px}
+.book-reader [data-book-save]:empty{display:none}
+.book-text{min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:12px clamp(10px,4vw,40px);font-family:Georgia,serif;font-size:clamp(17px,2vw,21px);line-height:1.72;color:#e4e8f0;overflow-wrap:anywhere;white-space:pre-line}
+.book-text :is(p,h3,blockquote){margin:0 auto 1em;max-width:68ch}
+.book-text blockquote{border-inline-start:2px solid #647092;padding-inline-start:16px}
+.book-reader nav{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.book-reader nav label{display:flex;align-items:center;gap:7px;color:#c6cfdf;font-size:13px}
+.book-reader nav select{width:auto;min-width:60px}
+.book-other-readers{margin-top:20px}
+.book-other-readers summary{cursor:pointer}
+.book-editions{display:grid;gap:8px;margin-block:18px}
+.book-editions button{text-align:start;display:grid;gap:3px;overflow-wrap:anywhere}
+.reading-devices,.book-device-key{display:grid;gap:12px}
+.reading-devices form{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+.reading-devices form>label{flex:1;min-width:min(100%,200px)}
+.reading-devices label{display:grid;gap:5px}
+.reading-devices ul{padding:0;margin:0;list-style:none}
+.reading-devices li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #ffffff26;overflow-wrap:anywhere}
+.book-device-key{border:1px solid #ffffff38;border-radius:12px;padding:14px}
+@media(max-width:480px){.book-reader{padding:14px;gap:8px;height:min(77dvh,780px)}.book-reader nav .secondary{min-height:40px;padding-inline:9px}.book-reader nav label{gap:4px;font-size:12px}}

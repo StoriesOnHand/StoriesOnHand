@@ -15,7 +15,8 @@ manhwa, comics and webtoons from one self-hosted app.
 
 - **Find your next story.** Search across reading and watching, get personal recommendations, and browse completely free public-domain and openly licensed titles.
 - **Request what you want.** Choose individual seasons, movie collections or book series. Follow progress and see what is already in your library.
-- **Bring your existing setup.** Connect Plex, Emby or Jellyfin for sign-in and library matching; connect Kavita or Grimmory for reading and automatic reader accounts.
+- **Read your EPUBs.** Read matched books directly in Stories on Hand, or browse and download them in compatible phone apps using a private OPDS catalog. Kavita and Grimmory remain optional.
+- **Bring your existing setup.** Connect Plex, Emby or Jellyfin for sign-in and library matching.
 - **Manage acquisition in one place.** Use Prowlarr with SABnzbd or qBittorrent, native quality profiles, naming, folder setup, monitored requests and matched subtitle sidecars.
 - **Show only what you use.** Administrators can show movies and shows only, reading only, or selected media types for everyone. Unused browsing sections disappear; saved data stays intact.
 - **Keep administration separate.** Control approvals and permissions, protect requester identities, and diagnose problems with plain-language error reports.
@@ -77,8 +78,9 @@ its original private settings file with its encryption keys for recovery.
 ## What stays connected
 
 Stories on Hand manages discovery, requests and acquisition. **Keep Prowlarr,
-your download clients, Plex/Emby/Jellyfin and your reading servers.** It does not
-include those services or provide media subscriptions.
+your download clients and Plex/Emby/Jellyfin.** The built-in reader covers EPUB
+text. Keep external reading servers for formats and workflows you still use.
+Stories on Hand does not provide media subscriptions.
 
 Native subtitle management supports Gestdown, OpenSubtitles and SubDL, with timing
 previews for new SRT downloads. Movie requests can specify a cut; reviewed catalog
