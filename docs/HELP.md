@@ -557,8 +557,20 @@ that cannot be read in full is skipped and reported. You can also opt in to
 copying the manually blocked titles available from Seerr. Those blocks affect
 everyone on this Stories on Hand instance. Blocks generated from Seerr's tag
 rules are not imported. If a list item is removed in Stories on Hand, repeating
-the same import does not add it back. The import does not start downloads,
-modify existing media or change account permissions.
+the same import does not add it back. The import does not start downloads or
+modify existing media.
+
+For verified non-admin matches, optionally apply the displayed video request
+rules. Movie and TV/anime limits apply in addition to local limits, and HD
+and 4K can have different request and approval rules. Existing local limits,
+account roles and media access stay intact. Finite imported TV/anime limits
+count seasons, including one-off episode requests, and require a specific
+selection with future monitoring turned off. A limit with no reset period is
+shown as a lifetime limit. Historical Seerr requests do not
+carry over prior quota consumption. Administrator and user-management
+privileges, quota exemptions, and incomplete or unmatched rules do not
+transfer. Inspect or remove imported rules for a member in **Settings →
+Request policies**.
 
 Shelfmark uses a separate local import procedure, described below. Keep old
 applications and their data until you have verified your own migration. Never

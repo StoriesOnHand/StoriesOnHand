@@ -18,6 +18,59 @@ class RequestPolicyTests(unittest.TestCase):
     def configure(self,limit=0,approval=False):
         value=copy.deepcopy(policy.DEFAULT);value['weeklyLimits']['book']=limit;value['approvalRequired']=approval
         policy.save(self.db,self.admin,0,value)
+    def test_imported_rules_are_additive_and_share_series_quota(self):
+        from storiesonhand_core.imported_video_policy import add,source_policy
+        from storiesonhand_core.schema import apply
+        apply(self.db)
+        quotas={'movieQuotaLimit':None,'movieQuotaDays':None,'globalMovieQuotaLimit':2,'globalMovieQuotaDays':7,
+                'tvQuotaLimit':1,'tvQuotaDays':3}
+        self.assertIsNone(source_policy(2,quotas))
+        self.assertIsNone(source_policy(8,quotas))
+        self.assertIsNone(source_policy(32,dict(quotas,tvQuotaDays='3')))
+        imported=source_policy(32|256|4096|131072,quotas)
+        self.assertEqual(imported['quotas']['movie'],{'limit':2,'days':7})
+        self.assertFalse(add(self.db,1,imported))
+        with self.db:
+            self.assertTrue(add(self.db,2,imported))
+            self.assertFalse(add(self.db,2,source_policy(0,quotas)))
+        movie,tv,anime=[self.library.catalog(kind=k,provider='fixture',provider_id=k,title=k) for k in ('movie','tv','anime')]
+        self.configure(approval=True)
+        self.assertEqual(policy.state(self.db,self.library.request(self.member,movie)),'pending')
+        with self.assertRaises(PermissionError):self.library.request(self.member,movie,variant='4k')
+        self.configure()
+        first={'mode':'selected','seasons':[1],'knownMax':2,'futureSeasons':False}
+        second=dict(first,seasons=[2])
+        request_id=self.library.request(self.member,tv,season_policy=first)
+        self.assertEqual(policy.state(self.db,request_id),'pending')
+        policy.decide(self.db,self.admin,request_id,'approved')
+        with self.assertRaisesRegex(PermissionError,'review additions'):
+            self.library.request(self.member,tv,season_policy=second)
+        from storiesonhand_core.seasons import SeasonRequests
+        self.assertEqual(SeasonRequests(self.db).get(request_id),first)
+        with self.assertRaisesRegex(ValueError,'3-day series limit'):
+            self.library.request(self.member,anime,variant='4k',season_policy=first)
+        with self.assertRaisesRegex(ValueError,'Choose specific seasons'):
+            self.library.request(self.member,anime,variant='4k',season_policy={'mode':'all','includeSpecials':True})
+        with self.assertRaisesRegex(ValueError,'Choose specific seasons'):
+            self.library.request(self.member,anime,variant='4k')
+        self.assertTrue(policy.allowed(self.db,self.library.request(self.member,self.items[0])))
+        self.assertTrue(policy.allowed(self.db,self.library.request(self.admin,movie,variant='4k')))
+
+    def test_imported_season_budget_counts_scope_not_episode_count(self):
+        from storiesonhand_core.imported_video_policy import add,source_policy
+        from storiesonhand_core.schema import apply
+        apply(self.db)
+        imported=source_policy(32|512,{'movieQuotaLimit':0,'tvQuotaLimit':2,'tvQuotaDays':5})
+        comic,series,anime=[self.library.catalog(kind=k,provider='fixture',provider_id=k,title=k) for k in ('comic','tv','anime')]
+        with self.db:self.assertTrue(add(self.db,2,imported))
+        scope={'mode':'selected','seasons':[],'knownMax':3,'futureSeasons':False,'episodes':{'1':[1,2,3]}}
+        self.library.request(self.member,series,season_policy=scope)
+        self.library.request(self.member,series,season_policy=dict(scope,episodes={'1':[4],'2':[1]}))
+        self.assertEqual(self.db.execute('SELECT sum(seasons) FROM imported_series_budget').fetchone()[0],2)
+        with self.assertRaisesRegex(ValueError,'5-day series limit'):
+            self.library.request(self.member,anime,season_policy=dict(scope,seasons=[0],episodes={}))
+        self.library.request(self.member,comic)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
     def test_4k_approval_and_pending_capacity(self):
         value=copy.deepcopy(policy.DEFAULT)
         value.update(approve4k=True,pendingLimit=1)

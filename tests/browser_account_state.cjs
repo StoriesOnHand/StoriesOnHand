@@ -207,26 +207,31 @@ test('closed palette starts no search and an old network error cannot replace a 
   assert.equal(nodes.get('#cine-palette-status').textContent,'');assert.equal(palette.results[0].item.title,'New fixture');
 });
 
-test('member policy cannot reset during save or submit while reset is pending',async()=>{
+test('member policy save, reset and imported-rule removal cannot overlap',async()=>{
  const source=fs.readFileSync(path.join(staticRoot,'app.js'),'utf8');
  const start=source.indexOf('async function requestPolicySettings(');
  const submitHandler=source.indexOf("document.addEventListener('submit'",start);
  const chunk=source.slice(start,source.indexOf("document.addEventListener('click'",submitHandler));
  const data={settings:{approvalRequired:false,weeklyLimits:{book:2},periodDays:{book:30}},users:[{id:2,name:'Member'}],hasOverride:true};
- const scope={value:'2',disabled:false,addEventListener(){},dispatchEvent(){}},submit={disabled:false},field={};
+ const scope={value:'2',disabled:false,addEventListener(){},dispatchEvent(){}},submit={disabled:false},field={},imported={};
  const listeners={},doc={},form={id:'request-policy-form',isConnected:true,elements:{userId:scope,approval:{checked:false},approve4k:{checked:false},pendingLimit:{value:'0'}},
    matches:s=>s.includes('#request-policy-form'),addEventListener:(type,fn)=>{listeners[type]=fn;},
-   querySelector:s=>s==='#policy-fields'?field:submit,
+   querySelector:s=>s==='#policy-fields'?field:s==='#imported-policy-fields'?imported:submit,
    querySelectorAll:s=>s.includes('days-')?[{name:'days-book',value:'30'}]:[{name:'limit-book',value:'2'}]};
  const writes=[];let complete;
- const context={state:{renderId:8},labels:{book:'Books'},escape:String,settingsPage:()=>'',toast:()=>{},Event:class {},
+ let confirmed=true;
+ const context={state:{renderId:8},labels:{book:'Books'},escape:String,settingsPage:()=>'',toast:()=>{},Event:class {},window:{confirm:()=>confirmed},
   $:selector=>selector==='#request-policy-form'?form:{},document:{addEventListener:(type,fn)=>{doc[type]=fn;}},
   api:async(url,options)=>{if(!options)return data;writes.push(JSON.parse(JSON.stringify(options.body)));return new Promise(resolve=>{complete=()=>resolve(data);});}};
  vm.runInNewContext(chunk+';this.mount=requestPolicySettings;',context);
  await context.mount({},8);
- const click={target:{closest:()=>({disabled:false})}},submission={target:form,preventDefault(){}};
- const first=doc.submit(submission);await listeners.click(click);
+ const clickFor=selector=>({target:{closest:s=>s===selector?{disabled:false}:null}});
+ const click=clickFor('[data-use-default]'),remove=clickFor('[data-remove-imported-policy]'),submission={target:form,preventDefault(){}};
+ const first=doc.submit(submission);await listeners.click(click);await listeners.click(remove);
  assert.equal(writes.length,1);assert.equal(writes[0].settings.periodDays.book,30);complete();await first;
  const second=listeners.click(click);await doc.submit(submission);
  assert.equal(writes.length,2);assert.deepEqual(writes[1],{userId:2,useDefault:true});complete();await second;
+ confirmed=false;await listeners.click(remove);assert.equal(writes.length,2);
+ confirmed=true;const third=listeners.click(remove);await doc.submit(submission);await listeners.click(click);
+ assert.equal(writes.length,3);assert.deepEqual(writes[2],{userId:2,removeImportedVideoPolicy:true});complete();await third;
 });
