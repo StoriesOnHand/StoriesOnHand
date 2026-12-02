@@ -158,9 +158,12 @@ class SeerrSource:
         for user,flags in permission_candidates:
             if time.monotonic()<deadline:
                 try:
-                    policy=imported_video_policy.source_policy(flags,self.get(f"user/{user['id']}/settings/main"))
+                    policy=imported_video_policy.source_policy(flags,self.get(f"user/{user['id']}/quota"),effective=True)
                 except ServiceError:
                     policy=None
+                    if time.monotonic()<deadline:
+                        try:policy=imported_video_policy.source_policy(flags,self.get(f"user/{user['id']}/settings/main"))
+                        except ServiceError:pass
                 if policy is not None:
                     user['videoPolicy']=policy
                     continue

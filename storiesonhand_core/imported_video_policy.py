@@ -4,22 +4,30 @@ import time
 
 
 # Wire values, not roles in Stories on Hand. TV also includes anime here.
-def source_policy(permissions, settings):
+def source_policy(permissions, settings, *, effective=False):
     if type(permissions) is not int or not 0 <= permissions < 2**31:
         return None
     if permissions & (2 | 8) or not isinstance(settings, dict):
         return None
     quotas = {}
     for kind, prefix in (('movie', 'Movie'), ('series', 'Tv')):
-        names = (prefix.lower() + 'QuotaLimit', prefix.lower() + 'QuotaDays')
-        limit, days = (settings.get(name) for name in names)
-        if limit is None:
-            if days is not None:
+        if effective:
+            group=settings.get(prefix.lower())
+            if (not isinstance(group,dict) or type(group.get('used')) is not int
+                    or group['used']<0 or type(group.get('restricted')) is not bool):
                 return None
-            limit, days = (settings.get('global' + prefix + 'Quota' + field) for field in ('Limit', 'Days'))
+            # A real Seerr unlimited quota omits both limit and period.
+            limit,days=group.get('limit',0),group.get('days',0)
+        else:
+            names = (prefix.lower() + 'QuotaLimit', prefix.lower() + 'QuotaDays')
+            limit, days = (settings.get(name) for name in names)
+            if limit is None:
+                if days is not None:
+                    return None
+                limit, days = (settings.get('global' + prefix + 'Quota' + field) for field in ('Limit', 'Days'))
         if type(limit) is not int or not 0 <= limit <= 10000:
             return None
-        if limit and (type(days) is not int or not 1 <= days <= 365):
+        if limit and (type(days) is not int or not 0 <= days <= 365):
             return None
         quotas[kind] = {'limit': limit, 'days': days if limit else 0}
     modes = {}
@@ -71,9 +79,10 @@ def check(db, owner_id, policy, catalog_kinds, counts, variant, stamp, scoped_se
                 raise ValueError('Choose specific seasons or episodes for your imported series limit.')
             continue
         used = db.execute("SELECT count(*) FROM request_budget WHERE owner_id=? AND kind='movie' AND created>?",
-                          (owner_id, stamp-days*86400)).fetchone()[0]
+                          (owner_id, stamp-days*86400 if days else 0)).fetchone()[0]
         if used+count > limit:
-            raise ValueError(f'This request exceeds your imported {days}-day {group} limit.')
+            window=f'{days}-day' if days else 'lifetime'
+            raise ValueError(f'This request exceeds your imported {window} {group} limit.')
     return requires_review
 
 
@@ -93,7 +102,8 @@ def reserve_seasons(db, owner_id, quota, previous, selection, *, existing_whole)
         return
     stamp = time.time()
     used = db.execute('SELECT coalesce(sum(seasons),0) FROM imported_series_budget WHERE owner_id=? AND created>?',
-                      (owner_id,stamp-days*86400)).fetchone()[0]
+                      (owner_id,stamp-days*86400 if days else 0)).fetchone()[0]
     if used+count>limit:
-        raise ValueError(f'This request exceeds your imported {days}-day series limit of {limit} seasons.')
+        window=f'{days}-day' if days else 'lifetime'
+        raise ValueError(f'This request exceeds your imported {window} series limit of {limit} seasons.')
     db.execute('INSERT INTO imported_series_budget VALUES(?,?,?)',(owner_id,stamp,count))

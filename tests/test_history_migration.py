@@ -137,8 +137,8 @@ class SourceTests(unittest.TestCase):
             'settings/jellyfin':{'serverID':'fictional-emby'},'settings/plex':{},
             'blocklist':{'pageInfo':{'results':1},'results':[{'tmdbId':81,'mediaType':'tv'}]},
             'user/9/watchlist':{'page':1,'totalResults':1,'totalPages':1,'results':[{'mediaType':'movie','tmdbId':10}]},
-            'user/9/settings/main':{'email':'fictional@example.invalid','globalMovieQuotaLimit':3,'globalMovieQuotaDays':7,
-                                    'tvQuotaLimit':0,'tvQuotaDays':0},
+            'user/9/quota':{'email':'fictional@example.invalid','movie':{'limit':3,'days':7,'used':2,'remaining':1,'restricted':False},
+                            'tv':{'used':0,'restricted':False}},
         }
         with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture','permissions':32}] if route=='user' else []):
             data=client.snapshot()
@@ -146,6 +146,8 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([(x['type'],x['tmdbId']) for x in data['blocklist']],[('tv','81')])
         self.assertEqual([(x['userId'],x['tmdbId']) for x in data['watchlist']],[(9,'10')])
         self.assertEqual(data['users'][0]['videoPolicy']['quotas']['movie'],{'limit':3,'days':7})
+        self.assertEqual(data['users'][0]['videoPolicy']['quotas']['series'],{'limit':0,'days':0})
+        self.assertNotIn('remaining',json.dumps(data))
         self.assertNotIn('fictional@example.invalid',json.dumps(data))
         get.assert_any_call('blocklist',take=100,skip=0,filter='manual')
 
