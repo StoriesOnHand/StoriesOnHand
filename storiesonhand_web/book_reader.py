@@ -20,38 +20,42 @@ MAX_CHAPTER = 4 * 1024 * 1024
 MAX_BOOK = 2 * 1024 * 1024 * 1024
 MAX_SPINE = 2500
 ROOTS = {'existing_root': '/existing', 'library_root': '/library', 'test_library': '/testing'}
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS book_position(
-    owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
-    catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,
-    edition TEXT NOT NULL, chapter INTEGER NOT NULL, offset INTEGER NOT NULL,
-    PRIMARY KEY(owner_id,catalog_id,edition)
-)
-"""
-
-
 def candidates(config, inventory, db, identity, item, principal):
+    """EPUB files this principal may open. Age and a title deny are decided in can_read."""
     if item['kind'] != 'book':
+        return {}
+    from storiesonhand_core.reading_access import ReadingAccess
+    access = ReadingAccess(db)
+    gate = access.gate(principal, item, identity)
+    if gate == 'denied':
         return {}
     roots = {key: Path(config.get('engine', {}).get(key, default)).resolve()
              for key, default in ROOTS.items()}
-    # Matching a file for discovery must not silently grant download access to
-    # an existing library. Until there are native folder grants, members may
-    # read only a file they already have permission to get through their request.
-    paths = [(roots[k], Path(path)) for path in inventory.matches(item)[:120]
-             for k in ('existing_root', 'library_root')] if principal.is_admin else []
-    rows = db.execute("""SELECT j.imported FROM acquisition_job j WHERE j.catalog_id=?
+    # Inventory matches are visible to administrators, a per-title allow, and
+    # members who hold a folder grant. Own-request files are added separately.
+    paths = []
+    if gate == 'title' or access.has_grant(principal.id):
+        for value in inventory.matches(item)[:120]:
+            file = Path(value)
+            for key in ('existing_root', 'library_root'):
+                paths.append((roots[key], file, False))
+    own_only = gate != 'title' and not access.has_grant(principal.id)
+    rows = db.execute("""SELECT j.imported,
+                      EXISTS(SELECT 1 FROM job_subscription s JOIN request r ON r.id=s.request_id
+                             WHERE s.job_id=j.id AND r.owner_id=?)
+                      FROM acquisition_job j WHERE j.catalog_id=?
                       AND j.state='available' AND j.detached=0
                       AND (? OR EXISTS (SELECT 1 FROM job_subscription s JOIN request r ON r.id=s.request_id
                                        WHERE s.job_id=j.id AND r.owner_id=?))
-                      ORDER BY j.id DESC LIMIT 30""", (identity,principal.is_admin,principal.id))
-    for (payload,) in rows:
+                      ORDER BY j.id DESC LIMIT 30""",
+                      (principal.id, identity, 0 if own_only else 1, principal.id))
+    for payload, owned in rows:
         data = json.loads(payload or '{}')
         key = 'existing_root' if data.get('existing') else 'library_root' if data.get('root') == 'library' else 'test_library'
         root = roots[key]
-        paths.extend((root, root / path) for path in data.get('files', [])[:40])
+        paths.extend((root, root / relative, bool(owned)) for relative in data.get('files', [])[:40])
     matches = {}
-    for root, path in paths:
+    for root, path, owned in paths:
         if len(matches) >= 12:
             break
         if path.suffix.lower() != '.epub' or not path.is_relative_to(root):
@@ -66,6 +70,8 @@ def candidates(config, inventory, db, identity, item, principal):
         except (OSError, RuntimeError):
             continue
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_BOOK:
+            continue
+        if not access.can_read(principal, item, identity, path=path, from_own_job=owned, gate=gate):
             continue
         edition = edition_key(path, info)
         matches[edition] = (root, relative)

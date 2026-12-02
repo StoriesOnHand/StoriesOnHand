@@ -55,9 +55,13 @@ recommendations or hide titles you have already requested.
 On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
-Administrators can read matched library books. Members can access files they
-already have permission to get through their own requests. Catalog visibility
-by itself does not grant access to the underlying files.
+Administrators can read matched library books. Members can read files from
+their own requests. An administrator can also grant a reading folder, or allow
+or deny one title, under Settings → Library folders → Shared reading access.
+A folder grant or a title allow never overrides that member's age limit,
+category limit, or a title deny. Removing a grant or an allow signs that
+member's phone reading apps out. Catalog visibility by itself does not grant
+access to the underlying files.
 
 For compatible phone apps, go to **Settings → Your account → Phone reading
 apps** over HTTPS. Add a named device and enter the displayed catalog address,

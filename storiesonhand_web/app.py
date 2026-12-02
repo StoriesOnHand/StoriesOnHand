@@ -34,6 +34,8 @@ from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.languages import LanguagePreferences,LANGUAGES,MODES
 from .availability import Availability
 from storiesonhand_core.content_policy import ContentPolicies
+from storiesonhand_core.reading_access import ReadingAccess
+from storiesonhand_core.schema import apply as apply_schema
 from storiesonhand_core.media_types import MediaTypes,type_visible
 from .directory import UserDirectory
 from .connections import ConnectionSettings
@@ -107,9 +109,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         connection.executescript(REMOVAL_SCHEMA)
         connection.executescript(READER_ACCOUNT_SCHEMA)
         ContentPolicies(connection)
-        connection.execute('CREATE TABLE IF NOT EXISTS taste_feedback(user_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,value INTEGER NOT NULL CHECK(value IN (-1,1)),PRIMARY KEY(user_id,catalog_id))')
-        connection.execute('CREATE TABLE IF NOT EXISTS request_state(request_id INTEGER PRIMARY KEY REFERENCES request(id),state TEXT NOT NULL,origin TEXT NOT NULL)')
-        connection.execute('CREATE TABLE IF NOT EXISTS owner_session(token_hash TEXT PRIMARY KEY,created REAL NOT NULL,seen REAL NOT NULL)')
+        apply_schema(connection)
         # Changing the owner password in settings signs out every owner session.
         fingerprint=hashlib.sha256(('storiesonhand-owner-password\0'+str(owner.get('password_hash',''))).encode()).hexdigest()
         stored=connection.execute("SELECT value FROM engine_setting WHERE key='owner-password-fingerprint'").fetchone()
@@ -157,6 +157,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             g.accounts = Accounts(g.db,owner)
             g.auth_sessions = AuthSessions(g.db,config['session_secret'])
             g.content_policies=ContentPolicies(g.db)
+            apply_schema(g.db)
         return g.db
 
     def job_service():
@@ -849,7 +850,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if not choices:
             return jsonify(result)
         # Multiple files may represent different editions. Don't merge their progress.
-        db().execute(book_reader.SCHEMA)
         progress={row['edition']:row for row in db().execute(
             'SELECT edition,chapter,offset FROM book_position WHERE owner_id=? AND catalog_id=?',
             (account().id,identity))}
@@ -872,7 +872,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             offset=request.json.get('offset')
             if set(request.json)!={'offset'} or type(offset) is not int or not 0<=offset<=10000:
                 raise ValueError('Choose a valid reading position.')
-            db().execute(book_reader.SCHEMA)
             with db():
                 db().execute("""INSERT INTO book_position VALUES(?,?,?,?,?)
                         ON CONFLICT(owner_id,catalog_id,edition) DO UPDATE SET
@@ -892,7 +891,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @authenticated
     def reading_devices():
         connection=db()
-        connection.execute(opds.SCHEMA)
         user=account().id
         now=int(time.time())
         if request.method=='GET':
@@ -928,7 +926,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if not auth or auth.type!='basic' or not opds.DEVICE.fullmatch(auth.username or '') or not opds.TOKEN.fullmatch(auth.password or ''):
             return None
         connection=db()
-        connection.execute(opds.SCHEMA)
         device=connection.execute('SELECT owner_id,digest FROM reader_device WHERE id=? AND expires>?',
                                   (auth.username,int(time.time()))).fetchone()
         if not device or not hmac.compare_digest(device['digest'],opds.digest(auth.password)):
@@ -1553,15 +1550,19 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def download_history_file(identity,fingerprint):
         row=owned_request(identity)
         if row is None:return jsonify(message='Request not found.'),404
+        item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
         for path in history_paths(row):
             if hmac.compare_digest(hashlib.sha256(str(path).encode()).hexdigest(),fingerprint):
+                if not ReadingAccess(db()).can_read(account(),item,row['catalog_id'],path=path,request_owner=True):
+                    return jsonify(message='File unavailable.'),404
                 return send_file(path,as_attachment=True,conditional=True,download_name=path.name)
         return jsonify(message='File unavailable.'),404
 
     @app.get('/api/requests/<int:identity>/files/<int:job_id>/<int:position>')
     @authenticated
     def download_file(identity,job_id,position):
-        if owned_request(identity) is None:return jsonify(message='Request not found.'),404
+        owned=owned_request(identity)
+        if owned is None:return jsonify(message='Request not found.'),404
         row=db().execute("SELECT j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.id=? AND j.state='available' AND j.detached=0",(identity,job_id)).fetchone()
         if not row:return jsonify(message='File not ready.'),404
         data=json.loads(row[0] or '{}');files=data.get('files',[])
@@ -1569,6 +1570,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         root=Path(config['engine']['existing_root'] if data.get('existing') else config['engine']['library_root'] if data.get('root')=='library' else config['engine']['test_library']).resolve()
         path=(root/files[position]).resolve()
         if not path.is_relative_to(root) or not path.is_file():return jsonify(message='File unavailable.'),404
+        item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(owned['catalog_id'],)).fetchone()[0])
+        if not ReadingAccess(db()).can_read(account(),item,owned['catalog_id'],path=path,request_owner=True):
+            return jsonify(message='File unavailable.'),404
         return send_file(path,as_attachment=True,conditional=True,download_name=path.name)
 
     @app.get('/api/admin/settings')
@@ -2308,6 +2312,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return record['identity'] if record else None
     register_plex_watchlist(app,watchlist_sync,account,authenticated,watchlist_identity)
     watchlist_sync.start()
+    from .reading_access_routes import register as register_reading_access
+    register_reading_access(app,db,account,administrator)
     from .native_reading_routes import register as register_native_reading
     register_native_reading(app,config,catalogs,searches,db,account,administrator,authenticated,filter_content,remember,mature_allowed)
     from .administration import register as register_administration
