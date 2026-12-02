@@ -222,6 +222,22 @@ class PagedMoveTests(unittest.TestCase):
         self.assertEqual([tuple(row) for row in self.db.execute('SELECT * FROM request ORDER BY id')], requests_before)
         self.assertEqual(json.loads(self.db.execute("SELECT value FROM engine_setting WHERE key='recycle-retention'").fetchone()['value'])['retentionDays'], 14)
 
+    def test_preview_does_not_cancel_a_queued_move(self):
+        self.allow()
+        original = self.source / 'Title.txt'
+        original.write_bytes(b'fictional source')
+        first = self.preview()
+        identity = self.moves.claim(self.db, self.actor, first['planId'], 'Movies')
+        self.assertEqual(self.moves.status(self.db, self.actor, identity)['state'], 'executing')
+        second = self.preview()
+        self.assertNotEqual(second['planId'], identity)
+        self.assertEqual(self.moves.status(self.db, self.actor, identity)['state'], 'executing')
+        self.assertEqual(original.read_bytes(), b'fictional source')
+        self.assertFalse((self.destination / original.name).exists())
+        result = self.moves.run_claimed(self.db, self.actor, identity)
+        self.assertEqual(result['state'], 'complete')
+        self.assertEqual((self.destination / original.name).read_bytes(), b'fictional source')
+
     def test_playback_guard_refuses_before_changing_files(self):
         self.allow()
         movie = self.source / 'playing.mkv'
