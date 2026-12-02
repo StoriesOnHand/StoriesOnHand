@@ -840,6 +840,16 @@ a candidate, preview its cues and save a separate SRT. The original remains in p
 Player support for picking up an alternate automatically varies; select it manually
 if necessary.
 
+For automatic checks, set **Look back for verified subtitle upgrades** to
+1–30 days under **Settings → Subtitles**. The default is off. This checks
+unchanged SRTs that this version downloaded automatically using a release-name
+match. A different subtitle must match the actual video file hash and the
+same caption type. Stories on Hand saves it as a separate `.verified.srt`
+alternate, never replaces the current file, and checks that the original has
+not changed before publication. Existing and manually downloaded tracks are
+not eligible. Automatic search and acquisition must both be enabled. Pick the
+verified track in your player if it keeps using the original.
+
 For different languages on one movie or series, open its **More** menu and choose
 **Subtitle preferences**. Use **Use folder or server defaults** to inherit the defaults
 again. Automatic checks require the server-wide automatic search setting.

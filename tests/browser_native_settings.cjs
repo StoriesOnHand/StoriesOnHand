@@ -76,9 +76,10 @@ test('searching subtitle languages preserves other selections and saves exact re
  list.listeners.change({target:{dataset:{subtitleLanguage:'ko'},checked:true}});
  search.value='pt-br';search.listeners.input();list.listeners.change({target:{dataset:{subtitleLanguage:'pt-br'},checked:true}});
  assert.match(f.node('#subtitle-selected-languages').innerHTML,/English/);assert.match(f.node('#subtitle-selected-languages').innerHTML,/Korean/);
- const form=f.node('#subtitle-preferences');form.elements={enabled:{checked:false},hearing:{value:'prefer'},forced:{checked:false}};
+ assert.match(f.root.innerHTML,/name="upgradeDays"/);
+ const form=f.node('#subtitle-preferences');form.elements={enabled:{checked:false},hearing:{value:'prefer'},forced:{checked:false},upgradeDays:{value:'14'}};
  await form.listeners.submit({preventDefault(){},currentTarget:form});
- const saved=calls.find(call=>call.options?.method==='POST');assert.deepEqual(Array.from(saved.options.body.languages),['en','ko','pt-br']);assert.equal(saved.options.body.hearing,'prefer');
+ const saved=calls.find(call=>call.options?.method==='POST');assert.deepEqual(Array.from(saved.options.body.languages),['en','ko','pt-br']);assert.equal(saved.options.body.hearing,'prefer');assert.equal(saved.options.body.upgradeDays,14);
 });
 
 test('subtitle language selection cap and empty validation survive search changes',async()=>{
