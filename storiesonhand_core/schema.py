@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 6
+LATEST = 7
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -211,6 +211,15 @@ MIGRATIONS: tuple[str, ...] = (
     ) STRICT;
     CREATE INDEX IF NOT EXISTS release_history_age ON release_history(created_at);
     CREATE INDEX IF NOT EXISTS release_history_event ON release_history(event,id DESC);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS seerr_list_import (
+      source TEXT NOT NULL,
+      list_kind TEXT NOT NULL CHECK(list_kind IN ('watchlist','blocklist')),
+      source_user_id INTEGER NOT NULL, media_type TEXT NOT NULL,
+      tmdb_id TEXT NOT NULL,
+      PRIMARY KEY(source,list_kind,source_user_id,media_type,tmdb_id)
+    ) STRICT;
     """,
 )
 

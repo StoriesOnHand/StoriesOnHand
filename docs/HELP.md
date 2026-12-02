@@ -475,10 +475,17 @@ reader. Review the native reader's permissions before granting a library.
 ## Importing history
 
 **Import from Seerr** previews old requests using the old server address and API
-access. Inspect matched and unmatched accounts before confirming. Verified linked
-server identities provide evidence; a matching name alone does not link people.
-Matched history preserves dates and season choices and avoids repeated imports.
-Importing history does not start downloads automatically.
+access. Review and select verified Plex, Jellyfin or Emby account matches. A
+matching name or email alone does not link people. Matched history preserves
+dates and season choices and avoids repeated imports.
+
+Include watchlists for selected accounts when Seerr returns them. A watchlist
+that cannot be read in full is skipped and reported. You can also opt in to
+copying the manually blocked titles available from Seerr. Those blocks affect
+everyone on this Stories on Hand instance. Blocks generated from Seerr's tag
+rules are not imported. If a list item is removed in Stories on Hand, repeating
+the same import does not add it back. The import does not start downloads,
+modify existing media or change account permissions.
 
 Shelfmark uses a separate local import procedure, described below. Keep old
 applications and their data until you have verified your own migration. Never

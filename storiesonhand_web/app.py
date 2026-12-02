@@ -1686,7 +1686,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
 
     @app.post('/api/admin/migration/seerr/<plan>/start')
     @administrator
-    def import_history(plan):return jsonify(migration.start(account().id,plan)),202
+    def import_history(plan):return jsonify(migration.start(account().id,plan,request.get_json(silent=True))),202
 
     @app.get('/api/admin/migration/seerr/<plan>')
     @administrator

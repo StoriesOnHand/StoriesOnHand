@@ -116,7 +116,7 @@ class SourceTests(unittest.TestCase):
 
     def test_source_key_and_sensitive_user_fields_never_enter_snapshot(self):
         key=secrets.token_urlsafe(20);source_client=SeerrSource('https://old.example.invalid',key)
-        def get(path,**kwargs):return {'auth/me':{'permissions':2},'status':{},'settings/plex':{'machineId':'server'},'settings/jellyfin':{}}[path]
+        def get(path,**kwargs):return {'auth/me':{'permissions':2},'status':{},'settings/plex':{'machineId':'server'},'settings/jellyfin':{}}.get(path,{})
         private_password=secrets.token_urlsafe(18)
         users=[{'id':1,'plexId':42,'username':'Reader','password':private_password,'plexToken':key,'email':'ignored@example.invalid'}]
         request=source();request.update(media={'tmdbId':10,'status':5},requestedBy={'id':1})
@@ -129,6 +129,31 @@ class SourceTests(unittest.TestCase):
         for client in clients:
             with patch.object(client,'get',side_effect=lambda path,**kw:{'permissions':2} if path=='auth/me' else {}),patch.object(client,'pages',return_value=[]):sources.append(client.snapshot()['source'])
         self.assertEqual(sources[0],sources[1]);self.assertNotIn(key,sources[0])
+
+    def test_current_emby_identity_and_list_payload_contract(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        documents={
+            'status':{},'auth/me':{'permissions':2},'settings/main':{'mediaServerType':3},
+            'settings/jellyfin':{'serverId':'fictional-emby'},'settings/plex':{},
+            'blocklist':{'pageInfo':{'results':1},'results':[{'tmdbId':81,'mediaType':'tv'}]},
+            'user/9/watchlist':{'page':1,'totalResults':1,'totalPages':1,'results':[{'mediaType':'movie','tmdbId':10}]},
+        }
+        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture'}] if route=='user' else []):
+            data=client.snapshot()
+        self.assertEqual(data['users'][0]['identities'],[{'provider':'emby','server_id':'fictional-emby','remote_id':'fixture'}])
+        self.assertEqual([(x['type'],x['tmdbId']) for x in data['blocklist']],[('tv','81')])
+        self.assertEqual([(x['userId'],x['tmdbId']) for x in data['watchlist']],[(9,'10')])
+        get.assert_any_call('blocklist',take=100,skip=0,filter='manual')
+
+    def test_losing_a_watchlist_page_cannot_import_the_partial_list(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        def get(path,**params):
+            if path=='blocklist':return {'pageInfo':{'results':0},'results':[]}
+            if params['page']==1:return {'page':1,'totalPages':2,'totalResults':2,'results':[{'tmdbId':1,'type':'movie'}]}
+            raise ServiceError('Not available')
+        with patch.object(client,'get',side_effect=get):result=client.optional_lists([{'id':3,'identities':[{}]}])
+        self.assertEqual(result['watchlist'],[])
+        self.assertIn('skipped',result['warnings'][0])
 
     def test_source_requires_admin_and_redacts_connection_errors(self):
         client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
@@ -195,6 +220,59 @@ class MigrationWebTests(unittest.TestCase):
         with closing(service.connect()) as db:payload=db.execute('SELECT payload FROM history_plan').fetchone()[0]
         self.assertNotIn(b'Reader',payload)
         with self.assertRaises(ValueError):service.status(2,preview['planId'])
+
+    def test_reviewed_import_preserves_lists_without_touching_permissions_or_jobs(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('emby','fixture-server','remote',2)")
+            db.execute('UPDATE gather_user SET can_request=0 WHERE id=2')
+        data={'source':'fixture','users':[{'id':9,'name':'Reader','identities':[{'provider':'emby','server_id':'fixture-server','remote_id':'remote'}]}],
+              'rows':[source(userId=9)],'watchlist':[{'userId':9,'type':'movie','tmdbId':'10'}],
+              'blocklist':[{'userId':None,'type':'movie','tmdbId':'11'}],'warnings':[]}
+        for attempt in range(2):
+            with patch('storiesonhand_web.migration.SeerrSource.snapshot',return_value=json.loads(json.dumps(data))):
+                preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+            self.assertEqual(preview['accounts'][0]['sourceId'],9)
+            self.assertEqual(preview['blocklist'],1)
+            with self.assertRaises(ValueError):service.start(1,preview['planId'],{'sourceAccounts':[2],'watchlist':True,'blocklist':True})
+            with patch('storiesonhand_web.migration.threading.Thread'):
+                service.start(1,preview['planId'],{'sourceAccounts':[9],'watchlist':True,'blocklist':True})
+            with patch.object(service,'metadata',side_effect=lambda key:dict(item(),providerId=key[1],ref='tmdb:movie:'+key[1])):
+                service.run(preview['planId'])
+            result=service.status(1,preview['planId'])
+            self.assertEqual(result['status'],'completed')
+            self.assertEqual(result['result']['watchlistAdded'],1-attempt)
+            self.assertEqual(result['result']['blocksAdded'],1-attempt)
+            with closing(service.connect()) as db,db:
+                self.assertEqual(db.execute('SELECT can_request FROM gather_user WHERE id=2').fetchone()[0],0)
+                self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+                self.assertEqual(db.execute('SELECT owner_id FROM request').fetchone()[0],2)
+                if not attempt:
+                    self.assertEqual(db.execute('SELECT user_id FROM watchlist').fetchone()[0],2)
+                    self.assertEqual(db.execute('SELECT ref FROM blocked_title').fetchone()[0],'tmdb:movie:11')
+                    db.execute('DELETE FROM watchlist');db.execute('DELETE FROM blocked_title')
+                else:
+                    self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
+                    self.assertIsNone(db.execute('SELECT 1 FROM blocked_title').fetchone())
+
+    def test_review_does_not_follow_a_changed_local_account_match(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        data={'source':'fixture','users':[{'id':9,'name':'Reader','identities':[{'provider':'plex','server_id':'fixture','remote_id':'remote'}]}],
+              'rows':[source(userId=9)],'watchlist':[{'userId':9,'type':'movie','tmdbId':'10'}],'blocklist':[]}
+        with patch.object(SeerrSource,'snapshot',return_value=data):
+            plan=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))['planId']
+        with patch('storiesonhand_web.migration.threading.Thread'):
+            service.start(1,plan,{'sourceAccounts':[9],'watchlist':True,'blocklist':False})
+        with closing(service.connect()) as db,db:
+            db.execute("UPDATE media_identity SET user_id=1 WHERE provider='plex'")
+        with patch.object(service,'metadata',return_value=item()):service.run(plan)
+        result=service.status(1,plan)['result']
+        self.assertEqual((result['unmatchedRecords'],result['listSkipped']),(1,1))
+        with closing(service.connect()) as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM request').fetchone())
+            self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
 
     def test_background_import_can_be_repeated_without_jobs(self):
         service=HistoryMigration(self.config,Catalog(self.config))
