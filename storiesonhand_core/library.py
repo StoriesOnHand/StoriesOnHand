@@ -222,7 +222,7 @@ class Library:
             if stored.get('nativeMigration'):
                 for key in ('nativeMigration','nativeSource','cover'):metadata[key]=stored.get(key)
                 metadata['requiresMature']=bool(stored.get('requiresMature') or metadata.get('requiresMature'))
-            for key in ('seriesRef','seriesPosition','wantedEdition','editions','nativeSource','requiresMature'):
+            for key in ('seriesRef','seriesPosition','wantedEdition','editions','nativeSource','requiresMature','sourceMaturity','sourceMaturityProvider'):
                 if metadata.get(key) is None and stored.get(key) is not None:metadata[key]=stored[key]
             if kind in ('movie','tv','anime') and stored.get('usRatingChecked') and not metadata.get('usRatingChecked'):
                 # Search cards lack certification details. They must not erase

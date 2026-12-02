@@ -154,6 +154,10 @@ class NativeReading:
               'year':attributes.get('year') or '','rating':0,'language':'en','categories':[kind],'nativeSource':{'source':'mangadex','url':url,'key':key},
               'sourceBindings':[],'requiresMature':attributes.get('contentRating')=='erotica','readingFormat':'Pages','catalogComplete':False,
               'publicationStatus':str(attributes.get('status') or 'unknown').upper()}
+        classification=attributes.get('contentRating')
+        if classification in ('safe','suggestive','erotica','pornographic'):
+            item.update(sourceMaturity='adult' if classification in ('erotica','pornographic') else classification,
+                        sourceMaturityProvider='MangaDex')
         item['destination']=destination(item);return item
 
     def resolve(self,url,allow_mature=False):

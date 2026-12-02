@@ -5,6 +5,14 @@ import hashlib
 KINDS=('movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon')
 MOVIE={'G':0,'PG':1,'PG-13':2,'R':3,'NC-17':4}
 TV={'TV-Y':0,'TV-G':0,'TV-Y7':1,'TV-Y7-FV':1,'TV-PG':2,'TV-14':3,'TV-MA':4}
+VIDEO=('movie','tv','anime')
+
+
+def video_certification(item):
+    scale=MOVIE if item['kind']=='movie' else TV
+    values=item.get('usRatings')
+    raw=values if isinstance(values,(list,tuple)) and values else [item.get('certification')]
+    return max((value for value in raw if isinstance(value,str) and value in scale),key=scale.get,default=None)
 
 
 class ContentPolicies:
@@ -63,20 +71,27 @@ class ContentPolicies:
 
     def permits(self,policy,item):
         if not self.categories_allowed(policy,item):return False
-        if item.get('kind') not in ('movie','tv','anime') and (item.get('requiresMature') or item.get('isAdult')) and not policy.get('matureSources'):return False
-        if item['kind'] in ('movie','tv','anime'):
+        if item.get('kind') not in VIDEO and (item.get('requiresMature') or item.get('isAdult') or item.get('sourceMaturity')=='adult') and not policy.get('matureSources'):return False
+        if item['kind'] in VIDEO:
             scale=MOVIE if item['kind']=='movie' else TV
             cap=policy['movieRating'] if item['kind']=='movie' else policy['tvRating']
+            if policy['age'] is not None:
+                review=self.reviewed_age(item,inherit=False)
+                if review is not None and review>policy['age']:return False
             if not cap:return True
-            ratings=item.get('usRatings') or ([item['certification']] if item.get('certification') else [])
-            known=[scale[value] for value in ratings if value in scale]
-            return bool(known) and max(known)<=scale[cap]
+            rating=video_certification(item)
+            return rating is not None and scale[rating]<=scale[cap]
         reading_age=policy['age']
         categories=set(item.get('categories',[]))|{item['kind']}
         if reading_age is None and 'manhwa' in categories and policy.get('movieRating'):
             reading_age={'G':0,'PG':10,'PG-13':13,'R':17,'NC-17':18}[policy['movieRating']]
         if reading_age is None:return True
+        age=self.reviewed_age(item)
+        return age is not None and age<=reading_age
+
+    def reviewed_age(self,item,inherit=True):
         row=self.db.execute('SELECT min_age FROM title_audience WHERE ref=?',(item['ref'],)).fetchone()
+        if row is not None or not inherit:return row[0] if row is not None else None
         series=item.get('seriesRef')
         if row is None and not series and self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog'").fetchone():
             parts=item['ref'].split(':',2)
@@ -85,7 +100,16 @@ class ContentPolicies:
                 if stored:series=json.loads(stored[0]).get('seriesRef')
         if row is None and series:
             row=self.db.execute('SELECT min_age FROM title_audience WHERE ref=?',(series,)).fetchone()
-        return row is not None and row[0]<=reading_age
+        return row[0] if row is not None else None
+
+    def rating_details(self,item):
+        video=item['kind'] in VIDEO
+        rating=video_certification(item) if video else None
+        return {'certification':rating,'ratingSource':'TMDB' if rating and item.get('provider')=='tmdb' else None,
+                'ratingRegion':'US' if rating else None,
+                'minimumAge':self.reviewed_age(item,inherit=not video),
+                'sourceMaturity':item.get('sourceMaturity') if not video else None,
+                'sourceMaturityProvider':item.get('sourceMaturityProvider') if not video else None}
 
     def categories_allowed(self,policy,item):
         # A hidden category also applies when an overlapping title appears elsewhere.
@@ -94,8 +118,10 @@ class ContentPolicies:
         return categories.issubset(policy['allowedKinds'])
 
     def audience(self,ref,min_age):
-        if type(min_age) is not int or not 0<=min_age<=21:raise ValueError('Choose a minimum reading age from 0 to 21.')
-        with self.db:self.db.execute('INSERT INTO title_audience VALUES(?,?) ON CONFLICT(ref) DO UPDATE SET min_age=excluded.min_age',(ref,min_age))
+        if min_age is not None and (type(min_age) is not int or not 0<=min_age<=21):raise ValueError('Choose a minimum age from 0 to 21, or clear the review.')
+        with self.db:
+            if min_age is None:self.db.execute('DELETE FROM title_audience WHERE ref=?',(ref,))
+            else:self.db.execute('INSERT INTO title_audience VALUES(?,?) ON CONFLICT(ref) DO UPDATE SET min_age=excluded.min_age',(ref,min_age))
 
     def merge(self,target,sources):
         policies=[self.get(identity) for identity in [target,*sources]]

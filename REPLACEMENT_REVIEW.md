@@ -112,6 +112,9 @@ Existing native administrators retain independent privileges. See
 
 ## Remaining work for a complete replacement
 
+See the [1.0 acceptance checklist](docs/V1_ACCEPTANCE.md) for the full
+manager-by-manager release gates.
+
 1. **Readers.** Add configurable folder access, faithful EPUB rendering and contents, PDF and CBZ/mobile
    chapter readers, bookmarks and notes, and opt-in migration of shelves and
    progress. Test real Android/iOS OPDS apps. Add external progress or e-reader

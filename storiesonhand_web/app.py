@@ -835,7 +835,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
-        return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
                        collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
@@ -1782,22 +1782,99 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         reader_worker.trigger.set()
         return jsonify(ok=True,message='Reader libraries approved for this account.')
 
-    @app.post('/api/admin/catalog/<int:identity>/audience')
+    @app.route('/api/admin/catalog/<int:identity>/audience',methods=['GET','POST'])
     @administrator
     def title_audience(identity):
         row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
         if not row:return jsonify(message='Title not found.'),404
         item=json.loads(row[0])
-        if item['kind'] in ('movie','tv','anime'):raise ValueError('Use the US video rating for movies and shows.')
+        if request.method=='GET':
+            from .inventory import COMIC_AGE_RATINGS
+            hints=sorted({entry['comicAgeRating'] for entry in inventory.entries(item)
+                          if entry.get('comicAgeRating') in COMIC_AGE_RATINGS}) if item['kind'] in ('comic','manga','manhwa','webtoon') else []
+            return jsonify(**g.content_policies.rating_details(item),
+                           titleMinimumAge=g.content_policies.reviewed_age(item,inherit=False),
+                           comicInfoRatings=hints,
+                           plexConnected=bool(config.get('media_providers',{}).get('plex',{}).get('server_id')
+                                              and config.get('user_directory',{}).get('plex',{}).get('token')))
+        if set(request.json)-{'minimumAge','scope'} or 'minimumAge' not in request.json or request.json.get('scope','title') not in ('title','series'):
+            raise ValueError('Choose a title or verified book series and a minimum age.')
         reference=item['ref']
         if request.json.get('scope')=='series':
             reference=item.get('seriesRef')
-            if not reference or not any(option['ref']==reference and option['type']=='book_series' for option in collection_catalog.options(item)):
+            if item['kind'] not in ('book','audiobook') or not reference or not any(option['ref']==reference and option['type']=='book_series' for option in collection_catalog.options(item)):
                 raise ValueError('This title has no verified book series.')
         try:g.content_policies.audience(reference,request.json.get('minimumAge'))
         except ValueError as error:return jsonify(message=str(error)),400
         with db():g.accounts.audit(account().id,'title-audience-reviewed',{'catalogId':identity})
-        return jsonify(ok=True,message='Reading audience saved. This is an administrator review, not an official US video rating.')
+        return jsonify(ok=True,message='Audience review saved. Provider ratings were kept.')
+
+    @app.get('/api/admin/catalog/<int:identity>/audience/nfo')
+    @administrator
+    def audience_nfo(identity):
+        from xml.etree import ElementTree as ET
+        from storiesonhand_core.content_policy import video_certification,VIDEO
+        row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row:return jsonify(message='Title not found.'),404
+        item=json.loads(row[0])
+        if item['kind'] not in VIDEO or item.get('provider')!='tmdb':
+            raise ValueError('Only a verified movie or show rating can be exported.')
+        certification=video_certification(item)
+        tmdb=str(item.get('providerId',''))
+        if not certification or not re.fullmatch(r'[1-9][0-9]{0,12}',tmdb) or not item.get('usRatingChecked'):
+            raise ValueError('Refresh this title to get a verified US certificate before exporting.')
+        node=ET.Element('movie' if item['kind']=='movie' else 'tvshow')
+        title=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]','',item['title'])
+        ET.SubElement(node,'title').text=title
+        ET.SubElement(node,'tmdbid').text=tmdb
+        ET.SubElement(node,'mpaa').text=certification
+        return send_file(BytesIO(ET.tostring(node,encoding='utf-8',xml_declaration=True)),
+                         mimetype='application/xml',as_attachment=True,download_name='audience-preview.nfo')
+
+    def audience_server_sync(kind,identity,provider):
+        from . import audience_sync as sync
+        from itsdangerous import BadSignature,URLSafeTimedSerializer
+        if (kind=='title' and provider!='plex') or (kind=='member' and provider not in ('jellyfin','emby')):
+            raise ValueError('Automatic handoff is not available for this server and operation.')
+        slot=[kind,identity,provider,account().id]
+        signer=URLSafeTimedSerializer(secret_key=config['session_secret'],salt='storiesonhand-audience-handoff-v1')
+        expected=None
+        if request.method=='POST':
+            if set(request.json)!={'preview'} or not isinstance(request.json['preview'],str) or len(request.json['preview'])>1200:
+                raise ValueError('Preview this handoff first.')
+            try:
+                proof=signer.loads(request.json['preview'],max_age=180)
+            except BadSignature:
+                raise ValueError('This preview has expired. Preview the handoff again.') from None
+            if not isinstance(proof,list) or len(proof)!=5 or proof[:4]!=slot:
+                raise ValueError('This preview does not match the selected handoff.')
+            expected=proof[4]
+        if kind=='title':
+            row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+            if not row:return jsonify(message='Title not found.'),404
+            item=json.loads(row[0])
+        else:
+            target=g.accounts.get(identity)
+            if not target or target['is_admin'] or target['disabled']:
+                raise ValueError('Choose an active non-administrator profile.')
+        with sync.Server(config,provider) as server:
+            server.verify()
+            plan=sync.plex_title(server,inventory,item) if kind=='title' else sync.linked_policy(server,db(),identity,g.content_policies.get(identity))
+            if expected is None:
+                return jsonify(server=sync.SERVER_LABELS[provider],changes=plan[0],preview=signer.dumps([*slot,plan[1]]))
+            if not isinstance(expected,str) or not hmac.compare_digest(expected,plan[1]):
+                return jsonify(message='The plan changed before it could be sent. Preview it again.'),409
+            message=sync.apply_plex_title(server,plan) if kind=='title' else sync.apply_linked_policy(server,plan)
+        with db():g.accounts.audit(account().id,'audience-handoff-confirmed',{'targetType':kind,'targetId':identity,'provider':provider})
+        return jsonify(ok=True,message=message)
+
+    @app.route('/api/admin/catalog/<int:identity>/audience/sync/<provider>',methods=['GET','POST'])
+    @administrator
+    def sync_title_audience(identity,provider):return audience_server_sync('title',identity,provider)
+
+    @app.route('/api/admin/users/<int:identity>/audience/sync/<provider>',methods=['GET','POST'])
+    @administrator
+    def sync_member_audience(identity,provider):return audience_server_sync('member',identity,provider)
 
     @app.post('/api/admin/users/sync')
     @administrator
