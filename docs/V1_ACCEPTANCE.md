@@ -22,6 +22,28 @@ and playback sync. Scope version-specific, plug-in and subscription-dependent
 upstream workflows in the acceptance inventory rather than claiming support
 for an unavailable provider or undocumented API.
 
+## Open acceptance work by replacement
+
+Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
+implementation and fixture tests. The backlog below is a minimum release gate,
+not an exhaustive parity claim. Inventory each supported upstream release's
+documented workflows and verify them before marking a target complete.
+
+| Replacement | Open work or verification needed |
+| --- | --- |
+| Sonarr and Radarr | Bulk existing-library moves with recoverable execution. Advanced alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients and filesystems. |
+| Seerr | Compare migrated request permissions and quota behavior against supported Seerr installations. Remaining quota usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
+| Shelfmark and book managers | Broader source/edition coverage, all supported delivery and authentication options, Calibre ecosystem interoperability, and representative unattended author/series upgrades. Keep unsupported formats and authentication methods explicit. |
+| Suwayomi | Replace the remaining external-source workflows using authorized publisher interfaces. Verify source migration and tracker/progress transfer. Test chapter sorting, offline imports, out-of-order updates and recovery without bypassing provider restrictions. |
+| Kavita and Grimmory | Third-party progress, annotation and shelf migration, broader native reader format and accessibility coverage, mobile and e-reader interoperability, device sync and upgrade checks. Test restricted identities against the reader and OPDS independently. |
+| Bazarr | Expand provider and language profile coverage. Implement and verify safe subtitle upgrades, OCR, transcription and translation as applicable to the upstream version. Test history, forced/HI language preferences, blacklist and restore with real subtitle files. |
+| Audiobookshelf workflows | Verify library metadata and chapter edits, progress migration, and fill native playback, offline access and cross-device listening gaps before retiring the audiobook server. |
+
+Fixture and live integration results are separate gates. A feature is not
+considered verified just because it has a page, a connector, or a passing
+mocked test. Use documented behavior and protocol contracts as references
+without copying another application's implementation.
+
 ## Audience and permissions release gate
 
 - Keep official certification, country, provider advisories, local age review

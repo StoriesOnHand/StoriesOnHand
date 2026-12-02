@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 7
+LATEST = 8
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -219,6 +219,12 @@ MIGRATIONS: tuple[str, ...] = (
       source_user_id INTEGER NOT NULL, media_type TEXT NOT NULL,
       tmdb_id TEXT NOT NULL,
       PRIMARY KEY(source,list_kind,source_user_id,media_type,tmdb_id)
+    ) STRICT;
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS imported_video_policy (
+      owner_id INTEGER PRIMARY KEY REFERENCES gather_user(id) ON DELETE CASCADE,
+      settings TEXT NOT NULL
     ) STRICT;
     """,
 )

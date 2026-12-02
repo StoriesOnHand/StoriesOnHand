@@ -303,7 +303,15 @@ class Library:
                 # Schema creation stays in the same transaction as the initial request.
                 self.db.execute(TV_SCOPE_SCHEMA)
                 scopes=SeasonRequests(self.db)
-                scopes.merge(identity,season_policy,existing_whole=bool(existing and scopes.get(identity) is None))
+                prior=scopes.get(identity)
+                whole=bool(existing and prior is None)
+                changed=scopes.merge(identity,season_policy,existing_whole=whole)
+                if existing and changed!=(prior if not whole else {'mode':'all','includeSpecials':False}):
+                    from .imported_video_policy import read as imported_policy
+                    from .request_policy import state as approval_state
+                    overlay=imported_policy(self.db,principal.id) if not principal.is_admin else None
+                    if overlay and overlay['modes']['series'][variant]=='review' and approval_state(self.db,identity)!='pending':
+                        raise PermissionError('An administrator must review additions to this existing request.')
             if chapter_selection is not None:
                 item = json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()[0])
                 chapter_scope.save(self.db, identity, item, chapter_selection, existing=bool(existing))

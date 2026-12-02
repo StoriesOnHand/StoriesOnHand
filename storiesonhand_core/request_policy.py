@@ -1,6 +1,7 @@
 """Transactional request budgets and approval decisions, independent of downloads."""
 import json
 import time
+from . import imported_video_policy
 
 KINDS=('movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon')
 DEFAULT={'approvalRequired':False,'approve4k':False,'pendingLimit':0,'weeklyLimits':{kind:0 for kind in KINDS},'periodDays':{kind:7 for kind in KINDS}}
@@ -60,13 +61,20 @@ def reserve(db,principal,catalog_ids,*,variant='standard',edition='any'):
     An administrator requesting for themselves is exempt, not a member bypass.
     """
     identities=list(dict.fromkeys(catalog_ids));pending=[];counts={};stamp=time.time()
+    overlay=imported_video_policy.read(db,principal.id) if not principal.is_admin else None
+    kinds=set()
     for identity in identities:
-        if db.execute('SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(principal.id,identity,variant,edition)).fetchone():continue
+        existing=db.execute('SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(principal.id,identity,variant,edition)).fetchone()
+        if existing and not overlay:continue
         row=db.execute('SELECT kind FROM catalog WHERE id=?',(identity,)).fetchone()
         if not row:raise ValueError('Choose cataloged titles before requesting.')
+        kinds.add(row[0])
+        if existing:continue
         pending.append((identity,row[0]));counts[row[0]]=counts.get(row[0],0)+1
     policy=settings(db,principal.id)
     approval = not principal.is_admin and (policy['approvalRequired'] or (variant=='4k' and policy['approve4k']))
+    if overlay:
+        approval=imported_video_policy.check(db,principal.id,overlay,kinds,counts,variant,stamp) or approval
     if approval and pending and policy['pendingLimit']:
         outstanding=db.execute("""SELECT count(*) FROM request_approval a JOIN request r ON r.id=a.request_id
             WHERE r.owner_id=? AND a.state='pending'""",(principal.id,)).fetchone()[0]

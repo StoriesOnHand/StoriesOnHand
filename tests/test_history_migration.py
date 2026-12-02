@@ -134,15 +134,19 @@ class SourceTests(unittest.TestCase):
         client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
         documents={
             'status':{},'auth/me':{'permissions':2},'settings/main':{'mediaServerType':3},
-            'settings/jellyfin':{'serverId':'fictional-emby'},'settings/plex':{},
+            'settings/jellyfin':{'serverID':'fictional-emby'},'settings/plex':{},
             'blocklist':{'pageInfo':{'results':1},'results':[{'tmdbId':81,'mediaType':'tv'}]},
             'user/9/watchlist':{'page':1,'totalResults':1,'totalPages':1,'results':[{'mediaType':'movie','tmdbId':10}]},
+            'user/9/settings/main':{'email':'fictional@example.invalid','globalMovieQuotaLimit':3,'globalMovieQuotaDays':7,
+                                    'tvQuotaLimit':0,'tvQuotaDays':0},
         }
-        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture'}] if route=='user' else []):
+        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture','permissions':32}] if route=='user' else []):
             data=client.snapshot()
         self.assertEqual(data['users'][0]['identities'],[{'provider':'emby','server_id':'fictional-emby','remote_id':'fixture'}])
         self.assertEqual([(x['type'],x['tmdbId']) for x in data['blocklist']],[('tv','81')])
         self.assertEqual([(x['userId'],x['tmdbId']) for x in data['watchlist']],[(9,'10')])
+        self.assertEqual(data['users'][0]['videoPolicy']['quotas']['movie'],{'limit':3,'days':7})
+        self.assertNotIn('fictional@example.invalid',json.dumps(data))
         get.assert_any_call('blocklist',take=100,skip=0,filter='manual')
 
     def test_losing_a_watchlist_page_cannot_import_the_partial_list(self):
@@ -273,6 +277,36 @@ class MigrationWebTests(unittest.TestCase):
         with closing(service.connect()) as db:
             self.assertIsNone(db.execute('SELECT 1 FROM request').fetchone())
             self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
+
+    def test_video_policy_requires_opt_in_and_is_removable_only_by_admin(self):
+        from storiesonhand_core.imported_video_policy import source_policy,read
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+            db.execute('UPDATE gather_user SET can_request=0 WHERE id=2')
+        policy=source_policy(32,{'movieQuotaLimit':1,'movieQuotaDays':7,'tvQuotaLimit':0,'tvQuotaDays':0})
+        data={'source':'fixture','users':[{'id':9,'name':'Reader','videoPolicy':policy,
+              'identities':[{'provider':'plex','server_id':'fixture','remote_id':'remote'}]}],
+              'rows':[],'watchlist':[],'blocklist':[]}
+        for enabled in (False,True):
+            with patch.object(SeerrSource,'snapshot',return_value=json.loads(json.dumps(data))):
+                preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+            self.assertEqual(preview['accounts'][0]['videoPolicy'],policy)
+            with patch('storiesonhand_web.migration.threading.Thread'):
+                service.start(1,preview['planId'],{'sourceAccounts':[9],'watchlist':False,'blocklist':False,'permissions':enabled})
+            service.run(preview['planId'])
+            self.assertEqual(service.status(1,preview['planId'])['result']['policiesAdded'],int(enabled))
+            with closing(service.connect()) as db:
+                self.assertEqual(read(db,2),policy if enabled else None)
+                self.assertEqual(db.execute('SELECT can_request FROM gather_user WHERE id=2').fetchone()[0],0)
+        for actor,code in ((2,403),(1,200)):
+            with self.client.session_transaction(base_url='https://gather.test') as session:
+                session.clear()
+            self.login(actor)
+            response=self.client.post('/api/admin/request-policy',base_url='https://gather.test',
+                json={'userId':2,'removeImportedVideoPolicy':True},headers={'X-CSRF-Token':'fixture'})
+            self.assertEqual(response.status_code,code)
+        with closing(service.connect()) as db:self.assertIsNone(read(db,2))
 
     def test_background_import_can_be_repeated_without_jobs(self):
         service=HistoryMigration(self.config,Catalog(self.config))

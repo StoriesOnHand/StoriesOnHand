@@ -2210,9 +2210,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def admin_request_policy():
         from storiesonhand_core.request_policy import settings,check_scope
+        from storiesonhand_core.imported_video_policy import read as imported_policy
         identity=int(request.args.get('userId','0'))
         check_scope(db(),identity)
-        return jsonify(hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
+        return jsonify(importedVideoPolicy=imported_policy(db(),identity),hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
 
     @app.post('/api/admin/request-policy')
     @administrator
@@ -2229,6 +2230,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not connection.execute('SELECT 1 FROM gather_user WHERE id=? AND is_admin=1 AND disabled=0 AND merged_into IS NULL',(principal.id,)).fetchone():
                 raise PermissionError('Administrator access is required.')
             check_scope(connection,identity)
+            if set(body)=={'userId','removeImportedVideoPolicy'} and identity and body['removeImportedVideoPolicy'] is True:
+                connection.execute('DELETE FROM imported_video_policy WHERE owner_id=?',(identity,))
+                return jsonify(message='Imported video limits removed. Local request rules still apply.')
             if set(body)=={'userId','useDefault'} and identity and body['useDefault'] is True:
                 connection.execute('DELETE FROM request_policy WHERE scope=?',(identity,))
                 return jsonify(settings=settings(connection,identity),message='This member now uses the default policy.')

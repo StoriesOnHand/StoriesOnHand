@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet
 from storiesonhand_core.history import SCHEMA,import_record,match_account
 from storiesonhand_core.library import Library
 from storiesonhand_core import seerr_migration as reviewed
+from storiesonhand_core import imported_video_policy
 from storiesonhand_core.reading_history import SCHEMA as READING_SCHEMA
 from .catalog import CatalogUnavailable
 from .connections import valid_url
@@ -127,9 +128,11 @@ class SeerrSource:
         for provider,key in (('plex','machineId'),('jellyfin','serverId')):
             try:setting=self.get('settings/'+provider)
             except ServiceError:continue
-            if isinstance(setting,dict) and setting.get(key):
-                servers['emby' if provider=='jellyfin' and server_type==3 else provider]=str(setting[key])
-        users=[]
+            if isinstance(setting,dict):
+                candidates={str(setting[name]) for name in ((key,'serverID') if provider=='jellyfin' else (key,)) if setting.get(name)}
+                if len(candidates)==1:
+                    servers['emby' if provider=='jellyfin' and server_type==3 else provider]=candidates.pop()
+        users=[];permission_candidates=[]
         for row in self.pages('user'):
             identities=[]
             for provider,field in (('plex','plexId'),('jellyfin','jellyfinUserId'),('emby','jellyfinUserId')):
@@ -137,6 +140,9 @@ class SeerrSource:
                 if row.get(field) and provider in servers:
                     identities.append({'provider':provider,'server_id':servers[provider],'remote_id':str(row[field])})
             users.append({'id':row['id'],'name':str(row.get('displayName') or row.get('username') or row.get('plexUsername') or row.get('jellyfinUsername') or 'Seerr member')[:150],'identities':identities})
+            flags=row.get('permissions')
+            if identities and type(flags) is int and 0<=flags<2**31 and not flags&10:
+                permission_candidates.append((users[-1],flags))
         rows=[]
         for row in self.pages('request'):
             media=row.get('media') or {};owner=row.get('requestedBy') or {}
@@ -146,7 +152,22 @@ class SeerrSource:
         # No password, media token, API key, session or source settings survive.
         # A one-way instance fingerprint survives using a different hostname
         # for the same server. The API credential itself is never persisted.
-        return {'source':'seerr:'+hashlib.sha256(self.key.encode()).hexdigest(),'users':users,'rows':sorted(rows,key=lambda row:(row['createdAt'],row['id'])),**self.optional_lists(users)}
+        lists=self.optional_lists(users)
+        deadline=time.monotonic()+25
+        skipped=0
+        for user,flags in permission_candidates:
+            if time.monotonic()<deadline:
+                try:
+                    policy=imported_video_policy.source_policy(flags,self.get(f"user/{user['id']}/settings/main"))
+                except ServiceError:
+                    policy=None
+                if policy is not None:
+                    user['videoPolicy']=policy
+                    continue
+            skipped+=1
+        if skipped:
+            lists['warnings'].append(f'{skipped} member video policies could not be read or mapped completely. No policy will be imported for those accounts.')
+        return {'source':'seerr:'+hashlib.sha256(self.key.encode()).hexdigest(),'users':users,'rows':sorted(rows,key=lambda row:(row['createdAt'],row['id'])),**lists}
 
 
 class HistoryMigration:
@@ -167,17 +188,20 @@ class HistoryMigration:
         requests=Counter(row['userId'] for row in data['rows'])
         watches=Counter(row['userId'] for row in data.get('watchlist',[]))
         with closing(self.connect()) as db:
-            mappings={}
+            mappings={};eligible_policies=[]
             for source_user in data['users']:
                 source_id=source_user['id']
                 count=requests[source_id];watch_count=watches[source_id]
-                if not count and not watch_count:continue
+                policy=source_user.get('videoPolicy')
+                if not count and not watch_count and policy is None:continue
                 target=match_account(db,source_user['identities'])
-                name=db.execute('SELECT display_name FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
+                name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
-                              'targetName':name[0] if name else None,'requests':count,'watchlist':watch_count})
+                              'targetName':name[0] if name else None,'requests':count,'watchlist':watch_count,
+                              'videoPolicy':policy if name and not name[1] and not imported_video_policy.read(db,target) else None})
+                if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
                 if target:mappings[str(source_id)]=target;matched+=count
-            if requires_review:data.update(suggestions=mappings)
+            if requires_review:data.update(suggestions=mappings,eligiblePolicies=eligible_policies)
             with db:
                 db.execute("DELETE FROM history_plan WHERE status<>'running' AND expires<?",(time.time(),))
                 total=len(data['rows'])+len(data.get('watchlist',[]))+len(data.get('blocklist',[]))
@@ -185,7 +209,7 @@ class HistoryMigration:
                     (plan,actor,self.cipher.encrypt(json.dumps(data).encode()),'ready',time.time()+1800,total))
         return {'planId':plan,'requests':len(data['rows']),'matchedRequests':matched,'unmatchedRequests':len(data['rows'])-matched,'accounts':users,
                 'watchlist':sum(watches.values()),'blocklist':len(data.get('blocklist',[])),'warnings':data.get('warnings',[]),
-                'message':'Only reviewed account matches and selected lists will import. No downloads will start and permissions will not change.'}
+                'message':'Only reviewed matches and selected data will import. No downloads will start. Optional video policies can restrict future requests but cannot grant roles or wider access.'}
 
     def status(self,actor,plan):
         with closing(self.connect()) as db:row=db.execute('SELECT * FROM history_plan WHERE id=? AND actor=?',(plan,actor)).fetchone()
@@ -204,14 +228,15 @@ class HistoryMigration:
             if db.execute("SELECT 1 FROM history_plan WHERE status='running'").fetchone():raise ValueError('Another history import is running. Wait for it to finish.')
             data=json.loads(self.cipher.decrypt(row['payload']))
             if 'suggestions' in data and row['status']=='ready':
-                if not isinstance(review,dict) or set(review)!={'sourceAccounts','watchlist','blocklist'}:raise ValueError('Review the Seerr account matches and lists before starting.')
+                required={'sourceAccounts','watchlist','blocklist'}
+                if not isinstance(review,dict) or not required <= set(review) <= required|{'permissions'}:raise ValueError('Review the Seerr account matches and lists before starting.')
                 ids=review['sourceAccounts']
                 if (not isinstance(ids,list) or len(ids)>len(data['suggestions']) or
                     any(type(v) is not int or str(v) not in data['suggestions'] for v in ids) or
-                    any(type(review[key]) is not bool for key in ('watchlist','blocklist'))):
+                    any(type(review[key]) is not bool for key in set(review)-{'sourceAccounts'})):
                     raise ValueError('Review the verified account matches before importing.')
                 data['review']={'owners':{str(v):data['suggestions'][str(v)] for v in ids},
-                                'watchlist':review['watchlist'],'blocklist':review['blocklist']}
+                                'watchlist':review['watchlist'],'blocklist':review['blocklist'],'permissions':review.get('permissions',False)}
                 if not ids and (not review['blocklist'] or not data['blocklist']):
                     raise ValueError('Choose a verified account or the reviewed title blocklist.')
             with db:db.execute("UPDATE history_plan SET status='running',progress=0,payload=? WHERE id=?",
@@ -231,7 +256,7 @@ class HistoryMigration:
         return item
 
     def run(self,plan):
-        result={'importedRecords':0,'newRequests':0,'alreadyImported':0,'unmatchedRecords':0,'metadataUnavailable':0,'invalidRecords':0,'downloadsStarted':0,'watchlistAdded':0,'blocksAdded':0,'listSkipped':0}
+        result={'importedRecords':0,'newRequests':0,'alreadyImported':0,'unmatchedRecords':0,'metadataUnavailable':0,'invalidRecords':0,'downloadsStarted':0,'watchlistAdded':0,'blocksAdded':0,'listSkipped':0,'policiesAdded':0,'policiesSkipped':0}
         try:
             with closing(self.connect()) as db:
                 stored=db.execute('SELECT payload,actor FROM history_plan WHERE id=?',(plan,)).fetchone()
@@ -290,6 +315,20 @@ class HistoryMigration:
                         if (list_kind=='blocklist' or owner) and reviewed.import_list(library,data['source'],list_kind,row,item,owner,actor):
                             result['watchlistAdded' if owner else 'blocksAdded']+=1
                         else:result['listSkipped']+=1
-                with db:db.execute("UPDATE history_plan SET status='completed',progress=100,result=?,payload=? WHERE id=?",(json.dumps(result),self.cipher.encrypt(b'{}'),plan))
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if not reviewed.is_admin(db,actor):raise PermissionError()
+                    if review and review.get('permissions'):
+                        # Multiple old accounts can map to the same local user.
+                        # Skip ambiguity instead of choosing by iteration order.
+                        targets=Counter(review['owners'].values())
+                        eligible=set(data.get('eligiblePolicies',[]))
+                        for source_id,target in review['owners'].items():
+                            policy=by_id[int(source_id)].get('videoPolicy')
+                            if (int(source_id) in eligible and policy and targets[target]==1
+                                    and owner_for(int(source_id))==target and imported_video_policy.add(db,target,policy)):
+                                result['policiesAdded']+=1
+                            else:result['policiesSkipped']+=1
+                    db.execute("UPDATE history_plan SET status='completed',progress=100,result=?,payload=? WHERE id=?",(json.dumps(result),self.cipher.encrypt(b'{}'),plan))
         except Exception:
             with closing(self.connect()) as db,db:db.execute("UPDATE history_plan SET status='interrupted',result=? WHERE id=?",(json.dumps(dict(result,message='Import stopped safely. Retry this preview; completed records will be skipped.')),plan))
