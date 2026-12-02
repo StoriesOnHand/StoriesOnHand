@@ -220,7 +220,7 @@ body.cine .permission-choice input:checked:before{background:#fff;transform:tran
 .cine-touch-facts{display:none;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:12px;line-height:1.35;color:#d5deea}
 .cine-touch-facts b{color:#9ecbff;font-weight:650}
 .cine-touch-action{font-weight:650;color:#f4f7ff}
-@media (hover:none),(pointer:coarse){
+@media (max-width:760px){
   .cine-scrim{display:none}
   .cine-touch-facts{display:flex}
   .free-cover-action{opacity:1;transform:none;display:flex}

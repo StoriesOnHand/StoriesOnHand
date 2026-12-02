@@ -491,6 +491,8 @@
       list.querySelectorAll('[data-progress]').forEach((bar) => bar.style.setProperty('--cine-progress', bar.dataset.progress + '%'));
       const rail = document.querySelector('#sidebar [data-nav="requests"]');
       rail?.classList.toggle('cine-has-activity', count > 0);
+      const badge = rail?.querySelector('[data-request-count]');
+      if (badge) { badge.hidden = count < 1; badge.textContent = count > 9 ? '9+' : String(count); }
     },
   };
 
