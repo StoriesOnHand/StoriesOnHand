@@ -34,9 +34,8 @@ def epub(path):
 
 class SchemaTests(unittest.TestCase):
     def test_migrations_apply_in_order_and_are_idempotent(self):
-        with tempfile.TemporaryDirectory() as directory:
-            db = sqlite3.connect(Path(directory) / 'gather.sqlite3')
-            self.addCleanup(db.close)
+        with tempfile.TemporaryDirectory() as directory, closing(
+                sqlite3.connect(Path(directory) / 'gather.sqlite3')) as db:
             self.assertEqual(version(db), 0)
             self.assertEqual(apply(db), LATEST)
             self.assertEqual(version(db), 2)
@@ -58,6 +57,37 @@ class SchemaTests(unittest.TestCase):
             effect = db.execute(
                 "SELECT sql FROM sqlite_master WHERE name='reading_title_exception'").fetchone()[0]
             self.assertIn("effect IN ('allow', 'deny')", effect)
+
+    def test_upgrading_legacy_reader_tables_preserves_devices_and_progress(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript("""
+                PRAGMA foreign_keys=ON;
+                CREATE TABLE gather_user(id INTEGER PRIMARY KEY);
+                CREATE TABLE catalog(id INTEGER PRIMARY KEY);
+                CREATE TABLE library_folder(id INTEGER PRIMARY KEY);
+                INSERT INTO gather_user VALUES(7);
+                INSERT INTO catalog VALUES(42);
+                CREATE TABLE reader_device(
+                    id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+                    label TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL
+                );
+                CREATE TABLE book_position(
+                    owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+                    catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,
+                    edition TEXT NOT NULL, chapter INTEGER NOT NULL, offset INTEGER NOT NULL,
+                    PRIMARY KEY(owner_id,catalog_id,edition)
+                );
+                INSERT INTO reader_device VALUES('soh-fixture',7,'Fictional reader','fixture-digest',2147483647);
+                INSERT INTO book_position VALUES(7,42,'fixture-edition',2,4300);
+            """)
+            self.assertEqual(version(db), 0)
+            self.assertEqual(apply(db), LATEST)
+            self.assertEqual(apply(db), LATEST)
+            self.assertEqual(db.execute('SELECT id, owner_id, label FROM reader_device').fetchall(),
+                             [('soh-fixture', 7, 'Fictional reader')])
+            self.assertEqual(db.execute('SELECT * FROM book_position').fetchall(),
+                             [(7, 42, 'fixture-edition', 2, 4300)])
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
 
 class DecisionTests(unittest.TestCase):
