@@ -28,6 +28,9 @@ from storiesonhand_core.privileges import allows as privilege
 # 'expanded' (a parent that only schedules children) are not missing.
 MISSING = ('waiting', 'failed', 'blocked', 'manual', 'paused', 'queued', 'searching', 'retrying')
 SEARCHABLE = ('waiting', 'failed', 'blocked', 'paused')
+MANUAL_IMPORT_MESSAGE = 'Manual import in progress'
+REVIEWED_IMPORT_MESSAGE = 'Reviewed staging import in progress'
+IMPORT_IN_PROGRESS = (MANUAL_IMPORT_MESSAGE, REVIEWED_IMPORT_MESSAGE)
 UNIT = re.compile(r's(\d{2,})e(\d{2,})')
 
 
@@ -242,7 +245,7 @@ class ManualImport:
         if not user or not user[0] or user[1] or user[2] is not None:
             raise PermissionError('Only active administrators can import files.')
 
-    def run(self, db, principal, relative, job_id, mount='downloads'):
+    def run(self, db, principal, relative, job_id, mount='downloads', *, review=None):
         from .services import ServiceError, InvalidDownload
         from .engine import JobChanged
         from .library_delivery import LibraryDelivery
@@ -266,7 +269,13 @@ class ManualImport:
             job = self.engine.current_job(db, initial, item, states=(initial['state'],), require_enabled=False)
             if not job or job['state'] not in MISSING or job['client_id'] is not None or job['state'] in ('queued', 'searching', 'retrying'):
                 raise ValueError('Choose an idle item from Wanted without a download client job.')
-            if job['state'] == 'manual' and job['message'] == 'Manual import in progress':raise ValueError('This item is already being imported.')
+            if review is not None:
+                from .manual_match import job_fingerprint
+                if self.engine.video_operation_busy(db,job['catalog_id']):
+                    raise ValueError('A library file operation is still running for this title.')
+                if job_fingerprint(job)!=review['job'] or initial_signature.hex()!=review['routing']:
+                    raise ValueError('The wanted item or naming settings changed. Preview this import again.')
+            if job['state'] == 'manual' and job['message'] in IMPORT_IN_PROGRESS:raise ValueError('This item is already being imported.')
             from .season_packs import covers_active_pack
             if covers_active_pack(db,job):raise ValueError('A season pack is managing this episode. Finish or cancel its work before importing manually.')
             if initial_signature != import_state_signature(self.engine, db, job['catalog_id']):raise ValueError('Import settings changed. Choose the item again.')
@@ -278,13 +287,19 @@ class ManualImport:
                 raise PermissionError('This edition no longer has current source consent.')
             signature = import_state_signature(self.engine, db, job['catalog_id'])
             previous = {'state': job['state'], 'message': job['message']}
-            db.execute("UPDATE acquisition_job SET state='manual',message='Manual import in progress',updated=? WHERE id=?", (now(), job['id']))
+            marker=MANUAL_IMPORT_MESSAGE
+            if review is not None:
+                from .manual_match import claim
+                claim(db,principal,review,job['id'])
+                marker=REVIEWED_IMPORT_MESSAGE
+            db.execute("UPDATE acquisition_job SET state='manual',message=?,updated=? WHERE id=?", (marker,now(),job['id']))
             snapshot = dict(db.execute('SELECT * FROM acquisition_job WHERE id=?', (job['id'],)).fetchone())
 
         def current():
             self.administrator(db, principal)
             row = self.engine.current_job(db, snapshot, item, states=('manual',), require_enabled=False)
             if not row or any(row[key] != snapshot[key] for key in ('state', 'message', 'updated')):return False
+            if review is not None and self.engine.video_operation_busy(db,row['catalog_id']):return False
             if not visible(db, principal, item) or signature != import_state_signature(self.engine, db, snapshot['catalog_id']):return False
             return item.get('provider') != 'free-source' or PublicImports(self.engine).consent(db, row, item)
 
@@ -300,6 +315,7 @@ class ManualImport:
 
         try:
             source_options={'local_mount':mount} if mount!='downloads' else {}
+            if review is not None:source_options['review_digest']=review['digest']
             files = self.engine.import_files(snapshot,None,item,local_source=path,cancelled=cancelled,
                                              publication_guard=guard,**source_options)
             with guard():
@@ -308,6 +324,9 @@ class ManualImport:
                            ('Imported manually; the source file was kept.', json.dumps({'existing': False, 'root': 'library' if shared else 'test', 'files': files}), now(), snapshot['id']))
                 from storiesonhand_core.notifications import job_event
                 job_event(db, snapshot['id'], 'available')
+                if review is not None:
+                    from .manual_match import complete
+                    complete(db,review)
             return files
         except Exception as error:
             # Roll back only our exact reservation while it remains authorized.

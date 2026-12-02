@@ -90,6 +90,11 @@ window.mountLibraryTools=async function(main,renderId){
     if(event.target.closest('[data-move-queue]'))return queueMove(event.target.closest('[data-move-queue]'));
     if(event.target.closest('[data-import-preview]'))return previewImport(0);
     if(event.target.closest('[data-import-page]'))return previewImport(Number(event.target.closest('[data-import-page]').dataset.importPage));
+    const manual=event.target.closest('[data-import-manual]');
+    if(manual&&importBatch&&!state.demo){
+      const item=importBatch.items.find(row=>row.ordinal===Number(manual.dataset.importManual));
+      if(item)return reviewStagingMatch(importBatch.batchId,item);
+    }
     if(event.target.closest('[data-import-run]'))return runImport(event.target.closest('[data-import-run]'));
   });
   async function previewMove(offset){
@@ -142,11 +147,62 @@ window.mountLibraryTools=async function(main,renderId){
       if(!current())return;
       importBatch=plan;
       result.innerHTML=`<div class="library-tool-summary"><strong>${Number(plan.matchCount)} ready</strong><span>${Number(plan.unmatchedCount)} unmatched · ${Number(plan.ambiguousCount)} ambiguous</span></div>
-        <ul class="library-tool-files">${plan.items.map(item=>`<li><code class="library-tool-path">${escape(item.path)}</code><span class="cine-pill">${escape(item.state)}</span><span>${escape(item.title||item.detail)}</span></li>`).join('')}</ul>
+        <ul class="library-tool-files">${plan.items.map(item=>`<li><code class="library-tool-path">${escape(item.path)}</code><span class="cine-pill">${escape(item.state)}</span><span>${escape(item.title||item.detail)}</span>${['unmatched','ambiguous'].includes(item.state)?`<button type="button" class="secondary" data-import-manual="${Number(item.ordinal)}">Match manually…</button>`:''}</li>`).join('')}</ul>
         <div class="library-tool-actions">${offset?`<button type="button" class="cine-pillbtn" data-import-page="${Math.max(0,offset-plan.limit)}">Previous page</button>`:''}${plan.hasMore?`<button type="button" class="cine-pillbtn" data-import-page="${offset+plan.limit}">Next page</button>`:''}</div>
-        ${plan.matchCount?`<label class="library-tool-field">Type ${escape(plan.confirmText)} to import this batch<input data-import-confirm autocomplete="off"></label><button type="button" class="primary" data-import-run>Import confirmed batch</button>`:'<p class="subtle">Only a file that matches exactly one wanted item can be imported.</p>'}`;
+        ${plan.matchCount?`<label class="library-tool-field">Type ${escape(plan.confirmText)} to import this batch<input data-import-confirm autocomplete="off"></label><button type="button" class="primary" data-import-run>Import confirmed batch</button>`:'<p class="subtle">No automatic matches. Choose Match manually beside a file to review a Wanted item.</p>'}`;
     }catch(error){if(current())result.textContent=error.message;}
     finally{if(current())button.disabled=!!state.demo;}
+  }
+  async function reviewStagingMatch(batchId,item){
+    const version=beginDialog({push:true}),host=$('#detail-content'),epoch=state.authEpoch;
+    const active=()=>current()&&host.contains(panel)&&dialogVersion===version&&state.authEpoch===epoch;
+    const endpoint='/api/admin/library/bulk-import/'+encodeURIComponent(batchId)+'/'+Number(item.ordinal);
+    host.innerHTML=`<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close">×</button>
+      <h2>Match a staging file</h2><p class="library-tool-path">${escape(item.path)}</p>
+      <p class="subtle">Choose an existing Wanted item. The file will be checked and copied under the import naming settings. The original stays in place. If the filename gives no clue, check what the file contains before confirming.</p>
+      <form data-match-search><label>Find a Wanted title or episode<input name="q" type="search" maxlength="120" placeholder="Title or S01E02"></label><button type="submit" class="secondary">Search</button></form>
+      <div data-match-choices></div><div data-match-preview></div><p role="status" data-match-status></p></section>`;
+    const panel=host.firstElementChild,form=panel.querySelector('[data-match-search]'),status=panel.querySelector('[data-match-status]');
+    const choices=panel.querySelector('[data-match-choices]'),preview=panel.querySelector('[data-match-preview]');
+    let generation=0;
+    async function search(){
+      const run=++generation;
+      choices.replaceChildren();preview.replaceChildren();status.textContent='Looking for compatible Wanted items…';
+      try{
+        const result=await api(endpoint+'/choices?'+new URLSearchParams({q:form.elements.q.value.trim()}));
+        if(!active()||generation!==run)return;
+        status.textContent=result.hasMore?'Showing the first 25 items. Search to narrow the list.':result.items.length?'':'No available Wanted items match. Request the correct title or episode first.';
+        if(!result.items.length)return;
+        choices.innerHTML=`<label>Wanted item<select data-match-job><option value="">Choose an item</option>${result.items.map(row=>`<option value="${row.jobId}">${escape([row.title,row.unit,row.kind].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>
+          <button type="button" class="secondary" data-preview-match>Preview new path</button>`;
+        choices.querySelector('select').onchange=()=>{++generation;preview.replaceChildren();choices.querySelector('button').disabled=false;};
+        choices.querySelector('button').onclick=check;
+      }catch(error){if(active()&&generation===run)status.textContent=error.message;}
+    }
+    async function check(event){
+      const jobId=Number(choices.querySelector('select').value),button=event.currentTarget;
+      if(!jobId){status.textContent='Choose a Wanted item.';return;}
+      const run=++generation;button.disabled=true;preview.replaceChildren();
+      status.textContent='Checking the file and its proposed library name…';
+      try{
+        const plan=await api(endpoint+'/match',{method:'POST',body:{jobId}});
+        if(!active()||generation!==run)return;
+        status.textContent='';
+        preview.innerHTML=`<h3>Review the copy</h3><p><strong>${escape(plan.title)}</strong>${plan.unit?' · '+escape(plan.unit):''} · ${plan.shared?'Shared library':'Isolated test library'}</p>
+          <ul class="library-tool-files">${plan.files.map(file=>`<li><code class="library-tool-path">${escape(file.source)}</code><span aria-hidden="true">→</span><code class="library-tool-path">${escape(file.destination)}</code></li>`).join('')}</ul>
+          <button type="button" class="primary" data-confirm-match>Confirm copy</button>`;
+        preview.querySelector('button').onclick=async confirm=>{
+          const control=confirm.currentTarget;control.disabled=true;
+          try{
+            const saved=await api(endpoint+'/match',{method:'POST',body:{preview:plan.preview}});
+            if(active()){$('#detail-dialog').close();toast(saved.message);await previewImport(0);}
+          }catch(error){if(active()){status.textContent=error.message;preview.replaceChildren();}}
+        };
+      }catch(error){if(active()&&generation===run)status.textContent=error.message;}
+      finally{if(active()&&generation===run)button.disabled=false;}
+    }
+    form.onsubmit=event=>{event.preventDefault();void search();};
+    await search();
   }
   async function runImport(button){
     const result=root.querySelector('[data-import-result]');

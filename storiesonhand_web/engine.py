@@ -1202,7 +1202,7 @@ class Engine:
         match=re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) if title and 'sample' in title.split() else None
         return not match or 'sample' in (name[:match.start()]+' '+name[match.end():]).split()
 
-    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None):
+    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None):
         # Every source path must resolve inside its approved mount.
         from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
         mapping_signature=fingerprint(self.config)
@@ -1278,15 +1278,33 @@ class Engine:
         delivery=LibraryDelivery(self.config);test=delivery.root
         if (audio_records and item.get('_readingProfile',{}).get('convertM4b') and
                 any(file.suffix.lower()!='.m4b' for file in files)):
+            if preview or review_digest is not None:
+                raise ServiceError('This source would need audiobook conversion. Choose a ready M4B or use the existing audiobook import workflow.')
             from .audio_conversion import convert
             destination=delivery.destination(item,dict(job),direct=True)
             return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
-        destination=delivery.destination(item,dict(job))
+        reviewing=preview or review_digest is not None
+        destination=delivery.destination(item,dict(job),**({'preview':True} if reviewing else {}))
+        if reviewing:
+            from .manual_match import file_plan
+            plan=file_plan(delivery,root,destination,files,validated,item,job,video_source)
+            if preview:return plan
+            if plan['digest']!=review_digest:
+                raise JobChanged('The source, selected item or destination changed. Preview this import again.')
         from .storage import require_free
-        require_free(self.config,delivery.folder(item),sum(f.stat().st_size for f in files),'a verified library copy')
-        destination.mkdir(parents=True,exist_ok=True)
+        space_path=delivery.folder(item,preview=True) if reviewing else delivery.folder(item)
+        if reviewing:
+            while space_path.is_relative_to(delivery.root) and space_path!=delivery.root and not space_path.is_dir():space_path=space_path.parent
+        require_free(self.config,space_path,sum(f.stat().st_size for f in files),'a verified library copy')
+        if reviewing:
+            with publication_guard():
+                if (cancelled and cancelled()) or destination.resolve()!=destination:
+                    raise JobChanged('This import or its destination changed. Preview it again.')
+                delivery.check_writable(destination)
+                destination.mkdir(parents=True,exist_ok=True)
+        else:destination.mkdir(parents=True,exist_ok=True)
         hardlinks=False;nfo=None
-        if item['kind'] in ('movie','tv','anime'):
+        if not reviewing and item['kind'] in ('movie','tv','anime'):
             with closing(sqlite3.connect(self.database)) as settings:
                 if settings.execute("SELECT 1 FROM sqlite_master WHERE name='engine_setting'").fetchone():
                     row=settings.execute("SELECT value FROM engine_setting WHERE key='video-hardlink-imports'").fetchone();hardlinks=bool(row and row[0]=='true')
@@ -1295,13 +1313,15 @@ class Engine:
                         nfo=video_nfo.document(item,json.loads(dict(job).get('unit') or '{}'))
         imported=[]
         for file in files:
-            target=destination/delivery.filename(file,item,dict(job),video_source=video_source)
+            naming_options={'reviewed':True} if reviewing else {}
+            target=destination/delivery.filename(file,item,dict(job),video_source=video_source,**naming_options)
             before=validated.get(file) or file.lstat()
             current=file.lstat()
             if (file.is_symlink() or not os.path.samestat(before,current) or before.st_size!=current.st_size
                     or before.st_mtime_ns!=current.st_mtime_ns or before.st_ctime_ns!=current.st_ctime_ns):
                 raise ServiceError('The download changed after validation.')
             if target.exists():
+                if reviewing:raise ServiceError('A destination file already exists. It was kept; preview again.')
                 if target.is_symlink() or target.stat().st_size!=file.stat().st_size:raise ServiceError('A different file already exists; nothing was replaced.')
                 if not target.samefile(file):
                     with target.open('rb') as old,file.open('rb') as new:
@@ -1328,6 +1348,8 @@ class Engine:
                         staged=copy_verified(file, temp, before, on_created=remember_created)
                     if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
                     with publication_guard() if publication_guard else nullcontext():
+                        if reviewing and destination.resolve()!=destination:
+                            raise JobChanged('The destination changed. The source was kept.')
                         delivery.check_writable(target)
                         current=temp.lstat()
                         if (not os.path.samestat(current,staged) or current.st_size!=staged.st_size

@@ -747,6 +747,8 @@ class BulkManualImport:
             if not held:
                 return
             with db:
+                from .manual_match import recover
+                recover(db)
                 db.execute("""UPDATE bulk_import_batch SET state='failed', message=?
                     WHERE state='executing'""",
                     ('The server restarted during this batch. Review Wanted before importing again. Completed copies were kept.',))
@@ -865,6 +867,7 @@ class BulkManualImport:
 
     def _jobs(self, db, missing):
         import json
+        from .operations import IMPORT_IN_PROGRESS
         marks = ','.join('?' * len(missing))
         rows = db.execute(f'''SELECT j.id, j.unit_key, j.state, j.message, j.client_id, c.title, c.kind, c.metadata
             FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
@@ -874,7 +877,7 @@ class BulkManualImport:
         for row in rows:
             if row['state'] in ('queued', 'searching', 'retrying'):
                 continue
-            if row['state'] == 'manual' and row['message'] == 'Manual import in progress':
+            if row['state'] == 'manual' and row['message'] in IMPORT_IN_PROGRESS:
                 continue
             try:
                 metadata = json.loads(row['metadata'] or '{}')
@@ -889,13 +892,13 @@ class BulkManualImport:
         if batch is None:
             raise ValueError('This import preview is unavailable.')
         total = batch['match_count'] + batch['unmatched_count'] + batch['ambiguous_count']
-        rows = db.execute('''SELECT relative_path, job_id, catalog_title, unit_key, match_state, detail
+        rows = db.execute('''SELECT ordinal, relative_path, job_id, catalog_title, unit_key, match_state, detail
             FROM bulk_import_item WHERE batch_id=? ORDER BY ordinal LIMIT ? OFFSET ?''', (batch_id, limit, offset)).fetchall()
         return {'batchId': batch['id'], 'state': batch['state'], 'mount': batch['mount'], 'path': batch['relative_path'],
                 'matchCount': batch['match_count'], 'unmatchedCount': batch['unmatched_count'], 'ambiguousCount': batch['ambiguous_count'],
                 'importedCount': batch['imported_count'], 'total': total, 'limit': limit, 'offset': offset,
                 'hasMore': offset + limit < total, 'truncated': False, 'confirmText': f"IMPORT {batch['match_count']}",
-                'items': [{'path': row['relative_path'], 'jobId': row['job_id'], 'title': row['catalog_title'], 'unit': row['unit_key'],
+                'items': [{'ordinal': row['ordinal'], 'path': row['relative_path'], 'jobId': row['job_id'], 'title': row['catalog_title'], 'unit': row['unit_key'],
                            'state': row['match_state'], 'detail': row['detail']} for row in rows],
                 'message': batch['message']}
 
@@ -1114,6 +1117,8 @@ class DuplicateEditionReport:
 def register(app, db, account, administrator, setup, engine):
     moves = BulkMoves(setup, engine)
     imports = BulkManualImport(setup, engine)
+    from .manual_match import ReviewedImport
+    reviewed = ReviewedImport(engine, app.secret_key)
     report = DuplicateEditionReport(setup)
     queue = BulkMoveQueue(moves)
     with closing(engine.connection()) as connection:
@@ -1152,6 +1157,21 @@ def register(app, db, account, administrator, setup, engine):
     @administrator
     def import_execute():
         return result(lambda: imports.execute(db(), account(), request.get_json(silent=True)))
+
+    @app.get('/api/admin/library/bulk-import/<batch_id>/<int:ordinal>/choices')
+    @administrator
+    def reviewed_choices(batch_id, ordinal):
+        return result(lambda: reviewed.choices(db(), account(), batch_id, ordinal, request.args.get('q', '')))
+
+    @app.post('/api/admin/library/bulk-import/<batch_id>/<int:ordinal>/match')
+    @administrator
+    def reviewed_match(batch_id, ordinal):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) not in ({'jobId'}, {'preview'}):
+            return jsonify(message='Preview a Wanted item, or confirm its reviewed import.'), 400
+        if 'jobId' in body:
+            return result(lambda: reviewed.preview(db(), account(), batch_id, ordinal, body['jobId']))
+        return result(lambda: reviewed.execute(db(), account(), batch_id, ordinal, body['preview']))
 
     @app.get('/api/admin/library/duplicates')
     @administrator

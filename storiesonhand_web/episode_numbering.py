@@ -101,7 +101,7 @@ def register(app,engine,catalog,db,account,admin,catalog_item):
             db().execute('BEGIN IMMEDIATE');local_guard(identity,item)
             if db().execute("""SELECT 1 FROM acquisition_job WHERE catalog_id=? AND detached=0 AND
                 (state IN ('searching','expanding','submitting','uncertain','downloading','importing') OR
-                (state='manual' AND message='Manual import in progress')) LIMIT 1""",(identity,)).fetchone():raise ValueError('Pause or finish active work for this title before changing episode numbering.')
+                (state='manual' AND message IN ('Manual import in progress','Reviewed staging import in progress'))) LIMIT 1""",(identity,)).fetchone():raise ValueError('Pause or finish active work for this title before changing episode numbering.')
             stamp=save(db(),identity,season,body['mappings'],canonical,body['revision'],dates=dates)
         engine.wake.set()
         return jsonify(ok=True,revision=stamp,message='Episode numbering saved. Canonical folders, existing media and request history were kept. Refresh cached versions before choosing a release.')
