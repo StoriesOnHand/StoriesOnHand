@@ -2414,7 +2414,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     from .episode_numbering import register as register_numbering
     register_numbering(app,engine,catalogs,db,account,administrator,catalog_item)
     from .audiobookshelf_routes import register as register_audiobookshelf
-    register_audiobookshelf(app,engine,db,account,administrator)
+    register_audiobookshelf(app,engine,db,account,administrator,authenticated,catalog_item)
     from .operations import register as register_operations
     register_operations(app,config,db,account,authenticated,administrator,engine,catalogs)
     from .updates import register as register_updates

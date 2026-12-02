@@ -30,7 +30,7 @@ def reading_targets(config,inventory,item):
                 if reader.get('provider')!='audiobookshelf' or not any(Path(p).is_file() for p in entry.get('paths',[])):continue
                 try:identity=identifier(reader.get('itemId'))
                 except ValueError:continue
-                results[identity]={'label':str(reader.get('title') or item['title'])[:500],'url':server['url']+'/item/'+identity,'position':None}
+                results[identity]={'label':str(reader.get('title') or item['title'])[:500],'url':server['url']+'/item/'+identity,'position':None,'progressId':identity}
         if results:return list(results.values())
     server=next((s for s in public_readers(config) if s['provider']=='grimmory'),None)
     if not server or item['kind'] in ('movie','tv','anime'):return []

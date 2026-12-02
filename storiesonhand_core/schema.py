@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 4
+LATEST = 5
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -178,6 +178,23 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS book_annotation_scope ON book_annotation(owner_id,catalog_id,edition,id);
     CREATE UNIQUE INDEX IF NOT EXISTS book_bookmark_position
         ON book_annotation(owner_id,catalog_id,edition,chapter,offset) WHERE kind='bookmark';
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS subtitle_folder_language (
+      folder_id INTEGER NOT NULL REFERENCES library_folder(id) ON DELETE CASCADE,
+      language TEXT NOT NULL,
+      ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 4),
+      PRIMARY KEY(folder_id, language), UNIQUE(folder_id, ordinal)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS audiobook_progress_snapshot (
+      user_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      source_key TEXT NOT NULL, item_id TEXT NOT NULL,
+      position REAL NOT NULL CHECK(position >= 0),
+      duration REAL NOT NULL CHECK(duration >= position),
+      finished INTEGER NOT NULL CHECK(finished IN (0,1)),
+      updated INTEGER NOT NULL CHECK(updated >= 0),
+      PRIMARY KEY(user_id, source_key, item_id)
+    ) STRICT;
     """,
 )
 

@@ -720,8 +720,20 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
+video library folder. A folder can have up to five languages. Clear its selections
+and save to inherit server languages. The most specific folder applies, and a
+title’s explicit preferences take precedence over folder settings.
+
+To look for a better copy without replacing a subtitle, use **More → Find
+alternate subtitles** on the movie or show. The search checks files that already
+have an external subtitle in a preferred language. In **Subtitle activity**, choose
+a candidate, preview its cues and save a separate SRT. The original remains in place.
+Player support for picking up an alternate automatically varies; select it manually
+if necessary.
+
 For different languages on one movie or series, open its **More** menu and choose
-**Subtitle preferences**. Use **Use server preferences** to inherit the defaults
+**Subtitle preferences**. Use **Use folder or server defaults** to inherit the defaults
 again. Automatic checks require the server-wide automatic search setting.
 
 If a new subtitle starts in sync but drifts, open **Adjust text and timing**
@@ -830,6 +842,16 @@ Administrators add the Audiobookshelf server address, API key and public browser
 address under **Connections**, then open **Settings → Audiobooks**. Select only
 the book libraries to sync. Podcasts and ebook-only items are excluded. This
 integration starts off and preserves existing listening accounts and progress.
+
+From **Settings → Audiobooks**, select **Edit metadata** on a synced book.
+Preview title, subtitle, description, publisher, year or language before committing
+those fields to Audiobookshelf. This does not tag or convert the audio files in
+Stories on Hand. Sync books afterward to refresh the Stories on Hand catalog.
+
+On a matched audiobook’s reader picker, choose **Listening progress** to import a
+position from your own Audiobookshelf account over HTTPS. The key is used for that
+request only and is not saved. Stories on Hand stores the position privately under
+your account and does not write back, start playback or link listening accounts.
 
 **Sync books now** reads paginated metadata in the background. Verified ISBN,
 author/title evidence and recording preferences help match editions. A remote

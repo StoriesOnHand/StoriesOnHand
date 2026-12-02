@@ -43,7 +43,9 @@ OpenSubtitles/SubDL API keys. It has language/forced/HI preferences, exact-relea
 hash-based automatic selection, manual alternatives, embedded/existing subtitle
 detection, paged status, bounded retries and no-overwrite SRT sidecars. The wider
 Bazarr provider ecosystem, in-place replacement of existing subtitle files and OCR remain gaps. New SRT downloads support bounded delay/frame-rate conversion, a
-three-cue preview and explicit save without a second provider download. Existing
+three-cue preview and explicit save without a second provider download. Video folders
+can override server languages; explicit title preferences take precedence.
+A manual alternate-subtitle search requires review and saves a separate SRT. Existing
 files are never overwritten. SubDL forced-only matching is unavailable because
 its documented response does not prove that flag. Keep Bazarr installed until
 the providers you use are accepted.
@@ -66,8 +68,11 @@ episodes. Conflicting, overlapping, and alternate-numbered ranges require review
 Audiobookshelf is an authenticated library source with approved library selection,
 background metadata sync, exact edition checks, verified local audio-file mapping,
 public item links and explicit or opt-in import rescan notifications. It retains
-its own accounts, permissions, playback, progress, metadata editing and conversion.
-It is not a new player or a silent account migration. These controls start off.
+its own accounts, permissions, playback and conversion. Administrators can preview
+and confirm edits to selected metadata fields. Members can copy their own listening
+position into Stories on Hand using a one-use account key over HTTPS. There is no
+two-way progress sync, in-app audio player or automatic account migration.
+These controls start off.
 
 ## Selection and import contract
 

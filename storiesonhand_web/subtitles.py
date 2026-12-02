@@ -112,13 +112,56 @@ class Subtitles:
         db.execute('UPDATE subtitle_job SET identity=?,state=?,message=?,selected=NULL,candidates=?,due=? WHERE id=?',
                    (json.dumps(media),'review' if remaining else 'missing',message,json.dumps(remaining),time.time()+21600,row['id']))
 
-    def settings(self,db,catalog_id=None):
+    def settings(self,db,catalog_id=None,path=None):
         if catalog_id is not None:
             override = db.execute('SELECT policy FROM subtitle_title_policy WHERE catalog_id=?', (catalog_id,)).fetchone()
             if override:
                 return json.loads(override[0])
         row=db.execute("SELECT value FROM engine_setting WHERE key='subtitle-policy'").fetchone()
-        return dict(DEFAULTS,**(json.loads(row[0]) if row else {}))
+        settings=dict(DEFAULTS,**(json.loads(row[0]) if row else {}))
+        if path is not None and catalog_id is not None and self.has_folders(db):
+            folders=[]
+            for folder_id,location in db.execute(
+                'SELECT f.id,f.path FROM library_folder f JOIN catalog c ON c.kind=f.kind WHERE c.id=?',
+                (catalog_id,)):
+                root=Path(location).resolve()
+                if Path(path).is_relative_to(root):folders.append((len(root.parts),folder_id))
+            if folders:
+                values=[r[0] for r in db.execute(
+                    'SELECT language FROM subtitle_folder_language WHERE folder_id=? ORDER BY ordinal',
+                    (max(folders)[1],))]
+                if values:settings['languages']=values
+        return settings
+
+    @staticmethod
+    def has_folders(db):
+        return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_folder'").fetchone())
+
+    def folder_profiles(self,db):
+        if not self.has_folders(db):return []
+        return [{'id':folder_id,'name':name,'kind':kind,'languages':[r[0] for r in db.execute(
+            'SELECT language FROM subtitle_folder_language WHERE folder_id=? ORDER BY ordinal',(folder_id,))]}
+            for folder_id,name,kind in db.execute(
+                "SELECT id,name,kind FROM library_folder WHERE kind IN ('movie','tv','anime') ORDER BY name,id")]
+
+    def save_folder(self,db,principal,folder_id,languages):
+        administrator(db,principal)
+        if not self.has_folders(db):raise ValueError('Add a video library folder first.')
+        supported=self.providers.language_catalog.supported()
+        if (not isinstance(languages,list) or len(languages)>5 or
+                any(not isinstance(code,str) or code not in supported or
+                    not re.fullmatch(r'[a-z]{2,3}(?:-[a-z]{2,3})?',code) for code in languages)):
+            raise ValueError('Choose up to five supported subtitle languages.')
+        with db:
+            db.execute('BEGIN IMMEDIATE');administrator(db,principal)
+            if not db.execute("SELECT 1 FROM library_folder WHERE id=? AND kind IN ('movie','tv','anime')",(folder_id,)).fetchone():
+                raise ValueError('Choose an existing video library folder.')
+            db.execute('DELETE FROM subtitle_folder_language WHERE folder_id=?',(folder_id,))
+            db.executemany('INSERT INTO subtitle_folder_language VALUES(?,?,?)',
+                           [(folder_id,code,n) for n,code in enumerate(dict.fromkeys(languages))])
+        self.wake.set()
+        return self.folder_profiles(db)
+
 
     @staticmethod
     def title_for_admin(db,principal,catalog_id):
@@ -153,9 +196,9 @@ class Subtitles:
                 db.execute("INSERT INTO engine_setting VALUES('subtitle-policy',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(value),))
         self.wake.set();self.start();return value
 
-    def signature(self,db,catalog_id=None):
+    def signature(self,db,catalog_id=None,path=None):
         cfg=self.engine.config
-        data=[self.settings(db,catalog_id),cfg.get('engine',{}),cfg.get('services',{}).get('opensubtitles',{}),cfg.get('services',{}).get('subdl',{}),cfg.get('services',{}).get('gestdown',{})]
+        data=[self.settings(db,catalog_id,path),cfg.get('engine',{}),cfg.get('services',{}).get('opensubtitles',{}),cfg.get('services',{}).get('subdl',{}),cfg.get('services',{}).get('gestdown',{})]
         # Global automation is a master switch even for titles with an enabled override.
         # Keep the existing signature for inherited policies and already queued work.
         if catalog_id is not None and data[0]['enabled'] and not self.settings(db)['enabled']:
@@ -171,13 +214,13 @@ class Subtitles:
         item=json.loads(catalog[0]);policies=ContentPolicies(db)
         if not policies.permits(policies.get(principal.id),item) or retired(db,item.get('ref','')):raise PermissionError()
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='blocked_title'").fetchone() and db.execute("SELECT 1 FROM blocked_title WHERE ref=?",(item.get('ref'),)).fetchone():raise PermissionError()
-        if row['signature']!=self.signature(db,row['catalog_id']):raise ServiceError('Subtitle preferences or connections changed. Scan this title again.')
         if self.engine.video_operation_busy(db,row['catalog_id']):raise ServiceError('A library file operation is active. Subtitle work will retry later.')
         if db.execute("SELECT 1 FROM acquisition_job WHERE catalog_id=? AND detached=0 AND state IN ('submitting','uncertain','downloading','importing')",(row['catalog_id'],)).fetchone():raise ServiceError('Wait for this title’s active import to finish.')
         live=db.execute('SELECT identity,signature,state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()
         if not live or live['identity']!=row['identity'] or live['signature']!=row['signature'] or live['state'] in ('cancelled','blocked','available','preview'):raise ServiceError('This subtitle job changed. No further work was authorized.')
         identity=json.loads(row['identity']);guard=guard or LibraryRemoval(self.engine.config,db,self.engine.inventory)
         path=guard.safe(guard.root/row['media'])
+        if row['signature']!=self.signature(db,row['catalog_id'],path):raise ServiceError('Subtitle preferences or connections changed. Scan this title again.')
         # _path checks every parent component and the current approved write roots.
         (actions or VideoLibraryActions(self.engine,db))._path(row['media'])
         if fingerprint(path)!=identity['fingerprint']:raise ServiceError('The video changed. Scan this title again before adding subtitles.')
@@ -201,7 +244,7 @@ class Subtitles:
                     if stat.S_ISREG(entry.st_mode) and entry.st_size:return True
         return False
 
-    def scan(self,db,principal,catalog_id,*,offset=0,automatic=False):
+    def scan(self,db,principal,catalog_id,*,offset=0,automatic=False,upgrade=False):
         administrator(db,principal)
         if type(offset) is not int or not 0<=offset<=100000:raise ValueError('Choose a valid subtitle scan page.')
         row=db.execute('SELECT metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()
@@ -212,13 +255,14 @@ class Subtitles:
         settings=self.settings(db,catalog_id)
         if automatic and (not settings['enabled'] or not self.settings(db)['enabled']):
             return {'queued':0, 'existing':0, 'hasMore':False, 'nextOffset':0}
-        actions=VideoLibraryActions(self.engine,db);signature=self.signature(db,catalog_id)
+        actions=VideoLibraryActions(self.engine,db)
         contexts=sorted(actions._contexts(catalog_id,item).items())
         queued=existing=0
         for value,(checked,job) in contexts[offset:offset+20]:
             path=Path(value)
             if path.suffix.casefold() not in VIDEO_SUFFIXES:continue
             path=actions.guard.safe(path);relative=str(path.relative_to(actions.root));actions._path(relative)
+            settings=self.settings(db,catalog_id,path);signature=self.signature(db,catalog_id,path)
             identity={key:item[key] for key in ('imdbId','tvdbId') if key in item}
             if item.get('provider')=='tmdb' and str(item.get('providerId','')).isdigit():identity['tmdbId']=int(item['providerId'])
             unit=json.loads(job.get('unit','{}'))
@@ -233,8 +277,13 @@ class Subtitles:
                 release=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
                 if release:identity['release']=str(json.loads(release[0]).get('title') or path.stem)[:500]
             for language in settings['languages']:
-                policy={'language':language,'hearing':settings['hearing'],'forced':settings['forced']};payload=json.dumps(policy,sort_keys=True)
-                if self.existing_sidecar(path,policy):existing+=1;continue
+                policy={'language':language,'hearing':settings['hearing'],'forced':settings['forced']}
+                has_sidecar=self.existing_sidecar(path,policy)
+                if upgrade:
+                    if automatic or not has_sidecar:continue
+                    policy['upgrade']=True
+                elif has_sidecar:existing+=1;continue
+                payload=json.dumps(policy,sort_keys=True)
                 previous=db.execute('SELECT identity,signature,state,message FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=?',(catalog_id,relative,payload)).fetchone()
                 if automatic and previous and previous['signature']==signature and json.loads(previous['identity'])['fingerprint']==identity['fingerprint']:
                     # A sidecar can disappear without the video changing. Keep
@@ -243,7 +292,7 @@ class Subtitles:
                     if previous['state']!='available' or previous['message']==EMBEDDED_AVAILABLE:continue
                 identity['scan']=secrets.token_hex(12)
                 administrator(db,principal)
-                if signature!=self.signature(db,catalog_id):raise ServiceError('Subtitle preferences changed during the scan. Retry this title.')
+                if signature!=self.signature(db,catalog_id,path):raise ServiceError('Subtitle preferences changed during the scan. Retry this title.')
                 with db:
                     if db.execute("SELECT count(*) FROM subtitle_job WHERE state IN ('queued','searching','downloading')").fetchone()[0]>=500:raise ServiceError('The subtitle queue is full. Let current work finish before scanning more titles.')
                     # A replacement encode at the same library path has different
@@ -306,6 +355,12 @@ class Subtitles:
         actions=VideoLibraryActions(self.engine,db)
         with self.engine.video_library_lock,actions._exclusive():
             item,path,guard=self.authorize(db,row);policy=json.loads(row['policy']);target=self.target(path,policy,candidate)
+            upgrade=policy.get('upgrade',False)
+            if upgrade:
+                if json.loads(row['identity']).get('timingConfirmed') is not True:
+                    raise ServiceError('Review the alternate subtitle before saving it.')
+                mark=hashlib.sha256(content).hexdigest()[:12]
+                target=target.with_name(target.stem+'.alternate-'+mark+target.suffix)
             with video_parent(guard.root,row['media']) as (parent,name):
                 options={'dir_fd':parent} if parent is not None else {}
                 target_name=target.name if parent is not None else target
@@ -323,14 +378,16 @@ class Subtitles:
                         current_stage=os.stat(stage,follow_symlinks=False,**options)
                         if not stat.S_ISREG(current_stage.st_mode) or (current_stage.st_dev,current_stage.st_ino,current_stage.st_size,current_stage.st_mtime_ns)!=(stage_stat.st_dev,stage_stat.st_ino,stage_stat.st_size,stage_stat.st_mtime_ns):raise ServiceError('The temporary subtitle changed. No file was published.')
                         if not db.in_transaction:raise ServiceError('The subtitle publication lock was lost. Retry this job.')
-                        if self.existing_sidecar(path,policy):
+                        if upgrade and not self.existing_sidecar(path,policy):
+                            raise ServiceError('The original subtitle is no longer present. Scan this title again.')
+                        if not upgrade and self.existing_sidecar(path,policy):
                             db.execute("UPDATE subtitle_job SET state='available',message=?,candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
                             return
                         try:
                             if parent is not None:os.link(stage,target_name,src_dir_fd=parent,dst_dir_fd=parent,follow_symlinks=False)
                             else:os.link(stage,target_name)
                         except FileExistsError:raise ServiceError('A subtitle with this language already exists. It was kept.') from None
-                        db.execute("UPDATE subtitle_job SET state='available',message='Subtitle saved alongside its video.',candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
+                        db.execute("UPDATE subtitle_job SET state='available',message=?,candidates='[]',selected=NULL,updated=? WHERE id=? AND identity=?",('Alternate subtitle saved. The original was kept.' if upgrade else 'Subtitle saved alongside its video.',time.time(),row['id'],row['identity']))
                 finally:
                     try:
                         current_stage=os.stat(stage,follow_symlinks=False,**options)
@@ -340,7 +397,8 @@ class Subtitles:
     def process(self,db,row):
         try:
             item,path,guard=self.authorize(db,row);policy=json.loads(row['policy'])
-            if self.existing_sidecar(path,policy):
+            upgrade=policy.get("upgrade",False)
+            if not upgrade and self.existing_sidecar(path,policy):
                 with db:db.execute("UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
                 return
             with db:db.execute("UPDATE subtitle_job SET state='searching',message='Searching subtitle providers.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
@@ -349,14 +407,14 @@ class Subtitles:
                 if not candidate or self.release_key(candidate) in self.excluded(db,row['id']):raise ValueError('Search again before choosing this subtitle.')
             else:
                 identity=self.identity(db,row,path);self.authorize(db,row)
-                if (not policy['forced'] and policy['hearing']=='any' and
-                        self.settings(db,row['catalog_id']).get('skipMatchingAudio') and
+                if (not upgrade and not policy['forced'] and policy['hearing']=='any' and
+                        self.settings(db,row['catalog_id'],path).get('skipMatchingAudio') and
                         any(v.get('kind')=='audio' and v['language']==policy['language'] for v in identity['embedded'])):
                     with db:
                         db.execute("UPDATE subtitle_job SET state='skipped',message='Audio is already available in this language.',updated=? WHERE id=? AND identity=?",
                                    (time.time(),row['id'],row['identity']))
                     return
-                if any(v.get('kind','subtitle')=='subtitle' and v['language']==policy['language'] and v['forced']==policy['forced'] and (policy['hearing']!='exclude' or not v['hearingImpaired']) for v in identity.get('embedded',[])):
+                if not upgrade and any(v.get('kind','subtitle')=='subtitle' and v['language']==policy['language'] and v['forced']==policy['forced'] and (policy['hearing']!='exclude' or not v['hearingImpaired']) for v in identity.get('embedded',[])):
                     with db:db.execute("UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=? AND identity=?",(EMBEDDED_AVAILABLE,time.time(),row['id'],row['identity']))
                     return
                 candidates,partial=self.providers.search(identity,policy['language'],hearing=policy['hearing'],forced=policy['forced'])
@@ -374,15 +432,16 @@ class Subtitles:
                 candidates=choices
                 with db:db.execute('UPDATE subtitle_job SET candidates=?,updated=? WHERE id=? AND identity=?',(json.dumps(candidates),time.time(),row['id'],row['identity']))
                 candidate=next((v for v in candidates if v['exact']),None)
-                if candidate is None:
-                    message='Choose a release match; timing could not be verified automatically.' if candidates else 'No matching subtitles were found. A later search is scheduled.'
+                if upgrade or candidate is None:
+                    message=('Choose and preview an alternate subtitle. The existing subtitle will stay in place.' if upgrade else 'Choose a release match; timing could not be verified automatically.') if candidates else 'No matching subtitles were found. A later search is scheduled.'
+                    if upgrade and not candidates:message='No alternate subtitles were found. Search again when ready.'
                     if partial:message+=' One provider is temporarily unavailable.'
                     # Search first at 6 hours, then back off to at most a week
                     # for persistent misses. A provider outage must not push a
                     # search out by days, and "Search again" resets attempts.
                     delay=21600 if partial else min(604800,21600*2**min(5,max(0,row['attempts'])))
                     now=time.time()
-                    with db:db.execute("UPDATE subtitle_job SET state=?,message=?,due=?,attempts=attempts+1,updated=? WHERE id=? AND identity=?",('review' if candidates else 'missing',message,now+delay,now,row['id'],row['identity']))
+                    with db:db.execute("UPDATE subtitle_job SET state=?,message=?,due=?,attempts=attempts+1,updated=? WHERE id=? AND identity=?",('review' if candidates or upgrade else 'missing',message,now+delay,now,row['id'],row['identity']))
                     return
             self.authorize(db,row)
             with db:db.execute("UPDATE subtitle_job SET state='downloading',message='Downloading and checking subtitle timing.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))

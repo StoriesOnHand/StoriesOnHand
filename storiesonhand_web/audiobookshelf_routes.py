@@ -2,14 +2,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime,timezone
+import hashlib
 import json
 import math
 import threading
 import time
+from itsdangerous import BadData,URLSafeTimedSerializer
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.library import Principal
 from storiesonhand_core.content_policy import ContentPolicies
 from .audiobookshelf import Audiobookshelf,policy,signature,identifier,POLICY,active
+from .readers import public_readers,reading_targets
 from .services import ServiceError
 from .subtitles import administrator
 
@@ -98,9 +101,144 @@ class AudiobookWork:
             else:self.busy=False
 
 
-def register(app,engine,db,account,admin):
+EDITABLE={'title':500,'subtitle':500,'description':8000,'publisher':500,'publishedYear':20,'language':80}
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value,ensure_ascii=True,sort_keys=True).encode()).hexdigest()
+
+def metadata_changes(value):
+    if not isinstance(value,dict) or not value or set(value)-EDITABLE.keys():raise ValueError('Choose supported audiobook metadata fields.')
+    if any(not isinstance(text,str) or len(text)>EDITABLE[field] or any(char in text for char in ('\0','<','>'))
+           or (field=='title' and not text.strip()) for field,text in value.items()):
+        raise ValueError('Check the audiobook metadata values.')
+    return {field:text.strip() for field,text in value.items()}
+
+def progress_values(item,identity):
+    progress=item.get('userMediaProgress')
+    if progress is None:return None
+    if not isinstance(progress,dict) or progress.get('libraryItemId')!=identity or progress.get('episodeId') is not None:
+        raise ServiceError('Audiobookshelf returned progress for a different recording.')
+    position,duration,finished,updated=(progress.get(key) for key in ('currentTime','duration','isFinished','lastUpdate'))
+    if (type(position) not in (int,float) or type(duration) not in (int,float)
+        or not 0<=position<=duration<=31_536_000 or type(finished) is not bool
+        or type(updated) is not int or not 0<=updated<=9_999_999_999_999):
+        raise ServiceError('Audiobookshelf returned invalid listening progress.')
+    return position,duration,int(finished),updated
+
+def register(app,engine,db,account,admin,authenticated,catalog_item):
     routes=Blueprint('audiobookshelf',__name__);work=AudiobookWork(engine);app.extensions['audiobookshelf_work']=work
     engine.audiobookshelf_refresh=work.notice
+    previews=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-metadata-preview-v1')
+    progress_context=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-progress-context-v1')
+    editor_lock=threading.Lock()
+
+    def book_record(identity,expected):
+        row=db().execute("SELECT json_remove(payload,'$.paths') FROM inventory_item WHERE source='audiobookshelf' AND identity=?",(identity,)).fetchone()
+        record=json.loads(row[0]) if row else {}
+        link=record.get('reader') or {}
+        if (not active(engine.config) or signature(engine.config)!=expected or record.get('sourceKey')!=expected
+                or link.get('itemId')!=identity or link.get('libraryId') not in policy(engine.config)['libraries']):
+            raise ValueError('Sync an enabled Audiobookshelf library before choosing this book.')
+        return record
+
+    def verified_book(result,identity,library):
+        if result.get('id')!=identity or result.get('libraryId')!=library or result.get('mediaType')!='book':
+            raise ServiceError('Audiobookshelf returned a different book or library.')
+        return result
+
+    @routes.route('/api/admin/audiobookshelf/books/<identity>/metadata',methods=['GET','POST'])
+    @admin
+    def audiobook_metadata(identity):
+        identity=identifier(identity);actor=account();expected=signature(engine.config)
+        body=request.get_json(silent=True) if request.method=='POST' else None
+        if request.method=='POST' and (not isinstance(body,dict) or set(body) not in ({'changes'},{'changes','preview'})):
+            raise ValueError('Check the audiobook metadata edit.')
+        changes=metadata_changes(body['changes']) if body else {}
+        def authorized():
+            administrator(db(),actor)
+            record=book_record(identity,expected)
+            policies=ContentPolicies(db());record.setdefault('ref','audiobookshelf:audiobook:'+identity)
+            if not policies.permits(policies.get(actor.id),record):raise PermissionError()
+            return record['reader']['libraryId']
+        if not editor_lock.acquire(blocking=False):
+            raise ValueError('Another audiobook metadata edit is being checked. Try again in a moment.')
+        try:
+            library=authorized()
+            client=Audiobookshelf(engine.config);path='/api/items/'+identity
+            before=verified_book(client.request('GET',path),identity,library).get('media',{}).get('metadata',{})
+            if not isinstance(before,dict):raise ServiceError('Audiobookshelf returned unreadable book metadata.')
+            authorized()
+            before={field:before.get(field) for field in EDITABLE}
+            before={field:(value[:EDITABLE[field]] if isinstance(value,str) else '') for field,value in before.items()}
+            if body is None:return jsonify(fields=before)
+            payload={field:value for field,value in changes.items() if value!=before[field]}
+            if not payload:raise ValueError('Change at least one metadata field before saving.')
+            confirmation=[actor.id,identity,library,expected,digest(before),digest(payload)]
+            if 'preview' not in body:
+                return jsonify(before={key:before[key] for key in payload},after=payload,preview=previews.dumps(confirmation))
+            if not isinstance(body['preview'],str) or len(body['preview'])>2048:raise ValueError('Preview this metadata edit first.')
+            try:confirmed=previews.loads(body['preview'],max_age=600)
+            except BadData:raise ValueError('This preview expired. Review the changes again.') from None
+            if confirmed!=confirmation:raise ValueError('The book or requested edits changed. Review the changes again.')
+            authorized()
+            result=verified_book(client.request('PATCH',path+'/media',body={'metadata':payload}),identity,library)
+            authorized()
+            actual=(result.get('media') or {}).get('metadata') or {}
+            if any((actual.get(field) or '')!=value for field,value in payload.items()):
+                raise ServiceError('Audiobookshelf did not confirm every change. Check the book before trying again.')
+            return jsonify(message='Metadata saved in Audiobookshelf. Sync books to refresh the Stories on Hand catalog.')
+        finally:editor_lock.release()
+
+    @routes.route('/api/catalog/<int:catalog_id>/audiobookshelf/<identity>/progress',methods=['GET','POST'])
+    @authenticated
+    def audiobook_progress(catalog_id,identity):
+        identity=identifier(identity);actor=account();expected=signature(engine.config)
+        def authorized():
+            item=catalog_item(catalog_id)
+            record=book_record(identity,expected)
+            if item['kind']!='audiobook' or not any(link.get('progressId')==identity for link in
+                    reading_targets(engine.config,engine.inventory,item)):
+                raise PermissionError()
+            return record['reader']['libraryId']
+        from urllib.parse import urlsplit
+        client=Audiobookshelf(engine.config)
+        library=authorized();origin=urlsplit(client.base)
+        source=digest([client.base,library]);context=[actor.id,catalog_id,identity,expected,source]
+        if request.method=='POST':
+            if origin.scheme!='https':
+                raise ValueError('Listening progress import requires an HTTPS Audiobookshelf connection.')
+            body=request.get_json(silent=True)
+            if not isinstance(body,dict) or set(body)!={'key','context'} or not isinstance(body['context'],str) or len(body['context'])>2048:
+                raise ValueError('Reopen Listening progress before importing.')
+            try:confirmed=progress_context.loads(body['context'],max_age=600)
+            except BadData:raise ValueError('This progress form expired. Reopen it before importing.') from None
+            if confirmed!=context:raise ValueError('The connection changed. Reopen Listening progress before importing.')
+            key=body['key']
+            if not isinstance(key,str) or not 16<=len(key)<=4096 or any(not 33<=ord(char)<=126 for char in key):
+                raise ValueError('Enter an Audiobookshelf key for your own listening account.')
+            if key==client.key:raise ValueError('Use your own listening key, not the configured server key.')
+            client.key=key
+            result=verified_book(client.request('GET','/api/items/'+identity,params={'expanded':1,'include':'progress'}),identity,library)
+            values=progress_values(result,identity)
+            if values is None:
+                authorized()
+                raise ValueError('This listening account has no progress for this recording.')
+            with db():
+                db().execute('BEGIN IMMEDIATE');authorized()
+                live=db().execute('SELECT disabled,merged_into FROM gather_user WHERE id=?',(actor.id,)).fetchone()
+                if not live or live['disabled'] or live['merged_into'] is not None:raise PermissionError()
+                db().execute("""INSERT INTO audiobook_progress_snapshot VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(user_id,source_key,item_id) DO UPDATE SET position=excluded.position,
+                    duration=excluded.duration,finished=excluded.finished,updated=excluded.updated
+                    WHERE excluded.updated>audiobook_progress_snapshot.updated""",
+                    (actor.id,source,identity,*values))
+        row=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
+                         (actor.id,source,identity)).fetchone()
+        browser_address=next((entry['url'] for entry in public_readers(engine.config) if entry['provider']=='audiobookshelf'),'')
+        return jsonify(progress=dict(position=row[0],duration=row[1],finished=bool(row[2]),updated=row[3]) if row else None,
+                       context=progress_context.dumps(context) if origin.scheme=='https' else None,
+                       server=urlsplit(browser_address).netloc if origin.scheme=='https' else None)
+
 
     @routes.get('/api/admin/audiobookshelf')
     @admin
@@ -149,13 +287,13 @@ def register(app,engine,db,account,admin):
     def audiobook_books():
         page=max(1,min(100000,request.args.get('page',1,type=int)));key=signature(engine.config);records=[]
         policies=ContentPolicies(db());current_policy=policies.get(account().id)
-        for row in db().execute("SELECT json_remove(payload,'$.paths') FROM inventory_item WHERE source='audiobookshelf' ORDER BY identity"):
+        for row in db().execute("SELECT json_remove(payload,'$.paths'),identity FROM inventory_item WHERE source='audiobookshelf' ORDER BY identity"):
             record=json.loads(row[0])
             record.setdefault('ref','audiobookshelf:audiobook:'+str(record.get('reader',{}).get('itemId','unverified')))
-            if record.get('sourceKey')==key and policies.permits(current_policy,record):records.append(record)
+            if record.get('sourceKey')==key and policies.permits(current_policy,record):records.append(dict(record,id=row[1]))
         administrator(db(),account())
         if policies.get(account().id)!=current_policy or signature(engine.config)!=key:raise PermissionError()
         pages=max(1,math.ceil(len(records)/20));page=min(page,pages)
-        return jsonify(page=page,total=len(records),totalPages=pages,items=[{key:record.get(key) for key in ('title','authors','narrators','duration','audioTracks','mapped')} for record in records[(page-1)*20:page*20]])
+        return jsonify(page=page,total=len(records),totalPages=pages,items=[{key:record.get(key) for key in ('id','title','authors','narrators','duration','audioTracks','mapped')} for record in records[(page-1)*20:page*20]])
 
     app.register_blueprint(routes)

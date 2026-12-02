@@ -83,12 +83,13 @@ text. Keep external reading servers for formats and workflows you still use.
 Stories on Hand does not provide media subscriptions.
 
 Native subtitle management supports Gestdown, OpenSubtitles and SubDL, with timing
-previews for new SRT downloads. Movie requests can specify a cut; reviewed catalog
+previews, per-folder language profiles and non-destructive alternate SRT downloads. Movie requests can specify a cut; reviewed catalog
 episode groups or manual numbers handle alternate show orders while keeping
 delivered files canonical. Audiobookshelf
 supports selected-library sync, verified file matching, direct item links and
-optional rescan notices. Administrators can request multiple cuts at the same quality. Unsupported
-subtitle providers and broader audiobook account/metadata management still have gaps. Provider
+optional rescan notices, previewed metadata edits and personal listening-progress snapshots.
+Administrators can request multiple cuts at the same quality. Additional subtitle providers,
+in-place replacement and broader audiobook account management are not supported. Provider
 coverage and identifiers affect matching; ambiguous records may need review.
 See the [current replacement scope and limitations](REPLACEMENT_REVIEW.md).
 

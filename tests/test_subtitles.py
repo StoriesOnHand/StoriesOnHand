@@ -10,6 +10,7 @@ import unittest
 
 import test_video_workflows as fixtures
 from storiesonhand_core.accounts import Accounts
+from storiesonhand_core.schema import apply as apply_schema
 from storiesonhand_core.community import Community
 from storiesonhand_web.subtitles import Subtitles
 from storiesonhand_web.subtitle_providers import SubtitleProviders,SubtitleProviderError,clean_srt,movie_hash,remote
@@ -120,9 +121,50 @@ class SubtitleWorkTests(unittest.TestCase):
         self.item['imdbId']='tt0000042'
         with self.db:self.db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(self.item),self.identity))
         self.config['disable_background']=True
+        apply_schema(self.db)
         self.work=Subtitles(self.engine)
         self.candidate={'id':'fictional-choice','provider':'gestdown','fileId':'fictional','uri':'/subtitles/download/fictional','release':self.path.stem,'language':'en','hearingImpaired':False,'forced':False,'exact':True,'hashMatch':False,'downloads':0}
         self.addCleanup(self.work.stop.set)
+
+    def test_folder_language_precedence_and_queued_settings_invalidation(self):
+        folder=self.db.execute("SELECT id FROM library_folder WHERE path=?",(str(self.movies),)).fetchone()[0]
+        self.work.save_folder(self.db,self.admin,folder,['es'])
+        self.assertEqual(self.work.settings(self.db,self.identity,self.path)['languages'],['es'])
+        result=self.work.scan(self.db,self.admin,self.identity)
+        self.assertEqual(result['queued'],1)
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(json.loads(row['policy'])['language'],'es')
+        self.work.save_folder(self.db,self.admin,folder,['fr'])
+        _,download=self.run_job(row)
+        download.assert_not_called()
+        self.work.save(self.db,self.admin,{'enabled':False,'languages':['en'],'hearing':'any','forced':False},self.identity)
+        self.assertEqual(self.work.settings(self.db,self.identity,self.path)['languages'],['en'])
+        self.work.save_folder(self.db,self.admin,folder,[])
+        self.assertEqual(self.work.folder_profiles(self.db)[0]['languages'],[])
+
+    def test_alternate_needs_preview_and_keeps_the_existing_file(self):
+        original=self.path.with_suffix('.en.srt')
+        original.write_bytes(SRT.replace(b'fictional',b'original'))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,upgrade=True)['queued'],1)
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        _,download=self.run_job(row);download.assert_not_called()
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(row['state'],'review')
+        choice=json.loads(row['candidates'])[0]['id']
+        media=json.loads(row['identity']);media['timing']={'offsetMs':0,'fromFps':'same','toFps':'same'}
+        with self.db:self.db.execute("UPDATE subtitle_job SET identity=?,selected=?,state='queued'",(json.dumps(media),choice))
+        self.run_job(self.db.execute('SELECT * FROM subtitle_job').fetchone())
+        reviewed=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(reviewed['state'],'preview')
+        self.assertEqual(list(original.parent.glob('*.srt')),[original])
+        media['timingConfirmed']=True;encoded=json.dumps(media)
+        with self.db:
+            self.db.execute("UPDATE subtitle_job SET identity=?,state='queued'",(encoded,))
+            self.db.execute('UPDATE subtitle_preview SET identity=?',(encoded,))
+        _,download=self.run_job(self.db.execute('SELECT * FROM subtitle_job').fetchone())
+        download.assert_not_called()
+        self.assertEqual(original.read_bytes(),SRT.replace(b'fictional',b'original'))
+        self.assertEqual([entry.read_bytes() for entry in original.parent.glob('*.alternate-*.srt')],[SRT])
 
     def scan(self):
         result=self.work.scan(self.db,self.admin,self.identity)
