@@ -105,6 +105,8 @@ class LibrarySetup:
                 if jobs.enabled() or db.execute("SELECT 1 FROM acquisition_job WHERE state IN ('submitting','downloading','searching','expanding','importing','uncertain') AND detached=0 LIMIT 1").fetchone():raise ValueError('Pause requests and wait for active transfers/imports before changing library write access.')
                 for table,states in (('video_operation',"'queued','running'"),('video_file_plan',"'executing','complete'")):
                     if db.execute('SELECT 1 FROM sqlite_master WHERE name=?',(table,)).fetchone() and db.execute('SELECT 1 FROM '+table+' WHERE state IN ('+states+') LIMIT 1').fetchone():raise ValueError('Finish pending library file operations before changing write access.')
+                from .bulk_library import bulk_operation_active
+                if bulk_operation_active(db):raise ValueError('Finish pending library file operations before changing write access.')
             db.execute('INSERT INTO library_storage VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',(json.dumps(value),))
         self.config.setdefault('engine',{}).update(import_mode=mode,library_write_roots=roots)
         result=self.describe();self.admin(db,actor);return result
@@ -159,40 +161,9 @@ class LibrarySetup:
         return {'id':identity,'prepared':prepared,'scanOnly':not write_enabled,'message':'Library folder saved for new imports.' if write_enabled else 'Folder saved for read-only scanning. New imports are controlled separately.'}
 
     def preview_move(self,db,actor,body):
-        """Inspect two registered folders and classify a proposed contents move."""
-        self.admin(db,actor)
-        if not isinstance(body,dict) or any(type(body.get(key)) is not int for key in ('sourceId','destinationId')):
-            raise ValueError('Select two registered library folders.')
-        source_id,destination_id=body['sourceId'],body['destinationId']
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone():
-            raise ValueError('Register two library folders before previewing a move.')
-        rows={row['id']:dict(row) for row in db.execute(
-            'SELECT id,name,kind,path FROM library_folder WHERE id IN (?,?)',(source_id,destination_id))}
-        source_row,destination_row=rows.get(source_id),rows.get(destination_id)
-        if not source_row or not destination_row or source_row['kind']!=destination_row['kind']:
-            raise ValueError('Select two folders for the same media type.')
-        source,destination=(Path(row['path']).absolute() for row in (source_row,destination_row))
-        try:
-            for path in (source,destination):
-                root=next((root for root in self.roots() if path.is_relative_to(root)),None)
-                if root is None:raise ValueError('Both folders must be inside configured mounts.')
-                safe_directory(root,path)
-            if source.resolve().is_relative_to(destination.resolve()) or destination.resolve().is_relative_to(source.resolve()) or source.samefile(destination):
-                raise ValueError('Choose separate folders that do not contain each other.')
-            # A bind mount can expose another filesystem path to the same directory.
-            ancestors=lambda path: [parent for parent in path.parents if parent.is_dir()]
-            if any(source.samefile(parent) for parent in ancestors(destination)) or any(destination.samefile(parent) for parent in ancestors(source)):
-                raise ValueError('Choose folders that do not overlap through another mount.')
-            result=self._inspect_move(source,destination)
-            result['source']=str(source)
-            result['destination']=str(destination)
-            result['writable']=self.config.get('engine',{}).get('import_mode')=='shared-library' and all(
-                any(path.is_relative_to(root) for root in self.approved())
-                and not scan_only_path(db,path) and os.access(path,os.W_OK) for path in (source,destination))
-        except OSError:
-            raise ServiceError('A folder changed or could not be read. Check the mounts and try again.') from None
-        self.admin(db,actor)
-        return result
+        """Build a paged, durable plan for moving one registered folder into another."""
+        from .bulk_library import BulkMoves
+        return BulkMoves(self,self.engine).preview(db,actor,body)
 
     @staticmethod
     def _inspect_move(source,destination,*,entry_limit=5000):

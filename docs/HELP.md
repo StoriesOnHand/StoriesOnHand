@@ -420,6 +420,8 @@ applying. Checks run in the background so ordinary browsing remains usable. A
 changed file, current playback, unavailable playback checks or changed permissions
 can require waiting or making a new preview.
 
+**Manage → Library tools → Bulk library** previews a whole registered folder before moving it. The preview is paged and includes every file; it does not stop at a hidden limit. A queued move copies and verifies each file, refuses to overwrite an existing destination name, and will not run while a matched file is playing. If the server restarts mid-move, verified originals are restored or finished copies are kept. Bulk import matches files in an approved downloads or staging folder to wanted items and imports one confirmed batch. The duplicate and edition report lists paths that share a provider id or ISBN, with edition and quality details. It never deletes or merges files. Renaming unknown files and a full grab history browser are separate workflows.
+
 **Review existing copy quality** measures files and requires an explicit source
 quality choice where it cannot be established. Choose one copy per movie/episode
 slot, inspect additional twenty-file batches and confirm the title. Adoption is

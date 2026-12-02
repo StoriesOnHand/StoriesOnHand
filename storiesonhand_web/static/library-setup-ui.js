@@ -43,64 +43,15 @@ window.mountLibrarySetup=async function(container){
         });
       }catch(error){if(current()&&version===previewVersion)preview.innerHTML=`<p role="alert">${e(error.message)}</p>`;}finally{if(current())button.disabled=false;}
     });
-    mountLibraryMovePreview(holder,data.moveFolders||[],current);
+    mountLibraryMovePreview(holder);
     updateAccess();if(state.demo)holder.querySelectorAll('input,select,button[type=submit]').forEach(input=>input.disabled=true);
   }catch(error){if(current())holder.querySelector('.panel-body').textContent=error.message;}
 };
 
 
-function mountLibraryMovePreview(holder,folders,current){
-  const panel=document.createElement('details');
-  panel.className='setup-panel library-move-panel';
-  panel.innerHTML='<summary>Preview a library move</summary><div class="panel-body"></div>';
+function mountLibraryMovePreview(holder){
+  const panel=document.createElement('section');
+  panel.className='setup-panel library-tool-card';
+  panel.innerHTML=`<div class="panel-heading"><div><h2>Bulk library operations</h2><p>Move a whole folder, import a staging batch, or review duplicate editions.</p></div></div><div class="panel-body"><p class="subtle">These tools preview every matching file, then wait for an explicit confirmation. They do not rename unknown files, and the duplicate report never deletes or merges anything.</p><a class="cine-pillbtn" href="/library-tools" data-nav="library-tools">Open library tools</a></div>`;
   holder.after(panel);
-  const content=panel.querySelector('.panel-body');
-  const eligible=folders.filter(folder=>folders.some(other=>other.id!==folder.id&&other.kind===folder.kind));
-  if(!eligible.length){
-    content.textContent='Add a second library folder for the same media type to compare destinations.';
-    return;
-  }
-  const options=rows=>rows.map(row=>`<option value="${Number(row.id)}">${escape(row.name)} · ${escape(row.path)}</option>`).join('');
-  content.innerHTML=`<p class="subtle">Compare two registered folders before relocating files. This preview only reads the folders.</p><form><div class="folder-form"><label>From<select name="source">${options(eligible)}</select></label><label>To<select name="destination"></select></label></div><button type="submit" class="secondary">Check proposed move</button></form><div class="library-move-results" aria-live="polite"></div>`;
-  const form=content.querySelector('form'),results=content.querySelector('.library-move-results'),submit=form.querySelector('button');
-  const size=bytes=>new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(bytes/1073741824)+' GiB';
-  let revision=0;
-  const updateDestinations=()=>{
-    const source=eligible.find(row=>row.id===Number(form.elements.source.value));
-    form.elements.destination.innerHTML=options(eligible.filter(row=>row.id!==source.id&&row.kind===source.kind));
-  };
-  updateDestinations();
-  form.addEventListener('change',event=>{
-    revision++;
-    results.replaceChildren();
-    if(event.target===form.elements.source)updateDestinations();
-  });
-  form.addEventListener('submit',async event=>{
-    event.preventDefault();
-    if(state.demo)return;
-    const version=++revision;
-    submit.disabled=true;
-    results.textContent='Checking files and destination…';
-    try{
-      const plan=await api('/api/admin/library/move/preview',{method:'POST',body:{
-        sourceId:Number(form.elements.source.value),destinationId:Number(form.elements.destination.value)
-      }});
-      if(!current()||revision!==version)return;
-      const warnings=[
-        plan.limited?'Preview reached its scan limit. Counts are partial.':'',
-        plan.conflicts?`${Number(plan.conflicts)} destination conflicts found.`:'',
-        plan.unsupported?`${Number(plan.unsupported)} linked, special or separately mounted entries skipped.`:'',
-        !plan.writable?'One or both folders lack approved write access.':'',
-        !plan.sameFilesystem&&plan.bytes>plan.freeBytes?'The destination has less free space than the scanned files require.':''
-      ].filter(Boolean);
-      results.innerHTML=`<h4>${Number(plan.files).toLocaleString()} files · ${size(plan.bytes)}</h4>
-        <p class="subtle">${plan.sameFilesystem?'Same reported filesystem.':'Different filesystems. A move would need to copy files first.'} ${size(plan.freeBytes)} free at the destination.</p>
-        ${warnings.length?`<ul>${warnings.map(value=>`<li>${escape(value)}</li>`).join('')}</ul>`:'<p>No name conflicts found in this preview.</p>'}
-        ${plan.examples.length?`<details><summary>Example conflicts</summary><ul>${plan.examples.map(value=>`<li><code>${escape(value)}</code></li>`).join('')}</ul></details>`:''}`;
-    }catch(error){
-      if(current()&&revision===version)results.textContent=error.message;
-    }finally{
-      if(current())submit.disabled=false;
-    }
-  });
 }
