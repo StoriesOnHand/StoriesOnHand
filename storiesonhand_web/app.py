@@ -52,7 +52,7 @@ from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes as season_included
 from storiesonhand_core.community import Community,SCHEMA as COMMUNITY_SCHEMA,ISSUE_TYPES
 from .readers import public_readers,reading_targets
-from . import book_reader, opds
+from . import book_reader, comic_reader, opds, pdf_reader
 from .reader_accounts import ReaderAccounts,ReaderWorker,PROVIDERS as READER_PROVIDERS,SCHEMA as READER_ACCOUNT_SCHEMA
 from .addresses import valid_url
 from storiesonhand_core.privileges import initialize as initialize_privileges,allows as privilege,capabilities
@@ -837,7 +837,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
-        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account()) or comic_reader.candidates(config,inventory,db(),identity,item,account()) or pdf_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
                        collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
@@ -848,6 +848,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=catalog_item(identity)
         choices=book_reader.candidates(config,inventory,db(),identity,item,account())
         result={'items':reading_targets(config,inventory,item),'libraries':public_readers(config)}
+        comics = comic_reader.candidates(config, inventory, db(), identity, item, account())
+        if comics:
+            result['comics'] = [{'edition': edition, 'label': path.stem[:180]}
+                                for edition, (_, path) in comics.items()]
+            result['title'] = item['title']
+        pdfs = pdf_reader.candidates(config, inventory, db(), identity, item, account())
+        if pdfs:
+            result['pdfs'] = [{'edition': edition, 'label': path.stem[:180]}
+                              for edition, (_, path) in pdfs.items()]
+            result['title'] = item['title']
         if not choices:
             return jsonify(result)
         # Multiple files may represent different editions. Don't merge their progress.
@@ -858,7 +868,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 'chapter':progress[edition]['chapter'] if edition in progress else 0,
                 'offset':progress[edition]['offset'] if edition in progress else 0}
                for edition,location in choices.items()]
-        return jsonify(**result,books=books,title=item['title'])
+        result.update(books=books, title=item['title'])
+        return jsonify(result)
 
     @app.route('/api/catalog/<int:identity>/book/<edition>/<int:chapter>', methods=['GET','POST'])
     @authenticated
@@ -901,6 +912,59 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
             'Content-Security-Policy': "default-src 'none'; sandbox",
         })
+
+    @app.get('/api/catalog/<int:identity>/comic/<edition>')
+    @app.get('/api/catalog/<int:identity>/comic/<edition>/page/<int:number>')
+    @authenticated
+    def catalog_comic(identity, edition, number=None):
+        item = catalog_item(identity)
+        if not re.fullmatch(r'[0-9a-f]{64}', edition):
+            return jsonify(message='Comic not found.'), 404
+        location = comic_reader.candidates(config, inventory, db(), identity, item, account()).get(edition)
+        if location is None:
+            return jsonify(message='Comic not found.'), 404
+        try:
+            if number is None:
+                return jsonify(title=item['title'], pages=comic_reader.page_count(location, edition))
+            encoded = comic_reader.page(location, edition, number)
+        except KeyError:
+            return jsonify(message='Comic page not found.'), 404
+        except book_reader.READ_ERRORS:
+            return jsonify(message='This comic could not be opened. The file may be damaged or unsupported.'), 422
+        return app.response_class(encoded, mimetype='image/jpeg', headers={
+            'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+        })
+
+    @app.get('/api/catalog/<int:identity>/pdf/<edition>')
+    @authenticated
+    def catalog_pdf(identity, edition):
+        item = catalog_item(identity)
+        if not re.fullmatch(r'[0-9a-f]{64}', edition):
+            return jsonify(message='PDF not found.'), 404
+        location = pdf_reader.candidates(config, inventory, db(), identity, item, account()).get(edition)
+        if location is None:
+            return jsonify(message='PDF not found.'), 404
+        handle = pdf_reader.open_pdf(location, edition)
+        try:
+            stream, size = handle.__enter__()
+        except book_reader.READ_ERRORS:
+            return jsonify(message='This PDF is unsupported or exceeds the preview limit.'), 422
+        try:
+            response = send_file(stream, mimetype='application/pdf', as_attachment=True,
+                                 download_name='document.pdf', conditional=False)
+            response.content_length = size
+            response.make_conditional(request, accept_ranges=True, complete_length=size)
+        except BaseException:
+            handle.__exit__(None, None, None)
+            raise
+        response.headers['Accept-Ranges'] = 'bytes'
+        response.direct_passthrough = False
+        response.call_on_close(lambda: handle.__exit__(None, None, None))
+        return response
+
+    from .reader_annotations import register as register_reader_annotations
+    register_reader_annotations(app, config, inventory, db, account, authenticated, catalog_item)
 
     def reader_https():
         # The app port belongs behind the trusted HTTPS reverse proxy.

@@ -240,6 +240,33 @@ class SharedReadingHttpTests(unittest.TestCase):
         token = base64.b64encode((created.json['username'] + ':' + created.json['password']).encode()).decode()
         return created.json, {'Authorization': 'Basic ' + token}
 
+    def test_epub_notes_and_bookmarks_remain_private_and_follow_access(self):
+        root = self.chapter.rsplit('/',1)[0]+'/annotations'
+        self.assertEqual(self.app.test_client().get(root,base_url=self.url).status_code,401)
+        self.assertEqual(self.member_client.get(root,base_url=self.url).status_code,404)
+        granted = self.grant()
+        add = lambda body: self.change(self.member_client,self.member_csrf,root,body)
+        self.assertEqual(add({'kind':'bookmark','chapter':9,'offset':0}).status_code,400)
+        spot={'kind':'bookmark','chapter':0,'offset':100}
+        self.assertEqual(add(spot).status_code,201)
+        self.assertEqual(len(add(spot).json['items']),1)
+        created=add({'kind':'note','chapter':0,'offset':200,'text':'<b>Private note</b>'})
+        self.assertEqual(created.status_code,201)
+        note=next(item for item in created.json['items'] if item['kind']=='note')
+        self.assertEqual(note['text'],'<b>Private note</b>')
+        path=f"{root}/{note['id']}"
+        self.assertEqual(self.client.get(root,base_url=self.url).json['items'],[])
+        self.assertEqual(self.change(self.client,self.admin_csrf,path,{'text':'Not yours'},method='PATCH').status_code,404)
+        self.assertEqual(self.change(self.client,self.admin_csrf,path,method='DELETE').status_code,404)
+        edited=self.change(self.member_client,self.member_csrf,path,{'text':'Updated'},method='PATCH')
+        self.assertEqual(edited.json['items'][-1]['text'],'Updated')
+        self.assertEqual(self.change(self.client,self.admin_csrf,
+                         f"/api/admin/reading-access/grants/{granted['id']}",method='DELETE').status_code,200)
+        self.assertEqual(self.member_client.get(root,base_url=self.url).status_code,404)
+        self.grant()
+        self.assertEqual(self.change(self.member_client,self.member_csrf,path,method='DELETE').status_code,200)
+        self.assertEqual([row['kind'] for row in self.member_client.get(root,base_url=self.url).json['items']],['bookmark'])
+
     def test_folder_grant_opens_reader_and_opds_until_revoked(self):
         self.assertEqual(self.member_client.get(self.chapter, base_url=self.url).status_code, 404)
         self.assertEqual(self.change(self.member_client, self.member_csrf, '/api/admin/reading-access/grants',

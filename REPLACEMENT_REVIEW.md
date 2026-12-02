@@ -95,16 +95,17 @@ Ordinary members never receive other requesters'
 identities or private issue conversations. Content restrictions apply on the server,
 including persisted catalog records, direct links, notifications and acquisition.
 
-Stories on Hand can read matched DRM-free EPUB text itself and save progress
-by account and edition. A private OPDS catalog provides standard EPUB downloads
-to compatible reading apps with revocable device credentials. It does not sync
-external reading progress. Administrators can open matched inventory files.
-Members can open files from their own requests, from a reading folder an
-administrator granted them, or from a per-title allow. A grant never overrides
-an age limit, a category limit, or a per-title deny. Revoking a grant or an
-allow signs that member's OPDS devices out. PDF, illustrated formats, full EPUB typography,
-bookmarks, annotations, OPDS search discovery, and device integrations beyond
-basic OPDS remain separate milestones. No existing reader or sign-in is retired.
+Stories on Hand reads DRM-free EPUBs with structured text, local raster images
+and section-level contents. It saves reading position, bookmarks and private
+notes by account and edition. Matched PDFs render locally in the browser.
+Matched CBZ archives support single-page and vertical reading. A private OPDS
+catalog offers EPUB downloads only. It does not sync external reading progress.
+Administrators and members with an own request, folder grant, or per-title
+allow can open permitted files. Age, category, and title denies still apply,
+including to individual pages and images. Revoking reading access also
+invalidates linked OPDS devices. Fixed-layout EPUB, CBR, PDF text-layer
+navigation, progress import, and additional device integrations are not yet
+included. No existing reader or sign-in is retired.
 
 Kavita/Grimmory are optional connected readers. Default grants create ordinary
 native members asynchronously; limited profiles require reviewed whole-library
@@ -117,10 +118,9 @@ Existing native administrators retain independent privileges. See
 See the [1.0 acceptance checklist](docs/V1_ACCEPTANCE.md) for the full
 manager-by-manager release gates.
 
-1. **Readers.** Add configurable folder access, faithful EPUB rendering and contents, PDF and CBZ/mobile
-   chapter readers, bookmarks and notes, and opt-in migration of shelves and
-   progress. Test real Android/iOS OPDS apps. Add external progress or e-reader
-   sync only through explicitly supported protocols.
+1. **Readers.** Verify the EPUB, PDF and CBZ workflows with real phone and
+   keyboard users. Add opt-in migration of shelves and progress. Verify real
+   Android and iOS OPDS clients and document supported e-reader integrations.
 2. **Library operations.** Queued whole-folder moves now page every file, copy
    and verify before deleting an original, refuse overwrites and active playback,
    and recover after a restart. A staging folder can be matched to wanted items

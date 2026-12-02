@@ -55,8 +55,13 @@ recommendations or hide titles you have already requested.
 On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
 Contents uses the publisher’s chapter titles when available. The reader shows
 embedded raster illustrations, captions and lists. It does not fetch remote
-images or run code from a book. Fixed-layout and DRM-protected books still
+images or run code from a book. **Bookmarks & notes** are private and saved per
+EPUB edition. Fixed-layout and DRM-protected books still
 need a compatible external reader.
+Matched CBZ comics offer one-page and vertical-scroll reading. The PDF
+reader renders pages locally in your browser for unprotected files up to 48 MiB.
+It does not run PDF scripts or open links inside the document. CBR remains
+unsupported in the built-in reader. OPDS still offers EPUB downloads only.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
 Administrators can read matched library books. Members can read files from

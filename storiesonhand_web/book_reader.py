@@ -27,9 +27,13 @@ MAX_IMAGE_PIXELS = 8_000_000
 RASTER_TYPES = {'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/webp': 'WEBP', 'image/gif': 'GIF'}
 ROOTS = {'existing_root': '/existing', 'library_root': '/library', 'test_library': '/testing'}
 def candidates(config, inventory, db, identity, item, principal):
-    """EPUB files this principal may open. Age and a title deny are decided in can_read."""
     if item['kind'] != 'book':
         return {}
+    return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',))
+
+
+def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK):
+    """Local editions this principal may open, never inferred just from discovery."""
     from storiesonhand_core.reading_access import ReadingAccess
     access = ReadingAccess(db)
     gate = access.gate(principal, item, identity)
@@ -64,7 +68,7 @@ def candidates(config, inventory, db, identity, item, principal):
     for root, path, owned in paths:
         if len(matches) >= 12:
             break
-        if path.suffix.lower() != '.epub' or not path.is_relative_to(root):
+        if path.suffix.lower() not in extensions or not path.is_relative_to(root):
             continue
         relative = path.relative_to(root)
         if '..' in relative.parts or any(part.casefold() == '.storiesonhand-recycle' for part in relative.parts):
@@ -75,7 +79,7 @@ def candidates(config, inventory, db, identity, item, principal):
             info = path.stat()
         except (OSError, RuntimeError):
             continue
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_BOOK:
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= max_size:
             continue
         if not access.can_read(principal, item, identity, path=path, from_own_job=owned, gate=gate):
             continue
@@ -152,7 +156,7 @@ def xml(book, path):
 def book_index(book):
     members = book.infolist()
     if len(members) > MAX_MEMBERS or len({i.filename for i in members}) != len(members):
-        raise ValueError('This EPUB archive has unsupported contents.')
+        raise ValueError('This reading archive has unsupported contents.')
     rootfile = xml(book, 'META-INF/container.xml').find('.//{*}rootfile')
     if rootfile is None:
         raise ValueError('This EPUB does not describe a book.')
@@ -339,23 +343,23 @@ class TextChapter(HTMLParser):
 
 
 @contextmanager
-def open_epub(location, edition):
+def open_archive(location, edition):
     with open_book(*location, edition) as stream:
         size = os.fstat(stream.fileno()).st_size
         stream.seek(max(0, size - 65557))
         end = stream.read()
         start = end.rfind(b'PK\x05\x06')
         if start < 0 or len(end) < start + 22:
-            raise ValueError('This EPUB archive is incomplete.')
+            raise ValueError('This reading archive is incomplete.')
         disk, central_disk, count, total, central_size, offset, comment = struct.unpack_from('<4H2IH', end, start+4)
         if disk or central_disk or count != total or total > MAX_MEMBERS or central_size > 4*1024*1024 or len(end) != start+22+comment or offset+central_size != size-len(end)+start:
-            raise ValueError('This EPUB archive has unsupported contents.')
+            raise ValueError('This reading archive has unsupported contents.')
         with ZipFile(stream) as book:
             yield book
 
 
 def read_chapter(location, edition, chapter):
-    with open_epub(location, edition) as book:
+    with open_archive(location, edition) as book:
         sections, assets, nav, ncx = book_index(book)
         if not 0 <= chapter < len(sections):
             raise ValueError('Choose an available chapter.')
@@ -368,7 +372,7 @@ def read_chapter(location, edition, chapter):
 
 
 def read_image(location, edition, identity):
-    with open_epub(location, edition) as book:
+    with open_archive(location, edition) as book:
         _, assets, _, _ = book_index(book)
         path = next((name for name in assets if asset_id(name) == identity), None)
         if path is None:

@@ -473,3 +473,21 @@ body.cine .book-reader[data-reader-theme="night"] :is(.secondary,.close-dialog){
 .book-text figcaption{margin-top:.55em;font-size:.85em}
 .book-text :is(ol,ul){margin-block:1em;padding-inline-start:1.8em}
 .book-reader [data-book-jump]{max-width:min(45vw,24rem);overflow:hidden;text-overflow:ellipsis}
+
+.comic-reader .comic-header{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center}
+.comic-reader .comic-header h2{flex:1;min-width:min(7rem,100%)}
+.comic-reader .comic-pages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:#0b111b}
+.comic-pages figure{margin:0 auto .5rem;text-align:center;max-width:55rem}
+.comic-pages figure img{width:auto;max-width:100%;display:block;margin:auto}
+.comic-reader [data-comic-number]{width:5rem}
+.comic-reader [hidden]{display:none!important}
+
+.pdf-reader canvas{display:block;width:auto;max-width:100%;height:auto;margin:auto}
+.pdf-reader [data-pdf-number]{width:5rem}
+
+.reader-annotations{border:1px solid currentColor;border-radius:.6rem;padding:.5rem .75rem}
+.reader-annotations section{max-height:30dvh;overflow:auto}
+.reader-annotations summary{cursor:pointer;font-weight:650}
+.reader-annotations textarea{display:block;width:100%;min-width:0;max-width:100%}
+.reader-annotation{border-block-start:1px solid currentColor;margin-block:.6rem;padding-block:.5rem;overflow-wrap:anywhere}
+.reader-annotation p{white-space:pre-wrap}

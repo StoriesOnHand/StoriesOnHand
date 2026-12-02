@@ -1294,7 +1294,13 @@ async function showReadingTitle(identity){
   try{
     const data=await api('/api/catalog/'+identity+'/readers');if(version!==dialogVersion||!$('#detail-dialog').open)return;
     const books=(data.books||[]).filter(book=>/^[0-9a-f]{64}$/.test(book.edition));
-    $('#detail-content').innerHTML=`<section class="reading-picker"><button class="close-dialog" data-close aria-label="Close reading choices">${icon('close')}</button><span class="eyebrow">Read</span><h2>${escape(data.title||state.cards.get(identity)?.title)}</h2>${books.length?`<div class="book-editions">${books.map((book,index)=>`<button class="secondary" type="button" data-book-choice="${index}"><strong>${book.chapter||book.offset?'Resume reading':'Read in Stories on Hand'}</strong>${books.length>1?`<small>${escape(book.label)}</small>`:''}</button>`).join('')}</div>`:''}${data.libraries?.length||data.items.length?`<details class="book-other-readers" ${books.length?'':'open'}><summary>Other reading apps</summary><div class="reading-library-links">${(data.libraries||[]).map(reader=>`<a class="secondary" href="${escape(reader.url)}" target="_blank" rel="noopener noreferrer">Open ${escape(reader.name)} ↗</a>`).join('')}</div><div class="reading-chapters">${data.items.map(reader=>`<a href="${escape(reader.url)}" target="_blank" rel="noopener noreferrer"><span>${escape(reader.label)}</span><span aria-hidden="true">Read ↗</span></a>`).join('')}</div></details>`:books.length?'':'<p class="subtle">No matching EPUB is available for in-app reading.</p>'}</section>`;
+    const comics=(data.comics||[]).filter(comic=>/^[0-9a-f]{64}$/.test(comic.edition));
+    const pdfs=(data.pdfs||[]).filter(pdf=>/^[0-9a-f]{64}$/.test(pdf.edition));
+    const native=books.length||comics.length||pdfs.length;
+    const comicOptions=comics.length?`<div class="book-editions">${comics.map(comic=>`<button class="secondary" type="button" data-comic-title="${identity}" data-comic-edition="${comic.edition}"><strong>Read comic in Stories on Hand</strong><small>${escape(comic.label)}</small></button>`).join('')}</div>`:'';
+
+    const pdfOptions=pdfs.length?`<div class="book-editions">${pdfs.map(pdf=>`<button class="secondary" type="button" data-pdf-title="${identity}" data-pdf-edition="${pdf.edition}"><strong>Read PDF in Stories on Hand</strong><small>${escape(pdf.label)}</small></button>`).join('')}</div>`:'';
+    $('#detail-content').innerHTML=`<section class="reading-picker"><button class="close-dialog" data-close aria-label="Close reading choices">${icon('close')}</button><span class="eyebrow">Read</span><h2>${escape(data.title||state.cards.get(identity)?.title)}</h2>${books.length?`<div class="book-editions">${books.map((book,index)=>`<button class="secondary" type="button" data-book-choice="${index}"><strong>${book.chapter||book.offset?'Resume reading':'Read in Stories on Hand'}</strong>${books.length>1?`<small>${escape(book.label)}</small>`:''}</button>`).join('')}</div>`:''}${comicOptions}${pdfOptions}${data.libraries?.length||data.items.length?`<details class="book-other-readers" ${native?'':'open'}><summary>Other reading apps</summary><div class="reading-library-links">${(data.libraries||[]).map(reader=>`<a class="secondary" href="${escape(reader.url)}" target="_blank" rel="noopener noreferrer">Open ${escape(reader.name)} ↗</a>`).join('')}</div><div class="reading-chapters">${data.items.map(reader=>`<a href="${escape(reader.url)}" target="_blank" rel="noopener noreferrer"><span>${escape(reader.label)}</span><span aria-hidden="true">Read ↗</span></a>`).join('')}</div></details>`:native?'':'<p class="subtle">No matching EPUB, PDF, or CBZ is available for in-app reading.</p>'}</section>`;
     // Delegated in the main click handler so dialog Back can restore this picker.
     for(const button of $('#detail-content').querySelectorAll('[data-book-choice]')){
       const book=books[Number(button.dataset.bookChoice)];
@@ -1400,6 +1406,9 @@ async function readBook(identity,edition,chapter,offset=0,push=false) {
       clearTimeout(timer);save(position());
       void readBook(identity,edition,Number(event.target.value));
     });
+    window.mountReaderAnnotations?.(view, {identity,edition,chapter,position,jump:(section,offset)=>{
+      clearTimeout(timer);save(position());void readBook(identity,edition,section,offset);
+    }});
     save(position());
   }catch(error){
     if(version===dialogVersion&&$('#detail-dialog').open)content.innerHTML=`<section class="reading-picker"><button class="close-dialog" data-close aria-label="Close reader">×</button><h2>Couldn’t open the book</h2><p>${escape(error.message)}</p>${chapter?`<button class="secondary" type="button" data-book-title="${identity}" data-book-edition="${edition}" data-book-chapter="0" data-book-offset="0">Start from the beginning</button>`:''}</section>`;
@@ -1550,6 +1559,8 @@ document.addEventListener('click',async event=>{
   const activityPage=event.target.closest('[data-activity-page]');if(activityPage){activityFilters.page=Number(activityPage.dataset.activityPage);await refreshActivityJobs();return;}
   const monitor=event.target.closest('[data-monitor-collection]');if(monitor){monitor.disabled=true;try{const enabled=monitor.dataset.enable==='true';const result=await api('/api/collection-requests/'+monitor.dataset.monitorCollection+'/monitor',{method:'POST',body:{enabled}});const group=state.requestCollections?.find(g=>g.id===Number(monitor.dataset.monitorCollection));if(group){group.monitor.enabled=enabled?1:0;group.monitor.message='';viewCollectionRequest(group.id);}toast(result.message);}catch(error){toast(error.message);}finally{monitor.disabled=false;}return;}
   const reading=event.target.closest('[data-reading-title]');if(reading){await showReadingTitle(Number(reading.dataset.readingTitle));return;}
+  const pdf=event.target.closest('[data-pdf-edition]');if(pdf){await window.openPdfReader?.(Number(pdf.dataset.pdfTitle),pdf.dataset.pdfEdition);return;}
+  const comic=event.target.closest('[data-comic-edition]');if(comic){await window.openComicReader?.(Number(comic.dataset.comicTitle),comic.dataset.comicEdition);return;}
   const book=event.target.closest('[data-book-edition]');if(book){await readBook(Number(book.dataset.bookTitle),book.dataset.bookEdition,Number(book.dataset.bookChapter),Number(book.dataset.bookOffset),true);return;}
   const more=event.target.closest('#detail-more-toggle');if(more){const menu=$('#detail-more-menu');menu.hidden=!menu.hidden;more.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.querySelector('button').focus();return;}
   if($('#detail-more-menu')&&!event.target.closest('.detail-more-wrap')){$('#detail-more-menu').hidden=true;$('#detail-more-toggle').setAttribute('aria-expanded','false');}
