@@ -845,6 +845,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def catalog_readers(identity):
         item=catalog_item(identity)
         choices=book_reader.candidates(config,inventory,db(),identity,item)
+        result={'items':reading_targets(config,inventory,item),'libraries':public_readers(config)}
+        if not choices:
+            return jsonify(result)
         # Multiple files may represent different editions. Don't merge their progress.
         db().execute(book_reader.SCHEMA)
         progress={row['edition']:row for row in db().execute(
@@ -854,7 +857,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 'chapter':progress[edition]['chapter'] if edition in progress else 0,
                 'offset':progress[edition]['offset'] if edition in progress else 0}
                for edition,location in choices.items()]
-        return jsonify(items=reading_targets(config,inventory,item),libraries=public_readers(config),books=books,title=item['title'])
+        return jsonify(**result,books=books,title=item['title'])
 
     @app.route('/api/catalog/<int:identity>/book/<edition>/<int:chapter>', methods=['GET','POST'])
     @authenticated

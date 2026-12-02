@@ -88,7 +88,7 @@ class BookReaderTests(unittest.TestCase):
         other=self.root/'outside.epub';epub(other)
         with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
             db.execute('UPDATE acquisition_job SET imported=?',(json.dumps({'files':['../outside.epub'],'existing':True}),))
-        self.assertEqual(self.get(self.readers).json['books'],[])
+        self.assertEqual(self.get(self.readers).json.get('books',[]),[])
         self.assertEqual(self.get(self.chapter+'/0').status_code,404)
         with self.assertRaises(ValueError):
             book_reader.member_path('%2e%2e/%2e%2e/hidden','book')
