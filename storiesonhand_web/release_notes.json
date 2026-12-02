@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.6.0-beta.4",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Preview and queue large folder moves with copy verification, playback checks, and restart recovery.",
+        "Preview and confirm one matched import batch at a time without removing staging files or overwriting existing media.",
+        "See likely duplicate titles and editions by provider ID or ISBN without changing your library."
+      ]
+    },
+    {
       "version": "0.6.0-beta.3",
       "date": "2026-12-02",
       "severity": "normal",

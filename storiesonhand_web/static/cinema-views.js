@@ -7,6 +7,7 @@
     wanted: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'),
     lists: svg('<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'),
     backups: svg('<path d="M4 7c0-2 4-3 8-3s8 1 8 3-4 3-8 3-8-1-8-3z"/><path d="M4 7v10c0 2 4 3 8 3s8-1 8-3V7M4 12c0 2 4 3 8 3s8-1 8-3"/>'),
+    'library-tools': svg('<path d="M3 7h7l2 2h9v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 14h8M12 12v4"/>'),
   };
   const fmtDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, {weekday: 'long', month: 'short', day: 'numeric'});
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
@@ -167,7 +168,19 @@
     } catch (error) { if (id === state.renderId) sectionError($('#lists-content'), error); }
   }
 
-  const VIEWS = {calendar: calendarView, wanted: wantedView, backups: backupsView, lists: listsView};
+  async function libraryToolsView(main, id) {
+    if (!state.user?.admin) {
+      main.innerHTML = intro('Bulk library', 'Only an administrator can move folders, import a batch, or review duplicate editions.');
+      return;
+    }
+    if (typeof mountLibraryTools !== 'function') {
+      main.innerHTML = intro('Bulk library', 'The library tools could not be loaded.');
+      return;
+    }
+    await mountLibraryTools(main, id);
+  }
+
+  const VIEWS = {calendar: calendarView, wanted: wantedView, backups: backupsView, lists: listsView, 'library-tools': libraryToolsView};
   const baseRender = window.render;
   window.render = async function cinemaRender() {
     if (!VIEWS[state.view]) return baseRender();
@@ -185,7 +198,7 @@
     const link = (view, label) => `<a class="nav-link ${state.view === view ? 'active' : ''}" href="/${view}" data-nav="${view}" ${state.view === view ? 'aria-current="page"' : ''}>${glyphs[view]}<span>${label}</span></a>`;
     const tools=sidebar.querySelector('[data-sidebar-tools]')||requests.parentElement;
     tools.insertAdjacentHTML('afterbegin', link('calendar', 'Calendar') + (can('requests.view') ? link('wanted', 'Wanted') : ''));
-    if (state.user?.admin) tools.insertAdjacentHTML('beforeend', link('lists', 'Import lists') + link('backups', 'Backups'));
+    if (state.user?.admin) tools.insertAdjacentHTML('beforeend', link('library-tools', 'Bulk library') + link('lists', 'Import lists') + link('backups', 'Backups'));
   }
   new MutationObserver(railLinks).observe($('#sidebar'), {childList: true});
 

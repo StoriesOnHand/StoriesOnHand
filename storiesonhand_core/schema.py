@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 2
+LATEST = 3
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -90,6 +90,77 @@ MIGRATIONS: tuple[str, ...] = (
     BEGIN
         DELETE FROM reader_device WHERE owner_id = OLD.user_id;
     END;
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS library_bulk_move (
+      id TEXT PRIMARY KEY CHECK(length(id)=32),
+      actor_id INTEGER NOT NULL CHECK(actor_id>0),
+      source_folder_id INTEGER NOT NULL CHECK(source_folder_id>0),
+      destination_folder_id INTEGER NOT NULL CHECK(destination_folder_id>0),
+      source_path TEXT NOT NULL CHECK(length(source_path) BETWEEN 1 AND 1000),
+      destination_path TEXT NOT NULL CHECK(length(destination_path) BETWEEN 1 AND 1000),
+      kind TEXT NOT NULL CHECK(kind IN ('movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon')),
+      state TEXT NOT NULL CHECK(state IN ('preview','executing','complete','recovered','failed')),
+      created_at REAL NOT NULL,
+      expires_at REAL NOT NULL,
+      total_files INTEGER NOT NULL CHECK(total_files>=0),
+      total_bytes INTEGER NOT NULL CHECK(total_bytes>=0),
+      conflict_count INTEGER NOT NULL CHECK(conflict_count>=0),
+      unsupported_count INTEGER NOT NULL CHECK(unsupported_count>=0),
+      same_filesystem INTEGER NOT NULL CHECK(same_filesystem IN (0,1)),
+      writable INTEGER NOT NULL CHECK(writable IN (0,1)),
+      free_bytes INTEGER NOT NULL CHECK(free_bytes>=0),
+      moved_files INTEGER NOT NULL DEFAULT 0 CHECK(moved_files>=0),
+      message TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS library_bulk_move_file (
+      plan_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+      relative_path TEXT NOT NULL CHECK(length(relative_path) BETWEEN 1 AND 1000),
+      bytes INTEGER NOT NULL CHECK(bytes>=0),
+      sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+      device INTEGER NOT NULL,
+      inode INTEGER NOT NULL,
+      mtime_ns INTEGER NOT NULL,
+      conflict INTEGER NOT NULL CHECK(conflict IN (0,1)),
+      file_state TEXT NOT NULL CHECK(file_state IN ('planned','copying','copied','linked','verified','source_removed','done','conflict')),
+      PRIMARY KEY (plan_id, ordinal)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS library_bulk_move_journal (
+      plan_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+      phase TEXT NOT NULL CHECK(phase IN ('copy','link','verify','unlink','rollback')),
+      outcome TEXT NOT NULL CHECK(outcome IN ('started','ok','refused','failed')),
+      recorded_at REAL NOT NULL,
+      PRIMARY KEY (plan_id, ordinal, phase)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS library_bulk_move_state ON library_bulk_move(state);
+    CREATE TABLE IF NOT EXISTS bulk_import_batch (
+      id TEXT PRIMARY KEY CHECK(length(id)=32),
+      actor_id INTEGER NOT NULL CHECK(actor_id>0),
+      mount TEXT NOT NULL CHECK(mount IN ('downloads','staging')),
+      relative_path TEXT NOT NULL CHECK(length(relative_path)<=1000),
+      state TEXT NOT NULL CHECK(state IN ('preview','executing','complete','failed')),
+      created_at REAL NOT NULL,
+      expires_at REAL NOT NULL,
+      match_count INTEGER NOT NULL CHECK(match_count>=0),
+      unmatched_count INTEGER NOT NULL CHECK(unmatched_count>=0),
+      ambiguous_count INTEGER NOT NULL CHECK(ambiguous_count>=0),
+      imported_count INTEGER NOT NULL DEFAULT 0 CHECK(imported_count>=0),
+      message TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS bulk_import_item (
+      batch_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+      relative_path TEXT NOT NULL CHECK(length(relative_path) BETWEEN 1 AND 1000),
+      job_id INTEGER,
+      catalog_title TEXT NOT NULL DEFAULT '',
+      unit_key TEXT NOT NULL DEFAULT '',
+      match_state TEXT NOT NULL CHECK(match_state IN ('matched','unmatched','ambiguous','imported','failed','skipped')),
+      detail TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (batch_id, ordinal)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS bulk_import_batch_state ON bulk_import_batch(state);
     """,
 )
 

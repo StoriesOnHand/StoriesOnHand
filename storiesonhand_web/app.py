@@ -492,6 +492,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/wanted')
     @app.get('/backups')
     @app.get('/lists')
+    @app.get('/library-tools')
     def index(legacy=None):
         return app.send_static_file('index.html')
 
@@ -2337,6 +2338,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     from .updates import register as register_updates
     register_updates(app,config,authenticated)
     register_library_setup(app,config,db,account,administrator,library_setup)
+    from .bulk_library import register as register_bulk_library
+    register_bulk_library(app,db,account,administrator,library_setup,engine)
     from .onboarding import register as register_onboarding,required as onboarding_required
     register_onboarding(app,config,db,account,administrator,connection_settings,library_setup)
     from .diagnostics import register as register_problems

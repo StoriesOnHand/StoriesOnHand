@@ -211,7 +211,7 @@ function navLink(view, label, glyph) {
 function renderNavigation() {
   const readerApps=hasReading()?(state.readingLibraries||[]).filter(r=>r.provider!=='audiobookshelf'):[];
   const previousGroup=$('#sidebar .sidebar-group[open]')?.dataset.sidebarGroup;
-  const selectedGroup=['calendar','wanted','issues','lists','backups'].includes(state.view)?'tools':['movie','tv','anime'].includes(state.kind)&&['browse','charts'].includes(state.view)?'watch':['book','audiobook','manga','manhwa','comic','webtoon'].includes(state.kind)&&['browse','charts'].includes(state.view)?'read':previousGroup;
+  const selectedGroup=['calendar','wanted','issues','lists','backups','library-tools'].includes(state.view)?'tools':['movie','tv','anime'].includes(state.kind)&&['browse','charts'].includes(state.view)?'watch':['book','audiobook','manga','manhwa','comic','webtoon'].includes(state.kind)&&['browse','charts'].includes(state.view)?'read':previousGroup;
   const readerLinks=readerApps.length?'<div class="sidebar-reader-links"><small>Reading apps</small>'+readerApps.map(r=>`<a class="nav-link reader-shortcut" aria-label="Open ${escape(r.name)}" title="Open ${escape(r.name)}" href="${escape(r.url)}" target="_blank" rel="noopener noreferrer">${icon('library')}<span>${escape(r.name)}</span><span aria-hidden="true">↗</span></a>`).join('')+'</div>':'';
   const group=(key,title,glyph,body)=>!body&&key!=='tools'?'':`<details class="sidebar-group" name="sidebar-sections" data-sidebar-group="${key}" ${selectedGroup===key?'open':''}><summary>${icon(glyph)}<span>${title}</span><span class="sidebar-group-chevron" aria-hidden="true">›</span></summary><div class="sidebar-group-links ${key==='read'?'sidebar-reading-grid':''}" ${key==='tools'?'data-sidebar-tools':''}>${body}</div></details>`;
   const watchLinks=['movie','tv','anime'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind==='movie'?'movie':kind==='tv'?'tv':'spark')).join('');
@@ -237,7 +237,7 @@ function renderNavigation() {
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
   const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
-  const places=[hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'',navLink('watchlist','Watchlist','book'),navLink('issues','Issues','shield'),state.user?.admin?navLink('activity','Activity','cloud'):''].join('');
+  const places=[hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'',navLink('watchlist','Watchlist','book'),navLink('issues','Issues','shield'),state.user?.admin?navLink('activity','Activity','cloud'):'',state.user?.admin?navLink('library-tools','Bulk library','library'):''].join('');
   const more=$('#mobile-more-links');
   if(more) more.innerHTML=`<nav aria-label="More places">${places}${kindLinks?`<p class="mobile-more-label">Media types</p>${kindLinks}`:''}<p class="mobile-more-label">Manage</p><button type="button" class="nav-link" id="mobile-sheet-help">${icon('help')}<span>Help</span></button></nav>`;
 }

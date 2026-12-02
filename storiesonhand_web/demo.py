@@ -356,7 +356,16 @@ def create_demo():
     @app.get('/api/admin/library/setup')
     def library_setup():
         from .library_setup import CATEGORY_NAMES
-        return jsonify(mode='isolated',roots=[{'path':'/library','available':True,'writable':True,'library':True}],writeRoots=[],categories=CATEGORY_NAMES,readOnly=True)
+        return jsonify(mode='isolated',roots=[{'path':'/library','available':True,'writable':True,'library':True}],writeRoots=[],categories=CATEGORY_NAMES,readOnly=True,
+            moveFolders=[{'id':1,'name':'Movies','kind':'movie','path':'/library/Movies'},{'id':2,'name':'Films','kind':'movie','path':'/library/Films'}])
+
+    @app.get('/api/admin/library/duplicates')
+    def library_duplicates():
+        return jsonify(groups=[{'provider':'tmdb','providerId':'4242','kind':'movie','pathCount':2,'paths':[
+            {'path':'/library/Movies/Fictional Film Extended 1080p.mkv','title':'Fictional Film','kind':'movie','edition':'Extended Edition','quality':'1080p'},
+            {'path':'/library/Movies/Fictional Film Theatrical 2160p.mkv','title':'Fictional Film','kind':'movie','edition':'Theatrical','quality':'2160p'}
+        ]}],total=1,limit=50,offset=0,hasMore=False,readOnly=True,deletedFiles=0,
+            message='This report only lists paths. It does not delete, merge or rename files.')
 
     @app.get('/api/admin/settings/overview')
     def settings_overview():return jsonify(libraryImports=False,configuredServices=0,retentionDays=7)

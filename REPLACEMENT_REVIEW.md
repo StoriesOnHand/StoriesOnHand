@@ -121,9 +121,13 @@ manager-by-manager release gates.
    chapter readers, bookmarks and notes, and opt-in migration of shelves and
    progress. Test real Android/iOS OPDS apps. Add external progress or e-reader
    sync only through explicitly supported protocols.
-2. **Library operations.** Finish queued bulk moves across an entire library,
-   broader manual import and correction, metadata/cover repair, duplicate and
-   edition review, reliable dry runs and restart/rollback for each bulk operation.
+2. **Library operations.** Queued whole-folder moves now page every file, copy
+   and verify before deleting an original, refuse overwrites and active playback,
+   and recover after a restart. A staging folder can be matched to wanted items
+   and imported as one confirmed batch. A library-wide duplicate and edition
+   report groups paths by provider id or ISBN and does not delete or merge files.
+   Still open: interactive renaming of unknown files, metadata and cover repair,
+   and a full grab/import/failure history.
 3. **Acquisition parity.** Finish advanced movie and series monitoring, tricky
    episode ordering and pack matching, publisher-specific manga and webtoon
    coverage, and better failure/retry recovery across the retained clients.
