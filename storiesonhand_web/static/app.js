@@ -19,7 +19,9 @@ const paths = {
   close:'<path d="m6 6 12 12M18 6 6 18"/>',
   shield:'<path d="M12 3 3 7v5c0 5 9 10 9 10s9-5 9-10V7z"/><path d="m8 12 3 3 5-6"/>',
   spark:'<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>',
+  more:'<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>',
   cloud:'<path d="M6 18a5 5 0 1 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8z"/>',
+  help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1 .9-1 1.7V14"/><path d="M12 17h.01"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.book}</svg>`;
 const labels = {all:'Everything',movie:'Movies',tv:'TV Shows',anime:'Anime',book:'Books',audiobook:'Audiobooks',manga:'Manga',manhwa:'Manhwa',comic:'Comics',webtoon:'Webtoons'};
@@ -191,7 +193,7 @@ function showApp() {
   checkUpdates();
   $('#account-button').textContent = state.user.name.slice(0,1).toUpperCase();
   $('#account-menu').innerHTML=`<div class="account-menu-identity" role="presentation"><strong>${escape(state.user.name)}</strong><small>${state.user.admin?'Administrator':'Member'}</small></div><button type="button" role="menuitem" data-account-action="settings">${icon('settings')}Settings</button>${state.user.admin?`<button type="button" role="menuitem" data-account-action="admin">${icon('shield')}Admin settings</button>`:''}<button type="button" role="menuitem" data-account-action="requests">${icon('requests')}My requests</button><button type="button" role="menuitem" data-account-action="notifications">${icon('requests')}Notifications <span id="notification-count" class="notification-count" hidden></span></button><div class="account-menu-divider" role="separator"></div><button type="button" role="menuitem" data-account-action="logout" class="account-signout">Sign out</button>`;
-  $('#account-menu').insertAdjacentHTML('beforeend',`<div class="account-menu-release" role="presentation" data-app-version>${escape(appVersionText())}</div>`);
+  $('#account-menu').insertAdjacentHTML('beforeend',`<button type="button" class="account-menu-release" data-account-action="updates" data-app-version>${escape(appVersionText())}</button>`);
   paintAppVersion();
   closeAccountMenu();
   document.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon); });
@@ -199,9 +201,11 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-    const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
-  const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : '/'+view;
-  return `<a class="nav-link ${active ? 'active' : ''}" href="${href}" data-nav="${view}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
+  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
+  const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
+  const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
+  const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
+  return `<a class="nav-link ${active ? 'active' : ''}" href="${href}" data-nav="${view}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span>${count}</a>`;
 }
 
 function renderNavigation() {
@@ -210,15 +214,32 @@ function renderNavigation() {
   const selectedGroup=['calendar','wanted','issues','lists','backups'].includes(state.view)?'tools':['movie','tv','anime'].includes(state.kind)&&['browse','charts'].includes(state.view)?'watch':['book','audiobook','manga','manhwa','comic','webtoon'].includes(state.kind)&&['browse','charts'].includes(state.view)?'read':previousGroup;
   const readerLinks=readerApps.length?'<div class="sidebar-reader-links"><small>Reading apps</small>'+readerApps.map(r=>`<a class="nav-link reader-shortcut" aria-label="Open ${escape(r.name)}" title="Open ${escape(r.name)}" href="${escape(r.url)}" target="_blank" rel="noopener noreferrer">${icon('library')}<span>${escape(r.name)}</span><span aria-hidden="true">↗</span></a>`).join('')+'</div>':'';
   const group=(key,title,glyph,body)=>!body&&key!=='tools'?'':`<details class="sidebar-group" name="sidebar-sections" data-sidebar-group="${key}" ${selectedGroup===key?'open':''}><summary>${icon(glyph)}<span>${title}</span><span class="sidebar-group-chevron" aria-hidden="true">›</span></summary><div class="sidebar-group-links ${key==='read'?'sidebar-reading-grid':''}" ${key==='tools'?'data-sidebar-tools':''}>${body}</div></details>`;
-  $('#sidebar').innerHTML = navLink('home','Discover','spark') + navLink('library','My library','library') + navLink('requests','Requests','requests') + (hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'') + navLink('watchlist','Watchlist','book') + navLink('issues','Issues','shield') +
-    group('watch','Watch','movie',['movie','tv','anime'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind==='movie'?'movie':kind==='tv'?'tv':'spark')).join('')) +
-    group('read','Read & listen','book',['book','audiobook','manga','manhwa','comic','webtoon'].filter(kind=>availableKinds().includes(kind)).map(kind => navLink(kind,labels[kind],kind)).join('')+readerLinks) +
-    group('tools','Library tools','settings','')+'<div class="sidebar-footer">'+navLink('settings','Settings','settings')+`<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
-  $('#sidebar [data-sidebar-tools]').append($('#sidebar [data-nav="issues"]'));
+  const watchLinks=['movie','tv','anime'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind==='movie'?'movie':kind==='tv'?'tv':'spark')).join('');
+  const readLinks=['book','audiobook','manga','manhwa','comic','webtoon'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind)).join('');
+  $('#sidebar').innerHTML = `<p class="nav-section">Stories</p>`+
+    navLink('home','Discover','spark')+
+    group('watch','Watch','movie',watchLinks)+
+    group('read','Read & listen','book',readLinks+readerLinks)+
+    navLink('requests','Requests','requests')+
+    navLink('library','My library','library')+
+    navLink('watchlist','Watchlist','book')+
+    (hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'')+
+    `<div class="nav-divider"></div><p class="nav-section">Manage</p>`+
+    (state.user?.admin?navLink('activity','Activity','cloud'):'')+
+    navLink('issues','Issues','shield')+
+    group('tools','Library tools','settings','')+
+    `<div class="sidebar-footer">`+navLink('settings','Settings','settings')+
+    `<button type="button" class="nav-link sidebar-help" id="sidebar-help">${icon('help')}<span>Help</span></button>`+
+    `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
+  const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='home' && ['browse','charts'].includes(state.view)) || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
-  }).join('');
+  }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
+  const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
+  const places=[hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'',navLink('watchlist','Watchlist','book'),navLink('issues','Issues','shield'),state.user?.admin?navLink('activity','Activity','cloud'):''].join('');
+  const more=$('#mobile-more-links');
+  if(more) more.innerHTML=`<nav aria-label="More places">${places}${kindLinks?`<p class="mobile-more-label">Media types</p>${kindLinks}`:''}<p class="mobile-more-label">Manage</p><button type="button" class="nav-link" id="mobile-sheet-help">${icon('help')}<span>Help</span></button></nav>`;
 }
 
 function navigate(view, options = {}) {
@@ -258,8 +279,8 @@ function card(item) {
   const fallback=`<div class="poster-fallback" aria-hidden="true">${icon(item.kind==='anime'?'spark':item.kind)}<strong>${escape(item.title)}</strong>${item.authors?.length?`<small>${escape(item.authors[0])}</small>`:''}</div>`;
   const image = fallback+(cover && (/^https:\/\//.test(cover)||/^\/api\/catalog\/\d+\/cover$/.test(cover)) ? `<img src="${escape(cover)}" ${recovery?`data-cover-recovery="${escape(recovery)}"`:''} alt="" loading="lazy" referrerpolicy="no-referrer">` : '');
   return `<button class="media-card" data-title="${item.catalogId}" aria-label="View ${escape(item.title)}${item.inLibrary?item.availability==='partial'?' · Partly in library':' · In library':item.requestedGlobally?' · Requested':''}">
-    <div class="poster">${image}<span class="media-kind">${escape((item.categories?.length?item.categories.map(kind=>singular[kind]||kind).join(' · '):singular[item.kind]||item.kind).toUpperCase())}</span>${item.inLibrary?`<span class="library-badge ${item.availability==='partial'?'partial':''}" role="img" aria-label="${item.availability==='partial'?'Partly in library':'In library'}" title="${item.availability==='partial'?'Some episodes or chapters are in your library':'In your library'}">${item.availability==='partial'?'◐':'✓'}</span>`:''}${state.view==='charts'&&item.chartRank?`<span class="chart-rank">#${Number(item.chartRank)}</span>`:state.view==='home'?'':`<span class="destination">${escape(item.destination)}</span>`}</div>
-    <div class="card-title">${escape(item.title)}</div><div class="card-meta">${escape(item.year || (item.authors || []).slice(0,1).join(''))}${item.rating ? ' · '+Number(item.rating).toFixed(1) : ''}${item.requestedGlobally?'<span class="requested-badge">Requested</span>':''}</div></button>`;
+    <div class="poster">${image}<span class="media-kind">${escape((item.categories?.length?item.categories.map(kind=>singular[kind]||kind).join(' · '):singular[item.kind]||item.kind).toUpperCase())}</span>${item.inLibrary?`<span class="library-badge ${item.availability==='partial'?'partial':''}" role="img" aria-label="${item.availability==='partial'?'Partly in library':'In library'}" title="${item.availability==='partial'?'Some episodes or chapters are in your library':'In your library'}">${item.availability==='partial'?'◐':'✓'}</span>`:''}${state.view==='charts'&&item.chartRank?`<span class="chart-rank">#${Number(item.chartRank)}</span>`:''}</div>
+    <div class="card-title">${escape(item.title)}</div><div class="card-meta">${escape(item.year || (item.authors || []).slice(0,1).join(''))}${item.rating ? ' · '+Number(item.rating).toFixed(1) : ''}${state.view==='library'&&labels[item.kind]?' · '+escape(labels[item.kind]):''}${item.requestedGlobally?'<span class="requested-badge">Requested</span>':''}</div></button>`;
 }
 
 // Failed artwork leaves the title/author fallback visible, never a broken-image icon.
@@ -279,7 +300,7 @@ document.addEventListener('error',event=>{
 function libraryContents(data) {
   const groups=data.collections||[];
   const collections=groups.length?`<section class="library-section" aria-label="Collections"><h2>Collections</h2><div class="library-collections">${groups.map(group=>`<button class="library-collection" data-view-collection="${Number(group.id)}"><span class="library-collection-icon">${icon(group.kind==='movie'?'movie':group.kind==='tv'?'tv':'book')}</span><span class="library-collection-copy"><strong>${escape(group.title)}</strong><small>${escape(group.message)}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`:'';
-  const titles=data.items.length?`<section class="library-section" aria-label="Individual titles">${groups.length?'<h2>Titles</h2>':''}<div class="grid library-grid">${data.items.map(item=>`<div class="library-entry">${card(item)}<span class="library-progress">${escape(item.ready?item.ready+' of '+item.total+' ready':requestStates[item.state]||item.state)}</span></div>`).join('')}</div></section>`:!groups.length?'<div class="empty"><h2>Your library starts here</h2><p>Choose a title in Search or Discover and add it. Series stay together as their chapters arrive.</p><button class="primary" data-nav="search">Find a title</button></div>':'';
+  const titles=data.items.length?`<section class="library-section" aria-label="Individual titles">${groups.length?'<h2>Titles</h2>':''}<div class="grid library-grid">${data.items.map(item=>`<div class="library-entry">${card(item)}${item.ready?`<span class="library-progress">${escape(item.ready+' of '+item.total+' ready')}</span>`:''}</div>`).join('')}</div></section>`:!groups.length?'<div class="empty"><h2>Your library starts here</h2><p>Choose a title in Search or Discover and add it. Series stay together as their chapters arrive.</p><button class="primary" data-nav="search">Find a title</button></div>':'';
   return collections+titles;
 }
 
@@ -291,13 +312,18 @@ function applyCardSize(value) {
   document.documentElement.dataset.cardSize = value === 'compact' ? 'compact' : 'standard';
 }
 try { applyCardSize(localStorage.getItem(cardSizeKey)); } catch { /* Storage may be unavailable. */ }
-document.addEventListener('change', (event) => {
-  if (!event.target.matches('select[data-card-size]')) return;
-  applyCardSize(event.target.value);
+function chooseCardSize(value) {
+  applyCardSize(value);
   try { localStorage.setItem(cardSizeKey, cardSize()); } catch { /* Still applies for this visit. */ }
+  document.querySelectorAll('[data-card-size]').forEach(button => { if (button.tagName==='BUTTON') button.setAttribute('aria-pressed', String(button.dataset.cardSize===cardSize())); });
   document.querySelectorAll('#main .card-row').forEach(updateCarousel);
+}
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-card-size]');
+  if (!button) return;
+  chooseCardSize(button.dataset.cardSize);
 });
-const cardSizeControl = () => `<label class="card-size-control"><span>Card size</span><select data-card-size><option value="standard">Standard</option><option value="compact" ${cardSize()==='compact'?'selected':''}>Compact</option></select></label>`;
+const cardSizeControl = () => `<div class="card-size-control" role="group" aria-label="Card size"><button type="button" data-card-size="standard" aria-pressed="${cardSize()==='standard'}">Regular</button><button type="button" data-card-size="compact" aria-pressed="${cardSize()==='compact'}">Compact</button></div>`;
 const cardSizeViews = new Set(['browse','charts','search','library','watchlist','free']);
 const intro = (title, description) => `<div class="page-intro ${cardSizeViews.has(state.view)?'page-intro-with-card-size':''}"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${cardSizeViews.has(state.view)?cardSizeControl():''}</div>`;
 
@@ -349,14 +375,8 @@ async function render() {
   }
   if (state.view==='home') {
     const allKinds=availableKinds();const groupKinds={all:allKinds,watch:['movie','tv','anime'],read:['book','manga','manhwa','comic','webtoon'],listen:['audiobook']};if(state.homeGroup&&state.homeGroup!=='all'&&!allKinds.some(kind=>(groupKinds[state.homeGroup]||[]).includes(kind)))state.homeGroup='all';const kinds=allKinds.filter(kind=>(groupKinds[state.homeGroup||'all']||allKinds).includes(kind));
-    main.innerHTML=intro('Discover','Find your next read, watch, or listen.')+`${hasFree()?`<a class="free-discover-link" href="/free" data-nav="free">Browse ${escape(freeLabel().toLowerCase())}</a>`:''}<nav class="discovery-switch" aria-label="Browse your interests">${[['all','All stories'],['watch','Watch'],['read','Read'],['listen','Listen']].filter(([key])=>key==='all'||allKinds.some(kind=>(groupKinds[key]||[]).includes(kind))).map(([key,label])=>`<button data-home-group="${key}" class="${(state.homeGroup||'all')===key?'active':''}" aria-pressed="${(state.homeGroup||'all')===key}">${label}</button>`).join('')}</nav><div id="featured"></div>`+
-      kinds.map(kind=>`<section class="row-section" data-home-row="${kind}"><div class="section-heading"><h2 id="heading-${kind}">${labels[kind]}</h2><div class="shelf-actions"><button class="text-button" data-top-kind="${kind}">Top 50</button><button class="text-button" data-nav="${kind}">View all</button></div></div><div class="carousel"><button class="carousel-arrow previous" data-carousel="row-${kind}" data-carousel-direction="-1" aria-label="Previous ${labels[kind]}" disabled>‹</button><div class="card-row" id="row-${kind}" tabindex="0" aria-label="${labels[kind]} recommendations">${skeleton()}</div><button class="carousel-arrow next" data-carousel="row-${kind}" data-carousel-direction="1" aria-label="Next ${labels[kind]}" disabled>›</button></div></section>`).join('')+(kinds.length?'':'<p class="subtle">No categories are enabled for this account. Ask an administrator to review your content settings.</p>');
-    const cardToolbar = document.createElement('div');
-    cardToolbar.className = 'discover-card-toolbar';
-    cardToolbar.innerHTML = cardSizeControl();
-    const freeLink = main.querySelector('.free-discover-link');
-    if (freeLink) cardToolbar.prepend(freeLink);
-    $('#featured').after(cardToolbar);
+    main.innerHTML=intro('Discover','Find your next read, watch, or listen.')+`<nav class="discovery-switch" aria-label="Browse your interests">${[['all','All stories'],['watch','Watch'],['read','Read'],['listen','Listen']].filter(([key])=>key==='all'||allKinds.some(kind=>(groupKinds[key]||[]).includes(kind))).map(([key,label])=>`<button data-home-group="${key}" class="${(state.homeGroup||'all')===key?'active':''}" aria-pressed="${(state.homeGroup||'all')===key}">${label}</button>`).join('')}</nav><div id="featured"></div>`+
+      kinds.map((kind,index)=>`<section class="row-section" data-home-row="${kind}"><div class="section-heading"><h2 id="heading-${kind}">${labels[kind]}</h2><div class="shelf-actions">${index===0?cardSizeControl():''}<button class="text-button" data-top-kind="${kind}">Top 50</button><button class="text-button" data-nav="${kind}">View all</button></div></div><div class="carousel"><button class="carousel-arrow previous" data-carousel="row-${kind}" data-carousel-direction="-1" aria-label="Previous ${labels[kind]}" disabled>‹</button><div class="card-row" id="row-${kind}" tabindex="0" aria-label="${labels[kind]} recommendations">${skeleton()}</div><button class="carousel-arrow next" data-carousel="row-${kind}" data-carousel-direction="1" aria-label="Next ${labels[kind]}" disabled>›</button></div></section>`).join('')+(kinds.length?'':'<p class="subtle">No categories are enabled for this account. Ask an administrator to review your content settings.</p>');
     const load=async kind=>{
       try{
         const data=await api('/api/discover?kind='+kind+'&page=1&per_page=40');if(id!==state.renderId)return;
@@ -503,6 +523,24 @@ document.addEventListener('change',event=>{if(event.target.matches('[data-reques
 function requestTransfer(item) {
   return (item.transfers || []).map(renderTransferBar).join('');
 }
+function requestRowActions(item, opened) {
+  const key=item.id==null?'catalog-'+Number(item.catalogId):'request-'+Number(item.id);
+  const retry=item.canManage!==false&&(item.retryImport||['saved','waiting','blocked','failed','paused'].includes(item.state));
+  const retryLabel=item.retryImport?'Retry import':item.state==='saved'?'Start request':'Retry search';
+  const primary=[
+    retry?`<button class="secondary request-inline" data-start-request="${item.id}">${retryLabel}</button>`:'',
+    canManage('requests.approve')&&item.state==='pending'?`<button class="secondary request-inline" data-request-decision="${item.id}" data-decision="approved">Approve</button><button class="text-button request-inline" data-request-decision="${item.id}" data-decision="declined">Decline</button>`:'',
+    item.canDelete!==false&&item.canManage!==false?`<button class="remove-request request-inline" data-delete-request="${item.id}" data-request-name="${escape(item.title)}" aria-label="Delete request for ${escape(item.title)}">${icon('close')}<span>Delete</span></button>`:''
+  ].join('');
+  const secondary=[
+    item.canOpenFiles!==false&&item.canManage!==false&&['available','partial'].includes(item.state)?`<button class="text-button" data-request-files="${item.id}">Open files</button>`:'',
+    canManage('requests.manage')?`<button class="text-button" data-releases="${item.id}">Choose version</button>`:'',
+    item.canManage!==false&&['movie','tv','anime'].includes(item.kind)?`<button class="text-button" data-request-options="${item.catalogId||item.catalog_id||''}" data-request-identity="${item.id}">Request options</button>`:'',
+    !(item.canDelete!==false&&item.canManage!==false)?`<button class="text-button" data-title="${item.catalogId}">View title</button>`:''
+  ].join('');
+  const menu=secondary?`<details class="request-menu" data-request-menu="${key}" ${opened.has(key)?'open':''}><summary>More</summary><div>${secondary}</div></details>`:'';
+  return `<div class="request-actions"><span class="status ${item.state==='available'?'ready':''}">${escape(requestStates[item.state]||item.state)}</span>${primary?`<div class="request-primary-actions">${primary}</div>`:''}${menu}</div>`;
+}
 function renderTransferBar(transfer) {
   const percent=Math.min(100,Math.max(0,Math.round(Number(transfer.percent)||0)));
   const seconds=transfer.secondsLeft;
@@ -525,17 +563,20 @@ async function refreshRequests(id) {
     for(const item of result.items||[])if(item.catalogId)state.cards.set(item.catalogId,item);
     if($('#request-scope'))$('#request-scope').value=state.requestScope||'shared';
     if(state.user.admin&&$('#request-owner')){const control=$('#request-owner');const options='<option value="">All users</option>'+(result.requesters||[]).map(user=>`<option value="${Number(user.id)}" ${String(user.id)===state.requestOwner?'selected':''}>${escape(user.name)}</option>`).join('');if(control.innerHTML!==options)control.innerHTML=options;}
-    const menuKey=item=>item.id==null?'catalog-'+Number(item.catalogId):'request-'+Number(item.id);
     const focused=document.activeElement;
     const focusedMenu=focused?.closest('#request-results .request-menu');
     const focusAction=focusedMenu && [...focusedMenu.querySelectorAll('summary,button')].includes(focused)
       ? {menu:focusedMenu.dataset.requestMenu,tag:focused.tagName,action:JSON.stringify(focused.dataset)} : null;
+    const focusedPrimary=focused?.closest('#request-results .request-primary-actions button');
+    const focusPrimary=focusedPrimary?JSON.stringify(focusedPrimary.dataset):null;
     const opened=new Set([...document.querySelectorAll('#request-results .request-menu[open]')].map(menu=>menu.dataset.requestMenu));
     const activeItems=result.items.filter(item=>item.transfers?.length);
     const orderedItems=activeItems.length ? [...activeItems,...result.items.filter(item=>!item.transfers?.length)] : result.items;
-    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3><p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${requestTransfer(item)}</div><div class="request-actions"><span class="status ${item.state==='available'?'ready':''}">${escape(requestStates[item.state]||item.state)}</span><details class="request-menu" data-request-menu="${menuKey(item)}" ${opened.has(menuKey(item))?'open':''}><summary>Actions</summary><div>${item.canManage!==false&&(item.retryImport||['saved','waiting','blocked','failed','paused'].includes(item.state))?`<button class="text-button" data-start-request="${item.id}">${item.retryImport?'Retry import':item.state==='saved'?'Start request':'Retry search'}</button>`:''}${item.canOpenFiles!==false&&item.canManage!==false&&['available','partial'].includes(item.state)?`<button class="text-button" data-request-files="${item.id}">Open files</button>`:''}${canManage('requests.approve')&&item.state==='pending'?`<button class="secondary" data-request-decision="${item.id}" data-decision="approved">Approve</button><button class="text-button" data-request-decision="${item.id}" data-decision="declined">Decline</button>`:''}${canManage('requests.manage')?`<button class="text-button" data-releases="${item.id}">Choose version</button>`:''}${item.canManage!==false&&['movie','tv','anime'].includes(item.kind)?`<button class="text-button" data-request-options="${item.catalogId||item.catalog_id||''}" data-request-identity="${item.id}">Request options</button>`:''}${item.canDelete!==false&&item.canManage!==false?`<button class="remove-request" data-delete-request="${item.id}" data-request-name="${escape(item.title)}" aria-label="Delete request for ${escape(item.title)}">${icon('close')}<span>Delete</span></button>`:`<button class="text-button" data-title="${item.catalogId}">View title</button>`}</div></details></div></article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
+    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3><p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
     if(state.requestCollections.length){if(!result.items.length)$('#request-results').innerHTML='';$('#request-results').insertAdjacentHTML('afterbegin','<div class="request-list collection-request-list">'+state.requestCollections.map(group=>`<article class="request-row">${group.cover?`<img class="request-cover" src="${escape(group.cover)}" alt="">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(group.title)}</h3><p>${labels[group.kind]} · Collection${state.user.admin&&group.owner?' · Requested by '+escape(group.owner):''}</p><small>${escape(group.message)}</small>${requestTimestamp(group.created_at)}</div><div class="request-actions"><span class="status ${group.state==='available'?'ready':''}">${requestStates[group.state]||group.state}</span><div>${canManage('requests.approve')&&group.state==='pending'?`<button class="secondary" data-group-decision="${group.id}" data-decision="approved">Approve pending</button><button class="text-button" data-group-decision="${group.id}" data-decision="declined">Decline pending</button>`:''}<button class="text-button" data-view-collection="${group.id}">View titles</button>${group.canDelete!==false?`<button class="remove-request" data-delete-collection="${group.id}">${icon('close')}Delete</button>`:''}</div></div></article>`).join('')+'</div>');}
-    if(focusAction){
+    if(focusPrimary){
+      [...document.querySelectorAll('#request-results .request-primary-actions button')].find(node=>JSON.stringify(node.dataset)===focusPrimary)?.focus({preventScroll:true});
+    }else if(focusAction){
       const menu=[...document.querySelectorAll('#request-results .request-menu')].find(node=>node.dataset.requestMenu===focusAction.menu);
       const control=menu && [...menu.querySelectorAll('summary,button')].find(node=>node.tagName===focusAction.tag && JSON.stringify(node.dataset)===focusAction.action);
       (control || menu?.querySelector('summary'))?.focus({preventScroll:true});
@@ -831,7 +872,7 @@ function settingsTabs() {
 }
 function settingsPage(title,description,body) {
   const admin=!['settings','account','notification-settings','updates'].includes(state.view);
-  return `<section class="settings-workspace"><div class="settings-breadcrumb"><a href="/settings" data-nav="settings">Settings</a>${state.view!=='settings'?'<span aria-hidden="true">/</span><span>'+escape(title)+'</span>':''}</div><div class="settings-layout">${settingsTabs()}<div class="settings-body"><header class="settings-heading"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${admin?'<span class="admin-scope">'+icon('shield')+'Admin only</span>':''}<button class="help-context-button" type="button" data-help-context aria-label="Help with these settings">? Help</button></header>${body}<footer class="settings-release" data-app-version>${escape(appVersionText())}</footer></div></div></section>`;
+  return `<section class="settings-workspace"><div class="settings-breadcrumb"><a href="/settings" data-nav="settings">Settings</a>${state.view!=='settings'?'<span aria-hidden="true">/</span><span>'+escape(title)+'</span>':''}</div><div class="settings-layout">${settingsTabs()}<div class="settings-body"><header class="settings-heading"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${admin?'<span class="admin-scope">'+icon('shield')+'Admin only</span>':''}${state.view==='settings'?'':`<button class="help-context-button" type="button" data-help-context aria-label="Help with these settings">? Help</button>`}</header>${body}<footer class="settings-release" data-app-version>${escape(appVersionText())}</footer></div></div></section>`;
 }
 function settingsOverview(main){
   const wide=matchMedia('(min-width:901px)').matches;
@@ -1263,6 +1304,19 @@ async function showReadingTitle(identity){
 }
 
 let bookPositionWrites=Promise.resolve();
+const readerSizes=['sm','md','lg','xl'];
+function readReaderPrefs(){
+  let theme='night',size='md';
+  try{
+    const saved=JSON.parse(localStorage.getItem('storiesonhand:reader')||'{}');
+    if(saved.theme==='paper'||saved.theme==='night')theme=saved.theme;
+    if(readerSizes.includes(saved.size))size=saved.size;
+  }catch{/* Storage may be unavailable. */}
+  return {theme,size};
+}
+function writeReaderPrefs(prefs){
+  try{localStorage.setItem('storiesonhand:reader',JSON.stringify({theme:prefs.theme,size:prefs.size}));}catch{/* Still applies for this visit. */}
+}
 async function readBook(identity,edition,chapter,offset=0,push=false) {
   if(!/^[0-9a-f]{64}$/.test(edition)||!Number.isSafeInteger(identity)||!Number.isSafeInteger(chapter)||chapter<0)return;
   const version=beginDialog({push}), content=$('#detail-content');
@@ -1276,7 +1330,10 @@ async function readBook(identity,edition,chapter,offset=0,push=false) {
       const tag=block.kind==='heading'?'h3':block.kind==='quote'?'blockquote':'p';
       return `<${tag}>${escape(block.text)}</${tag}>`;
     }).join('')||'<p class="subtle">This section has no readable text.</p>';
-    content.innerHTML=`<section class="book-reader"><button class="close-dialog" data-close aria-label="Close reader">${icon('close')}</button><header><h2>${escape(page.title)}</h2><p>Section ${current} of ${pageCount}</p></header><article tabindex="0" aria-label="Book text" class="book-text">${blocks}</article><nav aria-label="Book sections"><button class="secondary" type="button" data-book-step="-1" ${chapter===0?'disabled':''}>Previous</button><label>Go to section <select data-book-jump>${Array.from({length:pageCount},(_,n)=>`<option value="${n}" ${chapter===n?'selected':''}>${n+1}</option>`).join('')}</select></label><button class="secondary" type="button" data-book-step="1" ${current>=pageCount?'disabled':''}>Next</button></nav><p data-book-save role="status"></p></section>`;
+    const heading=page.blocks.find(block=>block.kind==='heading'&&block.text);
+    const sectionLabel=heading?`Section ${current} of ${pageCount} · ${escape(heading.text)}`:`Section ${current} of ${pageCount}`;
+    const prefs=readReaderPrefs();
+    content.innerHTML=`<section class="book-reader" data-reader-theme="${prefs.theme}" data-reader-size="${prefs.size}"><header><div class="book-reader-bar"><button class="close-dialog" data-close aria-label="Close reader">${icon('close')}</button><div class="book-reader-tools"><button class="secondary" type="button" data-reader-size="-1" aria-label="Smaller text">A-</button><button class="secondary" type="button" data-reader-size="1" aria-label="Larger text">A+</button><button class="secondary" type="button" data-reader-theme aria-pressed="${prefs.theme==='paper'}">${prefs.theme==='paper'?'Night':'Paper'}</button></div></div><h2>${escape(page.title)}</h2><p>${sectionLabel}</p></header><article tabindex="0" aria-label="Book text" class="book-text">${blocks}</article><nav aria-label="Book sections"><button class="secondary" type="button" data-book-step="-1" ${chapter===0?'disabled':''}>Previous</button><label>Go to section <select data-book-jump>${Array.from({length:pageCount},(_,n)=>`<option value="${n}" ${chapter===n?'selected':''}>${n+1}</option>`).join('')}</select></label><button class="secondary" type="button" data-book-step="1" ${current>=pageCount?'disabled':''}>Next</button></nav><p data-book-save role="status"></p></section>`;
     const view=content.querySelector('.book-reader'), text=view.querySelector('.book-text'), notice=view.querySelector('[data-book-save]');
     const epoch=state.authEpoch;
     let timer=0;
@@ -1294,6 +1351,22 @@ async function readBook(identity,edition,chapter,offset=0,push=false) {
     text.addEventListener('scroll',()=>{clearTimeout(timer);const value=position();timer=setTimeout(()=>save(value),500);},{passive:true});
     // Flush before hiding/closing, while the chapter still has a measured scroll position.
     view.addEventListener('click',event=>{
+      const sizeButton=event.target.closest('button[data-reader-size]');
+      if(sizeButton){
+        const next=readReaderPrefs();
+        const order=['sm','md','lg','xl'];
+        const index=Math.min(order.length-1,Math.max(0,order.indexOf(next.size)+Number(sizeButton.dataset.readerSize)));
+        next.size=order[index];writeReaderPrefs(next);view.dataset.readerSize=next.size;return;
+      }
+      const themeButton=event.target.closest('button[data-reader-theme]');
+      if(themeButton){
+        const next=readReaderPrefs();
+        next.theme=next.theme==='paper'?'night':'paper';
+        writeReaderPrefs(next);view.dataset.readerTheme=next.theme;
+        themeButton.setAttribute('aria-pressed',String(next.theme==='paper'));
+        themeButton.textContent=next.theme==='paper'?'Night':'Paper';
+        return;
+      }
       const button=event.target.closest('[data-book-step],[data-close]');
       if(!button)return;
       clearTimeout(timer);save(position());
@@ -1589,8 +1662,11 @@ document.addEventListener('click',async event=>{
   if(feedback){
     try{const result=await api('/api/feedback',{method:'POST',body:{catalogId:Number(feedback.dataset.feedbackTitle),value:Number(feedback.dataset.feedback)}});toast(result.message);}catch(error){toast(error.message);}return;
   }
+  if(event.target.closest('#sidebar-help, #mobile-sheet-help')){$('#help-open')?.click();$('#mobile-more-sheet')?.close();return;}
+  if(event.target.closest('#mobile-more')){const sheet=$('#mobile-more-sheet');if(sheet&&!sheet.open)sheet.showModal();return;}
+  if(event.target.closest('[data-close-more]')){$('#mobile-more-sheet')?.close();return;}
   const nav=event.target.closest('[data-nav]');
-  if (nav) { event.preventDefault(); navigate(nav.dataset.nav,{query:''}); return; }
+  if (nav) { event.preventDefault(); $('#mobile-more-sheet')?.close(); navigate(nav.dataset.nav,{query:''}); return; }
   const filter=event.target.closest('[data-filter]');
   if (filter) { navigate(state.view,{kind:filter.dataset.filter,query:state.query}); return; }
   const browse=event.target.closest('[data-browse]');
@@ -1763,6 +1839,7 @@ $('#account-menu').addEventListener('click',async event=>{
   const action=event.target.closest('[data-account-action]')?.dataset.accountAction;if(!action)return;closeAccountMenu();
   if(action==='notifications'){navigate('notifications');return;}
   if(action==='settings'){navigate('settings');return;}
+  if(action==='updates'){navigate('updates');return;}
   if(action==='admin'&&state.user.admin){navigate('server');return;}
   if(action==='requests'){state.requestScope='mine';if(state.user.admin)state.requestOwner=String(state.user.id);navigate('requests');return;}
   if(action==='logout')try{await signOut();}catch(error){toast(error.message);}
