@@ -134,8 +134,11 @@
     labelCard(button, item, status);
     const match = matches.get(item.catalogId);
     const facts = [match ? `<b>${Number(match.score)}% match</b>` : '', item.rating ? `<span>★ ${Number(item.rating).toFixed(1)}</span>` : '', item.year ? `<span>${escape(item.year)}</span>` : ''].filter(Boolean).join('<i aria-hidden="true">·</i>');
+    const action = status?.kind === 'available' ? 'Open' : status ? 'Details' : 'Request';
     poster.insertAdjacentHTML('beforeend', `<span class="cine-scrim" aria-hidden="true"><span class="cine-scrim-facts">${facts}</span><span class="cine-scrim-cta">${status?.kind === 'available' ? 'Open' : status ? 'Details' : '＋ Request'}</span></span>`);
     if (match?.genres?.length) button.querySelector('.card-meta')?.insertAdjacentHTML('afterend', `<span class="cine-reason">✦ ${escape(match.genres.join(' · '))}</span>`);
+    const anchor = button.querySelector('.cine-reason') || button.querySelector('.card-meta');
+    anchor?.insertAdjacentHTML('afterend', `<span class="cine-touch-facts">${match ? `<b>${Number(match.score)}% match</b>` : ''}<span class="cine-touch-action">${escape(action)}</span></span>`);
     return template.innerHTML;
   }
 
@@ -150,6 +153,8 @@
         labelCard(node, item, status);
         const action = node.querySelector('.cine-scrim-cta');
         if (action) action.textContent = status?.kind === 'available' ? 'Open' : status ? 'Details' : '＋ Request';
+        const touch = node.querySelector('.cine-touch-action');
+        if (touch) touch.textContent = status?.kind === 'available' ? 'Open' : status ? 'Details' : 'Request';
       }
     });
   }
@@ -557,7 +562,9 @@
   function start() {
     document.body.classList.add('cine');
     const savedPin=store.get('rail-pinned');
-    if (savedPin === '1' || (savedPin == null && matchMedia('(min-width:1200px)').matches)) document.body.classList.add('cine-rail-pinned');
+    const wide=matchMedia('(min-width:1200px)').matches;
+    const tablet=matchMedia('(min-width:761px) and (max-width:1199px)').matches;
+    if (savedPin === '1' || (savedPin == null && (wide || tablet))) document.body.classList.add('cine-rail-pinned');
     buildPalette();
 
     new MutationObserver(onRender).observe($('#main'), {childList: true});

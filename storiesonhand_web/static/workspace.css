@@ -149,3 +149,53 @@ body.cine .library-collection:is(:hover,:focus-visible) { border-color:#adc7f37d
   #collection-scope-form .collection-request-bar { display:flex; flex-wrap:wrap; align-items:stretch; gap:.45rem; }
   #collection-scope-form .collection-request-bar button { flex:1 1 9rem; }
 }
+
+/* One glass theme. These rules load last so login, help, buttons and list actions match the app. */
+body.cine{
+  --cine-muted:#c5d0e0;
+}
+body.cine .primary{
+  background:#f4f7ff;
+  color:#12151c;
+  border:1px solid #ffffff;
+  border-radius:12px;
+  box-shadow:none;
+  font-weight:650;
+}
+body.cine .primary:hover{background:#ffffff}
+body.cine .secondary{border-radius:12px}
+body.cine .login{
+  background:radial-gradient(ellipse 70% 42% at 70% 0%,#7ea6f433,transparent 60%),var(--cine-canvas);
+}
+body.cine .login-card{
+  border:1px solid #cadcff38;
+  border-radius:20px;
+  background:linear-gradient(165deg,#ffffff14,#121a28e6);
+  box-shadow:inset 0 1px #e7f0ff22;
+}
+body.cine .help-floating{
+  font-family:inherit;
+  color:#edf3fb;
+  background:#172231ee;
+  border:1px solid #cadcff40;
+  box-shadow:inset 0 1px #e7f0ff22;
+}
+body.cine .sidebar .nav-section,
+body.cine .sidebar .sidebar-note,
+body.cine .library-collection-copy small{color:#c5d0e0}
+.request-primary-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.request-primary-actions button{min-height:40px}
+@media(max-width:760px){
+  .request-primary-actions{justify-content:flex-start}
+  body.cine .request-actions{align-items:stretch}
+}
+body.cine #detail-dialog:has(.book-reader){
+  inset:0;
+  width:100vw;
+  max-width:none;
+  height:100dvh;
+  max-height:none;
+  margin:0;
+  border:0;
+  border-radius:0;
+}

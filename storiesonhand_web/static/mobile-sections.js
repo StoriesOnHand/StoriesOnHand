@@ -12,6 +12,7 @@
     if (!body) return;
     for (const panel of body.querySelectorAll('.setup-panel, .automation-settings, .connection-group, .activity-panel, .user-card, .engine-banner, .account-matches')) {
       if (panel.closest('.mobile-settings-section')) continue;
+      if (panel.id === 'onboarding' || panel.closest('#onboarding')) continue;
       const heading = panel.querySelector('h2, h3');
       const title = panel.classList.contains('account-summary') ? 'Account overview' :
         panel.querySelector('#load-diagnostics') ? 'Version & diagnostics' : heading?.textContent.trim();
