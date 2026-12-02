@@ -96,6 +96,18 @@ class BookReaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             book_reader.member_path('https://example.invalid/chapter')
 
+    def test_reader_checks_title_age_before_serving_chapter(self):
+        from storiesonhand_core.content_policy import ContentPolicies
+        self.login()
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db:
+            policies=ContentPolicies(db)
+            policies.save(1,{'age':12})
+        self.assertEqual(self.get(self.chapter+'/0').status_code,403)
+        self.assertEqual(self.change(f'/api/admin/catalog/{self.catalog_id}/audience',{'minimumAge':10}).status_code,200)
+        self.assertEqual(self.get(self.chapter+'/0').status_code,200)
+        self.assertEqual(self.change(f'/api/admin/catalog/{self.catalog_id}/audience',{'minimumAge':16}).status_code,200)
+        self.assertEqual(self.get(self.chapter+'/0').status_code,403)
+
     def test_opds_is_https_only_scoped_and_revocable(self):
         self.assertEqual(self.get('/api/opds').status_code,401)
         self.assertEqual(self.client.get('/api/opds',base_url=self.url.replace('https','http')).status_code,403)

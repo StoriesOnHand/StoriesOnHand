@@ -43,6 +43,36 @@ class PolicyTests(unittest.TestCase):
         p=self.policies.save(2,{'age':12})
         self.assertFalse(self.policies.permits(p,dict(movie('PG'),usRatings=['PG','R'])))
 
+    def test_local_video_review_only_tightens_official_caps(self):
+        p=self.policies.save(2,{'age':12})
+        item=movie('PG')
+        self.policies.audience(item['ref'],13)
+        self.assertFalse(self.policies.permits(p,item))
+        self.policies.audience(item['ref'],0)
+        self.assertFalse(self.policies.permits(p,movie('R')))
+        self.assertFalse(self.policies.permits(p,movie(None)))
+        self.policies.audience(item['ref'],None)
+        self.assertTrue(self.policies.permits(p,item))
+
+    def test_manga_provider_label_does_not_imply_reviewed_age(self):
+        p=self.policies.save(2,{'age':12})
+        item={'kind':'manga','ref':'manga:source:fixture','sourceMaturity':'safe','sourceMaturityProvider':'MangaDex'}
+        self.assertFalse(self.policies.permits(p,item))
+        self.policies.audience(item['ref'],10)
+        self.assertTrue(self.policies.permits(p,item))
+        self.assertFalse(self.policies.permits(p,dict(item,sourceMaturity='adult')))
+
+    def test_comicinfo_only_retains_recognized_labels_as_evidence(self):
+        from zipfile import ZipFile
+        from storiesonhand_web.inventory import bibliographic
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'fictional.cbz'
+            for label in ('Mature 17+','Unknown','G (probably)'):
+                with ZipFile(path,'w') as archive:
+                    archive.writestr('ComicInfo.xml',f'<ComicInfo><Title>Test</Title><AgeRating>{label}</AgeRating></ComicInfo>')
+                record=bibliographic(path,'comic')
+                self.assertEqual(record.get('comicAgeRating'),'Mature 17+' if label=='Mature 17+' else None)
+
     def test_reading_requires_explicit_audience_review_for_age_limited_user(self):
         p=self.policies.save(2,{'age':12});book=dict(movie(),kind='book',ref='openlibrary:book:OL1W')
         self.assertFalse(self.policies.permits(p,book))
@@ -143,6 +173,25 @@ class ContentEnforcementTests(unittest.TestCase):
     def test_user_cannot_change_own_policy_or_title_audience(self):
         self.assertEqual(self.post(f'/api/admin/users/{self.member_id}/content-policy',{'age':18}).status_code,403)
         self.assertEqual(self.post('/api/admin/catalog/1/audience',{'minimumAge':0}).status_code,403)
+
+    def test_video_audience_review_and_verified_nfo_export(self):
+        from xml.etree import ElementTree as ET
+        allowed=next(i for i in self.get('/api/search?q=title',True).json['items'] if i['providerId']=='1')
+        identity=allowed['catalogId']
+        url=f'/api/admin/catalog/{identity}/audience'
+        self.assertEqual(self.get(url).status_code,403)
+        self.assertEqual(self.get(url,True).json['certification'],'PG')
+        self.assertEqual(self.post(url,{'minimumAge':15},True).status_code,200)
+        self.assertEqual(self.get(f'/api/catalog/{identity}').status_code,403)
+        self.assertEqual(self.get(f'/api/catalog/{identity}',True).json['audience']['minimumAge'],15)
+        self.assertEqual(self.get(url+'/nfo').status_code,403)
+        with self.get(url+'/nfo',True) as export:
+            self.assertEqual(export.status_code,200)
+            doc=ET.fromstring(export.data)
+            self.assertEqual((doc.tag,doc.findtext('tmdbid'),doc.findtext('mpaa')),('movie','1','PG'))
+            self.assertIsNone(doc.find('customrating'))
+        self.assertEqual(self.post(url,{'minimumAge':None},True).status_code,200)
+        self.assertEqual(self.get(f'/api/catalog/{identity}').status_code,200)
 
     def test_admin_policy_changes_apply_immediately_and_session_lists_categories(self):
         self.assertEqual(self.get('/api/session').json['contentPolicy']['allowedKinds'],['movie','book'])

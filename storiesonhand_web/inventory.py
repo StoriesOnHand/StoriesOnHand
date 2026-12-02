@@ -13,6 +13,8 @@ from .media_auth import MediaAuth
 
 SCHEMA='''CREATE TABLE IF NOT EXISTS inventory_item(source TEXT NOT NULL,identity TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,identity));
 CREATE TABLE IF NOT EXISTS inventory_status(source TEXT PRIMARY KEY,ok INTEGER NOT NULL,checked_at TEXT NOT NULL,count INTEGER NOT NULL);'''
+COMIC_AGE_RATINGS=frozenset(('Adults Only 18+','Early Childhood','Everyone','Everyone 10+',
+                           'G','Kids to Adults','M','MA15+','Mature 17+','PG','R18+','Teen','X18+'))
 
 def bibliographic(path,kind):
  """Read only OPF/ComicInfo metadata, never book pages or image contents."""
@@ -36,8 +38,12 @@ def bibliographic(path,kind):
   authors=[v.text or '' for v in root.findall('.//'+dc+'creator')] if path.suffix.lower()=='.epub' else [root.findtext('Writer') or '']
   ids=[v.text or '' for v in root.findall('.//'+dc+'identifier')]
   isbn=[re.sub('[^0-9X]','',v.upper().removeprefix('URN:ISBN:')) for v in ids if 'isbn' in v.casefold() or re.fullmatch('[0-9X -]{10,20}',v)]
-  return {'kind':kind,'title':title,'authors':authors,'isbn':[v for v in isbn if len(v) in (10,13)],'paths':[str(path)],'refs':[],
-          'sourceUrl':root.findtext('Web') if path.suffix.lower()!='.epub' else None}
+  is_comic=path.suffix.lower()=='.cbz'
+  age_rating=(root.findtext('AgeRating') or '').strip() if is_comic else ''
+  record={'kind':kind,'title':title,'authors':authors,'isbn':[v for v in isbn if len(v) in (10,13)],'paths':[str(path)],'refs':[],
+          'sourceUrl':root.findtext('Web') if is_comic else None}
+  if age_rating in COMIC_AGE_RATINGS:record['comicAgeRating']=age_rating
+  return record
 
 class LibraryInventory:
  def __init__(self,config):

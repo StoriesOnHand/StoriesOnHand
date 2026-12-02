@@ -79,6 +79,18 @@ description can scroll while the key details and actions remain visible. **Back*
 returns to the previous title, collection or author view; **Close** returns to
 browsing. The **•••** menu holds less-frequent actions and administrator tools.
 
+**Audience** separates an official US video rating, a source classification,
+and the minimum age reviewed by an administrator. Open **••• → Audience rating**
+to set or clear a review. Reviews on movies, TV and anime only tighten access for
+age-limited members. They do not replace official ratings or bypass rating caps.
+An age-limited member cannot read an unreviewed ebook. ComicInfo labels are shown
+to administrators as review evidence, not automatically treated as permission.
+
+An administrator can download a Jellyfin NFO preview for an officially rated
+movie or series. Use it to review or copy the official rating, not to replace
+an existing sidecar wholesale. It does not save to the connected media server,
+propagate the reviewed age, or change a user's external parental controls.
+
 - A **checkmark** means a matching copy was found in a connected library.
 - **Requested** means someone has requested it; it does not guarantee a completed download.
 - **Partly ready** means some requested episodes, chapters or collection members are available.
