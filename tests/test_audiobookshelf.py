@@ -208,3 +208,39 @@ class AudiobookRouteTests(unittest.TestCase):
             self.assertIsNone(self.client.get(endpoint,base_url=self.url).json['progress'])
             self.assertEqual(request_mock.call_count,2)
         self.assertGreaterEqual(self.client.get(endpoint,base_url=self.url).status_code,400)
+
+    def test_one_mapped_recording_can_copy_reviewed_progress_to_native_player(self):
+        book=self.edit_fixture()
+        root=self.root/'existing';root.mkdir()
+        self.engine.config['engine']['existing_root']=str(root)
+        local=root/'Fictional recording.m4b'
+        local.write_bytes(b'Fictional audiobook for private progress')
+        book['media'].update(numAudioFiles=1,numTracks=1,duration=120,
+            audioFiles=[{'metadata':{'path':str(local),'size':local.stat().st_size}}])
+        book['userMediaProgress']={'libraryItemId':'fictional-book','currentTime':42,'duration':120,'lastUpdate':1700000000100,'isFinished':False}
+        audiobook=self.library.catalog(kind='audiobook',provider='fixture',provider_id='ab',title='Fictional Book',
+            metadata={'kind':'audiobook','title':'Fictional Book','provider':'fixture','providerId':'ab','ref':'fixture:audiobook:ab'})
+        indexed=Audiobookshelf.record(book,'fictional-library',self.engine.inventory,signature(self.engine.config))
+        self.assertTrue(indexed['mapped'])
+        with self.db:
+            self.db.execute('UPDATE inventory_item SET payload=? WHERE source=? AND identity=?',
+                            (json.dumps(indexed),'audiobookshelf','fictional-book'))
+            self.db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(?,'fixture-audio','{}','available',?,'2026-12-02')""",
+                (audiobook,json.dumps({'files':[local.name],'existing':True})))
+        endpoint=f'/api/catalog/{audiobook}/audiobookshelf/fictional-book/progress'
+        with patch('storiesonhand_web.audiobookshelf_routes.reading_targets',return_value=[{'progressId':'fictional-book'}]),patch.object(Audiobookshelf,'request',return_value=book) as remote:
+            token=self.client.get(endpoint,base_url=self.url).json['context']
+            result=self.post(endpoint,{'key':'fictional-one-use-key','context':token})
+            self.assertEqual(result.status_code,200,result.json)
+            proof=result.json['nativePreview']['preview']
+            self.assertIsNone(self.db.execute('SELECT 1 FROM native_audio_position').fetchone())
+            with self.db:self.db.execute('UPDATE audiobook_progress_snapshot SET position=43')
+            changed=self.post(endpoint+'/native-transfer',{'preview':proof})
+            self.assertEqual(changed.status_code,400)
+            with self.db:self.db.execute('UPDATE audiobook_progress_snapshot SET position=42')
+            saved=self.post(endpoint+'/native-transfer',{'preview':proof})
+            self.assertEqual(saved.status_code,200,saved.json)
+            self.assertEqual(tuple(self.db.execute('SELECT position,duration,finished FROM native_audio_position').fetchone()),(42,120,0))
+            self.assertEqual(self.post(endpoint+'/native-transfer',{'preview':proof}).status_code,400)
+            remote.assert_called_once()

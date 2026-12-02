@@ -98,6 +98,13 @@ files**. The player does not assume every file belongs to the same edition.
 Use **Download this file** to listen offline in a compatible player. The
 downloaded copy does not sync listening position back to Stories on Hand.
 
+If you already use Audiobookshelf, open **Listening progress** under the
+connected Audiobookshelf link and import with your own account key. For a
+single-file audiobook mapped to the same local file, **Use this position in
+Stories on Hand** previews a copy to the native player. The file and duration
+must still match, and it won't replace any position already saved by the
+native player. The key is not saved and Audiobookshelf is not changed.
+
 ## Title details
 
 Open a cover to see its description, availability and main action. A long

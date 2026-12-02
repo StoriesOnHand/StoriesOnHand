@@ -80,7 +80,7 @@ document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-audiobook-progress]');if(!button||state.demo)return;
   const endpoint='/api/catalog/'+Number(button.dataset.audiobookCatalog)+'/audiobookshelf/'+encodeURIComponent(button.dataset.audiobookProgress)+'/progress';
   const version=beginDialog({push:true}),host=document.querySelector('#detail-content'),epoch=state.authEpoch;
-  host.innerHTML='<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close">×</button><h2>Listening progress</h2><p role="status">Loading your saved progress…</p><form hidden><p>Copy your position to Stories on Hand. This does not change Audiobookshelf or save the key.</p><p class="subtle" data-progress-server></p><label>Your own Audiobookshelf API key<input type="password" name="key" autocomplete="off" maxlength="4096" required></label><button class="primary" type="submit">Import my position</button></form></section>';
+  host.innerHTML='<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close">×</button><h2>Listening progress</h2><p role="status">Loading your saved progress…</p><form hidden><p>Copy your position to Stories on Hand. This does not change Audiobookshelf or save the key.</p><p class="subtle" data-progress-server></p><label>Your own Audiobookshelf API key<input type="password" name="key" autocomplete="off" maxlength="4096" required></label><button class="primary" type="submit">Import my position</button></form><div data-native-progress-review></div></section>';
   const panel=host.firstElementChild,status=panel.querySelector('[role=status]'),form=panel.querySelector('form');
   const current=()=>panel.isConnected&&version===dialogVersion&&epoch===state.authEpoch;
   const display=progress=>status.textContent=!progress?'Nothing imported yet.':progress.finished?'Finished · saved in Stories on Hand.':`${Math.floor(progress.position/60)} min ${String(Math.floor(progress.position)%60).padStart(2,'0')} sec · ${Math.round(100*progress.position/Math.max(1,progress.duration))}% listened`;
@@ -94,8 +94,27 @@ document.addEventListener('click',async event=>{
     form.hidden=false;
     form.onsubmit=async submission=>{
       submission.preventDefault();const submit=form.querySelector('button');submit.disabled=true;status.textContent='Checking your Audiobookshelf position…';
+      const review=panel.querySelector('[data-native-progress-review]');review.replaceChildren();
       const key=form.elements.key.value;form.reset();
-      try{const result=await api(endpoint,{method:'POST',body:{key,context}});if(current()){context=result.context;display(result.progress);}}
+      try{
+        const result=await api(endpoint,{method:'POST',body:{key,context}});
+        if(!current())return;
+        context=result.context;display(result.progress);
+        if(result.nativePreview){
+          const message=document.createElement('p');
+          message.textContent='A matching local file is available for '+result.nativePreview.title+'. Existing Stories on Hand playback progress will be kept.';
+          const confirm=document.createElement('button');confirm.type='button';confirm.className='secondary';confirm.textContent='Use this position in Stories on Hand';
+          review.append(message,confirm);
+          confirm.onclick=async()=>{
+            if(!current()||!confirm.isConnected)return;
+            confirm.disabled=true;
+            try{
+              const saved=await api(endpoint+'/native-transfer',{method:'POST',body:{preview:result.nativePreview.preview}});
+              if(current()){review.replaceChildren();status.textContent=saved.message;}
+            }catch(error){if(current()){review.replaceChildren();status.textContent=error.message;}}
+          };
+        }
+      }
       catch(error){if(current())status.textContent=error.message;}
       finally{if(current())submit.disabled=false;}
     };

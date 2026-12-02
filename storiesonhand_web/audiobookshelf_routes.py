@@ -5,13 +5,18 @@ from datetime import datetime,timezone
 import hashlib
 import json
 import math
+import os
+from pathlib import Path
+import secrets
 import threading
 import time
 from itsdangerous import BadData,URLSafeTimedSerializer
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.library import Principal
 from storiesonhand_core.content_policy import ContentPolicies
+from storiesonhand_core.privileges import active as active_account
 from .audiobookshelf import Audiobookshelf,policy,signature,identifier,POLICY,active
+from . import audio_player,book_reader
 from .readers import public_readers,reading_targets
 from .services import ServiceError
 from .subtitles import administrator
@@ -130,16 +135,37 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
     engine.audiobookshelf_refresh=work.notice
     previews=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-metadata-preview-v1')
     progress_context=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-progress-context-v1')
+    native_preview=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-native-transfer-v1')
     editor_lock=threading.Lock()
 
-    def book_record(identity,expected):
-        row=db().execute("SELECT json_remove(payload,'$.paths') FROM inventory_item WHERE source='audiobookshelf' AND identity=?",(identity,)).fetchone()
+    def book_record(identity,expected,*,paths=False):
+        field='payload' if paths else "json_remove(payload,'$.paths')"
+        row=db().execute(f"SELECT {field} FROM inventory_item WHERE source='audiobookshelf' AND identity=?",(identity,)).fetchone()
         record=json.loads(row[0]) if row else {}
         link=record.get('reader') or {}
         if (not active(engine.config) or signature(engine.config)!=expected or record.get('sourceKey')!=expected
                 or link.get('itemId')!=identity or link.get('libraryId') not in policy(engine.config)['libraries']):
             raise ValueError('Sync an enabled Audiobookshelf library before choosing this book.')
         return record
+
+    def progress_record(catalog_id,identity,expected):
+        item=catalog_item(catalog_id)
+        record=book_record(identity,expected,paths=True)
+        if item['kind']!='audiobook' or not any(link.get('progressId')==identity for link in
+                reading_targets(engine.config,engine.inventory,item)):
+            raise PermissionError()
+        return item,record
+
+    def matching_native(catalog_id,actor,item,record,values):
+        if (not record.get('mapped') or record.get('audioTracks')!=1 or record.get('playableTracks')!=1
+                or len(record.get('paths',[]))!=1 or not 0<values[1]<=audio_player.MAX_SECONDS):
+            return None
+        duration=record.get('duration')
+        if type(duration) not in (int,float) or not math.isfinite(duration) or abs(duration-values[1])>1:
+            return None
+        files=audio_player.choices(engine.config,engine.inventory,db(),catalog_id,item,actor)
+        matches=[(edition,place) for edition,place in files.items() if place[0]/place[1]==Path(record['paths'][0])]
+        return matches[0] if len(matches)==1 else None
 
     def verified_book(result,identity,library):
         if result.get('id')!=identity or result.get('libraryId')!=library or result.get('mediaType')!='book':
@@ -194,16 +220,13 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
     def audiobook_progress(catalog_id,identity):
         identity=identifier(identity);actor=account();expected=signature(engine.config)
         def authorized():
-            item=catalog_item(catalog_id)
-            record=book_record(identity,expected)
-            if item['kind']!='audiobook' or not any(link.get('progressId')==identity for link in
-                    reading_targets(engine.config,engine.inventory,item)):
-                raise PermissionError()
+            _,record=progress_record(catalog_id,identity,expected)
             return record['reader']['libraryId']
         from urllib.parse import urlsplit
         client=Audiobookshelf(engine.config)
         library=authorized();origin=urlsplit(client.base)
         source=digest([client.base,library]);context=[actor.id,catalog_id,identity,expected,source]
+        review=None
         if request.method=='POST':
             if origin.scheme!='https':
                 raise ValueError('Listening progress import requires an HTTPS Audiobookshelf connection.')
@@ -232,12 +255,62 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
                     duration=excluded.duration,finished=excluded.finished,updated=excluded.updated
                     WHERE excluded.updated>audiobook_progress_snapshot.updated""",
                     (actor.id,source,identity,*values))
+            item,synced=progress_record(catalog_id,identity,expected)
+            compared=matching_native(catalog_id,actor,item,synced,values)
+            if compared:
+                try:fresh=Audiobookshelf.record(result,library,engine.inventory,expected,deadline=time.monotonic()+5)
+                except (OSError,ValueError,TypeError,AttributeError,ServiceError):fresh=None
+                latest=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
+                                    (actor.id,source,identity)).fetchone()
+                edition,place=compared
+                fresh_file=matching_native(catalog_id,actor,item,fresh,values) if fresh and latest and tuple(latest)==tuple(values) else None
+                scope=(actor.id,catalog_id,edition)
+                if fresh_file and fresh_file[0]==edition and audio_player.playback_state(db(),scope)['revision'] is None:
+                    try:
+                        with book_reader.open_book(*place,edition,max_size=audio_player.MAX_BYTES) as file:
+                            stamp=os.fstat(file.fileno()).st_ctime_ns
+                        review={'title':item['title'],'preview':native_preview.dumps([*context,edition,stamp,values])}
+                    except book_reader.READ_ERRORS:
+                        pass
         row=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
                          (actor.id,source,identity)).fetchone()
         browser_address=next((entry['url'] for entry in public_readers(engine.config) if entry['provider']=='audiobookshelf'),'')
         return jsonify(progress=dict(position=row[0],duration=row[1],finished=bool(row[2]),updated=row[3]) if row else None,
+                       nativePreview=review,
                        context=progress_context.dumps(context) if origin.scheme=='https' else None,
                        server=urlsplit(browser_address).netloc if origin.scheme=='https' else None)
+
+    @routes.post('/api/catalog/<int:catalog_id>/audiobookshelf/<identity>/progress/native-transfer')
+    @authenticated
+    def transfer_native(catalog_id,identity):
+        actor=account();identity=identifier(identity);expected=signature(engine.config)
+        token=(request.get_json(silent=True) or {}).get('preview')
+        if not isinstance(token,str) or not 1<=len(token)<=4096:
+            raise ValueError('Import and review your source listening position first.')
+        try:review=native_preview.loads(token,max_age=600)
+        except BadData:raise ValueError('This preview expired. Import your listening position again.') from None
+        with db():
+            db().execute('BEGIN IMMEDIATE')
+            if not active_account(db(),actor):raise PermissionError()
+            item,record=progress_record(catalog_id,identity,expected)
+            source=digest([Audiobookshelf(engine.config).base,record['reader']['libraryId']])
+            if review[:5]!=[actor.id,catalog_id,identity,expected,source]:raise PermissionError()
+            edition,stamp,values=review[5:]
+            row=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
+                             (actor.id,source,identity)).fetchone()
+            target=matching_native(catalog_id,actor,item,record,values)
+            if not row or tuple(row)!=tuple(values) or not target or target[0]!=edition:
+                raise ValueError('The source progress or audiobook changed. Import and review it again.')
+            try:
+                with book_reader.open_book(*target[1],edition,max_size=audio_player.MAX_BYTES) as file:
+                    if os.fstat(file.fileno()).st_ctime_ns!=stamp:raise ValueError()
+            except book_reader.READ_ERRORS:
+                raise ValueError('The audiobook changed. Import and review it again.') from None
+            position,duration,finished,_=values
+            inserted=db().execute('''INSERT OR IGNORE INTO native_audio_position VALUES(?,?,?,?,?,?,?,?)''',
+                (actor.id,catalog_id,edition,duration if finished else position,duration,finished,secrets.token_hex(12),time.time_ns())).rowcount
+            if not inserted:raise ValueError('Existing Stories on Hand listening progress was kept.')
+        return jsonify(message='Listening position saved to the Stories on Hand player.')
 
 
     @routes.get('/api/admin/audiobookshelf')
