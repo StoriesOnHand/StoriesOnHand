@@ -32,7 +32,7 @@ def candidates(config, inventory, db, identity, item, principal):
     return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',))
 
 
-def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK):
+def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK, format_limits=None):
     """Local editions this principal may open, never inferred just from discovery."""
     from storiesonhand_core.reading_access import ReadingAccess
     access = ReadingAccess(db)
@@ -79,7 +79,8 @@ def reading_candidates(config, inventory, db, identity, item, principal, extensi
             info = path.stat()
         except (OSError, RuntimeError):
             continue
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= max_size:
+        size_limit = (format_limits or {}).get(path.suffix.lower(), max_size)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= size_limit:
             continue
         if not access.can_read(principal, item, identity, path=path, from_own_job=owned, gate=gate):
             continue
@@ -343,19 +344,26 @@ class TextChapter(HTMLParser):
 
 
 @contextmanager
+def bounded_archive(stream):
+    size = os.fstat(stream.fileno()).st_size
+    stream.seek(max(0, size - 65557))
+    end = stream.read()
+    start = end.rfind(b'PK\x05\x06')
+    if start < 0 or len(end) < start + 22:
+        raise ValueError('This reading archive is incomplete.')
+    disk, central_disk, count, total, central_size, offset, comment = struct.unpack_from('<4H2IH', end, start+4)
+    if disk or central_disk or count != total or total > MAX_MEMBERS or central_size > 4*1024*1024 or len(end) != start+22+comment or offset+central_size != size-len(end)+start:
+        raise ValueError('This reading archive has unsupported contents.')
+    with ZipFile(stream) as book:
+        if len(book.infolist()) != total:
+            raise ValueError('This reading archive has inconsistent contents.')
+        yield book
+
+
+@contextmanager
 def open_archive(location, edition):
-    with open_book(*location, edition) as stream:
-        size = os.fstat(stream.fileno()).st_size
-        stream.seek(max(0, size - 65557))
-        end = stream.read()
-        start = end.rfind(b'PK\x05\x06')
-        if start < 0 or len(end) < start + 22:
-            raise ValueError('This reading archive is incomplete.')
-        disk, central_disk, count, total, central_size, offset, comment = struct.unpack_from('<4H2IH', end, start+4)
-        if disk or central_disk or count != total or total > MAX_MEMBERS or central_size > 4*1024*1024 or len(end) != start+22+comment or offset+central_size != size-len(end)+start:
-            raise ValueError('This reading archive has unsupported contents.')
-        with ZipFile(stream) as book:
-            yield book
+    with open_book(*location, edition) as stream, bounded_archive(stream) as book:
+        yield book
 
 
 def read_chapter(location, edition, chapter):

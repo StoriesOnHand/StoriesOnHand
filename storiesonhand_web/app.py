@@ -1036,16 +1036,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             raise ValueError('Choose a valid catalog page.')
         query=request.args.get('q','')[:100].strip()
         connection=db()
-        rows=connection.execute("""SELECT id,metadata FROM catalog WHERE kind='book' AND id>?
+        placeholders=','.join('?' for _ in opds.KINDS)
+        rows=connection.execute(f"""SELECT id,metadata FROM catalog WHERE kind IN ({placeholders}) AND id>?
                  AND (instr(lower(title),lower(?))>0 OR instr(lower(COALESCE(json_extract(metadata,'$.authors'),'')),lower(?))>0)
-                 ORDER BY id LIMIT 121""",(after,query,query)).fetchall()
+                 ORDER BY id LIMIT 121""",(*sorted(opds.KINDS),after,query,query)).fetchall()
         catalog_rows=[(row['id'],json.loads(row['metadata'])) for row in rows[:120]]
         visible={item['ref'] for item in filter_content([item for _,item in catalog_rows],principal)}
         results=[]
         next_id=None
         for index,(identity,item) in enumerate(catalog_rows):
             if item.get('ref') in visible:
-                choices=book_reader.candidates(config,inventory,connection,identity,item,principal)
+                choices=opds.editions(config,inventory,connection,identity,item,principal)
                 if choices:
                     results.append((identity,item,choices))
             if len(results)>=30 or index==119:
@@ -1054,29 +1055,30 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         url=config['public_url'].rstrip('/')+'/api/opds'
         return Response(opds.atom(url,after,next_id,query,results),content_type=opds.FEED)
 
-    @app.get('/api/opds/<int:identity>/<edition>.epub')
-    def reading_download(identity,edition):
+    @app.get('/api/opds/<int:identity>/<edition>.<extension>')
+    def reading_download(identity,edition,extension):
         principal=reader_principal()
         if principal is None:
             return reader_denied()
-        row=db().execute("SELECT metadata FROM catalog WHERE id=? AND kind='book'",(identity,)).fetchone()
-        if not row or not re.fullmatch(r'[0-9a-f]{64}',edition):
-            return jsonify(message='Book not found.'),404
+        row=db().execute('SELECT kind,metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row or row['kind'] not in opds.KINDS or extension not in opds.FORMATS or not re.fullmatch(r'[0-9a-f]{64}',edition):
+            return jsonify(message='Reading file not found.'),404
         item=json.loads(row['metadata'])
         if not filter_content([item],principal):
-            return jsonify(message='Book not found.'),404
-        location=book_reader.candidates(config,inventory,db(),identity,item,principal).get(edition)
+            return jsonify(message='Reading file not found.'),404
+        location=opds.editions(config,inventory,db(),identity,item,principal,extension).get(edition)
         if location is None:
-            return jsonify(message='Book not found.'),404
-        file=book_reader.open_book(*location,edition)
+            return jsonify(message='Reading file not found.'),404
+        file=opds.open_edition(location,edition,extension)
         try:
-            stream=file.__enter__()
+            stream,size=file.__enter__()
         except book_reader.READ_ERRORS:
-            return jsonify(message='Book not found.'),404
+            return jsonify(message='Reading file not found.'),404
         try:
-            title=re.sub(r'[^\w -]', '',item['title'])[:100].strip() or 'Book'
-            response=send_file(stream,mimetype=opds.EPUB,as_attachment=True,download_name=title+'.epub',conditional=False)
-            response.content_length=os.fstat(stream.fileno()).st_size
+            title=re.sub(r'[^\w -]', '',item['title'])[:100].strip() or 'Reading file'
+            response=send_file(stream,mimetype=opds.FORMATS[extension],as_attachment=True,
+                               download_name=title+'.'+extension,conditional=False)
+            response.content_length=size
         except BaseException:
             file.__exit__(None,None,None)
             raise

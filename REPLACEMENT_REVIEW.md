@@ -104,7 +104,7 @@ Stories on Hand reads DRM-free EPUBs with structured text, local raster images
 and section-level contents. It saves reading position, bookmarks and private
 notes by account and edition. Matched PDFs render locally in the browser.
 Matched CBZ archives support single-page and vertical reading. A private OPDS
-catalog offers EPUB downloads only. It does not sync external reading progress.
+catalog offers EPUB, PDF and CBZ downloads. It does not sync external reading progress.
 Administrators and members with an own request, folder grant, or per-title
 allow can open permitted files. Age, category, and title denies still apply,
 including to individual pages and images. Revoking reading access also
