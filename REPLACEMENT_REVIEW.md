@@ -98,9 +98,11 @@ including persisted catalog records, direct links, notifications and acquisition
 Stories on Hand can read matched DRM-free EPUB text itself and save progress
 by account and edition. A private OPDS catalog provides standard EPUB downloads
 to compatible reading apps with revocable device credentials. It does not sync
-external reading progress. Administrators can open matched inventory files;
-members retain access to files from their own requests. Native folder sharing
-is required before inviting members to use it as a shared library. PDF, illustrated formats, full EPUB typography,
+external reading progress. Administrators can open matched inventory files.
+Members can open files from their own requests, from a reading folder an
+administrator granted them, or from a per-title allow. A grant never overrides
+an age limit, a category limit, or a per-title deny. Revoking a grant or an
+allow signs that member's OPDS devices out. PDF, illustrated formats, full EPUB typography,
 bookmarks, annotations, OPDS search discovery, and device integrations beyond
 basic OPDS remain separate milestones. No existing reader or sign-in is retired.
 
