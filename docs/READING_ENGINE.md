@@ -4,6 +4,15 @@ Stories on Hand implements these features in its own worker. Chaptarr is a desig
 reference, not an installed service or a required metadata API. Existing
 Prowlarr, download-client and reader connections remain in use.
 
+## Native audiobook playback
+
+Matched audiobook files can be opened in the native player using the same
+title and folder permissions as reading. The player streams byte ranges,
+saves each file's position to the account, and keeps older sessions from
+overwriting newer progress. Embedded chapters can be opened on demand in a
+supported file. It shows separate files for multipart recordings.
+It does not merge editions into a playlist or synchronize an offline copy.
+
 ## Administrator preferences
 
 Open **Settings → Quality profiles → Books & audiobooks**. EPUB is the default

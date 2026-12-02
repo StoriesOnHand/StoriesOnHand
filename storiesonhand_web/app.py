@@ -843,7 +843,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
-        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account()) or comic_reader.candidates(config,inventory,db(),identity,item,account()) or pdf_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account()) or comic_reader.candidates(config,inventory,db(),identity,item,account()) or pdf_reader.candidates(config,inventory,db(),identity,item,account()) or audio_player.choices(config,inventory,db(),identity,item,account(),limit=1)), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
                        collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
@@ -854,6 +854,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=catalog_item(identity)
         choices=book_reader.candidates(config,inventory,db(),identity,item,account())
         result={'items':reading_targets(config,inventory,item),'libraries':public_readers(config)}
+        if item['kind']=='audiobook':
+            return jsonify(**result,title=item['title'],audio=audio_player.parts(config,inventory,db(),identity,item,account()))
         comics = comic_reader.candidates(config, inventory, db(), identity, item, account())
         if comics:
             result['comics'] = [{'edition': edition, 'label': path.stem[:180]}
@@ -975,6 +977,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_reading_transfer(app,config,inventory,db,account,authenticated,catalog_item)
     from .reading_bundle import register as register_reading_bundle
     register_reading_bundle(app,config,inventory,db,account,authenticated,catalog_item)
+    from . import audio_player
+    audio_player.register(app,config,inventory,db,account,authenticated,catalog_item,catalogs)
 
     def reader_https():
         # The app port belongs behind the trusted HTTPS reverse proxy.

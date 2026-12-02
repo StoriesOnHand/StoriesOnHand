@@ -32,7 +32,7 @@ def candidates(config, inventory, db, identity, item, principal):
     return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',))
 
 
-def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK):
+def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK, limit=12):
     """Local editions this principal may open, never inferred just from discovery."""
     from storiesonhand_core.reading_access import ReadingAccess
     access = ReadingAccess(db)
@@ -63,10 +63,10 @@ def reading_candidates(config, inventory, db, identity, item, principal, extensi
         data = json.loads(payload or '{}')
         key = 'existing_root' if data.get('existing') else 'library_root' if data.get('root') == 'library' else 'test_library'
         root = roots[key]
-        paths.extend((root, root / relative, bool(owned)) for relative in data.get('files', [])[:40])
+        paths.extend((root, root / relative, bool(owned)) for relative in data.get('files', [])[:max(40,limit)])
     matches = {}
     for root, path, owned in paths:
-        if len(matches) >= 12:
+        if len(matches) >= limit:
             break
         if path.suffix.lower() not in extensions or not path.is_relative_to(root):
             continue
@@ -93,7 +93,7 @@ def edition_key(path, info):
 
 
 @contextmanager
-def open_book(root, relative, expected):
+def open_book(root, relative, expected, *, max_size=MAX_BOOK):
     """On Linux, walk directory handles without ever following file symlinks."""
     path = root / relative
     if os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW'):
@@ -115,7 +115,7 @@ def open_book(root, relative, expected):
         stream = path.open('rb')
     with stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BOOK or edition_key(path, info) != expected:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > max_size or edition_key(path, info) != expected:
             raise ValueError('This edition has changed. Reopen the book from the library.')
         yield stream
 

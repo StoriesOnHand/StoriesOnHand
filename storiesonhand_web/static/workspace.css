@@ -492,3 +492,5 @@ body.cine .book-reader[data-reader-theme="night"] :is(.secondary,.close-dialog){
 .reader-annotation{border-block-start:1px solid currentColor;margin-block:.6rem;padding-block:.5rem;overflow-wrap:anywhere}
 .reader-annotation p{white-space:pre-wrap}
 .reader-notebook-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;max-height:22dvh;overflow:auto;padding:.65rem}
+.native-audio audio{display:block;width:100%;margin-block:1rem}
+.native-audio [data-native-audio-rate]{min-width:5rem}

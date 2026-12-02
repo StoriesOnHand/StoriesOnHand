@@ -85,6 +85,19 @@ when you read there. Disconnecting removes future catalog and download access,
 not files already saved on the phone. Existing external readers remain available
 for PDF, comics and workflows the built-in reader does not yet support.
 
+## Listening to audiobooks
+
+Open a matched audiobook and choose **Listen now**. The built-in player can
+seek within MP3, FLAC, M4A and M4B files that your browser can decode. It saves
+progress per file to your account, so you can resume on another device. If a
+different player has updated the same file, reopen it before saving a new
+position. Open **Chapters** to jump to an embedded chapter when the file
+provides one. For multipart recordings, choose the next file under **Other audio
+files**. The player does not assume every file belongs to the same edition.
+
+Use **Download this file** to listen offline in a compatible player. The
+downloaded copy does not sync listening position back to Stories on Hand.
+
 ## Title details
 
 Open a cover to see its description, availability and main action. A long

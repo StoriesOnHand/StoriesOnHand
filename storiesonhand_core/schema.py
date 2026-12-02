@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 8
+LATEST = 9
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -230,6 +230,19 @@ MIGRATIONS: tuple[str, ...] = (
       digest TEXT NOT NULL CHECK(length(digest)=64),
       markdown TEXT NOT NULL,
       UNIQUE(owner_id,catalog_id,edition,digest)
+    ) STRICT;
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS native_audio_position (
+      owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,
+      edition TEXT NOT NULL CHECK(length(edition)=64),
+      position REAL NOT NULL CHECK(position>=0),
+      duration REAL NOT NULL CHECK(duration>=position AND duration<=172800),
+      finished INTEGER NOT NULL CHECK(finished IN (0,1)),
+      revision TEXT NOT NULL CHECK(length(revision)=24),
+      updated INTEGER NOT NULL,
+      PRIMARY KEY(owner_id,catalog_id,edition)
     ) STRICT;
     """,
 )
