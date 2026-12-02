@@ -1,0 +1,127 @@
+"""Synthetic portability fixtures. No real notebooks or reading accounts."""
+import hashlib
+import json
+import sqlite3
+import unittest
+from contextlib import closing
+
+import test_book_reader as fixture
+from storiesonhand_core.accounts import AuthSessions
+from storiesonhand_web.reading_bundle import FORMAT, NOTEBOOK
+
+
+class ReadingBundleTests(unittest.TestCase):
+    url='https://library.example.invalid'
+    setUp=fixture.BookReaderTests.setUp
+    get=fixture.BookReaderTests.get
+    change=fixture.BookReaderTests.change
+    login=fixture.BookReaderTests.login
+
+    def make_bundle(self,**changes):
+        return dict(dict(format=FORMAT,sha256=hashlib.sha256(self.book.read_bytes()).hexdigest(),
+                         position={'chapter':1,'offset':200},
+                         annotations=[{'kind':'note','chapter':1,'offset':500,'text':'Fictional note'},
+                                      {'kind':'bookmark','chapter':0,'offset':900,'text':''}],shelves=['To read']),**changes)
+
+    def canonicalize(self):
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            item=json.loads(db.execute('SELECT metadata FROM catalog WHERE id=?',(self.catalog_id,)).fetchone()[0])
+            item['ref']='hardcover:book:51'
+            db.execute('UPDATE catalog SET provider_id=?,metadata=? WHERE id=?',('51',json.dumps(item),self.catalog_id))
+
+    def test_native_round_trip_adds_data_without_overwriting_local_position(self):
+        self.canonicalize();self.login();endpoint=self.chapter+'/edition-transfer'
+        bundle=self.make_bundle()
+        review=self.change(endpoint,{'bundle':bundle})
+        self.assertEqual(review.status_code,200,review.json)
+        self.assertEqual(review.json['annotationsAdded'],2)
+        self.assertTrue(review.json['positionSaved'])
+        self.assertEqual(self.get(self.chapter+'/annotations').json['items'],[])
+        self.assertEqual(self.get('/api/reading-shelves').json['shelves'],[])
+        self.assertEqual(self.change(self.chapter+'/0',{'offset':700}).status_code,200)
+        confirm={'bundle':bundle,'preview':review.json['preview']}
+        result=self.change(endpoint,confirm)
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertTrue(result.json['positionKept'])
+        self.assertEqual(result.json['shelvesAdded'],1)
+        exported=self.get(endpoint)
+        self.assertEqual(exported.status_code,200,exported.json)
+        self.assertIn('no-store',exported.headers['Cache-Control'])
+        self.assertEqual(exported.json['position'],{'chapter':0,'offset':700})
+        self.assertEqual({n['kind'] for n in exported.json['annotations']},{'note','bookmark'})
+        self.assertEqual(exported.json['shelves'],['To read'])
+        repeat=self.change(endpoint,confirm)
+        self.assertEqual((repeat.json['annotationsAdded'],repeat.json['shelvesAdded']),(0,0))
+
+    def test_reading_bundle_rechecks_hash_payload_and_access(self):
+        self.canonicalize();self.login();endpoint=self.chapter+'/edition-transfer'
+        self.assertEqual(self.change(endpoint,{'bundle':self.make_bundle(sha256='0'*64)}).status_code,400)
+        self.assertEqual(self.change(endpoint,{'bundle':self.make_bundle(position={'chapter':30,'offset':0})}).status_code,400)
+        valid=self.make_bundle()
+        review=self.change(endpoint,{'bundle':valid}).json
+        self.assertEqual(self.change(endpoint,{'bundle':dict(valid,shelves=['Unreviewed shelf']),'preview':review['preview']}).status_code,400)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute('INSERT INTO blocked_title VALUES(?,?,?)',('hardcover:book:51',self.catalog_id,'2026-12-02'))
+        self.assertEqual(self.change(endpoint,{'bundle':valid,'preview':review['preview']}).status_code,403)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM book_annotation').fetchone()[0],0)
+
+    def test_grimmory_notebook_keeps_original_text_without_guessing_position(self):
+        endpoint=self.chapter+'/edition-transfer';notebooks=self.chapter+'/notebooks'
+        self.assertEqual(self.get(notebooks).status_code,401)
+        self.login()
+        text='# Fictional Book\n\n## Chapter Two\n\n> A passage.\n\nNote: Text kept as-is.'
+        bundle={'format':NOTEBOOK,'markdown':text}
+        review=self.change(endpoint,{'bundle':bundle})
+        self.assertEqual(review.status_code,200,review.json)
+        self.assertNotIn(text,review.get_data(as_text=True))
+        self.assertEqual(self.get(notebooks).json['items'],[])
+
+        confirm={'bundle':bundle,'preview':review.json['preview']}
+        for additions in (1,0):
+            result=self.change(endpoint,confirm)
+            self.assertEqual(result.status_code,200,result.json)
+            self.assertEqual(result.json['notebooksAdded'],additions)
+        entries=self.get(notebooks).json['items']
+        self.assertEqual([n['markdown'] for n in entries],[text])
+        exported=self.get(endpoint).json
+        self.assertIsNone(exported['position'])
+        self.assertEqual(exported['notebooks'],[text])
+        self.assertEqual(self.get(self.chapter+'/annotations').json['items'],[])
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM book_position').fetchone()[0],0)
+        self.assertEqual(self.change(notebooks+'/'+str(entries[0]['id']),{},'DELETE').status_code,200)
+        self.assertEqual(self.get(notebooks).json['items'],[])
+        recovered=self.change(endpoint,{'bundle':exported}).json
+        self.assertEqual(self.change(endpoint,{'bundle':exported,'preview':recovered['preview']}).json['notebooksAdded'],1)
+
+    def test_bundle_has_its_own_bounded_request_size(self):
+        self.login()
+        data=self.make_bundle(shelves=[],annotations=[
+            {'kind':'note','chapter':0,'offset':i,'text':'Fixture text. '*68} for i in range(90)])
+        endpoint=self.chapter+'/edition-transfer'
+        self.assertGreater(len(json.dumps(data)),65536)
+        self.assertEqual(self.change(endpoint,{'bundle':data}).status_code,200)
+        self.assertEqual(self.change(endpoint,{'bundle':dict(data,annotations=data['annotations']*4)}).status_code,413)
+
+    def test_other_authorized_reader_cannot_read_delete_or_apply_private_notebook(self):
+        self.login()
+        bundle={'format':NOTEBOOK,'markdown':'# Fictional notebook'}
+        transfer=self.chapter+'/edition-transfer';notebooks=self.chapter+'/notebooks'
+        review=self.change(transfer,{'bundle':bundle}).json
+        request_body={'bundle':bundle,'preview':review['preview']}
+        self.assertEqual(self.change(transfer,request_body).status_code,200)
+        note=self.get(notebooks).json['items'][0]['id']
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute("INSERT INTO gather_user(id,username,display_name,is_admin) VALUES(2,'other','Other fixture',1)")
+            proof=AuthSessions(db,self.app.secret_key).create(2,{'provider':'fixture','server_id':'fixture','remote_id':'2'})
+        other=self.app.test_client()
+        with other.session_transaction(base_url=self.url) as session:
+            session.update(user_id=2,media_session=proof,csrf='fixture')
+        def call(path,method='GET',body=None):
+            return other.open(path,method=method,base_url=self.url,json=body,headers={'X-CSRF-Token':'fixture'})
+        self.assertEqual(call(self.chapter+'/0').status_code,200)  # Same EPUB access.
+        self.assertEqual(call(notebooks).json['items'],[])
+        self.assertEqual(call(transfer,'POST',request_body).status_code,403)
+        self.assertEqual(call(notebooks+'/'+str(note),'DELETE',{}).status_code,200)
+        self.assertEqual(self.get(notebooks).json['items'][0]['id'],note)

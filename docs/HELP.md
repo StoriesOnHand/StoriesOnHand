@@ -478,20 +478,33 @@ title in a granted library. Reader age-access improvements are currently on hold
 do not assume per-title filtering in this app automatically protects an external
 reader. Review the native reader's permissions before granting a library.
 
-## Transferring EPUB progress
+## Moving EPUB reading data and importing Grimmory notes
 
-Open a title's reading choices and expand **Transfer EPUB progress**. Download the
-saved position from one Stories on Hand installation, then select the matching EPUB
-edition on the other installation. Choose the position JSON, preview the section
-and scroll position, then confirm. The new installation must have access to an
-identical copy of the EPUB (up to 128 MiB). If progress already exists for that
-edition, it is kept, even if it was saved after the preview.
+Open a title's reading choices and expand **Move progress, notes & shelves**.
+**Download EPUB reading data** exports the selected edition's saved position,
+bookmarks, private notes, imported notebooks and the names of shelves containing
+that title. It does not include the book, your library paths or credentials.
+Store it privately. This is a per-title transfer, not a full library backup.
+
+On the other Stories on Hand installation, choose the same EPUB edition,
+select the JSON file, preview, and confirm. The EPUB must be byte-identical
+(up to 128 MiB). Existing progress is kept, even if it was saved after preview.
+Identical annotations and notebook text are not duplicated. Shelf memberships
+are added without replacing existing shelf contents.
+
+In [Grimmory Notebook](https://grimmory.org/docs/notebook/), filter to a single
+book before using **Export**. Select that Markdown file (up to 32 KB) from the
+matching book's reading choices. Review the destination before confirming.
+The text opens under **Bookmarks & notes → Imported notebooks**. It keeps
+Grimmory's chapter headings and text without guessing positions or rendering
+Markdown links. This does not copy Grimmory reading progress or shelves.
 
 The versioned JSON format uses four fields: `format` (`storiesonhand-epub-position-v1`),
 `sha256` (lowercase SHA-256 of the EPUB bytes), `chapter` (zero-based reflow section),
 and `offset` (integer scroll position from 0 to 10000). It contains no book bytes,
-notes, paths or credentials. Kavita and Grimmory exports, PDF pages and comic
-positions are not supported by this format.
+notes, paths or credentials. Legacy position files still import. Kavita
+migration, direct sync, PDF page positions and comic positions are not
+supported by these transfers.
 
 ## Importing history
 

@@ -1,0 +1,232 @@
+"""Reviewed, additive reader migration with exact EPUB matching for positions."""
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+
+from flask import Blueprint, jsonify, request
+from itsdangerous import BadData, URLSafeTimedSerializer
+
+from storiesonhand_core.book_annotations import text as note_text
+from storiesonhand_core.privileges import active
+from . import book_reader
+from .reading_shelves import LIMIT as SHELF_LIMIT, VisibleTitles
+from .reading_transfer import HEX, edition_digest
+
+
+FORMAT = 'storiesonhand-epub-library-v1'
+NOTEBOOK = 'grimmory-notebook-markdown-v1'
+MAX_BYTES = 192 * 1024
+MARKDOWN_BYTES = 32 * 1024
+
+
+def validate_position(value):
+    if (not isinstance(value, dict) or set(value) != {'chapter','offset'}
+            or type(value['chapter']) is not int or not 0 <= value['chapter'] < book_reader.MAX_SPINE
+            or type(value['offset']) is not int or not 0 <= value['offset'] <= 10000):
+        raise ValueError('The file contains an invalid reading location.')
+    return value
+
+
+def markdown_text(value):
+    if not isinstance(value,str) or '\0' in value or not value.strip():
+        raise ValueError('Choose a non-empty Grimmory Notebook export.')
+    note=value.replace('\r\n','\n').replace('\r','\n').strip()
+    if len(note.encode('utf-8'))>MARKDOWN_BYTES:
+        raise ValueError('Filter the Grimmory Notebook export to one book under 32 KB.')
+    return note
+
+
+def document(value):
+    if not isinstance(value,dict):
+        raise ValueError('Choose a supported EPUB transfer file.')
+    if value.get('format') == NOTEBOOK and set(value)=={'format','markdown'}:
+        return {'format':NOTEBOOK,'markdown':markdown_text(value['markdown'])}
+    if (set(value)-{'notebooks'}!={'format','sha256','position','annotations','shelves'} or value.get('format')!=FORMAT
+            or not isinstance(value['sha256'],str) or not HEX.fullmatch(value['sha256'])):
+        raise ValueError('Choose a Stories on Hand EPUB data file or a Grimmory Notebook export.')
+    position=None if value['position'] is None else validate_position(value['position'])
+    entries=value['annotations']
+    if not isinstance(entries,list) or len(entries)>300:
+        raise ValueError('An EPUB data file can contain up to 300 annotations.')
+    annotations={}
+    for entry in entries:
+        if not isinstance(entry,dict) or set(entry)!={'kind','chapter','offset','text'}:
+            raise ValueError('The file contains an invalid annotation.')
+        kind,chapter,offset,note=(entry[key] for key in ('kind','chapter','offset','text'))
+        validate_position({'chapter':chapter,'offset':offset})
+        if kind=='note':
+            note=note_text(note)
+            note.encode('utf-8')  # Reject invalid Unicode before storing or signing.
+        elif kind!='bookmark' or note!='':
+            raise ValueError('The file contains an invalid bookmark.')
+        annotations[(kind,chapter,offset,note)]={'kind':kind,'chapter':chapter,'offset':offset,'text':note}
+    shelves=value['shelves']
+    if (not isinstance(shelves,list) or len(shelves)>32
+            or any(not isinstance(n,str) or not 1<=len(n.strip())<=64 or not n.isprintable() for n in shelves)):
+        raise ValueError('The file contains an invalid shelf name.')
+    names={n.strip().casefold():n.strip() for n in reversed(shelves)}
+    originals=value.get('notebooks',[])
+    if not isinstance(originals,list) or len(originals)>10:
+        raise ValueError('An EPUB data file can contain up to ten imported notebooks.')
+    notebooks=list(dict.fromkeys(markdown_text(note) for note in originals))
+    if not position and not annotations and not names and not notebooks:
+        raise ValueError('The EPUB data file contains no reading data.')
+    return {'format':FORMAT,'sha256':value['sha256'],'position':position,
+            'annotations':list(annotations.values()),'shelves':list(names.values()),'notebooks':notebooks}
+
+
+def fingerprint(value):
+    return sha256(json.dumps(value,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')).hexdigest()
+
+
+def notebook_changes(db,scope,notes,apply):
+    known={row[0] for row in db.execute('SELECT digest FROM imported_reader_notebook WHERE owner_id=? AND catalog_id=? AND edition=?',scope)}
+    additions=[(key,note) for note in notes if (key:=fingerprint({'format':NOTEBOOK,'markdown':note})) not in known]
+    if len(known)+len(additions)>10:raise ValueError('This edition would exceed ten imported notebooks.')
+    if apply:
+        db.executemany('''INSERT INTO imported_reader_notebook(owner_id,catalog_id,edition,digest,markdown)
+            VALUES(?,?,?,?,?)''',((*scope,key,note) for key,note in additions))
+    return len(additions)
+
+
+def native_changes(db, scope, data, *, apply=False):
+    owner, identity, _=scope
+    current=db.execute('SELECT chapter,offset FROM book_position WHERE owner_id=? AND catalog_id=? AND edition=?',scope).fetchone()
+    existing=[tuple(row) for row in db.execute('SELECT kind,chapter,offset,text FROM book_annotation WHERE owner_id=? AND catalog_id=? AND edition=?',scope)]
+    known=set(existing)
+    incoming=[tuple(row[key] for key in ('kind','chapter','offset','text')) for row in data['annotations']]
+    additions=[row for row in incoming if row not in known]
+    if len(existing)+len(additions)>300:
+        raise ValueError('These annotations would exceed the 300-item edition limit.')
+    shelves={row[1].casefold():row[0] for row in db.execute('SELECT id,name FROM reading_shelf WHERE owner_id=?',(owner,))}
+    destinations=[]
+    if data['shelves']:
+        row=db.execute('SELECT * FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not VisibleTitles(db,owner).describe(row):
+            raise PermissionError('This title cannot be added to reading shelves.')
+        for name in data['shelves']:
+            shelf=shelves.get(name.casefold())
+            if shelf:
+                if db.execute('SELECT 1 FROM reading_shelf_title WHERE shelf_id=? AND catalog_id=?',(shelf,identity)).fetchone():
+                    continue
+                if db.execute('SELECT count(*) FROM reading_shelf_title WHERE shelf_id=?',(shelf,)).fetchone()[0]>=SHELF_LIMIT:
+                    raise ValueError('An imported shelf is already full.')
+            destinations.append((shelf,name))
+    if len(shelves)+sum(shelf is None for shelf,_ in destinations)>32:
+        raise ValueError('These shelves would exceed the 32-shelf account limit.')
+    position_saved=bool(data['position'] and current is None)
+    if apply:
+        if position_saved:
+            db.execute('INSERT INTO book_position VALUES(?,?,?,?,?)',(*scope,data['position']['chapter'],data['position']['offset']))
+        stamp=datetime.now(timezone.utc).isoformat()
+        db.executemany('''INSERT INTO book_annotation(owner_id,catalog_id,edition,kind,chapter,offset,text,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)''',[(*scope,*row,stamp,stamp) for row in additions])
+        for shelf,name in destinations:
+            if shelf is None:
+                shelf=db.execute('INSERT INTO reading_shelf(owner_id,name) VALUES(?,?)',(owner,name)).lastrowid
+            db.execute('INSERT INTO reading_shelf_title VALUES(?,?)',(shelf,identity))
+    return dict(positionSaved=position_saved,positionKept=bool(data['position'] and current is not None),
+                annotationsAdded=len(additions),shelvesAdded=len(destinations),
+                notebooksAdded=notebook_changes(db,scope,data['notebooks'],apply))
+
+
+def register(app,config,inventory,db,account,authenticated,catalog_item):
+    routes=Blueprint('reading_bundle',__name__)
+    sign=URLSafeTimedSerializer(app.secret_key,salt='reader-edition-bundle-v1')
+
+    def target(identity,edition):
+        principal=account();item=catalog_item(identity)
+        location=book_reader.candidates(config,inventory,db(),identity,item,principal).get(edition) if HEX.fullmatch(edition) else None
+        if location is None:
+            raise PermissionError('This EPUB is not available for your account.')
+        return principal,item,location
+
+    prefix='/api/catalog/<int:identity>/book/<edition>'
+
+    @routes.route(prefix+'/edition-transfer',methods=['GET','POST'])
+    @authenticated
+    def transfer(identity,edition):
+        principal,item,location=target(identity,edition)
+        connection=db();scope=(principal.id,identity,edition)
+        if request.method=='GET':
+            digest,_=edition_digest(location,edition)
+            with connection:
+                connection.execute('BEGIN')
+                target(identity,edition)
+                current=connection.execute('SELECT chapter,offset FROM book_position WHERE owner_id=? AND catalog_id=? AND edition=?',scope).fetchone()
+                entries=[dict(row) for row in connection.execute('''SELECT kind,chapter,offset,text FROM book_annotation
+                    WHERE owner_id=? AND catalog_id=? AND edition=? ORDER BY chapter,offset,id''',scope)]
+                names=[row[0] for row in connection.execute('''SELECT s.name FROM reading_shelf s JOIN reading_shelf_title t
+                    ON s.id=t.shelf_id WHERE s.owner_id=? AND t.catalog_id=? ORDER BY s.name''',(principal.id,identity))]
+                notes=[row[0] for row in connection.execute('''SELECT markdown FROM imported_reader_notebook
+                    WHERE owner_id=? AND catalog_id=? AND edition=? ORDER BY id''',scope)]
+            payload=document(dict(format=FORMAT,sha256=digest,position=dict(current) if current else None,
+                                  annotations=entries,shelves=names,notebooks=notes))
+            response=jsonify(payload)
+            if response.calculate_content_length()>MAX_BYTES-4096:
+                raise ValueError('This bundle is too large to transfer as one file.')
+            return response
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict) or set(body) not in ({'bundle'},{'bundle','preview'}):
+            raise ValueError('Preview a reading bundle before importing.')
+        data=document(body['bundle']);digest=fingerprint(data)
+        external=data['format']==NOTEBOOK
+
+        def changes(apply=False):
+            if not external:
+                return native_changes(connection,scope,data,apply=apply)
+            return dict(notebooksAdded=notebook_changes(connection,scope,[data['markdown']],apply))
+
+        if 'preview' not in body:
+            if external:
+                with book_reader.open_book(*location,edition) as stream:stamp=os.fstat(stream.fileno()).st_ctime_ns
+            else:
+                content_hash,stamp=edition_digest(location,edition)
+                if content_hash!=data['sha256']:
+                    raise ValueError('This data belongs to a different EPUB edition.')
+                with book_reader.open_archive(location,edition) as archive:
+                    chapters=len(book_reader.spine(archive))
+                if any(row['chapter']>=chapters for row in [*data['annotations'],data['position'] or {'chapter':0}]):
+                    raise ValueError('The data contains a section outside this edition.')
+            target(identity,edition)
+            return jsonify(title=item['title'],external=external,**changes(),preview=sign.dumps([*scope,digest,stamp]))
+
+        token=body['preview']
+        if not isinstance(token,str) or len(token)>2048:raise ValueError('Preview the reading data first.')
+        try:review=sign.loads(token,max_age=600)
+        except BadData:raise ValueError('The preview expired. Preview your file again.') from None
+        if review[:3]!=list(scope):raise PermissionError('The preview belongs to a different account or edition.')
+        if review[3]!=digest:raise ValueError('The file changed after preview.')
+        with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            if not active(connection,principal):raise PermissionError()
+            _,_,checked=target(identity,edition)
+            with book_reader.open_book(*checked,edition) as stream:
+                if os.fstat(stream.fileno()).st_ctime_ns!=review[4]:
+                    raise ValueError('The EPUB changed after preview.')
+            result=changes(apply=True)
+        return jsonify(message='Reading data imported.',**result)
+
+    @routes.get(prefix+'/notebooks')
+    @authenticated
+    def notebooks(identity,edition):
+        principal,*_=target(identity,edition)
+        rows=db().execute('SELECT id,markdown FROM imported_reader_notebook WHERE owner_id=? AND catalog_id=? AND edition=? ORDER BY id',
+                          (principal.id,identity,edition))
+        return jsonify(items=[dict(row) for row in rows])
+
+    @routes.delete(prefix+'/notebooks/<int:notebook>')
+    @authenticated
+    def remove(identity,edition,notebook):
+        principal,*_=target(identity,edition);conn=db()
+        if not 0<notebook<2**63:raise ValueError('Choose an imported notebook.')
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not active(conn,principal):raise PermissionError()
+            target(identity,edition)
+            conn.execute('DELETE FROM imported_reader_notebook WHERE owner_id=? AND catalog_id=? AND edition=? AND id=?',
+                         (principal.id,identity,edition,notebook))
+        return jsonify(ok=True)
+
+    app.register_blueprint(routes)

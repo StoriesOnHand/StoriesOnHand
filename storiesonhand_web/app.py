@@ -388,6 +388,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return jsonify(message='Please refresh Stories on Hand and try again.'), 403
             if not request.is_json:
                 return jsonify(message='A JSON request is required.'), 415
+            if request.endpoint=='reading_bundle.transfer':
+                # Set this endpoint's bounded transfer size before Flask parses JSON.
+                from .reading_bundle import MAX_BYTES
+                request.max_content_length=MAX_BYTES
+                if request.content_length is not None and request.content_length>MAX_BYTES:
+                    return jsonify(message='Choose a reading file under 192 KB.'), 413
             if not isinstance(request.get_json(silent=True),dict):
                 return jsonify(message='A JSON object is required.'),400
 
@@ -967,6 +973,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_reader_annotations(app, config, inventory, db, account, authenticated, catalog_item)
     from .reading_transfer import register as register_reading_transfer
     register_reading_transfer(app,config,inventory,db,account,authenticated,catalog_item)
+    from .reading_bundle import register as register_reading_bundle
+    register_reading_bundle(app,config,inventory,db,account,authenticated,catalog_item)
 
     def reader_https():
         # The app port belongs behind the trusted HTTPS reverse proxy.
