@@ -12,6 +12,10 @@ on:
         type: choice
         options: [latest, beta, candidate]
         default: latest
+      source_check_run:
+        description: Exact successful main-branch checks run ID (optional)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -49,14 +53,39 @@ jobs:
       - name: Require successful checks for the exact source
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_RUN_ID: ${{ github.event.workflow_run.id || inputs.source_check_run }}
+          CHECK_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -euo pipefail
           revision=$(git rev-parse HEAD)
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$revision" > /tmp/source-checks.json
-          python3 - <<'PY'
-          import json
-          runs=json.load(open('/tmp/source-checks.json'))['workflow_runs']
-          assert any(r['name']=='Stories on Hand checks' and r['event']=='push' and r['conclusion']=='success' for r in runs), 'This exact main revision needs successful checks before publishing.'
+          if [ -n "$CHECK_RUN_ID" ]; then
+            [[ "$CHECK_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+            endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$CHECK_RUN_ID"
+            if [ -n "$CHECK_RUN_ATTEMPT" ]; then
+              [[ "$CHECK_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+              endpoint="$endpoint/attempts/$CHECK_RUN_ATTEMPT"
+            fi
+            gh api "$endpoint" > /tmp/source-checks.json
+          else
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$revision" > /tmp/source-checks.json
+          fi
+          python3 - "$revision" "$GITHUB_REPOSITORY" <<'PY'
+          import json,sys
+          from pathlib import Path
+          revision, repo = sys.argv[1:]
+          result = json.loads(Path('/tmp/source-checks.json').read_text())
+          runs = result.get('workflow_runs', [result])
+          def verified(run):
+              return (run.get('path') == '.github/workflows/checks.yml'
+                      and run.get('name') == 'Stories on Hand checks'
+                      and run.get('event') == 'push'
+                      and run.get('status') == 'completed'
+                      and run.get('conclusion') == 'success'
+                      and run.get('head_sha') == revision
+                      and run.get('head_branch') == 'main'
+                      and (run.get('repository') or {}).get('full_name') == repo
+                      and (run.get('head_repository') or {}).get('full_name') == repo)
+          assert any(verified(run) for run in runs), 'This exact main revision needs successful checks before publishing.'
           PY
       - name: Version and corresponding-source fingerprint
         id: source
