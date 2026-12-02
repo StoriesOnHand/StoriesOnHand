@@ -1,5 +1,6 @@
 """Conservative mapping from Seerr's public permission and quota contracts."""
 import json
+import time
 
 
 # Wire values, not roles in Stories on Hand. TV also includes anime here.
@@ -50,7 +51,7 @@ def add(db, owner_id, policy):
                            (owner_id, json.dumps(policy, sort_keys=True))).rowcount)
 
 
-def check(db, owner_id, policy, catalog_kinds, counts, variant, stamp):
+def check(db, owner_id, policy, catalog_kinds, counts, variant, stamp, scoped_series):
     requires_review = False
     for group, kinds in (('movie', {'movie'}), ('series', {'tv', 'anime'})):
         if not kinds.intersection(catalog_kinds):
@@ -65,9 +66,34 @@ def check(db, owner_id, policy, catalog_kinds, counts, variant, stamp):
         limit, days = (policy['quotas'][group][key] for key in ('limit', 'days'))
         if not limit:
             continue
-        options = ','.join('?' for _ in kinds)
-        used = db.execute(f'SELECT count(*) FROM request_budget WHERE owner_id=? AND kind IN ({options}) AND created>?',
-                          (owner_id, *sorted(kinds), stamp-days*86400)).fetchone()[0]
+        if group == 'series':
+            if not scoped_series:
+                raise ValueError('Choose specific seasons or episodes for your imported series limit.')
+            continue
+        used = db.execute("SELECT count(*) FROM request_budget WHERE owner_id=? AND kind='movie' AND created>?",
+                          (owner_id, stamp-days*86400)).fetchone()[0]
         if used+count > limit:
             raise ValueError(f'This request exceeds your imported {days}-day {group} limit.')
     return requires_review
+
+
+def reserve_seasons(db, owner_id, quota, previous, selection, *, existing_whole):
+    """Count newly selected seasons, including a season with only one episode."""
+    limit, days = quota['limit'], quota['days']
+    if not limit:
+        return
+    if selection['mode'] != 'selected' or selection.get('futureSeasons'):
+        raise ValueError('Choose specific seasons or episodes without future monitoring for your imported series limit.')
+    from .seasons import includes
+    selected = set(selection['seasons']) | {int(s) for s in selection.get('episodes', {})}
+    if existing_whole:
+        previous = {'mode': 'all', 'includeSpecials': False}
+    count = sum(previous is None or not includes(previous, number) for number in selected)
+    if not count:
+        return
+    stamp = time.time()
+    used = db.execute('SELECT coalesce(sum(seasons),0) FROM imported_series_budget WHERE owner_id=? AND created>?',
+                      (owner_id,stamp-days*86400)).fetchone()[0]
+    if used+count>limit:
+        raise ValueError(f'This request exceeds your imported {days}-day series limit of {limit} seasons.')
+    db.execute('INSERT INTO imported_series_budget VALUES(?,?,?)',(owner_id,stamp,count))

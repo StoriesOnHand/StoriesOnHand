@@ -226,6 +226,13 @@ MIGRATIONS: tuple[str, ...] = (
       owner_id INTEGER PRIMARY KEY REFERENCES gather_user(id) ON DELETE CASCADE,
       settings TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS imported_series_budget (
+      owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      created REAL NOT NULL,
+      seasons INTEGER NOT NULL CHECK(seasons BETWEEN 1 AND 1001)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS imported_series_budget_window
+      ON imported_series_budget(owner_id,created);
     """,
 )
 

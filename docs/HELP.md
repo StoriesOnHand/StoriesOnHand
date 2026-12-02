@@ -511,7 +511,9 @@ modify existing media.
 For verified non-admin matches, optionally apply the displayed video request
 rules. Movie and TV/anime limits apply in addition to local limits, and HD
 and 4K can have different request and approval rules. Existing local limits,
-account roles and media access stay intact. Historical Seerr requests do not
+account roles and media access stay intact. Finite imported TV/anime limits
+count seasons, including one-off episode requests, and require a specific
+selection with future monitoring turned off. Historical Seerr requests do not
 carry over prior quota consumption. Administrator and user-management
 privileges, quota exemptions, and incomplete or unmatched rules do not
 transfer. Inspect or remove imported rules for a member in **Settings →

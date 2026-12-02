@@ -605,7 +605,7 @@ function importedVideoPolicySummary(policy){
   const captions={auto:'No extra approval',review:'Approval required',blocked:'Not allowed'};
   return ['movie','series'].map(kind=>{
     const modes=policy.modes[kind],quota=policy.quotas[kind];
-    return (kind==='movie'?'Movies':'TV and anime')+' · HD: '+captions[modes.standard]+' · 4K: '+captions[modes['4k']]+' · '+(quota.limit?quota.limit+' per '+quota.days+' days':'No extra limit');
+    return (kind==='movie'?'Movies':'TV and anime')+' · HD: '+captions[modes.standard]+' · 4K: '+captions[modes['4k']]+' · '+(quota.limit?quota.limit+(kind==='series'?' seasons':' movies')+' per '+quota.days+' days':'No extra limit');
   }).map(line=>'<small>'+escape(line)+'</small>').join('');
 }
 async function previewMigration(form){

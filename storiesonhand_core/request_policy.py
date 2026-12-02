@@ -54,7 +54,7 @@ def save(db,principal,owner_id,value):
     return settings(db,owner_id)
 
 
-def reserve(db,principal,catalog_ids,*,variant='standard',edition='any'):
+def reserve(db,principal,catalog_ids,*,variant='standard',edition='any',scoped_series=False):
     """Caller holds BEGIN IMMEDIATE. Count every new collection member once.
 
     The rolling ledger survives deletion; imported old history is not charged.
@@ -74,7 +74,7 @@ def reserve(db,principal,catalog_ids,*,variant='standard',edition='any'):
     policy=settings(db,principal.id)
     approval = not principal.is_admin and (policy['approvalRequired'] or (variant=='4k' and policy['approve4k']))
     if overlay:
-        approval=imported_video_policy.check(db,principal.id,overlay,kinds,counts,variant,stamp) or approval
+        approval=imported_video_policy.check(db,principal.id,overlay,kinds,counts,variant,stamp,scoped_series) or approval
     if approval and pending and policy['pendingLimit']:
         outstanding=db.execute("""SELECT count(*) FROM request_approval a JOIN request r ON r.id=a.request_id
             WHERE r.owner_id=? AND a.state='pending'""",(principal.id,)).fetchone()[0]
