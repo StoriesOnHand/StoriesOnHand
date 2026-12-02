@@ -258,10 +258,11 @@ body.cine .global-search{display:none}
 }
 body.cine .cine-rail-wordmark img,
 body.cine .cine-rail-symbol,
-body.cine .topbar .brand-symbol,
-body.cine .soh-brand-wordmark img{
-  filter:grayscale(1) brightness(1.72) contrast(0.92);
+body.cine .topbar .brand-symbol{
+  filter:none;
 }
+body.cine .topbar .brand{align-items:center}
+body.cine .topbar .brand-symbol{width:34px;height:34px;object-fit:contain;background:transparent}
 body.cine .sidebar{
   background:#101722e0;
   border-right:1px solid var(--soh-border);
@@ -431,7 +432,7 @@ body.cine .book-reader[data-reader-theme="night"] :is(.secondary,.close-dialog){
   border-color:#cadcff40;
 }
 @media(max-width:760px){
-  body.cine .topbar .brand img.brand-symbol{width:86px;height:58px;object-fit:contain}
+  body.cine .topbar .brand img.brand-symbol{width:34px;height:34px;object-fit:contain;background:transparent}
   body.cine .cine-hero,
   body.cine .cine-hero.is-loading{
     grid-template-columns:112px minmax(0,1fr);

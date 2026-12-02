@@ -543,7 +543,7 @@
       sidebar.addEventListener('focusin',()=>document.body.classList.remove('cine-rail-closing'));
     }
     const pinned = document.body.classList.contains('cine-rail-pinned');
-    if (!sidebar.querySelector('.cine-rail-brand')) sidebar.insertAdjacentHTML('afterbegin', '<a class="cine-rail-brand" href="/" data-nav="home" aria-label="Stories on Hand home"><img class="cine-rail-symbol" src="/brand-assets/stories-mark.png" alt="" width="44" height="32"><span class="cine-rail-wordmark" aria-hidden="true"><img src="/assets/stories-full-name-horizontal-v1.png" alt="" width="2172" height="724" decoding="async"></span></a>');
+    if (!sidebar.querySelector('.cine-rail-brand')) sidebar.insertAdjacentHTML('afterbegin', '<a class="cine-rail-brand" href="/" data-nav="home" aria-label="Stories on Hand home"><img class="cine-rail-symbol" src="/brand-assets/stories-icon.png" alt="" width="32" height="32"><span class="cine-rail-wordmark" aria-hidden="true"><img src="/assets/stories-full-name-horizontal-v1.png" alt="" width="2172" height="724" decoding="async"></span></a>');
     (sidebar.querySelector('.sidebar-footer')||sidebar).insertAdjacentHTML('beforeend', `<button type="button" class="cine-rail-pin" aria-pressed="${pinned}" aria-label="${pinned ? 'Collapse navigation' : 'Keep navigation open'}" title="${pinned ? 'Collapse navigation' : 'Keep navigation open'}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg><span>${pinned ? 'Collapse' : 'Keep open'}</span></button>`);
     const requests = sidebar.querySelector('[data-nav="requests"]');
     requests?.classList.toggle('cine-has-activity', queue.items.length > 0);
