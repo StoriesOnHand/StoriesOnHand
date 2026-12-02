@@ -1351,14 +1351,14 @@ async function readBook(identity,edition,chapter,offset=0,push=false) {
     text.addEventListener('scroll',()=>{clearTimeout(timer);const value=position();timer=setTimeout(()=>save(value),500);},{passive:true});
     // Flush before hiding/closing, while the chapter still has a measured scroll position.
     view.addEventListener('click',event=>{
-      const sizeButton=event.target.closest('[data-reader-size]');
+      const sizeButton=event.target.closest('button[data-reader-size]');
       if(sizeButton){
         const next=readReaderPrefs();
         const order=['sm','md','lg','xl'];
         const index=Math.min(order.length-1,Math.max(0,order.indexOf(next.size)+Number(sizeButton.dataset.readerSize)));
         next.size=order[index];writeReaderPrefs(next);view.dataset.readerSize=next.size;return;
       }
-      const themeButton=event.target.closest('[data-reader-theme]');
+      const themeButton=event.target.closest('button[data-reader-theme]');
       if(themeButton){
         const next=readReaderPrefs();
         next.theme=next.theme==='paper'?'night':'paper';
