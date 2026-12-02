@@ -32,7 +32,7 @@ def candidates(config, inventory, db, identity, item, principal):
     return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',))
 
 
-def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK, format_limits=None, limit=12):
+def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK, format_limits=None, limit=12, recordings=None):
     """Local editions this principal may open, never inferred just from discovery."""
     from storiesonhand_core.reading_access import ReadingAccess
     access = ReadingAccess(db)
@@ -63,7 +63,10 @@ def reading_candidates(config, inventory, db, identity, item, principal, extensi
         data = json.loads(payload or '{}')
         key = 'existing_root' if data.get('existing') else 'library_root' if data.get('root') == 'library' else 'test_library'
         root = roots[key]
-        paths.extend((root, root / relative, bool(owned)) for relative in data.get('files', [])[:max(40,limit)])
+        files = data.get('files', [])
+        if recordings is not None and 2 <= len(files) <= limit:
+            recordings.append(tuple((root, Path(relative)) for relative in files))
+        paths.extend((root, root / relative, bool(owned)) for relative in files[:max(40,limit)])
     matches = {}
     for root, path, owned in paths:
         if len(matches) >= limit:
