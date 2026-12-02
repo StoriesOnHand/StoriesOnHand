@@ -1202,7 +1202,7 @@ class Engine:
         match=re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) if title and 'sample' in title.split() else None
         return not match or 'sample' in (name[:match.start()]+' '+name[match.end():]).split()
 
-    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None):
+    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None):
         # Every source path must resolve inside its approved mount.
         from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
         mapping_signature=fingerprint(self.config)
@@ -1254,7 +1254,7 @@ class Engine:
             if item['kind'] in ('tv','anime'):
                 from storiesonhand_core.episode_identity import matches as episode_matches
                 unit=json.loads(job['unit'])
-                if unit.get('episode') and not episode_matches(file.stem,unit,anime=item['kind']=='anime',allow_opaque=True):
+                if unit.get('episode') and not episode_matches(file.stem,unit,anime=item['kind']=='anime',allow_opaque=True,verified_pack_span=verified_pack_span):
                     raise InvalidDownload('The downloaded filename identifies a different or multiple episode. The source was kept.')
             record=self.validate_file(file,item['kind'],item)
             if item['kind']=='audiobook':audio_records.append(record)

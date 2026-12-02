@@ -46,7 +46,7 @@ def normalize(value):
     value=unicodedata.normalize('NFKD',str(value)).encode('ascii','ignore').decode().casefold()
     return ' '.join(re.findall(r'[a-z0-9]+',value))
 
-def assess(release,item,unit):
+def assess(release,item,unit,*,verified_pack_span=None):
     """Strict identity before preference. Rejected results remain visible to admins."""
     name=normalize(release['title'])
     titles=[normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
@@ -70,7 +70,7 @@ def assess(release,item,unit):
             reasons.append('The requested movie edition is not confirmed');identity=False
     if unit.get('episode'):
         from .episode_identity import matches as episode_matches
-        if not episode_matches(release['title'],unit,anime=kind=='anime'):
+        if not episode_matches(release['title'],unit,anime=kind=='anime',verified_pack_span=verified_pack_span):
             reasons.append('Episode does not match');identity=False
     if kind in ('book','audiobook'):
         # A series label is not the requested book title. E.g. a later volume

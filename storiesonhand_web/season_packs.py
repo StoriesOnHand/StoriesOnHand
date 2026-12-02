@@ -128,8 +128,11 @@ class SeasonPacks:
         prepared=[]
         selected=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
         jobs=Jobs(db)
+        from storiesonhand_core.episode_identity import RANGE,combined
         for path,group in groups.items():
             first=group[0]
+            # Only reconcile() can establish this range-to-library mapping.
+            verified_span=combined(path.stem) if len(group)>1 else None
             child_unit={k:v for k,v in unit.items() if k not in ('_pack','runtime','key','_packSeasons')}
             child_unit.update(first)
             if len(group)>1:
@@ -151,13 +154,12 @@ class SeasonPacks:
             # The pack-wide limit must not become a per-episode allowance.
             if selected:
                 from storiesonhand_core.acquisition import assess
-                from storiesonhand_core.episode_identity import RANGE,combined
                 release=json.loads(selected[0])
                 release_name=release['title']
                 if combined(release_name):release_name=RANGE.sub(' ',release_name)
                 release.update(size=path.stat().st_size,title=item['title']+' '+path.stem+' '+re.sub(r'(?i)(?<!\w)(?:s\d{1,3}(?:[ ._]*[-~][ ._]*s?\d{1,3})?|seasons?[ ._-]+\d{1,3}(?:[ ._]*(?:-|to)[ ._]*\d{1,3})?)(?!\w)','',release_name))
                 checked=self.engine.with_profile(db,item)
-                result=assess(release,checked,child_unit)
+                result=assess(release,checked,child_unit,verified_pack_span=verified_span)
                 if not result['eligible']:raise InvalidDownload('A pack episode fails its quality or size policy.')
                 checked['_maximumSizeGB']=result.get('maximumSizeGB',500)
                 checked['_expectedResolution']=result.get('resolution')
@@ -167,8 +169,8 @@ class SeasonPacks:
                     'releaseGroup':release.get('releaseGroup'),'editionTags':release.get('edition')}
                 baseline=dict(release,assessment=result,baselineOnly=True)
             self.engine.validate_file(path,item['kind'],checked)
-            prepared.append((path,children,child_unit,checked,baseline,owner))
-        for path,children,child_unit,checked,baseline,owner in prepared:
+            prepared.append((path,children,child_unit,checked,baseline,owner,verified_span))
+        for path,children,child_unit,checked,baseline,owner,verified_span in prepared:
             # Hardlink publication legitimately changes ctime and link count. Device, inode,
             # file size and modification time must remain fixed even across that operation.
             def stable_source():
@@ -201,7 +203,7 @@ class SeasonPacks:
                     range_metadata.update(absolute=numbers[0],absoluteEnd=numbers[-1])
                 else:range_metadata.update(absolute=None,absoluteEnd=None)
                 carrier['unit']=json.dumps(dict(first_unit,**range_metadata))
-            copied=self.engine.import_files(carrier,None,checked,local_source=path,publication_guard=publish)
+            copied=self.engine.import_files(carrier,None,checked,local_source=path,publication_guard=publish,verified_pack_span=verified_span)
             owner=dict(owner,source=source_identity(path,folder))
             imported={'existing':False,'root':'library' if delivery.enabled else 'test','files':copied,'packOwner':owner}
             if range_metadata:imported['episodeRange']=range_metadata

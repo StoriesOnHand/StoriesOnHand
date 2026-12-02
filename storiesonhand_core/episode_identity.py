@@ -8,7 +8,7 @@ DATE=re.compile(r'(?<!\d)((?:19|20)\d{2})[ ._-](\d{2})[ ._-](\d{2})(?!\d)')
 ABSOLUTE_MULTI=re.compile(r'(?i)(?:\b(?:ep(?:isode)?|e)[ ._-]*|\s+-\s*|^)\d{1,4}(?:v\d)?[ ._]*(?:[-~+&,]|to\b|[ ._]+ep?)[ ._]*(?:(?:ep|e)[ ._-]*)?\d{1,4}(?![\dp])')
 
 
-# Combined files use an explicit, contiguous range in one canonical season.
+# Combined files use an explicit, contiguous range in one release season.
 RANGE = re.compile(r'(?i)(?<![a-z0-9])s(\d{1,3})e(\d{1,4})(?:-e?(\d{1,4})|((?:e\d{1,4})+))(?![a-z0-9])')
 
 
@@ -67,7 +67,7 @@ def evidence(name):
     return {'pairs':pairs,'dates':dates,'absolute':absolute,'multi':bool(MULTI.search(text) or ABSOLUTE_MULTI.search(text) or re.search(r'(?i)(?:s\d{1,3}e\d{1,4}|\d{1,3}x\d{2,4})[ ._]*[+&,~][ ._]*(?:e|x)?\d+',text))}
 
 
-def matches(name,unit,*,anime=False,allow_opaque=False,_evidence=None,canonical=False):
+def matches(name,unit,*,anime=False,allow_opaque=False,_evidence=None,canonical=False,verified_pack_span=None):
     """Explicit contradictions win; opaque client filenames carry no new proof."""
     info=_evidence or evidence(name);pair=(unit.get('season'),unit.get('episode'))
     expected={pair}
@@ -77,6 +77,7 @@ def matches(name,unit,*,anime=False,allow_opaque=False,_evidence=None,canonical=
     elif not canonical and isinstance(scene,dict) and type(scene.get('season')) is int and type(scene.get('episode')) is int:
         expected={(scene['season'],scene['episode'])}
     if unit.get('episodeEnd') is not None:
+        if verified_pack_span is not None:return combined(name)==verified_pack_span
         return (not scene and unit.get('_numberingScheme') != 'alternate' and
                 combined(name) == (pair[0], pair[1], unit['episodeEnd']))
     if info['multi']:return False
