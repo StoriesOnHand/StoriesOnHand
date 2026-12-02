@@ -1,8 +1,8 @@
 'use strict';
 
-window.openNativeAudio=async function(identity,edition,title,label){
+window.openNativeAudio=async function(identity,edition,title,label,continuation=null){
   if(!Number.isSafeInteger(identity)||identity<1||!/^[0-9a-f]{64}$/.test(edition)||state.demo)return;
-  const host=$('#detail-content'),dialog=$('#detail-dialog'),version=beginDialog({push:true}),epoch=state.authEpoch;
+  const host=$('#detail-content'),dialog=$('#detail-dialog'),version=continuation?.version??beginDialog({push:true}),epoch=state.authEpoch;
   const path=`/api/catalog/${identity}/audio/${edition}`;
   const sameAccount=()=>state.authEpoch===epoch;
   const current=()=>sameAccount()&&dialogVersion===version&&dialog.open;
@@ -10,8 +10,12 @@ window.openNativeAudio=async function(identity,edition,title,label){
   try{
     const saved=await api(path+'/position');
     if(!current())return;
+    const parts=Array.isArray(saved.parts)?saved.parts.filter(part=>/^[0-9a-f]{64}$/.test(part.edition)):[];
+    const partIndex=parts.findIndex(part=>part.edition===edition),multipart=partIndex>=0&&parts.length>1;
     host.innerHTML=`<section class="book-reader native-audio"><header><button class="close-dialog" data-close aria-label="Close player">${icon('close')}</button>
       <span class="eyebrow">Audiobook</span><h2>${escape(title)}</h2><p>${escape(label)}</p></header>
+      ${multipart?`<label>Part ${partIndex+1} of ${parts.length}<select data-audio-part aria-label="Choose audiobook part">
+        ${parts.map(part=>`<option value="${part.edition}" ${part.edition===edition?'selected':''}>${escape(part.label)}</option>`).join('')}</select></label>`:''}
       <audio controls preload="metadata" aria-label="Audiobook playback"></audio>
       <div class="dialog-actions"><label>Speed<select data-native-audio-rate><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
         <a class="secondary" href="${path}/stream?download=1">Download this file</a></div>
@@ -19,7 +23,7 @@ window.openNativeAudio=async function(identity,edition,title,label){
       <p class="subtle" role="status" data-audio-status></p></section>`;
     const panel=host.querySelector('.native-audio'),audio=panel.querySelector('audio'),status=panel.querySelector('[data-audio-status]');
     let revision=saved.revision, last=saved.finished?0:saved.position, finished=false, dirty=false,
-      pending=null, writing=false, blocked=false, disposed=false, lastQueued=Date.now(), started=false;
+      pending=null, writing=false, blocked=false, disposed=false, lastQueued=Date.now(), started=false, saving=null;
     status.textContent=saved.position&&!saved.finished?'Resuming from your last saved position.':'Progress is saved to your account.';
     async function write(){
       if(writing)return;
@@ -44,7 +48,7 @@ window.openNativeAudio=async function(identity,edition,title,label){
       if(!dirty||(!force&&Date.now()-lastQueued<15000))return;
       last=position;finished=ended;dirty=false;lastQueued=Date.now();
       pending={position,duration:audio.duration,finished:ended};
-      void write();
+      if(!writing)saving=write();
     }
     const dispose=()=>{
       if(disposed)return;
@@ -59,7 +63,19 @@ window.openNativeAudio=async function(identity,edition,title,label){
     observer.observe(host,{childList:true});
     dialog.addEventListener('close',dispose);
     window.addEventListener('storiesonhand:account-changed',dispose);
-    panel.querySelector('[data-native-audio-rate]').onchange=event=>{audio.playbackRate=Number(event.currentTarget.value);};
+    const speed=panel.querySelector('[data-native-audio-rate]');
+    speed.value=String(continuation?.rate??1);
+    audio.playbackRate=Number(speed.value);
+    speed.onchange=event=>{audio.playbackRate=Number(event.currentTarget.value);};
+    function changePart(part,autoplay){
+      if(!part||part.edition===edition||!current()||disposed)return;
+      const rate=audio.playbackRate;
+      dispose();
+      void window.openNativeAudio(identity,part.edition,title,part.label,{version,rate,autoplay});
+    }
+    if(multipart)panel.querySelector('[data-audio-part]').onchange=event=>{
+      changePart(parts.find(part=>part.edition===event.currentTarget.value),started&&!audio.ended&&!audio.paused);
+    };
     const chapterPanel=panel.querySelector('[data-audio-chapters]');
     const chapterList=panel.querySelector('[data-audio-chapter-list]');
     let checked=false;
@@ -90,9 +106,17 @@ window.openNativeAudio=async function(identity,edition,title,label){
     audio.addEventListener('timeupdate',()=>record(false,audio.ended));
     audio.addEventListener('seeked',()=>record(true,audio.ended));
     audio.addEventListener('pause',()=>record(true,audio.ended));
-    audio.addEventListener('ended',()=>record(true,true));
+    audio.addEventListener('ended',async()=>{
+      record(true,true);
+      await saving;
+      if(!blocked&&multipart)changePart(parts[partIndex+1],true);
+    });
     audio.addEventListener('error',()=>{if(current())status.textContent='This browser could not play the file. Try downloading it or opening it in another player.';});
     audio.src=path+'/stream';
+    if(continuation?.autoplay){
+      try{await audio.play();}
+      catch{if(current()&&!disposed)status.textContent='The next part is ready. Press Play to continue.';}
+    }
   }catch(error){
     if(current())host.innerHTML=`<section class="reading-picker"><button class="close-dialog" data-close aria-label="Close">${icon('close')}</button><p role="alert">${escape(error.message)}</p></section>`;
   }

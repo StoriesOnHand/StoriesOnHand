@@ -61,6 +61,35 @@ class NativeAudioTests(unittest.TestCase):
             self.assertEqual(copy.data,self.data)
         self.assertEqual(self.get(self.endpoint+'/stream',headers={'Range':'bytes=2000-2001'}).status_code,416)
 
+    def test_explicitly_ordered_recording_and_finished_part_resume(self):
+        # Files are recorded in reverse order. Playback uses the part numbers,
+        # but only within this recording, never across a second imported edition.
+        first,second=self.reading/'Part 1.mp3',self.parts[1]
+        first.write_bytes(self.data+b' opening')
+        opening=edition_key(first,first.stat())
+        def install(parts):
+            with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+                db.execute('UPDATE acquisition_job SET imported=? WHERE catalog_id=?',
+                           (json.dumps({'files':[p.name for p in parts],'existing':True}),self.identity))
+        self.assertNotIn('parts',self.get(self.endpoint+'/position').json)
+        install([second,first])
+        self.assertEqual(self.get(self.endpoint+'/position').json['parts'],[
+            {'edition':opening,'label':'Part 1'},{'edition':self.edition,'label':'Part 2'}])
+        path=f'/api/catalog/{self.identity}/audio/{opening}/position'
+        self.assertEqual(self.change(path,{'position':90,'duration':90,'finished':True,'revision':None}).status_code,200)
+        response=self.get(f'/api/catalog/{self.identity}/readers').json
+        self.assertEqual([r['edition'] for r in response['audio'] if r['resume']],[self.edition])
+        install([first,second,Path('Part 3.mp3')])
+        self.assertNotIn('parts',self.get(self.endpoint+'/position').json)
+        install([first,second,first])
+        self.assertNotIn('parts',self.get(self.endpoint+'/position').json)
+        install([first,second])
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(?,'other-edition','{}','available',?,'2026-12-02')""",
+                (self.identity,json.dumps({'files':[second.name,self.parts[0].name],'existing':True})))
+        self.assertNotIn('parts',self.get(self.endpoint+'/position').json)
+
     def test_cross_device_resume_and_stale_progress_conflict(self):
         peer=self.account_client(1);headers={'X-CSRF-Token':'fixture'}
         path=self.endpoint+'/position'

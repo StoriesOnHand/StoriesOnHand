@@ -20,13 +20,14 @@ MAX_BYTES=16*1024**3
 MAX_SECONDS=48*3600
 EDITION=re.compile('[0-9a-f]{64}')
 REVISION=re.compile('[0-9a-f]{24}')
+PART=re.compile(r'(?i)(?:(part|track|chapter)[ ._-]+)?([0-9]{1,3})(?:[ ._-]+.+)?$')
 
 
-def choices(config,inventory,db,identity,item,principal,*,limit=120):
+def choices(config,inventory,db,identity,item,principal,*,limit=120,recordings=None):
     if item['kind']!='audiobook':
         return {}
     return book_reader.reading_candidates(config,inventory,db,identity,item,principal,FORMATS,
-                                           max_size=MAX_BYTES,limit=limit)
+                                           max_size=MAX_BYTES,limit=limit,recordings=recordings)
 
 
 def natural_path(path):
@@ -35,14 +36,40 @@ def natural_path(path):
                  for p in re.split(r'([0-9]+)',path.name))
 
 
+def playlist(files,recordings,edition):
+    """Only join a complete, explicitly ordered recording from one available job."""
+    by_location={place:key for key,place in files.items()}
+    options=set()
+    target=files[edition]
+    for group in recordings:
+        if target not in group:continue
+        # A conflicting or inaccessible member must not turn into a shorter queue.
+        if any(place not in by_location for place in group):return ()
+        if len({(root,path.parent,path.suffix.lower()) for root,path in group})!=1:return ()
+        labels=[PART.fullmatch(path.stem) for _,path in group]
+        if any(label is None for label in labels):return ()
+        if len({(label[1] or '').lower() for label in labels})!=1:return ()
+        order=sorted((int(label[2]),by_location[place]) for place,label in zip(group,labels))
+        if [number for number,_ in order]!=list(range(1,len(group)+1)):return ()
+        options.add(tuple(key for _,key in order))
+    if len(options)!=1:return ()
+    return next(iter(options))
+
+
 def parts(config,inventory,connection,identity,item,principal):
-    files=choices(config,inventory,connection,identity,item,principal)
+    recordings=[]
+    files=choices(config,inventory,connection,identity,item,principal,recordings=recordings)
     if not files:return []
     saved={row['edition']:row for row in connection.execute('''SELECT edition,position,finished,updated
         FROM native_audio_position WHERE owner_id=? AND catalog_id=?''',(principal.id,identity))}
     recent=next(iter(sorted((key for key in files if key in saved),key=lambda key:saved[key]['updated'],reverse=True)),None)
+    resume=recent
+    if recent and saved[recent]['finished']:
+        order=playlist(files,recordings,recent)
+        remaining=order[order.index(recent)+1:] if order else ()
+        resume=next((key for key in remaining if key not in saved or not saved[key]['finished']),None)
     return [{'edition':edition,'label':place[1].stem[:140],
-             'started':edition in saved,'resume':edition==recent and not saved[edition]['finished']}
+             'started':edition in saved,'resume':edition==resume}
             for edition,place in sorted(files.items(),key=lambda pair:natural_path(pair[1][1]))]
 
 
@@ -97,17 +124,18 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
     prefix='/api/catalog/<int:identity>/audio/<edition>'
     probe_slot=threading.BoundedSemaphore(1)
 
-    def target(identity,edition):
+    def target(identity,edition,*,recordings=None):
         principal=account()
         item=catalog_item(identity)
-        location=choices(config,inventory,db(),identity,item,principal).get(edition) if EDITION.fullmatch(edition) else None
-        if location is None:raise PermissionError('This audiobook file is not available to your account.')
-        return principal,item,location
+        files=choices(config,inventory,db(),identity,item,principal,recordings=recordings) if EDITION.fullmatch(edition) else {}
+        if edition not in files:raise PermissionError('This audiobook file is not available to your account.')
+        return principal,item,files
 
     @routes.get(prefix+'/stream')
     @authenticated
     def stream_audio(identity,edition):
-        _,item,location=target(identity,edition)
+        _,item,files=target(identity,edition)
+        location=files[edition]
         handle=book_reader.open_book(*location,edition,max_size=MAX_BYTES)
         try:stream=handle.__enter__()
         except book_reader.READ_ERRORS:
@@ -131,17 +159,21 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
     @routes.route(prefix+'/position',methods=['GET','POST'])
     @authenticated
     def audio_position(identity,edition):
-        principal,_,location=target(identity,edition)
+        recordings=[] if request.method=='GET' else None
+        principal,_,files=target(identity,edition,recordings=recordings)
         scope=(principal.id,identity,edition);connection=db()
         if request.method=='GET':
-            return jsonify(**playback_state(connection,scope))
+            result=playback_state(connection,scope)
+            order=playlist(files,recordings,edition)
+            if order:result['parts']=[{'edition':key,'label':files[key][1].stem[:140]} for key in order]
+            return jsonify(**result)
         position,duration,finished,revision=write_values(request.get_json(silent=True))
         with connection:
             connection.execute('BEGIN IMMEDIATE')
             if not active(connection,principal):raise PermissionError()
-            _,_,location=target(identity,edition)
+            _,_,files=target(identity,edition)
             try:
-                with book_reader.open_book(*location,edition,max_size=MAX_BYTES):pass
+                with book_reader.open_book(*files[edition],edition,max_size=MAX_BYTES):pass
             except book_reader.READ_ERRORS:
                 return jsonify(message='This audiobook changed. Reopen it from the library.'),404
             if playback_state(connection,scope)['revision']!=revision:
@@ -156,7 +188,8 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
     @routes.get(prefix+'/chapters')
     @authenticated
     def audio_chapters(identity,edition):
-        _,_,location=target(identity,edition)
+        _,_,files=target(identity,edition)
+        location=files[edition]
         def load():
             if not probe_slot.acquire(blocking=False):raise BlockingIOError()
             try:return chapters(location,edition)
