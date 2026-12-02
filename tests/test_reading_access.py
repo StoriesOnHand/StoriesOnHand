@@ -38,8 +38,8 @@ class SchemaTests(unittest.TestCase):
                 sqlite3.connect(Path(directory) / 'gather.sqlite3')) as db:
             self.assertEqual(version(db), 0)
             self.assertEqual(apply(db), LATEST)
-            self.assertEqual(version(db), 2)
-            self.assertEqual(apply(db), 2)
+            self.assertEqual(version(db), LATEST)
+            self.assertEqual(apply(db), LATEST)
             names = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type IN ('table','trigger')")}
             self.assertTrue({'schema_version', 'book_position', 'reader_device', 'reading_folder_grant',
@@ -49,7 +49,7 @@ class SchemaTests(unittest.TestCase):
             db.execute('DROP TABLE reading_title_exception')
             db.execute('UPDATE schema_version SET version=1')
             db.commit()
-            self.assertEqual(apply(db), 2)
+            self.assertEqual(apply(db), LATEST)
             self.assertIsNotNone(db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='reading_folder_grant'").fetchone())
             columns = {row[1] for row in db.execute('PRAGMA table_info(reading_folder_grant)')}

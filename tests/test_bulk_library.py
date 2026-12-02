@@ -371,6 +371,26 @@ class BulkImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.imports.execute(self.db, self.actor, {'batchId': preview['batchId'], 'confirmation': 'IMPORT 2'})
 
+    def test_preview_and_startup_recovery_leave_a_live_import_alone(self):
+        from storiesonhand_web.bulk_library import bulk_file_lock
+        before = snapshot(self.files)
+        active = self.imports.preview(self.db, self.actor, {'mount': 'staging', 'path': ''})
+        with self.db:
+            self.db.execute("UPDATE bulk_import_batch SET state='executing' WHERE id=?", (active['batchId'],))
+        database = self.imports.setup.database
+        with bulk_file_lock(database) as held:
+            self.assertTrue(held)
+            self.imports.recover(self.db)
+            second = self.imports.preview(self.db, self.actor, {'mount': 'staging', 'path': ''})
+            self.assertEqual(self.db.execute('SELECT state FROM bulk_import_batch WHERE id=?',
+                                            (active['batchId'],)).fetchone()['state'], 'executing')
+            with self.assertRaisesRegex(ServiceError, 'Another library file operation'):
+                self.imports.execute(self.db, self.actor, {'batchId': second['batchId'], 'confirmation': 'IMPORT 2'})
+        self.imports.recover(self.db)
+        self.assertEqual(self.db.execute('SELECT state FROM bulk_import_batch WHERE id=?',
+                                        (active['batchId'],)).fetchone()['state'], 'failed')
+        self.assertEqual(snapshot(self.files), before)
+
     def test_existing_destination_is_not_overwritten(self):
         from storiesonhand_web.library_delivery import LibraryDelivery
         engine = self.app.extensions['engine']
