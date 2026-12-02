@@ -1794,7 +1794,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                           if entry.get('comicAgeRating') in COMIC_AGE_RATINGS}) if item['kind'] in ('comic','manga','manhwa','webtoon') else []
             return jsonify(**g.content_policies.rating_details(item),
                            titleMinimumAge=g.content_policies.reviewed_age(item,inherit=False),
-                           comicInfoRatings=hints)
+                           comicInfoRatings=hints,
+                           plexConnected=bool(config.get('media_providers',{}).get('plex',{}).get('server_id')
+                                              and config.get('user_directory',{}).get('plex',{}).get('token')))
         if set(request.json)-{'minimumAge','scope'} or 'minimumAge' not in request.json or request.json.get('scope','title') not in ('title','series'):
             raise ValueError('Choose a title or verified book series and a minimum age.')
         reference=item['ref']
@@ -1828,6 +1830,51 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         ET.SubElement(node,'mpaa').text=certification
         return send_file(BytesIO(ET.tostring(node,encoding='utf-8',xml_declaration=True)),
                          mimetype='application/xml',as_attachment=True,download_name='audience-preview.nfo')
+
+    def audience_server_sync(kind,identity,provider):
+        from . import audience_sync as sync
+        from itsdangerous import BadSignature,URLSafeTimedSerializer
+        if (kind=='title' and provider!='plex') or (kind=='member' and provider not in ('jellyfin','emby')):
+            raise ValueError('Automatic handoff is not available for this server and operation.')
+        slot=[kind,identity,provider,account().id]
+        signer=URLSafeTimedSerializer(secret_key=config['session_secret'],salt='storiesonhand-audience-handoff-v1')
+        expected=None
+        if request.method=='POST':
+            if set(request.json)!={'preview'} or not isinstance(request.json['preview'],str) or len(request.json['preview'])>1200:
+                raise ValueError('Preview this handoff first.')
+            try:
+                proof=signer.loads(request.json['preview'],max_age=180)
+            except BadSignature:
+                raise ValueError('This preview has expired. Preview the handoff again.') from None
+            if not isinstance(proof,list) or len(proof)!=5 or proof[:4]!=slot:
+                raise ValueError('This preview does not match the selected handoff.')
+            expected=proof[4]
+        if kind=='title':
+            row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+            if not row:return jsonify(message='Title not found.'),404
+            item=json.loads(row[0])
+        else:
+            target=g.accounts.get(identity)
+            if not target or target['is_admin'] or target['disabled']:
+                raise ValueError('Choose an active non-administrator profile.')
+        with sync.Server(config,provider) as server:
+            server.verify()
+            plan=sync.plex_title(server,inventory,item) if kind=='title' else sync.linked_policy(server,db(),identity,g.content_policies.get(identity))
+            if expected is None:
+                return jsonify(server=sync.SERVER_LABELS[provider],changes=plan[0],preview=signer.dumps([*slot,plan[1]]))
+            if not isinstance(expected,str) or not hmac.compare_digest(expected,plan[1]):
+                return jsonify(message='The plan changed before it could be sent. Preview it again.'),409
+            message=sync.apply_plex_title(server,plan) if kind=='title' else sync.apply_linked_policy(server,plan)
+        with db():g.accounts.audit(account().id,'audience-handoff-confirmed',{'targetType':kind,'targetId':identity,'provider':provider})
+        return jsonify(ok=True,message=message)
+
+    @app.route('/api/admin/catalog/<int:identity>/audience/sync/<provider>',methods=['GET','POST'])
+    @administrator
+    def sync_title_audience(identity,provider):return audience_server_sync('title',identity,provider)
+
+    @app.route('/api/admin/users/<int:identity>/audience/sync/<provider>',methods=['GET','POST'])
+    @administrator
+    def sync_member_audience(identity,provider):return audience_server_sync('member',identity,provider)
 
     @app.post('/api/admin/users/sync')
     @administrator

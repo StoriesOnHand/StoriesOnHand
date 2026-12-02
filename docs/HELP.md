@@ -86,10 +86,20 @@ age-limited members. They do not replace official ratings or bypass rating caps.
 An age-limited member cannot read an unreviewed ebook. ComicInfo labels are shown
 to administrators as review evidence, not automatically treated as permission.
 
-An administrator can download a Jellyfin NFO preview for an officially rated
-movie or series. Use it to review or copy the official rating, not to replace
-an existing sidecar wholesale. It does not save to the connected media server,
-propagate the reviewed age, or change a user's external parental controls.
+An administrator can use **Preview Plex handoff** to send a missing official
+rating for an exactly matched movie or series. Refresh the Plex inventory if the
+item isn't matched. Conflicting or locked ratings are left alone. **Download
+Jellyfin rating metadata** provides a read-only NFO preview. Copy only the
+desired field when editing an existing sidecar. These options do not propagate
+the reviewed age or change a user's external parental controls.
+
+For a linked Jellyfin or Emby member, save the local video limits first. Reopen
+**Users & access → Content settings → Send saved rating limits** to preview one
+server. The server must report a complete US rating map. The handoff only
+tightens its existing ceiling and blocks unrated movies or shows as applicable.
+A single server ceiling may be stricter than the two Stories on Hand caps. This
+does not sync local title reviews, category or library permissions, or Plex user
+restrictions. Test actual visibility or playback on the restricted profile.
 
 - A **checkmark** means a matching copy was found in a connected library.
 - **Requested** means someone has requested it; it does not guarantee a completed download.

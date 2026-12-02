@@ -728,6 +728,11 @@ function editContentPolicy(identity){
   $('#detail-content').innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close content settings">${icon('close')}</button><h2>Content settings</h2><p class="subtle">${escape(user.display_name)}</p><form id="content-policy-form" data-user="${identity}"><label>Age<input type="number" name="age" min="0" max="100" value="${policy.age??''}" placeholder="No age limit"></label><div class="rating-controls"><label>Maximum movie rating<select name="movieRating">${options(['G','PG','PG-13','R','NC-17'],policy.movieRating)}</select></label><label>Maximum TV / anime rating<select name="tvRating">${options(['TV-G','TV-Y','TV-Y7','TV-PG','TV-14','TV-MA'],policy.tvRating)}</select></label></div><fieldset><legend>Visible categories</legend><div class="category-checks">${Object.entries(labels).filter(([kind])=>kind!=='all').map(([kind,label])=>`<label><input type="checkbox" name="kind" value="${kind}" ${policy.allowedKinds.includes(kind)?'checked':''}>${label}</label>`).join('')}</div></fieldset><label class="inline-check"><input type="checkbox" name="matureSources" ${policy.matureSources?'checked':''}>Allow mature reading sources for this user (turns Toonily family mode off for them only)</label><p class="subtle">US ratings apply to movies and television. For age-limited accounts, unrated video and reading titles without an administrator audience review are hidden. Hiding a category also blocks direct links and requests.</p><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancel</button><button class="primary" type="submit">Save content settings</button></div></form></section>`;
   $('#detail-dialog').showModal();
   readerSettings.policy($('#content-policy-form'),identity);
+  if(!user.is_admin&&!user.disabled&&(policy.movieRating||policy.tvRating)){
+    const providers=[...new Set((user.accounts||[]).map(a=>a.provider))].filter(p=>p==='jellyfin'||p==='emby');
+    if(providers.length)$('#content-policy-form').insertAdjacentHTML('afterend',
+      `<section class="audience-handoff"><h3>Send saved rating limits</h3><p class="subtle">Save changes here first. Connectors only tighten linked video-account settings. They don’t copy individual title overrides.</p>${providers.map(p=>`<button class="secondary" type="button" data-audience-sync="/api/admin/users/${identity}/audience/sync/${p}">Preview ${p==='emby'?'Emby':'Jellyfin'}</button>`).join('')}</section>`);
+  }
 }
 async function saveContentPolicy(form){
   const body={age:form.elements.age.value===''?null:Number(form.elements.age.value),movieRating:form.elements.movieRating.value||null,tvRating:form.elements.tvRating.value||null,matureSources:form.elements.matureSources.checked,allowedKinds:[...form.querySelectorAll('input[name=kind]:checked')].map(input=>input.value)};
@@ -750,8 +755,33 @@ async function editTitleAudience(identity){
     const value=await api('/api/admin/catalog/'+identity+'/audience');
     if(version!==dialogVersion||!$('#detail-dialog').open)return;
     const item=state.cards.get(identity),video=['movie','tv','anime'].includes(item?.kind);
-    content.innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close audience review">${icon('close')}</button><h2>Audience rating</h2><p>${escape(audienceText(value))}</p>${value.comicInfoRatings?.length?`<p class="subtle">Local ComicInfo labels for review · ${escape(value.comicInfoRatings.join(' · '))}</p>`:''}<p class="subtle">${video?'The reviewed age can make Stories on Hand more restrictive. It does not replace the official rating or change parental controls in another app.':'Source classifications are not precise age ratings. Restricted profiles need an administrator review.'}</p><form id="audience-form" data-identity="${identity}"><label>Reviewed minimum age<input name="minimumAge" type="number" min="0" max="21" value="${value.titleMinimumAge??''}" placeholder="No local review"></label>${!video&&item?.seriesRef?'<label class="inline-check"><input type="checkbox" name="series">Apply to this verified book series</label>':''}<div class="dialog-actions"><button class="primary" type="submit">Save audience review</button></div></form>${video&&value.certification?`<p><a class="secondary" href="/api/admin/catalog/${identity}/audience/nfo" download>Download Jellyfin rating metadata</a></p>`:''}</section>`;
+    content.innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close audience review">${icon('close')}</button><h2>Audience rating</h2><p>${escape(audienceText(value))}</p>${value.comicInfoRatings?.length?`<p class="subtle">Local ComicInfo labels for review · ${escape(value.comicInfoRatings.join(' · '))}</p>`:''}<p class="subtle">${video?'The reviewed age can make Stories on Hand more restrictive. It does not replace the official rating or change parental controls in another app.':'Source classifications are not precise age ratings. Restricted profiles need an administrator review.'}</p><form id="audience-form" data-identity="${identity}"><label>Reviewed minimum age<input name="minimumAge" type="number" min="0" max="21" value="${value.titleMinimumAge??''}" placeholder="No local review"></label>${!video&&item?.seriesRef?'<label class="inline-check"><input type="checkbox" name="series">Apply to this verified book series</label>':''}<div class="dialog-actions"><button class="primary" type="submit">Save audience review</button></div></form>${video&&value.certification?`<section class="audience-handoff"><h3>Share the official rating</h3><p class="subtle">This does not send the local age review or change a server account.</p>${value.plexConnected?`<button class="secondary" type="button" data-audience-sync="/api/admin/catalog/${identity}/audience/sync/plex">Preview Plex handoff</button>`:''} <a class="secondary" href="/api/admin/catalog/${identity}/audience/nfo" download>Download Jellyfin rating metadata</a></section>`:''}</section>`;
   }catch(error){if(version===dialogVersion)content.innerHTML='<section class="content-editor"><p class="subtle">'+escape(error.message)+'</p></section>';}
+}
+
+async function previewAudienceSync(path){
+  if(!/^\/api\/admin\/(?:catalog|users)\/\d+\/audience\/sync\/(?:plex|jellyfin|emby)$/.test(path))return;
+  const version=beginDialog({push:true}),content=$('#detail-content');
+  content.innerHTML='<section class="content-editor"><p role="status">Checking the connected server…</p></section>';
+  try{
+    const preview=await api(path),change=preview.changes;
+    if(version!==dialogVersion||!$('#detail-dialog').open)return;
+    const summary='rating' in change
+      ? `Title rating · ${change.currentRating||'Not rated'} → ${change.rating}`
+      : `Server rating ceiling · ${change.currentCeiling??'No ceiling'} → ${change.ceiling}. Block unrated · ${change.blockUnrated.join(', ')}`;
+    const scope='rating' in change?'This affects the title on that server, not any account settings.':'This ceiling may hide more than the separate Stories on Hand caps. Local audience reviews, category rules and other permissions stay separate.';
+    content.innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close handoff">${icon('close')}</button><h2>${escape(preview.server)} audience handoff</h2><p>${escape(summary)}</p><p class="subtle">${scope}</p>${change.alreadyApplied?'<p>Already matches. Nothing needs to be sent.</p>':'<button type="button" class="primary" data-apply-audience>Confirm and send</button>'}<p data-audience-result role="status"></p></section>`;
+    const apply=content.querySelector('[data-apply-audience]');
+    if(apply)apply.addEventListener('click',async()=>{
+      apply.disabled=true;
+      try{
+        const result=await api(path,{method:'POST',body:{preview:preview.preview}});
+        if(version===dialogVersion)content.querySelector('[data-audience-result]').textContent=result.message;
+      }catch(error){if(version===dialogVersion)content.querySelector('[data-audience-result]').textContent=error.message;}
+    });
+  }catch(error){
+    if(version===dialogVersion&&$('#detail-dialog').open)content.innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close handoff">${icon('close')}</button><h2>Handoff unavailable</h2><p>${escape(error.message)}</p></section>`;
+  }
 }
 
 function reviewUsers(ids){
@@ -1459,6 +1489,8 @@ document.addEventListener('click',async event=>{
   if(content){editContentPolicy(Number(content.dataset.editContent));return;}
   const audience=event.target.closest('[data-audience-title]');
   if(audience){editTitleAudience(Number(audience.dataset.audienceTitle));return;}
+  const audienceHandoff=event.target.closest('[data-audience-sync]');
+  if(audienceHandoff){await previewAudienceSync(audienceHandoff.dataset.audienceSync);return;}
   const merge=event.target.closest('[data-merge-target]');
   if(merge){merge.disabled=true;try{const result=await api('/api/admin/users/merge',{method:'POST',body:{targetId:Number(merge.dataset.mergeTarget),sourceIds:[Number($('#merge-source').value)],confirmed:true}});toast(result.message);$('#detail-dialog').close();render();}catch(error){toast(error.message);merge.disabled=false;}return;}
   const collections=event.target.closest('[data-collections]');

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.6.0-beta.1",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Review audience ages for video and reading titles separately from official ratings and maturity labels.",
+        "Preview and send a missing official rating to an exactly matched Plex title, or export a Jellyfin metadata preview.",
+        "Preview and tighten saved video rating limits for linked Jellyfin and Emby users. Nothing is sent automatically."
+      ]
+    },
+    {
       "version": "0.5.0-beta.1",
       "date": "2026-12-01",
       "severity": "normal",

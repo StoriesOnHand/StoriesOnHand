@@ -61,6 +61,7 @@ class PlexInventory:
         for node in root:
             row = dict(node.attrib)
             row['Guid'] = [dict(child.attrib) for child in node.findall('Guid')]
+            row['Field'] = [dict(child.attrib) for child in node.findall('Field')]
             row['Media'] = []
             for media in node.findall('Media'):
                 entry = dict(media.attrib)
@@ -175,6 +176,7 @@ class PlexInventory:
                         if paths:
                             result.append((str(row['ratingKey']), {'kind': 'movie',
                                 'refs': ['tmdb:movie:' + identifier], 'paths': paths, 'video': video,
+                                'ratingItemId':str(row['ratingKey']),
                                 'edition':str(row.get('editionTitle') or '')[:160]}))
                 if kind != 'show':
                     continue
@@ -197,7 +199,7 @@ class PlexInventory:
                         for media in ('tv', 'anime')
                         for suffix in ['', *(f':s{season:02}e{number:02}' for number in range(episode, end + 1))]]
                     result.append((str(row['ratingKey']), {'kind': 'tv', 'refs': refs,
-                        'paths': paths, 'video': video}))
+                        'paths': paths, 'video': video,'ratingItemId':str(row['grandparentRatingKey'])}))
                 if len(result) > self.MAX_ITEMS:
                     raise ValueError('Plex library exceeds the bounded inventory size.')
             return result

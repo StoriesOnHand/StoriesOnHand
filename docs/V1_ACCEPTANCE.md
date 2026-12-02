@@ -41,6 +41,11 @@ for an unavailable provider or undocumented API.
 - Verify folder grants, unlinking, revoked device access and independent server
   policies. Media already downloaded to another app cannot be recalled.
 
+Current handoffs cover missing official Plex title ratings and conservative
+linked Jellyfin/Emby video ceilings. Jellyfin title NFO export is a preview.
+Existing server-specific rating overrides, other regional schemes, and
+per-title local age and category rules are not synchronized by these handoffs.
+
 ## Extra value beyond parity
 
 - One permission-aware catalog, request queue and management interface for

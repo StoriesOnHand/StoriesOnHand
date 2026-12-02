@@ -193,6 +193,28 @@ class ContentEnforcementTests(unittest.TestCase):
         self.assertEqual(self.post(url,{'minimumAge':None},True).status_code,200)
         self.assertEqual(self.get(f'/api/catalog/{identity}').status_code,200)
 
+    def test_confirmed_handoff_requires_admin_and_rechecks_preview(self):
+        from test_audience_sync import Player
+        from contextlib import nullcontext
+        player=Player('jellyfin')
+        player.verify=lambda:None
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+            db.execute('INSERT INTO media_identity VALUES(?,?,?,?)',('jellyfin',player.identity,'member',self.member_id))
+        url=f'/api/admin/users/{self.member_id}/audience/sync/jellyfin'
+        with patch('storiesonhand_web.audience_sync.Server',side_effect=lambda *_:nullcontext(player)):
+            self.assertEqual(self.get(url).status_code,403)
+            self.assertEqual(self.post(url,{'preview':'not-a-preview'},True).status_code,400)
+            preview=self.get(url,True).json
+            self.assertNotIn('member',preview)
+            self.assertEqual(player.writes,[])
+            player.policy['MaxParentalRating']=6
+            self.assertEqual(self.post(url,{'preview':preview['preview']},True).status_code,409)
+            self.assertEqual(player.writes,[])
+            latest=self.get(url,True).json['preview']
+            self.assertEqual(self.post(url,{'preview':latest},True).status_code,200)
+            self.assertEqual(len(player.writes),1)
+            self.assertEqual(player.policy['MaxParentalRating'],6)
+
     def test_admin_policy_changes_apply_immediately_and_session_lists_categories(self):
         self.assertEqual(self.get('/api/session').json['contentPolicy']['allowedKinds'],['movie','book'])
         result=self.post(f'/api/admin/users/{self.member_id}/content-policy',{'age':None,'allowedKinds':['manhwa']},True)
