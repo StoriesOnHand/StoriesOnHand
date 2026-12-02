@@ -64,7 +64,7 @@ test('an already displayed preview cannot submit a file from an earlier account'
 });
 
 test('Grimmory JSON sends a browser-computed fingerprint and only reviewed fields',async()=>{
-  const raw=JSON.stringify({primaryFile:{bookType:'EPUB',filePath:'/fictional/path'},epubProgress:{href:'book/ch2.xhtml#marker',cfi:'not-used'},
+  const raw=JSON.stringify({primaryFile:{bookType:'EPUB',filePath:'/fictional/path'},epubProgress:{href:'book/ch2.xhtml#marker',cfi:'epubcfi(/6/4[chapter2]!/4/1:22)'},
     shelves:[{name:'Fictional shelf',userId:123}],metadata:{description:'not sent'}});
   const bytes=new Uint8Array([97,98,99]);
   const ctx=browser({name:'grimmory-book.json',size:raw.length,text:async()=>raw},[
@@ -72,6 +72,6 @@ test('Grimmory JSON sends a browser-computed fingerprint and only reviewed field
   ],{name:'origin.epub',size:3,arrayBuffer:async()=>bytes.buffer});
   await ctx.submit();
   assert.deepEqual(ctx.written[0][1],{bundle:{format:'grimmory-epub-details-v1',
-    sha256:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',href:'book/ch2.xhtml',shelves:['Fictional shelf']}});
+    sha256:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',href:'book/ch2.xhtml',cfi:'/6/4[chapter2]',shelves:['Fictional shelf']}});
   assert.match(ctx.preview.html,/start of section 2/);
 });

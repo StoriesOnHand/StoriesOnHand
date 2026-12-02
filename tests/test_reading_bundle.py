@@ -7,10 +7,12 @@ import sqlite3
 import subprocess
 import unittest
 from contextlib import closing
+from io import BytesIO
+from zipfile import ZipFile
 
 import test_book_reader as fixture
 from storiesonhand_core.accounts import AuthSessions
-from storiesonhand_web.reading_bundle import FORMAT, GRIMMORY, NOTEBOOK
+from storiesonhand_web.reading_bundle import FORMAT, GRIMMORY, NOTEBOOK, grimmory_section
 
 
 class ReadingBundleTests(unittest.TestCase):
@@ -126,6 +128,21 @@ class ReadingBundleTests(unittest.TestCase):
         replay=self.change(endpoint,{'bundle':bundle,'preview':review.json['preview']})
         self.assertTrue(replay.json['positionKept'])
         self.assertEqual(replay.json['shelvesAdded'],0)
+
+    def test_epub_cfi_uses_physical_spine_then_resolves_the_reading_section(self):
+        with BytesIO() as buffer, ZipFile(buffer,'w') as book:
+            book.writestr('META-INF/container.xml','<container><rootfiles><rootfile full-path="text/book.opf"/></rootfiles></container>')
+            book.writestr('text/book.opf','''<package><metadata/><manifest>
+                <item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
+                <item id="opening" href="one.xhtml" media-type="application/xhtml+xml"/>
+                <item id="finale" href="two.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine><itemref idref="cover" linear="no"/><itemref id="refOne" idref="opening"/>
+                <itemref idref="finale"/></spine></package>''')
+            self.assertEqual(grimmory_section(book,'','/6/4[refOne]'),0)
+            self.assertEqual(grimmory_section(book,'text/two.xhtml','/6/6[finale]'),1)
+            self.assertIsNone(grimmory_section(book,'','/6/2[cover]'))
+            self.assertIsNone(grimmory_section(book,'text/one.xhtml','/6/6[finale]'))
+            self.assertIsNone(grimmory_section(book,'','/6/4[other]'))
 
     def test_other_authorized_reader_cannot_read_delete_or_apply_private_notebook(self):
         self.login()

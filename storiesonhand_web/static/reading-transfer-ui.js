@@ -4,7 +4,7 @@ function mountReadingTransfer(host,identity,books){
     <p class="subtle">Use a Stories on Hand transfer file with the identical EPUB. Or filter your Grimmory Notebook to this book and choose its Markdown export. Grimmory notes are kept as a private notebook without made-up page locations.</p>
     <form data-reading-transfer="${Number(identity)}"><label>EPUB edition<select name="edition">${books.map(book=>`<option value="${escape(book.edition)}">${escape(book.label)}</option>`).join('')}</select></label>
     <label>Reading file<input name="file" type="file" accept="application/json,text/markdown,.json,.md"></label>
-    <details><summary>Import Grimmory progress or shelves</summary><p class="subtle">Choose this book’s Grimmory book-details JSON above and the original EPUB below. Only its section path, shelf names and EPUB fingerprint are sent.</p>
+    <details><summary>Import Grimmory progress or shelves</summary><p class="subtle">Choose this book’s Grimmory book-details JSON above and the original EPUB below. Only its section location, shelf names and EPUB fingerprint are sent.</p>
       <label>Original EPUB from Grimmory<input name="sourceEpub" type="file" accept=".epub,application/epub+zip"></label></details>
     <div class="dialog-actions"><button class="secondary" type="submit">Preview import</button><button class="secondary" type="button" data-export-reading-position>Download EPUB reading data</button></div>
     <p role="status" data-transfer-status></p><div data-transfer-preview></div></form></details>`);
@@ -46,7 +46,9 @@ document.addEventListener('submit',async event=>{
         const shelves=Array.isArray(bundle.shelves)?bundle.shelves.map(s=>s?.name).filter(n=>typeof n==='string'):[];
         const hash=await globalThis.crypto.subtle.digest('SHA-256',await source.arrayBuffer());
         if(!current())return;
-        bundle={format:'grimmory-epub-details-v1',sha256:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''),href:relative,shelves};
+        const cfi=typeof bundle.epubProgress?.cfi==='string'?
+          /^epubcfi\((\/6\/[1-9][0-9]{0,4}(?:\[[\w.:-]{1,128}\])?)!/.exec(bundle.epubProgress.cfi)?.[1]:'';
+        bundle={format:'grimmory-epub-details-v1',sha256:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''),href:relative,cfi:cfi||'',shelves};
       }
     }
     const legacy=bundle?.format==='storiesonhand-epub-position-v1';

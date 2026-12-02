@@ -504,9 +504,11 @@ the authenticated [Grimmory book details API](https://grimmory.org/api/operation
 as a local file. In **Move progress, notes & shelves**, select that JSON as the
 reading file, then expand **Import Grimmory progress or shelves** and select the
 original Grimmory EPUB. Your browser hashes the file and sends the fingerprint,
-section path and shelf names, not the EPUB or complete source JSON. Do not
-include a credential in the JSON. A matching section resumes at its start.
-A CFI-only or unresolved location does not change progress. Shelf memberships
+section location and shelf names, not the EPUB or complete source JSON. Do not
+include a credential in the JSON. A matching internal path or supported
+[EPUB CFI spine reference](https://www.w3.org/dpub/IG/wiki/Task_Forces/identifiers)
+resumes at the section start. An unresolved or conflicting location does not
+change progress. Shelf memberships
 are copied into private shelves and existing progress is kept.
 
 To bring over a [Kavita reading list](https://wiki.kavitareader.com/guides/features/readinglists/),

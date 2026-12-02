@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import os
 import posixpath
+import re
 
 from flask import Blueprint, jsonify, request
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -20,6 +21,7 @@ NOTEBOOK = 'grimmory-notebook-markdown-v1'
 GRIMMORY = 'grimmory-epub-details-v1'
 MAX_BYTES = 192 * 1024
 MARKDOWN_BYTES = 32 * 1024
+CFI_SPINE = re.compile(r'/6/([1-9][0-9]{0,4})(?:\[([\w.:-]{1,128})\])?',re.ASCII)
 
 
 def validate_position(value):
@@ -51,15 +53,17 @@ def document(value):
         raise ValueError('Choose a supported EPUB transfer file.')
     if value.get('format') == NOTEBOOK and set(value)=={'format','markdown'}:
         return {'format':NOTEBOOK,'markdown':markdown_text(value['markdown'])}
-    if value.get('format') == GRIMMORY and set(value)=={'format','sha256','href','shelves'}:
+    if value.get('format') == GRIMMORY and set(value)-{'cfi'}=={'format','sha256','href','shelves'}:
         sha,href=value['sha256'],value['href']
+        cfi=value.get('cfi','')
         if (not isinstance(sha,str) or not HEX.fullmatch(sha) or not isinstance(href,str)
-                or len(href)>1024 or (href and not href.isprintable())):
+                or len(href)>1024 or (href and not href.isprintable())
+                or not isinstance(cfi,str) or len(cfi)>144 or (cfi and not CFI_SPINE.fullmatch(cfi))):
             raise ValueError('Choose the original EPUB and a valid Grimmory reading location.')
         names=shelf_names(value['shelves'])
-        if not href and not names:
+        if not href and not cfi and not names:
             raise ValueError('This book has no named shelves or supported EPUB section to import.')
-        return {'format':GRIMMORY,'sha256':sha,'href':href,'shelves':names}
+        return {'format':GRIMMORY,'sha256':sha,'href':href,'cfi':cfi,'shelves':names}
     if (set(value)-{'notebooks'}!={'format','sha256','position','annotations','shelves'} or value.get('format')!=FORMAT
             or not isinstance(value['sha256'],str) or not HEX.fullmatch(value['sha256'])):
         raise ValueError('Choose a Stories on Hand EPUB data file or a Grimmory Notebook export.')
@@ -94,15 +98,37 @@ def fingerprint(value):
     return sha256(json.dumps(value,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')).hexdigest()
 
 
-def grimmory_section(archive,href):
-    if not href:return None
+def grimmory_section(archive,href,cfi):
+    if not href and not cfi:return None
     sections=book_reader.spine(archive)
     root=book_reader.xml(archive,'META-INF/container.xml').find('.//{*}rootfile')
     package=book_reader.member_path(root.get('full-path',''))
     paths=set()
-    for parent in ('',posixpath.dirname(package)):
-        try:paths.add(book_reader.member_path(href,parent))
-        except ValueError:pass
+    if href:
+        for parent in ('',posixpath.dirname(package)):
+            try:paths.add(book_reader.member_path(href,parent))
+            except ValueError:pass
+    if cfi:
+        step=CFI_SPINE.fullmatch(cfi)
+        number=int(step[1])
+        opf=book_reader.xml(archive,package)
+        spine=opf.find('./{*}spine')
+        refs=spine.findall('./{*}itemref')
+        if number%2 or len(opf)<3 or opf[2] is not spine or number//2>len(refs):
+            return None
+        ref=refs[number//2-1]
+        identifier=ref.get('idref')
+        if ref.get('linear')=='no' or (step[2] and step[2] not in (ref.get('id'),identifier)):
+            return None
+        manifest=opf.find('./{*}manifest')
+        parts=[item for item in manifest if item.get('id')==identifier] if manifest is not None else []
+        if len(parts)!=1:
+            return None
+        try:cfi_path=book_reader.member_path(parts[0].get('href',''),posixpath.dirname(package))
+        except ValueError:return None
+        if paths and cfi_path not in paths:
+            return None
+        paths={cfi_path}
     matches=[index for index,path in enumerate(sections) if path in paths]
     return matches[0] if len(matches)==1 else None
 
@@ -220,7 +246,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
                     raise ValueError('This data belongs to a different EPUB edition.')
                 with book_reader.open_archive(location,edition) as archive:
                     if grimmory:
-                        section=grimmory_section(archive,data['href'])
+                        section=grimmory_section(archive,data['href'],data['cfi'])
                         if section is None and not data['shelves']:
                             raise ValueError('The Grimmory location did not match one readable EPUB section.')
                     else:
