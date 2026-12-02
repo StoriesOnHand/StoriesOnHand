@@ -17,7 +17,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from flask import Flask, g, jsonify, request, session, send_file, redirect
+from flask import Flask, Response, g, jsonify, request, session, send_file, redirect
 from werkzeug.exceptions import HTTPException
 import traceback
 from werkzeug.security import check_password_hash
@@ -50,6 +50,7 @@ from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes as season_included
 from storiesonhand_core.community import Community,SCHEMA as COMMUNITY_SCHEMA,ISSUE_TYPES
 from .readers import public_readers,reading_targets
+from . import book_reader, opds
 from .reader_accounts import ReaderAccounts,ReaderWorker,PROVIDERS as READER_PROVIDERS,SCHEMA as READER_ACCOUNT_SCHEMA
 from .addresses import valid_url
 from storiesonhand_core.privileges import initialize as initialize_privileges,allows as privilege,capabilities
@@ -230,8 +231,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         selected_groups={unit[1] for unit in selected if len(unit)>3 and unit[3]}
         return [row for row in rows if row['id'] in chosen],{'page':page,'perPage':size,'hasMore':offset+size<len(units),'total':len(units),'totalPages':pages},selected_groups
 
-    def filter_content(items):
-        db();policy=g.content_policies.get(account().id)
+    def filter_content(items, principal=None):
+        principal=principal or account()
+        db();policy=g.content_policies.get(principal.id)
         blocked=Community(db()).blocks()
         candidates=[item for item in items if item.get('ref') not in blocked and g.content_policies.categories_allowed(policy,item)]
         if policy['age'] is None and not policy['movieRating'] and not policy['tvRating']:
@@ -245,8 +247,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return item
         with ThreadPoolExecutor(max_workers=8) as pool:enriched=list(pool.map(rated,candidates))
         from storiesonhand_core.privileges import active
-        if not active(db(),account()):raise PermissionError()
-        policy=g.content_policies.get(account().id);blocked=Community(db()).blocks()
+        if not active(db(),principal):raise PermissionError()
+        policy=g.content_policies.get(principal.id);blocked=Community(db()).blocks()
         return [item for item in enriched if item is not None and item.get('ref') not in blocked and g.content_policies.categories_allowed(policy,item) and g.content_policies.permits(policy,item)]
 
     def mature_allowed():
@@ -833,7 +835,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
-        return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+        return jsonify(item=item, acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
                        collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
@@ -842,7 +844,164 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @authenticated
     def catalog_readers(identity):
         item=catalog_item(identity)
-        return jsonify(items=reading_targets(config,inventory,item),libraries=public_readers(config))
+        choices=book_reader.candidates(config,inventory,db(),identity,item,account())
+        result={'items':reading_targets(config,inventory,item),'libraries':public_readers(config)}
+        if not choices:
+            return jsonify(result)
+        # Multiple files may represent different editions. Don't merge their progress.
+        db().execute(book_reader.SCHEMA)
+        progress={row['edition']:row for row in db().execute(
+            'SELECT edition,chapter,offset FROM book_position WHERE owner_id=? AND catalog_id=?',
+            (account().id,identity))}
+        books=[{'edition':edition,'label':location[1].stem[:180],
+                'chapter':progress[edition]['chapter'] if edition in progress else 0,
+                'offset':progress[edition]['offset'] if edition in progress else 0}
+               for edition,location in choices.items()]
+        return jsonify(**result,books=books,title=item['title'])
+
+    @app.route('/api/catalog/<int:identity>/book/<edition>/<int:chapter>', methods=['GET','POST'])
+    @authenticated
+    def catalog_book(identity,edition,chapter):
+        item=catalog_item(identity)
+        if not re.fullmatch(r'[0-9a-f]{64}',edition) or chapter>=book_reader.MAX_SPINE:
+            return jsonify(message='Book or chapter not found.'),404
+        location=book_reader.candidates(config,inventory,db(),identity,item,account()).get(edition)
+        if location is None:
+            return jsonify(message='Book or chapter not found.'),404
+        if request.method=='POST':
+            offset=request.json.get('offset')
+            if set(request.json)!={'offset'} or type(offset) is not int or not 0<=offset<=10000:
+                raise ValueError('Choose a valid reading position.')
+            db().execute(book_reader.SCHEMA)
+            with db():
+                db().execute("""INSERT INTO book_position VALUES(?,?,?,?,?)
+                        ON CONFLICT(owner_id,catalog_id,edition) DO UPDATE SET
+                        chapter=excluded.chapter,offset=excluded.offset""",
+                        (account().id,identity,edition,chapter,offset))
+            return jsonify(ok=True)
+        try:
+            return jsonify(title=item['title'],**book_reader.read_chapter(location,edition,chapter))
+        except book_reader.READ_ERRORS:
+            return jsonify(message='This edition or chapter could not be opened. It may be protected, damaged, or use an unsupported format.'),422
+
+    def reader_https():
+        # The app port belongs behind the trusted HTTPS reverse proxy.
+        return public_https and (request.is_secure or request.headers.get('X-Forwarded-Proto')=='https')
+
+    @app.route('/api/account/reading-devices',methods=['GET','POST','DELETE'])
+    @authenticated
+    def reading_devices():
+        connection=db()
+        connection.execute(opds.SCHEMA)
+        user=account().id
+        now=int(time.time())
+        if request.method=='GET':
+            devices=connection.execute('SELECT id,label,expires FROM reader_device WHERE owner_id=? AND expires>? ORDER BY expires DESC',
+                                       (user,now)).fetchall()
+            return jsonify(enabled=reader_https(),url=config['public_url'].rstrip('/')+'/api/opds',items=[dict(row) for row in devices])
+        if request.method=='DELETE':
+            device=request.json.get('id')
+            if set(request.json)!={'id'} or not isinstance(device,str) or not opds.DEVICE.fullmatch(device):
+                raise ValueError('Choose one of your reading devices.')
+            with connection:
+                connection.execute('DELETE FROM reader_device WHERE owner_id=? AND id=?',(user,device))
+            return jsonify(ok=True)
+        if not reader_https():
+            return jsonify(message='Use your HTTPS address to connect a reading app.'),400
+        label=request.json.get('label')
+        if set(request.json)!={'label'} or not isinstance(label,str) or not 1<=len(label.strip())<=64 or any(ord(c)<32 for c in label):
+            raise ValueError('Enter a device name of up to 64 characters.')
+        username,code=opds.credential()
+        expires=now+90*86400
+        with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            connection.execute('DELETE FROM reader_device WHERE owner_id=? AND expires<=?',(user,now))
+            if connection.execute('SELECT count(*) FROM reader_device WHERE owner_id=?',(user,)).fetchone()[0]>=12:
+                return jsonify(message='Remove a reading device before adding another.'),409
+            connection.execute('INSERT INTO reader_device VALUES(?,?,?,?,?)',(username,user,label.strip(),opds.digest(code),expires))
+        return jsonify(username=username,password=code,url=config['public_url'].rstrip('/')+'/api/opds',expires=expires),201
+
+    def reader_principal():
+        if not reader_https():
+            return None
+        auth=request.authorization
+        if not auth or auth.type!='basic' or not opds.DEVICE.fullmatch(auth.username or '') or not opds.TOKEN.fullmatch(auth.password or ''):
+            return None
+        connection=db()
+        connection.execute(opds.SCHEMA)
+        device=connection.execute('SELECT owner_id,digest FROM reader_device WHERE id=? AND expires>?',
+                                  (auth.username,int(time.time()))).fetchone()
+        if not device or not hmac.compare_digest(device['digest'],opds.digest(auth.password)):
+            return None
+        user=g.accounts.get(device['owner_id'])
+        if not user or user['disabled']:
+            return None
+        return Principal(user['id'],can_request=False,is_admin=bool(user['is_admin']))
+
+    def reader_denied():
+        if not reader_https():
+            return Response('Use the HTTPS catalog address.',status=403)
+        return Response('Enter your Stories on Hand device username and password.',status=401,
+                        headers={'WWW-Authenticate':'Basic realm="Stories on Hand books", charset="UTF-8"'})
+
+    @app.get('/api/opds')
+    def reading_feed():
+        principal=reader_principal()
+        if principal is None:
+            return reader_denied()
+        after=request.args.get('after',default=0,type=int)
+        if not 0<=after<2**63:
+            raise ValueError('Choose a valid catalog page.')
+        query=request.args.get('q','')[:100].strip()
+        connection=db()
+        rows=connection.execute("""SELECT id,metadata FROM catalog WHERE kind='book' AND id>?
+                 AND (instr(lower(title),lower(?))>0 OR instr(lower(COALESCE(json_extract(metadata,'$.authors'),'')),lower(?))>0)
+                 ORDER BY id LIMIT 121""",(after,query,query)).fetchall()
+        catalog_rows=[(row['id'],json.loads(row['metadata'])) for row in rows[:120]]
+        visible={item['ref'] for item in filter_content([item for _,item in catalog_rows],principal)}
+        results=[]
+        next_id=None
+        for index,(identity,item) in enumerate(catalog_rows):
+            if item.get('ref') in visible:
+                choices=book_reader.candidates(config,inventory,connection,identity,item,principal)
+                if choices:
+                    results.append((identity,item,choices))
+            if len(results)>=30 or index==119:
+                next_id=identity if len(rows)>index+1 else None
+                break
+        url=config['public_url'].rstrip('/')+'/api/opds'
+        return Response(opds.atom(url,after,next_id,query,results),content_type=opds.FEED)
+
+    @app.get('/api/opds/<int:identity>/<edition>.epub')
+    def reading_download(identity,edition):
+        principal=reader_principal()
+        if principal is None:
+            return reader_denied()
+        row=db().execute("SELECT metadata FROM catalog WHERE id=? AND kind='book'",(identity,)).fetchone()
+        if not row or not re.fullmatch(r'[0-9a-f]{64}',edition):
+            return jsonify(message='Book not found.'),404
+        item=json.loads(row['metadata'])
+        if not filter_content([item],principal):
+            return jsonify(message='Book not found.'),404
+        location=book_reader.candidates(config,inventory,db(),identity,item,principal).get(edition)
+        if location is None:
+            return jsonify(message='Book not found.'),404
+        file=book_reader.open_book(*location,edition)
+        try:
+            stream=file.__enter__()
+        except book_reader.READ_ERRORS:
+            return jsonify(message='Book not found.'),404
+        try:
+            title=re.sub(r'[^\w -]', '',item['title'])[:100].strip() or 'Book'
+            response=send_file(stream,mimetype=opds.EPUB,as_attachment=True,download_name=title+'.epub',conditional=False)
+            response.content_length=os.fstat(stream.fileno()).st_size
+        except BaseException:
+            file.__exit__(None,None,None)
+            raise
+        # Direct-passthrough send_file would skip Flask's close callbacks.
+        response.direct_passthrough=False
+        response.call_on_close(lambda:file.__exit__(None,None,None))
+        return response
 
     @app.get('/api/catalog/<int:identity>/seasons')
     @authenticated

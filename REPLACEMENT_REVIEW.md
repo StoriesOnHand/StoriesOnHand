@@ -95,11 +95,43 @@ Ordinary members never receive other requesters'
 identities or private issue conversations. Content restrictions apply on the server,
 including persisted catalog records, direct links, notifications and acquisition.
 
+Stories on Hand can read matched DRM-free EPUB text itself and save progress
+by account and edition. A private OPDS catalog provides standard EPUB downloads
+to compatible reading apps with revocable device credentials. It does not sync
+external reading progress. Administrators can open matched inventory files;
+members retain access to files from their own requests. Native folder sharing
+is required before inviting members to use it as a shared library. PDF, illustrated formats, full EPUB typography,
+bookmarks, annotations, OPDS search discovery, and device integrations beyond
+basic OPDS remain separate milestones. No existing reader or sign-in is retired.
+
 Kavita/Grimmory are optional connected readers. Default grants create ordinary
 native members asynchronously; limited profiles require reviewed whole-library
 access. Native credentials are encrypted and write-only in ordinary settings.
 Existing native administrators retain independent privileges. See
 [reader accounts](docs/READER_ACCOUNTS.md) for tested version/privacy boundaries.
+
+## Remaining work for a complete replacement
+
+1. **Readers.** Add configurable folder access, faithful EPUB rendering and contents, PDF and CBZ/mobile
+   chapter readers, bookmarks and notes, and opt-in migration of shelves and
+   progress. Test real Android/iOS OPDS apps. Add external progress or e-reader
+   sync only through explicitly supported protocols.
+2. **Library operations.** Finish queued bulk moves across an entire library,
+   broader manual import and correction, metadata/cover repair, duplicate and
+   edition review, reliable dry runs and restart/rollback for each bulk operation.
+3. **Acquisition parity.** Finish advanced movie and series monitoring, tricky
+   episode ordering and pack matching, publisher-specific manga and webtoon
+   coverage, and better failure/retry recovery across the retained clients.
+4. **Books, audiobooks and subtitles.** Close the Calibre editing/conversion
+   gaps, audiobook metadata/device and progress workflows, and subtitle providers,
+   automatic upgrades, OCR/transcription/translation if in scope.
+5. **Release acceptance.** Verify fresh install, migration, upgrade and recovery,
+   complete lawful fixture transactions with configured connectors, mobile and
+   keyboard use, permissions and performance on large libraries. Mark unsupported
+   workflows clearly before asking anyone to uninstall the former managers.
+
+Prowlarr, download clients and Plex/Emby/Jellyfin remain backends. Replacing
+video playback is a separate project. Reader age-access changes remain on hold.
 
 Existing-library recognition uses native Plex, Emby and Jellyfin provider IDs,
 actual files and bounded bibliographic metadata. Identical approved container

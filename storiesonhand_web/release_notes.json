@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.5.0-beta.1",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Read matched DRM-free EPUBs in Stories on Hand and resume the same edition on another signed-in device.",
+        "Connect compatible phone reading apps to a private EPUB catalog via OPDS. Device credentials expire and can be revoked.",
+        "Keep existing Kavita and Grimmory connections as optional fallbacks while the built-in reader gains more formats and features."
+      ]
+    },
+    {
       "version": "0.4.0-beta.18",
       "date": "2026-12-01",
       "severity": "normal",

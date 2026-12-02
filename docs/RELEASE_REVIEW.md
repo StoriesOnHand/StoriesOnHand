@@ -4,6 +4,20 @@ Stories on Hand is a public beta. Tests and AI-assisted review reduce known risk
 they are not a claim of independent human penetration testing, full feature parity,
 or compatibility with every external provider and version.
 
+## Version numbers and update channels
+
+- `0.MINOR.PATCH-beta.N` is a public beta build. A user-facing feature milestone
+  advances MINOR, resets PATCH to zero and starts at `beta.1`.
+- Fixes or polish for that same milestone advance N. For example,
+  `0.5.0-beta.1` → `0.5.0-beta.2` does not start a new feature milestone.
+- Once a version is stable, compatible fixes advance PATCH. An incompatible
+  change must be called out with migration notes. Pre-1.0 changes that break
+  compatibility start a new minor milestone. The first supported stable
+  release will be `1.0.0`; after that, a breaking change advances MAJOR.
+- `latest` is the recommended public build, currently labeled Beta in the app.
+  The optional `beta` tag is for experimental previews. A numbered tag pins
+  an exact build, and published numbered versions are not reused.
+
 ## Current release checks
 
 Each release is checked with fictional accounts, offline transports and temporary

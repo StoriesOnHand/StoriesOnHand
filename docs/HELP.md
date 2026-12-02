@@ -50,6 +50,28 @@ and **Show fewer like this** adjust your taste signals. Popular titles provide a
 starting point when there is little history. Settings can disable personal
 recommendations or hide titles you have already requested.
 
+## Read a book here or on your phone
+
+On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
+Your section and position are saved to your account per edition. The reader
+shows reflowable text and headings, not the publisher’s full layout or artwork.
+Administrators can read matched library books. Members can access files they
+already have permission to get through their own requests. Catalog visibility
+by itself does not grant access to the underlying files.
+
+For compatible phone apps, go to **Settings → Your account → Phone reading
+apps** over HTTPS. Add a named device and enter the displayed catalog address,
+device username and device password in your reader's OPDS catalog settings.
+This only grants access to permitted EPUBs. It is not your normal password.
+Each device password is shown once, expires after 90 days and can be revoked
+with **Disconnect**. Serve the app behind a trusted HTTPS proxy and keep the
+plain backend port off the public internet.
+
+OPDS lets you browse and download. Reading position stays in the phone app
+when you read there. Disconnecting removes future catalog and download access,
+not files already saved on the phone. Existing external readers remain available
+for PDF, comics and workflows the built-in reader does not yet support.
+
 ## Title details
 
 Open a cover to see its description, availability and main action. A long
