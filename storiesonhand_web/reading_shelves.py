@@ -79,10 +79,12 @@ class VisibleTitles:
 
 
 def register(app, database, account, authenticated):
-    cbl_sign=URLSafeTimedSerializer(app.secret_key,salt='cbl-reading-shelf-v1')
+    cbl_sign=URLSafeTimedSerializer(app.secret_key,salt='cbl-reading-shelf-v2')
 
     def ref_digest(row):
-        return sha256(json.dumps([row['kind'],row['provider'],row['provider_id']],separators=(',',':')).encode()).hexdigest()
+        return sha256(json.dumps([row['kind'],row['provider'],row['provider_id'],row['title'],
+                                  cbl_shelf.start_year(json.loads(row['metadata']).get('year'))],
+                                 separators=(',',':')).encode()).hexdigest()
     @contextmanager
     def access(shelf=None, writing=False):
         user = account()
@@ -158,15 +160,21 @@ def register(app, database, account, authenticated):
                         raise ValueError('Too many matching catalog entries. Choose a smaller list to review.')
                     for row in rows:
                         if item:=guard.describe(row):
+                            item['year']=cbl_shelf.start_year(json.loads(row['metadata']).get('year'))
                             choices.setdefault(item['title'].casefold(),[]).append(item)
                             proof[item['id']]=ref_digest(row)
                 used={}
                 for entry in entries:
                     matched=choices.get(entry['series'].casefold(),[])
-                    entry['match']=matched[0] if len(matched)==1 else None
-                    entry['ambiguous']=len(matched)>1
-                    if len(matched)==1:
-                        identity=matched[0]['id'];used[str(identity)]=proof[identity]
+                    if entry['startYear']:
+                        confirmed=[item for item in matched if item['year']==entry['startYear']]
+                        candidates=confirmed or [item for item in matched if not item['year']]
+                    else:
+                        confirmed=candidates=matched
+                    entry['match']=confirmed[0] if len(confirmed)==1 else None
+                    entry['ambiguous']=len(candidates)>1
+                    if entry['match']:
+                        identity=entry['match']['id'];used[str(identity)]=proof[identity]
                 return jsonify(name=name,entries=entries,preview=cbl_sign.dumps([user,shelf,used]))
         if set(body)!={'preview','titles'} or not isinstance(body['preview'],str) or len(body['preview'])>cbl_shelf.MAX_PROOF:
             raise ValueError('Review a CBL file and select series before importing.')

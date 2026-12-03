@@ -135,7 +135,7 @@ async function readingShelves(titleId, restoreId=null) {
               seen.add(row.match.id);return true;
             });
             const unmatched=result.entries.filter(row=>!row.match);
-            const details=row=>[row.sourceList,row.series,row.volume?'Volume '+row.volume:'',row.issue?'Issue '+row.issue:''].filter(Boolean).join(' · ')||'Unnamed entry';
+            const details=row=>[row.sourceList,row.series,row.startYear?'Started '+row.startYear:'',row.volume?'Volume '+row.volume:'',row.issue?'Issue '+row.issue:''].filter(Boolean).join(' · ')||'Unnamed entry';
             cblReview.innerHTML=`<p><strong>${escape(result.name)}</strong> · ${matched.length} distinct series to review · ${unmatched.length} entries without a unique match</p>
               <div class="library-move-results">${matched.map(row=>`<label class="inline-check"><input type="checkbox" value="${Number(row.match.id)}" data-cbl-match>
                 <span><strong>${escape(row.match.title)}</strong><small>${escape(details(row))}</small></span></label>`).join('')}</div>
