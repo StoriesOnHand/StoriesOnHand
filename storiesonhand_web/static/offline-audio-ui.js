@@ -108,9 +108,10 @@ const OfflineAudioUI=(()=>{
         if(!current())return;
         if(row.owner!==id||!row.dirty)continue;
         try{
-          const result=await api('/api/catalog/'+row.catalogId+'/audio/'+row.edition+'/position',{method:'POST',
+          const result=await api('/api/catalog/'+row.catalogId+'/audio/'+row.edition+'/position?offline=1',{method:'POST',headers:{'X-SOH-Audio-Owner':id},
             body:{position:row.position,duration:row.duration,finished:row.finished,revision:row.revision}});
           if(!current())return;
+          if(result.owner!==id){errors++;continue;}
           await OfflineAudio.update(row.key,id,stored=>{
             if(stored.revision!==row.revision)return false;
             stored.revision=result.revision;

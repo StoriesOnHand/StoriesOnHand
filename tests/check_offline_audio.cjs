@@ -21,7 +21,7 @@ const app='<!doctype html><meta charset="utf-8"><div id="account-menu"></div><sc
 const boot=`const state={user:{id:1},authEpoch:10,demo:false}; let lastToast='';
 const toast=text=>lastToast=text;
 const api=async (url,options)=>{
- const response=await fetch(url,options?{method:options.method,body:JSON.stringify(options.body)}:undefined);
+ const response=await fetch(url,options?{method:options.method,headers:options.headers,body:JSON.stringify(options.body)}:undefined);
  const result=await response.json();
  if(!response.ok)throw Object.assign(Error(result.message),{status:response.status});
  return result;
@@ -37,9 +37,12 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname.endsWith('/position')){
    res.setHeader('Content-Type','application/json');
    if(req.method==='POST'){
+     if(req.headers['x-soh-audio-owner']!==String(authenticatedUser)){
+       res.statusCode=403;res.end(JSON.stringify({message:'Wrong account'}));return;
+     }
      const parts=[];for await(const chunk of req)parts.push(chunk);
      if(conflict){res.statusCode=409;res.end(JSON.stringify({message:'Newer device position'}));return;}
-     saved.push(JSON.parse(Buffer.concat(parts)));res.end(JSON.stringify({revision:'new-revision'}));
+     saved.push(JSON.parse(Buffer.concat(parts)));res.end(JSON.stringify({revision:'new-revision',owner:String(authenticatedUser)}));
    }else res.end(JSON.stringify({owner:String(authenticatedUser),...serverProgress}));
    return;
  }
@@ -104,6 +107,11 @@ let edge,ws;
  await conditions(false);
  await rpc('Page.navigate',{url:origin+'/'});
  await waitFor("typeof OfflineAudioUI!=='undefined'");
+ authenticatedUser=2;
+ await value('OfflineAudioUI.sync().then(()=>true)');
+ assert.ok(await value("OfflineAudio.list().then(rows=>rows.some(row=>row.dirty&&!row.conflict))"));
+ assert.equal(saved.length,0,'A different signed-in account must not receive stale offline progress');
+ authenticatedUser=1;
  conflict=true;
  await value('OfflineAudioUI.sync().then(()=>true)');
  assert.ok(await value("OfflineAudio.list().then(rows=>rows.some(row=>row.dirty))"));

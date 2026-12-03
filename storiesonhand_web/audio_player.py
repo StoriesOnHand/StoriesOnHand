@@ -176,6 +176,11 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
             order=playlist(files,recordings,edition)
             if order:result['parts']=[{'edition':key,'label':part_label(files[key][1])} for key in order]
             return jsonify(**result)
+        offline=request.args.get('offline')=='1'
+        # A saved position belongs to the account that downloaded the recording.
+        # A different tab may have switched this browser's session since then.
+        if offline and request.headers.get('X-SOH-Audio-Owner')!=str(principal.id):
+            return jsonify(message='Sign in to the account that saved this audiobook before syncing.'),403
         position,duration,finished,revision=write_values(request.get_json(silent=True))
         with connection:
             connection.execute('BEGIN IMMEDIATE')
@@ -192,7 +197,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
                 ON CONFLICT(owner_id,catalog_id,edition) DO UPDATE SET position=excluded.position,duration=excluded.duration,
                 finished=excluded.finished,revision=excluded.revision,updated=excluded.updated''',
                 (*scope,position,duration,int(finished),next_revision,time.time_ns()))
-        return jsonify(revision=next_revision)
+        return jsonify(revision=next_revision,**({'owner':str(principal.id)} if offline else {}))
 
     @routes.get(prefix+'/chapters')
     @authenticated

@@ -113,6 +113,21 @@ class NativeAudioTests(unittest.TestCase):
         with patch('storiesonhand_web.audio_player.OFFLINE_BYTES',1):
             self.assertEqual(self.get(self.endpoint+'/stream?offline=1').status_code,413)
 
+    def test_offline_position_requires_the_current_authenticated_owner(self):
+        client=self.account_client(1)
+        path=self.endpoint+'/position?offline=1'
+        payload={'position':25.0,'duration':90.0,'finished':False,'revision':None}
+        for owner in (None,'2'):
+            headers={'X-CSRF-Token':'fixture'}
+            if owner:headers['X-SOH-Audio-Owner']=owner
+            self.assertEqual(client.post(path,json=payload,headers=headers,base_url=self.url).status_code,403)
+            self.assertEqual(self.get(path).json['position'],0)
+        result=client.post(path,json=payload,
+             headers={'X-CSRF-Token':'fixture','X-SOH-Audio-Owner':'1'},base_url=self.url)
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(result.json['owner'],'1')
+        self.assertEqual(self.get(path).json['position'],25)
+
     def test_cross_device_resume_and_stale_progress_conflict(self):
         peer=self.account_client(1);headers={'X-CSRF-Token':'fixture'}
         path=self.endpoint+'/position'

@@ -50,6 +50,11 @@ jobs:
           python -m pip install --disable-pip-version-check -q -r requirements.txt
       - name: Application and browser behavior
         run: python -m unittest discover -s tests -q
+      - name: Offline audiobook browser playback and recovery
+        timeout-minutes: 2
+        run: |
+          export SOH_CHROMIUM_PATH="$(command -v google-chrome)"
+          node tests/check_offline_audio.cjs
       - name: Browser script syntax
         run: |
           for script in storiesonhand_web/static/*.js; do
