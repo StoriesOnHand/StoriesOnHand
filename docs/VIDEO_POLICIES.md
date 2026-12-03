@@ -37,7 +37,10 @@ resolution and source-quality evidence, choose one copy per movie/episode and
 confirm its adoption. Unknown source quality requires an explicit choice; height
 alone does not establish WEB-DL versus Blu-ray. The request language, profile,
 folder, season scope and current permissions are checked again. Reviews are paged
-in twenty-file batches, and monitoring is a separate explicit option.
+in twenty-file batches, and monitoring is a separate explicit option. Future
+checks verify the current copy, not every earlier file kept by the retention
+policy. Switching between an isolated test library and the shared library does
+not turn a file with the same name into an upgrade baseline.
 
 Earlier files remain by default. **Settings → Library folders → Video file
 handling → Replace earlier SOH copies** separately permits retirement after a
@@ -48,8 +51,10 @@ uncertain client submission waits for administrator reconciliation. Download
 and seeding files are never removed by this policy.
 
 **Prefer hardlinks** is another optional setting. Video imports can avoid another
-data copy on compatible filesystems with sufficient source permissions. Otherwise
-the validated-copy path is used. Sources are not renamed or edited in place.
+data copy on compatible filesystems with sufficient source permissions. The
+destination free-space reserve still applies, but space for a second full copy is
+only needed if linking fails and a verified copy is required. Sources are not
+renamed or edited in place.
 
 ## Season and anime packs
 

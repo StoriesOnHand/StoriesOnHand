@@ -1,6 +1,7 @@
 """Bounded opt-in upgrades; retiring earlier owned files needs separate consent."""
 import json,hashlib
 import time
+from pathlib import Path
 from storiesonhand_core.acquisition import Jobs,assess
 from storiesonhand_core.quality_policy import better,policy,can_improve
 
@@ -41,6 +42,33 @@ class UpgradeMonitor:
     def previous(db,job_id):
         row=db.execute('SELECT previous FROM acquisition_upgrade WHERE job_id=?',(job_id,)).fetchone()
         return json.loads(row[0]) if row and row[0] else None
+
+    def verify_baseline(self,imported,item,quality):
+        """Measure only the current owned files in the active delivery root."""
+        options=self.engine.config.get('engine',{})
+        shared=options.get('import_mode')=='shared-library'
+        if imported.get('existing') or imported.get('root')!=('library' if shared else 'test'):return False
+        location=options.get('library_root') if shared else options.get('test_library','/testing')
+        if not location or not Path(location).is_absolute():return False
+        all_files=imported.get('files')
+        current=imported.get('currentFiles',all_files)
+        if (not isinstance(all_files,list) or not isinstance(current,list) or not current
+                or any(not isinstance(p,str) or not p for p in all_files)
+                or any(not isinstance(p,str) or not p for p in current)
+                or not set(current)<=set(all_files)):return False
+        try:
+            root=Path(location).resolve()
+            videos=0
+            for name in dict.fromkeys(current):
+                relative=Path(name)
+                if relative.anchor or '..' in relative.parts:return False
+                path=root/relative
+                if path.resolve()!=path or not path.is_relative_to(root) or not path.is_file():return False
+                if path.suffix.lower() in ('.mkv','.mp4','.m4v','.avi'):
+                    self.engine.validate_file(path,item['kind'],dict(item,_expectedResolution=quality.get('resolution')))
+                    videos+=1
+            return videos>0
+        except Exception:return False
 
     def eligible(self,db,job,release,item):
         old=self.previous(db,job['id'])
@@ -86,15 +114,7 @@ class UpgradeMonitor:
         candidates=[r for r in candidates if not db.execute('SELECT 1 FROM acquisition_release WHERE job_id=? AND fingerprint=? AND rejected=1',
             (job['id'],hashlib.sha256((r['provider']+'\0'+r['guid']).encode()).hexdigest())).fetchone()]
         if not candidates:return False
-        from pathlib import Path
-        options=self.engine.config.get('engine',{})
-        root=Path(options.get('library_root','/library') if imported.get('root')=='library' else options.get('test_library','/testing')).resolve()
-        for name in imported.get('currentFiles',imported['files']):
-            path=(root/name).resolve()
-            if not path.is_relative_to(root) or not path.is_file():return False
-            if path.suffix.lower() in ('.mkv','.mp4','.m4v','.avi'):
-                try:self.engine.validate_file(path,item['kind'],dict(item,_expectedResolution=previous.get('resolution')))
-                except Exception:return False
+        if not self.verify_baseline(imported,item,previous):return False
         jobs.releases(job['id'],candidates)
         db.execute('BEGIN IMMEDIATE')
         try:
@@ -175,9 +195,6 @@ class UpgradeMonitor:
         imported=json.loads(row['imported'] or '{}')
         # Unknown/external file qualities are not invented from a catalog match.
         if imported.get('existing') or not imported.get('files'):return
-        from .library_delivery import LibraryDelivery
-        root=LibraryDelivery(self.engine.config).root
-        if not all(isinstance(p,str) and (root/p).resolve().is_relative_to(root) and (root/p).is_file() for p in imported['files']):return
         item=self.engine.with_profile(db,item)
         if not policy(item.get('_quality',{}))['upgrades']:return
         item=self.engine.ensure_runtime(db,row,item)
@@ -189,11 +206,7 @@ class UpgradeMonitor:
         from storiesonhand_core.quality_policy import baseline as baseline_quality
         old=baseline_quality(item['_quality'],assess(json.loads(baseline[0]),item,unit))
         if not can_improve(item['_quality'],old):return
-        for name in imported.get('currentFiles',imported['files']):
-            path=(root/name).resolve()
-            if path.suffix.lower() in ('.mkv','.mp4','.m4v','.avi'):
-                try:self.engine.validate_file(path,item['kind'],dict(item,_expectedResolution=old.get('resolution')))
-                except Exception:return
+        if not self.verify_baseline(imported,item,old):return
         if rss and requested_by is None:
             with db:db.execute("INSERT INTO engine_setting VALUES('upgrade-fallback-next',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(stamp+3600),))
         if (not self.check_actor(db,requested_by,self.engine.item(db,row)) or not self.engine.current_job(db,row,item,states=('available',))

@@ -1316,18 +1316,6 @@ class Engine:
             if preview:return plan
             if plan['digest']!=review_digest:
                 raise JobChanged('The source, selected item or destination changed. Preview this import again.')
-        from .storage import require_free
-        space_path=delivery.folder(item,preview=True) if reviewing else delivery.folder(item)
-        if reviewing:
-            while space_path.is_relative_to(delivery.root) and space_path!=delivery.root and not space_path.is_dir():space_path=space_path.parent
-        require_free(self.config,space_path,sum(f.stat().st_size for f in files),'a verified library copy')
-        if reviewing:
-            with publication_guard():
-                if (cancelled and cancelled()) or destination.resolve()!=destination:
-                    raise JobChanged('This import or its destination changed. Preview it again.')
-                delivery.check_writable(destination)
-                destination.mkdir(parents=True,exist_ok=True)
-        else:destination.mkdir(parents=True,exist_ok=True)
         hardlinks=False;nfo=None
         if not reviewing and item['kind'] in ('movie','tv','anime'):
             with closing(sqlite3.connect(self.database)) as settings:
@@ -1336,6 +1324,18 @@ class Engine:
                     from . import video_nfo
                     if video_nfo.enabled(settings):
                         nfo=video_nfo.document(item,json.loads(dict(job).get('unit') or '{}'))
+        from .storage import require_free
+        space_path=delivery.folder(item,preview=True) if reviewing else delivery.folder(item)
+        if reviewing:
+            while space_path.is_relative_to(delivery.root) and space_path!=delivery.root and not space_path.is_dir():space_path=space_path.parent
+        require_free(self.config,space_path,0 if hardlinks else sum(f.stat().st_size for f in files),'a verified library import')
+        if reviewing:
+            with publication_guard():
+                if (cancelled and cancelled()) or destination.resolve()!=destination:
+                    raise JobChanged('This import or its destination changed. Preview it again.')
+                delivery.check_writable(destination)
+                destination.mkdir(parents=True,exist_ok=True)
+        else:destination.mkdir(parents=True,exist_ok=True)
         imported=[]
         for file in files:
             target=targets[file]
@@ -1369,6 +1369,7 @@ class Engine:
                         if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or not temp.samefile(file):raise ServiceError('The source changed before its verified hardlink was published.')
                         staged=temp.lstat()
                     else:
+                        if hardlinks:require_free(self.config,destination,before.st_size,'a verified library copy')
                         staged=copy_verified(file, temp, before, on_created=remember_created)
                     if cancelled and cancelled():raise JobChanged('This import was canceled. Download sources were kept.')
                     with publication_guard() if publication_guard else nullcontext():

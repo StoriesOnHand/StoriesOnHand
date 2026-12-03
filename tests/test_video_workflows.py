@@ -2,7 +2,7 @@
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock,patch
-import copy,errno,json,os,sqlite3,stat,tempfile,time,threading,unittest
+import copy,errno,json,os,shutil,sqlite3,stat,subprocess,tempfile,time,threading,unittest
 from storiesonhand_core.acquisition import Jobs,assess
 from storiesonhand_core.library import Library,Principal
 from storiesonhand_core.profiles import Profiles
@@ -298,7 +298,9 @@ class VideoWorkflowTests(unittest.TestCase):
         source=self.downloads/'native.mkv';source.write_bytes(b'fictional native video'*30);original=source.read_bytes()
         job={'catalog_id':self.identity,'selected_release':1,'unit':'{}'}
         with patch.object(self.engine,'validate_file',return_value=self.record),patch('storiesonhand_web.engine.shutil.disk_usage') as disk,patch('storiesonhand_web.engine.shutil.copyfileobj',wraps=__import__('shutil').copyfileobj) as copy_file:
-            disk.return_value.free=1024**4;files=self.engine.import_files(job,'/data/downloads/native.mkv',self.item);copy_file.assert_not_called()
+            from storiesonhand_web.storage import reserve_bytes
+            disk.return_value.free=reserve_bytes(self.config)
+            files=self.engine.import_files(job,'/data/downloads/native.mkv',self.item);copy_file.assert_not_called()
         target=self.library/files[0];self.assertTrue(target.samefile(source));self.assertEqual(source.read_bytes(),original)
         real_link=os.link
         other=dict(job,catalog_id=self.identity+1,selected_release=2)
@@ -308,8 +310,45 @@ class VideoWorkflowTests(unittest.TestCase):
             if Path(old)==source2:raise OSError(errno.EXDEV,'fictional separate filesystem')
             return real_link(old,new,*args,**kwargs)
         with patch.object(self.engine,'validate_file',return_value=self.record),patch('storiesonhand_web.engine.shutil.disk_usage') as disk,patch('storiesonhand_web.engine.os.link',side_effect=cross_device),patch('storiesonhand_web.engine.shutil.copyfileobj',wraps=__import__('shutil').copyfileobj) as copy_file:
+            disk.return_value.free=reserve_bytes(self.config)
+            with self.assertRaisesRegex(ServiceError,'Not enough free space'):
+                self.engine.import_files(other,'/data/downloads/another.mkv',dict(self.item,title='Another Fictional Movie'))
+            copy_file.assert_not_called()
             disk.return_value.free=1024**4;files=self.engine.import_files(other,'/data/downloads/another.mkv',dict(self.item,title='Another Fictional Movie'));self.assertEqual(copy_file.call_count,1)
         self.assertFalse((self.library/files[0]).samefile(source2));self.assertEqual(source2.read_bytes(),original)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg and ffprobe are required')
+    def test_generated_video_hardlink_upgrade_preserves_both_downloads(self):
+        self.config['engine']['minimum_free_gb']=0
+        actions=VideoLibraryActions(self.engine,self.db)
+        actions.set_policy(self.admin,{'hardlinkImports':True,'replaceUpgrades':True})
+        job_id=self.jobs.enqueue(self.request(),self.identity)
+        job=dict(self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone())
+        def import_video(name,size,color,quality):
+            source=self.downloads/name
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',f'color=c={color}:s={size}:r=1',
+                            '-t','32','-c:v','mpeg4','-threads','1',str(source)],check=True,timeout=30,capture_output=True)
+            files=self.engine.import_files(job,None,dict(self.item,_release={'qualityFull':quality},_expectedResolution=int(size.split('x')[1])),local_source=source)
+            self.assertEqual(len(files),1)
+            self.assertTrue((self.library/files[0]).samefile(source))
+            return source,files[0]
+        original,first=import_video('original.mkv','1280x720','black','WEBDL-720p')
+        original_bytes=original.read_bytes()
+        previous={'root':'library','existing':False,'files':[first]}
+        self.jobs.update(job_id,state='available',imported=json.dumps(previous))
+        snapshot={'imported':json.dumps(previous),'fingerprints':{first:{
+            'fingerprint':fingerprint(self.library/first),'sha256':digest(self.library/first)}}}
+        job.update(unit=json.dumps({'_upgrade':True}),selected_release=27)
+        upgraded,second=import_video('upgrade.mkv','1920x1080','blue','Bluray-1080p')
+        self.assertNotEqual(first,second)
+        new={'root':'library','existing':False,'files':[second]}
+        self.jobs.update(job_id,imported=json.dumps(new))
+        current=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
+        self.assertTrue(actions.replace_upgrade(current,self.item,snapshot,current))
+        self.assertFalse((self.library/first).exists())
+        self.assertEqual(original.read_bytes(),original_bytes)
+        self.assertTrue(upgraded.samefile(self.library/second))
+        self.assertEqual(self.engine.validate_file(self.library/second,'movie',{'_expectedResolution':1080})['streams'][0]['height'],1080)
 
     def test_reviewed_adoption_records_unknown_source_without_mutating_or_downloading(self):
         source,_=self.native_file('Unknown.Source.mkv');request=self.request();before=source.read_bytes();actions=VideoLibraryActions(self.engine,self.db)
