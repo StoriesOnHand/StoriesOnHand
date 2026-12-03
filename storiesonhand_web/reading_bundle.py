@@ -111,6 +111,7 @@ def grimmory_section(archive,href,cfi):
         for parent in ('',posixpath.dirname(package)):
             try:paths.add(book_reader.member_path(href,parent))
             except ValueError:pass
+        if not paths:return None
     if cfi:
         step=CFI_SPINE.fullmatch(cfi)
         number=int(step[1])
@@ -250,6 +251,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
             if os.fstat(stream.fileno()).st_ctime_ns!=stamp:raise ValueError('The EPUB changed during review.')
         return dict(title=item['title'],external=external,grimmory=grimmory,
                     shelfNames=data['shelves'] if grimmory else [],
+                    positionUnresolved=bool(grimmory and section is None and (data['href'] or data['cfi'])),
                     **changes(connection,scope,data,section=section),
                     preview=sign.dumps([*scope,fingerprint(data),stamp,section]))
 

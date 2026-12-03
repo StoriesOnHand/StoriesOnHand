@@ -238,7 +238,7 @@ function mountReaderMatch(root,active){
       });
       choices.innerHTML=`<p>${matched.length} exact editions to review</p>
         ${matched.map(({row},index)=>`<label class="inline-check"><input type="checkbox" value="${index}" data-reader-selected>
-          <span><strong>${escape(row.title)}</strong><br>${row.positionSaved?'Add reading position. ':row.positionKept?'Keep current position. ':''}${Number(row.shelvesAdded||0)} shelves · ${Number(row.annotationsAdded||0)} notes or bookmarks</span></label>`).join('')}
+          <span><strong>${escape(row.title)}</strong><br>${row.positionSaved?'Add reading position. ':row.positionKept?'Keep current position. ':row.positionUnresolved?'Source section could not be matched. Reading position won’t change. ':''}${Number(row.shelvesAdded||0)} shelves · ${Number(row.annotationsAdded||0)} notes or bookmarks</span></label>`).join('')}
         ${skipped.length?`<details><summary>${skipped.length} not selected</summary><ul>${skipped.map(reason=>`<li>${escape(reason)}</li>`).join('')}</ul></details>`:''}
         ${matched.length?'<button type="button" class="primary" data-reader-apply disabled>Import selected editions</button>':''}`;
       const apply=choices.querySelector('[data-reader-apply]');
