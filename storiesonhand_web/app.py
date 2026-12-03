@@ -411,6 +411,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if public_https:
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        if request.endpoint=='offline_audiobooks':
+            response.headers['Content-Security-Policy']+="; media-src 'self' blob:"
         cover_response=bool(re.fullmatch(r'/api/catalog/\d+/cover',request.path) and response.status_code in (200,304))
         response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') else 'no-cache'
         if cover_response:response.vary.add('Cookie')
@@ -506,6 +508,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/library-tools')
     def index(legacy=None):
         return app.send_static_file('index.html')
+
+    @app.get('/offline-audiobooks/')
+    def offline_audiobooks():
+        return app.send_static_file('offline-audio.html')
+
+    @app.get('/offline-audiobooks/worker.js')
+    def offline_audiobooks_worker():
+        response=app.send_static_file('offline-audio-worker.js')
+        response.headers['Cache-Control']='no-cache'
+        return response
 
     @app.get('/health')
     def health():

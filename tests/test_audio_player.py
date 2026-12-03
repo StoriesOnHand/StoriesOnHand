@@ -90,6 +90,28 @@ class NativeAudioTests(unittest.TestCase):
                 (self.identity,json.dumps({'files':[second.name,self.parts[0].name],'existing':True})))
         self.assertNotIn('parts',self.get(self.endpoint+'/position').json)
 
+    def test_offline_shell_is_public_but_audio_and_progress_are_account_bound(self):
+        visitor=self.app.test_client()
+        with visitor.get('/offline-audiobooks/',base_url=self.url) as shell:
+            self.assertEqual(shell.status_code,200)
+            self.assertIn(b'Offline audiobooks',shell.data)
+            self.assertIn("media-src 'self' blob:",shell.headers['Content-Security-Policy'])
+        with visitor.get('/offline-audiobooks/worker.js',base_url=self.url) as worker:
+            self.assertEqual(worker.status_code,200)
+            self.assertIn(b'storiesonhand-offline-player',worker.data)
+        self.assertEqual(visitor.get(self.endpoint+'/stream?offline=1',base_url=self.url).status_code,401)
+        with self.get(self.endpoint+'/stream?offline=1') as data:
+            self.assertEqual(data.headers['X-SOH-Audio-Owner'],'1')
+            self.assertEqual(data.data,self.data)
+            self.assertIn('no-store',data.headers['Cache-Control'])
+        with self.get(self.endpoint+'/stream') as data:
+            self.assertNotIn('X-SOH-Audio-Owner',data.headers)
+        self.assertEqual(self.get(self.endpoint+'/position?offline=1').json['owner'],'1')
+        self.assertNotIn('owner',self.get(self.endpoint+'/position').json)
+        from unittest.mock import patch
+        with patch('storiesonhand_web.audio_player.OFFLINE_BYTES',1):
+            self.assertEqual(self.get(self.endpoint+'/stream?offline=1').status_code,413)
+
     def test_cross_device_resume_and_stale_progress_conflict(self):
         peer=self.account_client(1);headers={'X-CSRF-Token':'fixture'}
         path=self.endpoint+'/position'

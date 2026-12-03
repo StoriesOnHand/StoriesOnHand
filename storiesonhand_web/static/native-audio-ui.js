@@ -21,12 +21,31 @@ window.openNativeAudio=async function(identity,edition,title,label,continuation=
         <a class="secondary" href="${path}/stream?download=1">Download this file</a></div>
       <details data-audio-chapters><summary>Chapters</summary><div data-audio-chapter-list aria-live="polite"></div></details>
       <p class="subtle" role="status" data-audio-status></p>
-      <button type="button" class="secondary" data-audio-retry hidden>Retry saving progress</button></section>`;
+      <button type="button" class="secondary" data-audio-retry hidden>Retry saving progress</button>
+      ${typeof OfflineAudioUI!=='undefined'&&OfflineAudioUI.supported?`<details><summary>Listen offline</summary>
+        <p>Save this part on a private device only. The browser can play it without signing in again until you sign out or switch accounts. Opening the server again lets you sync your position.</p>
+        <button type="button" class="secondary" data-audio-offline>Save this part offline</button>
+        ${multipart?`<button type="button" class="secondary" data-audio-offline-all>Save all ${parts.length} parts offline</button>`:''}
+        <a href="/offline-audiobooks/">Open offline audiobooks</a><p role="status" data-audio-offline-status></p></details>`:''}</section>`;
     const panel=host.querySelector('.native-audio'),audio=panel.querySelector('audio'),status=panel.querySelector('[data-audio-status]');
     let revision=saved.revision, last=saved.finished?0:saved.position, finished=false, dirty=false,
       pending=null, writing=false, blocked=false, disposed=false, lastQueued=Date.now(), started=false, saving=null, reconnect=false;
     status.textContent=saved.position&&!saved.finished?'Resuming from your last saved position.':'Progress is saved to your account.';
     const retryButton=panel.querySelector('[data-audio-retry]');
+    const offlineButtons=[panel.querySelector('[data-audio-offline]'),panel.querySelector('[data-audio-offline-all]')].filter(Boolean);
+    for(const control of offlineButtons)control.onclick=async()=>{
+      if(!current()||disposed)return;
+      const note=panel.querySelector('[data-audio-offline-status]');
+      offlineButtons.forEach(button=>button.disabled=true);
+      try{
+        const selected=control.hasAttribute('data-audio-offline-all')?parts:[{edition,label}];
+        await OfflineAudioUI.download(identity,selected,title,(part,count)=>{
+          if(current()&&!disposed)note.textContent=`Saving part ${part} of ${count} on this browser…`;
+        });
+        if(current()&&!disposed)note.textContent='Saved. Open Offline audiobooks to play without a connection.';
+      }catch(error){if(current()&&!disposed)note.textContent=error.message;}
+      finally{if(current()&&!disposed)offlineButtons.forEach(button=>button.disabled=false);}
+    };
     function waiting(){
       reconnect=true;
       if(current()&&!disposed){

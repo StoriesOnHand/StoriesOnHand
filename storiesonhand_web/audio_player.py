@@ -18,6 +18,7 @@ from . import book_reader
 
 FORMATS={'.m4b':'audio/mp4','.m4a':'audio/mp4','.mp3':'audio/mpeg','.flac':'audio/flac'}
 MAX_BYTES=16*1024**3
+OFFLINE_BYTES=256*1024**2
 MAX_SECONDS=48*3600
 EDITION=re.compile('[0-9a-f]{64}')
 REVISION=re.compile('[0-9a-f]{24}')
@@ -136,7 +137,8 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
     @routes.get(prefix+'/stream')
     @authenticated
     def stream_audio(identity,edition):
-        _,item,files=target(identity,edition)
+        principal,item,files=target(identity,edition)
+        offline=request.args.get('offline')=='1'
         location=files[edition]
         handle=book_reader.open_book(*location,edition,max_size=MAX_BYTES)
         try:stream=handle.__enter__()
@@ -145,6 +147,9 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
         try:
             ext=location[1].suffix.lower()
             raw=os.fstat(stream.fileno())
+            if offline and raw.st_size>OFFLINE_BYTES:
+                handle.__exit__(None,None,None)
+                return jsonify(message='This part is too large for offline storage. The regular file download is still available.'),413
             title=re.sub(r'[^\w -]','',item['title']).strip()[:100] or 'Audiobook'
             response=send_file(stream,mimetype=FORMATS[ext],as_attachment=request.args.get('download')=='1',
                                download_name=title+ext,conditional=False)
@@ -154,6 +159,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
             handle.__exit__(None,None,None)
             raise
         response.headers['Accept-Ranges']='bytes'
+        if offline:response.headers['X-SOH-Audio-Owner']=str(principal.id)
         response.direct_passthrough=False
         response.call_on_close(lambda:handle.__exit__(None,None,None))
         return response
@@ -166,6 +172,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
         scope=(principal.id,identity,edition);connection=db()
         if request.method=='GET':
             result=playback_state(connection,scope)
+            if request.args.get('offline')=='1':result['owner']=str(principal.id)
             order=playlist(files,recordings,edition)
             if order:result['parts']=[{'edition':key,'label':part_label(files[key][1])} for key in order]
             return jsonify(**result)
