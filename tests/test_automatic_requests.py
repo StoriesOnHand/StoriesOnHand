@@ -10,7 +10,7 @@ from unittest.mock import patch, MagicMock
 from storiesonhand_core.acquisition import Jobs, assess
 from storiesonhand_core.library import Library, Principal
 from storiesonhand_web.engine import Engine
-from storiesonhand_web.services import Services, ServiceError, SubmissionUncertain, InvalidDownload
+from storiesonhand_web.services import Services, ServiceError, SubmissionUncertain, InvalidDownload, DownloadClientUnavailable
 
 
 class AutomaticRequestTests(unittest.TestCase):
@@ -58,6 +58,20 @@ class AutomaticRequestTests(unittest.TestCase):
             self.engine.dispatch(self.db,self.job(),self.jobs.choices(self.job_id)[0]['id'])
         self.assertEqual(self.job()['state'],'uncertain')
         self.assertEqual(self.db.execute('SELECT sum(rejected) FROM acquisition_release').fetchone()[0],0)
+
+    def test_unavailable_client_keeps_a_good_release_selectable_for_retry(self):
+        choice=next(row['id'] for row in self.jobs.choices(self.job_id) if row['protocol']=='torrent')
+        with patch.object(self.engine.services,'submit',side_effect=[
+                DownloadClientUnavailable(), 'qbittorrent:gather-1']) as submit,patch('storiesonhand_web.engine.shutil.disk_usage') as disk:
+            disk.return_value.free=1024**4
+            self.engine.dispatch(self.db,self.job(),choice)
+            current=self.job()
+            self.assertEqual((current['state'],current['selected_release']),('blocked',choice))
+            self.assertIn('Nothing was submitted',current['message'])
+            self.assertEqual(self.db.execute('SELECT sum(rejected) FROM acquisition_release').fetchone()[0],0)
+            self.engine.dispatch(self.db,current,choice,manual=True)
+            self.assertEqual((self.job()['state'],self.job()['selected_release']),('downloading',choice))
+            self.assertEqual(submit.call_count,2)
 
     def test_retry_budget_stops_after_three_confirmed_failures(self):
         choices=self.jobs.choices(self.job_id)

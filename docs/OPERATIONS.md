@@ -45,6 +45,58 @@ this means placing the original `settings.json` in the restored data folder.
 For an older/CLI installation, keep the original `/config/settings.json` mount.
 Without that configuration, setup refuses to replace an existing database.
 
+## Check a Prowlarr download connection
+
+Stories on Hand searches Prowlarr, retrieves the selected NZB or torrent from
+that connection, then submits directly to the matching download client.
+Prowlarr does not need a Stories on Hand entry under **Apps** for this workflow.
+Manage and test indexers in Prowlarr, and configure both clients separately
+under **Connections** in Stories on Hand.
+
+A connected Prowlarr API does not mean every category has a searchable indexer.
+For example, if your Prowlarr indexers only list Usenet for ebooks or audiobooks,
+SABnzbd is the available client for those results. qBittorrent cannot download an
+NZB. Look for at least one enabled search indexer supporting both the desired
+category and protocol. In both download clients, check the app's configured
+category and completed folder mapping before assuming an import issue is a
+search problem.
+
+## Download recovery
+
+If SABnzbd is verifying, repairing, unpacking or running a post-processing
+script, wait for **Completed**. Stories on Hand keeps the original job and
+does not start another release while SABnzbd is processing it. qBittorrent
+must finish checking or moving its files even when the transfer shows 100%.
+
+If the client is temporarily offline, keep the current request. The worker
+will check the same download again. When the client reports a completed
+download but the import is blocked, check the completed folder mapping and
+library permissions first, then use **Retry import**. It checks the existing
+download again without searching or adding a new release. For a qBittorrent
+error or missing files, fix the client first. Keep the client's source file
+intact, especially if it is still seeding.
+
+After an interrupted submission, use the administrator recovery check before
+asking for another copy. Recovery looks for that exact job in the client and
+never sends another submission. Do not confirm absence while the client
+or its history is unavailable.
+
+## Rolling back an application update
+
+Pause acquisition before changing Docker tags. Let in-progress imports finish
+and keep both the download clients and existing library mounts unchanged.
+Check whether the previous and current versions support the same database
+schema. If they do not, an image-only rollback is not supported. Use a
+compatible pre-update recovery point with the original private settings.
+Do not start an older app against newer data on a guess.
+
+For an image-only rollback that has been verified for the exact version pair,
+pin the previous numbered image in the existing Compose service and recreate
+that service with the same mounts. Check health, account access, requests,
+and the original client job IDs before resuming. Do not clear either client's
+history or delete any media as part of rollback. Switch back to the moving
+tag only when you intend to upgrade again.
+
 ## Manual import
 
 **Wanted → Import file…** (administrators) browses the downloads folder and

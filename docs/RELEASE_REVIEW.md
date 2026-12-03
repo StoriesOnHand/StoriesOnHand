@@ -54,6 +54,24 @@ a duplicate. A small permitted public-file fixture checked qBittorrent submissio
 transfer and piece hashes without external peers or trackers. Only owned test
 jobs and temporary files were removed.
 
+The offline download matrix runs the real Stories on Hand HTTP adapters against
+loopback client fixtures for all nine media categories. It checks processing
+states, client outages, app restart, byte-identical delivery and one import
+without a second submission. Separate source fixtures interrupt and resume
+chapter downloads from WEBTOON, Toonily and MangaDex and verify the final
+archives. These checks are not live publisher or download-client availability
+tests.
+
+Verify rollback from the candidate checkout with the exact previous release
+commit as the argument:
+
+    python tests/check_download_rollback.py <previous-release-commit>
+
+This opens the previous runtime, candidate and previous runtime again on the
+same disposable paused installation and checks job identity, schema and
+original download bytes. A changed schema needs a separate restore rehearsal
+and cannot pass this image-only check.
+
 Connector checks cover supported catalog/search operations, media-server library
 reads, reader library lists and download-client queues/categories. Native subtitles
 have their own provider adapters, queue and safe sidecar delivery.

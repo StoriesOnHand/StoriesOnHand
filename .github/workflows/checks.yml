@@ -48,13 +48,14 @@ jobs:
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
           python -m pip install --disable-pip-version-check -q -r requirements.txt
-      - name: Application and browser behavior
-        run: python -m unittest discover -s tests -q
       - name: Offline audiobook browser playback and recovery
         timeout-minutes: 2
         run: |
           export SOH_CHROMIUM_PATH="$(command -v google-chrome)"
+          "$SOH_CHROMIUM_PATH" --version
           node tests/check_offline_audio.cjs
+      - name: Application and browser behavior
+        run: python -m unittest discover -s tests -q
       - name: Browser script syntax
         run: |
           for script in storiesonhand_web/static/*.js; do
