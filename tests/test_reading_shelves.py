@@ -90,6 +90,80 @@ class ReadingShelfTests(unittest.TestCase):
         self.assertEqual(self.post(self.owner,self.shelf+'/remove',{'confirmName':'Fictional reading'}).status_code,200)
         self.assertTrue(self.db.execute('SELECT 1 FROM catalog WHERE id=?',(self.book,)).fetchone())
 
+    def test_kavita_cbl_lists_review_and_recheck_before_shelving_series(self):
+        comic=self.title('example','11','comic')
+        with self.db:self.db.execute("UPDATE catalog SET title='Other fixture' WHERE id=?",(self.manga,))
+        route=self.shelf+'/cbl'
+        xml='<ReadingList><Name>Fixture arc</Name><Books><Book Series="Fictional title" Number="6" Volume="2017"/><Book Series="Unknown" Number="1"/></Books></ReadingList>'
+        preview=self.post(self.owner,route,{'file':xml})
+        self.assertEqual(preview.status_code,200,preview.json)
+        self.assertEqual(preview.json['entries'][0]['match']['id'],comic)
+        self.assertEqual(preview.json['entries'][0]['volume'],'2017')
+        self.assertIsNone(preview.json['entries'][1]['match'])
+        self.assertEqual(self.get(self.owner,self.shelf).json['items'],[])
+        approve={'preview':preview.json['preview'],'titles':[comic]}
+        self.assertEqual(self.post(self.other,route,approve).status_code,400)
+        self.assertEqual(self.post(self.owner,route,dict(approve,titles=[self.book])).status_code,400)
+        with self.db:self.db.execute('INSERT INTO blocked_title VALUES(?,?,?)',('example:comic:11',comic,'fixture'))
+        self.assertEqual(self.post(self.owner,route,approve).json['unavailable'],1)
+        with self.db:self.db.execute('DELETE FROM blocked_title')
+        self.assertEqual(self.post(self.owner,route,approve).json['additions'],1)
+        self.assertEqual(self.post(self.owner,route,approve).json['existing'],1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+    def test_multiple_kavita_lists_preview_then_deduplicate_series_for_one_shelf(self):
+        route=self.shelf+'/cbl'
+        raw='<ReadingList><Name>{}</Name><Books><Book Series="Fictional title" Number="1"/></Books><!--{}--></ReadingList>'
+        files=[raw.format('Fixture arc '+str(i),'x'*23000) for i in range(3)]
+        preview=self.post(self.owner,route,{'files':files})
+        self.assertEqual(preview.status_code,200,preview.json)
+        self.assertEqual(preview.json['name'],'3 Kavita reading lists')
+        self.assertEqual([entry['sourceList'] for entry in preview.json['entries']],
+                         ['Fixture arc 0','Fixture arc 1','Fixture arc 2'])
+        self.assertTrue(all(entry['match']['id']==self.manga for entry in preview.json['entries']))
+        self.assertEqual(self.get(self.owner,self.shelf).json['items'],[])
+        self.assertEqual(self.post(self.owner,route,{'files':files+[files[0]]*2}).status_code,400)
+        self.assertEqual(self.post(self.owner,route,{'files':files+['unreadable']}).status_code,400)
+        self.assertEqual(self.post(self.owner,route,{'files':['x'*270000]}).status_code,413)
+        result=self.post(self.owner,route,{'preview':preview.json['preview'],'titles':[self.manga]*3})
+        self.assertEqual(result.json,{'additions':1,'existing':0,'unavailable':0})
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
+    def test_cbl_json_ambiguous_or_invalid_titles_are_not_guessed(self):
+        from json import dumps
+        self.title('example','11','comic')
+        self.title('example','12','webtoon')
+        route=self.shelf+'/cbl'
+        data={'fileDetails':{'version':1,'UUID':'fictional'},'listDetails':{'name':'Fixture arc'},
+              'issueList':[{'seriesName':'Fictional title','issueNumber':'1','seriesStartYear':2017}]}
+        item=self.post(self.owner,route,{'file':dumps(data)}).json['entries'][0]
+        self.assertTrue(item['ambiguous']);self.assertIsNone(item['match'])
+        self.assertEqual(self.post(self.owner,route,{'file':'<!DOCTYPE ReadingList><ReadingList><Books/></ReadingList>'}).status_code,400)
+        self.assertEqual(self.post(self.owner,route,{'file':dumps(dict(data,issueList=data['issueList']*201))}).status_code,400)
+
+    def test_cbl_review_matches_explicit_series_year_and_rechecks_changed_metadata(self):
+        import json
+        original=self.title('example','11','comic',year='1993')
+        reboot=self.title('example','12','comic',year='2015')
+        route=self.shelf+'/cbl'
+        issue={'seriesName':'Fictional title','issueNumber':'1'}
+        raw={'listDetails':{'name':'Fixture arc'},'issueList':[
+            dict(issue,seriesStartYear=2015),dict(issue,seriesStartYear=1980),issue]}
+        preview=self.post(self.owner,route,{'file':json.dumps(raw)}).json
+        self.assertEqual(preview['entries'][0]['match']['id'],reboot)
+        self.assertEqual(preview['entries'][0]['startYear'],'2015')
+        self.assertIsNone(preview['entries'][1]['match'])
+        self.assertTrue(preview['entries'][2]['ambiguous'])
+        self.assertIsNone(preview['entries'][2]['match'])
+        denied=self.post(self.owner,route,{'preview':preview['preview'],'titles':[original]})
+        self.assertEqual(denied.status_code,400)
+        with self.db:
+            self.db.execute("UPDATE catalog SET metadata=json_set(metadata,'$.year','2016') WHERE id=?",(reboot,))
+        result=self.post(self.owner,route,{'preview':preview['preview'],'titles':[reboot]})
+        self.assertEqual(result.json,{'additions':0,'existing':0,'unavailable':1})
+        self.assertEqual(self.get(self.owner,self.shelf).json['items'],[])
+
     def test_untrusted_manifest_is_data_only(self):
         for refs in [['suwayomi:manga:7'],['https://example.invalid/reader'],['openlibrary:book:OL42W']*501,[{}], [42]]:
             with self.subTest(refs=type(refs[0])):

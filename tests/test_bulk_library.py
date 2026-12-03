@@ -222,6 +222,47 @@ class PagedMoveTests(unittest.TestCase):
         self.assertEqual([tuple(row) for row in self.db.execute('SELECT * FROM request ORDER BY id')], requests_before)
         self.assertEqual(json.loads(self.db.execute("SELECT value FROM engine_setting WHERE key='recycle-retention'").fetchone()['value'])['retentionDays'], 14)
 
+    def test_cross_filesystem_move_keeps_download_hardlink_and_sidecar(self):
+        alternate=Path('/dev/shm')
+        if (not alternate.is_dir() or not os.access(alternate,os.W_OK)
+                or alternate.stat().st_dev==self.source.stat().st_dev):
+            self.skipTest('A second writable filesystem is required')
+        with tempfile.TemporaryDirectory(prefix='soh-move-test-',dir=alternate) as other:
+            destination=Path(other)
+            # Use only the two disposable roots, not the common filesystem parent.
+            self.config['engine'].update(library_root='/',import_mode='shared-library',
+                                         library_write_roots=[str(self.source),str(destination)])
+            self.destination_id=self._folder('Films on second volume',destination)
+            title=self.source/'Fictional Film (2020)'
+            title.mkdir()
+            download=self.downloads/'fixture.mkv'
+            video=b'checked fictional media bytes'
+            download.write_bytes(video)
+            movie=title/(title.name+'.mkv')
+            os.link(download,movie)
+            sidecar=movie.with_suffix('.en.srt')
+            subtitles=b'1\n00:00:00,000 --> 00:00:01,000\nFixture\n'
+            sidecar.write_bytes(subtitles)
+            inode=download.stat().st_ino
+            preview=self.preview()
+            self.assertTrue(preview['writable'])
+            self.assertFalse(preview['sameFilesystem'])
+            self.assertEqual(preview['total'],2)
+            self.assertEqual(download.stat().st_nlink,2)
+            self.assertEqual(list(destination.iterdir()),[])
+            result=self.moves.execute(self.db,self.actor,{'planId':preview['planId'],'confirmation':'Movies'})
+            self.assertEqual((result['state'],result['movedFiles']),('complete',2))
+            moved=destination/title.name
+            self.assertEqual((moved/movie.name).read_bytes(),video)
+            self.assertEqual((moved/sidecar.name).read_bytes(),subtitles)
+            self.assertNotEqual((moved/movie.name).stat().st_dev,download.stat().st_dev)
+            self.assertFalse(movie.exists())
+            self.assertFalse(sidecar.exists())
+            self.assertEqual(download.stat().st_ino,inode)
+            self.assertEqual(download.read_bytes(),video)
+            self.assertEqual(download.stat().st_nlink,1)
+            self.assertFalse(list(destination.rglob('.stories-bulk-*')))
+
     def test_preview_does_not_cancel_a_queued_move(self):
         self.allow()
         original = self.source / 'Title.txt'

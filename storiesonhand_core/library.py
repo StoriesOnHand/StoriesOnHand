@@ -291,7 +291,7 @@ class Library:
             check_actor_content(self.db,principal,[catalog_id])
             existing=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',
                                      (principal.id,catalog_id,variant,edition)).fetchone()
-            pending=reserve(self.db,principal,[catalog_id],variant=variant,edition=edition)
+            pending=reserve(self.db,principal,[catalog_id],variant=variant,edition=edition,scoped_series=season_policy is not None)
             self.db.execute('INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
                             (principal.id, catalog_id, datetime.now(timezone.utc).isoformat(),variant,edition))
             identity=self.db.execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(principal.id,catalog_id,variant,edition)).fetchone()[0]
@@ -303,7 +303,16 @@ class Library:
                 # Schema creation stays in the same transaction as the initial request.
                 self.db.execute(TV_SCOPE_SCHEMA)
                 scopes=SeasonRequests(self.db)
-                scopes.merge(identity,season_policy,existing_whole=bool(existing and scopes.get(identity) is None))
+                prior=scopes.get(identity)
+                whole=bool(existing and prior is None)
+                from .imported_video_policy import read as imported_policy,reserve_seasons
+                overlay=imported_policy(self.db,principal.id) if not principal.is_admin else None
+                changed=scopes.merge(identity,season_policy,existing_whole=whole)
+                if existing and changed!=(prior if not whole else {'mode':'all','includeSpecials':False}):
+                    from .request_policy import state as approval_state
+                    if overlay and overlay['modes']['series'][variant]=='review' and approval_state(self.db,identity)!='pending':
+                        raise PermissionError('An administrator must review additions to this existing request.')
+                if overlay:reserve_seasons(self.db,principal.id,overlay['quotas']['series'],prior,season_policy,existing_whole=whole)
             if chapter_selection is not None:
                 item = json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(catalog_id,)).fetchone()[0])
                 chapter_scope.save(self.db, identity, item, chapter_selection, existing=bool(existing))

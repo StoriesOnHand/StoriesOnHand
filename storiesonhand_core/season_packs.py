@@ -23,6 +23,43 @@ def slot_key(episode,unit):
     return (episode['season'],episode['episode']) if len(seasons)>1 else episode['episode']
 
 
+def release_pairs(rows):
+    """Index by reviewed release numbers, never guess for unmapped alternate rows."""
+    pairs={}
+    for row in rows:
+        scene=row.get('scene')
+        if isinstance(scene,dict) and type(scene.get('season')) is int and type(scene.get('episode')) is int:
+            pair=scene['season'],scene['episode']
+        elif row.get('_numberingScheme')=='alternate' or scene:
+            continue
+        else:
+            pair=row['season'],row['episode']
+        pairs.setdefault(pair,[]).append(row)
+    return pairs
+
+
+def mapped_range(span,pairs):
+    season,first,last=span
+    rows=[]
+    for episode in range(first,last+1):
+        matches=pairs.get((season,episode),())
+        if len(matches)!=1:return []
+        rows.append(matches[0])
+    return rows
+
+
+def search_range(unit):
+    """Prefer an explicit mapped range when a season label is insufficient."""
+    try:rows=episodes(unit)
+    except ValueError:return ''
+    if not any(row.get('scene') or row.get('_numberingScheme')=='alternate' for row in rows):return ''
+    pairs=release_pairs(rows)
+    if len(pairs)!=len(rows):return ''
+    first,last=min(pairs),max(pairs)
+    if first[0]!=last[0] or last[1]-first[1]+1!=len(rows):return ''
+    return f' S{first[0]:02}E{first[1]:02}-E{last[1]:02}'
+
+
 def pack_identity(title,unit):
     try:rows=episodes(unit)
     except ValueError:return False
@@ -31,20 +68,18 @@ def pack_identity(title,unit):
     if re.search(r'\b(?:all seasons|complete series)\b',name):return False
     span=combined(title)
     if span:
-        season,first,last=span
-        return (not any(e.get('scene') or e.get('_numberingScheme')=='alternate' for e in rows)
-                and {(e['season'],e['episode']) for e in rows}=={(season,n) for n in range(first,last+1)})
-    if any(e.get('_numberingScheme')=='alternate' for e in rows):
-        if any(not isinstance(e.get('scene'),dict) for e in rows):return False
-        wanted={e['scene']['season'] for e in rows}
-    else:wanted={e['season'] for e in rows}
+        return len(mapped_range(span,release_pairs(rows)))==len(rows)
+    # A season label gives no end point in alternate numbering. The requested
+    # canonical scope can cover only part of the named release season.
+    alternate=any(e.get('scene') or e.get('_numberingScheme')=='alternate' for e in rows)
+    wanted={e['season'] for e in rows}
     if re.search(r'\bs\d{1,3}e\d|\b\d{1,3}x\d{2}',name):return False
     found=set()
     for match in re.finditer(r'\b(?:s|seasons?\s+)(\d{1,3})(?:\s*[-~]\s*(?:s|season\s*)?(\d{1,3}))?(?!\d)',name):
         first=int(match[1]);last=int(match[2] or first)
         if last<first or last-first>100:return False
         found.update(range(first,last+1))
-    if found:return found==wanted
+    if found:return not alternate and found==wanted
     if not unit.get('_anime') or any(type(e.get('absolute')) is not int or e.get('absoluteVerified') is not True for e in rows):return False
     absolute={e['absolute'] for e in rows}
     matches=re.findall(r'(?<!\d)(?:e|ep)?(\d{1,4})\s*[-~]\s*(?:e|ep)?(\d{1,4})(?!\d)',name)
@@ -55,24 +90,18 @@ def reconcile(files,unit):
     rows=episodes(unit);expected={(e['season'],e['episode']):e for e in rows};result={}
     from .episode_identity import combined,evidence,matches
     multiple_seasons=len({row['season'] for row in rows})>1
-    by_pair={}
-    for row in rows:
-        scene=row.get('scene')
-        if isinstance(scene,dict) and type(scene.get('season')) is int and type(scene.get('episode')) is int:
-            pair=scene['season'],scene['episode']
-        elif row.get('_numberingScheme')=='alternate':
-            continue
-        else:
-            pair=row['season'],row['episode']
-        by_pair.setdefault(pair,[]).append(row)
+    by_pair=release_pairs(rows)
     for file in files:
         span=combined(file.stem)
         if span:
-            season,first,last=span
-            matching=[expected.get((season,number)) for number in range(first,last+1)]
-            if any(not row or row.get('scene') or row.get('_numberingScheme')=='alternate' or len(by_pair[season,n])!=1
-                   for n,row in enumerate(matching,first)):
-                raise ValueError('A combined file must cover verified canonical episodes in one requested season.')
+            matching=mapped_range(span,by_pair)
+            # Delivery writes one canonical SxxEyy-Ezz name. Do not mislabel
+            # a range that crosses seasons, skips episodes or changes order.
+            if not matching or any(
+                row['season']!=matching[0]['season'] or row['episode']!=matching[0]['episode']+i
+                for i,row in enumerate(matching)
+            ):
+                raise ValueError('A combined file must map to consecutive episodes in one library season, in order.')
         else:
             info=evidence(file.stem)
             if info['pairs']:

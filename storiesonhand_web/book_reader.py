@@ -26,13 +26,13 @@ MAX_IMAGE = 12 * 1024 * 1024
 MAX_IMAGE_PIXELS = 8_000_000
 RASTER_TYPES = {'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/webp': 'WEBP', 'image/gif': 'GIF'}
 ROOTS = {'existing_root': '/existing', 'library_root': '/library', 'test_library': '/testing'}
-def candidates(config, inventory, db, identity, item, principal):
+def candidates(config, inventory, db, identity, item, principal, *, limit=12):
     if item['kind'] != 'book':
         return {}
-    return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',))
+    return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',), limit=limit)
 
 
-def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK):
+def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK, format_limits=None, limit=12, recordings=None):
     """Local editions this principal may open, never inferred just from discovery."""
     from storiesonhand_core.reading_access import ReadingAccess
     access = ReadingAccess(db)
@@ -63,10 +63,13 @@ def reading_candidates(config, inventory, db, identity, item, principal, extensi
         data = json.loads(payload or '{}')
         key = 'existing_root' if data.get('existing') else 'library_root' if data.get('root') == 'library' else 'test_library'
         root = roots[key]
-        paths.extend((root, root / relative, bool(owned)) for relative in data.get('files', [])[:40])
+        files = data.get('files', [])
+        if recordings is not None and 2 <= len(files) <= limit:
+            recordings.append(tuple((root, Path(relative)) for relative in files))
+        paths.extend((root, root / relative, bool(owned)) for relative in files[:max(40,limit)])
     matches = {}
     for root, path, owned in paths:
-        if len(matches) >= 12:
+        if len(matches) >= limit:
             break
         if path.suffix.lower() not in extensions or not path.is_relative_to(root):
             continue
@@ -79,7 +82,8 @@ def reading_candidates(config, inventory, db, identity, item, principal, extensi
             info = path.stat()
         except (OSError, RuntimeError):
             continue
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= max_size:
+        size_limit = (format_limits or {}).get(path.suffix.lower(), max_size)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= size_limit:
             continue
         if not access.can_read(principal, item, identity, path=path, from_own_job=owned, gate=gate):
             continue
@@ -93,7 +97,7 @@ def edition_key(path, info):
 
 
 @contextmanager
-def open_book(root, relative, expected):
+def open_book(root, relative, expected, *, max_size=MAX_BOOK):
     """On Linux, walk directory handles without ever following file symlinks."""
     path = root / relative
     if os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW'):
@@ -115,7 +119,7 @@ def open_book(root, relative, expected):
         stream = path.open('rb')
     with stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BOOK or edition_key(path, info) != expected:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > max_size or edition_key(path, info) != expected:
             raise ValueError('This edition has changed. Reopen the book from the library.')
         yield stream
 
@@ -343,19 +347,26 @@ class TextChapter(HTMLParser):
 
 
 @contextmanager
+def bounded_archive(stream):
+    size = os.fstat(stream.fileno()).st_size
+    stream.seek(max(0, size - 65557))
+    end = stream.read()
+    start = end.rfind(b'PK\x05\x06')
+    if start < 0 or len(end) < start + 22:
+        raise ValueError('This reading archive is incomplete.')
+    disk, central_disk, count, total, central_size, offset, comment = struct.unpack_from('<4H2IH', end, start+4)
+    if disk or central_disk or count != total or total > MAX_MEMBERS or central_size > 4*1024*1024 or len(end) != start+22+comment or offset+central_size != size-len(end)+start:
+        raise ValueError('This reading archive has unsupported contents.')
+    with ZipFile(stream) as book:
+        if len(book.infolist()) != total:
+            raise ValueError('This reading archive has inconsistent contents.')
+        yield book
+
+
+@contextmanager
 def open_archive(location, edition):
-    with open_book(*location, edition) as stream:
-        size = os.fstat(stream.fileno()).st_size
-        stream.seek(max(0, size - 65557))
-        end = stream.read()
-        start = end.rfind(b'PK\x05\x06')
-        if start < 0 or len(end) < start + 22:
-            raise ValueError('This reading archive is incomplete.')
-        disk, central_disk, count, total, central_size, offset, comment = struct.unpack_from('<4H2IH', end, start+4)
-        if disk or central_disk or count != total or total > MAX_MEMBERS or central_size > 4*1024*1024 or len(end) != start+22+comment or offset+central_size != size-len(end)+start:
-            raise ValueError('This reading archive has unsupported contents.')
-        with ZipFile(stream) as book:
-            yield book
+    with open_book(*location, edition) as stream, bounded_archive(stream) as book:
+        yield book
 
 
 def read_chapter(location, edition, chapter):

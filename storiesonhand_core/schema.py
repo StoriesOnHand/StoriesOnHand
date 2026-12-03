@@ -7,7 +7,19 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST = 7
+LATEST = 10
+
+NOTEBOOK_SCHEMA = """
+CREATE TABLE IF NOT EXISTS imported_reader_notebook (
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+  catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,
+  edition TEXT NOT NULL CHECK(length(edition)=64),
+  digest TEXT NOT NULL CHECK(length(digest)=64),
+  markdown TEXT NOT NULL,
+  UNIQUE(owner_id,catalog_id,edition,digest)
+) STRICT;
+"""
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -220,6 +232,34 @@ MIGRATIONS: tuple[str, ...] = (
       tmdb_id TEXT NOT NULL,
       PRIMARY KEY(source,list_kind,source_user_id,media_type,tmdb_id)
     ) STRICT;
+    """,
+    NOTEBOOK_SCHEMA,
+    """
+    CREATE TABLE IF NOT EXISTS native_audio_position (
+      owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE,
+      edition TEXT NOT NULL CHECK(length(edition)=64),
+      position REAL NOT NULL CHECK(position>=0),
+      duration REAL NOT NULL CHECK(duration>=position AND duration<=172800),
+      finished INTEGER NOT NULL CHECK(finished IN (0,1)),
+      revision TEXT NOT NULL CHECK(length(revision)=24),
+      updated INTEGER NOT NULL,
+      PRIMARY KEY(owner_id,catalog_id,edition)
+    ) STRICT;
+    """,
+    # Also reconcile previews that used migration 8 for the Seerr tables.
+    NOTEBOOK_SCHEMA + """
+    CREATE TABLE IF NOT EXISTS imported_video_policy (
+      owner_id INTEGER PRIMARY KEY REFERENCES gather_user(id) ON DELETE CASCADE,
+      settings TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS imported_series_budget (
+      owner_id INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      created REAL NOT NULL,
+      seasons INTEGER NOT NULL CHECK(seasons BETWEEN 1 AND 1001)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS imported_series_budget_window
+      ON imported_series_budget(owner_id,created);
     """,
 )
 

@@ -3,7 +3,7 @@ ARG APP_VERSION=0.7.0-beta.1
 ARG APP_REVISION=unknown
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STORIESONHAND_VERSION=${APP_VERSION} STORIESONHAND_REVISION=${APP_REVISION}
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt requirements-server.txt ./
 RUN pip install --no-cache-dir -r requirements-server.txt
 COPY storiesonhand_core ./storiesonhand_core

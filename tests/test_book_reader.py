@@ -210,6 +210,49 @@ class BookReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'metadata'):
             book_reader.read_chapter((self.reading,Path(path.name)),book_reader.edition_key(path,path.stat()),0)
 
+    def test_opds_offers_pdf_and_cbz_with_exact_format_and_rechecks_access(self):
+        pdf=self.reading/'Fixture.pdf'
+        pdf.write_bytes(b'%PDF-1.7\n% Fictional file\n%%EOF\n')
+        cbz=self.reading/'Fixture.cbz'
+        image=BytesIO()
+        with Image.new('RGB',(16,16),'navy') as pixels:pixels.save(image,'PNG')
+        with ZipFile(cbz,'w') as archive:archive.writestr('Chapter/01.png',image.getvalue())
+        unsafe=self.reading/'Invalid.cbz';unsafe.write_bytes(b'not a comic archive')
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            story={'kind':'manga','title':'Fixture comic','ref':'publisher:fiction52'}
+            db.execute('INSERT INTO catalog VALUES(?,?,?,?,?,?)',(52,'manga','publisher','fiction52',story['title'],json.dumps(story)))
+            db.execute("UPDATE acquisition_job SET imported=? WHERE catalog_id=51",
+                       (json.dumps({'files':[self.book.name,pdf.name],'existing':True}),))
+            db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(52,'chapter','{}','available',?,'2026-12-01')""",
+                (json.dumps({'files':[cbz.name,unsafe.name],'existing':True}),))
+        self.login()
+        device=self.change('/api/account/reading-devices',{'label':'Fixture reader'}).json
+        auth=base64.b64encode((device['username']+':'+device['password']).encode()).decode()
+        headers={'Authorization':'Basic '+auth}
+        def links(path):
+            with self.get(path,headers=headers) as feed:
+                self.assertEqual(feed.status_code,200)
+                return [node.attrib for node in ElementTree.fromstring(feed.data).findall('.//{*}entry/{*}link')]
+        self.assertEqual({row['type'] for row in links('/api/opds')},
+                         {'application/epub+zip','application/pdf','application/vnd.comicbook+zip'})
+        self.assertEqual({row['type'] for row in links('/api/opds?q=Fixture+comic')},{'application/vnd.comicbook+zip'})
+        for identity,file,mime in ((51,pdf,'application/pdf'),(52,cbz,'application/vnd.comicbook+zip')):
+            edition=book_reader.edition_key(file,file.stat())
+            link=f'/api/opds/{identity}/{edition}{file.suffix}'
+            self.assertEqual(self.get(link).status_code,401)
+            with self.get(link,headers=headers) as response:
+                self.assertEqual(response.data,file.read_bytes())
+                self.assertEqual(response.mimetype,mime)
+                self.assertIn('attachment',response.headers['Content-Disposition'])
+                self.assertIn('no-store',response.headers['Cache-Control'])
+            self.assertEqual(self.get(f'/api/opds/{identity}/{edition}.epub',headers=headers).status_code,404)
+        self.assertEqual(self.get('/api/opds/52/'+book_reader.edition_key(unsafe,unsafe.stat())+'.cbz',headers=headers).status_code,404)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute('INSERT INTO blocked_title VALUES(?,?,?)',('publisher:fiction52',52,'2026-12-01'))
+        self.assertEqual(links('/api/opds?q=Fixture+comic'),[])
+        self.assertEqual(self.get('/api/opds/52/'+book_reader.edition_key(cbz,cbz.stat())+'.cbz',headers=headers).status_code,404)
+
     def test_matching_for_discovery_does_not_grant_member_file_access(self):
         class VisibleInventory:
             def matches(_,item):

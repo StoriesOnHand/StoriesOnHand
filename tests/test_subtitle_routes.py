@@ -1,5 +1,7 @@
 """Subtitle administration uses fictional accounts and a private temporary database."""
 import json
+import subprocess
+import shutil
 import time
 import threading
 import unittest
@@ -60,6 +62,122 @@ class SubtitleRouteTests(unittest.TestCase):
         self.assertEqual(self.post(endpoint,dict(body,previewId=proof)).status_code,400)
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.client.get(endpoint,base_url=self.url).status_code,403)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required for fixture subtitles')
+    def test_real_embedded_subtitle_exports_only_verified_text_tracks(self):
+        root=self.root/'library';folder=root/'Movies';folder.mkdir(parents=True)
+        subtitles=self.root/'fixture.srt';video=folder/'Fictional.mkv'
+        subtitles.write_bytes(b'1\n00:00:01,000 --> 00:00:02,000\nFictional embedded caption\n')
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=3',
+                        '-i',str(subtitles),'-map','0:v','-map','1:s','-c:v','libx264','-c:s','srt',
+                        '-metadata:s:s:0','language=eng',str(video)],check=True,capture_output=True,timeout=20)
+        before=video.read_bytes()
+        self.config['engine'].update(library_root=str(root),library_write_roots=[str(root)],import_mode='shared-library')
+        from storiesonhand_core.profiles import Profiles
+        from storiesonhand_core.library import Principal
+        profile=Profiles(self.db).save_folder(Principal(1,is_admin=True),name='Movies',path='/fixture',kind='movie')
+        with self.db:
+            self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(folder),profile))
+            self.db.execute("UPDATE acquisition_job SET imported=?,state='available' WHERE id=?",
+                            (json.dumps({'root':'library','files':[str(video.relative_to(root))]}),self.identity))
+        url=f'/api/admin/catalog/{self.catalog}/subtitles/embedded'
+        listing=self.client.get(url,base_url=self.url).json
+        self.assertEqual([row['name'] for row in listing['items']],[video.name])
+        self.assertNotIn(str(root),json.dumps(listing))
+        choice=dict(video=listing['items'][0]['id'],offset=0)
+        result=self.post(url,choice)
+        self.assertEqual(result.status_code,200,result.json)
+        track=result.json['tracks'][0]
+        self.assertEqual((track['language'],track['codec'],track['exportable']),('en','subrip',True))
+        self.assertEqual(self.post(url,dict(choice,track=0)).status_code,400)
+        result=self.post(url,dict(choice,track=track['index']))
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertIn('Fictional embedded caption',result.json['content'])
+        self.assertIn('no-store',result.headers['Cache-Control'])
+        self.assertEqual(video.read_bytes(),before)
+        self.assertEqual(list(folder.iterdir()),[video])
+        video.write_bytes(before+b' changed')
+        self.assertEqual(self.post(url,dict(choice,track=track['index'])).status_code,400)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.post(url,choice).status_code,403)
+
+    def test_translation_accepts_only_admin_and_current_provider_and_preserves_batch_shape(self):
+        route='/api/admin/subtitles/translation'
+        self.config['services']={'libretranslate':{'url':'http://translator.test'}}
+        langs=[{'code':'en','name':'English','targets':['es']},{'code':'es','name':'Spanish','targets':['en']}]
+        with patch('storiesonhand_web.subtitle_translation.call',return_value=langs):
+            response=self.client.get(route,base_url=self.url)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json['languages'],langs)
+        request={'connection':response.json['connection'],'source':'en','target':'es','cues':['Fixture one','Fixture two']}
+        with patch('storiesonhand_web.subtitle_translation.call',return_value={'translatedText':['Ejemplo uno','Ejemplo dos']}) as provider:
+            self.assertEqual(self.post(route,request).json['cues'],['Ejemplo uno','Ejemplo dos'])
+            self.assertEqual(provider.call_args.kwargs['payload'],{'q':request['cues'],'source':'en','target':'es','format':'text'})
+            self.config['services']['libretranslate']={'url':'http://different-translator.test'}
+            self.assertEqual(self.post(route,request).status_code,400)
+            self.assertEqual(provider.call_count,1)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.post(route,request).status_code,403)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required for fixture audio')
+    def test_verified_speech_clip_does_not_send_video_or_shift_cue_incorrectly(self):
+        root=self.root/'library';folder=root/'Movies';folder.mkdir(parents=True)
+        video=folder/'Fictional speech.mkv'
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=5',
+                        '-f','lavfi','-i','sine=frequency=420:duration=5',
+                        '-c:v','libx264','-c:a','aac','-metadata:s:a:0','language=eng',str(video)],
+                       check=True,capture_output=True,timeout=20)
+        original=video.read_bytes()
+        self.config['engine'].update(library_root=str(root),library_write_roots=[str(root)],import_mode='shared-library')
+        self.config['services']={'speech':{'url':'http://speech.test/v1','model':'fictional-whisper'}}
+        from storiesonhand_core.profiles import Profiles
+        from storiesonhand_core.library import Principal
+        profile=Profiles(self.db).save_folder(Principal(1,is_admin=True),name='Movies',path='/fixture',kind='movie')
+        with self.db:
+            self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(folder),profile))
+            self.db.execute("UPDATE acquisition_job SET imported=?,state='available' WHERE id=?",
+                            (json.dumps({'root':'library','files':[str(video.relative_to(root))]}),self.identity))
+        base=f'/api/admin/catalog/{self.catalog}/subtitles'
+        listing=self.client.get(base+'/embedded',base_url=self.url).json
+        selection=dict(video=listing['items'][0]['id'],offset=0)
+        reply=self.post(base+'/speech',selection)
+        self.assertEqual(reply.status_code,200,reply.json)
+        picked=reply.json['tracks'][0]
+        self.assertEqual(picked['language'],'eng')
+        action=dict(selection,track=picked['index'],start=2,seconds=2,language='en',connection=reply.json['connection'])
+        raw=b'1\n00:00:00,200 --> 00:00:01,100\nFictional speech output\n'
+        with patch('storiesonhand_web.speech_subtitles.request',return_value=raw) as provider:
+            result=self.post(base+'/speech',action)
+            self.assertEqual(result.status_code,200,result.json)
+            self.assertIn('00:00:02,200 --> 00:00:03,100',result.json['content'])
+            fields=provider.call_args.kwargs
+            self.assertEqual(fields['data'],{'model':'fictional-whisper','response_format':'srt','language':'en'})
+            self.assertEqual(fields['files']['file'][0],'speech-clip.wav')
+            self.assertNotEqual(fields['files']['file'][1],original)
+            self.assertEqual(fields['files']['file'][2],'audio/wav')
+            self.config['services']['speech']['url']='http://other.test/v1'
+            self.assertEqual(self.post(base+'/speech',action).status_code,400)
+            self.assertEqual(provider.call_count,1)
+        self.assertEqual(video.read_bytes(),original)
+        self.assertEqual(list(folder.iterdir()),[video])
+
+    @unittest.skipUnless(shutil.which('ffmpeg'),'FFmpeg needed for delayed audio fixture')
+    def test_speech_clip_keeps_video_relative_timing_when_the_audio_starts_late(self):
+        from io import BytesIO
+        from array import array
+        import wave
+        from storiesonhand_web.speech_subtitles import audio_clip
+        video=self.root/'fictional late audio.mkv'
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=8',
+                        '-itsoffset','4','-f','lavfi','-i','sine=frequency=500:duration=3',
+                        '-c:v','libx264','-c:a','pcm_s16le',str(video)],
+                       check=True,capture_output=True,timeout=15)
+        with video.open('rb') as stream:
+            for start,expected in ((0,4),(1,3)):
+                with wave.open(BytesIO(audio_clip(stream,1,start,6)),'rb') as pcm:
+                    samples=array('h',pcm.readframes(pcm.getnframes()))
+                    onset=next(i for i,value in enumerate(samples) if abs(value)>2)/pcm.getframerate()
+                    self.assertAlmostEqual(onset,expected,places=2)
 
     def test_title_subtitle_profile_isolated_and_can_inherit_again(self):
         url = f'/api/admin/catalog/{self.catalog}/subtitles/preferences'

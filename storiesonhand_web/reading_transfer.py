@@ -13,10 +13,10 @@ MAX_TRANSFER_FILE=128*1024*1024
 HEX=re.compile(r'[0-9a-f]{64}')
 
 
-def edition_digest(location,edition):
+def edition_digest(location,edition,*,max_bytes=MAX_TRANSFER_FILE):
     with book_reader.open_book(*location,edition) as stream:
         before=os.fstat(stream.fileno())
-        if before.st_size>MAX_TRANSFER_FILE:
+        if before.st_size>max_bytes:
             raise ValueError('Reading-position transfer currently supports EPUBs up to 128 MiB.')
         sha=hashlib.sha256();read=0
         for block in iter(lambda:stream.read(1024*1024),b''):

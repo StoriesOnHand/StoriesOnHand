@@ -12,15 +12,37 @@ Maintain a versioned, feature-by-feature inventory as upstream apps change.
 | Seerr | All request, approval, quota, blocklist, issue, discovery, watchlist and notification workflows, with delegated administration and privacy. Retain matched identities, request history and per-user entitlements on migration. Confirm playback handoff and availability against each supported server. |
 | Shelfmark and book managers | Edition, language and narrator choice, ISBN and duplicate repair, complete author and series monitoring, provider fallbacks, delivery, format conversion and Calibre interoperability. Migrate existing requests and preferences. |
 | Suwayomi | Supported publisher catalog/search, language/source choice, migration, chapter monitoring, incremental refresh, chapter selection, archives and offline reading. Verify chapter ordering, retry/recovery, source coverage and tracker/progress migration. Arbitrary third-party extensions require a supported, isolated replacement contract and cannot bypass provider restrictions. |
-| Kavita, Grimmory | Shared library permissions, library scans and maintenance, EPUB styling and navigation, PDF and comic/vertical readers, editions/volumes, shelves, bookmarks, annotations, progress, device support and accessibility. Import existing progress, notes and shelves. Test OPDS, phone readers, device sync and any supported e-reader integrations. |
+| Kavita, Grimmory | Shared library permissions, library scans and maintenance, EPUB styling and navigation, PDF and comic/vertical readers, editions/volumes, shelves, bookmarks, annotations, progress, device support and accessibility. Fixture coverage includes reviewed EPUB batches with exact edition matching, Grimmory notes, shelves and EPUB section starts, Kavita CBL series imports, and EPUB/PDF/CBZ delivery via OPDS. Unattended whole-library migration, exact foreign positions and anchors, ordered issue lists and direct device sync remain open. Verify real exports, phone readers and e-readers. |
 | Bazarr | Per-language and per-library profiles, embedded and sidecar detection, missing/forced/HI and upgrades, provider fallback, integrations, retiming, history, blacklist, cleanup and restore. Verify OCR, transcription and translation workflows that are in the supported feature inventory. |
-| Audiobook management | Match editions, narrator and series, edit metadata, process covers and chaptered audio, and support migrations and device workflows. If removing a dedicated audiobook player is in scope, verified playback, offline access and cross-device position are also required. |
+| Audiobook management | Match editions, narrator and series, edit metadata, process covers and chaptered audio, and support migrations and device workflows. Native streaming, embedded chapter navigation, offline file downloads, per-file resume, ordered multipart and multi-disc playback, opt-in offline playback and conflict-checked progress sync and review of mapped single-file Audiobookshelf progress have fixture coverage. Verify real browsers and devices, and finish wider progress migration and mobile offline verification before retiring a dedicated audiobook player. |
 
 Prowlarr, download clients and Plex/Emby/Jellyfin are retained backends in the
 management release. A separate project can replace video players, transcoding
 and playback sync. Scope version-specific, plug-in and subscription-dependent
 upstream workflows in the acceptance inventory rather than claiming support
 for an unavailable provider or undocumented API.
+
+## Open acceptance work by replacement
+
+Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
+implementation and fixture tests. The backlog below is a minimum release gate,
+not an exhaustive parity claim. Inventory each supported upstream release's
+documented workflows and verify them before marking a target complete.
+
+| Replacement | Open work or verification needed |
+| --- | --- |
+| Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
+| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Remaining quota usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
+| Shelfmark and book managers | Broader source/edition coverage, all supported delivery and authentication options, Calibre ecosystem interoperability, and representative unattended author/series upgrades. Keep unsupported formats and authentication methods explicit. |
+| Suwayomi | Replace the remaining external-source workflows using authorized publisher interfaces. Verify source migration and tracker/progress transfer. Test chapter sorting, offline imports, out-of-order updates and recovery without bypassing provider restrictions. |
+| Kavita and Grimmory | Reviewed EPUB migration proposes exact byte matches. Unattended whole-library migration, exact foreign anchors, ordered issue lists, accessibility and device sync are open. Verify independent identity restrictions against the reader and OPDS, plus real mobile/e-reader and upgrade behavior. |
+| Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
+| Audiobookshelf workflows | A desktop browser test exercises saved multipart audio, cold offline playback, sign-in changes and sync conflicts. Verify real mobile browsers and transfers between devices, plus library metadata and chapter edits and wider progress migration, before retiring the audiobook server. |
+
+Fixture and live integration results are separate gates. A feature is not
+considered verified just because it has a page, a connector, or a passing
+mocked test. Use documented behavior and protocol contracts as references
+without copying another application's implementation.
 
 ## Audience and permissions release gate
 

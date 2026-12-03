@@ -11,6 +11,7 @@ import math
 import re
 import secrets
 import time
+import threading
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.content_policy import ContentPolicies
@@ -111,6 +112,188 @@ def register(app,engine,db,account,admin,catalog_item):
         if not isinstance(body['previewId'],str) or not re.fullmatch('[a-f0-9]{64}',body['previewId']) or not hmac.compare_digest(body['previewId'],proof):
             raise ValueError('The subtitle or adjustment changed. Preview again.')
         return jsonify(filename=Path(choice['name']).stem+'.corrected.srt',content=corrected.decode('utf8'))
+
+    extraction_slot=threading.BoundedSemaphore(1)
+
+    def embedded_videos(identity,offset):
+        from .book_reader import edition_key
+        from .embedded_subtitles import MAX_VIDEO
+        from .services import ServiceError
+        from .subtitles import VIDEO_SUFFIXES
+        from .video_library_actions import VideoLibraryActions
+        item=work.title_for_admin(db(),account(),identity)
+        actions=VideoLibraryActions(engine,db())
+        actions.guard.authorize(account(),item)
+        contexts=sorted(actions._contexts(identity,item))
+        choices={}
+        for value in contexts[offset:offset+20]:
+            candidate=Path(value)
+            if candidate.suffix.casefold() not in VIDEO_SUFFIXES:continue
+            try:
+                path=actions.guard.safe(candidate)
+                info=path.stat()
+                if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=MAX_VIDEO:continue
+                choices[edition_key(path,info)]=path
+            except (OSError,ValueError,ServiceError):continue
+        return actions,choices,len(contexts)>offset+20
+
+    @routes.route('/api/admin/catalog/<int:identity>/subtitles/embedded',methods=['GET','POST'])
+    @admin
+    def embedded_subtitles(identity):
+        from .book_reader import READ_ERRORS,open_book
+        from .embedded_subtitles import MAX_VIDEO,extract,track_choices
+        from .services import ServiceError
+        title_context(identity)
+        if request.method=='GET':
+            offset=request.args.get('offset',0,type=int)
+            if not 0<=offset<=100000:raise ValueError('Choose a valid video page.')
+            _,choices,more=embedded_videos(identity,offset)
+            return jsonify(items=[{'id':key,'name':path.name} for key,path in choices.items()],offset=offset,hasMore=more)
+        body=request.get_json(silent=True)
+        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset','track'},{'video','offset','track','ocr'})
+                or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
+                or type(body.get('offset')) is not int or not 0<=body['offset']<=100000
+                or ('track' in body and (type(body['track']) is not int or not 0<=body['track']<1024))):
+            raise ValueError('Choose a verified video and embedded caption track.')
+        ocr=body.get('ocr')
+        if 'ocr' in body and (not isinstance(ocr,dict) or set(ocr)!={'start','seconds','language'}
+                or type(ocr['start']) is not int or not 0<=ocr['start']<43200
+                or type(ocr['seconds']) is not int or not 1<=ocr['seconds']<=300
+                or not isinstance(ocr['language'],str) or not re.fullmatch('[a-z]{3}(?:_[a-z]{3,4})?',ocr['language'])):
+            raise ValueError('Choose a readable time window and an installed OCR language.')
+        if not extraction_slot.acquire(blocking=False):
+            return jsonify(message='Another embedded subtitle is being read. Try again shortly.'),429
+        try:
+            actions,choices,_=embedded_videos(identity,body['offset'])
+            path=choices.get(body['video'])
+            if path is None:raise ValueError('The video changed. Refresh the file list.')
+            try:
+                with open_book(actions.root,path.relative_to(actions.root),body['video'],max_size=MAX_VIDEO) as video:
+                    before=os.fstat(video.fileno())
+                    tracks=track_choices(video)
+                    if 'track' in body:
+                        selected=next((row for row in tracks if row['index']==body['track']),None)
+                        if ocr is not None:
+                            if not selected or selected['codec']!='hdmv_pgs_subtitle':
+                                raise ValueError('This OCR mode reads Blu-ray PGS image tracks.')
+                            from .pgs_ocr import export
+                            content=export(video,selected['index'],ocr['start'],ocr['seconds'],ocr['language'])
+                        else:
+                            if selected is None or not selected['exportable']:
+                                raise ValueError('Only embedded text tracks can be exported directly.')
+                            content=extract(video,selected)
+                    after=os.fstat(video.fileno())
+            except READ_ERRORS as error:
+                if isinstance(error,ValueError):raise
+                raise ServiceError('The video could not be read. Refresh the file list.') from None
+            _,checked,_=embedded_videos(identity,body['offset'])
+            if (body['video'] not in checked or before.st_ctime_ns!=after.st_ctime_ns):
+                raise ValueError('The video or its access changed. Refresh the file list.')
+            if 'track' not in body:return jsonify(tracks=tracks)
+            filename=f'subtitle-track-{selected["index"]}'+(f'-ocr-{ocr["start"]}.srt' if ocr else '.srt')
+            return jsonify(filename=filename,content=content.decode('utf-8'))
+        finally:extraction_slot.release()
+
+    speech_slot=threading.BoundedSemaphore(1)
+
+    @routes.post('/api/admin/catalog/<int:identity>/subtitles/speech')
+    @admin
+    def speech_subtitles(identity):
+        from .book_reader import READ_ERRORS,open_book
+        from .embedded_subtitles import MAX_VIDEO
+        from .speech_subtitles import audio_clip,audio_tracks,transcribe
+        title_context(identity)
+        settings=engine.config.get('services',{}).get('speech',{})
+        if not settings.get('url'):
+            return jsonify(configured=False,tracks=[])
+        body=request.get_json(silent=True)
+        fields={'track','start','seconds','language','connection'}
+        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset'}|fields)
+                or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
+                or type(body.get('offset')) is not int or not 0<=body['offset']<=100000):
+            raise ValueError('Choose a verified video file.')
+        if 'track' in body and (not isinstance(body['connection'],str)
+                or not re.fullmatch('[a-f0-9]{64}',body['connection'])
+                or not hmac.compare_digest(body['connection'],translator_proof(settings,account(),'speech'))
+                or type(body['track']) is not int or not 0<=body['track']<1024
+                or type(body['start']) is not int or not 0<=body['start']<=43199
+                or type(body['seconds']) is not int or not 1<=body['seconds']<=120
+                or not isinstance(body['language'],str)
+                or (body['language'] and not re.fullmatch('[a-z]{2}',body['language']))):
+            raise ValueError('Choose an audio track, language, and clip up to 120 seconds.')
+        if not speech_slot.acquire(blocking=False):
+            return jsonify(message='Another audio clip is being processed. Try again shortly.'),429
+        try:
+            actions,choices,_=embedded_videos(identity,body['offset'])
+            path=choices.get(body['video'])
+            if not path:raise ValueError('The video changed. Refresh the file list.')
+            try:
+                with open_book(actions.root,path.relative_to(actions.root),body['video'],max_size=MAX_VIDEO) as video:
+                    before=os.fstat(video.fileno())
+                    tracks=audio_tracks(video)
+                    if 'track' in body:
+                        if not any(row['index']==body['track'] for row in tracks):
+                            raise ValueError('Choose an available audio track.')
+                        clip=audio_clip(video,body['track'],body['start'],body['seconds'])
+                    if os.fstat(video.fileno()).st_ctime_ns!=before.st_ctime_ns:
+                        raise ValueError('The video changed while reading the audio.')
+            except READ_ERRORS as error:
+                if isinstance(error,ValueError):raise
+                raise ValueError('The video could not be read.') from None
+            _,current,_=embedded_videos(identity,body['offset'])
+            if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:
+                raise ValueError('The video or speech connection changed. Review the clip again.')
+            if 'track' not in body:
+                return jsonify(configured=True,tracks=tracks,connection=translator_proof(settings,account(),'speech'))
+            result=transcribe(settings,clip,body['start'],body['seconds'],body['language'])
+            _,current,_=embedded_videos(identity,body['offset'])
+            if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:
+                raise ValueError('The video or speech connection changed. Review the clip again.')
+            return jsonify(filename=f'speech-{body["start"]}.srt',content=result.decode('utf-8'))
+        finally:speech_slot.release()
+
+    translate_slot=threading.BoundedSemaphore(1)
+
+    def translator_proof(settings,principal,service='translation'):
+        key=app.secret_key
+        if isinstance(key,str):key=key.encode('utf-8')
+        return hmac.new(key,json.dumps(['subtitle-provider-v1',service,principal.id,settings],
+                      sort_keys=True,separators=(',',':')).encode('utf-8'),hashlib.sha256).hexdigest()
+
+
+    @routes.get('/api/admin/subtitles/translation')
+    @admin
+    def translation_languages():
+        from .subtitle_translation import languages
+        settings=engine.config.get('services',{}).get('libretranslate',{})
+        if not settings.get('url'):return jsonify(configured=False,connection=None,languages=[])
+        if not translate_slot.acquire(blocking=False):
+            return jsonify(message='Another translation request is running. Try again shortly.'),429
+        try:
+            available=languages(settings)
+            administrator(db(),account())
+            return jsonify(configured=True,connection=translator_proof(settings,account()),languages=available)
+        finally:translate_slot.release()
+
+    @routes.post('/api/admin/subtitles/translation')
+    @admin
+    def translate_subtitles():
+        from .subtitle_translation import translate
+        if not translate_slot.acquire(blocking=False):
+            return jsonify(message='Another caption batch is translating. Try again shortly.'),429
+        try:
+            settings=engine.config.get('services',{}).get('libretranslate',{})
+            body=request.get_json(silent=True)
+            if (not isinstance(body,dict) or not isinstance(body.get('connection'),str)
+                    or not re.fullmatch('[a-f0-9]{64}',body['connection'])
+                    or not hmac.compare_digest(body['connection'],translator_proof(settings,account()))):
+                raise ValueError('The translator connection changed. Reopen the translation panel.')
+            text=translate(settings,{key:value for key,value in body.items() if key!='connection'})
+            administrator(db(),account())
+            if engine.config.get('services',{}).get('libretranslate',{})!=settings:
+                raise ValueError('The translator connection changed. Preview the translation again.')
+            return jsonify(cues=text)
+        finally:translate_slot.release()
 
     @routes.get('/api/admin/catalog/<int:identity>/subtitles/preferences')
     @admin
@@ -222,6 +405,7 @@ def register(app,engine,db,account,admin,catalog_item):
             if action!='cancel':
                 settings=work.settings(db(),row['catalog_id'],path)
                 chosen=json.loads(row['policy'])
+                if chosen.get('automaticUpgrade') and action!='retry':raise ValueError('Verified upgrades only support retry or cancel.')
                 if chosen.get('upgrade') and action=='choose':raise ValueError('Preview the alternate subtitle before saving it.')
                 if (chosen['language'] not in settings['languages'] or chosen['hearing']!=settings['hearing']
                         or chosen['forced']!=settings['forced']):

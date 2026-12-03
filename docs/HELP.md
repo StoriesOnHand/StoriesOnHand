@@ -61,7 +61,7 @@ need a compatible external reader.
 Matched CBZ comics offer one-page and vertical-scroll reading. The PDF
 reader renders pages locally in your browser for unprotected files up to 48 MiB.
 It does not run PDF scripts or open links inside the document. CBR remains
-unsupported in the built-in reader. OPDS still offers EPUB downloads only.
+unsupported in the built-in reader.
 Your section and position are saved to your account per edition. The reader
 shows reflowable text and headings, not the publisher’s full layout or artwork.
 Administrators can read matched library books. Members can read files from
@@ -75,6 +75,9 @@ access to the underlying files.
 For compatible phone apps, go to **Settings → Your account → Phone reading
 apps** over HTTPS. Add a named device and enter the displayed catalog address,
 device username and device password in your reader's OPDS catalog settings.
+The catalog offers matched EPUBs, PDFs up to 48 MiB, and CBZ comics. Your phone
+app must support the file format. Existing reading permissions still apply,
+and OPDS does not sync external reading position or notes.
 This only grants access to permitted EPUBs. It is not your normal password.
 Each device password is shown once, expires after 90 days and can be revoked
 with **Disconnect**. Serve the app behind a trusted HTTPS proxy and keep the
@@ -84,6 +87,26 @@ OPDS lets you browse and download. Reading position stays in the phone app
 when you read there. Disconnecting removes future catalog and download access,
 not files already saved on the phone. Existing external readers remain available
 for PDF, comics and workflows the built-in reader does not yet support.
+
+## Listening to audiobooks
+
+Open a matched audiobook and choose **Listen now**. The built-in player can
+seek within MP3, FLAC, M4A and M4B files that your browser can decode. It saves
+progress per file to your account, so you can resume on another device. If a
+different player has updated the same file, reopen it before saving a new
+position. Open **Chapters** to jump to an embedded chapter when the file
+provides one. For multipart recordings, choose the next file under **Other audio
+files**. The player does not assume every file belongs to the same edition.
+
+Use **Download this file** to listen offline in a compatible player. The
+downloaded copy does not sync listening position back to Stories on Hand.
+
+If you already use Audiobookshelf, open **Listening progress** under the
+connected Audiobookshelf link and import with your own account key. For a
+single-file audiobook mapped to the same local file, **Use this position in
+Stories on Hand** previews a copy to the native player. The file and duration
+must still match, and it won't replace any position already saved by the
+native player. The key is not saved and Audiobookshelf is not changed.
 
 ## Title details
 
@@ -478,20 +501,74 @@ title in a granted library. Reader age-access improvements are currently on hold
 do not assume per-title filtering in this app automatically protects an external
 reader. Review the native reader's permissions before granting a library.
 
-## Transferring EPUB progress
+## Moving EPUB reading data and importing Grimmory notes
 
-Open a title's reading choices and expand **Transfer EPUB progress**. Download the
-saved position from one Stories on Hand installation, then select the matching EPUB
-edition on the other installation. Choose the position JSON, preview the section
-and scroll position, then confirm. The new installation must have access to an
-identical copy of the EPUB (up to 128 MiB). If progress already exists for that
-edition, it is kept, even if it was saved after the preview.
+Open a title's reading choices and expand **Move progress, notes & shelves**.
+**Download EPUB reading data** exports the selected edition's saved position,
+bookmarks, private notes, imported notebooks and the names of shelves containing
+that title. It does not include the book, your library paths or credentials.
+Store it privately. This is a per-title transfer, not a full library backup.
+
+On the other Stories on Hand installation, choose the same EPUB edition,
+select the JSON file, preview, and confirm. The EPUB must be byte-identical
+(up to 128 MiB). Existing progress is kept, even if it was saved after preview.
+Identical annotations and notebook text are not duplicated. Shelf memberships
+are added without replacing existing shelf contents.
+
+To find several editions automatically, open **Reading shelves → Find matching
+EPUBs for reading transfers**. Select up to eight newly exported Stories on Hand
+JSON bundles or Grimmory book-details JSON files. For Grimmory, also select the
+original EPUBs named in those files. The browser hashes them locally. Stories
+on Hand checks readable editions with the same catalog reference or title and
+proposes a match only for one byte-identical EPUB. It does not upload your
+EPUBs, import unknown titles, or apply changes before you confirm.
+Ambiguous results and older exports without a title can still be reviewed
+from the individual book.
+
+To move several EPUB editions, preview each file with its matching book and
+choose **Add to import batch**. Return to any EPUB's transfer panel and choose
+**Import reviewed editions**. One batch holds up to eight editions and 512 KB
+of reading data. Previews expire after ten minutes. If one edition changes or
+becomes unavailable, nothing in the batch is imported. This works with reviewed
+Stories on Hand bundles and Grimmory data or notebooks. It does not scan another
+server or move book files.
+
+
+In [Grimmory Notebook](https://grimmory.org/docs/notebook/), filter to a single
+book before using **Export**. Select that Markdown file (up to 32 KB) from the
+matching book's reading choices. Review the destination before confirming.
+The text opens under **Bookmarks & notes → Imported notebooks**. It keeps
+Grimmory's chapter headings and text without guessing positions or rendering
+Markdown links.
+
+To transfer this book's Grimmory progress or shelves, save the JSON returned by
+the authenticated [Grimmory book details API](https://grimmory.org/api/operations/getbook_2/)
+as a local file. In **Move progress, notes & shelves**, select that JSON as the
+reading file, then expand **Import Grimmory progress or shelves** and select the
+original Grimmory EPUB. Your browser hashes the file and sends the fingerprint,
+section location and shelf names, not the EPUB or complete source JSON. Do not
+include a credential in the JSON. A matching internal path or supported
+[EPUB CFI spine reference](https://www.w3.org/dpub/IG/wiki/Task_Forces/identifiers)
+resumes at the section start. An unresolved or conflicting location does not
+change progress. Shelf memberships
+are copied into private shelves and existing progress is kept.
+
+To bring over a [Kavita reading list](https://wiki.kavitareader.com/guides/features/readinglists/),
+export it as CBL XML or JSON. Select the destination in **Reading shelves**,
+expand **Import Kavita reading lists**, and review the exact series-title
+suggestions. Choose up to four lists for the selected shelf, each limited to
+32 KB and 200 entries. Repeated matches are added only once. Ambiguous or unavailable
+series are skipped. Shelves store titles, not an ordered list of individual
+issues. Keep your original CBL for that information. A JSON list with an explicit
+series start year only proposes a match when the local series year agrees.
+Legacy XML volume labels are shown for review without treating them as years.
 
 The versioned JSON format uses four fields: `format` (`storiesonhand-epub-position-v1`),
 `sha256` (lowercase SHA-256 of the EPUB bytes), `chapter` (zero-based reflow section),
 and `offset` (integer scroll position from 0 to 10000). It contains no book bytes,
-notes, paths or credentials. Kavita and Grimmory exports, PDF pages and comic
-positions are not supported by this format.
+notes, paths or credentials. Legacy position files still import. Direct sync,
+Kavita reading positions, PDF page positions and comic positions are not
+supported by these transfers.
 
 ## Importing history
 
@@ -505,8 +582,20 @@ that cannot be read in full is skipped and reported. You can also opt in to
 copying the manually blocked titles available from Seerr. Those blocks affect
 everyone on this Stories on Hand instance. Blocks generated from Seerr's tag
 rules are not imported. If a list item is removed in Stories on Hand, repeating
-the same import does not add it back. The import does not start downloads,
-modify existing media or change account permissions.
+the same import does not add it back. The import does not start downloads or
+modify existing media.
+
+For verified non-admin matches, optionally apply the displayed video request
+rules. Movie and TV/anime limits apply in addition to local limits, and HD
+and 4K can have different request and approval rules. Existing local limits,
+account roles and media access stay intact. Finite imported TV/anime limits
+count seasons, including one-off episode requests, and require a specific
+selection with future monitoring turned off. A limit with no reset period is
+shown as a lifetime limit. Historical Seerr requests do not
+carry over prior quota consumption. Administrator and user-management
+privileges, quota exemptions, and incomplete or unmatched rules do not
+transfer. Inspect or remove imported rules for a member in **Settings →
+Request policies**.
 
 Shelfmark uses a separate local import procedure, described below. Keep old
 applications and their data until you have verified your own migration. Never
@@ -761,6 +850,36 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+For speech-to-text, connect an SRT-capable OpenAI-compatible speech server
+under **Connections → Speech transcription**. Use its API base address and
+an installed model that returns SRT. Open the title's **Adjust or export
+subtitles** dialog, select a verified video, then expand **Transcribe speech
+to subtitles**. Choose the audio track and a clip up to 120 seconds. Only the
+selected audio is sent to the configured server. The SRT uses the video's
+original clock, and neither the video nor existing subtitle files are changed.
+Review the result before using it. This does not transcribe a whole library
+automatically.
+
+To translate a text subtitle, connect your self-hosted LibreTranslate instance
+under **Connections**. Then expand **Settings → Subtitles → Translate a text
+subtitle**, select a UTF-8 SRT, and choose the source and target languages.
+Only caption text goes to the configured translator. Review the sample and
+download a separate SRT with the original timing. Results may need editing,
+and image subtitles and spoken audio must be converted to text first.
+
+To get a subtitle already inside a video, open the title's **More** menu and
+choose **Adjust or export subtitles**, then **Export an embedded text track**.
+Select a verified video, find its embedded tracks and download the SRT you want.
+This does not alter the video or save a sidecar to your library. Export works
+with supported text streams. For a Blu-ray PGS image track, expand **PGS OCR
+window**, choose a short interval (up to 16 captions), and download the
+recognized text as SRT. OCR runs locally with Tesseract. The image includes
+English data. Other languages require the corresponding Tesseract language
+data. Cropped or multi-object cues and other image formats are not supported.
+Late windows can exceed the read limit because the decoder needs earlier packets.
+Try an earlier window if that happens. Review the words and timing before using
+the exported subtitle.
+
 Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
 video library folder. A folder can have up to five languages. Clear its selections
 and save to inherit server languages. The most specific folder applies, and a
@@ -772,6 +891,16 @@ have an external subtitle in a preferred language. In **Subtitle activity**, cho
 a candidate, preview its cues and save a separate SRT. The original remains in place.
 Player support for picking up an alternate automatically varies; select it manually
 if necessary.
+
+For automatic checks, set **Look back for verified subtitle upgrades** to
+1–30 days under **Settings → Subtitles**. The default is off. This checks
+unchanged SRTs that this version downloaded automatically using a release-name
+match. A different subtitle must match the actual video file hash and the
+same caption type. Stories on Hand saves it as a separate `.verified.srt`
+alternate, never replaces the current file, and checks that the original has
+not changed before publication. Existing and manually downloaded tracks are
+not eligible. Automatic search and acquisition must both be enabled. Pick the
+verified track in your player if it keeps using the original.
 
 For different languages on one movie or series, open its **More** menu and choose
 **Subtitle preferences**. Use **Use folder or server defaults** to inherit the defaults
@@ -838,8 +967,8 @@ downloads and validates a new SRT, then shows up to three cues before and
 after. **Save reviewed subtitle** saves that cached file beside the video. The
 preview expires after 15 minutes; cancel or search again to discard it. At most
 20 previews are retained, each bounded to 4 MB. Existing subtitle files, video
-files and provider sources are kept. Editing existing sidecars, OCR and the full
-Bazarr provider catalog are not implemented.
+files and provider sources are kept. In-place editing of existing sidecars and
+the full Bazarr provider catalog are not supported.
 
 In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.
 
@@ -878,6 +1007,36 @@ Independent HD/4K requests remain supported; several parallel cuts within one
 request are not automatically managed.
 
 ## Audiobook libraries
+
+Choose **Listen in Stories on Hand** to play a matched audiobook. For a
+recording imported together with consecutively numbered files such as
+`Part 1.mp3` and `Part 2.mp3`, use the part picker or let the player advance
+automatically. Multi-disc recordings use complete disc and track tags or a
+consistent numbered layout such as `CD 1/Track 1.mp3`. New imports retain that
+order in names such as `Disc 01 - Track 01.mp3`. Existing files are not renamed.
+The next part is offered when you return after finishing a part.
+If the files cannot be grouped confidently, they stay individually selectable.
+**Download this file** saves the current part for offline listening. Playback
+outside Stories on Hand does not sync its position back to the app.
+
+On a private device with a secure connection, expand **Listen offline** in the
+audiobook player. Save one part or all parts of a verified recording, then
+bookmark **Offline audiobooks** before disconnecting. The browser can store
+up to 24 parts, 256 MiB per part and 512 MiB total, subject to its storage quota.
+Offline playback uses the saved file, not a live connection. After reconnecting,
+open Stories on Hand and choose **Sync offline progress** in the account menu.
+A more recent position from another player is never overwritten. Use **Resolve
+offline progress conflicts** if you choose to keep the server positions. Remove saved
+parts to free space. Signing out through the app or switching accounts clears
+the browser's saved audio. While the device is disconnected, the server cannot
+revoke a copy already saved there. Do not use this on a shared browser profile.
+
+If the connection drops while the built-in player is still open, it holds the
+latest unsaved position in that tab and retries when the connection returns.
+A newer position on another device is never overwritten. Closing the player
+or signing out discards progress that could not be saved; this is not a
+background download or a replacement for saving a part offline first.
+
 
 Administrators add the Audiobookshelf server address, API key and public browser
 address under **Connections**, then open **Settings → Audiobooks**. Select only

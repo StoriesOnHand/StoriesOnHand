@@ -388,6 +388,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return jsonify(message='Please refresh Stories on Hand and try again.'), 403
             if not request.is_json:
                 return jsonify(message='A JSON request is required.'), 415
+            if request.endpoint in ('reading_bundle.transfer','reading_bundle.transfer_batch','reading_bundle.transfer_match'):
+                from .reading_bundle import MAX_BYTES,BATCH_BYTES
+                maximum=MAX_BYTES if request.endpoint=='reading_bundle.transfer' else BATCH_BYTES
+                request.max_content_length=maximum
+                if request.content_length is not None and request.content_length>maximum:
+                    return jsonify(message=f'Keep this reading import under {maximum//1024} KB.'),413
+            if request.endpoint=='cbl':
+                from .cbl_shelf import MAX_BATCH_BYTES
+                request.max_content_length=MAX_BATCH_BYTES
+                if request.content_length is not None and request.content_length>MAX_BATCH_BYTES:
+                    return jsonify(message='Keep the combined reading lists under 256 KB.'),413
             if not isinstance(request.get_json(silent=True),dict):
                 return jsonify(message='A JSON object is required.'),400
 
@@ -400,6 +411,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if public_https:
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        if request.endpoint=='offline_audiobooks':
+            response.headers['Content-Security-Policy']+="; media-src 'self' blob:"
         cover_response=bool(re.fullmatch(r'/api/catalog/\d+/cover',request.path) and response.status_code in (200,304))
         response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') else 'no-cache'
         if cover_response:response.vary.add('Cookie')
@@ -495,6 +508,22 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/library-tools')
     def index(legacy=None):
         return app.send_static_file('index.html')
+
+    @app.get('/offline-audiobooks/')
+    def offline_audiobooks():
+        return app.send_static_file('offline-audio.html')
+
+    offline_assets=('offline-audio-worker.js','offline-audio.html','offline-audio-store.js',
+                    'offline-audio-player.js','offline-audio.css')
+    offline_revision=hashlib.sha256()
+    for name in offline_assets:
+        offline_revision.update((ROOT/'static'/name).read_bytes())
+    offline_worker=(ROOT/'static'/'offline-audio-worker.js').read_text(encoding='utf-8').replace(
+        'ASSET_REVISION',offline_revision.hexdigest()[:16])
+
+    @app.get('/offline-audiobooks/worker.js')
+    def offline_audiobooks_worker():
+        return app.response_class(offline_worker,mimetype='text/javascript',headers={'Cache-Control':'no-cache'})
 
     @app.get('/health')
     def health():
@@ -837,7 +866,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         variant=request.args.get('variant','standard')
         if variant not in ('standard','4k'):raise ValueError('Choose HD or 4K.')
         existing = db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition=?) DESC,id LIMIT 1', (account().id,identity,variant,'any')).fetchone()
-        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account()) or comic_reader.candidates(config,inventory,db(),identity,item,account()) or pdf_reader.candidates(config,inventory,db(),identity,item,account())), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
+        return jsonify(item=item, audience=g.content_policies.rating_details(item), acquisitionPaused=retired(db(),item['ref']), readers=reading_targets(config,inventory,item), nativeBook=bool(book_reader.candidates(config,inventory,db(),identity,item,account()) or comic_reader.candidates(config,inventory,db(),identity,item,account()) or pdf_reader.candidates(config,inventory,db(),identity,item,account()) or audio_player.choices(config,inventory,db(),identity,item,account(),limit=1)), metadataUnavailable=metadata_unavailable, watchlisted=db().execute('SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?',(account().id,identity)).fetchone() is not None, requested=existing is not None,requestId=existing['id'] if existing else None,requestSummary=request_summary(existing['id'],item) if existing else None,
                        requestLanguage=LanguagePreferences(db()).policy(account().id),languageNames=LANGUAGES,
                        seasonSelection=SeasonRequests(db()).get(existing['id']) if existing and item['kind'] in ('tv','anime') else None,
                        collectionAvailable=bool(item.get('movieCollection')) if item['kind']=='movie' else item['kind'] in ('book','audiobook') and bool(config.get('hardcover_key')))
@@ -848,6 +877,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         item=catalog_item(identity)
         choices=book_reader.candidates(config,inventory,db(),identity,item,account())
         result={'items':reading_targets(config,inventory,item),'libraries':public_readers(config)}
+        if item['kind']=='audiobook':
+            return jsonify(**result,title=item['title'],audio=audio_player.parts(config,inventory,db(),identity,item,account()))
         comics = comic_reader.candidates(config, inventory, db(), identity, item, account())
         if comics:
             result['comics'] = [{'edition': edition, 'label': path.stem[:180]}
@@ -967,6 +998,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     register_reader_annotations(app, config, inventory, db, account, authenticated, catalog_item)
     from .reading_transfer import register as register_reading_transfer
     register_reading_transfer(app,config,inventory,db,account,authenticated,catalog_item)
+    from .reading_bundle import register as register_reading_bundle
+    register_reading_bundle(app,config,inventory,db,account,authenticated,catalog_item)
+    from . import audio_player
+    audio_player.register(app,config,inventory,db,account,authenticated,catalog_item,catalogs)
 
     def reader_https():
         # The app port belongs behind the trusted HTTPS reverse proxy.
@@ -1036,16 +1071,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             raise ValueError('Choose a valid catalog page.')
         query=request.args.get('q','')[:100].strip()
         connection=db()
-        rows=connection.execute("""SELECT id,metadata FROM catalog WHERE kind='book' AND id>?
+        placeholders=','.join('?' for _ in opds.KINDS)
+        rows=connection.execute(f"""SELECT id,metadata FROM catalog WHERE kind IN ({placeholders}) AND id>?
                  AND (instr(lower(title),lower(?))>0 OR instr(lower(COALESCE(json_extract(metadata,'$.authors'),'')),lower(?))>0)
-                 ORDER BY id LIMIT 121""",(after,query,query)).fetchall()
+                 ORDER BY id LIMIT 121""",(*sorted(opds.KINDS),after,query,query)).fetchall()
         catalog_rows=[(row['id'],json.loads(row['metadata'])) for row in rows[:120]]
         visible={item['ref'] for item in filter_content([item for _,item in catalog_rows],principal)}
         results=[]
         next_id=None
         for index,(identity,item) in enumerate(catalog_rows):
             if item.get('ref') in visible:
-                choices=book_reader.candidates(config,inventory,connection,identity,item,principal)
+                choices=opds.editions(config,inventory,connection,identity,item,principal)
                 if choices:
                     results.append((identity,item,choices))
             if len(results)>=30 or index==119:
@@ -1054,29 +1090,30 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         url=config['public_url'].rstrip('/')+'/api/opds'
         return Response(opds.atom(url,after,next_id,query,results),content_type=opds.FEED)
 
-    @app.get('/api/opds/<int:identity>/<edition>.epub')
-    def reading_download(identity,edition):
+    @app.get('/api/opds/<int:identity>/<edition>.<extension>')
+    def reading_download(identity,edition,extension):
         principal=reader_principal()
         if principal is None:
             return reader_denied()
-        row=db().execute("SELECT metadata FROM catalog WHERE id=? AND kind='book'",(identity,)).fetchone()
-        if not row or not re.fullmatch(r'[0-9a-f]{64}',edition):
-            return jsonify(message='Book not found.'),404
+        row=db().execute('SELECT kind,metadata FROM catalog WHERE id=?',(identity,)).fetchone()
+        if not row or row['kind'] not in opds.KINDS or extension not in opds.FORMATS or not re.fullmatch(r'[0-9a-f]{64}',edition):
+            return jsonify(message='Reading file not found.'),404
         item=json.loads(row['metadata'])
         if not filter_content([item],principal):
-            return jsonify(message='Book not found.'),404
-        location=book_reader.candidates(config,inventory,db(),identity,item,principal).get(edition)
+            return jsonify(message='Reading file not found.'),404
+        location=opds.editions(config,inventory,db(),identity,item,principal,extension).get(edition)
         if location is None:
-            return jsonify(message='Book not found.'),404
-        file=book_reader.open_book(*location,edition)
+            return jsonify(message='Reading file not found.'),404
+        file=opds.open_edition(location,edition,extension)
         try:
-            stream=file.__enter__()
+            stream,size=file.__enter__()
         except book_reader.READ_ERRORS:
-            return jsonify(message='Book not found.'),404
+            return jsonify(message='Reading file not found.'),404
         try:
-            title=re.sub(r'[^\w -]', '',item['title'])[:100].strip() or 'Book'
-            response=send_file(stream,mimetype=opds.EPUB,as_attachment=True,download_name=title+'.epub',conditional=False)
-            response.content_length=os.fstat(stream.fileno()).st_size
+            title=re.sub(r'[^\w -]', '',item['title'])[:100].strip() or 'Reading file'
+            response=send_file(stream,mimetype=opds.FORMATS[extension],as_attachment=True,
+                               download_name=title+'.'+extension,conditional=False)
+            response.content_length=size
         except BaseException:
             file.__exit__(None,None,None)
             raise
@@ -2210,9 +2247,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def admin_request_policy():
         from storiesonhand_core.request_policy import settings,check_scope
+        from storiesonhand_core.imported_video_policy import read as imported_policy
         identity=int(request.args.get('userId','0'))
         check_scope(db(),identity)
-        return jsonify(hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
+        return jsonify(importedVideoPolicy=imported_policy(db(),identity),hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
 
     @app.post('/api/admin/request-policy')
     @administrator
@@ -2229,6 +2267,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not connection.execute('SELECT 1 FROM gather_user WHERE id=? AND is_admin=1 AND disabled=0 AND merged_into IS NULL',(principal.id,)).fetchone():
                 raise PermissionError('Administrator access is required.')
             check_scope(connection,identity)
+            if set(body)=={'userId','removeImportedVideoPolicy'} and identity and body['removeImportedVideoPolicy'] is True:
+                connection.execute('DELETE FROM imported_video_policy WHERE owner_id=?',(identity,))
+                return jsonify(message='Imported video limits removed. Local request rules still apply.')
             if set(body)=={'userId','useDefault'} and identity and body['useDefault'] is True:
                 connection.execute('DELETE FROM request_policy WHERE scope=?',(identity,))
                 return jsonify(settings=settings(connection,identity),message='This member now uses the default policy.')

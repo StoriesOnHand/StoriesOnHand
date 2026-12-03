@@ -56,7 +56,11 @@ the validated-copy path is used. Sources are not renamed or edited in place.
 **Try complete season packs** can select fully aired seasons of ended or returning
 shows, and exact multi-season batches matching the requested scope. Absolute-only
 anime packs require a complete verified absolute-to-season/episode mapping.
-No filename can invent a missing catalog mapping.
+When using alternate episode numbering, a pack must state its exact episode
+range, for example `S05E09-E10`, `S05E09-S05E10` or `5x09-5x10`. A season
+label alone cannot prove it covers the requested episodes. A
+combined video is accepted only if that range maps to consecutive episodes in
+one library season, in order. No filename can invent a missing catalog mapping.
 
 Every file must identify one requested episode or an exact uninterrupted range
 in the same canonical season. A combined file is stored once, with a shared

@@ -15,9 +15,9 @@ class SeasonPackTests(unittest.TestCase):
     def test_only_exact_single_season_identity(self):
         self.assertTrue(pack_identity('Fictional.Show.S01.COMPLETE.720p',self.unit))
         self.assertTrue(pack_identity('Fictional Show Season 1 720p',self.unit))
-        for direct in ('S01E01-E02','S01E01-02','S01E01E02'):
+        for direct in ('S01E01-E02','S01E01-02','S01E01E02','S01E01-S01E02','1x01-1x02'):
             self.assertTrue(pack_identity('Fictional.Show.'+direct+'.720p',self.unit))
-        for title in ('S01E01-E03','S01E01E03','S01E01-E02.S02','Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
+        for title in ('S01E01-S02E02','1x01-2x02','1x01-1x03','1x01-1x02.2x01','S01E01-E03','S01E01E03','S01E01-E02.S02','Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
             self.assertFalse(pack_identity(title,self.unit))
     def test_files_must_exactly_cover_requested_episodes(self):
         files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
@@ -26,6 +26,29 @@ class SeasonPackTests(unittest.TestCase):
         self.assertEqual(reconcile([double],self.unit),{1:double,2:double})
         for bad in (files[:1],files+[Path('Fictional.S01E03.mkv')],files+[files[0]],files[:1]+[Path('Fictional.S02E02.mkv')],[double,files[1]],[Path('Fictional.S01E01-E03.mkv')],[Path('Fictional.S01E01-E02-E03.mkv')],[Path('Fictional.S01E01-E02.S02E02.mkv')],files[:1]+[Path('Fictional.S01E02-03.mkv')]):
             with self.assertRaises(ValueError):reconcile(bad,self.unit)
+    def test_alternate_pack_requires_explicit_scope(self):
+        unit=copy.deepcopy(self.unit)
+        for index,row in enumerate(unit['_pack'],9):
+            row.update(_numberingScheme='alternate',scene={'season':5,'episode':index})
+        release='Fictional.Show.S05E09-E10.720p.WEB-DL'
+        self.assertTrue(pack_identity(release,unit))
+        for other in ('S05.COMPLETE','S05E09-E11','S01E01-E02','S05E09-E10.S06'):
+            self.assertFalse(pack_identity(f'Fictional.Show.{other}.720p',unit))
+        for spelling in ('S05E09-E10','S05E09-S05E10','5x09-5x10'):
+            file=Path('Fictional.Show.'+spelling+'.mkv')
+            self.assertEqual(reconcile([file],unit),{1:file,2:file})
+            self.assertTrue(pack_identity('Fictional.Show.'+spelling+'.720p',unit))
+        for changes in ({'episode':4},{'season':2}):
+            ambiguous=copy.deepcopy(unit);ambiguous['_pack'][1].update(changes)
+            self.assertTrue(pack_identity(release,ambiguous))
+            with self.assertRaisesRegex(ValueError,'consecutive'):reconcile([file],ambiguous)
+        reversed_order=copy.deepcopy(unit);reversed_order['_pack'][0]['episode']=2;reversed_order['_pack'][1]['episode']=1
+        with self.assertRaisesRegex(ValueError,'in order'):reconcile([file],reversed_order)
+        for scene in (None,{'season':5,'episode':9}):
+            ambiguous=copy.deepcopy(unit);ambiguous['_pack'][1]['scene']=scene
+            self.assertFalse(pack_identity(release,ambiguous))
+            with self.assertRaises(ValueError):reconcile([file],ambiguous)
+
     def test_single_episode_cannot_be_fulfilled_by_pack(self):
         item={'kind':'tv','title':'Fictional Show'};release={'title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}
         self.assertTrue(assess(release,item,self.unit)['eligible'])

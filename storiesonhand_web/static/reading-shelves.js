@@ -17,7 +17,9 @@ async function readingShelves(titleId, restoreId=null) {
       <details ${creating?'open':''}><summary>Create a shelf</summary><form data-shelf-create>
       <label>Shelf name<input required maxlength="64" name="name" autocomplete="off"></label>
       <button class="secondary" type="submit">Create shelf</button></form></details></div>
-      <div data-shelf-body></div><p role="status" data-shelf-status></p></section>`;
+      <div data-shelf-body></div><p role="status" data-shelf-status></p>
+      ${!titleId?'<details><summary>Find matching EPUBs for reading transfers</summary><form data-reader-match><p>Choose reading data from Stories on Hand or Grimmory. Add the EPUBs used in Grimmory to verify their contents. Only proposed matches are shown until you confirm.</p><label>Reading JSON files<input name="documents" type="file" accept=".json,application/json" multiple required></label><label>Original Grimmory EPUBs<input name="epubs" type="file" accept=".epub,application/epub+zip" multiple></label><button type="submit" class="secondary">Find exact editions</button><p role="status"></p><div data-reader-match-result></div></form></details>':''}</section>`;
+    if(!titleId)mountReaderMatch(root,active);
     const select = root.querySelector('[data-shelf-select]');
     const panel = root.querySelector('[data-shelf-body]');
     const status = root.querySelector('[data-shelf-status]');
@@ -51,6 +53,10 @@ async function readingShelves(titleId, restoreId=null) {
           ${local?`<p>${local} local-only title${local===1?' is':'s are'} excluded from export.</p>`:''}
           <label>Import a shelf file<input type="file" accept=".json,application/json" data-shelf-file></label>
           <button type="button" class="secondary" data-shelf-import hidden>Import matched titles</button></details>
+          <details><summary>Import Kavita reading lists</summary>
+          <p>Choose up to four Kavita CBL or JSON reading lists for this shelf. Review series matches before adding them. Shelves don’t preserve individual issues or reading order.</p>
+          <label>Kavita list files<input type="file" multiple accept=".cbl,.json,text/xml,application/json" data-cbl-file></label>
+          <div data-cbl-review aria-live="polite"></div></details>
           <details><summary>Bring titles from Mihon or Suwayomi</summary>
           <p>Choose a .tachibk backup. Your browser reads the file and sends supported series addresses to check for matches.</p>
           <label>Backup file<input type="file" accept=".tachibk,.gz" data-mihon-file></label><div data-mihon-review></div></details>
@@ -108,6 +114,47 @@ async function readingShelves(titleId, restoreId=null) {
           const result=await api(base+'/import',{method:'POST',body:{manifest,apply:true}});
           if(current())await load(`${result.additions} added · ${result.existing} already on shelf · ${result.unavailable} unavailable.`);
         });
+        const cbl=panel.querySelector('[data-cbl-file]'),cblReview=panel.querySelector('[data-cbl-review]');
+        let cblGeneration=0;
+        cbl.onchange=async()=>{
+          const generation=++cblGeneration;
+          const live=()=>current()&&generation===cblGeneration;
+          cblReview.replaceChildren();
+          const files=[...cbl.files];
+          if(!files.length)return;
+          try{
+            if(files.length>4||files.some(file=>file.size>32*1024))
+              throw new Error('Choose up to four Kavita reading lists under 32 KB each.');
+            const data=await Promise.all(files.map(file=>file.text()));
+            if(!live())return;
+            const result=await api(base+'/cbl',{method:'POST',body:{files:data}});
+            if(!live())return;
+            const seen=new Set();
+            const matched=result.entries.filter(row=>{
+              if(!row.match||seen.has(row.match.id))return false;
+              seen.add(row.match.id);return true;
+            });
+            const unmatched=result.entries.filter(row=>!row.match);
+            const details=row=>[row.sourceList,row.series,row.startYear?'Started '+row.startYear:'',row.volume?'Volume '+row.volume:'',row.issue?'Issue '+row.issue:''].filter(Boolean).join(' · ')||'Unnamed entry';
+            cblReview.innerHTML=`<p><strong>${escape(result.name)}</strong> · ${matched.length} distinct series to review · ${unmatched.length} entries without a unique match</p>
+              <div class="library-move-results">${matched.map(row=>`<label class="inline-check"><input type="checkbox" value="${Number(row.match.id)}" data-cbl-match>
+                <span><strong>${escape(row.match.title)}</strong><small>${escape(details(row))}</small></span></label>`).join('')}</div>
+              ${unmatched.length?`<details><summary>See unmatched entries</summary><ul>${unmatched.map(row=>`<li>${escape(details(row))}${row.ambiguous?' · More than one series matches':''}</li>`).join('')}</ul></details>`:''}
+              ${matched.length?'<button type="button" class="secondary" data-cbl-confirm disabled>Add selected series</button>':''}<p data-cbl-status role="status"></p>`;
+            const confirm=cblReview.querySelector('[data-cbl-confirm]');
+            if(!confirm)return;
+            const selected=()=>[...cblReview.querySelectorAll('[data-cbl-match]:checked')].map(input=>Number(input.value));
+            cblReview.onchange=()=>{confirm.disabled=!selected().length;};
+            confirm.onclick=async()=>{
+              if(!live()||!selected().length)return;
+              confirm.disabled=true;
+              try{
+                const done=await api(base+'/cbl',{method:'POST',body:{preview:result.preview,titles:selected()}});
+                if(live())await load(`${done.additions} added · ${done.existing} already on shelf · ${done.unavailable} no longer available.`);
+              }catch(error){if(live()){confirm.disabled=!selected().length;cblReview.querySelector('[data-cbl-status]').textContent=error.message;}}
+            };
+          }catch(error){if(live())cblReview.textContent=error.message;}
+        };
         const backup=panel.querySelector('[data-mihon-file]'),review=panel.querySelector('[data-mihon-review]');
         let backupGeneration=0,known=null;
         backup.onchange=async()=>{

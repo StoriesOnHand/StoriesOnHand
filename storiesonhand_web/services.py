@@ -176,13 +176,15 @@ class Services:
         category=2000 if kind=='movie' else 5000 if kind in ('tv','anime') else 3030 if kind=='audiobook' else 7020 if kind=='book' else 7030
         titles=list(dict.fromkeys([item['title'],*item.get('aliases',[])]))[:4]
         queries=[]
+        from storiesonhand_core.season_packs import search_range
+        pack_range=search_range(unit) if unit.get('_pack') else ''
         for title in titles:
             if not isinstance(title,str) or not normalize(title):continue
             suffix=f" S{unit['season']:02}E{unit['episode']:02}" if unit.get('episode') else (' '+str(item.get('originalYear') or item['year']) if kind=='movie' and item.get('year') else '')
             if unit.get('_pack'):
                 mapped=unit['_pack'];alternate=any(row.get('_numberingScheme')=='alternate' for row in mapped)
                 seasons=sorted({row['scene']['season'] if alternate and row.get('scene') else row['season'] for row in mapped if not alternate or row.get('scene')})
-                suffix=(' S'+str(seasons[0]).zfill(2)+('-S'+str(seasons[-1]).zfill(2) if len(seasons)>1 else '')) if seasons else ''
+                suffix=pack_range or ((' S'+str(seasons[0]).zfill(2)+('-S'+str(seasons[-1]).zfill(2) if len(seasons)>1 else '')) if seasons else '')
             elif unit.get('_numberingScheme')=='alternate':
                 suffix=f" S{unit['scene']['season']:02}E{unit['scene']['episode']:02}" if unit.get('scene') else ''
             if kind in ('book','audiobook') and item.get('authors'):
@@ -204,7 +206,7 @@ class Services:
             queries.insert(1,queries[0]+' '+LANGUAGES[preferred])
         queries=list(dict.fromkeys(queries))
         # Reserve the broad title even when aliases/language fill the budget.
-        fallback=item['title'] if kind=='movie' else None
+        fallback=item['title'] if kind=='movie' or unit.get('_pack') else None
         if fallback and fallback in queries:queries=[q for q in queries if q!=fallback][:3]+[fallback]
         else:queries=queries[:4]
         if not queries:raise ServiceError('A searchable catalog title is required.')

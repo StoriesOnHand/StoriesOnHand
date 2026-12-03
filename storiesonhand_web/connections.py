@@ -25,6 +25,8 @@ CONNECTIONS = {
     'hardcover': ('Hardcover', 'Catalogs', 'api_key'),
     'opensubtitles': ('OpenSubtitles', 'Subtitles', 'api_key'),
     'subdl': ('SubDL', 'Subtitles', 'api_key'),
+    'libretranslate': ('LibreTranslate', 'Subtitles', 'api_key'),
+    'speech': ('Speech transcription', 'Subtitles', 'api_key'),
     'plex': ('Plex', 'Accounts & libraries', 'api_key'),
     'emby': ('Emby', 'Accounts & libraries', 'api_key'),
     'jellyfin': ('Jellyfin', 'Accounts & libraries', 'api_key'),
@@ -72,6 +74,7 @@ class ConnectionSettings:
             fields={'url':current.get('url','')}
             if key in ('kavita','grimmory','audiobookshelf'):
                 fields['public_url']=current.get('public_url',current.get('url',''))
+            if key=='speech':fields['model']=current.get('model','whisper-1')
             if key=='grimmory':fields['username']=current.get('username','')
             if key=='qbittorrent':
                 fields['username']=current.get('username','')
@@ -84,7 +87,7 @@ class ConnectionSettings:
             items.append({'id':key,'name':name,'group':group,'fields':fields,'credentialField':secret,
                           'credentialConfigured':bool(secret and current.get(secret)),
                           'invitationLoggingSafe':current.get('invitation_logging_safe') is True if key=='kavita' else None,
-                          'configured':bool(current.get('url') and (not secret or current.get(secret)))})
+                          'configured':bool(current.get('url') and (not secret or key in ('libretranslate','speech') or current.get(secret)))})
         return items
 
     def candidate(self,key,body):
@@ -92,6 +95,7 @@ class ConnectionSettings:
         allowed={'url','username','credential','save_path'}
         if key in ('kavita','grimmory','audiobookshelf'):allowed.add('public_url')
         if key=='kavita':allowed.add('invitation_logging_safe')
+        if key=='speech':allowed.add('model')
         if key in ('sabnzbd','qbittorrent'):allowed.update(('remote_download_root','local_download_root'))
         if not isinstance(body,dict) or set(body)-allowed:raise ValueError('Check the connection fields.')
         url=valid_url(body.get('url',current.get('url','')))
@@ -103,11 +107,14 @@ class ConnectionSettings:
         if not isinstance(credential,str) or len(credential)>4096 or any(char in credential for char in ('\n','\r','\0')):
             raise ValueError('The connection credential is invalid.')
         # Blank means keep the existing credential only for the same destination.
-        if secret and url!=current.get('url','').rstrip('/') and not credential:
+        if secret and key not in ('libretranslate','speech') and url!=current.get('url','').rstrip('/') and not credential:
             raise ValueError('Enter the credential again when changing the server address.')
         candidate=dict(current,url=url)
-        if secret:candidate[secret]=credential or current.get(secret,'')
-        if secret and not candidate[secret]:raise ValueError('Enter the API key or password for this service.')
+        if secret:candidate[secret]=credential or (current.get(secret,'') if url==current.get('url','').rstrip('/') else '')
+        if secret and key not in ('libretranslate','speech') and not candidate[secret]:raise ValueError('Enter the API key or password for this service.')
+        if key=='speech':
+            from .speech_subtitles import model_id
+            candidate['model']=model_id(dict(model=body.get('model',current.get('model','whisper-1'))))
         if key=='hardcover':candidate['api_key']=candidate['api_key'].removeprefix('Bearer ').strip()
         if key in ('kavita','grimmory','audiobookshelf'):
             candidate['public_url']=valid_url(body.get('public_url',current.get('public_url',url)))
@@ -167,6 +174,14 @@ class ConnectionSettings:
             if key=='opensubtitles':
                 from .subtitle_providers import document,API
                 document('GET',API+'/subtitles',params={'imdb_id':1,'languages':'en','type':'movie'},headers={'Api-Key':value['api_key'],'User-Agent':'StoriesOnHand/0.3','Accept':'application/json'})
+                return {}
+            if key=='speech':
+                from .speech_subtitles import verify
+                verify(value)
+                return {}
+            if key=='libretranslate':
+                from .subtitle_translation import languages
+                languages(value)
                 return {}
             if key=='subdl':
                 from .subtitle_providers import document
@@ -253,7 +268,7 @@ class ConnectionSettings:
             elif key=='tmdb':updated['tmdb_key']=candidate['api_key']
             elif key=='hardcover':updated['hardcover_key']=candidate['api_key']
             else:
-                public={k:v for k,v in candidate.items() if k!='api_key' or key in ('kavita','opensubtitles','subdl','audiobookshelf')}
+                public={k:v for k,v in candidate.items() if k!='api_key' or key in ('kavita','opensubtitles','subdl','audiobookshelf','libretranslate','speech')}
                 public.setdefault('name',CONNECTIONS[key][0]);updated.setdefault('services',{})[key]=public
                 if key=='suwayomi':
                     updated['illustrated_sources']=verified['illustrated_sources']
