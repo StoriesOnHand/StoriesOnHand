@@ -53,9 +53,20 @@ let edge,ws;
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const origin='http://127.0.0.1:'+server.address().port;
- edge=spawn(browser,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--no-proxy-server','--remote-debugging-port=0','--autoplay-policy=no-user-gesture-required','--user-data-dir='+profile,origin+'/'],{stdio:'ignore',windowsHide:true});
+ edge=spawn(browser,['--headless=new','--disable-gpu','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--no-proxy-server','--remote-debugging-port=0','--autoplay-policy=no-user-gesture-required','--user-data-dir='+profile,origin+'/'],{stdio:['ignore','ignore','pipe'],windowsHide:true});
+ let startupError=null,stderr='';
+ edge.once('error',err=>{startupError=err.code||err.name;});
+ edge.stderr.on('data',chunk=>{stderr=(stderr+chunk.toString()).slice(-8192);});
  const address=path.join(profile,'DevToolsActivePort');
- for(let i=0;i<60&&!fs.existsSync(address);i++)await delay(150);
+ for(let i=0;i<160&&!fs.existsSync(address);i++){
+   if(startupError||edge.exitCode!==null||edge.signalCode!==null)break;
+   await delay(150);
+ }
+ if(!fs.existsSync(address)){
+   const hint=stderr.split(/\r?\n/).filter(line=>/fatal|zygote|profile singleton|sandbox|remote debugging/i.test(line))
+     .slice(-3).map(line=>line.replace(/https?:\/\/[^\s]+/g,'<url>').slice(0,240)).join(' | ');
+   throw Error('Chromium did not open its test port. Exit '+(startupError??edge.exitCode??edge.signalCode??'pending')+(hint?' · '+hint:''));
+ }
  const port=parseInt(fs.readFileSync(address,'utf8'));
  let tab;
  for(let i=0;i<60;i++){
