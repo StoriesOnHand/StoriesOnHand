@@ -1,6 +1,7 @@
 """Run the actual client adapters and import worker against loopback-only fixtures."""
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs,urlsplit
@@ -28,6 +29,7 @@ class LocalClients:
         self.sab_id='fictional-file'
         self.qb_tag='gather-11'
         self.reads=[];self.writes=[]
+        self.chapter_archive=b''
         fixture=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*_):
@@ -39,7 +41,14 @@ class LocalClients:
                 self.wfile.write(data if isinstance(data,bytes) else json.dumps(data).encode())
 
             def do_POST(self):
-                values=parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())
+                body=self.rfile.read(int(self.headers['Content-Length']))
+                if self.path=='/api/graphql':
+                    chapter=json.loads(body)['variables']['id']
+                    fixture.reads.append(('chapter',chapter))
+                    self.send({'data':{'chapter':{'id':chapter+1 if fixture.phase=='wrong' else chapter,
+                               'isDownloaded':fixture.phase!='busy','pageCount':1}}})
+                    return
+                values=parse_qs(body.decode())
                 if self.path=='/api/v2/auth/login':
                     self.send(b'Ok.');return
                 mode=values.get('mode',[''])[0]
@@ -58,6 +67,10 @@ class LocalClients:
 
             def do_GET(self):
                 url=urlsplit(self.path)
+                if url.path=='/api/v1/chapter/7/download':
+                    fixture.reads.append(('archive',7))
+                    self.send(fixture.chapter_archive)
+                    return
                 if url.path!='/api/v2/torrents/info':
                     self.send({},404);return
                 fixture.reads.append(('qb',parse_qs(url.query)))
@@ -72,6 +85,7 @@ class LocalClients:
         self.thread=Thread(target=self.server.serve_forever,daemon=True)
         self.thread.start()
         url=f'http://127.0.0.1:{self.server.server_port}'
+        self.url=url
         self.config={'sabnzbd':{'url':url,'api_key':'fictional-placeholder'},
                      'qbittorrent':{'url':url,'username':'fixture','password':'fictional-placeholder'}}
 
@@ -115,6 +129,48 @@ class DownloadAdapterTests(unittest.TestCase):
             result=self.service.progress(identity)
             self.assertEqual(result['state'],'blocked')
             self.assertNotIn('path',result)
+
+    def test_completed_suwayomi_chapter_recovers_only_its_own_archive(self):
+        with BytesIO() as image_bytes,BytesIO() as archive_bytes:
+            Image.new('RGB',(60,80),'green').save(image_bytes,format='JPEG')
+            page=image_bytes.getvalue()
+            with ZipFile(archive_bytes,'w') as archive:archive.writestr('001.jpg',page)
+            self.clients.chapter_archive=archive_bytes.getvalue()
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path);dest=root/'test-library';dest.mkdir()
+            config={'data_dir':path,'services':{'suwayomi':{'url':self.clients.url}},
+                    'engine':{'test_library':str(dest)}}
+            with closing(sqlite3.connect(root/'gather.sqlite3')) as seed:Library(seed)
+            engine=Engine(config,None)
+            with closing(engine.connection()) as db:
+                library=Library(db);jobs=Jobs(db)
+                item={'title':'Fictional Manga','kind':'manga','destination':'Manga','language':'en',
+                      'provider':'suwayomi','providerId':'1','ref':'suwayomi:manga:1'}
+                catalog=library.catalog(kind='manga',provider='suwayomi',provider_id='1',title=item['title'],metadata=item)
+                request=library.request(Principal(1,True),catalog)
+                job=jobs.enqueue(request,catalog,{'key':'chapter:7','number':1,'chapterId':7})
+                def load():return db.execute('SELECT * FROM acquisition_job WHERE id=?',(job,)).fetchone()
+                jobs.update(job,state='downloading',client_id='suwayomi:7')
+                with patch.object(Services,'submit') as submit,patch.object(Services,'search') as search:
+                    for phase in ('busy','wrong'):
+                        self.clients.phase=phase;engine.poll(db,load())
+                        self.assertEqual(load()['state'],'downloading')
+                        self.assertEqual(list(dest.rglob('*.cbz')),[])
+                        self.assertNotIn(('archive',7),self.clients.reads)
+                    self.clients.phase='done'
+                    jobs.update(job,state='downloading',client_id='suwayomi:8')
+                    engine.poll(db,load())
+                    self.assertEqual(load()['state'],'blocked')
+                    self.assertNotIn(('archive',7),self.clients.reads)
+                    jobs.update(job,state='downloading',client_id='suwayomi:7')
+                    restarted=Engine(config,None)
+                    restarted.poll(db,load())
+                    self.assertEqual(load()['state'],'available',load()['message'])
+                    [file]=list(dest.rglob('*.cbz'))
+                    with ZipFile(file) as archive:self.assertEqual(archive.read('001.jpg'),page)
+                    restarted.poll(db,load())
+                    self.assertEqual(self.clients.reads.count(('archive',7)),1)
+                    submit.assert_not_called();search.assert_not_called()
 
     def test_suwayomi_has_to_confirm_the_exact_downloaded_chapter(self):
         for payload in ({'id':2,'isDownloaded':True},{'id':1,'isDownloaded':'false'},{}):

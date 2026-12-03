@@ -1148,6 +1148,9 @@ class Engine:
 
     def import_chapter(self,job,source,item,*,cancelled=None,publication_guard=None):
         delivery=LibraryDelivery(self.config);root=delivery.root;unit=json.loads(job['unit'])
+        if not unit.get('_native') and (type(unit.get('chapterId')) is not int or unit['chapterId']<=0
+                or source!='suwayomi:'+str(unit['chapterId'])):
+            raise ServiceError('The completed chapter does not match the requested chapter. No file was imported.')
         folder=delivery.destination(item,dict(job),chapter=True);folder.mkdir(parents=True,exist_ok=True)
         target=folder/('Chapter '+str(unit['number']).zfill(6)+' - '+str(unit['chapterId'])+'.cbz')
         if target.exists():
