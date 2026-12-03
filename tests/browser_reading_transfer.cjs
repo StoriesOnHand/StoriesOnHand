@@ -104,3 +104,16 @@ test('batch confirmation sends only the reviewed edition and document',async()=>
   assert.deepEqual(ctx.written[1],['/api/reading/edition-transfer/batch',{items:[{catalogId:51,edition:'a'.repeat(64),
     bundle:{format:'grimmory-notebook-markdown-v1',markdown:'# Fixture notes'},preview:'fixture-token'}]}]);
 });
+
+test('automatic Grimmory matching sends only normalized reading fields and the EPUB digest',async()=>{
+  const files=[{name:'Fixture.epub',size:3,arrayBuffer:async()=>new Uint8Array([97,98,99]).buffer}];
+  const raw={metadata:{title:'Fixture book'},primaryFile:{bookType:'EPUB',fileName:'Fixture.epub',filePath:'/fictional/original'},
+    epubProgress:{href:'ch2.xhtml#chapter'},shelves:[{name:'Fixture shelf',ownerId:999}]};
+  const vmContext={crypto:webcrypto,window:{addEventListener(){}},document:{addEventListener(){}}};
+  vm.runInNewContext(script,vmContext);
+  const input={text:async()=>JSON.stringify(raw)};
+  const result=JSON.parse(JSON.stringify(await vmContext.readerMatchEntry(input,files)));
+  assert.deepEqual(result,{title:'Fixture book',bundle:{format:'grimmory-epub-details-v1',
+    sha256:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',href:'ch2.xhtml',cfi:'',shelves:['Fixture shelf']}});
+  await assert.rejects(()=>vmContext.readerMatchEntry(input,[...files,...files]),/Select one original EPUB/);
+});

@@ -17,7 +17,9 @@ async function readingShelves(titleId, restoreId=null) {
       <details ${creating?'open':''}><summary>Create a shelf</summary><form data-shelf-create>
       <label>Shelf name<input required maxlength="64" name="name" autocomplete="off"></label>
       <button class="secondary" type="submit">Create shelf</button></form></details></div>
-      <div data-shelf-body></div><p role="status" data-shelf-status></p></section>`;
+      <div data-shelf-body></div><p role="status" data-shelf-status></p>
+      ${!titleId?'<details><summary>Find matching EPUBs for reading transfers</summary><form data-reader-match><p>Choose reading data from Stories on Hand or Grimmory. Add the EPUBs used in Grimmory to verify their contents. Only proposed matches are shown until you confirm.</p><label>Reading JSON files<input name="documents" type="file" accept=".json,application/json" multiple required></label><label>Original Grimmory EPUBs<input name="epubs" type="file" accept=".epub,application/epub+zip" multiple></label><button type="submit" class="secondary">Find exact editions</button><p role="status"></p><div data-reader-match-result></div></form></details>':''}</section>`;
+    if(!titleId)mountReaderMatch(root,active);
     const select = root.querySelector('[data-shelf-select]');
     const panel = root.querySelector('[data-shelf-body]');
     const status = root.querySelector('[data-shelf-status]');

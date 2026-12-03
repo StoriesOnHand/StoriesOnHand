@@ -5,6 +5,7 @@ import json
 import os
 import posixpath
 import re
+import threading
 
 from flask import Blueprint, jsonify, request
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -12,8 +13,8 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from storiesonhand_core.book_annotations import text as note_text
 from storiesonhand_core.privileges import active
 from . import book_reader
-from .reading_shelves import LIMIT as SHELF_LIMIT, VisibleTitles
-from .reading_transfer import HEX, edition_digest
+from .reading_shelves import LIMIT as SHELF_LIMIT, VisibleTitles, valid_ref
+from .reading_transfer import HEX, MAX_TRANSFER_FILE, edition_digest
 
 
 FORMAT = 'storiesonhand-epub-library-v1'
@@ -66,7 +67,7 @@ def document(value):
         if not href and not cfi and not names:
             raise ValueError('This book has no named shelves or supported EPUB section to import.')
         return {'format':GRIMMORY,'sha256':sha,'href':href,'cfi':cfi,'shelves':names}
-    if (set(value)-{'notebooks'}!={'format','sha256','position','annotations','shelves'} or value.get('format')!=FORMAT
+    if (set(value)-{'notebooks','bookTitle','bookRef'}!={'format','sha256','position','annotations','shelves'} or value.get('format')!=FORMAT
             or not isinstance(value['sha256'],str) or not HEX.fullmatch(value['sha256'])):
         raise ValueError('Choose a Stories on Hand EPUB data file or a Grimmory Notebook export.')
     position=None if value['position'] is None else validate_position(value['position'])
@@ -224,6 +225,109 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
                 raise ValueError('The EPUB changed after preview.')
         return changes(connection,scope,data,apply=True,section=review[5] if data['format']==GRIMMORY else None)
 
+    def preview(connection,scope,data,location,*,hashed=None):
+        _,identity,edition=scope
+        external=data['format']==NOTEBOOK
+        grimmory=data['format']==GRIMMORY
+        section=None
+        if external:
+            with book_reader.open_book(*location,edition) as stream:stamp=os.fstat(stream.fileno()).st_ctime_ns
+        else:
+            content_hash,stamp=hashed or edition_digest(location,edition)
+            if content_hash!=data['sha256']:
+                raise ValueError('This data belongs to a different EPUB edition.')
+            with book_reader.open_archive(location,edition) as archive:
+                if grimmory:
+                    section=grimmory_section(archive,data['href'],data['cfi'])
+                    if section is None and not data['shelves']:
+                        raise ValueError('The Grimmory location did not match one readable EPUB section.')
+                else:
+                    chapters=len(book_reader.spine(archive))
+                    if any(row['chapter']>=chapters for row in [*data['annotations'],data['position'] or {'chapter':0}]):
+                        raise ValueError('The data contains a section outside this edition.')
+        _,item,checked=target(identity,edition)
+        with book_reader.open_book(*checked,edition) as stream:
+            if os.fstat(stream.fileno()).st_ctime_ns!=stamp:raise ValueError('The EPUB changed during review.')
+        return dict(title=item['title'],external=external,grimmory=grimmory,
+                    shelfNames=data['shelves'] if grimmory else [],
+                    **changes(connection,scope,data,section=section),
+                    preview=sign.dumps([*scope,fingerprint(data),stamp,section]))
+
+    match_slot=threading.BoundedSemaphore(1)
+
+    @routes.post('/api/reading/edition-transfer/match')
+    @authenticated
+    def transfer_match():
+        principal=account()
+        body=request.get_json(silent=True)
+        if (not isinstance(body,dict) or set(body)!={'items'} or not isinstance(body['items'],list)
+                or not 1<=len(body['items'])<=BATCH_ITEMS):
+            raise ValueError('Choose one to eight EPUB transfers.')
+        entries=[]
+        for row in body['items']:
+            if not isinstance(row,dict) or set(row)-{'ref'}!={'title','bundle'}:
+                raise ValueError('Each transfer needs a book title and reading data.')
+            title,ref=row['title'],row.get('ref')
+            if (not isinstance(title,str) or not 1<=len(title.strip())<=300 or not title.isprintable()
+                    or (ref is not None and (not valid_ref(ref) or ref.split(':',2)[1]!='book'))):
+                raise ValueError('Use a book title and a supported catalog reference.')
+            data=document(row['bundle'])
+            if data['format'] not in (FORMAT,GRIMMORY):
+                raise ValueError('Automatic matching requires the original EPUB fingerprint.')
+            entries.append((title.strip(),ref,data))
+        if not match_slot.acquire(blocking=False):
+            return jsonify(message='Another reader match is running. Try again shortly.'),429
+        try:
+            connection=db()
+            budget=256*1024*1024;cache={};attempts=0;results=[]
+            for title,ref,data in entries:
+                ids=[]
+                if ref:
+                    provider,kind,key=ref.split(':',2)
+                    ids=[row[0] for row in connection.execute('SELECT id FROM catalog WHERE provider=? AND kind=? AND provider_id=?',
+                                                            (provider,kind,key))]
+                if not ids:
+                    ids=[row[0] for row in connection.execute(
+                        "SELECT id FROM catalog WHERE kind='book' AND title COLLATE NOCASE=? ORDER BY id LIMIT 6",(title,))]
+                matches=[];incomplete=len(ids)>5
+                for identity in ids[:5]:
+                    if incomplete:break
+                    try:item=catalog_item(identity)
+                    except (ValueError,PermissionError):continue
+                    candidates=book_reader.candidates(config,inventory,connection,identity,item,principal,limit=13)
+                    if len(candidates)>12:
+                        incomplete=True;break
+                    for edition,location in candidates.items():
+                        if edition not in cache:
+                            if attempts>=48:
+                                incomplete=True;break
+                            attempts+=1
+                            try:
+                                size=(location[0]/location[1]).stat().st_size
+                                if not 0<size<=MAX_TRANSFER_FILE:
+                                    incomplete=True;break
+                                if size>budget:
+                                    incomplete=True;break
+                                budget-=size
+                                cache[edition]=edition_digest(location,edition,max_bytes=size)
+                            except book_reader.READ_ERRORS:
+                                incomplete=True;break
+                        checked=cache[edition]
+                        if checked[0]==data['sha256']:
+                            matches.append((identity,edition,location,checked))
+                if incomplete or len(matches)!=1:
+                    reason='review-required' if incomplete or matches else 'no-exact-edition'
+                    results.append({'matched':False,'reason':reason})
+                    continue
+                identity,edition,location,checked=matches[0]
+                try:
+                    info=preview(connection,(principal.id,identity,edition),data,location,hashed=checked)
+                except book_reader.READ_ERRORS:
+                    results.append({'matched':False,'reason':'review-required'});continue
+                results.append(dict(matched=True,catalogId=identity,edition=edition,**info))
+            return jsonify(items=results)
+        finally:match_slot.release()
+
     @routes.post('/api/reading/edition-transfer/batch')
     @authenticated
     def transfer_batch():
@@ -274,6 +378,8 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
                     WHERE owner_id=? AND catalog_id=? AND edition=? ORDER BY id''',scope)]
             payload=document(dict(format=FORMAT,sha256=digest,position=dict(current) if current else None,
                                   annotations=entries,shelves=names,notebooks=notes))
+            payload['bookTitle']=item['title'][:300]
+            if valid_ref(item.get('ref')):payload['bookRef']=item['ref']
             response=jsonify(payload)
             if response.calculate_content_length()>MAX_BYTES-4096:
                 raise ValueError('This bundle is too large to transfer as one file.')
@@ -281,32 +387,9 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
         body=request.get_json(silent=True)
         if not isinstance(body,dict) or set(body) not in ({'bundle'},{'bundle','preview'}):
             raise ValueError('Preview a reading bundle before importing.')
-        data=document(body['bundle']);digest=fingerprint(data)
-        external=data['format']==NOTEBOOK
-        grimmory=data['format']==GRIMMORY
-
+        data=document(body['bundle'])
         if 'preview' not in body:
-            section=None
-            if external:
-                with book_reader.open_book(*location,edition) as stream:stamp=os.fstat(stream.fileno()).st_ctime_ns
-            else:
-                content_hash,stamp=edition_digest(location,edition)
-                if content_hash!=data['sha256']:
-                    raise ValueError('This data belongs to a different EPUB edition.')
-                with book_reader.open_archive(location,edition) as archive:
-                    if grimmory:
-                        section=grimmory_section(archive,data['href'],data['cfi'])
-                        if section is None and not data['shelves']:
-                            raise ValueError('The Grimmory location did not match one readable EPUB section.')
-                    else:
-                        chapters=len(book_reader.spine(archive))
-                        if any(row['chapter']>=chapters for row in [*data['annotations'],data['position'] or {'chapter':0}]):
-                            raise ValueError('The data contains a section outside this edition.')
-            target(identity,edition)
-            return jsonify(title=item['title'],external=external,grimmory=grimmory,
-                           shelfNames=data['shelves'] if grimmory else [],
-                           **changes(connection,scope,data,section=section),preview=sign.dumps([*scope,digest,stamp,section]))
-
+            return jsonify(preview(connection,scope,data,location))
         review=verified_preview(scope,data,body['preview'])
         with connection:
             connection.execute('BEGIN IMMEDIATE')

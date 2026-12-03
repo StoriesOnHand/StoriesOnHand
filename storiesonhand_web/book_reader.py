@@ -26,10 +26,10 @@ MAX_IMAGE = 12 * 1024 * 1024
 MAX_IMAGE_PIXELS = 8_000_000
 RASTER_TYPES = {'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/webp': 'WEBP', 'image/gif': 'GIF'}
 ROOTS = {'existing_root': '/existing', 'library_root': '/library', 'test_library': '/testing'}
-def candidates(config, inventory, db, identity, item, principal):
+def candidates(config, inventory, db, identity, item, principal, *, limit=12):
     if item['kind'] != 'book':
         return {}
-    return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',))
+    return reading_candidates(config, inventory, db, identity, item, principal, ('.epub',), limit=limit)
 
 
 def reading_candidates(config, inventory, db, identity, item, principal, extensions, *, max_size=MAX_BOOK, format_limits=None, limit=12, recordings=None):

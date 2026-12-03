@@ -170,3 +170,93 @@ document.addEventListener('click',async event=>{
   }catch(error){if(current())status.textContent=error.message;}
   finally{if(form.isConnected&&state.authEpoch===epoch)button.disabled=false;}
 });
+
+async function readerMatchEntry(file,epubs){
+  const data=JSON.parse(await file.text());
+  if(data?.format==='storiesonhand-epub-library-v1'&&typeof data.bookTitle==='string'){
+    const {bookTitle,bookRef,...bundle}=data;
+    return {title:bookTitle,...(bookRef?{ref:bookRef}:{}),bundle};
+  }
+  if(!data?.format&&data?.primaryFile?.bookType==='EPUB'){
+    const title=data.metadata?.title||data.title;
+    const basename=data.primaryFile.fileName;
+    if(typeof title!=='string'||typeof basename!=='string'||!/^[^/\\]+\.epub$/i.test(basename))throw Error('No unambiguous title and EPUB filename were found.');
+    const originals=epubs.filter(book=>book.name.toLowerCase()===basename.toLowerCase());
+    if(originals.length!==1||!originals[0].size||originals[0].size>128*1024*1024)
+      throw Error('Select one original EPUB with the filename recorded by Grimmory.');
+    if(!globalThis.crypto?.subtle)throw Error('Open Stories on Hand over HTTPS to check EPUB files.');
+    const bytes=await crypto.subtle.digest('SHA-256',await originals[0].arrayBuffer());
+    const hash=Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('');
+    const href=data.epubProgress?.href;
+    const relative=typeof href==='string'&&!/^[\s/]|[:?\\]/u.test(href)?href.split('#',1)[0]:'';
+    const cfi=typeof data.epubProgress?.cfi==='string'?
+      /^epubcfi\((\/6\/[1-9][0-9]{0,4}(?:\[[\w.:-]{1,128}\])?)!/.exec(data.epubProgress.cfi)?.[1]:'';
+    const shelves=Array.isArray(data.shelves)?data.shelves.map(s=>s?.name).filter(n=>typeof n==='string'):[];
+    if(!relative&&!cfi&&!shelves.length)throw Error('This file has no supported location or shelves to move.');
+    return {title,bundle:{format:'grimmory-epub-details-v1',sha256:hash,href:relative,cfi:cfi||'',shelves}};
+  }
+  throw Error('Choose a newly exported Stories on Hand EPUB bundle or Grimmory book details JSON.');
+}
+
+function mountReaderMatch(root,active){
+  const form=root.querySelector('[data-reader-match]');
+  if(!form)return;
+  const status=form.querySelector('[role=status]'),choices=form.querySelector('[data-reader-match-result]');
+  const preview=form.querySelector('button');
+  let generation=0;
+  form.addEventListener('change',()=>{generation++;choices.replaceChildren();status.textContent='';});
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(!active()||state.demo)return;
+    const version=++generation,current=()=>active()&&form.isConnected&&version===generation;
+    const documents=[...form.elements.documents.files],books=[...form.elements.epubs.files];
+    choices.replaceChildren();
+    if(!documents.length||documents.length>8||documents.some(file=>file.size>188*1024)
+      ||books.length>8||books.reduce((size,file)=>size+file.size,0)>256*1024*1024){
+      status.textContent='Choose up to eight JSON files and up to 256 MiB of EPUBs.';return;
+    }
+    preview.disabled=true;status.textContent='Checking exact editions…';
+    try{
+      const entries=[],skipped=[];
+      for(const file of documents){
+        try{entries.push(await readerMatchEntry(file,books));}
+        catch(error){skipped.push(file.name+' · '+error.message);}
+        if(!current())return;
+      }
+      if(!entries.length){status.textContent=skipped.join(' | ');return;}
+      const encoded=new TextEncoder().encode(JSON.stringify({items:entries})).length;
+      if(encoded>480*1024)throw Error('This preview is too large. Select a smaller batch.');
+      const result=await api('/api/reading/edition-transfer/match',{method:'POST',body:{items:entries}});
+      if(!current())return;
+      const used=new Set(),matched=[];
+      result.items.forEach((row,index)=>{
+        if(!row.matched){skipped.push(entries[index].title+' · '+(row.reason==='review-required'?'Needs manual edition review':'No readable exact edition'));return;}
+        const key=row.catalogId+'/'+row.edition;
+        if(used.has(key)){skipped.push(entries[index].title+' · Duplicate edition, review separately');return;}
+        used.add(key);
+        matched.push({row,bundle:entries[index].bundle});
+      });
+      choices.innerHTML=`<p>${matched.length} exact editions to review</p>
+        ${matched.map(({row},index)=>`<label class="inline-check"><input type="checkbox" value="${index}" data-reader-selected>
+          <span><strong>${escape(row.title)}</strong><br>${row.positionSaved?'Add reading position. ':row.positionKept?'Keep current position. ':''}${Number(row.shelvesAdded||0)} shelves · ${Number(row.annotationsAdded||0)} notes or bookmarks</span></label>`).join('')}
+        ${skipped.length?`<details><summary>${skipped.length} not selected</summary><ul>${skipped.map(reason=>`<li>${escape(reason)}</li>`).join('')}</ul></details>`:''}
+        ${matched.length?'<button type="button" class="primary" data-reader-apply disabled>Import selected editions</button>':''}`;
+      const apply=choices.querySelector('[data-reader-apply]');
+      status.textContent=matched.length?'Select the reviewed editions to import.':'No exact editions could be selected.';
+      if(!apply)return;
+      const selected=()=>[...choices.querySelectorAll('[data-reader-selected]:checked')].map(input=>matched[Number(input.value)]);
+      choices.onchange=()=>{apply.disabled=!selected().length;};
+      apply.onclick=async()=>{
+        if(!current()||!selected().length)return;
+        const items=selected().map(({row,bundle})=>({catalogId:row.catalogId,edition:row.edition,preview:row.preview,bundle}));
+        apply.disabled=true;
+        try{
+          const done=await api('/api/reading/edition-transfer/batch',{method:'POST',body:{items}});
+          if(!current())return;
+          choices.replaceChildren();status.textContent=`Imported reading data for ${done.items.length} reviewed editions.`;
+        }catch(error){if(current()){status.textContent=error.message;apply.disabled=false;}}
+      };
+    }catch(error){if(current())status.textContent=error.message;}
+    finally{if(active()&&form.isConnected)preview.disabled=false;}
+  };
+}
