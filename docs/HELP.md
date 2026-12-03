@@ -1021,7 +1021,8 @@ bookmark **Offline audiobooks** before disconnecting. The browser can store
 up to 24 parts, 256 MiB per part and 512 MiB total, subject to its storage quota.
 Offline playback uses the saved file, not a live connection. After reconnecting,
 open Stories on Hand and choose **Sync offline progress** in the account menu.
-A more recent position from another player is never overwritten. Remove saved
+A more recent position from another player is never overwritten. Use **Resolve
+offline progress conflicts** if you choose to keep the server positions. Remove saved
 parts to free space. Signing out through the app or switching accounts clears
 the browser's saved audio. While the device is disconnected, the server cannot
 revoke a copy already saved there. Do not use this on a shared browser profile.

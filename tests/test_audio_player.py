@@ -98,7 +98,8 @@ class NativeAudioTests(unittest.TestCase):
             self.assertIn("media-src 'self' blob:",shell.headers['Content-Security-Policy'])
         with visitor.get('/offline-audiobooks/worker.js',base_url=self.url) as worker:
             self.assertEqual(worker.status_code,200)
-            self.assertIn(b'storiesonhand-offline-player',worker.data)
+            self.assertRegex(worker.data,rb'storiesonhand-offline-player-[a-f0-9]{16}')
+            self.assertNotIn(b'ASSET_REVISION',worker.data)
         self.assertEqual(visitor.get(self.endpoint+'/stream?offline=1',base_url=self.url).status_code,401)
         with self.get(self.endpoint+'/stream?offline=1') as data:
             self.assertEqual(data.headers['X-SOH-Audio-Owner'],'1')

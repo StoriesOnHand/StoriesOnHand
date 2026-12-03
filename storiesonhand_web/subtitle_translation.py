@@ -1,11 +1,9 @@
 """Opt-in text-only caption translation through an administrator's LibreTranslate."""
 import json
 import re
-import time
-
-import requests
 
 from .addresses import valid_url
+from .caption_provider_io import fetch
 from .services import ServiceError
 
 LANGUAGE=re.compile(r'[a-z]{2,3}(?:-[a-z0-9]{2,8})?',re.ASCII)
@@ -18,19 +16,9 @@ def call(settings,method,path,*,payload=None):
         raise ValueError('Connect your LibreTranslate instance under Connections first.')
     base=valid_url(settings['url'])
     try:
-        deadline=time.monotonic()+22
-        with requests.Session() as client:
-            client.trust_env=False
-            with client.request(method,base+path,json=payload,timeout=(3,18),
-                                allow_redirects=False,stream=True,headers={'Accept':'application/json'}) as response:
-                if response.status_code!=200:raise ServiceError('The translator rejected this request. Check its languages, limits and access.')
-                data=bytearray()
-                for block in response.iter_content(8192):
-                    data.extend(block)
-                    if len(data)>150000 or time.monotonic()>deadline:raise ServiceError('The translator returned too much data.')
-                return json.loads(data)
-    except (requests.RequestException,ValueError,RecursionError):
-        raise ServiceError('The configured translator did not return a valid response.') from None
+        return json.loads(fetch(method,base+path,payload=payload,headers={'Accept':'application/json'},
+                                timeout=22,limit=150000))
+    except (ValueError,RecursionError):raise ServiceError('The configured translator did not return valid JSON.') from None
 
 
 def languages(settings):

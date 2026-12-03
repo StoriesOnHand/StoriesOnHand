@@ -51,7 +51,7 @@ async function load(){
   status(rows.length?'Select a saved part. Progress stays on this device until you sync it.':'No audiobooks are saved on this browser.');
   for(const row of rows){
     const card=document.createElement('article'),label=document.createElement('strong'),selection=document.createElement('button'),remove=document.createElement('button');
-    label.textContent=row.title+' · '+row.label+(row.dirty?' · Unsynced':'');
+    label.textContent=row.title+' · '+row.label+(row.conflict?' · Sync conflict':row.dirty?' · Unsynced':'');
     selection.textContent='Play saved part';selection.onclick=()=>play(row.key).catch(()=>status('This offline part could not be opened.'));
     remove.textContent='Remove';remove.onclick=async()=>{
       if(!window.confirm('Remove this saved part? Any progress not synced will be lost.'))return;

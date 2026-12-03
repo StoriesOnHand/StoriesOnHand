@@ -1,38 +1,26 @@
 """Speech-to-SRT for a checked short clip and a configured compatible endpoint."""
 import json
+from io import BytesIO
 import re
-import time
-
-import requests
+import wave
 from .addresses import valid_url
+from .caption_provider_io import fetch
 from .embedded_subtitles import INPUT,run_media
 from .services import ServiceError
 from .subtitle_providers import MAX_FILE,SubtitleProviderError,clean_srt
 
 MODEL=re.compile(r'[a-zA-Z0-9_.:/-]{1,120}',re.ASCII)
-MAX_AUDIO=1_300_000
+SAMPLE_RATE=16000
+MAX_AUDIO=120*SAMPLE_RATE*2
 
 
-def request(settings,method,path,**kwargs):
+def request(settings,method,path,*,data=None,files=None):
     if not settings.get('url'):raise ValueError('Connect an SRT-capable speech server under Connections first.')
     base=valid_url(settings['url'])
     headers={}
     if settings.get('api_key'):headers['Authorization']='Bearer '+settings['api_key']
-    try:
-        with requests.Session() as client:
-            client.trust_env=False
-            deadline=time.monotonic()+55
-            with client.request(method,base+path,headers=headers,allow_redirects=False,
-                                stream=True,timeout=(3,50),**kwargs) as response:
-                if response.status_code!=200:raise ServiceError('The speech server did not accept the request. Check the model and service.')
-                data=bytearray()
-                for block in response.iter_content(16384):
-                    data.extend(block)
-                    if len(data)>MAX_FILE or time.monotonic()>deadline:
-                        raise ServiceError('The speech server exceeded the response limit.')
-                return bytes(data)
-    except requests.RequestException:
-        raise ServiceError('The speech server could not be reached or exceeded its time limit.') from None
+    return fetch(method,base+path,headers=headers,form=data,audio=files['file'][1] if files else None,
+                 timeout=55,limit=MAX_FILE)
 
 
 def model_id(settings):
@@ -67,11 +55,16 @@ def audio_tracks(video):
 
 def audio_clip(video,index,start,seconds):
     command=['ffmpeg','-v','error','-nostdin','-threads','1',*INPUT,'-ss',str(start),'-i','fd:',
-             '-map',f'0:{index}','-vn','-sn','-dn','-t',str(seconds),'-ac','1','-ar','16000',
-             '-map_metadata','-1','-c:a','libmp3lame','-b:a','64k','-fs',str(MAX_AUDIO+1),'-f','mp3','pipe:1']
-    clip=run_media(command,video,MAX_AUDIO,22)
-    if len(clip)<256:raise ValueError('No audio was available within that clip.')
-    return clip
+             '-map',f'0:{index}','-vn','-sn','-dn','-t',str(seconds),'-ac','1','-ar',str(SAMPLE_RATE),
+             '-af','aresample=async=1:first_pts=0','-map_metadata','-1','-c:a','pcm_s16le',
+             '-fs',str(MAX_AUDIO+1),'-f','s16le','pipe:1']
+    pcm=run_media(command,video,MAX_AUDIO,22)
+    if len(pcm)<256 or len(pcm)%2:raise ValueError('No usable audio was available within that clip.')
+    with BytesIO() as output:
+        with wave.open(output,'wb') as pcm_file:
+            pcm_file.setparams((1,2,SAMPLE_RATE,0,'NONE','not compressed'))
+            pcm_file.writeframes(pcm)
+        return output.getvalue()
 
 
 def offset_subtitles(content,start,seconds):
@@ -97,5 +90,7 @@ def transcribe(settings,clip,start,seconds,language):
     fields={'model':model_id(settings),'response_format':'srt'}
     if language:fields['language']=language
     result=request(settings,'POST','/audio/transcriptions',data=fields,
-                   files={'file':('speech-clip.mp3',clip,'audio/mpeg')})
-    return offset_subtitles(result,start,seconds)
+                   files={'file':('speech-clip.wav',clip,'audio/wav')})
+    with wave.open(BytesIO(clip),'rb') as frames:
+        duration=min(seconds,frames.getnframes()/frames.getframerate())
+    return offset_subtitles(result,start,duration)
