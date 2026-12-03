@@ -20,6 +20,7 @@ async function mountSubtitles(main,id){
     }
     if(!current())return;
     root.innerHTML=`${demo?'<p class="settings-note">Fictional, read-only demo. Provider access and file changes are disabled.</p>':''}${titleEndpoint?`<h3>${escape(settings.title||'Title preferences')}</h3><p class="subtle">Applies to this title only. Automatic searches also require the server setting.</p>`: ''}<form id="subtitle-preferences" class="setup-panel subtitle-preferences"><div class="panel-body subtitle-preference-body"><label class="subtitle-option"><input type="checkbox" name="enabled" ${settings.enabled?'checked':''} ${disabled}><span><strong>Find missing subtitles automatically</strong><small>Only exact file or release matches download automatically. Other results wait for your review.</small></span></label><fieldset class="subtitle-language-picker"><legend>Subtitle languages</legend><div class="subtitle-language-heading"><p id="subtitle-language-count" role="status"></p><button type="button" class="text-button" id="subtitle-language-refresh" ${disabled}>Refresh list</button></div><div id="subtitle-selected-languages" class="subtitle-language-chips" aria-label="Selected subtitle languages"></div><label class="subtitle-language-search"><span class="sr-only">Search subtitle languages</span><input type="search" id="subtitle-language-search" placeholder="Search languages…" autocomplete="off" aria-controls="subtitle-language-options"></label><div id="subtitle-language-options" class="subtitle-language-options" role="group" aria-label="Available subtitle languages"></div><p id="subtitle-language-note" class="subtle">Choose up to five. The full OpenSubtitles list is included; other providers may support fewer languages.</p></fieldset><div class="subtitle-preference-fields"><label>Caption preference<select name="hearing" ${disabled}><option value="any">Either</option><option value="prefer">Prefer hearing-impaired captions</option><option value="exclude">Exclude hearing-impaired captions</option></select></label><label class="subtitle-option"><input type="checkbox" name="forced" ${settings.forced?'checked':''} ${disabled}><span><strong>Forced subtitles only</strong><small>Translate foreign-language dialogue only.</small></span></label></div><label class="subtitle-option"><input type="checkbox" name="skipMatchingAudio" ${settings.skipMatchingAudio?'checked':''} ${disabled}><span>Skip ordinary subtitles when matching audio is available</span></label>${titleEndpoint?'':`<label>Look back for verified subtitle upgrades (days)<input type="number" name="upgradeDays" min="0" max="30" step="1" required value="${Number(settings.upgradeDays||0)}" ${disabled}><small>0 turns this off. A stronger video-file hash match saves a separate subtitle. Original files are kept.</small></label>`}<details class="subtitle-provider-info"><summary>Providers & download limits</summary><div>${settings.providers.map(provider=>`<p><strong>${escape(provider.name)}</strong> · ${provider.configured?'Connected':'Not connected'}<br><span class="subtle">${escape(provider.scope)}</span></p>`).join('')}<a href="/settings/server" data-nav="server">Manage subtitle connections ↗</a><p class="subtle">Searches send title identifiers, release names and video hashes to providers. Provider download allowances apply. Pausing acquisition also pauses subtitle downloads. Existing video and subtitle files are kept.</p></div></details><div class="subtitle-save-row"><button type="submit" class="primary" ${disabled}>Save preferences</button>${titleEndpoint?'<button id="subtitle-inherit" type="button" class="secondary">Use folder or server defaults</button>':''}<p id="subtitle-save-status" role="status"></p></div></div></form><div class="section-heading"><h3>Subtitle activity</h3><button type="button" class="text-button" id="subtitle-refresh">Refresh</button></div><div class="subtitle-toolbar"><label>Status<select id="subtitle-status"><option value="all">All statuses</option>${Object.entries(names).map(([value,title])=>`<option value="${value}">${title}</option>`).join('')}</select></label><a href="/help#subtitles" target="_blank" rel="noopener">Subtitle help ↗</a></div><div id="subtitle-jobs" aria-live="polite"></div><nav class="pagination" aria-label="Subtitle activity pages" id="subtitle-pages"></nav>`;
+    if(!demo&&!titleEndpoint)mountSubtitleTranslation(root,current);
     const selectedLanguages=new Set(settings.languages),languageSearch=root.querySelector('#subtitle-language-search'),languageOptions=root.querySelector('#subtitle-language-options'),selectedChips=root.querySelector('#subtitle-selected-languages');
     const form=root.querySelector('#subtitle-preferences'),folderProfiles=settings.folderProfiles||[];
     let serverLanguages=[...selectedLanguages];
@@ -270,3 +271,100 @@ document.addEventListener('click',event=>{
   const button=event.target.closest('[data-adjust-local-subtitle]');
   if(button&&!state.demo)localSubtitleDialog(Number(button.dataset.adjustLocalSubtitle));
 });
+
+function subtitleTranslationInput(raw){
+  const all=raw.replace(/^\uFEFF/u,'').replace(/\r\n?/g,'\n').trim().split(/\n\s*\n/);
+  if(!all.length||all.length>2500)throw Error('Choose an SRT with up to 2,500 cues.');
+  let previous=-1;
+  const stamp=value=>{
+    const [hours,minutes,seconds,millis]=value.split(/[:,]/).map(Number);
+    if(hours>47||minutes>59||seconds>59)throw Error('The SRT has invalid timecodes.');
+    return ((hours*60+minutes)*60+seconds)*1000+millis;
+  };
+  return all.map(block=>{
+    const [index,timing,...caption]=block.split('\n');
+    const times=/^(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+(\d{2}:\d{2}:\d{2},\d{3})$/.exec((timing||'').trim());
+    const text=caption.join(' ').replace(/<[^<>]*>/g,'').replace(/\s+/g,' ').trim();
+    if(!/^\d+$/.test(index.trim())||!times||!text||text.length>3000||text.includes('\0'))throw Error('The SRT has an invalid cue.');
+    const start=stamp(times[1]),end=stamp(times[2]);
+    if(start<previous||end<=start)throw Error('The SRT cue order or timing is invalid.');
+    previous=start;
+    return {timing:times[1]+' --> '+times[2],text};
+  });
+}
+
+function subtitleTranslationBatches(parsed){
+  const batches=[];let batch=[],size=0;
+  for(const cue of parsed){
+    if(batch.length===48||size+cue.text.length>4500){batches.push(batch);batch=[];size=0;}
+    batch.push(cue.text);size+=cue.text.length;
+  }
+  if(batch.length)batches.push(batch);
+  return batches;
+}
+
+function mountSubtitleTranslation(root,current){
+  const prefs=root.querySelector('#subtitle-preferences');
+  const endpoint='/api/admin/subtitles/translation';
+  prefs.insertAdjacentHTML('afterend','<details class="setup-panel" data-subtitle-translation><summary>Translate a text subtitle</summary><div class="panel-body"></div></details>');
+  const area=root.querySelector('[data-subtitle-translation]'),panel=area.querySelector('div');
+  let loaded=false;
+  area.addEventListener('toggle',async()=>{
+    if(!area.open||loaded||!current())return;
+    loaded=true;panel.textContent='Checking the translation connection…';
+    try{
+      const info=await api(endpoint);
+      if(!current())return;
+      if(!info.configured){
+        panel.innerHTML='<p>Connect a LibreTranslate server in <a href="/settings/server" data-nav="server">Connections</a> to translate captions.</p>';
+        return;
+      }
+      const languages=info.languages;
+      const options=rows=>rows.map(lang=>`<option value="${escape(lang.code)}">${escape(lang.name)}</option>`).join('');
+      panel.innerHTML=`<p>Send only the text of the selected SRT to your configured translator. Timing and the original file stay as they are.</p>
+        <form><label>Text subtitle file<input name="file" type="file" accept=".srt,application/x-subrip" required></label>
+        <label>From<select name="source">${options(languages)}</select></label><label>To<select name="target"></select></label>
+        <button class="secondary" type="submit">Translate and review</button></form>
+        <p role="status"></p><div data-translation-result></div>`;
+      const form=panel.querySelector('form'),button=form.querySelector('button'),status=panel.querySelector('[role=status]'),result=panel.querySelector('[data-translation-result]');
+      const source=form.elements.source,target=form.elements.target;
+      let generation=0;
+      const choose=()=>{
+        const targets=languages.find(lang=>lang.code===source.value)?.targets;
+        target.innerHTML=options(languages.filter(lang=>lang.code!==source.value&&(!targets||targets.includes(lang.code))));
+      };
+      choose();
+      form.addEventListener('change',event=>{if(event.target===source)choose();generation++;result.replaceChildren();});
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const rev=++generation,valid=()=>current()&&rev===generation;
+        const file=form.elements.file.files[0],from=source.value,to=target.value;
+        result.replaceChildren();
+        if(!file||file.size>256*1024||!to||from===to){status.textContent='Choose an SRT up to 256 KiB and two languages.';return;}
+        button.disabled=true;
+        try{
+          const rows=subtitleTranslationInput(await file.text()),batches=subtitleTranslationBatches(rows),translated=[];
+          for(let i=0;i<batches.length;i++){
+            if(!valid())return;
+            status.textContent=`Translating batch ${i+1} of ${batches.length}…`;
+            const next=await api(endpoint,{method:'POST',body:{connection:info.connection,source:from,target:to,cues:batches[i]}});
+            if(!valid())return;
+            if(!Array.isArray(next.cues)||next.cues.length!==batches[i].length)throw Error('Translation returned an incomplete batch.');
+            translated.push(...next.cues);
+          }
+          if(!valid())return;
+          status.textContent='Translation ready. Review the sample before downloading.';
+          result.innerHTML=`<ul>${rows.slice(0,3).map((row,i)=>`<li><strong>${escape(row.timing)}</strong><br>${escape(row.text)}<br>${escape(translated[i])}</li>`).join('')}</ul><button type="button" class="primary">Download translated SRT</button>`;
+          result.querySelector('button').onclick=()=>{
+            if(!valid())return;
+            const text=rows.map((row,i)=>[i+1,row.timing,translated[i]].join('\n')).join('\n\n')+'\n';
+            const url=URL.createObjectURL(new Blob([text],{type:'application/x-subrip;charset=utf-8'}));
+            const link=document.createElement('a');link.href=url;link.download='translated-'+to+'.srt';link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+          };
+        }catch(error){if(valid())status.textContent=error.message;}
+        finally{if(current())button.disabled=false;}
+      };
+    }catch(error){if(current()){panel.textContent=error.message;loaded=false;}}
+  });
+}

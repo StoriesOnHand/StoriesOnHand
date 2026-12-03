@@ -181,6 +181,44 @@ def register(app,engine,db,account,admin,catalog_item):
             return jsonify(filename=filename,content=content.decode('utf-8'))
         finally:extraction_slot.release()
 
+    translate_slot=threading.BoundedSemaphore(1)
+
+    def translator_proof(settings,principal):
+        key=app.secret_key
+        if isinstance(key,str):key=key.encode('utf-8')
+        return hmac.new(key,json.dumps(['subtitle-translation-v1',principal.id,settings],
+                      sort_keys=True,separators=(',',':')).encode('utf-8'),hashlib.sha256).hexdigest()
+
+
+    @routes.get('/api/admin/subtitles/translation')
+    @admin
+    def translation_languages():
+        from .subtitle_translation import languages
+        settings=engine.config.get('services',{}).get('libretranslate',{})
+        return jsonify(configured=bool(settings.get('url')),
+                       connection=translator_proof(settings,account()) if settings.get('url') else None,
+                       languages=languages(settings) if settings.get('url') else [])
+
+    @routes.post('/api/admin/subtitles/translation')
+    @admin
+    def translate_subtitles():
+        from .subtitle_translation import translate
+        if not translate_slot.acquire(blocking=False):
+            return jsonify(message='Another caption batch is translating. Try again shortly.'),429
+        try:
+            settings=engine.config.get('services',{}).get('libretranslate',{})
+            body=request.get_json(silent=True)
+            if (not isinstance(body,dict) or not isinstance(body.get('connection'),str)
+                    or not re.fullmatch('[a-f0-9]{64}',body['connection'])
+                    or not hmac.compare_digest(body['connection'],translator_proof(settings,account()))):
+                raise ValueError('The translator connection changed. Reopen the translation panel.')
+            text=translate(settings,{key:value for key,value in body.items() if key!='connection'})
+            administrator(db(),account())
+            if engine.config.get('services',{}).get('libretranslate',{})!=settings:
+                raise ValueError('The translator connection changed. Preview the translation again.')
+            return jsonify(cues=text)
+        finally:translate_slot.release()
+
     @routes.get('/api/admin/catalog/<int:identity>/subtitles/preferences')
     @admin
     def title_preferences(identity):

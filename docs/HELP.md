@@ -848,6 +848,13 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+To translate a text subtitle, connect your self-hosted LibreTranslate instance
+under **Connections**. Then expand **Settings → Subtitles → Translate a text
+subtitle**, select a UTF-8 SRT, and choose the source and target languages.
+Only caption text goes to the configured translator. Review the sample and
+download a separate SRT with the original timing. Results may need editing,
+and image subtitles and spoken audio must be converted to text first.
+
 To get a subtitle already inside a video, open the title's **More** menu and
 choose **Adjust or export subtitles**, then **Export an embedded text track**.
 Select a verified video, find its embedded tracks and download the SRT you want.

@@ -5,7 +5,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 function fixture(kind,api){
  const nodes=new Map(),timers=new Map(),state={authEpoch:1,renderId:1,user:{id:1},demo:false};let nextTimer=0;
- function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',value:'',listeners:{},focus(){},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
+ function node(selector){if(!nodes.has(selector))nodes.set(selector,{isConnected:true,innerHTML:'',textContent:'',value:'',listeners:{},focus(){},insertAdjacentHTML(){},addEventListener(type,fn){this.listeners[type]=fn;},querySelector:node});return nodes.get(selector);}
  const root=node('#'+(kind==='subtitles'?'subtitle':'audiobook')+'-page');
  const context={state,api,$:node,settingsPage:()=>'',escape:String,URLSearchParams,window:{location:{search:''}},document:{addEventListener(){}},toast:()=>{},setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);}};
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../storiesonhand_web/static/'+kind+'-ui.js'),'utf8')+';this.mount=mount'+(kind==='subtitles'?'Subtitles':'Audiobooks')+';',context);
