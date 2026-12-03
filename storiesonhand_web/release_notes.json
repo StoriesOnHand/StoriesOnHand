@@ -2,6 +2,17 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.7.0-beta.4",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Check the current video copy for future upgrades. Missing older retained copies no longer block the check, and hardlinks don't need space for a duplicate file.",
+        "Review and transfer verified multipart Audiobookshelf positions without overwriting local progress. EPUB batch reviews explain when a source location won't transfer.",
+        "Recognize existing subtitle sidecars with uppercase or reordered flags before searching for another copy.",
+        "Recheck media-server rating settings before applying a reviewed change. Optional Seerr policy imports can carry over reported lifetime quota usage."
+      ]
+    },
+    {
       "version": "0.7.0-beta.3",
       "date": "2026-12-03",
       "severity": "normal",
