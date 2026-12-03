@@ -98,9 +98,9 @@ def register(app, database, account, authenticated):
                 raise ValueError('Choose one of your reading shelves.')
             yield db, user.id
 
-    def object_body():
-        if request.content_length is not None and request.content_length > 61440:
-            raise ValueError('Choose a shelf file under 60 KB.')
+    def object_body(maximum=61440):
+        if request.content_length is not None and request.content_length>maximum:
+            raise ValueError(f'Keep the shelf data under {maximum//1024} KB.')
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             raise ValueError('Check the shelf fields.')
@@ -138,9 +138,14 @@ def register(app, database, account, authenticated):
     @app.post('/api/reading-shelves/<int:shelf>/cbl')
     @authenticated
     def cbl(shelf):
-        body=object_body()
-        if set(body)=={'file'}:
-            name,entries=cbl_shelf.parse(body['file'])
+        body=object_body(cbl_shelf.MAX_BATCH_BYTES)
+        if set(body) in ({'file'},{'files'}):
+            files=body['files'] if 'files' in body else [body['file']]
+            if not isinstance(files,list) or not 1<=len(files)<=cbl_shelf.MAX_LISTS:
+                raise ValueError('Choose one to four Kavita reading lists.')
+            parsed=[cbl_shelf.parse(value) for value in files]
+            name=parsed[0][0] if len(parsed)==1 else f'{len(parsed)} Kavita reading lists'
+            entries=[dict(entry,sourceList=label) for label,rows in parsed for entry in rows]
             with access(shelf) as (db,user):
                 guard=VisibleTitles(db,user)
                 titles=sorted({entry['series'] for entry in entries if entry['series']})
@@ -163,12 +168,12 @@ def register(app, database, account, authenticated):
                     if len(matched)==1:
                         identity=matched[0]['id'];used[str(identity)]=proof[identity]
                 return jsonify(name=name,entries=entries,preview=cbl_sign.dumps([user,shelf,used]))
-        if set(body)!={'preview','titles'} or not isinstance(body['preview'],str) or len(body['preview'])>24576:
+        if set(body)!={'preview','titles'} or not isinstance(body['preview'],str) or len(body['preview'])>cbl_shelf.MAX_PROOF:
             raise ValueError('Review a CBL file and select series before importing.')
         try:owner,chosen_shelf,proof=cbl_sign.loads(body['preview'],max_age=600)
         except BadData:raise ValueError('This reading-list preview expired. Preview the file again.') from None
         chosen=body['titles']
-        if (not isinstance(chosen,list) or not 1<=len(chosen)<=cbl_shelf.MAX_ENTRIES
+        if (not isinstance(chosen,list) or not 1<=len(chosen)<=cbl_shelf.MAX_ENTRIES*cbl_shelf.MAX_LISTS
                 or any(type(i) is not int or str(i) not in proof for i in chosen)):
             raise ValueError('Select only the reviewed series to add.')
         with access(shelf,True) as (db,user):

@@ -112,6 +112,24 @@ class ReadingShelfTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],0)
         self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
 
+    def test_multiple_kavita_lists_preview_then_deduplicate_series_for_one_shelf(self):
+        route=self.shelf+'/cbl'
+        raw='<ReadingList><Name>{}</Name><Books><Book Series="Fictional title" Number="1"/></Books><!--{}--></ReadingList>'
+        files=[raw.format('Fixture arc '+str(i),'x'*23000) for i in range(3)]
+        preview=self.post(self.owner,route,{'files':files})
+        self.assertEqual(preview.status_code,200,preview.json)
+        self.assertEqual(preview.json['name'],'3 Kavita reading lists')
+        self.assertEqual([entry['sourceList'] for entry in preview.json['entries']],
+                         ['Fixture arc 0','Fixture arc 1','Fixture arc 2'])
+        self.assertTrue(all(entry['match']['id']==self.manga for entry in preview.json['entries']))
+        self.assertEqual(self.get(self.owner,self.shelf).json['items'],[])
+        self.assertEqual(self.post(self.owner,route,{'files':files+[files[0]]*2}).status_code,400)
+        self.assertEqual(self.post(self.owner,route,{'files':files+['unreadable']}).status_code,400)
+        self.assertEqual(self.post(self.owner,route,{'files':['x'*270000]}).status_code,413)
+        result=self.post(self.owner,route,{'preview':preview.json['preview'],'titles':[self.manga]*3})
+        self.assertEqual(result.json,{'additions':1,'existing':0,'unavailable':0})
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+
     def test_cbl_json_ambiguous_or_invalid_titles_are_not_guessed(self):
         from json import dumps
         self.title('example','11','comic')

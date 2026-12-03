@@ -8,6 +8,9 @@ from xml.etree.ElementTree import ParseError
 
 MAX_UPLOAD=32*1024
 MAX_ENTRIES=200
+MAX_LISTS=4
+MAX_BATCH_BYTES=256 * 1024
+MAX_PROOF=64 * 1024
 
 
 def label(value,limit):
