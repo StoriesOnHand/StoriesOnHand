@@ -85,6 +85,7 @@ class TorrentIdentityTests(unittest.TestCase):
     def test_poll_and_stop_check_identity_even_if_server_ignores_query(self):
         service = Services({})
         session = mock.MagicMock()
+        session.get.return_value.status_code = 200
         good = {'hash': 'a'*40, 'category': 'gather', 'tags': 'gather-11', 'progress': 0.5}
         with mock.patch.object(service, 'qb', return_value=(session, 'http://download.test')):
             for row in [dict(good,tags='gather-12'), dict(good,hash='invalid'), dict(good,category='another')]:

@@ -142,6 +142,87 @@ class NativeReadingTests(unittest.TestCase):
                 self.assertTrue(engine.native_chapters.existing(db,row,item));fetch.assert_not_called()
             db.close()
 
+    def test_all_native_publishers_recover_an_interrupted_two_page_download(self):
+        from test_mangadex import SERIES as manga_id, CH1 as chapter_id
+        cases=(
+            ('webtoon','webtoon',SERIES,CHAPTER,'https://webtoon-phinf.pstatic.net/'),
+            ('toonily','manhwa','https://toonily.com/serie/fictional/',
+             'https://toonily.com/serie/fictional/chapter-1/','https://data.tnlycdn.com/'),
+            ('mangadex','manga','https://mangadex.org/title/'+manga_id,
+             'https://mangadex.org/chapter/'+chapter_id,'https://abc123.def.mangadex.network/data/'+'a'*32+'/'),
+        )
+        first=picture('JPEG')
+        with BytesIO() as buffer:
+            with Image.new('RGB',(40,200),'maroon') as image:image.save(buffer,format='JPEG')
+            second=buffer.getvalue()
+        for source,kind,series,url,prefix in cases:
+            with self.subTest(source=source),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);library=root/'library';library.mkdir()
+                config={'data_dir':directory,'native_reading_sources':[source],'engine':{'test_library':str(library)}}
+                chapter=NativeReading.chapter_identity(source,series,url)
+                chapter['number']=1.0
+                key=series_key(source,series)
+                item={'kind':kind,'title':'Fictional Source Test','provider':'native-reading',
+                      'providerId':key,'ref':'native-reading:'+kind+':'+key,'requiresMature':source=='toonily',
+                      'destination':{'webtoon':'Webtoons','manhwa':'Manhwa','manga':'Manga'}[kind],
+                      'nativeSource':{'source':source,'key':key,'url':series}}
+                with closing(sqlite3.connect(root/'gather.sqlite3')) as db:
+                    db.row_factory=sqlite3.Row
+                    lib=Library(db);jobs=Jobs(db)
+                    cid=lib.catalog(kind=kind,provider='native-reading',provider_id=key,title=item['title'],metadata=item)
+                    if source=='toonily':ContentPolicies(db).save(1,{'matureSources':True})
+                    request=lib.request(Principal(1,True),cid)
+                    job=jobs.enqueue(request,cid,{'key':'chapter:'+chapter['id'],'chapterId':chapter['id'],
+                                                'name':'Fixture chapter','number':1.0,'_native':chapter})
+                    interrupted=True
+                    def transport(address,*_,**__):
+                        if address==prefix+'1.jpg':return first
+                        if address==prefix+'2.jpg':
+                            if interrupted:raise ServiceError('Fictional interrupted transfer')
+                            return second
+                        if address==url:
+                            return ('<div class="reading-content"><img src="'+prefix+'1.jpg">'
+                                    '<img src="'+prefix+'2.jpg"></div>')
+                        if address.startswith('https://api.mangadex.org/chapter/'+chapter_id+'?'):
+                            return json.dumps({'result':'ok','data':{'id':chapter_id,
+                                'attributes':{'chapter':'1','pages':2,'translatedLanguage':'en'},
+                                'relationships':[{'id':manga_id,'type':'manga','attributes':{'contentRating':'safe'}}]}})
+                        if address.startswith('https://api.mangadex.org/at-home/server/'+chapter_id+'?'):
+                            return json.dumps({'result':'ok','baseUrl':'https://abc123.def.mangadex.network',
+                                'chapter':{'hash':'a'*32,'data':['1.jpg','2.jpg']}})
+                        raise AssertionError('Unexpected fixture URL')
+                    with patch.object(NativeReading,'fetch',side_effect=transport) as fetch,patch('shutil.disk_usage') as disk:
+                        disk.return_value.free=1024**4
+                        Engine(config,None).native_chapters.run(job)
+                        self.assertIn(prefix+'2.jpg',[call.args[0] for call in fetch.call_args_list])
+                        self.assertEqual(db.execute('SELECT state FROM acquisition_job WHERE id=?',(job,)).fetchone()[0],'waiting')
+                        self.assertEqual(list(library.rglob('*.cbz')),[])
+                        self.assertEqual(list((root/'native-chapters').iterdir()),[])
+                        interrupted=False
+                        jobs.update(job,state='queued')
+                        worker=Engine(config,None)
+                        worker.native_chapters.run(job)
+                        row=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job,)).fetchone()
+                        self.assertEqual(row['state'],'available',row['message'])
+                        [file]=list(library.rglob('*.cbz'))
+                        with ZipFile(file) as archive:
+                            if source=='mangadex':
+                                self.assertEqual(archive.read('00001.jpg'),first)
+                                self.assertEqual(archive.read('00002.jpg'),second)
+                            else:
+                                from hashlib import sha256
+                                from storiesonhand_web import comic_pages
+                                self.assertTrue(comic_pages.verify(file))
+                                source_images=json.loads(archive.read(comic_pages.MARKER))['sourceImages']
+                                for index,raw in enumerate((first,second)):
+                                    with Image.open(BytesIO(raw)) as page:
+                                        self.assertEqual(source_images[index]['sha256'],sha256(page.tobytes()).hexdigest())
+                                self.assertEqual(len(source_images),2)
+                        fetch.reset_mock()
+                        self.assertTrue(worker.native_chapters.existing(db,row,item))
+                        fetch.assert_not_called()
+                    self.assertEqual(list((root/'native-chapters').iterdir()),[])
+
     def test_engine_expands_every_source_page_without_duplicate_children(self):
         with tempfile.TemporaryDirectory() as directory:
             db=sqlite3.connect(Path(directory)/'gather.sqlite3');library=Library(db);jobs=Jobs(db)

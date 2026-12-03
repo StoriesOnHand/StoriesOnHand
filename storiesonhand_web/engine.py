@@ -24,7 +24,7 @@ from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.languages import policy_key,language,verify_streams
 from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes,includes_unit,fingerprint
-from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload
+from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload,DownloadLanguageMismatch
 from .library_delivery import LibraryDelivery
 
 class ProfileUnavailable(ServiceError):pass
@@ -1125,7 +1125,7 @@ class Engine:
                 except JobChanged:raise
                 except InvalidDownload as error:
                     self.events.record('import.rejected',error,action='import',job_id=job['id'],db=db)
-                    message='This copy does not provide the requested audio or subtitle language.' if any(word in str(error).casefold() for word in ('language','subtitles','audio')) else 'The downloaded file did not match or failed validation.'
+                    message='This copy does not provide the requested audio or subtitle language.' if isinstance(error,DownloadLanguageMismatch) else 'The downloaded file did not match or failed validation.'
                     if retry_import:jobs.update(job['id'],state='blocked',message=message+' Existing files were kept; choose another version explicitly.')
                     else:self.retry_failure(db,job,message)
                     return
@@ -1427,7 +1427,7 @@ class Engine:
                         metadata=ElementTree.fromstring(archive.read(rootfile.get('full-path','')))
                         if item.get('_language'):
                             languages={language(value.text) for value in metadata.findall('.//{http://purl.org/dc/elements/1.1/}language')}-{None}
-                            if item['_language']['language'] not in languages:raise InvalidDownload('The EPUB language does not match this request or is not declared.')
+                            if item['_language']['language'] not in languages:raise DownloadLanguageMismatch('The EPUB language does not match this request or is not declared.')
                         from storiesonhand_core.reading_identity import validate_package
                         try:validate_package({'title':metadata.findtext('.//{http://purl.org/dc/elements/1.1/}title',''),
                             'authors':[v.text or '' for v in metadata.findall('.//{http://purl.org/dc/elements/1.1/}creator')],
@@ -1456,7 +1456,7 @@ class Engine:
             checked=dict(item or {})
             if kind in ('movie','tv','anime'):checked['_externalSubtitles']=[code for path,code in Engine.subtitle_files(file)]
             try:verify_streams(data.get('streams',[]),checked)
-            except ValueError as error:raise InvalidDownload(str(error)) from None
+            except ValueError as error:raise DownloadLanguageMismatch(str(error)) from None
             resolution=(item or {}).get('_expectedResolution')
             threshold={2160:(3200,1800),1080:(1600,900),720:(1000,600),576:(650,450),480:(600,350)}.get(resolution)
             if expected=='video' and threshold and not any(s.get('codec_type')=='video' and (s.get('width',0)>=threshold[0] or s.get('height',0)>=threshold[1]) for s in data.get('streams',[])):

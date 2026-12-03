@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from .provider_response import read_json
 from urllib.parse import urlsplit,parse_qs,urljoin
+import math
 import re
 import time
 import requests
@@ -13,6 +14,7 @@ from storiesonhand_core.languages import language,LANGUAGES
 class ServiceError(Exception):pass
 class SubmissionUncertain(ServiceError):pass
 class InvalidDownload(ServiceError):pass
+class DownloadLanguageMismatch(InvalidDownload):pass
 class ReadingTitleNotFound(ServiceError):pass
 
 def download_eta(client, slot):
@@ -442,28 +444,79 @@ class Services:
             raise ServiceError('Too many download redirects. Choose another version.')
         except requests.RequestException:raise ServiceError('Provider download file is unavailable.') from None
 
+    def sab_job(self,mode,identifier):
+        # Searching the tracked ID avoids missing a job on a busy client.
+        payload=self.sab(mode,nzo_ids=identifier,limit=20)
+        part=payload.get(mode) if isinstance(payload,dict) else None
+        rows=part.get('slots') if isinstance(part,dict) else None
+        if (not isinstance(rows,list) or len(rows)>1 or any(
+                not isinstance(row,dict) or row.get('nzo_id')!=identifier for row in rows)):
+            raise ServiceError('SABnzbd did not return an unambiguous job status.')
+        return rows[0] if rows else None
+
     def progress(self,identity):
         client,identifier=identity.split(':',1)
         if client=='suwayomi':
             data=self.illustrated_graphql('query($id:Int!){chapter(id:$id){id isDownloaded pageCount}}',{'id':int(identifier)})
-            chapter=data.get('chapter') or {}
-            return {'state':'importing' if chapter.get('isDownloaded') else 'downloading','progress':100 if chapter.get('isDownloaded') else 0,
-                    'path':'suwayomi:'+identifier if chapter.get('isDownloaded') else None,'message':'Checking chapter archive' if chapter.get('isDownloaded') else 'Downloading chapter from its source'}
+            chapter=data.get('chapter') if isinstance(data,dict) else None
+            if (not isinstance(chapter,dict) or type(chapter.get('id')) is not int or
+                    chapter['id']!=int(identifier) or type(chapter.get('isDownloaded')) is not bool):
+                raise ServiceError('The reading source did not confirm this chapter.')
+            done=chapter['isDownloaded']
+            return {'state':'importing' if done else 'downloading','progress':100 if done else 0,
+                    'path':'suwayomi:'+identifier if done else None,
+                    'message':'Checking chapter archive' if done else 'Downloading chapter from its source'}
         if client=='sabnzbd':
-            for slot in self.sab('queue',limit=200).get('queue',{}).get('slots',[]):
-                if slot.get('nzo_id')==identifier:
-                    return {'state':'downloading','progress':float(str(slot.get('percentage',0)).strip('%')),'eta_seconds':download_eta(client,slot),'message':str(slot.get('status','Downloading'))[:100]}
-            for slot in self.sab('history',limit=100).get('history',{}).get('slots',[]):
-                if slot.get('nzo_id')==identifier:
-                    if slot.get('status')=='Completed':return {'state':'importing','progress':100,'path':slot.get('storage'),'message':'Checking downloaded files'}
-                    return {'state':'failed','progress':0,'message':'Download failed. An admin can choose another release.'}
-            return {'state':'blocked','progress':0,'message':'Download is no longer in the client. Check it before retrying.'}
+            slot=self.sab_job('queue',identifier)
+            if slot is not None:
+                value=float(str(slot.get('percentage',0)).strip('%'))
+                if not math.isfinite(value) or not 0<=value<=100:
+                    raise ServiceError('SABnzbd returned an invalid progress value.')
+                status=slot.get('status')
+                messages={'Paused':'Paused in SABnzbd','Queued':'Queued in SABnzbd',
+                          'Propagating':'Waiting for the release in SABnzbd','Fetching':'Fetching repair data in SABnzbd'}
+                return {'state':'downloading','progress':value,'eta_seconds':download_eta(client,slot),
+                        'message':messages.get(status,'Downloading in SABnzbd') if isinstance(status,str) else 'Downloading in SABnzbd'}
+            slot=self.sab_job('history',identifier)
+            if slot is None:
+                return {'state':'blocked','progress':0,'message':'Download is no longer in the client. Check it before retrying.'}
+            status=slot.get('status')
+            if status=='Completed':
+                source=slot.get('storage')
+                if not isinstance(source,str) or not source.strip():
+                    return {'state':'blocked','progress':100,'eta_seconds':None,
+                            'message':'SABnzbd completed this job without a file location. Check its folders, then retry import.'}
+                return {'state':'importing','progress':100,'path':source,'eta_seconds':None,'message':'Checking downloaded files'}
+            if status=='Failed':
+                return {'state':'failed','progress':0,'eta_seconds':None,'message':'Download failed. An admin can choose another release.'}
+            # History contains in-progress repair and unpack jobs as well.
+            return {'state':'downloading','progress':100,'eta_seconds':None,
+                    'message':'SABnzbd is still processing the download. Waiting for completion.'}
         if client not in ('qbittorrent','qbittorrent-shared'):
             raise ServiceError('Unknown download client. Review the job before retrying.')
         s,base=self.qb()
         with s:
-            slots=s.get(base+'/api/v2/torrents/info',params={'hashes' if client=='qbittorrent-shared' else 'tag':identifier},timeout=10,allow_redirects=False).json()
-        if not isinstance(slots,list) or len(slots)!=1 or not self.matches_torrent(slots[0],identifier,client=='qbittorrent-shared'):return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
-        slot=slots[0];done=slot.get('progress',0)>=1 and slot.get('state') not in ('checkingDL','moving','checkingResumeData','error','missingFiles')
-        return {'state':'importing' if done else 'downloading','progress':slot.get('progress',0)*100,
-                'eta_seconds':None if done else download_eta(client,slot),'path':slot.get('content_path') if done else None,'message':'Checking downloaded files' if done else 'Downloading'}
+            response=s.get(base+'/api/v2/torrents/info',params={'hashes' if client=='qbittorrent-shared' else 'tag':identifier},timeout=10,allow_redirects=False)
+            if response.status_code!=200:
+                raise ServiceError('qBittorrent could not confirm the torrent status. Try again shortly.')
+            slots=response.json()
+        if not isinstance(slots,list) or any(not isinstance(row,dict) for row in slots):
+            raise ServiceError('qBittorrent returned an incomplete torrent status.')
+        if len(slots)!=1 or not self.matches_torrent(slots[0],identifier,client=='qbittorrent-shared'):
+            return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
+        slot=slots[0];value=slot.get('progress');state=slot.get('state')
+        if type(value) not in (int,float) or not 0<=value<=1:
+            raise ServiceError('qBittorrent returned an invalid progress value.')
+        if state in ('error','missingFiles'):
+            return {'state':'blocked','progress':value*100,'eta_seconds':None,
+                    'message':'qBittorrent reports an error or missing files. Fix it in the client, then retry import.'}
+        done=value==1 and state in ('uploading','pausedUP','stoppedUP','queuedUP','stalledUP','forcedUP')
+        path=slot.get('content_path') if done else None
+        if done and (not isinstance(path,str) or not path.strip()):
+            return {'state':'blocked','progress':100,'eta_seconds':None,
+                    'message':'qBittorrent completed this job without a file location. Check its folders, then retry import.'}
+        settling=value==1 and not done
+        return {'state':'importing' if done else 'downloading','progress':value*100,
+                'eta_seconds':None if value==1 else download_eta(client,slot),'path':path,
+                'message':'Checking downloaded files' if done else
+                'Waiting for qBittorrent to finish checking or moving files' if settling else 'Downloading in qBittorrent'}
