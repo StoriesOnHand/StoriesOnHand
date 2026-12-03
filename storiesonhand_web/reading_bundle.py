@@ -20,6 +20,8 @@ FORMAT = 'storiesonhand-epub-library-v1'
 NOTEBOOK = 'grimmory-notebook-markdown-v1'
 GRIMMORY = 'grimmory-epub-details-v1'
 MAX_BYTES = 192 * 1024
+BATCH_BYTES = 512 * 1024
+BATCH_ITEMS = 8
 MARKDOWN_BYTES = 32 * 1024
 CFI_SPINE = re.compile(r'/6/([1-9][0-9]{0,4})(?:\[([\w.:-]{1,128})\])?',re.ASCII)
 
@@ -195,6 +197,62 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
             raise PermissionError('This EPUB is not available for your account.')
         return principal,item,location
 
+    def changes(connection,scope,data,*,apply=False,section=None):
+        if data['format']==GRIMMORY:
+            position={'chapter':section,'offset':0} if section is not None else None
+            return dict(position=position,**native_changes(connection,scope,
+                dict(position=position,shelves=data['shelves'],annotations=[],notebooks=[]),apply=apply))
+        if data['format']==NOTEBOOK:
+            return dict(notebooksAdded=notebook_changes(connection,scope,[data['markdown']],apply))
+        return native_changes(connection,scope,data,apply=apply)
+
+    def verified_preview(scope,data,token):
+        if not isinstance(token,str) or len(token)>2048:
+            raise ValueError('Preview the reading data first.')
+        try:review=sign.loads(token,max_age=600)
+        except BadData:raise ValueError('The preview expired. Preview your file again.') from None
+        if review[:3]!=list(scope):
+            raise PermissionError('The preview belongs to a different account or edition.')
+        if review[3]!=fingerprint(data):raise ValueError('The file changed after preview.')
+        return review
+
+    def apply_preview(connection,scope,data,review):
+        _,identity,edition=scope
+        _,_,checked=target(identity,edition)
+        with book_reader.open_book(*checked,edition) as stream:
+            if os.fstat(stream.fileno()).st_ctime_ns!=review[4]:
+                raise ValueError('The EPUB changed after preview.')
+        return changes(connection,scope,data,apply=True,section=review[5] if data['format']==GRIMMORY else None)
+
+    @routes.post('/api/reading/edition-transfer/batch')
+    @authenticated
+    def transfer_batch():
+        principal=account()
+        body=request.get_json(silent=True)
+        if (not isinstance(body,dict) or set(body)!={'items'} or not isinstance(body['items'],list)
+                or not 1<=len(body['items'])<=BATCH_ITEMS):
+            raise ValueError('Queue one to eight reviewed EPUB imports.')
+        pending=[];seen=set()
+        for row in body['items']:
+            if not isinstance(row,dict) or set(row)!={'catalogId','edition','bundle','preview'}:
+                raise ValueError('Review every edition and its reading file before importing.')
+            identity,edition=row['catalogId'],row['edition']
+            if (type(identity) is not int or not 0<identity<2**63 or not isinstance(edition,str)
+                    or not HEX.fullmatch(edition)):
+                raise ValueError('Choose a valid EPUB edition.')
+            scope=(principal.id,identity,edition)
+            if scope in seen:raise ValueError('Queue each edition only once.')
+            seen.add(scope)
+            data=document(row['bundle'])
+            review=verified_preview(scope,data,row['preview'])
+            pending.append((scope,data,review))
+        conn=db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not active(conn,principal):raise PermissionError()
+            results=[apply_preview(conn,scope,data,review) for scope,data,review in pending]
+        return jsonify(message='Reviewed reading data imported.',items=results)
+
     prefix='/api/catalog/<int:identity>/book/<edition>'
 
     @routes.route(prefix+'/edition-transfer',methods=['GET','POST'])
@@ -227,15 +285,6 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
         external=data['format']==NOTEBOOK
         grimmory=data['format']==GRIMMORY
 
-        def changes(apply=False,section=None):
-            if grimmory:
-                position={'chapter':section,'offset':0} if section is not None else None
-                return dict(position=position,**native_changes(connection,scope,
-                    dict(position=position,shelves=data['shelves'],annotations=[],notebooks=[]),apply=apply))
-            if not external:
-                return native_changes(connection,scope,data,apply=apply)
-            return dict(notebooksAdded=notebook_changes(connection,scope,[data['markdown']],apply))
-
         if 'preview' not in body:
             section=None
             if external:
@@ -256,22 +305,13 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
             target(identity,edition)
             return jsonify(title=item['title'],external=external,grimmory=grimmory,
                            shelfNames=data['shelves'] if grimmory else [],
-                           **changes(section=section),preview=sign.dumps([*scope,digest,stamp,section]))
+                           **changes(connection,scope,data,section=section),preview=sign.dumps([*scope,digest,stamp,section]))
 
-        token=body['preview']
-        if not isinstance(token,str) or len(token)>2048:raise ValueError('Preview the reading data first.')
-        try:review=sign.loads(token,max_age=600)
-        except BadData:raise ValueError('The preview expired. Preview your file again.') from None
-        if review[:3]!=list(scope):raise PermissionError('The preview belongs to a different account or edition.')
-        if review[3]!=digest:raise ValueError('The file changed after preview.')
+        review=verified_preview(scope,data,body['preview'])
         with connection:
             connection.execute('BEGIN IMMEDIATE')
             if not active(connection,principal):raise PermissionError()
-            _,_,checked=target(identity,edition)
-            with book_reader.open_book(*checked,edition) as stream:
-                if os.fstat(stream.fileno()).st_ctime_ns!=review[4]:
-                    raise ValueError('The EPUB changed after preview.')
-            result=changes(apply=True,section=review[5] if grimmory else None)
+            result=apply_preview(connection,scope,data,review)
         return jsonify(message='Reading data imported.',**result)
 
     @routes.get(prefix+'/notebooks')

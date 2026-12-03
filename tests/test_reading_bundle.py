@@ -58,6 +58,47 @@ class ReadingBundleTests(unittest.TestCase):
         repeat=self.change(endpoint,confirm)
         self.assertEqual((repeat.json['annotationsAdded'],repeat.json['shelvesAdded']),(0,0))
 
+    def test_batch_rolls_back_every_book_if_one_edition_loses_access(self):
+        self.canonicalize();self.login()
+        other=self.reading/'Fictional second book.epub'
+        fixture.epub(other)
+        from storiesonhand_web.book_reader import edition_key
+        edition=edition_key(other,other.stat())
+        other_path=f'/api/catalog/52/book/{edition}'
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            item={'kind':'book','title':'Fictional second book','ref':'hardcover:book:52'}
+            db.execute('INSERT INTO catalog VALUES(?,?,?,?,?,?)',(52,'book','hardcover','52',item['title'],json.dumps(item)))
+            db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(52,'book','{}','available',?,'2026-12-02')""",
+                (json.dumps({'files':[other.name],'existing':True}),))
+        first=self.make_bundle()
+        second=dict(format=GRIMMORY,sha256=hashlib.sha256(other.read_bytes()).hexdigest(),
+                    href='ch2.xhtml',shelves=['To read'])
+        entries=[]
+        for identity,key,path,bundle in ((51,self.edition,self.chapter,first),(52,edition,other_path,second)):
+            preview=self.change(path+'/edition-transfer',{'bundle':bundle})
+            self.assertEqual(preview.status_code,200,preview.json)
+            entries.append(dict(catalogId=identity,edition=key,bundle=bundle,preview=preview.json['preview']))
+        endpoint='/api/reading/edition-transfer/batch'
+        self.assertEqual(self.change(endpoint,{'items':[entries[0],entries[0]]}).status_code,400)
+        self.assertEqual(self.change(endpoint,{'items':[entries[0],dict(entries[1],preview=entries[0]['preview'])]}).status_code,403)
+        self.assertEqual(self.change(endpoint,{'items':[entries[0],dict(entries[1],bundle=dict(second,shelves=['Changed']))]}).status_code,400)
+        self.assertEqual(self.change(endpoint,{'items':entries,'padding':'x'*(512*1024)}).status_code,413)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute('INSERT INTO blocked_title VALUES(?,?,?)',('hardcover:book:52',52,'2026-12-02'))
+        self.assertEqual(self.change(endpoint,{'items':entries}).status_code,403)
+        self.assertEqual(self.get(self.chapter+'/annotations').json['items'],[])
+        self.assertEqual(self.get('/api/reading-shelves').json['shelves'],[])
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute('DELETE FROM blocked_title WHERE catalog_id=52')
+        result=self.change(endpoint,{'items':entries})
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual([row['positionSaved'] for row in result.json['items']],[True,True])
+        self.assertEqual(self.get(other_path+'/edition-transfer').json['position'],{'chapter':1,'offset':0})
+        repeated=self.change(endpoint,{'items':entries})
+        self.assertEqual([row['shelvesAdded'] for row in repeated.json['items']],[0,0])
+        self.assertTrue(all(row['positionKept'] for row in repeated.json['items']))
+
     def test_reading_bundle_rechecks_hash_payload_and_access(self):
         self.canonicalize();self.login();endpoint=self.chapter+'/edition-transfer'
         self.assertEqual(self.change(endpoint,{'bundle':self.make_bundle(sha256='0'*64)}).status_code,400)
