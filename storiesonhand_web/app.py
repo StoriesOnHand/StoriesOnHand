@@ -388,9 +388,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return jsonify(message='Please refresh Stories on Hand and try again.'), 403
             if not request.is_json:
                 return jsonify(message='A JSON request is required.'), 415
-            if request.endpoint in ('reading_bundle.transfer','reading_bundle.transfer_batch'):
+            if request.endpoint in ('reading_bundle.transfer','reading_bundle.transfer_batch','reading_bundle.transfer_match'):
                 from .reading_bundle import MAX_BYTES,BATCH_BYTES
-                maximum=BATCH_BYTES if request.endpoint.endswith('_batch') else MAX_BYTES
+                maximum=MAX_BYTES if request.endpoint=='reading_bundle.transfer' else BATCH_BYTES
                 request.max_content_length=maximum
                 if request.content_length is not None and request.content_length>maximum:
                     return jsonify(message=f'Keep this reading import under {maximum//1024} KB.'),413

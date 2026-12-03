@@ -58,6 +58,47 @@ class ReadingBundleTests(unittest.TestCase):
         repeat=self.change(endpoint,confirm)
         self.assertEqual((repeat.json['annotationsAdded'],repeat.json['shelvesAdded']),(0,0))
 
+    def test_auto_match_uses_exact_bytes_and_applies_only_after_confirmation(self):
+        self.canonicalize();self.login()
+        endpoint='/api/reading/edition-transfer/match'
+        bundle=self.make_bundle()
+        title='Fictional <Book>'
+        data={'items':[{'title':title,'bundle':bundle},
+                       {'title':title,'bundle':dict(bundle,sha256='f'*64)}]}
+        result=self.change(endpoint,data)
+        self.assertEqual(result.status_code,200,result.json)
+        match,missing=result.json['items']
+        self.assertEqual((match['catalogId'],match['edition']),(self.catalog_id,self.edition))
+        self.assertEqual(missing,{'matched':False,'reason':'no-exact-edition'})
+        self.assertNotIn(str(self.reading),json.dumps(result.json))
+        self.assertEqual(self.get(self.chapter+'/annotations').json['items'],[])
+        self.assertEqual(self.get('/api/reading-shelves').json['shelves'],[])
+        transfer={'catalogId':match['catalogId'],'edition':match['edition'],'bundle':bundle,'preview':match['preview']}
+        saved=self.change('/api/reading/edition-transfer/batch',{'items':[transfer]})
+        self.assertEqual(saved.status_code,200,saved.json)
+        export=self.get(self.chapter+'/edition-transfer').json
+        self.assertEqual((export['bookTitle'],export['bookRef']),(title,'hardcover:book:51'))
+        addressed=self.change(endpoint,{'items':[dict(title='Different display title',ref=export['bookRef'],bundle=export)]})
+        self.assertTrue(addressed.json['items'][0]['matched'])
+        self.assertTrue(addressed.json['items'][0]['positionKept'])
+
+    def test_auto_match_never_guesses_between_duplicate_or_inaccessible_editions(self):
+        self.canonicalize();self.login()
+        twin=self.reading/'Another copy.epub'
+        twin.write_bytes(self.book.read_bytes())
+        endpoint='/api/reading/edition-transfer/match'
+        bundle=self.make_bundle()
+        entry=dict(title='Fictional <Book>',bundle=bundle)
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute('UPDATE acquisition_job SET imported=? WHERE catalog_id=?',
+                       (json.dumps({'files':[self.book.name,twin.name],'existing':True}),self.catalog_id))
+        self.assertEqual(self.change(endpoint,{'items':[entry]}).json['items'],
+                         [{'matched':False,'reason':'review-required'}])
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            db.execute('INSERT INTO blocked_title VALUES(?,?,?)',('hardcover:book:51',self.catalog_id,'2026-12-02'))
+        self.assertEqual(self.change(endpoint,{'items':[entry]}).json['items'],
+                         [{'matched':False,'reason':'no-exact-edition'}])
+
     def test_batch_rolls_back_every_book_if_one_edition_loses_access(self):
         self.canonicalize();self.login()
         other=self.reading/'Fictional second book.epub'

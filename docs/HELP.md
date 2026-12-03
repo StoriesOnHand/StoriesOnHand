@@ -515,6 +515,16 @@ select the JSON file, preview, and confirm. The EPUB must be byte-identical
 Identical annotations and notebook text are not duplicated. Shelf memberships
 are added without replacing existing shelf contents.
 
+To find several editions automatically, open **Reading shelves → Find matching
+EPUBs for reading transfers**. Select up to eight newly exported Stories on Hand
+JSON bundles or Grimmory book-details JSON files. For Grimmory, also select the
+original EPUBs named in those files. The browser hashes them locally. Stories
+on Hand checks readable editions with the same catalog reference or title and
+proposes a match only for one byte-identical EPUB. It does not upload your
+EPUBs, import unknown titles, or apply changes before you confirm.
+Ambiguous results and older exports without a title can still be reviewed
+from the individual book.
+
 To move several EPUB editions, preview each file with its matching book and
 choose **Add to import batch**. Return to any EPUB's transfer panel and choose
 **Import reviewed editions**. One batch holds up to eight editions and 512 KB
