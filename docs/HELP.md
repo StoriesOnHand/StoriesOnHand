@@ -959,7 +959,10 @@ request are not automatically managed.
 Choose **Listen in Stories on Hand** to play a matched audiobook. For a
 recording imported together with consecutively numbered files such as
 `Part 1.mp3` and `Part 2.mp3`, use the part picker or let the player advance
-automatically. The next part is offered when you return after finishing a part.
+automatically. Multi-disc recordings use complete disc and track tags or a
+consistent numbered layout such as `CD 1/Track 1.mp3`. New imports retain that
+order in names such as `Disc 01 - Track 01.mp3`. Existing files are not renamed.
+The next part is offered when you return after finishing a part.
 If the files cannot be grouped confidently, they stay individually selectable.
 **Download this file** saves the current part for offline listening. Playback
 outside Stories on Hand does not sync its position back to the app.
