@@ -9,7 +9,11 @@ ABSOLUTE_MULTI=re.compile(r'(?i)(?:\b(?:ep(?:isode)?|e)[ ._-]*|\s+-\s*|^)\d{1,4}
 
 
 # Combined files use an explicit, contiguous range in one release season.
-RANGE = re.compile(r'(?i)(?<![a-z0-9])s(\d{1,3})e(\d{1,4})(?:-e?(\d{1,4})|((?:e\d{1,4})+))(?![a-z0-9])')
+RANGE = re.compile(
+    r'(?i)(?<![a-z0-9])(?:s(?P<season>\d{1,3})e(?P<first>\d{1,4})'
+    r'(?:-(?:s(?P<end_season>\d{1,3})e|e)?(?P<last>\d{1,4})|(?P<listed>(?:e\d{1,4})+))'
+    r'|(?P<x_season>\d{1,3})x(?P<x_first>\d{2,4})-(?P<x_end_season>\d{1,3})x(?P<x_last>\d{2,4}))(?![a-z0-9])'
+)
 
 
 def combined(name):
@@ -18,14 +22,19 @@ def combined(name):
     if len(found) != 1:
         return None
     match = found[0]
-    season, first = int(match[1]), int(match[2])
-    if match[3]:
-        last = int(match[3])
+    if match['x_season'] is not None:
+        season,first,last=int(match['x_season']),int(match['x_first']),int(match['x_last'])
+        if int(match['x_end_season'])!=season:return None
     else:
-        listed = [int(value) for value in re.findall(r'\d+', match[4])]
-        if len(listed) > 299 or any(number != first + index for index, number in enumerate(listed, 1)):
-            return None
-        last = listed[-1]
+        season,first=int(match['season']),int(match['first'])
+        if match['end_season'] and int(match['end_season'])!=season:return None
+        if match['last']:
+            last=int(match['last'])
+        else:
+            listed=[int(value) for value in re.findall(r'\d+',match['listed'])]
+            if len(listed)>299 or any(number!=first+index for index,number in enumerate(listed,1)):
+                return None
+            last=listed[-1]
     if not 0 < first < last <= min(10000, first + 299):
         return None
     tail = name[match.end():]
