@@ -229,19 +229,24 @@ function mountEmbeddedSubtitleExport(panel,identity,current){
     try{
       const data=await api(endpoint+'?offset='+offset);
       if(!current())return;
-      payload.innerHTML=`<p class="subtle">Download a text track without changing the video. Image tracks require OCR.</p>
+      payload.innerHTML=`<p class="subtle">Download a text track or recognize a window from a Blu-ray PGS image track. Neither changes the video.</p>
         ${data.items.length?`<label>Video<select>${data.items.map(video=>`<option value="${escape(video.id)}">${escape(video.name)}</option>`).join('')}</select></label>
           <button type="button" class="secondary" data-probe-embedded>Find embedded tracks</button>`:'<p>No verified videos on this page.</p>'}
         ${offset?'<button type="button" class="secondary" data-embedded-page="-20">Previous files</button>':''}
         ${data.hasMore?'<button type="button" class="secondary" data-embedded-page="20">More files</button>':''}
-        <p role="status"></p><div data-embedded-tracks></div>`;
+        <p role="status"></p><div data-embedded-tracks></div>
+        <details data-pgs-window hidden><summary>PGS OCR window</summary><p>Choose a short interval with up to 16 captions. English is included in the container. Other languages need the corresponding Tesseract data. Review and correct recognized text.</p>
+          <label>Start (seconds)<input data-ocr-start type="number" min="0" max="43199" step="1" value="0" required></label>
+          <label>Length (seconds)<input data-ocr-length type="number" min="1" max="300" step="1" value="45" required></label>
+          <label>Tesseract language code<input data-ocr-language value="eng" maxlength="8" pattern="[a-z]{3}(?:_[a-z]{3,4})?" required></label></details>`;
       payload.querySelectorAll('[data-embedded-page]').forEach(button=>button.onclick=()=>{offset+=Number(button.dataset.embeddedPage);load();});
       const video=payload.querySelector('select'),probe=payload.querySelector('[data-probe-embedded]');
       if(!video)return;
       mountSpeechClip(payload,video,identity,offset,current);
       const tracks=payload.querySelector('[data-embedded-tracks]'),status=payload.querySelector('[role=status]');
+      const windowSettings=payload.querySelector('[data-pgs-window]');
       let generation=0;
-      video.onchange=()=>{generation++;tracks.replaceChildren();status.textContent='';};
+      video.onchange=()=>{generation++;tracks.replaceChildren();status.textContent='';windowSettings.hidden=true;};
       probe.onclick=async()=>{
         const choose={video:video.value,offset},revision=++generation;
         const valid=()=>current()&&video.isConnected&&revision===generation;
@@ -250,15 +255,20 @@ function mountEmbeddedSubtitleExport(panel,identity,current){
           const result=await api(endpoint,{method:'POST',body:choose});
           if(!valid())return;
           status.textContent=result.tracks.length?'':'No embedded subtitle tracks were found.';
+          windowSettings.hidden=!result.tracks.some(track=>track.codec==='hdmv_pgs_subtitle');
           for(const track of result.tracks){
+            const pgs=track.codec==='hdmv_pgs_subtitle';
             const control=document.createElement('button');
-            control.type='button';control.className='secondary';control.disabled=!track.exportable;
-            control.textContent=`Track ${track.index} · ${track.language||'Unknown language'}${track.forced?' · Forced':''}${track.hearingImpaired?' · SDH':''}${track.exportable?' · Download SRT':' · Image or unsupported'}`;
+            control.type='button';control.className='secondary';control.disabled=!track.exportable&&!pgs;
+            control.textContent=`Track ${track.index} · ${track.language||'Unknown language'}${track.forced?' · Forced':''}${track.hearingImpaired?' · SDH':''}${track.exportable?' · Download SRT':pgs?' · OCR selected window':' · Unsupported image format'}`;
             control.onclick=async()=>{
               control.disabled=true;
-              status.textContent='Extracting text track…';
+              status.textContent=pgs?'Recognizing image captions locally…':'Extracting text track…';
               try{
-                const file=await api(endpoint,{method:'POST',body:{...choose,track:track.index}});
+                const fields=pgs?[...windowSettings.querySelectorAll('input')]:[];
+                if(fields.some(field=>!field.reportValidity()))return;
+                const ocr=pgs?{start:Number(fields[0].value),seconds:Number(fields[1].value),language:fields[2].value}:null;
+                const file=await api(endpoint,{method:'POST',body:{...choose,track:track.index,...(ocr?{ocr}:{})}});
                 if(!valid())return;
                 const url=URL.createObjectURL(new Blob([file.content],{type:'application/x-subrip;charset=utf-8'}));
                 const link=document.createElement('a');link.href=url;link.download=file.filename;link.click();

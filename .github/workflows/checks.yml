@@ -37,10 +37,13 @@ jobs:
         run: python scripts/check_repository.py
       - name: Test dependencies
         run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
-            sudo apt-get "${apt_options[@]}" update -qq
-            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends ffmpeg
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
+            apt_options=(-o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            packages=(ffmpeg tesseract-ocr tesseract-ocr-eng)
+            if ! sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"; then
+              sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" update -qq
+              sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"
+            fi
           fi
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
