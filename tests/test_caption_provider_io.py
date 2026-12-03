@@ -3,12 +3,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from time import monotonic
 import unittest
+from unittest.mock import patch
 
 from storiesonhand_web.caption_provider_io import fetch
 from storiesonhand_web.services import ServiceError
 
 
 class CaptionProviderDeadlineTests(unittest.TestCase):
+    def test_speech_uses_longer_read_timeout_with_a_hard_overall_cap(self):
+        from storiesonhand_web.speech_subtitles import request
+        with patch('storiesonhand_web.speech_subtitles.fetch',return_value=b'{}') as transport:
+            self.assertEqual(request({'url':'http://127.0.0.1:18100'},'GET','/models'),b'{}')
+        self.assertEqual(transport.call_args.kwargs['read_timeout'],50)
+        self.assertEqual(transport.call_args.kwargs['timeout'],55)
+
     def test_trickling_body_cannot_extend_total_deadline(self):
         attempted = Event()
 

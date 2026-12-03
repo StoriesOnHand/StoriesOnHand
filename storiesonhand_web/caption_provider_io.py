@@ -10,9 +10,9 @@ import requests
 from .services import ServiceError
 
 
-def fetch(method,url,*,timeout,limit,headers=None,payload=None,form=None,audio=None):
+def fetch(method,url,*,timeout,limit,headers=None,payload=None,form=None,audio=None,read_timeout=16):
     work={'method':method,'url':url,'limit':limit,'headers':headers or {},'payload':payload,'form':form,
-          'audio':b64encode(audio).decode('ascii') if audio else None}
+          'audio':b64encode(audio).decode('ascii') if audio else None,'read_timeout':read_timeout}
     try:
         process=subprocess.run([sys.executable,'-m','storiesonhand_web.caption_provider_io'],
             input=json.dumps(work,ensure_ascii=True).encode('ascii'),stdout=subprocess.PIPE,
@@ -39,7 +39,7 @@ def main():
         with requests.Session() as client:
             client.trust_env=False
             with client.request(work['method'],work['url'],headers=work['headers'],
-                                allow_redirects=False,stream=True,timeout=(3,16),**options) as response:
+                                allow_redirects=False,stream=True,timeout=(3,work['read_timeout']),**options) as response:
                 if response.status_code!=200:return 1
                 data=bytearray()
                 for block in response.iter_content(8192):
