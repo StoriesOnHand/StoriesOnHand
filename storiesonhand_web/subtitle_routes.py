@@ -150,11 +150,17 @@ def register(app,engine,db,account,admin,catalog_item):
             _,choices,more=embedded_videos(identity,offset)
             return jsonify(items=[{'id':key,'name':path.name} for key,path in choices.items()],offset=offset,hasMore=more)
         body=request.get_json(silent=True)
-        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset','track'})
+        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset','track'},{'video','offset','track','ocr'})
                 or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
                 or type(body.get('offset')) is not int or not 0<=body['offset']<=100000
                 or ('track' in body and (type(body['track']) is not int or not 0<=body['track']<1024))):
             raise ValueError('Choose a verified video and embedded caption track.')
+        ocr=body.get('ocr')
+        if 'ocr' in body and (not isinstance(ocr,dict) or set(ocr)!={'start','seconds','language'}
+                or type(ocr['start']) is not int or not 0<=ocr['start']<43200
+                or type(ocr['seconds']) is not int or not 1<=ocr['seconds']<=300
+                or not isinstance(ocr['language'],str) or not re.fullmatch('[a-z]{3}(?:_[a-z]{3,4})?',ocr['language'])):
+            raise ValueError('Choose a readable time window and an installed OCR language.')
         if not extraction_slot.acquire(blocking=False):
             return jsonify(message='Another embedded subtitle is being read. Try again shortly.'),429
         try:
@@ -166,9 +172,16 @@ def register(app,engine,db,account,admin,catalog_item):
                     before=os.fstat(video.fileno())
                     tracks=track_choices(video)
                     if 'track' in body:
-                        selected=next((row for row in tracks if row['index']==body['track'] and row['exportable']),None)
-                        if selected is None:raise ValueError('Only embedded text tracks can be exported. Image tracks require OCR.')
-                        content=extract(video,selected)
+                        selected=next((row for row in tracks if row['index']==body['track']),None)
+                        if ocr is not None:
+                            if not selected or selected['codec']!='hdmv_pgs_subtitle':
+                                raise ValueError('This OCR mode reads Blu-ray PGS image tracks.')
+                            from .pgs_ocr import export
+                            content=export(video,selected['index'],ocr['start'],ocr['seconds'],ocr['language'])
+                        else:
+                            if selected is None or not selected['exportable']:
+                                raise ValueError('Only embedded text tracks can be exported directly.')
+                            content=extract(video,selected)
                     after=os.fstat(video.fileno())
             except READ_ERRORS as error:
                 if isinstance(error,ValueError):raise
@@ -177,7 +190,7 @@ def register(app,engine,db,account,admin,catalog_item):
             if (body['video'] not in checked or before.st_ctime_ns!=after.st_ctime_ns):
                 raise ValueError('The video or its access changed. Refresh the file list.')
             if 'track' not in body:return jsonify(tracks=tracks)
-            filename=f'subtitle-track-{selected["index"]}.srt'
+            filename=f'subtitle-track-{selected["index"]}'+(f'-ocr-{ocr["start"]}.srt' if ocr else '.srt')
             return jsonify(filename=filename,content=content.decode('utf-8'))
         finally:extraction_slot.release()
 

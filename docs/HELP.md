@@ -842,7 +842,12 @@ To get a subtitle already inside a video, open the title's **More** menu and
 choose **Adjust or export subtitles**, then **Export an embedded text track**.
 Select a verified video, find its embedded tracks and download the SRT you want.
 This does not alter the video or save a sidecar to your library. Export works
-with supported text streams, not image subtitles that need OCR.
+with supported text streams. For a Blu-ray PGS image track, expand **PGS OCR
+window**, choose a short interval (up to 16 captions), and download the
+recognized text as SRT. OCR runs locally with Tesseract. The image includes
+English data. Other languages require the corresponding Tesseract language
+data. Cropped or multi-object cues and other image formats are not supported.
+Review the words and timing before using the exported subtitle.
 
 Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
 video library folder. A folder can have up to five languages. Clear its selections
