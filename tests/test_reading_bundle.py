@@ -82,6 +82,23 @@ class ReadingBundleTests(unittest.TestCase):
         self.assertTrue(addressed.json['items'][0]['matched'])
         self.assertTrue(addressed.json['items'][0]['positionKept'])
 
+    def test_auto_match_falls_back_to_title_when_source_catalog_id_has_the_wrong_bytes(self):
+        self.canonicalize();self.login()
+        bundle=self.make_bundle()
+        twin=self.reading/'Original edition.epub';twin.write_bytes(self.book.read_bytes())
+        self.book.write_bytes(self.book.read_bytes()+b' different bytes')
+        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as db,db:
+            item={'kind':'book','title':'Fictional <Book>','ref':'hardcover:book:52'}
+            db.execute('INSERT INTO catalog VALUES(?,?,?,?,?,?)',(52,'book','hardcover','52',item['title'],json.dumps(item)))
+            db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(52,'book','{}','available',?,'2026-12-02')""",
+                (json.dumps({'files':[twin.name],'existing':True}),))
+        response=self.change('/api/reading/edition-transfer/match',
+                             {'items':[{'title':'Fictional <Book>','ref':'hardcover:book:51','bundle':bundle}]})
+        match=response.json['items'][0]
+        self.assertTrue(match['matched'])
+        self.assertEqual(match['catalogId'],52)
+
     def test_auto_match_never_guesses_between_duplicate_or_inaccessible_editions(self):
         self.canonicalize();self.login()
         twin=self.reading/'Another copy.epub'

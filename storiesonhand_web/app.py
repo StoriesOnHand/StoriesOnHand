@@ -513,11 +513,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def offline_audiobooks():
         return app.send_static_file('offline-audio.html')
 
+    offline_assets=('offline-audio-worker.js','offline-audio.html','offline-audio-store.js',
+                    'offline-audio-player.js','offline-audio.css')
+    offline_revision=hashlib.sha256()
+    for name in offline_assets:
+        offline_revision.update((ROOT/'static'/name).read_bytes())
+    offline_worker=(ROOT/'static'/'offline-audio-worker.js').read_text(encoding='utf-8').replace(
+        'ASSET_REVISION',offline_revision.hexdigest()[:16])
+
     @app.get('/offline-audiobooks/worker.js')
     def offline_audiobooks_worker():
-        response=app.send_static_file('offline-audio-worker.js')
-        response.headers['Cache-Control']='no-cache'
-        return response
+        return app.response_class(offline_worker,mimetype='text/javascript',headers={'Cache-Control':'no-cache'})
 
     @app.get('/health')
     def health():

@@ -156,9 +156,15 @@ def recognize(png,language,timeout):
 
 def export(video,index,start,seconds,language):
     if not re.fullmatch('[a-z]{3}(?:_[a-z]{3,4})?',language):raise ValueError('Choose an installed Tesseract language code.')
-    command=['ffmpeg','-v','error','-nostdin','-copyts',*INPUT,'-i','fd:','-map',f'0:{index}',
-             '-vn','-an','-dn','-c:s','copy','-fs',str(MAX_SUP+1),'-f','sup','pipe:1']
-    data=run_media(command,video,MAX_SUP,25)
+    # A sparse video may need a longer probe to resolve the container's start PTS.
+    # Keep the existing input allocation, probe-byte, protocol and wall-time bounds.
+    command=['ffmpeg','-v','error','-nostdin','-copyts','-start_at_zero',*INPUT[:-2],
+             '-analyzeduration','5000000','-i','fd:','-map',f'0:{index}',
+             '-vn','-an','-dn','-c:s','copy','-to',str(start+seconds+20),
+             '-fs',str(MAX_SUP+1),'-f','sup','pipe:1']
+    try:data=run_media(command,video,MAX_SUP,25)
+    except ServiceError:
+        raise ServiceError('PGS packets needed for this window exceeded the read limit or could not be read. Try an earlier interval or a shorter video.') from None
     pairs=images(data,start*1000,(start+seconds)*1000)
     deadline=time.monotonic()+35
     cues=[]

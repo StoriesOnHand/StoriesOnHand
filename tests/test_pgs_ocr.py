@@ -60,7 +60,8 @@ class PgsTests(unittest.TestCase):
             root=Path(directory);sup=root/'fixture.sup';video=root/'fixture.mkv'
             sup.write_bytes(sample())
             subprocess.run(['ffmpeg','-v','error','-copyts','-f','lavfi','-i','color=black:s=160x90:r=1:d=4',
-                '-i',str(sup),'-map','0:v','-map','1:s','-c:v','libx264','-c:s','copy',str(video)],
+                '-i',str(sup),'-map','0:v','-map','1:s','-c:v','libx264','-c:s','copy',
+                '-output_ts_offset','4',str(video)],
                 check=True,capture_output=True,timeout=15)
             original=video.read_bytes()
             with video.open('rb') as stream,patch('storiesonhand_web.pgs_ocr.recognize',return_value='STORY TEST'):

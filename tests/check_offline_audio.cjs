@@ -7,7 +7,7 @@ if(!browser){console.error('Set SOH_CHROMIUM_PATH to a Chromium-based browser ex
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'soh-offline-browser-'));
 const mp3=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=400:duration=3','-c:a','libmp3lame','-f','mp3','pipe:1']);
 const a='a'.repeat(64),b='b'.repeat(64);
-const saved=[];let conflict=false;
+const saved=[];let conflict=false,authenticatedUser=1,serverProgress={position:0,duration:0,finished:false,revision:null};
 const base=path.join(process.cwd(),'storiesonhand_web','static');
 const assets={
  '/assets/offline-audio-ui.js':['offline-audio-ui.js','text/javascript'],
@@ -31,15 +31,16 @@ const server=http.createServer(async(req,res)=>{
  if(assets[url.pathname]){
    const [name,type]=assets[url.pathname];res.setHeader('Content-Type',type);res.end(fs.readFileSync(path.join(base,name)));return;
  }
+ if(url.pathname==='/api/session'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({user:{id:authenticatedUser}}));return;}
  if(url.pathname==='/boot.js'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(boot);return;}
- if(url.pathname.endsWith('/stream')){res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':mp3.length,'X-SOH-Audio-Owner':'1'});res.end(mp3);return;}
+ if(url.pathname.endsWith('/stream')){res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':mp3.length,'X-SOH-Audio-Owner':String(authenticatedUser)});res.end(mp3);return;}
  if(url.pathname.endsWith('/position')){
    res.setHeader('Content-Type','application/json');
    if(req.method==='POST'){
      const parts=[];for await(const chunk of req)parts.push(chunk);
      if(conflict){res.statusCode=409;res.end(JSON.stringify({message:'Newer device position'}));return;}
      saved.push(JSON.parse(Buffer.concat(parts)));res.end(JSON.stringify({revision:'new-revision'}));
-   }else res.end(JSON.stringify({owner:'1',position:0,duration:0,finished:false,revision:null}));
+   }else res.end(JSON.stringify({owner:String(authenticatedUser),...serverProgress}));
    return;
  }
  if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(app);return;}
@@ -86,6 +87,10 @@ let edge,ws;
  const files=[{edition:a,label:'Part 1'},{edition:b,label:'Part 2'}];
  await value("OfflineAudioUI.download(7,"+JSON.stringify(files)+",'Fictional recording').then(()=>true)");
  assert.equal(await value('OfflineAudio.list().then(rows=>rows.length)'),2);
+ await value("state.user=null;state.authEpoch++;window.dispatchEvent(new Event('storiesonhand:account-changed'));true");
+ await delay(150);
+ assert.equal(await value('OfflineAudio.list().then(rows=>rows.length)'),2,'Null state during login cannot purge offline audio');
+ await value("state.user={id:1};state.authEpoch++;true");
  await rpc('Network.enable');
  const conditions=offline=>rpc('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:offline?0:-1,uploadThroughput:offline?0:-1});
  await conditions(true);
@@ -104,9 +109,20 @@ let edge,ws;
  assert.ok(await value("OfflineAudio.list().then(rows=>rows.some(row=>row.dirty))"));
  assert.equal(saved.length,0);
  conflict=false;
+ serverProgress={position:1,duration:3,finished:false,revision:'newer-server'};
+ await value("window.confirm=()=>true; OfflineAudioUI.resolveConflicts().then(()=>true)");
+ assert.ok(await value("OfflineAudio.list().then(rows=>rows.some(row=>row.position===1&&row.revision==='newer-server'&&!row.dirty))"));
+ await value("OfflineAudio.list().then(async rows=>{const row=rows[0];return OfflineAudio.update(row.key,row.owner,current=>{current.position=2;current.duration=3;current.finished=false;current.dirty=true;current.sequence++;return true;});})");
  await value('OfflineAudioUI.sync().then(()=>true)');
- assert.ok(saved.some(p=>p.finished===true&&p.revision===null));
- await value('OfflineAudioUI.clear().then(()=>true)');
+ assert.ok(saved.some(row=>row.position===2&&row.revision==='newer-server'));
+ await value("OfflineAudio.list().then(async rows=>{await OfflineAudio.account('2');await OfflineAudio.putMany([{...rows[0],owner:'2',dirty:false}]);return true;})");
+ authenticatedUser=2;
+ await value("window.dispatchEvent(new Event('storiesonhand:account-changed'));true");
+ await delay(150);
+ assert.equal(await value("OfflineAudio.list().then(rows=>rows[0]?.owner)"),'2','Stale UI must not purge the active browser account');
+ assert.ok(await value("OfflineAudioUI.download(7,"+JSON.stringify(files)+",'Stale browser').then(()=>false,()=>true)"));
+ assert.equal(await value("OfflineAudio.list().then(rows=>rows[0]?.owner)"),'2');
+ await value("state.user={id:2};state.authEpoch++; OfflineAudioUI.clear().then(()=>true)");
  assert.equal(await value('OfflineAudio.list().then(rows=>rows.length)'),0);
  console.log('The browser cold-opened two synthetic MP3 parts offline, advanced, preserved a sync conflict, synced permitted progress and cleared files on logout.');
 })().catch(error=>{console.error(error.message);process.exitCode=1;}).finally(async()=>{

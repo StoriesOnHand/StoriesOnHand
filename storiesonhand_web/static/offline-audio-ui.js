@@ -8,6 +8,11 @@ const OfflineAudioUI=(()=>{
   function optedIn(){
     try{return localStorage.getItem(flag)==='1';}catch{return false;}
   }
+  async function verifiedOwner(id,current){
+    const session=await api('/api/session');
+    if(current()&&session.user?.id!=null&&String(session.user.id)===id)return true;
+    return false;
+  }
   async function selectOwner(id){
     if(!await OfflineAudio.account(id))return;
     try{localStorage.setItem(changeKey,String(Date.now()));}catch{}
@@ -18,8 +23,15 @@ const OfflineAudioUI=(()=>{
   }
   function menu(){
     const node=document.querySelector('#account-menu');
-    if(!supported||!node||!optedIn()||state.demo||!owner()||node.querySelector('[data-offline-sync]'))return;
-    node.insertAdjacentHTML('beforeend','<button type="button" role="menuitem" data-offline-sync>Sync offline progress</button><a role="menuitem" href="/offline-audiobooks/">Offline audiobooks</a>');
+    if(!supported||!node||!optedIn()||state.demo||!owner())return;
+    if(!node.querySelector('[data-offline-sync]'))
+      node.insertAdjacentHTML('beforeend','<button type="button" role="menuitem" data-offline-sync>Sync offline progress</button><button type="button" role="menuitem" data-offline-resolve hidden>Resolve offline progress conflicts</button><a role="menuitem" href="/offline-audiobooks/">Offline audiobooks</a>');
+    const id=owner(),epoch=state.authEpoch;
+    void OfflineAudio.list().then(items=>{
+      if(owner()!==id||state.authEpoch!==epoch)return;
+      const resolve=node.querySelector('[data-offline-resolve]');
+      if(resolve)resolve.hidden=!items.some(row=>row.owner===id&&row.conflict);
+    }).catch(()=>{});
   }
   async function install(){
     const registration=await navigator.serviceWorker.register('/offline-audiobooks/worker.js',{scope:'/offline-audiobooks/'});
@@ -47,7 +59,6 @@ const OfflineAudioUI=(()=>{
         parts.some(part=>!(/^[a-f0-9]{64}$/).test(part.edition)))
       throw Error('Choose up to 24 verified parts.');
     localStorage.setItem(flag,'1');
-    await selectOwner(id);
     await install();
     const entries=[];
     let bytes=0;
@@ -77,6 +88,8 @@ const OfflineAudioUI=(()=>{
         nextKey:next?identity+'/'+next.edition:null,position:position.position,duration:position.duration,finished:position.finished,
         revision:position.revision,sequence:0,dirty:false});
     }
+    if(!current()||!await verifiedOwner(id,current))throw Error('The signed-in account changed.');
+    await selectOwner(id);
     if(!current())throw Error('The signed-in account changed.');
     await OfflineAudio.putMany(entries);
     menu();
@@ -101,22 +114,63 @@ const OfflineAudioUI=(()=>{
           await OfflineAudio.update(row.key,id,stored=>{
             if(stored.revision!==row.revision)return false;
             stored.revision=result.revision;
-            if(stored.sequence===row.sequence)stored.dirty=false;
+            if(stored.sequence===row.sequence){stored.dirty=false;stored.conflict=false;}
             return true;
           });
           applied++;
-        }catch(error){if(error.status===409)conflicts++;else errors++;}
+        }catch(error){
+          if(error.status!==409){errors++;continue;}
+          conflicts++;
+          if(!current())return;
+          await OfflineAudio.update(row.key,id,stored=>{
+            if(stored.revision!==row.revision)return false;
+            stored.conflict=true;return true;
+          });
+        }
       }
-      if(current())toast(`${applied} saved · ${conflicts} newer positions kept · ${errors} not synced`);
+      if(current()){
+        toast(`${applied} saved · ${conflicts} conflicts kept for review · ${errors} not synced`);
+        menu();
+      }
     }catch(error){if(current())toast(error.message);}
     finally{syncing=false;}
   }
+  async function resolveConflicts(){
+    const id=owner(),epoch=state.authEpoch;
+    if(!id||!supported||!optedIn()||syncing||state.demo)return;
+    const current=()=>owner()===id&&state.authEpoch===epoch;
+    if(!window.confirm('Use the server’s listening positions and discard conflicting offline positions?'))return;
+    syncing=true;
+    try{
+      let count=0;
+      for(const row of await OfflineAudio.list()){
+        if(!current())return;
+        if(row.owner!==id||!row.conflict)continue;
+        const server=await api('/api/catalog/'+row.catalogId+'/audio/'+row.edition+'/position?offline=1');
+        if(server.owner!==id||!current())return;
+        if(await OfflineAudio.update(row.key,id,stored=>{
+          if(!stored.conflict||stored.sequence!==row.sequence||stored.revision!==row.revision)return false;
+          Object.assign(stored,{position:server.position,duration:server.duration,finished:server.finished,
+                                revision:server.revision,dirty:false,conflict:false});
+          return true;
+        }))count++;
+      }
+      if(current())toast(`Kept ${count} server listening positions.`);
+    }catch(error){if(current())toast(error.message);}
+    finally{syncing=false;if(current())menu();}
+  }
   window.addEventListener('storiesonhand:account-changed',()=>{
-    if(supported&&optedIn())void selectOwner(owner()).catch(()=>{});
+    const id=owner(),epoch=state.authEpoch;
+    // A null UI state can mean the network failed or the session expired.
+    // Only explicit logout or a verified different account may purge downloads.
+    if(!id||!supported||!optedIn())return;
+    const current=()=>owner()===id&&state.authEpoch===epoch;
+    void verifiedOwner(id,current).then(verified=>verified&&current()&&selectOwner(id)).catch(()=>{});
   });
   document.addEventListener('click',event=>{
     const control=event.target.closest('[data-offline-sync]');
     if(control)void sync();
+    if(event.target.closest('[data-offline-resolve]'))void resolveConflicts();
   });
-  return {supported,download,sync,menu,clear};
+  return {supported,download,sync,menu,clear,resolveConflicts};
 })();

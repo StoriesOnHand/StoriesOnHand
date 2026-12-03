@@ -1,6 +1,6 @@
 /* Cache the public offline player only. No application or API response is cached. */
 'use strict';
-const CACHE='storiesonhand-offline-player-v1';
+const CACHE='storiesonhand-offline-player-ASSET_REVISION';
 const SHELL='/offline-audiobooks/';
 const FILES=[SHELL,'/assets/offline-audio-store.js','/assets/offline-audio-player.js','/assets/offline-audio.css'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{

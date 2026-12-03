@@ -152,14 +152,32 @@ class SubtitleRouteTests(unittest.TestCase):
             self.assertIn('00:00:02,200 --> 00:00:03,100',result.json['content'])
             fields=provider.call_args.kwargs
             self.assertEqual(fields['data'],{'model':'fictional-whisper','response_format':'srt','language':'en'})
-            self.assertEqual(fields['files']['file'][0],'speech-clip.mp3')
+            self.assertEqual(fields['files']['file'][0],'speech-clip.wav')
             self.assertNotEqual(fields['files']['file'][1],original)
-            self.assertEqual(fields['files']['file'][2],'audio/mpeg')
+            self.assertEqual(fields['files']['file'][2],'audio/wav')
             self.config['services']['speech']['url']='http://other.test/v1'
             self.assertEqual(self.post(base+'/speech',action).status_code,400)
             self.assertEqual(provider.call_count,1)
         self.assertEqual(video.read_bytes(),original)
         self.assertEqual(list(folder.iterdir()),[video])
+
+    @unittest.skipUnless(shutil.which('ffmpeg'),'FFmpeg needed for delayed audio fixture')
+    def test_speech_clip_keeps_video_relative_timing_when_the_audio_starts_late(self):
+        from io import BytesIO
+        from array import array
+        import wave
+        from storiesonhand_web.speech_subtitles import audio_clip
+        video=self.root/'fictional late audio.mkv'
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=8',
+                        '-itsoffset','4','-f','lavfi','-i','sine=frequency=500:duration=3',
+                        '-c:v','libx264','-c:a','pcm_s16le',str(video)],
+                       check=True,capture_output=True,timeout=15)
+        with video.open('rb') as stream:
+            for start,expected in ((0,4),(1,3)):
+                with wave.open(BytesIO(audio_clip(stream,1,start,6)),'rb') as pcm:
+                    samples=array('h',pcm.readframes(pcm.getnframes()))
+                    onset=next(i for i,value in enumerate(samples) if abs(value)>2)/pcm.getframerate()
+                    self.assertAlmostEqual(onset,expected,places=2)
 
     def test_title_subtitle_profile_isolated_and_can_inherit_again(self):
         url = f'/api/admin/catalog/{self.catalog}/subtitles/preferences'

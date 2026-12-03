@@ -231,10 +231,10 @@ def register(app,engine,db,account,admin,catalog_item):
                 with open_book(actions.root,path.relative_to(actions.root),body['video'],max_size=MAX_VIDEO) as video:
                     before=os.fstat(video.fileno())
                     tracks=audio_tracks(video)
-                    if 'track' not in body:return jsonify(configured=True,tracks=tracks,connection=translator_proof(settings,account(),'speech'))
-                    if not any(row['index']==body['track'] for row in tracks):
-                        raise ValueError('Choose an available audio track.')
-                    clip=audio_clip(video,body['track'],body['start'],body['seconds'])
+                    if 'track' in body:
+                        if not any(row['index']==body['track'] for row in tracks):
+                            raise ValueError('Choose an available audio track.')
+                        clip=audio_clip(video,body['track'],body['start'],body['seconds'])
                     if os.fstat(video.fileno()).st_ctime_ns!=before.st_ctime_ns:
                         raise ValueError('The video changed while reading the audio.')
             except READ_ERRORS as error:
@@ -243,8 +243,12 @@ def register(app,engine,db,account,admin,catalog_item):
             _,current,_=embedded_videos(identity,body['offset'])
             if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:
                 raise ValueError('The video or speech connection changed. Review the clip again.')
+            if 'track' not in body:
+                return jsonify(configured=True,tracks=tracks,connection=translator_proof(settings,account(),'speech'))
             result=transcribe(settings,clip,body['start'],body['seconds'],body['language'])
-            administrator(db(),account())
+            _,current,_=embedded_videos(identity,body['offset'])
+            if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:
+                raise ValueError('The video or speech connection changed. Review the clip again.')
             return jsonify(filename=f'speech-{body["start"]}.srt',content=result.decode('utf-8'))
         finally:speech_slot.release()
 
@@ -262,9 +266,14 @@ def register(app,engine,db,account,admin,catalog_item):
     def translation_languages():
         from .subtitle_translation import languages
         settings=engine.config.get('services',{}).get('libretranslate',{})
-        return jsonify(configured=bool(settings.get('url')),
-                       connection=translator_proof(settings,account()) if settings.get('url') else None,
-                       languages=languages(settings) if settings.get('url') else [])
+        if not settings.get('url'):return jsonify(configured=False,connection=None,languages=[])
+        if not translate_slot.acquire(blocking=False):
+            return jsonify(message='Another translation request is running. Try again shortly.'),429
+        try:
+            available=languages(settings)
+            administrator(db(),account())
+            return jsonify(configured=True,connection=translator_proof(settings,account()),languages=available)
+        finally:translate_slot.release()
 
     @routes.post('/api/admin/subtitles/translation')
     @admin

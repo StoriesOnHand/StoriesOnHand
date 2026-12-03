@@ -281,40 +281,44 @@ def register(app,config,inventory,db,account,authenticated,catalog_item):
             connection=db()
             budget=256*1024*1024;cache={};attempts=0;results=[]
             for title,ref,data in entries:
-                ids=[]
+                referenced=[]
                 if ref:
                     provider,kind,key=ref.split(':',2)
-                    ids=[row[0] for row in connection.execute('SELECT id FROM catalog WHERE provider=? AND kind=? AND provider_id=?',
-                                                            (provider,kind,key))]
-                if not ids:
-                    ids=[row[0] for row in connection.execute(
-                        "SELECT id FROM catalog WHERE kind='book' AND title COLLATE NOCASE=? ORDER BY id LIMIT 6",(title,))]
-                matches=[];incomplete=len(ids)>5
-                for identity in ids[:5]:
-                    if incomplete:break
-                    try:item=catalog_item(identity)
-                    except (ValueError,PermissionError):continue
-                    candidates=book_reader.candidates(config,inventory,connection,identity,item,principal,limit=13)
-                    if len(candidates)>12:
+                    referenced=[row[0] for row in connection.execute(
+                        'SELECT id FROM catalog WHERE provider=? AND kind=? AND provider_id=?',(provider,kind,key))]
+                titled=[row[0] for row in connection.execute(
+                    "SELECT id FROM catalog WHERE kind='book' AND title COLLATE NOCASE=? ORDER BY id LIMIT 7",(title,))]
+                titled=[identity for identity in titled if identity not in referenced]
+                matches=[];incomplete=False
+                for ids in (referenced,titled):
+                    if incomplete or matches:break
+                    if len(ids)>5:
                         incomplete=True;break
-                    for edition,location in candidates.items():
-                        if edition not in cache:
-                            if attempts>=48:
-                                incomplete=True;break
-                            attempts+=1
-                            try:
-                                size=(location[0]/location[1]).stat().st_size
-                                if not 0<size<=MAX_TRANSFER_FILE:
+                    for identity in ids:
+                        if incomplete:break
+                        try:item=catalog_item(identity)
+                        except (ValueError,PermissionError):continue
+                        candidates=book_reader.candidates(config,inventory,connection,identity,item,principal,limit=13)
+                        if len(candidates)>12:
+                            incomplete=True;break
+                        for edition,location in candidates.items():
+                            if edition not in cache:
+                                if attempts>=48:
                                     incomplete=True;break
-                                if size>budget:
+                                attempts+=1
+                                try:
+                                    size=(location[0]/location[1]).stat().st_size
+                                    if not 0<size<=MAX_TRANSFER_FILE:
+                                        incomplete=True;break
+                                    if size>budget:
+                                        incomplete=True;break
+                                    budget-=size
+                                    cache[edition]=edition_digest(location,edition,max_bytes=size)
+                                except book_reader.READ_ERRORS:
                                     incomplete=True;break
-                                budget-=size
-                                cache[edition]=edition_digest(location,edition,max_bytes=size)
-                            except book_reader.READ_ERRORS:
-                                incomplete=True;break
-                        checked=cache[edition]
-                        if checked[0]==data['sha256']:
-                            matches.append((identity,edition,location,checked))
+                            checked=cache[edition]
+                            if checked[0]==data['sha256']:
+                                matches.append((identity,edition,location,checked))
                 if incomplete or len(matches)!=1:
                     reason='review-required' if incomplete or matches else 'no-exact-edition'
                     results.append({'matched':False,'reason':reason})
