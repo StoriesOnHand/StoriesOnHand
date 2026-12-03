@@ -198,6 +198,16 @@ class SubtitleWorkTests(unittest.TestCase):
         self.assertEqual(self.path.with_suffix('.en.verified.srt').read_bytes(),upgraded)
         self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
 
+    def test_existing_sidecar_accepts_reordered_flags_but_never_mixes_subtitle_types(self):
+        captions=self.path.with_suffix('.ENG.SDH.Forced.SRT')
+        captions.write_bytes(SRT)
+        policy={'language':'en','forced':True,'hearing':'prefer'}
+        self.assertTrue(self.work.existing_sidecar(self.path,policy))
+        self.assertFalse(self.work.existing_sidecar(self.path,dict(policy,hearing='exclude')))
+        self.assertFalse(self.work.existing_sidecar(self.path,dict(policy,forced=False)))
+        captions.rename(self.path.with_suffix('.en.default.forced.ASS'))
+        self.assertTrue(self.work.existing_sidecar(self.path,dict(policy,hearing='exclude')))
+
     def test_verified_upgrade_refuses_changed_baseline_after_provider_wait(self):
         row,original,better=self.queue_verified_upgrade()
         edited=SRT.replace(b'fictional',b'user edit')

@@ -42,6 +42,12 @@ identity need review; their requests are skipped rather than assigned to someone
 with a similar name. Importing never creates accounts or grants administrator
 permissions.
 
+If you choose to apply the displayed video rules, reported lifetime quota usage
+counts alongside local usage. Imported history rows are not charged individually.
+Seerr only reports a total for rolling quotas, so Stories on Hand imports the
+limit and time window but not that total. Review limits before cutover, especially
+if members used both apps at the same time.
+
 ## Import
 
 Select **Import matched history**. Stories on Hand checks title metadata in the

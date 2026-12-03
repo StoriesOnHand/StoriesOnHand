@@ -71,6 +71,19 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'complete'):
             sync.conservative_score({'movieRating':'PG'},[{'Name':'PG','Value':7}])
 
+    def test_linked_policy_refuses_to_clobber_changes_since_review(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE media_identity(provider,server_id,remote_id,user_id)')
+            for provider in ('emby','jellyfin'):
+                server=Player(provider)
+                db.execute('INSERT INTO media_identity VALUES(?,?,?,?)',(provider,server.identity,'member',2))
+                plan=sync.linked_policy(server,db,2,{'movieRating':'PG','tvRating':'TV-PG'})
+                server.policy['EnabledFolders']=[]
+                with self.assertRaisesRegex(sync.ServiceError,'changed after review'):
+                    sync.apply_linked_policy(server,plan)
+                self.assertEqual(server.writes,[])
+                self.assertEqual(server.policy['EnabledFolders'],[])
+
     def test_plex_exact_tmbd_match_updates_only_missing_official_rating(self):
         with tempfile.TemporaryDirectory() as d:
             file=Path(d)/'inventory.sqlite3'
@@ -84,6 +97,16 @@ class HandoffTests(unittest.TestCase):
             server=Player('plex')
             plan=sync.plex_title(server,Inventory(),item)
             self.assertEqual(server.writes,[])
+            server.locked=True
+            with self.assertRaisesRegex(sync.ServiceError,'lock state'):
+                sync.apply_plex_title(server,plan)
+            self.assertEqual(server.writes,[])
+            server.locked=False
+            server.rating='R'
+            with self.assertRaisesRegex(sync.ServiceError,'after review'):
+                sync.apply_plex_title(server,plan)
+            self.assertEqual(server.writes,[])
+            server.rating=None
             self.assertIn('confirmed',sync.apply_plex_title(server,plan))
             self.assertEqual(server.writes,[('/library/metadata/10','PUT',None,{'contentRating':'PG'})])
             server.rating='R'

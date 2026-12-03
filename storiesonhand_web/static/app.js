@@ -606,7 +606,7 @@ function importedVideoPolicySummary(policy){
   const captions={auto:'No extra approval',review:'Approval required',blocked:'Not allowed'};
   return ['movie','series'].map(kind=>{
     const modes=policy.modes[kind],quota=policy.quotas[kind];
-    return (kind==='movie'?'Movies':'TV and anime')+' · HD: '+captions[modes.standard]+' · 4K: '+captions[modes['4k']]+' · '+(quota.limit?quota.limit+(kind==='series'?' seasons':' movies')+(quota.days?' per '+quota.days+' days':' lifetime'):'No extra limit');
+    return (kind==='movie'?'Movies':'TV and anime')+' · HD: '+captions[modes.standard]+' · 4K: '+captions[modes['4k']]+' · '+(quota.limit?quota.limit+(kind==='series'?' seasons':' movies')+(quota.days?' per '+quota.days+' days':' lifetime'):'No extra limit')+(quota.sourceUsed?' · '+quota.sourceUsed+' already used on Seerr':'');
   }).map(line=>'<small>'+escape(line)+'</small>').join('');
 }
 async function previewMigration(form){
@@ -620,7 +620,7 @@ async function previewMigration(form){
     const warnings=(result.warnings||[]).map(warning=>`<li>${escape(warning)}</li>`).join('');
     $('#migration-preview').innerHTML=`<section class="automation-settings" data-keep-expanded><h3>Review the import</h3><p>${result.requests} request records · ${result.matchedRequests} verified · ${result.unmatchedRequests} unmatched.</p>
       <div class="migration-accounts">${result.accounts.map(account=>`<label class="inline-check">${account.matched?`<input type="checkbox" name="seerr-source-account" value="${account.sourceId}" checked>`:''}<span><strong>${escape(account.sourceName)}</strong><small>${account.matched?' → '+escape(account.targetName):' · No verified account match'} · ${account.requests} requests · ${account.watchlist||0} saved titles</small>${importedVideoPolicySummary(account.videoPolicy)}</span></label>`).join('')}</div>
-      ${result.accounts.some(a=>a.videoPolicy)?'<label class="inline-check"><input type="checkbox" id="seerr-include-permissions">Apply the displayed video request rules to selected members</label><p class="subtle">These rules add restrictions to your local policy. Old requests stay as they are and do not count against the imported limits.</p>':''}
+      ${result.accounts.some(a=>a.videoPolicy)?'<label class="inline-check"><input type="checkbox" id="seerr-include-permissions">Apply the displayed video request rules to selected members</label><p class="subtle">These rules add restrictions to your local policy. Displayed lifetime usage carries over. Older requests aren’t individually charged again, and rolling Seerr usage isn’t imported.</p>':''}
       ${result.watchlist?`<label class="inline-check"><input type="checkbox" id="seerr-include-watchlist" checked>Include watchlists for selected accounts</label>`:''}
       ${result.blocklist?`<label class="inline-check"><input type="checkbox" id="seerr-include-blocklist">Import ${result.blocklist} manually blocked titles for everyone</label>`:''}
       ${result.unmatchedRequests?'<p class="source-notice">Unmatched requests will be skipped. Connect the same media server and sync users to resolve them. Matching names is not enough.</p>':''}
