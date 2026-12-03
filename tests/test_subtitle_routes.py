@@ -101,6 +101,24 @@ class SubtitleRouteTests(unittest.TestCase):
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.post(url,choice).status_code,403)
 
+    def test_translation_accepts_only_admin_and_current_provider_and_preserves_batch_shape(self):
+        route='/api/admin/subtitles/translation'
+        self.config['services']={'libretranslate':{'url':'http://translator.test'}}
+        langs=[{'code':'en','name':'English','targets':['es']},{'code':'es','name':'Spanish','targets':['en']}]
+        with patch('storiesonhand_web.subtitle_translation.call',return_value=langs):
+            response=self.client.get(route,base_url=self.url)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json['languages'],langs)
+        request={'connection':response.json['connection'],'source':'en','target':'es','cues':['Fixture one','Fixture two']}
+        with patch('storiesonhand_web.subtitle_translation.call',return_value={'translatedText':['Ejemplo uno','Ejemplo dos']}) as provider:
+            self.assertEqual(self.post(route,request).json['cues'],['Ejemplo uno','Ejemplo dos'])
+            self.assertEqual(provider.call_args.kwargs['payload'],{'q':request['cues'],'source':'en','target':'es','format':'text'})
+            self.config['services']['libretranslate']={'url':'http://different-translator.test'}
+            self.assertEqual(self.post(route,request).status_code,400)
+            self.assertEqual(provider.call_count,1)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.post(route,request).status_code,403)
+
     def test_title_subtitle_profile_isolated_and_can_inherit_again(self):
         url = f'/api/admin/catalog/{self.catalog}/subtitles/preferences'
         other = f'/api/admin/catalog/{self.other}/subtitles/preferences'
