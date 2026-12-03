@@ -22,7 +22,7 @@ def job_fingerprint(job):
         'state','selected_release','client_id','updated')])
 
 
-def file_plan(delivery,root,destination,files,validated,item,job,video_source):
+def file_plan(delivery,root,destination,files,validated,item,job,video_source,*,targets=None):
     """Summarize exactly what the same importer will publish. No files are written."""
     if len(files)>25:
         raise ValueError('Review one source file with at most 24 associated subtitle files.')
@@ -38,7 +38,7 @@ def file_plan(delivery,root,destination,files,validated,item,job,video_source):
                  or original.st_mtime_ns!=current.st_mtime_ns or original.st_ctime_ns!=current.st_ctime_ns)):
             raise ValueError('A source file changed during review. Preview it again.')
         validated[file]=current
-        target=destination/delivery.filename(file,item,dict(job),video_source=video_source,reviewed=True)
+        target=targets[file] if targets is not None else destination/delivery.filename(file,item,dict(job),video_source=video_source,reviewed=True)
         relative=target.relative_to(library).as_posix()
         normalized=relative.casefold()
         if normalized in seen:

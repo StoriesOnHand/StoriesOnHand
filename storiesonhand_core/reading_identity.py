@@ -203,8 +203,8 @@ def validate_audio_set(records,item):
         tags={str(k).casefold():v for k,v in data.get('format',{}).get('tags',{}).items()}
         # Audiobook artist tags often name the narrator rather than the author.
         if tags.get('album'):validate_package({'title':tags['album']},item)
-        track=re.fullmatch(r'(\d+)/(\d+)',str(tags.get('track','')))
-        disc=re.fullmatch(r'(\d+)(?:/(\d+))?',str(tags.get('disc') or '1'))
+        track=re.fullmatch(r'([0-9]{1,3})/([0-9]{1,3})',str(tags.get('track','')))
+        disc=re.fullmatch(r'([0-9]{1,3})(?:/([0-9]{1,3}))?',str(tags.get('disc') or '1'))
         if disc:
             number=int(disc[1]);disc_numbers.add(number)
             if disc[2]:disc_totals.add(int(disc[2]))

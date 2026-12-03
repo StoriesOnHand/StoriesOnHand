@@ -11,6 +11,7 @@ import time
 
 from flask import Blueprint, jsonify, request, send_file
 from storiesonhand_core.privileges import active
+from storiesonhand_core.audiobook_order import DISC,path_order
 
 from . import book_reader
 
@@ -20,7 +21,6 @@ MAX_BYTES=16*1024**3
 MAX_SECONDS=48*3600
 EDITION=re.compile('[0-9a-f]{64}')
 REVISION=re.compile('[0-9a-f]{24}')
-PART=re.compile(r'(?i)(?:(part|track|chapter)[ ._-]+)?([0-9]{1,3})(?:[ ._-]+.+)?$')
 
 
 def choices(config,inventory,db,identity,item,principal,*,limit=120,recordings=None):
@@ -33,7 +33,7 @@ def choices(config,inventory,db,identity,item,principal,*,limit=120,recordings=N
 def natural_path(path):
     # Compare tagged tuple elements so named and numeric parts always sort.
     return tuple((0,int(p)) if p.isascii() and p.isdecimal() else (1,p.casefold())
-                 for p in re.split(r'([0-9]+)',path.name))
+                 for p in re.split(r'([0-9]+)',path.as_posix()))
 
 
 def playlist(files,recordings,edition):
@@ -45,15 +45,17 @@ def playlist(files,recordings,edition):
         if target not in group:continue
         # A conflicting or inaccessible member must not turn into a shorter queue.
         if any(place not in by_location for place in group):return ()
-        if len({(root,path.parent,path.suffix.lower()) for root,path in group})!=1:return ()
-        labels=[PART.fullmatch(path.stem) for _,path in group]
-        if any(label is None for label in labels):return ()
-        if len({(label[1] or '').lower() for label in labels})!=1:return ()
-        order=sorted((int(label[2]),by_location[place]) for place,label in zip(group,labels))
-        if [number for number,_ in order]!=list(range(1,len(group)+1)):return ()
-        options.add(tuple(key for _,key in order))
+        order=path_order(group)
+        if not order:return ()
+        options.add(tuple(by_location[group[index]] for index in order))
     if len(options)!=1:return ()
     return next(iter(options))
+
+
+def part_label(path):
+    disc=DISC.fullmatch(path.parent.name)
+    prefix=f'Disc {int(disc[1])} · ' if disc else ''
+    return (prefix+path.stem)[:140]
 
 
 def parts(config,inventory,connection,identity,item,principal):
@@ -68,7 +70,7 @@ def parts(config,inventory,connection,identity,item,principal):
         order=playlist(files,recordings,recent)
         remaining=order[order.index(recent)+1:] if order else ()
         resume=next((key for key in remaining if key not in saved or not saved[key]['finished']),None)
-    return [{'edition':edition,'label':place[1].stem[:140],
+    return [{'edition':edition,'label':part_label(place[1]),
              'started':edition in saved,'resume':edition==resume}
             for edition,place in sorted(files.items(),key=lambda pair:natural_path(pair[1][1]))]
 
@@ -101,7 +103,7 @@ def chapters(location,edition):
             '-of','json','fd:'],stdin=stream,stdout=output,stderr=subprocess.DEVNULL,timeout=8)
         output.seek(0);raw=output.read(131073)
         if result.returncode or len(raw)>131072:
-            raise ValueError('Could not inspect this file’s chapters.')
+            raise ValueError('Could not inspect this fileâ€™s chapters.')
         data=json.loads(raw).get('chapters',[])
         if not isinstance(data,list) or len(data)>500:
             raise ValueError('This file has an unsupported chapter list.')
@@ -165,7 +167,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
         if request.method=='GET':
             result=playback_state(connection,scope)
             order=playlist(files,recordings,edition)
-            if order:result['parts']=[{'edition':key,'label':files[key][1].stem[:140]} for key in order]
+            if order:result['parts']=[{'edition':key,'label':part_label(files[key][1])} for key in order]
             return jsonify(**result)
         position,duration,finished,revision=write_values(request.get_json(silent=True))
         with connection:
@@ -199,7 +201,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
         except BlockingIOError:
             return jsonify(message='Another audio file is being checked. Reopen Chapters to retry.'),503
         except (*book_reader.READ_ERRORS,subprocess.TimeoutExpired,AttributeError,TypeError):
-            return jsonify(message='This file’s embedded chapters could not be read.'),422
+            return jsonify(message='This fileâ€™s embedded chapters could not be read.'),422
         return jsonify(items=items)
 
     app.register_blueprint(routes)

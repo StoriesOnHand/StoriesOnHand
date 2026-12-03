@@ -345,11 +345,11 @@ class Engine:
             "SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone() and db.execute(
             "SELECT 1 FROM library_folder WHERE kind='movie' AND name='Asian Movies' LIMIT 1").fetchone()
         if not legacy and not has_routing_rules(db,item['kind']):return item
-        if not self.catalog:raise ServiceError('TMDB metadata is required to match this library’s routing tags.')
+        if not self.catalog:raise ServiceError('TMDB metadata is required to match this libraryâ€™s routing tags.')
         from .catalog import CatalogUnavailable
         try:fresh=self.catalog.details(dict(item))
         except CatalogUnavailable:raise ServiceError('TMDB metadata is temporarily unavailable. Tag-based imports need a verified match.') from None
-        if not fresh.get('routingMetadataVerified'):raise ServiceError('The title’s routing metadata could not be verified.')
+        if not fresh.get('routingMetadataVerified'):raise ServiceError('The titleâ€™s routing metadata could not be verified.')
         keys=('language','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres','genreIds',
               'certification','usRatings','usRatingChecked','usRatingCheckedAt','destination')
         with db:db.execute('UPDATE catalog SET metadata=json_patch(metadata,?) WHERE id=?',
@@ -640,7 +640,7 @@ class Engine:
                 if chapter.get('id')!=unit['chapterId'] or manga.get('id') not in parents or str(manga.get('sourceId')) not in allowed or chapter.get('chapterNumber')!=unit.get('number'):raise ServiceError('The chapter no longer matches its reading source.')
                 unit['sourceMangaId']=manga['id']
                 with db:db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
-                release={'title':item['title']+' Â· '+unit['name'],'protocol':'chapters','chapterId':unit['chapterId'],'sourceMangaId':unit['sourceMangaId'],
+                release={'title':item['title']+' Ã‚Â· '+unit['name'],'protocol':'chapters','chapterId':unit['chapterId'],'sourceMangaId':unit['sourceMangaId'],
                          'provider':'Suwayomi source','guid':str(unit['chapterId']),'size':0,'seeders':0,'fetched':time.time(),
                          'assessment':{'eligible':True,'identityMatches':True,'reasons':[],'score':100,'resolution':None,'size':0}}
                 jobs.releases(job['id'],[release]);choice=jobs.choices(job['id'])[0]
@@ -1285,9 +1285,28 @@ class Engine:
             return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
         reviewing=preview or review_digest is not None
         destination=delivery.destination(item,dict(job),**({'preview':True} if reviewing else {}))
+        targets={file:destination/delivery.filename(file,item,dict(job),video_source=video_source,
+                                                   **({'reviewed':True} if reviewing else {})) for file in files}
+        if audio_records:
+            from storiesonhand_core.audiobook_order import tagged_order,path_sequence,agrees_with_tags
+            ordered_files=sorted(files)
+            order=tagged_order(audio_records)
+            if not order:
+                names=path_sequence(tuple((root,file.relative_to(root)) for file in ordered_files))
+                order=names if agrees_with_tags(names,audio_records) else ()
+            if len({disc for disc,_ in order})>1:
+                # Separate discs often reuse the same filenames. Preserve verified
+                # order in the library, without editing tags or copying media twice.
+                for file,(disc,track) in zip(ordered_files,order):
+                    original=targets[file].name
+                    suffix=original[len(file.stem):] if original.startswith(file.stem) else file.suffix
+                    targets[file]=destination/f'Disc {disc:02} - Track {track:02}{suffix.lower()}'
+                files=[file for _,file in sorted(zip(order,ordered_files))]
+            if len({target.name.casefold() for target in targets.values()})!=len(targets):
+                raise InvalidDownload('Audiobook parts would share a filename. Provide complete disc and track numbers. The source was kept.')
         if reviewing:
             from .manual_match import file_plan
-            plan=file_plan(delivery,root,destination,files,validated,item,job,video_source)
+            plan=file_plan(delivery,root,destination,files,validated,item,job,video_source,targets=targets)
             if preview:return plan
             if plan['digest']!=review_digest:
                 raise JobChanged('The source, selected item or destination changed. Preview this import again.')
@@ -1313,8 +1332,7 @@ class Engine:
                         nfo=video_nfo.document(item,json.loads(dict(job).get('unit') or '{}'))
         imported=[]
         for file in files:
-            naming_options={'reviewed':True} if reviewing else {}
-            target=destination/delivery.filename(file,item,dict(job),video_source=video_source,**naming_options)
+            target=targets[file]
             before=validated.get(file) or file.lstat()
             current=file.lstat()
             if (file.is_symlink() or not os.path.samestat(before,current) or before.st_size!=current.st_size
