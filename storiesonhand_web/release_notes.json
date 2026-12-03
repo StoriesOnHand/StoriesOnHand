@@ -2,6 +2,17 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.7.0-beta.2",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Save verified multipart audiobooks for offline playback in this browser. Sync listening positions after reconnecting and review conflicts without losing offline progress.",
+        "Preview reading transfers before importing. Exact EPUB editions can be matched by file content, and Kavita JSON lists use a known series start year to distinguish same-named runs.",
+        "Export embedded text subtitles. Optionally translate subtitle text, transcribe a short audio clip, or convert supported Blu-ray subtitle images in a short window to SRT without changing the video.",
+        "Recognize more explicit multi-episode release names, including repeated season markers and x-style ranges."
+      ]
+    },
+    {
       "version": "0.7.0-beta.1",
       "date": "2026-12-02",
       "severity": "normal",
