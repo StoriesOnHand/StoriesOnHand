@@ -13,6 +13,7 @@ from storiesonhand_core.languages import language,LANGUAGES
 
 class ServiceError(Exception):pass
 class SubmissionUncertain(ServiceError):pass
+class DownloadClientUnavailable(ServiceError):pass
 class InvalidDownload(ServiceError):pass
 class DownloadLanguageMismatch(InvalidDownload):pass
 class ReadingTitleNotFound(ServiceError):pass
@@ -322,21 +323,32 @@ class Services:
             name='Stories on Hand-'+str(job_id)
             try:reply=self.call('POST',cfg['url'].rstrip('/')+'/api',data={'apikey':cfg['api_key'],'output':'json','mode':'addfile','cat':'gather','nzbname':name},files={'nzbfile':(name+'.nzb',content,'application/x-nzb')}).json()
             except Exception:raise SubmissionUncertain('SABnzbd did not confirm submission.') from None
-            if not reply.get('status'):raise ServiceError('SABnzbd did not accept this release.')
-            if not reply.get('nzo_ids'):raise SubmissionUncertain('SABnzbd did not return its job identity.')
-            return 'sabnzbd:'+reply['nzo_ids'][0]
+            if isinstance(reply,dict) and reply.get('status') is False:raise ServiceError('SABnzbd did not accept this release.')
+            identities=reply.get('nzo_ids') if isinstance(reply,dict) else None
+            if (not isinstance(reply,dict) or reply.get('status') is not True or not isinstance(identities,list)
+                    or len(identities)!=1 or not isinstance(identities[0],str)
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',identities[0])):
+                raise SubmissionUncertain('SABnzbd did not confirm one job identity. Check the client before retrying.')
+            return 'sabnzbd:'+identities[0]
         # A unique per-job tag makes an ambiguous add recoverable without duplicates.
-        s,base=self.qb();tag='gather-'+str(job_id)
+        try:s,base=self.qb()
+        except (ServiceError,ValueError,requests.RequestException):
+            raise DownloadClientUnavailable('qBittorrent could not be reached before submission.') from None
+        tag='gather-'+str(job_id)
         with s:
-            if re.fullmatch(r'[a-fA-F0-9]{40}',release.get('infoHash') or ''):
-                shared=s.get(base+'/api/v2/torrents/info',params={'hashes':release['infoHash']},timeout=10,allow_redirects=False).json()
+            info_hash=release.get('infoHash')
+            if not isinstance(info_hash,str) or not re.fullmatch(r'(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})',info_hash):
+                info_hash=None
+            if info_hash:
+                shared=self.qb_submission_lookup(s,base,{'hashes':info_hash})
                 if shared:
                     if len(shared)!=1 or not self.matches_torrent(shared[0],release['infoHash'],shared=True):
-                        raise ServiceError('The download client returned an unexpected torrent identity.')
+                        raise DownloadClientUnavailable('The download client returned an unexpected torrent identity. Nothing was submitted.')
                     return 'qbittorrent-shared:'+release['infoHash']
-            existing=s.get(base+'/api/v2/torrents/info',params={'tag':tag},timeout=10,allow_redirects=False).json()
-            if existing and (len(existing)!=1 or not self.matches_torrent(existing[0],tag)):
-                raise ServiceError('The download client returned an unexpected torrent identity.')
+            existing=self.qb_submission_lookup(s,base,{'tag':tag})
+            if existing and (len(existing)!=1 or not self.matches_torrent(existing[0],tag)
+                    or info_hash and not self.matches_torrent(existing[0],info_hash,shared=True)):
+                raise DownloadClientUnavailable('The download client returned an unexpected torrent identity. Nothing was submitted.')
             if not existing:
                 data={'category':'gather','tags':tag,'savepath':self.config['download_clients']['qbittorrent']['save_path'],'autoTMM':'false'}
                 files=None
@@ -347,8 +359,21 @@ class Services:
                     files={'torrents':('Stories on Hand-'+str(job_id)+'.torrent',content,'application/x-bittorrent')}
                 try:r=s.post(base+'/api/v2/torrents/add',data=data,files=files,timeout=(3,15),allow_redirects=False)
                 except requests.RequestException:raise SubmissionUncertain('qBittorrent did not confirm submission.') from None
-                self.confirm_qb_add(s,base,r,tag,release.get('infoHash'))
+                self.confirm_qb_add(s,base,r,tag,info_hash)
         return 'qbittorrent:'+tag
+
+    @staticmethod
+    def qb_submission_lookup(session,base,params):
+        # Access/network failures and malformed responses do not prove that
+        # a matching torrent is absent. Never add another copy on that basis.
+        try:
+            response=session.get(base+'/api/v2/torrents/info',params=params,timeout=(3,10),allow_redirects=False)
+            if response.status_code!=200:raise ValueError()
+            rows=response.json()
+            if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):raise ValueError()
+            return rows
+        except (requests.RequestException,ValueError,TypeError):
+            raise DownloadClientUnavailable('qBittorrent could not confirm whether this download already exists. Nothing was submitted.') from None
 
     def recover_submission(self,release,job_id):
         """Read only: identify one owned submission without adding or stopping it."""

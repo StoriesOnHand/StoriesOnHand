@@ -45,6 +45,22 @@ this means placing the original `settings.json` in the restored data folder.
 For an older/CLI installation, keep the original `/config/settings.json` mount.
 Without that configuration, setup refuses to replace an existing database.
 
+## Check a Prowlarr download connection
+
+Stories on Hand searches Prowlarr, retrieves the selected NZB or torrent from
+that connection, then submits directly to the matching download client.
+Prowlarr does not need a Stories on Hand entry under **Apps** for this workflow.
+Manage and test indexers in Prowlarr, and configure both clients separately
+under **Connections** in Stories on Hand.
+
+A connected Prowlarr API does not mean every category has a searchable indexer.
+For example, if your Prowlarr indexers only list Usenet for ebooks or audiobooks,
+SABnzbd is the available client for those results. qBittorrent cannot download an
+NZB. Look for at least one enabled search indexer supporting both the desired
+category and protocol. In both download clients, check the app's configured
+category and completed folder mapping before assuming an import issue is a
+search problem.
+
 ## Download recovery
 
 If SABnzbd is verifying, repairing, unpacking or running a post-processing

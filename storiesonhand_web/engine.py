@@ -24,7 +24,7 @@ from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.languages import policy_key,language,verify_streams
 from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes,includes_unit,fingerprint
-from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload,DownloadLanguageMismatch
+from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload,DownloadLanguageMismatch,DownloadClientUnavailable
 from .library_delivery import LibraryDelivery
 
 class ProfileUnavailable(ServiceError):pass
@@ -907,6 +907,9 @@ class Engine:
             client_id=self.services.submit(release,str(job['id'])+'-'+str(release_id))
         except SubmissionUncertain:
             jobs.update(job['id'],state='uncertain',message='The client did not confirm submission. Check it before retrying to avoid duplicates.');return
+        except DownloadClientUnavailable:
+            jobs.update(job['id'],state='blocked',
+                        message='The download client could not verify the queue. Nothing was submitted. Check Connections, then retry the release.');return
         except ServiceError:
             current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
             self.retry_failure(db,current,'The provider or client rejected this copy.');return
