@@ -515,6 +515,15 @@ select the JSON file, preview, and confirm. The EPUB must be byte-identical
 Identical annotations and notebook text are not duplicated. Shelf memberships
 are added without replacing existing shelf contents.
 
+To move several EPUB editions, preview each file with its matching book and
+choose **Add to import batch**. Return to any EPUB's transfer panel and choose
+**Import reviewed editions**. One batch holds up to eight editions and 512 KB
+of reading data. Previews expire after ten minutes. If one edition changes or
+becomes unavailable, nothing in the batch is imported. This works with reviewed
+Stories on Hand bundles and Grimmory data or notebooks. It does not scan another
+server or move book files.
+
+
 In [Grimmory Notebook](https://grimmory.org/docs/notebook/), filter to a single
 book before using **Export**. Select that Markdown file (up to 32 KB) from the
 matching book's reading choices. Review the destination before confirming.

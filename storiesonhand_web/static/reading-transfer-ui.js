@@ -1,4 +1,54 @@
 /* Parse locally and send only the selected reading file to the selected EPUB. */
+let readingBatch={epoch:null,items:[],busy:false};
+function currentReadingBatch(){
+  if(readingBatch.epoch!==state.authEpoch)readingBatch={epoch:state.authEpoch,items:[],busy:false};
+  return readingBatch;
+}
+window.addEventListener('storiesonhand:account-changed',()=>{readingBatch={epoch:null,items:[],busy:false};});
+
+function renderReadingBatch(host){
+  const node=host.querySelector('[data-reading-batch]');
+  if(!node)return;
+  const batch=currentReadingBatch();
+  const items=batch.items;
+  node.innerHTML=items.length?`<h3>Reviewed import batch</h3><p class="subtle">Import together or remove an edition. Previews expire after ten minutes. This queue stays in this tab and clears when you sign out.</p>
+    <ul>${items.map((item,index)=>`<li><strong>${escape(item.title)}</strong> · ${escape(item.summary)}
+      <button type="button" class="text-button" data-reading-remove="${index}" ${batch.busy?'disabled':''}>Remove</button></li>`).join('')}</ul>
+    <button type="button" class="primary" data-import-reading-batch ${batch.busy?'disabled':''}>Import ${items.length} reviewed ${items.length===1?'edition':'editions'}</button>`:
+    '<p class="subtle">Moving several editions? Add each preview to the batch, then import them together.</p>';
+}
+
+document.addEventListener('click',async event=>{
+  const control=event.target.closest('[data-import-reading-batch],[data-reading-remove]');
+  const host=control?.closest('[data-reading-transfer]');
+  if(!host||state.demo)return;
+  const batch=currentReadingBatch();
+  if(batch.busy)return;
+  const status=host.querySelector('[data-batch-status]');
+  if(control.hasAttribute('data-reading-remove')){
+    batch.items.splice(Number(control.dataset.readingRemove),1);
+    status.textContent='';
+    renderReadingBatch(host);return;
+  }
+  if(!batch.items.length)return;
+  const items=batch.items.map(item=>item.payload);
+  batch.busy=true;renderReadingBatch(host);
+  status.textContent='Importing the reviewed editions…';
+  try{
+    const result=await api('/api/reading/edition-transfer/batch',{method:'POST',body:{items}});
+    if(currentReadingBatch()!==batch)return;
+    batch.items=[];
+    if(host.isConnected){
+      status.textContent=`Imported ${result.items.length} reviewed ${result.items.length===1?'edition':'editions'}. Existing reading positions were kept.`;
+      host.querySelector('[data-transfer-preview]').replaceChildren();
+    }
+  }catch(error){
+    if(host.isConnected&&currentReadingBatch()===batch)status.textContent=error.message;
+  }finally{
+    batch.busy=false;
+    if(host.isConnected&&currentReadingBatch()===batch)renderReadingBatch(host);
+  }
+});
 function mountReadingTransfer(host,identity,books){
   host.insertAdjacentHTML('beforeend',`<details><summary>Move progress, notes &amp; shelves</summary>
     <p class="subtle">Use a Stories on Hand transfer file with the identical EPUB. Or filter your Grimmory Notebook to this book and choose its Markdown export. Grimmory notes are kept as a private notebook without made-up page locations.</p>
@@ -7,7 +57,10 @@ function mountReadingTransfer(host,identity,books){
     <details><summary>Import Grimmory progress or shelves</summary><p class="subtle">Choose this book’s Grimmory book-details JSON above and the original EPUB below. Only its section location, shelf names and EPUB fingerprint are sent.</p>
       <label>Original EPUB from Grimmory<input name="sourceEpub" type="file" accept=".epub,application/epub+zip"></label></details>
     <div class="dialog-actions"><button class="secondary" type="submit">Preview import</button><button class="secondary" type="button" data-export-reading-position>Download EPUB reading data</button></div>
-    <p role="status" data-transfer-status></p><div data-transfer-preview></div></form></details>`);
+    <p role="status" data-transfer-status></p><div data-transfer-preview></div>
+    <div data-reading-batch></div><p role="status" data-batch-status></p></form></details>`);
+  renderReadingBatch(host);
+
 }
 
 function readingTransferPath(form){
@@ -63,7 +116,26 @@ document.addEventListener('submit',async event=>{
     preview.innerHTML=`<p><strong>${escape(result.title)}</strong></p><p>${escape(summary)}</p>
       ${result.external?`<p class="subtle">Confirm this Notebook export contains only this book.</p><pre class="reader-notebook-text">${escape(raw.slice(0,500))}</pre>`:''}
       ${result.grimmory&&result.shelfNames.length?`<p>Source shelves: ${escape(result.shelfNames.join(', '))}</p>`:''}
-      <button type="button" class="primary" data-confirm-reading-transfer>Import reading data</button>`;
+      <div class="dialog-actions"><button type="button" class="primary" data-confirm-reading-transfer>Import reading data</button>
+      ${legacy?'':'<button type="button" class="secondary" data-queue-reading-import>Add to import batch</button>'}</div>`;
+    const queue=preview.querySelector('[data-queue-reading-import]');
+    if(queue)queue.onclick=()=>{
+      if(!current())return;
+      const batch=currentReadingBatch();
+      if(batch.busy)return;
+      const payload={catalogId:Number(form.dataset.readingTransfer),edition:form.elements.edition.value,bundle,preview:result.preview};
+      const next={payload,title:result.title,summary};
+      const index=batch.items.findIndex(item=>item.payload.catalogId===payload.catalogId&&item.payload.edition===payload.edition);
+      const items=[...batch.items];
+      if(index>=0)items[index]=next;else items.push(next);
+      if(items.length>8||new TextEncoder().encode(JSON.stringify({items:items.map(item=>item.payload)})).length>512*1024){
+        status.textContent='This batch can hold up to eight editions and 512 KB. Import or remove some first.';return;
+      }
+      batch.items=items;
+      status.textContent='Added to the import batch.';
+      preview.replaceChildren();
+      renderReadingBatch(form);
+    };
     preview.querySelector('button').onclick=async event=>{
       if(!current())return;
       const button=event.currentTarget;button.disabled=true;

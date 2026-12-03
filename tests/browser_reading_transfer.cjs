@@ -8,15 +8,15 @@ const vm = require('node:vm');
 const script = fs.readFileSync(path.join(__dirname, '..', 'storiesonhand_web', 'static', 'reading-transfer-ui.js'), 'utf8');
 function browser(file, responses, source=null) {
   const actions = [], written = [], callbacks = {};
-  const status = {}, button = {};
+  const status = {}, button = {}, queue = {}, batch = {}, batchStatus = {}, windowEvents = {};
   const preview = {html:'', replaceChildren(){this.html=''; button.onclick=null;},
-                   set innerHTML(value){this.html=value;}, querySelector(){return button;}};
+                   set innerHTML(value){this.html=value;}, querySelector(selector){return selector==='[data-queue-reading-import]'?queue:button;}};
   const form = {isConnected:true, dataset:{readingTransfer:'51'},
     elements:{edition:{value:'a'.repeat(64)},file:{files:[file]},sourceEpub:{files:source?[source]:[]}},
-    querySelector:selector=>selector==='[data-transfer-status]'?status:preview};
+    querySelector:selector=>({'[data-transfer-status]':status,'[data-batch-status]':batchStatus,'[data-reading-batch]':batch,'[data-transfer-preview]':preview})[selector]};
   const state = {demo:false,authEpoch:1};
   vm.runInNewContext(script,{
-    state,crypto:webcrypto,document:{addEventListener:(name,fn)=>{callbacks[name]=fn;}},
+    state,TextEncoder,crypto:webcrypto,window:{addEventListener:(name,fn)=>{windowEvents[name]=fn;}},document:{addEventListener:(name,fn)=>{(callbacks[name]||=[]).push(fn);}},
     escape:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
     api:async (url,options)=>{
       written.push([url,JSON.parse(JSON.stringify(options.body))]);
@@ -24,7 +24,11 @@ function browser(file, responses, source=null) {
     }
   });
   const event={target:{closest:()=>form},preventDefault(){}};
-  return {state,form,status,button,preview,written,submit:()=>callbacks.submit(event)};
+  const submitBatch=()=>Promise.all(callbacks.click.map(fn=>fn({target:{closest:selector=>selector.includes('data-import-reading-batch')?
+    {closest:()=>form,hasAttribute:()=>false}:null}})));
+  return {state,form,status,button,queue,batch,preview,written,submitBatch,submit:()=>callbacks.submit[0](event),
+          signOut:()=>windowEvents['storiesonhand:account-changed']()};
+
 }
 
 test('Markdown is an inert preview and never saved until confirmed', async()=>{
@@ -74,4 +78,29 @@ test('Grimmory JSON sends a browser-computed fingerprint and only reviewed field
   assert.deepEqual(ctx.written[0][1],{bundle:{format:'grimmory-epub-details-v1',
     sha256:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',href:'book/ch2.xhtml',cfi:'/6/4[chapter2]',shelves:['Fictional shelf']}});
   assert.match(ctx.preview.html,/start of section 2/);
+});
+
+test('reviewed data can be queued without writes and a sign-out clears it',async()=>{
+  const ctx=browser({name:'notes.md',size:20,text:async()=>'# Fixture notes'},[
+    {title:'Fictional',external:true,notebooksAdded:1,preview:'fixture-token'}
+  ]);
+  await ctx.submit();
+  ctx.queue.onclick();
+  assert.equal(ctx.written.length,1);
+  assert.match(ctx.batch.innerHTML,/Import 1 reviewed edition/);
+  ctx.signOut();
+  await ctx.submitBatch();
+  assert.equal(ctx.written.length,1);
+});
+
+test('batch confirmation sends only the reviewed edition and document',async()=>{
+  const ctx=browser({name:'notes.md',size:20,text:async()=>'# Fixture notes'},[
+    {title:'Fictional',external:true,notebooksAdded:1,preview:'fixture-token'},
+    {message:'Reviewed reading data imported.',items:[{notebooksAdded:1}]}
+  ]);
+  await ctx.submit();
+  ctx.queue.onclick();
+  await ctx.submitBatch();
+  assert.deepEqual(ctx.written[1],['/api/reading/edition-transfer/batch',{items:[{catalogId:51,edition:'a'.repeat(64),
+    bundle:{format:'grimmory-notebook-markdown-v1',markdown:'# Fixture notes'},preview:'fixture-token'}]}]);
 });
