@@ -559,7 +559,9 @@ expand **Import Kavita reading lists**, and review the exact series-title
 suggestions. Choose up to four lists for the selected shelf, each limited to
 32 KB and 200 entries. Repeated matches are added only once. Ambiguous or unavailable
 series are skipped. Shelves store titles, not an ordered list of individual
-issues. Keep your original CBL for that information.
+issues. Keep your original CBL for that information. A JSON list with an explicit
+series start year only proposes a match when the local series year agrees.
+Legacy XML volume labels are shown for review without treating them as years.
 
 The versioned JSON format uses four fields: `format` (`storiesonhand-epub-position-v1`),
 `sha256` (lowercase SHA-256 of the EPUB bytes), `chapter` (zero-based reflow section),
