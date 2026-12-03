@@ -143,12 +143,19 @@ class SeerrSource:
             flags=row.get('permissions')
             if identities and type(flags) is int and 0<=flags<2**31 and not flags&10:
                 permission_candidates.append((users[-1],flags))
-        rows=[]
+        rows=[];quota_history={user['id']:[] for user,_ in permission_candidates}
         for row in self.pages('request'):
             media=row.get('media') or {};owner=row.get('requestedBy') or {}
+            owner_id=owner.get('id');seasons=row.get('seasons')
+            if type(owner_id) is int and owner_id in quota_history:
+                quota_history[owner_id].append({k:row.get(k) for k in ('type','ignoreQuota','status','createdAt')})
+                quota_history[owner_id][-1]['seasons']=(
+                    [season.get('seasonNumber') for season in seasons]
+                    if isinstance(seasons,list) and all(isinstance(season,dict) for season in seasons) else None)
             rows.append({'id':row['id'],'userId':owner.get('id'),'type':row.get('type'),'tmdbId':str(media.get('tmdbId') or ''),
                 'status':row.get('status',0),'mediaStatus':media.get('status4k' if row.get('is4k') else 'status',1),'createdAt':row.get('createdAt') or '','updatedAt':row.get('updatedAt') or row.get('createdAt') or '',
-                'is4k':bool(row.get('is4k')),'seasons':[{k:s[k] for k in ('seasonNumber','status') if k in s} for s in row.get('seasons',[])]})
+                'is4k':bool(row.get('is4k')),'seasons':[{k:s[k] for k in ('seasonNumber','status') if k in s}
+                    for s in seasons if isinstance(s,dict)] if isinstance(seasons,list) else []})
         # No password, media token, API key, session or source settings survive.
         # A one-way instance fingerprint survives using a different hostname
         # for the same server. The API credential itself is never persisted.
@@ -158,7 +165,9 @@ class SeerrSource:
         for user,flags in permission_candidates:
             if time.monotonic()<deadline:
                 try:
-                    policy=imported_video_policy.source_policy(flags,self.get(f"user/{user['id']}/quota"),effective=True)
+                    quota=self.get(f"user/{user['id']}/quota")
+                    policy=imported_video_policy.source_policy(flags,quota,effective=True,
+                        history=quota_history[user['id']],observed=time.time())
                 except ServiceError:
                     policy=None
                     if time.monotonic()<deadline:
@@ -201,7 +210,7 @@ class HistoryMigration:
                 name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
                               'targetName':name[0] if name else None,'requests':count,'watchlist':watch_count,
-                              'videoPolicy':policy if name and not name[1] and not imported_video_policy.read(db,target) else None})
+                              'videoPolicy':imported_video_policy.summary(policy) if name and not name[1] and not imported_video_policy.read(db,target) else None})
                 if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
                 if target:mappings[str(source_id)]=target;matched+=count
             if requires_review:data.update(suggestions=mappings,eligiblePolicies=eligible_policies)

@@ -2,6 +2,14 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.7.0-beta.5",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Optional Seerr policy imports preserve verified rolling movie and season quota usage. Dated usage expires normally, and the preview flags counts it cannot verify."
+      ]
+    },
+    {
       "version": "0.7.0-beta.4",
       "date": "2026-12-03",
       "severity": "normal",

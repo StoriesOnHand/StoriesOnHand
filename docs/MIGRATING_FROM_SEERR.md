@@ -42,11 +42,14 @@ identity need review; their requests are skipped rather than assigned to someone
 with a similar name. Importing never creates accounts or grants administrator
 permissions.
 
-If you choose to apply the displayed video rules, reported lifetime quota usage
-counts alongside local usage. Imported history rows are not charged individually.
-Seerr only reports a total for rolling quotas, so Stories on Hand imports the
-limit and time window but not that total. Review limits before cutover, especially
-if members used both apps at the same time.
+If you choose to apply the displayed video rules, reported lifetime usage counts
+alongside local usage. For rolling quotas, Stories on Hand carries over dated
+movie requests and requested seasons only when their count agrees with Seerr’s
+reported usage. They age out from their original request dates. If an older
+server omits the necessary fields, or the counts disagree, the preview says the
+usage could not be verified and only the limit and window are applied. Imported
+history rows are not charged individually. Review limits before cutover,
+especially if members used both apps at the same time.
 
 ## Import
 
