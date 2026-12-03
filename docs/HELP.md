@@ -976,6 +976,13 @@ If the files cannot be grouped confidently, they stay individually selectable.
 **Download this file** saves the current part for offline listening. Playback
 outside Stories on Hand does not sync its position back to the app.
 
+If the connection drops while the built-in player is still open, it holds the
+latest unsaved position in that tab and retries when the connection returns.
+A newer position on another device is never overwritten. Closing the player
+or signing out discards progress that could not be saved; this is not a
+background download or offline library.
+
+
 Administrators add the Audiobookshelf server address, API key and public browser
 address under **Connections**, then open **Settings → Audiobooks**. Select only
 the book libraries to sync. Podcasts and ebook-only items are excluded. This

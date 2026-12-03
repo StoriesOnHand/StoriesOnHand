@@ -20,24 +20,44 @@ window.openNativeAudio=async function(identity,edition,title,label,continuation=
       <div class="dialog-actions"><label>Speed<select data-native-audio-rate><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
         <a class="secondary" href="${path}/stream?download=1">Download this file</a></div>
       <details data-audio-chapters><summary>Chapters</summary><div data-audio-chapter-list aria-live="polite"></div></details>
-      <p class="subtle" role="status" data-audio-status></p></section>`;
+      <p class="subtle" role="status" data-audio-status></p>
+      <button type="button" class="secondary" data-audio-retry hidden>Retry saving progress</button></section>`;
     const panel=host.querySelector('.native-audio'),audio=panel.querySelector('audio'),status=panel.querySelector('[data-audio-status]');
     let revision=saved.revision, last=saved.finished?0:saved.position, finished=false, dirty=false,
-      pending=null, writing=false, blocked=false, disposed=false, lastQueued=Date.now(), started=false, saving=null;
+      pending=null, writing=false, blocked=false, disposed=false, lastQueued=Date.now(), started=false, saving=null, reconnect=false;
     status.textContent=saved.position&&!saved.finished?'Resuming from your last saved position.':'Progress is saved to your account.';
+    const retryButton=panel.querySelector('[data-audio-retry]');
+    function waiting(){
+      reconnect=true;
+      if(current()&&!disposed){
+        status.textContent='Could not save progress online. Keep this player open. We’ll retry when the connection returns.';
+        retryButton.hidden=false;
+      }
+    }
     async function write(){
-      if(writing)return;
+      if(writing||reconnect)return;
       writing=true;
       try{
         while(pending&&!blocked&&sameAccount()){
+          if(!navigator.onLine){waiting();return;}
           const entry=pending;pending=null;
-          const result=await api(path+'/position',{method:'POST',body:{...entry,revision}});
-          revision=result.revision;
-          if(current())status.textContent='Listening position saved.';
+          try{
+            const result=await api(path+'/position',{method:'POST',body:{...entry,revision}});
+            revision=result.revision;
+            if(current()&&!disposed)status.textContent='Listening position saved.';
+          }catch(error){
+            if(!sameAccount()||error.name==='AbortError'){
+              pending=null;return;
+            }
+            if(!navigator.onLine||error instanceof TypeError){
+              // A newer position can arrive while the request is in flight.
+              // Preserve that position, even when the earlier save failed.
+              pending??=entry;waiting();return;
+            }
+            pending=null;blocked=true;
+            if(current()&&!disposed)status.textContent=error.message;
+          }
         }
-      }catch(error){
-        pending=null;blocked=true;
-        if(current())status.textContent=error.message;
       }finally{writing=false;}
     }
     function record(force=false,ended=false){
@@ -48,7 +68,7 @@ window.openNativeAudio=async function(identity,edition,title,label,continuation=
       if(!dirty||(!force&&Date.now()-lastQueued<15000))return;
       last=position;finished=ended;dirty=false;lastQueued=Date.now();
       pending={position,duration:audio.duration,finished:ended};
-      if(!writing)saving=write();
+      if(!writing&&!reconnect)saving=write();
     }
     const dispose=()=>{
       if(disposed)return;
@@ -57,6 +77,8 @@ window.openNativeAudio=async function(identity,edition,title,label,continuation=
       observer.disconnect();
       dialog.removeEventListener('close',dispose);
       window.removeEventListener('storiesonhand:account-changed',dispose);
+      window.removeEventListener('online',retry);
+      if(reconnect)pending=null;
       audio.pause();audio.removeAttribute('src');audio.load();
     };
     const observer=new MutationObserver(()=>{if(!panel.isConnected||!current())dispose();});
@@ -73,6 +95,18 @@ window.openNativeAudio=async function(identity,edition,title,label,continuation=
       dispose();
       void window.openNativeAudio(identity,part.edition,title,part.label,{version,rate,autoplay});
     }
+    function advance(){
+      if(!blocked&&!reconnect&&multipart&&audio.ended)changePart(parts[partIndex+1],true);
+    }
+    async function retry(){
+      if(!current()||disposed||!reconnect||!navigator.onLine)return;
+      reconnect=false;retryButton.hidden=true;
+      status.textContent='Saving listening position…';
+      saving=write();await saving;
+      advance();
+    }
+    retryButton.onclick=retry;
+    window.addEventListener('online',retry);
     if(multipart)panel.querySelector('[data-audio-part]').onchange=event=>{
       changePart(parts.find(part=>part.edition===event.currentTarget.value),started&&!audio.ended&&!audio.paused);
     };
@@ -109,7 +143,7 @@ window.openNativeAudio=async function(identity,edition,title,label,continuation=
     audio.addEventListener('ended',async()=>{
       record(true,true);
       await saving;
-      if(!blocked&&multipart)changePart(parts[partIndex+1],true);
+      advance();
     });
     audio.addEventListener('error',()=>{if(current())status.textContent='This browser could not play the file. Try downloading it or opening it in another player.';});
     audio.src=path+'/stream';
