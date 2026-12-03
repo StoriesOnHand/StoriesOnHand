@@ -82,7 +82,7 @@ async function api(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401 && path !== '/api/login') showLogin();
     const reference=/^SOH-[0-9a-f]{16}$/.test(data.reference||'')?data.reference:null;
-    throw Object.assign(new Error((data.message || 'Please try again in a moment.')+(reference?' Reference: '+reference:'')),{reference,needsConfirmation:!!data.needsConfirmation});
+    throw Object.assign(new Error((data.message || 'Please try again in a moment.')+(reference?' Reference: '+reference:'')),{reference,status:response.status,needsConfirmation:!!data.needsConfirmation});
   }
   return data;
 }
@@ -194,6 +194,7 @@ function showApp() {
   $('#account-button').textContent = state.user.name.slice(0,1).toUpperCase();
   $('#account-menu').innerHTML=`<div class="account-menu-identity" role="presentation"><strong>${escape(state.user.name)}</strong><small>${state.user.admin?'Administrator':'Member'}</small></div><button type="button" role="menuitem" data-account-action="settings">${icon('settings')}Settings</button>${state.user.admin?`<button type="button" role="menuitem" data-account-action="admin">${icon('shield')}Admin settings</button>`:''}<button type="button" role="menuitem" data-account-action="requests">${icon('requests')}My requests</button><button type="button" role="menuitem" data-account-action="notifications">${icon('requests')}Notifications <span id="notification-count" class="notification-count" hidden></span></button><div class="account-menu-divider" role="separator"></div><button type="button" role="menuitem" data-account-action="logout" class="account-signout">Sign out</button>`;
   $('#account-menu').insertAdjacentHTML('beforeend',`<button type="button" class="account-menu-release" data-account-action="updates" data-app-version>${escape(appVersionText())}</button>`);
+  if(typeof OfflineAudioUI!=='undefined')OfflineAudioUI.menu();
   paintAppVersion();
   closeAccountMenu();
   document.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon); });
@@ -1890,11 +1891,19 @@ $('#account-menu').addEventListener('keydown',event=>{
 async function signOut() {
   if(!state.demo){try{await disableThisBrowserPush();}catch{}}
   await api('/api/logout',{method:'POST',body:{}});
+  let clearFailed=false;
+  if(typeof OfflineAudioUI!=='undefined'){
+    try{await OfflineAudioUI.clear();}catch{clearFailed=true;}
+  }
   state.csrf=null;
   showLogin();
   try {
     const result=await api('/api/session');
     state.csrf=result.csrf;
+    if(clearFailed){
+      $('#login-error').textContent='Signed out. This browser could not clear offline audiobooks. Remove them from Offline audiobooks or clear this site’s browser data.';
+      $('#login-error').hidden=false;
+    }
   } catch(error) {
     if(error.name==='AbortError')return;
     $('#login-error').textContent='You are signed out. Refresh before signing in again.';

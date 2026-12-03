@@ -993,11 +993,22 @@ If the files cannot be grouped confidently, they stay individually selectable.
 **Download this file** saves the current part for offline listening. Playback
 outside Stories on Hand does not sync its position back to the app.
 
+On a private device with a secure connection, expand **Listen offline** in the
+audiobook player. Save one part or all parts of a verified recording, then
+bookmark **Offline audiobooks** before disconnecting. The browser can store
+up to 24 parts, 256 MiB per part and 512 MiB total, subject to its storage quota.
+Offline playback uses the saved file, not a live connection. After reconnecting,
+open Stories on Hand and choose **Sync offline progress** in the account menu.
+A more recent position from another player is never overwritten. Remove saved
+parts to free space. Signing out through the app or switching accounts clears
+the browser's saved audio. While the device is disconnected, the server cannot
+revoke a copy already saved there. Do not use this on a shared browser profile.
+
 If the connection drops while the built-in player is still open, it holds the
 latest unsaved position in that tab and retries when the connection returns.
 A newer position on another device is never overwritten. Closing the player
 or signing out discards progress that could not be saved; this is not a
-background download or offline library.
+background download or a replacement for saving a part offline first.
 
 
 Administrators add the Audiobookshelf server address, API key and public browser
