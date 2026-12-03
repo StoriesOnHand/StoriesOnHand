@@ -181,12 +181,66 @@ def register(app,engine,db,account,admin,catalog_item):
             return jsonify(filename=filename,content=content.decode('utf-8'))
         finally:extraction_slot.release()
 
+    speech_slot=threading.BoundedSemaphore(1)
+
+    @routes.post('/api/admin/catalog/<int:identity>/subtitles/speech')
+    @admin
+    def speech_subtitles(identity):
+        from .book_reader import READ_ERRORS,open_book
+        from .embedded_subtitles import MAX_VIDEO
+        from .speech_subtitles import audio_clip,audio_tracks,transcribe
+        title_context(identity)
+        settings=engine.config.get('services',{}).get('speech',{})
+        if not settings.get('url'):
+            return jsonify(configured=False,tracks=[])
+        body=request.get_json(silent=True)
+        fields={'track','start','seconds','language','connection'}
+        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset'}|fields)
+                or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
+                or type(body.get('offset')) is not int or not 0<=body['offset']<=100000):
+            raise ValueError('Choose a verified video file.')
+        if 'track' in body and (not isinstance(body['connection'],str)
+                or not re.fullmatch('[a-f0-9]{64}',body['connection'])
+                or not hmac.compare_digest(body['connection'],translator_proof(settings,account(),'speech'))
+                or type(body['track']) is not int or not 0<=body['track']<1024
+                or type(body['start']) is not int or not 0<=body['start']<=43199
+                or type(body['seconds']) is not int or not 1<=body['seconds']<=120
+                or not isinstance(body['language'],str)
+                or (body['language'] and not re.fullmatch('[a-z]{2}',body['language']))):
+            raise ValueError('Choose an audio track, language, and clip up to 120 seconds.')
+        if not speech_slot.acquire(blocking=False):
+            return jsonify(message='Another audio clip is being processed. Try again shortly.'),429
+        try:
+            actions,choices,_=embedded_videos(identity,body['offset'])
+            path=choices.get(body['video'])
+            if not path:raise ValueError('The video changed. Refresh the file list.')
+            try:
+                with open_book(actions.root,path.relative_to(actions.root),body['video'],max_size=MAX_VIDEO) as video:
+                    before=os.fstat(video.fileno())
+                    tracks=audio_tracks(video)
+                    if 'track' not in body:return jsonify(configured=True,tracks=tracks,connection=translator_proof(settings,account(),'speech'))
+                    if not any(row['index']==body['track'] for row in tracks):
+                        raise ValueError('Choose an available audio track.')
+                    clip=audio_clip(video,body['track'],body['start'],body['seconds'])
+                    if os.fstat(video.fileno()).st_ctime_ns!=before.st_ctime_ns:
+                        raise ValueError('The video changed while reading the audio.')
+            except READ_ERRORS as error:
+                if isinstance(error,ValueError):raise
+                raise ValueError('The video could not be read.') from None
+            _,current,_=embedded_videos(identity,body['offset'])
+            if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:
+                raise ValueError('The video or speech connection changed. Review the clip again.')
+            result=transcribe(settings,clip,body['start'],body['seconds'],body['language'])
+            administrator(db(),account())
+            return jsonify(filename=f'speech-{body["start"]}.srt',content=result.decode('utf-8'))
+        finally:speech_slot.release()
+
     translate_slot=threading.BoundedSemaphore(1)
 
-    def translator_proof(settings,principal):
+    def translator_proof(settings,principal,service='translation'):
         key=app.secret_key
         if isinstance(key,str):key=key.encode('utf-8')
-        return hmac.new(key,json.dumps(['subtitle-translation-v1',principal.id,settings],
+        return hmac.new(key,json.dumps(['subtitle-provider-v1',service,principal.id,settings],
                       sort_keys=True,separators=(',',':')).encode('utf-8'),hashlib.sha256).hexdigest()
 
 

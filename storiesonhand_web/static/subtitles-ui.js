@@ -165,6 +165,61 @@ function alternateSubtitleDialog(identity){
   };
 }
 
+function mountSpeechClip(payload,video,identity,offset,current){
+  const endpoint='/api/admin/catalog/'+identity+'/subtitles/speech';
+  payload.insertAdjacentHTML('beforeend',`<details data-speech-clip><summary>Transcribe speech to subtitles</summary>
+    <p>Send only a selected audio clip to the speech server configured in Connections. The video itself is not sent or changed.</p>
+    <button type="button" class="secondary" data-speech-probe>Find audio tracks</button><div data-speech-form></div><p role="status"></p></details>`);
+  const section=payload.querySelector('[data-speech-clip]'),status=section.querySelector('[role=status]');
+  const content=section.querySelector('[data-speech-form]'),probe=section.querySelector('[data-speech-probe]');
+  let revision=0;
+  video.addEventListener('change',()=>{revision++;content.replaceChildren();status.textContent='';});
+  probe.onclick=async()=>{
+    const turn=++revision,valid=()=>current()&&section.isConnected&&turn===revision;
+    const selection={video:video.value,offset};
+    probe.disabled=true;content.replaceChildren();status.textContent='Checking audio tracks…';
+    try{
+      const info=await api(endpoint,{method:'POST',body:selection});
+      if(!valid())return;
+      if(!info.configured){status.textContent='Connect an SRT-capable speech server in Connections first.';return;}
+      if(!info.tracks.length){status.textContent='No audio tracks were found.';return;}
+      status.textContent='';
+      content.innerHTML=`<form>
+        <label>Audio track<select name="track">${info.tracks.map(track=>`<option value="${track.index}">Track ${track.index} · ${escape(track.language||'Unknown')}${track.commentary?' · Commentary':''}</option>`).join('')}</select></label>
+        <label>Start in seconds<input name="start" type="number" min="0" max="43199" value="0" required></label>
+        <label>Clip length (seconds)<input name="seconds" type="number" min="1" max="120" value="30" required></label>
+        <label>Language code (optional)<input name="language" placeholder="Auto-detect" pattern="[a-z]{2}" maxlength="2"></label>
+        <button class="secondary" type="submit">Transcribe clip</button></form><div data-speech-result></div>`;
+      const form=content.querySelector('form'),output=content.querySelector('[data-speech-result]');
+      let formVersion=0;
+      form.addEventListener('input',()=>{formVersion++;output.replaceChildren();status.textContent='';});
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const version=++formVersion,requestCurrent=()=>valid()&&version===formVersion&&form.isConnected;
+        const button=form.querySelector('button');
+        if(button.disabled)return;
+        button.disabled=true;output.replaceChildren();status.textContent='Transcribing the selected audio…';
+        try{
+          const clip={connection:info.connection,track:Number(form.elements.track.value),start:Number(form.elements.start.value),
+                      seconds:Number(form.elements.seconds.value),language:form.elements.language.value};
+          const file=await api(endpoint,{method:'POST',body:{...selection,...clip}});
+          if(!requestCurrent())return;
+          output.innerHTML=`<pre class="subtitle-cue-text">${escape(file.content.split('\n\n').slice(0,3).join('\n\n'))}</pre><button type="button" class="primary">Download SRT</button>`;
+          output.querySelector('button').onclick=()=>{
+            if(!requestCurrent())return;
+            const url=URL.createObjectURL(new Blob([file.content],{type:'application/x-subrip;charset=utf-8'}));
+            const link=document.createElement('a');link.href=url;link.download=file.filename;link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+          };
+          status.textContent='Transcription ready. Review the captions before downloading.';
+        }catch(error){if(requestCurrent())status.textContent=error.message;}
+        finally{if(valid())button.disabled=false;}
+      };
+    }catch(error){if(valid())status.textContent=error.message;}
+    finally{if(current())probe.disabled=false;}
+  };
+}
+
 function mountEmbeddedSubtitleExport(panel,identity,current){
   const endpoint='/api/admin/catalog/'+identity+'/subtitles/embedded';
   const details=panel.querySelector('[data-embedded-subtitles]'),payload=details.querySelector('div');
@@ -183,6 +238,7 @@ function mountEmbeddedSubtitleExport(panel,identity,current){
       payload.querySelectorAll('[data-embedded-page]').forEach(button=>button.onclick=()=>{offset+=Number(button.dataset.embeddedPage);load();});
       const video=payload.querySelector('select'),probe=payload.querySelector('[data-probe-embedded]');
       if(!video)return;
+      mountSpeechClip(payload,video,identity,offset,current);
       const tracks=payload.querySelector('[data-embedded-tracks]'),status=payload.querySelector('[role=status]');
       let generation=0;
       video.onchange=()=>{generation++;tracks.replaceChildren();status.textContent='';};

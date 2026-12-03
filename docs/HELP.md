@@ -838,6 +838,16 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+For speech-to-text, connect an SRT-capable OpenAI-compatible speech server
+under **Connections → Speech transcription**. Use its API base address and
+an installed model that returns SRT. Open the title's **Adjust or export
+subtitles** dialog, select a verified video, then expand **Transcribe speech
+to subtitles**. Choose the audio track and a clip up to 120 seconds. Only the
+selected audio is sent to the configured server. The SRT uses the video's
+original clock, and neither the video nor existing subtitle files are changed.
+Review the result before using it. This does not transcribe a whole library
+automatically.
+
 To translate a text subtitle, connect your self-hosted LibreTranslate instance
 under **Connections**. Then expand **Settings → Subtitles → Translate a text
 subtitle**, select a UTF-8 SRT, and choose the source and target languages.
