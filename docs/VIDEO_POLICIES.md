@@ -57,7 +57,8 @@ the validated-copy path is used. Sources are not renamed or edited in place.
 shows, and exact multi-season batches matching the requested scope. Absolute-only
 anime packs require a complete verified absolute-to-season/episode mapping.
 When using alternate episode numbering, a pack must state its exact episode
-range. A season label alone cannot prove it covers the requested episodes. A
+range, for example `S05E09-E10`, `S05E09-S05E10` or `5x09-5x10`. A season
+label alone cannot prove it covers the requested episodes. A
 combined video is accepted only if that range maps to consecutive episodes in
 one library season, in order. No filename can invent a missing catalog mapping.
 

@@ -114,26 +114,30 @@ class PackReservationTests(unittest.TestCase):
     def test_selected_alternate_combined_pack_delivers_one_canonical_video(self):
         self.test_selected_alternate_pack_keeps_source_evidence_and_canonical_delivery(_combined=True)
 
-    def test_selected_alternate_pack_keeps_source_evidence_and_canonical_delivery(self,_combined=False):
+    def test_alternate_x_range_delivers_one_canonical_video(self):
+        self.test_selected_alternate_pack_keeps_source_evidence_and_canonical_delivery(_combined=True,_x_style=True)
+
+    def test_selected_alternate_pack_keeps_source_evidence_and_canonical_delivery(self,_combined=False,_x_style=False):
         item,parent,children,source=self.fixture()
         unit=json.loads(self.db.execute('SELECT unit FROM acquisition_job WHERE id=?',(parent,)).fetchone()[0])
         for episode in unit['_pack']:episode.update(_numberingScheme='alternate',scene={'season':2,'episode':episode['episode']})
         with self.db:
             self.db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),parent))
             for identity,episode in zip(children,unit['_pack']):self.db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(dict(episode,key=f's01e{episode["episode"]:02}')),identity))
-        release={'provider':'Fictional index','guid':'fictional-scene-pack','title':'Fictional.Show.S02E01-E02.1080p.WEB-DL','protocol':'usenet','size':1000,'fetched':1}
+        spelling='2x01-2x02' if _x_style else 'S02E01-E02'
+        release={'provider':'Fictional index','guid':'fictional-scene-pack','title':f'Fictional.Show.{spelling}.1080p.WEB-DL','protocol':'usenet','size':1000,'fetched':1}
         self.jobs.releases(parent,[release]);selected=self.db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(parent,)).fetchone()[0]
         self.jobs.update(parent,selected_release=selected)
         for path in source.glob('*.mkv'):
             if _combined:path.unlink()
             else:path.rename(path.with_name(path.name.replace('S01','S02')))
-        if _combined:(source/'Fictional.Show.S02E01-E02.1080p.mkv').write_bytes(b'fictional combined video')
+        if _combined:(source/f'Fictional.Show.{spelling}.1080p.mkv').write_bytes(b'fictional combined video')
         job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
         with patch.object(self.engine,'validate_file',return_value=self.record),patch('storiesonhand_web.storage.shutil.disk_usage') as space:
             space.return_value.free=1024**4;SeasonPacks(self.engine).import_pack(self.db,job,'/data/downloads/pack',item)
         paths=list(self.library.rglob('*.mkv'));self.assertEqual(len(paths),1 if _combined else 2)
         self.assertTrue(all('S01E' in path.name for path in paths))
-        self.assertEqual(len(list(source.glob('*S02E*.mkv'))),1 if _combined else 2)
+        self.assertEqual(len(list(source.glob('*.mkv'))),1 if _combined else 2)
         if _combined:self.assertIn('S01E01-E02',paths[0].name)
         imports=[json.loads(row[0]) for row in self.db.execute('SELECT imported FROM acquisition_job WHERE id IN (?,?)',children)]
         self.assertEqual(len(imports),2)

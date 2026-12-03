@@ -15,9 +15,9 @@ class SeasonPackTests(unittest.TestCase):
     def test_only_exact_single_season_identity(self):
         self.assertTrue(pack_identity('Fictional.Show.S01.COMPLETE.720p',self.unit))
         self.assertTrue(pack_identity('Fictional Show Season 1 720p',self.unit))
-        for direct in ('S01E01-E02','S01E01-02','S01E01E02'):
+        for direct in ('S01E01-E02','S01E01-02','S01E01E02','S01E01-S01E02','1x01-1x02'):
             self.assertTrue(pack_identity('Fictional.Show.'+direct+'.720p',self.unit))
-        for title in ('S01E01-E03','S01E01E03','S01E01-E02.S02','Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
+        for title in ('S01E01-S02E02','1x01-2x02','1x01-1x03','1x01-1x02.2x01','S01E01-E03','S01E01E03','S01E01-E02.S02','Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
             self.assertFalse(pack_identity(title,self.unit))
     def test_files_must_exactly_cover_requested_episodes(self):
         files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
@@ -34,8 +34,10 @@ class SeasonPackTests(unittest.TestCase):
         self.assertTrue(pack_identity(release,unit))
         for other in ('S05.COMPLETE','S05E09-E11','S01E01-E02','S05E09-E10.S06'):
             self.assertFalse(pack_identity(f'Fictional.Show.{other}.720p',unit))
-        file=Path('Fictional.Show.S05E09-E10.mkv')
-        self.assertEqual(reconcile([file],unit),{1:file,2:file})
+        for spelling in ('S05E09-E10','S05E09-S05E10','5x09-5x10'):
+            file=Path('Fictional.Show.'+spelling+'.mkv')
+            self.assertEqual(reconcile([file],unit),{1:file,2:file})
+            self.assertTrue(pack_identity('Fictional.Show.'+spelling+'.720p',unit))
         for changes in ({'episode':4},{'season':2}):
             ambiguous=copy.deepcopy(unit);ambiguous['_pack'][1].update(changes)
             self.assertTrue(pack_identity(release,ambiguous))
