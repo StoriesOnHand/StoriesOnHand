@@ -13,8 +13,7 @@ const OfflineAudioUI=(()=>{
     if(current()&&session.user?.id!=null&&String(session.user.id)===id)return true;
     return false;
   }
-  async function selectOwner(id){
-    if(!await OfflineAudio.account(id))return;
+  function announceOwnerChange(){
     try{localStorage.setItem(changeKey,String(Date.now()));}catch{}
     if(typeof BroadcastChannel!=='undefined'){
       const message=new BroadcastChannel('soh-offline-audio-account');
@@ -88,14 +87,19 @@ const OfflineAudioUI=(()=>{
         nextKey:next?identity+'/'+next.edition:null,position:position.position,duration:position.duration,finished:position.finished,
         revision:position.revision,sequence:0,dirty:false});
     }
-    if(!current()||!await verifiedOwner(id,current))throw Error('The signed-in account changed.');
-    await selectOwner(id);
-    if(!current())throw Error('The signed-in account changed.');
-    await OfflineAudio.putMany(entries);
+    const before=await OfflineAudio.snapshot();
+    if(!current()||!await verifiedOwner(id,current)||!current())throw Error('The signed-in account changed.');
+    if(await OfflineAudio.putMany(entries,before))announceOwnerChange();
     menu();
   }
-  async function clear(){
-    if(supported&&optedIn())await selectOwner(null);
+  async function snapshotForLogout(){
+    if(!supported||!optedIn())return null;
+    const id=owner(),epoch=state.authEpoch;
+    const before=await OfflineAudio.snapshot();
+    return before.owner===id&&owner()===id&&state.authEpoch===epoch?before:null;
+  }
+  async function clear(before){
+    if(before?.owner&&await OfflineAudio.account(null,before))announceOwnerChange();
   }
   async function sync(){
     const id=owner(),epoch=state.authEpoch;
@@ -166,12 +170,16 @@ const OfflineAudioUI=(()=>{
     // Only explicit logout or a verified different account may purge downloads.
     if(!id||!supported||!optedIn())return;
     const current=()=>owner()===id&&state.authEpoch===epoch;
-    void verifiedOwner(id,current).then(verified=>verified&&current()&&selectOwner(id)).catch(()=>{});
+    void (async()=>{
+      const before=await OfflineAudio.snapshot();
+      if(before.owner===id||!current()||!await verifiedOwner(id,current)||!current())return;
+      if(await OfflineAudio.account(id,before))announceOwnerChange();
+    })().catch(()=>{});
   });
   document.addEventListener('click',event=>{
     const control=event.target.closest('[data-offline-sync]');
     if(control)void sync();
     if(event.target.closest('[data-offline-resolve]'))void resolveConflicts();
   });
-  return {supported,download,sync,menu,clear,resolveConflicts};
+  return {supported,download,sync,menu,snapshotForLogout,clear,resolveConflicts};
 })();

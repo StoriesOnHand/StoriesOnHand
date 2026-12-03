@@ -1890,12 +1890,14 @@ $('#account-menu').addEventListener('keydown',event=>{
   if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();index=event.key==='Home'?0:event.key==='End'?items.length-1:(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[index]?.focus();}
 });
 async function signOut() {
+  const id=state.user?.id,epoch=state.authEpoch;
+  const offline=typeof OfflineAudioUI!=='undefined'?OfflineAudioUI:null;
+  let before=null,clearFailed=false;
+  try{before=await offline?.snapshotForLogout();}catch{clearFailed=true;}
   if(!state.demo){try{await disableThisBrowserPush();}catch{}}
+  if(id!==state.user?.id||epoch!==state.authEpoch)return;
   await api('/api/logout',{method:'POST',body:{}});
-  let clearFailed=false;
-  if(typeof OfflineAudioUI!=='undefined'){
-    try{await OfflineAudioUI.clear();}catch{clearFailed=true;}
-  }
+  try{await offline?.clear(before);}catch{clearFailed=true;}
   state.csrf=null;
   showLogin();
   try {

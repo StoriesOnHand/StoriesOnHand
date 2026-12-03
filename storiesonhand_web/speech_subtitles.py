@@ -20,7 +20,7 @@ def request(settings,method,path,*,data=None,files=None):
     headers={}
     if settings.get('api_key'):headers['Authorization']='Bearer '+settings['api_key']
     return fetch(method,base+path,headers=headers,form=data,audio=files['file'][1] if files else None,
-                 timeout=55,limit=MAX_FILE)
+                 timeout=55,read_timeout=50,limit=MAX_FILE)
 
 
 def model_id(settings):

@@ -33,12 +33,20 @@ const OfflineAudio=(()=>{
       throw error;
     }
   }
-  const ownerOf=store=>read(store.get('owner'));
-  async function account(owner){
+  const ownerOf=async store=>(await read(store.get('owner')))??null;
+  const snapshotOf=async store=>({owner:await ownerOf(store),generation:(await read(store.get('generation')))??null});
+  const snapshot=()=>transact('readonly',snapshotOf);
+  const same=(left,right)=>left.owner===right?.owner&&left.generation===right.generation;
+  async function replaceOwner(store,owner){
+    await read(store.clear());
+    if(owner!==null)await read(store.put(owner,'owner'));
+    await read(store.put(crypto.randomUUID(),'generation'));
+  }
+  async function account(owner,expected){
     return transact('readwrite',async store=>{
-      if((await ownerOf(store))===owner)return false;
-      await read(store.clear());
-      if(owner!==null)await read(store.put(owner,'owner'));
+      const stored=await snapshotOf(store);
+      if(stored.owner===owner||!same(stored,expected))return false;
+      await replaceOwner(store,owner);
       return true;
     });
   }
@@ -48,19 +56,22 @@ const OfflineAudio=(()=>{
       return rows.filter(row=>row?.owner===owner&&typeof row.key==='string');
     });
   }
-  async function putMany(entries){
+  async function putMany(entries,expected){
     return transact('readwrite',async store=>{
-      const owner=await ownerOf(store),keys=new Set(entries.map(row=>row.key));
-      if(!entries.length||keys.size!==entries.length||entries.some(row=>row.owner!==owner))
+      const stored=await snapshotOf(store),owner=entries[0]?.owner,keys=new Set(entries.map(row=>row.key));
+      if(!owner||keys.size!==entries.length||entries.some(row=>row.owner!==owner)||!same(stored,expected))
         throw Error('The saved recording or signed-in account changed.');
-      const rows=(await read(store.getAll())).filter(row=>row?.key);
+      const changed=stored.owner!==owner;
+      const rows=changed?[]:(await read(store.getAll())).filter(row=>row?.key);
       if(rows.some(row=>keys.has(row.key)&&row.dirty))
         throw Error('Sync or remove the existing offline progress before replacing these files.');
       const other=rows.filter(row=>!keys.has(row.key));
       const size=[...entries,...other].reduce((sum,row)=>sum+row.blob.size,0);
       if(entries.some(row=>row.blob.size>LIMIT)||size>TOTAL||entries.length+other.length>COUNT)
         throw Error('The recording exceeds the offline limits. Remove saved parts or choose fewer parts.');
+      if(changed)await replaceOwner(store,owner);
       for(const row of entries)await read(store.put(row,row.key));
+      return changed;
     });
   }
   function update(key,owner,change){
@@ -78,5 +89,5 @@ const OfflineAudio=(()=>{
       await read(store.delete(key));return true;
     });
   }
-  return {supported,LIMIT,TOTAL,COUNT,account,list,putMany,update,remove};
+  return {supported,LIMIT,TOTAL,COUNT,snapshot,account,list,putMany,update,remove};
 })();

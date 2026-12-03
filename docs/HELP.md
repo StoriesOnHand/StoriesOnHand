@@ -876,7 +876,9 @@ window**, choose a short interval (up to 16 captions), and download the
 recognized text as SRT. OCR runs locally with Tesseract. The image includes
 English data. Other languages require the corresponding Tesseract language
 data. Cropped or multi-object cues and other image formats are not supported.
-Review the words and timing before using the exported subtitle.
+Late windows can exceed the read limit because the decoder needs earlier packets.
+Try an earlier window if that happens. Review the words and timing before using
+the exported subtitle.
 
 Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
 video library folder. A folder can have up to five languages. Clear its selections
@@ -965,8 +967,8 @@ downloads and validates a new SRT, then shows up to three cues before and
 after. **Save reviewed subtitle** saves that cached file beside the video. The
 preview expires after 15 minutes; cancel or search again to discard it. At most
 20 previews are retained, each bounded to 4 MB. Existing subtitle files, video
-files and provider sources are kept. Editing existing sidecars, OCR and the full
-Bazarr provider catalog are not implemented.
+files and provider sources are kept. In-place editing of existing sidecars and
+the full Bazarr provider catalog are not supported.
 
 In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.
 
