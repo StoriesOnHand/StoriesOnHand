@@ -2,6 +2,17 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.7.0-beta.3",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Wait for SABnzbd to finish repair and unpacking and for qBittorrent to finish checking or moving the files before import.",
+        "Keep the selected release when the download client cannot check its queue. Incomplete submission replies remain available for review without automatically starting a duplicate.",
+        "Only import the exact Suwayomi chapter confirmed by the connector.",
+        "Document download recovery and rollback, with restart and import tests across all nine media categories."
+      ]
+    },
+    {
       "version": "0.7.0-beta.2",
       "date": "2026-12-03",
       "severity": "normal",
