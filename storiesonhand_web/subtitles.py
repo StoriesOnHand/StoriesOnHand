@@ -39,6 +39,8 @@ DEFAULTS={'enabled':False,'languages':['en'],'hearing':'any','forced':False}
 VIDEO_SUFFIXES={'.mkv','.mp4','.m4v','.avi','.mov','.webm'}
 EMBEDDED_AVAILABLE='A matching embedded subtitle is already in the video.'
 SIDECAR_AVAILABLE='An existing subtitle was kept.'
+SIDECAR_EXTENSIONS={'.srt','.vtt','.ass','.ssa','.sub'}
+SIDECAR_SCAN_LIMIT=4096
 
 
 def acquisition_enabled(db):
@@ -270,10 +272,28 @@ class Subtitles:
         flags=[('.forced' if policy['forced'] else '')+extra for extra in ['',*(['.sdh','.hi'] if policy['hearing']!='exclude' else [])]]
         for code in codes:
             for flag in flags:
-                for ext in ('.srt','.vtt','.ass','.ssa','.sub'):
+                for ext in SIDECAR_EXTENSIONS:
                     try:entry=path.with_name(path.stem+'.'+code+flag+ext).lstat()
                     except FileNotFoundError:continue
                     if stat.S_ISREG(entry.st_mode) and entry.st_size:return True
+        # Other managers can put flags in a different order or capitalize them.
+        # Keep the title stem exact on case-sensitive filesystems.
+        prefix=path.stem+'.'
+        with os.scandir(path.parent) as entries:
+            for index,entry in enumerate(entries,1):
+                if index>SIDECAR_SCAN_LIMIT:
+                    raise ServiceError('There are too many entries to verify existing subtitles here. Existing files were kept.')
+                if not entry.name.startswith(prefix):continue
+                stem,ext=os.path.splitext(entry.name[len(prefix):].casefold())
+                if ext not in SIDECAR_EXTENSIONS:continue
+                code,*markers=stem.split('.')
+                if code not in codes or ('forced' in markers)!=policy['forced']:continue
+                if policy['hearing']=='exclude' and {'sdh','hi','cc'}.intersection(markers):continue
+                if any(marker not in ('forced','sdh','hi','cc','default','verified')
+                       and not re.fullmatch(r'alternate-[a-f0-9]{12}',marker) for marker in markers):continue
+                try:info=entry.stat(follow_symlinks=False)
+                except FileNotFoundError:continue
+                if stat.S_ISREG(info.st_mode) and info.st_size:return True
         return False
 
     def scan(self,db,principal,catalog_id,*,offset=0,automatic=False,upgrade=False):

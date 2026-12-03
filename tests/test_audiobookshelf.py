@@ -244,3 +244,52 @@ class AudiobookRouteTests(unittest.TestCase):
             self.assertEqual(tuple(self.db.execute('SELECT position,duration,finished FROM native_audio_position').fetchone()),(42,120,0))
             self.assertEqual(self.post(endpoint+'/native-transfer',{'preview':proof}).status_code,400)
             remote.assert_called_once()
+
+    def test_multipart_progress_needs_exact_order_and_never_overwrites_a_local_part(self):
+        book=self.edit_fixture()
+        root=self.root/'existing';root.mkdir()
+        self.engine.config['engine']['existing_root']=str(root)
+        paths=[root/'Track 01.mp3',root/'Track 02.mp3',root/'Track 03.mp3']
+        metadata=[]
+        for index,path in enumerate(paths,1):
+            path.write_bytes(b'Fictional test audiobook '+bytes([index]))
+            metadata.append({'path':str(path),'size':path.stat().st_size})
+        tracks=[{'index':i+1,'startOffset':60*i,'duration':60,'metadata':meta} for i,meta in enumerate(metadata)]
+        book['media'].update(numAudioFiles=3,numTracks=3,duration=180,
+            audioFiles=[{'metadata':m} for m in metadata],tracks=list(reversed(tracks)))
+        book['userMediaProgress']={'libraryItemId':'fictional-book','currentTime':95,'duration':180,'lastUpdate':1700000000100,'isFinished':False}
+        audiobook=self.library.catalog(kind='audiobook',provider='fixture',provider_id='ab',title='Fictional Book',
+            metadata={'kind':'audiobook','title':'Fictional Book','provider':'fixture','providerId':'ab','ref':'fixture:audiobook:ab'})
+        indexed=Audiobookshelf.record(book,'fictional-library',self.engine.inventory,signature(self.engine.config))
+        self.assertTrue(indexed['mapped'])
+        with self.db:
+            self.db.execute('UPDATE inventory_item SET payload=? WHERE source=? AND identity=?',
+                            (json.dumps(indexed),'audiobookshelf','fictional-book'))
+            self.db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(?,'fixture-audio','{}','available',?,'2026-12-02')""",
+                (audiobook,json.dumps({'files':[p.name for p in paths],'existing':True})))
+        endpoint=f'/api/catalog/{audiobook}/audiobookshelf/fictional-book/progress'
+        with patch('storiesonhand_web.audiobookshelf_routes.reading_targets',return_value=[{'progressId':'fictional-book'}]),patch.object(Audiobookshelf,'request',return_value=book):
+            token=self.client.get(endpoint,base_url=self.url).json['context']
+            def preview():return self.post(endpoint,{'key':'fictional-one-use-key','context':token}).json['nativePreview']
+            tracks[1]['metadata'],tracks[2]['metadata']=tracks[2]['metadata'],tracks[1]['metadata']
+            self.assertIsNone(preview())
+            tracks[1]['metadata'],tracks[2]['metadata']=tracks[2]['metadata'],tracks[1]['metadata']
+            tracks[1]['startOffset']=61
+            self.assertIsNone(preview())
+            tracks[1]['startOffset']=60
+            result=preview()
+            self.assertEqual((result['part'],result['parts'],result['position']),(2,3,35))
+            proof=result['preview']
+            from storiesonhand_web.book_reader import edition_key
+            third=edition_key(paths[2],paths[2].stat())
+            with self.db:self.db.execute('INSERT INTO native_audio_position VALUES(?,?,?,?,?,?,?,?)',
+                                         (1,audiobook,third,10,60,0,'a'*24,100))
+            self.assertEqual(self.post(endpoint+'/native-transfer',{'preview':proof}).status_code,400)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM native_audio_position').fetchone()[0],1)
+            self.assertIsNone(preview())
+            with self.db:self.db.execute('DELETE FROM native_audio_position')
+            saved=self.post(endpoint+'/native-transfer',{'preview':proof})
+            self.assertEqual(saved.status_code,200,saved.json)
+            rows=self.db.execute('SELECT position,duration,finished FROM native_audio_position ORDER BY updated').fetchall()
+            self.assertEqual([tuple(row) for row in rows],[(60,60,1),(35,60,0)])

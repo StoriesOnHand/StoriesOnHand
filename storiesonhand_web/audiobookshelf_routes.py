@@ -22,6 +22,45 @@ from .services import ServiceError
 from .subtitles import administrator
 
 
+MAX_TRANSFER_PARTS=40
+
+
+def multipart_durations(media,places,local_path):
+    """Use documented expanded track offsets only when the local order agrees."""
+    tracks=media.get('tracks')
+    if not isinstance(tracks,list) or len(tracks)!=len(places):return None
+    if any(not isinstance(row,dict) or type(row.get('index')) is not int for row in tracks):return None
+    lengths=[];expected_start=0
+    for index,(track,place) in enumerate(zip(sorted(tracks,key=lambda row:row['index']),places),1):
+        start,duration=track.get('startOffset'),track.get('duration')
+        if (track['index']!=index or type(start) not in (int,float) or type(duration) not in (int,float)
+                or not 0<=start<=audio_player.MAX_SECONDS or not 0<duration<=audio_player.MAX_SECONDS
+                or abs(start-expected_start)>0.05):return None
+        metadata=track.get('metadata')
+        if not isinstance(metadata,dict) or not isinstance(metadata.get('path'),str):return None
+        mapped=local_path('audiobookshelf',metadata['path'])
+        if not mapped or Path(mapped)!=place[0]/place[1]:return None
+        lengths.append(duration);expected_start+=duration
+    return lengths
+
+
+def transfer_rows(values,durations):
+    position,source_duration,finished,_=values
+    if (not 1<=len(durations)<=MAX_TRANSFER_PARTS
+            or any(type(d) not in (float,int) or not 0<d<=audio_player.MAX_SECONDS for d in durations)):
+        raise ValueError('This recording has an unsupported part timeline.')
+    total=sum(durations)
+    if abs(total-source_duration)>1:
+        raise ValueError('The local recording duration does not match the source.')
+    rows=[]
+    for index,duration in enumerate(durations):
+        complete=bool(finished or index<len(durations)-1 and position>=duration)
+        rows.append((duration if complete else min(position,duration),duration,int(complete)))
+        if not complete:break
+        position=max(0,position-duration)
+    return rows
+
+
 class AudiobookWork:
     def __init__(self,engine):
         self.engine=engine;self.config=engine.config;self.inventory=engine.inventory
@@ -135,7 +174,7 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
     engine.audiobookshelf_refresh=work.notice
     previews=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-metadata-preview-v1')
     progress_context=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-progress-context-v1')
-    native_preview=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-native-transfer-v1')
+    native_preview=URLSafeTimedSerializer(app.secret_key,salt='audiobookshelf-native-transfer-v2')
     editor_lock=threading.Lock()
 
     def book_record(identity,expected,*,paths=False):
@@ -157,15 +196,33 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
         return item,record
 
     def matching_native(catalog_id,actor,item,record,values):
-        if (not record.get('mapped') or record.get('audioTracks')!=1 or record.get('playableTracks')!=1
-                or len(record.get('paths',[]))!=1 or not 0<values[1]<=audio_player.MAX_SECONDS):
+        paths=record.get('paths',[])
+        if (not record.get('mapped') or not 1<=len(paths)<=MAX_TRANSFER_PARTS
+                or record.get('playableTracks')!=len(paths) or not 0<values[1]<=audio_player.MAX_SECONDS):
             return None
         duration=record.get('duration')
         if type(duration) not in (int,float) or not math.isfinite(duration) or abs(duration-values[1])>1:
             return None
-        files=audio_player.choices(engine.config,engine.inventory,db(),catalog_id,item,actor)
-        matches=[(edition,place) for edition,place in files.items() if place[0]/place[1]==Path(record['paths'][0])]
-        return matches[0] if len(matches)==1 else None
+        recordings=[]
+        files=audio_player.choices(engine.config,engine.inventory,db(),catalog_id,item,actor,recordings=recordings)
+        wanted={Path(path) for path in paths}
+        matches={edition:place for edition,place in files.items() if place[0]/place[1] in wanted}
+        if len(matches)!=len(paths):return None
+        if len(paths)==1:return list(matches.items())
+        order=audio_player.playlist(files,recordings,next(iter(matches)))
+        if not order or set(order)!=set(matches):return None
+        return [(edition,matches[edition]) for edition in order]
+
+    def recording_stamp(recording):
+        stamps=[]
+        for edition,place in recording:
+            with book_reader.open_book(*place,edition,max_size=audio_player.MAX_BYTES) as file:
+                stamps.append([edition,os.fstat(file.fileno()).st_ctime_ns])
+        return digest(stamps)
+
+    def has_local_progress(actor,catalog_id,recording):
+        return any(audio_player.playback_state(db(),(actor.id,catalog_id,edition))['revision'] is not None
+                   for edition,_ in recording)
 
     def verified_book(result,identity,library):
         if result.get('id')!=identity or result.get('libraryId')!=library or result.get('mediaType')!='book':
@@ -262,14 +319,16 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
                 except (OSError,ValueError,TypeError,AttributeError,ServiceError):fresh=None
                 latest=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
                                     (actor.id,source,identity)).fetchone()
-                edition,place=compared
                 fresh_file=matching_native(catalog_id,actor,item,fresh,values) if fresh and latest and tuple(latest)==tuple(values) else None
-                scope=(actor.id,catalog_id,edition)
-                if fresh_file and fresh_file[0]==edition and audio_player.playback_state(db(),scope)['revision'] is None:
+                if fresh_file==compared and not has_local_progress(actor,catalog_id,compared):
                     try:
-                        with book_reader.open_book(*place,edition,max_size=audio_player.MAX_BYTES) as file:
-                            stamp=os.fstat(file.fileno()).st_ctime_ns
-                        review={'title':item['title'],'preview':native_preview.dumps([*context,edition,stamp,values])}
+                        durations=([values[1]] if len(compared)==1 else multipart_durations(
+                            result.get('media') or {},[place for _,place in compared],engine.inventory.local_path))
+                        if durations:
+                            rows=transfer_rows(values,durations)
+                            review={'title':item['title'],'part':len(rows),'parts':len(durations),
+                                    'position':rows[-1][0],
+                                    'preview':native_preview.dumps([*context,recording_stamp(compared),durations,values])}
                     except book_reader.READ_ERRORS:
                         pass
         row=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
@@ -295,21 +354,22 @@ def register(app,engine,db,account,admin,authenticated,catalog_item):
             item,record=progress_record(catalog_id,identity,expected)
             source=digest([Audiobookshelf(engine.config).base,record['reader']['libraryId']])
             if review[:5]!=[actor.id,catalog_id,identity,expected,source]:raise PermissionError()
-            edition,stamp,values=review[5:]
+            stamp,durations,values=review[5:]
             row=db().execute('SELECT position,duration,finished,updated FROM audiobook_progress_snapshot WHERE user_id=? AND source_key=? AND item_id=?',
                              (actor.id,source,identity)).fetchone()
             target=matching_native(catalog_id,actor,item,record,values)
-            if not row or tuple(row)!=tuple(values) or not target or target[0]!=edition:
+            if not row or tuple(row)!=tuple(values) or not target or len(target)!=len(durations):
                 raise ValueError('The source progress or audiobook changed. Import and review it again.')
             try:
-                with book_reader.open_book(*target[1],edition,max_size=audio_player.MAX_BYTES) as file:
-                    if os.fstat(file.fileno()).st_ctime_ns!=stamp:raise ValueError()
+                if recording_stamp(target)!=stamp:raise ValueError()
             except book_reader.READ_ERRORS:
                 raise ValueError('The audiobook changed. Import and review it again.') from None
-            position,duration,finished,_=values
-            inserted=db().execute('''INSERT OR IGNORE INTO native_audio_position VALUES(?,?,?,?,?,?,?,?)''',
-                (actor.id,catalog_id,edition,duration if finished else position,duration,finished,secrets.token_hex(12),time.time_ns())).rowcount
-            if not inserted:raise ValueError('Existing Stories on Hand listening progress was kept.')
+            if has_local_progress(actor,catalog_id,target):
+                raise ValueError('Existing Stories on Hand listening progress was kept.')
+            stamp=time.time_ns()
+            for index,((edition,_),(position,duration,finished)) in enumerate(zip(target,transfer_rows(values,durations))):
+                db().execute('INSERT INTO native_audio_position VALUES(?,?,?,?,?,?,?,?)',
+                             (actor.id,catalog_id,edition,position,duration,finished,secrets.token_hex(12),stamp+index))
         return jsonify(message='Listening position saved to the Stories on Hand player.')
 
 

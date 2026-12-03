@@ -125,6 +125,12 @@ def plex_title(server,inventory,item):
 def apply_plex_title(server,plan):
     projection,_,endpoint,read=plan
     if not projection['alreadyApplied']:
+        current=read()
+        rating=current.get('contentRating') or None
+        locked=any(f.get('name')=='contentRating' and str(f.get('locked')).lower() in ('1','true')
+                   for f in (current.get('Field') or []) if isinstance(f,dict))
+        if rating!=projection['currentRating'] or locked:
+            raise ServiceError('Plex changed the rating or lock state after review. Preview again; nothing was sent.')
         server.request(endpoint,method='PUT',params={'contentRating':projection['rating']})
     if read().get('contentRating')!=projection['rating']:
         raise ServiceError('Plex has not confirmed the new rating. Check the title in Plex before retrying.')
@@ -201,8 +207,10 @@ def linked_policy(server,db,identity,policy):
 
 
 def apply_linked_policy(server,plan):
-    details,_,path,updated,read=plan
+    details,proof,path,updated,read=plan
     if not details['alreadyApplied']:
+        if digest([server.base,server.identity,path.rsplit('/',1)[-1],read(),updated])!=proof:
+            raise ServiceError('The linked account changed after review. Preview again; nothing was sent.')
         server.request(path+'/Policy',method='POST',body=updated)
     observed=read()
     if observed.get('MaxParentalRating')!=updated['MaxParentalRating'] or set(observed.get('BlockUnratedItems') or [])!=set(updated['BlockUnratedItems']):

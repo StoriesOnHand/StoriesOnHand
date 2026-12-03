@@ -79,6 +79,36 @@ class ManualUpgradeCheckTests(unittest.TestCase):
         self.assertTrue((self.root/'testing'/'fictional.mkv').exists())
         self.assertIsNotNone(self.monitor.previous(self.db,self.identity))
 
+    def test_missing_retained_copy_does_not_block_another_upgrade_check(self):
+        self.jobs.update(self.identity,imported=json.dumps({
+            'root':'test','files':['fictional.mkv','removed previous copy.mkv'],
+            'currentFiles':['fictional.mkv']}))
+        self.queue()
+        with patch.object(self.engine.services,'search',return_value=([],[])) as search,patch.object(self.engine,'validate_file',return_value={}) as probe:
+            self.monitor.refresh_one(self.db)
+            search.assert_called_once()
+            self.assertEqual([call.args[0].name for call in probe.call_args_list],['fictional.mkv'])
+
+    def test_upgrade_checks_do_not_cross_delivery_roots(self):
+        baseline={'root':'test','files':['fictional.mkv']}
+        # Same filename in a different root must never prove the recorded copy.
+        self.engine.config['engine'].update(import_mode='shared-library',library_root=str(self.root/'testing'))
+        self.queue()
+        with patch.object(self.engine,'validate_file') as probe,patch.object(self.engine.services,'search') as search:
+            self.monitor.refresh_one(self.db)
+            search.assert_not_called()
+            self.assertFalse(self.monitor.verify_baseline(baseline,{'kind':'movie'},{}))
+            probe.assert_not_called()
+
+    def test_invalid_or_missing_current_paths_cannot_prove_a_baseline(self):
+        filename='fictional.mkv'
+        with patch.object(self.engine,'validate_file') as probe:
+            for current in ([], [None], ['not owned.mkv'], ['../fictional.mkv'], [str(self.root/'testing'/filename)]):
+                with self.subTest(current=current):
+                    imported={'root':'test','files':[filename,*current], 'currentFiles':current}
+                    self.assertFalse(self.monitor.verify_baseline(imported,{'kind':'movie'},{}))
+            probe.assert_not_called()
+
     def test_pause_during_file_validation_prevents_provider_search(self):
         self.queue()
         def pause(*args,**kwargs):self.jobs.set_enabled(False);return {}

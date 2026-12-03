@@ -71,6 +71,27 @@ class RequestPolicyTests(unittest.TestCase):
             self.library.request(self.member,anime,season_policy=dict(scope,seasons=[0],episodes={}))
         self.library.request(self.member,comic)
         self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
+
+    def test_reviewed_lifetime_usage_carries_over_without_fabricating_rolling_dates(self):
+        from storiesonhand_core.imported_video_policy import add,source_policy
+        from storiesonhand_core.schema import apply
+        apply(self.db)
+        lifetime={'limit':3,'days':0,'used':2,'restricted':False}
+        imported=source_policy(32,{'movie':lifetime,'tv':lifetime},effective=True)
+        self.assertEqual(imported['quotas']['movie']['sourceUsed'],2)
+        self.assertEqual(imported['quotas']['series']['sourceUsed'],2)
+        rolling=source_policy(32,{'movie':dict(lifetime,days=5),'tv':lifetime},effective=True)
+        self.assertNotIn('sourceUsed',rolling['quotas']['movie'])
+        with self.db:self.assertTrue(add(self.db,2,imported))
+        def title(kind,key):return self.library.catalog(kind=kind,provider='fixture',provider_id=key,title=key)
+        self.library.request(self.member,title('movie','first'))
+        with self.assertRaisesRegex(ValueError,'lifetime movie limit'):
+            self.library.request(self.member,title('movie','second'))
+        scope={'mode':'selected','seasons':[1],'knownMax':2,'futureSeasons':False}
+        self.library.request(self.member,title('tv','first show'),season_policy=scope)
+        with self.assertRaisesRegex(ValueError,'lifetime series limit'):
+            self.library.request(self.member,title('anime','second show'),season_policy=scope)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
     def test_4k_approval_and_pending_capacity(self):
         value=copy.deepcopy(policy.DEFAULT)
         value.update(approve4k=True,pendingLimit=1)

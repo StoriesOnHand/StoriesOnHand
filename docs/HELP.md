@@ -103,10 +103,11 @@ downloaded copy does not sync listening position back to Stories on Hand.
 
 If you already use Audiobookshelf, open **Listening progress** under the
 connected Audiobookshelf link and import with your own account key. For a
-single-file audiobook mapped to the same local file, **Use this position in
-Stories on Hand** previews a copy to the native player. The file and duration
-must still match, and it won't replace any position already saved by the
-native player. The key is not saved and Audiobookshelf is not changed.
+recording mapped to the same local files, **Use this position in Stories on
+Hand** previews a copy to the native player. Multipart recordings need matching
+part order and times, and are limited to 40 parts. The preview shows the part and
+position. Existing native progress on any part is kept. The key is not saved
+and Audiobookshelf is not changed.
 
 ## Title details
 

@@ -241,6 +241,7 @@ class ReadingBundleTests(unittest.TestCase):
             self.assertEqual(grimmory_section(book,'text/two.xhtml','/6/6[finale]'),1)
             self.assertIsNone(grimmory_section(book,'','/6/2[cover]'))
             self.assertIsNone(grimmory_section(book,'text/one.xhtml','/6/6[finale]'))
+            self.assertIsNone(grimmory_section(book,'https://invalid.example/one.xhtml','/6/4[refOne]'))
             self.assertIsNone(grimmory_section(book,'','/6/4[other]'))
 
     def test_other_authorized_reader_cannot_read_delete_or_apply_private_notebook(self):

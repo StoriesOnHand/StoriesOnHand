@@ -102,7 +102,11 @@ document.addEventListener('click',async event=>{
         context=result.context;display(result.progress);
         if(result.nativePreview){
           const message=document.createElement('p');
-          message.textContent='A matching local file is available for '+result.nativePreview.title+'. Existing Stories on Hand playback progress will be kept.';
+          const local=result.nativePreview;
+          const seconds=Math.floor(local.position);
+          const time=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+          const position=local.parts>1?'Part '+local.part+' of '+local.parts+' at '+time:time;
+          message.textContent='Resume '+local.title+' at '+position+'. Existing Stories on Hand playback progress will be kept.';
           const confirm=document.createElement('button');confirm.type='button';confirm.className='secondary';confirm.textContent='Use this position in Stories on Hand';
           review.append(message,confirm);
           confirm.onclick=async()=>{
@@ -113,6 +117,10 @@ document.addEventListener('click',async event=>{
               if(current()){review.replaceChildren();status.textContent=saved.message;}
             }catch(error){if(current()){review.replaceChildren();status.textContent=error.message;}}
           };
+        }else if(result.progress){
+          const message=document.createElement('p');
+          message.textContent='The source position was saved. It can only be applied to the player when the local recording matches and does not already have progress.';
+          review.append(message);
         }
       }
       catch(error){if(current())status.textContent=error.message;}
