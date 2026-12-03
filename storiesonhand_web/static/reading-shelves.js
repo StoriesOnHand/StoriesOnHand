@@ -51,9 +51,9 @@ async function readingShelves(titleId, restoreId=null) {
           ${local?`<p>${local} local-only title${local===1?' is':'s are'} excluded from export.</p>`:''}
           <label>Import a shelf file<input type="file" accept=".json,application/json" data-shelf-file></label>
           <button type="button" class="secondary" data-shelf-import hidden>Import matched titles</button></details>
-          <details><summary>Import a Kavita reading list</summary>
-          <p>Choose a Kavita CBL or JSON reading-list export. Review series matches before adding them. Shelves don’t preserve individual issues or reading order.</p>
-          <label>Kavita list file<input type="file" accept=".cbl,.json,text/xml,application/json" data-cbl-file></label>
+          <details><summary>Import Kavita reading lists</summary>
+          <p>Choose up to four Kavita CBL or JSON reading lists for this shelf. Review series matches before adding them. Shelves don’t preserve individual issues or reading order.</p>
+          <label>Kavita list files<input type="file" multiple accept=".cbl,.json,text/xml,application/json" data-cbl-file></label>
           <div data-cbl-review aria-live="polite"></div></details>
           <details><summary>Bring titles from Mihon or Suwayomi</summary>
           <p>Choose a .tachibk backup. Your browser reads the file and sends supported series addresses to check for matches.</p>
@@ -118,13 +118,14 @@ async function readingShelves(titleId, restoreId=null) {
           const generation=++cblGeneration;
           const live=()=>current()&&generation===cblGeneration;
           cblReview.replaceChildren();
-          const file=cbl.files[0];
-          if(!file)return;
+          const files=[...cbl.files];
+          if(!files.length)return;
           try{
-            if(file.size>32*1024)throw new Error('Choose a Kavita reading list under 32 KB.');
-            const data=await file.text();
+            if(files.length>4||files.some(file=>file.size>32*1024))
+              throw new Error('Choose up to four Kavita reading lists under 32 KB each.');
+            const data=await Promise.all(files.map(file=>file.text()));
             if(!live())return;
-            const result=await api(base+'/cbl',{method:'POST',body:{file:data}});
+            const result=await api(base+'/cbl',{method:'POST',body:{files:data}});
             if(!live())return;
             const seen=new Set();
             const matched=result.entries.filter(row=>{
@@ -132,7 +133,7 @@ async function readingShelves(titleId, restoreId=null) {
               seen.add(row.match.id);return true;
             });
             const unmatched=result.entries.filter(row=>!row.match);
-            const details=row=>[row.series,row.volume?'Volume '+row.volume:'',row.issue?'Issue '+row.issue:''].filter(Boolean).join(' · ')||'Unnamed entry';
+            const details=row=>[row.sourceList,row.series,row.volume?'Volume '+row.volume:'',row.issue?'Issue '+row.issue:''].filter(Boolean).join(' · ')||'Unnamed entry';
             cblReview.innerHTML=`<p><strong>${escape(result.name)}</strong> · ${matched.length} distinct series to review · ${unmatched.length} entries without a unique match</p>
               <div class="library-move-results">${matched.map(row=>`<label class="inline-check"><input type="checkbox" value="${Number(row.match.id)}" data-cbl-match>
                 <span><strong>${escape(row.match.title)}</strong><small>${escape(details(row))}</small></span></label>`).join('')}</div>

@@ -394,6 +394,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 request.max_content_length=maximum
                 if request.content_length is not None and request.content_length>maximum:
                     return jsonify(message=f'Keep this reading import under {maximum//1024} KB.'),413
+            if request.endpoint=='cbl':
+                from .cbl_shelf import MAX_BATCH_BYTES
+                request.max_content_length=MAX_BATCH_BYTES
+                if request.content_length is not None and request.content_length>MAX_BATCH_BYTES:
+                    return jsonify(message='Keep the combined reading lists under 256 KB.'),413
             if not isinstance(request.get_json(silent=True),dict):
                 return jsonify(message='A JSON object is required.'),400
 

@@ -545,8 +545,9 @@ are copied into private shelves and existing progress is kept.
 
 To bring over a [Kavita reading list](https://wiki.kavitareader.com/guides/features/readinglists/),
 export it as CBL XML or JSON. Select the destination in **Reading shelves**,
-expand **Import a Kavita reading list**, and review the exact series-title
-suggestions. Lists are limited to 32 KB and 200 entries. Ambiguous or unavailable
+expand **Import Kavita reading lists**, and review the exact series-title
+suggestions. Choose up to four lists for the selected shelf, each limited to
+32 KB and 200 entries. Repeated matches are added only once. Ambiguous or unavailable
 series are skipped. Shelves store titles, not an ordered list of individual
 issues. Keep your original CBL for that information.
 
