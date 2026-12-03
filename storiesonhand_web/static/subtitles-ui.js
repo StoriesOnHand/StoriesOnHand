@@ -164,17 +164,76 @@ function alternateSubtitleDialog(identity){
   };
 }
 
+function mountEmbeddedSubtitleExport(panel,identity,current){
+  const endpoint='/api/admin/catalog/'+identity+'/subtitles/embedded';
+  const details=panel.querySelector('[data-embedded-subtitles]'),payload=details.querySelector('div');
+  let loaded=false,offset=0;
+  async function load(){
+    payload.innerHTML='<p role="status">Finding verified video files…</p>';
+    try{
+      const data=await api(endpoint+'?offset='+offset);
+      if(!current())return;
+      payload.innerHTML=`<p class="subtle">Download a text track without changing the video. Image tracks require OCR.</p>
+        ${data.items.length?`<label>Video<select>${data.items.map(video=>`<option value="${escape(video.id)}">${escape(video.name)}</option>`).join('')}</select></label>
+          <button type="button" class="secondary" data-probe-embedded>Find embedded tracks</button>`:'<p>No verified videos on this page.</p>'}
+        ${offset?'<button type="button" class="secondary" data-embedded-page="-20">Previous files</button>':''}
+        ${data.hasMore?'<button type="button" class="secondary" data-embedded-page="20">More files</button>':''}
+        <p role="status"></p><div data-embedded-tracks></div>`;
+      payload.querySelectorAll('[data-embedded-page]').forEach(button=>button.onclick=()=>{offset+=Number(button.dataset.embeddedPage);load();});
+      const video=payload.querySelector('select'),probe=payload.querySelector('[data-probe-embedded]');
+      if(!video)return;
+      const tracks=payload.querySelector('[data-embedded-tracks]'),status=payload.querySelector('[role=status]');
+      let generation=0;
+      video.onchange=()=>{generation++;tracks.replaceChildren();status.textContent='';};
+      probe.onclick=async()=>{
+        const choose={video:video.value,offset},revision=++generation;
+        const valid=()=>current()&&video.isConnected&&revision===generation;
+        probe.disabled=true;tracks.replaceChildren();status.textContent='Reading embedded tracks…';
+        try{
+          const result=await api(endpoint,{method:'POST',body:choose});
+          if(!valid())return;
+          status.textContent=result.tracks.length?'':'No embedded subtitle tracks were found.';
+          for(const track of result.tracks){
+            const control=document.createElement('button');
+            control.type='button';control.className='secondary';control.disabled=!track.exportable;
+            control.textContent=`Track ${track.index} · ${track.language||'Unknown language'}${track.forced?' · Forced':''}${track.hearingImpaired?' · SDH':''}${track.exportable?' · Download SRT':' · Image or unsupported'}`;
+            control.onclick=async()=>{
+              control.disabled=true;
+              status.textContent='Extracting text track…';
+              try{
+                const file=await api(endpoint,{method:'POST',body:{...choose,track:track.index}});
+                if(!valid())return;
+                const url=URL.createObjectURL(new Blob([file.content],{type:'application/x-subrip;charset=utf-8'}));
+                const link=document.createElement('a');link.href=url;link.download=file.filename;link.click();
+                setTimeout(()=>URL.revokeObjectURL(url),1000);
+                status.textContent='Subtitle export ready. The video was not changed.';
+              }catch(error){if(valid())status.textContent=error.message;}
+              finally{control.disabled=false;}
+            };
+            tracks.append(control);
+          }
+        }catch(error){if(valid())status.textContent=error.message;}
+        finally{probe.disabled=false;}
+      };
+    }catch(error){
+      if(current()){payload.querySelector('[role=status]').textContent=error.message;loaded=false;}
+    }
+  }
+  details.addEventListener('toggle',()=>{if(details.open&&!loaded){loaded=true;void load();}});
+}
+
 async function localSubtitleDialog(identity){
-  const version=beginDialog({push:true}),host=document.querySelector('#detail-content');
+  const version=beginDialog({push:true}),host=document.querySelector('#detail-content'),epoch=state.authEpoch;
   const endpoint='/api/admin/catalog/'+identity+'/subtitles/local';
   let offset=0;
   async function load(){
     host.innerHTML='<section class="profile-dialog"><button class="close-dialog" data-close aria-label="Close">×</button><h2>Adjust an existing subtitle</h2><p role="status">Finding matching SRT files…</p></section>';
-    const panel=host.firstElementChild,current=()=>panel.isConnected&&version===dialogVersion&&document.querySelector('#detail-dialog').open;
+    const panel=host.firstElementChild,current=()=>panel.isConnected&&epoch===state.authEpoch&&version===dialogVersion&&document.querySelector('#detail-dialog').open;
     try{
       const data=await api(endpoint+'?offset='+offset);if(!current())return;
       const rates=['same','23.976','24','25','29.97','30'].map(rate=>`<option value="${rate}">${rate==='same'?'Keep unchanged':rate}</option>`).join('');
-      panel.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Adjust an existing subtitle</h2><p class="subtle">Preview the corrected timing and download a new SRT. Your library copy stays in place.</p>${data.items.length?`<form><label>Subtitle<select name="subtitle">${data.items.map(row=>`<option value="${escape(row.id)}">${escape(row.name)} · ${escape(row.video)}</option>`).join('')}</select></label><div class="folder-form"><label>Delay (seconds)<input name="delay" type="number" min="-600" max="600" step="0.001" value="0" required></label><label>Subtitle frame rate<select name="fromFps">${rates}</select></label><label>Video frame rate<select name="toFps">${rates}</select></label></div><button class="secondary" type="submit">Preview timing</button></form>`:'<p>No matching, readable SRT files on this page.</p>'}<div class="dialog-actions">${offset?'<button class="secondary" data-subtitle-page="-20">Previous files</button>':''}${data.hasMore?'<button class="secondary" data-subtitle-page="20">More files</button>':''}</div><p role="status"></p><div data-local-subtitle-preview></div>`;
+      panel.innerHTML=`<button class="close-dialog" data-close aria-label="Close">×</button><h2>Adjust an existing subtitle</h2><p class="subtle">Preview the corrected timing and download a new SRT. Your library copy stays in place.</p>${data.items.length?`<form><label>Subtitle<select name="subtitle">${data.items.map(row=>`<option value="${escape(row.id)}">${escape(row.name)} · ${escape(row.video)}</option>`).join('')}</select></label><div class="folder-form"><label>Delay (seconds)<input name="delay" type="number" min="-600" max="600" step="0.001" value="0" required></label><label>Subtitle frame rate<select name="fromFps">${rates}</select></label><label>Video frame rate<select name="toFps">${rates}</select></label></div><button class="secondary" type="submit">Preview timing</button></form>`:'<p>No matching, readable SRT files on this page.</p>'}<div class="dialog-actions">${offset?'<button class="secondary" data-subtitle-page="-20">Previous files</button>':''}${data.hasMore?'<button class="secondary" data-subtitle-page="20">More files</button>':''}</div><p role="status"></p><div data-local-subtitle-preview></div><details data-embedded-subtitles><summary>Export an embedded text track</summary><div></div></details>`;
+      mountEmbeddedSubtitleExport(panel,identity,current);
       panel.querySelectorAll('[data-subtitle-page]').forEach(button=>button.onclick=()=>{offset+=Number(button.dataset.subtitlePage);load();});
       const form=panel.querySelector('form');if(!form)return;
       const status=panel.querySelector('[role=status]'),preview=panel.querySelector('[data-local-subtitle-preview]'),submit=form.querySelector('button');

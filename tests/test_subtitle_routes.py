@@ -1,5 +1,7 @@
 """Subtitle administration uses fictional accounts and a private temporary database."""
 import json
+import subprocess
+import shutil
 import time
 import threading
 import unittest
@@ -60,6 +62,44 @@ class SubtitleRouteTests(unittest.TestCase):
         self.assertEqual(self.post(endpoint,dict(body,previewId=proof)).status_code,400)
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.client.get(endpoint,base_url=self.url).status_code,403)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required for fixture subtitles')
+    def test_real_embedded_subtitle_exports_only_verified_text_tracks(self):
+        root=self.root/'library';folder=root/'Movies';folder.mkdir(parents=True)
+        subtitles=self.root/'fixture.srt';video=folder/'Fictional.mkv'
+        subtitles.write_bytes(b'1\n00:00:01,000 --> 00:00:02,000\nFictional embedded caption\n')
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=3',
+                        '-i',str(subtitles),'-map','0:v','-map','1:s','-c:v','libx264','-c:s','srt',
+                        '-metadata:s:s:0','language=eng',str(video)],check=True,capture_output=True,timeout=20)
+        before=video.read_bytes()
+        self.config['engine'].update(library_root=str(root),library_write_roots=[str(root)],import_mode='shared-library')
+        from storiesonhand_core.profiles import Profiles
+        from storiesonhand_core.library import Principal
+        profile=Profiles(self.db).save_folder(Principal(1,is_admin=True),name='Movies',path='/fixture',kind='movie')
+        with self.db:
+            self.db.execute('UPDATE library_folder SET path=? WHERE id=?',(str(folder),profile))
+            self.db.execute("UPDATE acquisition_job SET imported=?,state='available' WHERE id=?",
+                            (json.dumps({'root':'library','files':[str(video.relative_to(root))]}),self.identity))
+        url=f'/api/admin/catalog/{self.catalog}/subtitles/embedded'
+        listing=self.client.get(url,base_url=self.url).json
+        self.assertEqual([row['name'] for row in listing['items']],[video.name])
+        self.assertNotIn(str(root),json.dumps(listing))
+        choice=dict(video=listing['items'][0]['id'],offset=0)
+        result=self.post(url,choice)
+        self.assertEqual(result.status_code,200,result.json)
+        track=result.json['tracks'][0]
+        self.assertEqual((track['language'],track['codec'],track['exportable']),('en','subrip',True))
+        self.assertEqual(self.post(url,dict(choice,track=0)).status_code,400)
+        result=self.post(url,dict(choice,track=track['index']))
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertIn('Fictional embedded caption',result.json['content'])
+        self.assertIn('no-store',result.headers['Cache-Control'])
+        self.assertEqual(video.read_bytes(),before)
+        self.assertEqual(list(folder.iterdir()),[video])
+        video.write_bytes(before+b' changed')
+        self.assertEqual(self.post(url,dict(choice,track=track['index'])).status_code,400)
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+        self.assertEqual(self.post(url,choice).status_code,403)
 
     def test_title_subtitle_profile_isolated_and_can_inherit_again(self):
         url = f'/api/admin/catalog/{self.catalog}/subtitles/preferences'

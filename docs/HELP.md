@@ -828,6 +828,12 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
+To get a subtitle already inside a video, open the title's **More** menu and
+choose **Adjust or export subtitles**, then **Export an embedded text track**.
+Select a verified video, find its embedded tracks and download the SRT you want.
+This does not alter the video or save a sidecar to your library. Export works
+with supported text streams, not image subtitles that need OCR.
+
 Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
 video library folder. A folder can have up to five languages. Clear its selections
 and save to inherit server languages. The most specific folder applies, and a

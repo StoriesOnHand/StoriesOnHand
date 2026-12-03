@@ -11,6 +11,7 @@ import math
 import re
 import secrets
 import time
+import threading
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.content_policy import ContentPolicies
@@ -111,6 +112,74 @@ def register(app,engine,db,account,admin,catalog_item):
         if not isinstance(body['previewId'],str) or not re.fullmatch('[a-f0-9]{64}',body['previewId']) or not hmac.compare_digest(body['previewId'],proof):
             raise ValueError('The subtitle or adjustment changed. Preview again.')
         return jsonify(filename=Path(choice['name']).stem+'.corrected.srt',content=corrected.decode('utf8'))
+
+    extraction_slot=threading.BoundedSemaphore(1)
+
+    def embedded_videos(identity,offset):
+        from .book_reader import edition_key
+        from .embedded_subtitles import MAX_VIDEO
+        from .services import ServiceError
+        from .subtitles import VIDEO_SUFFIXES
+        from .video_library_actions import VideoLibraryActions
+        item=work.title_for_admin(db(),account(),identity)
+        actions=VideoLibraryActions(engine,db())
+        actions.guard.authorize(account(),item)
+        contexts=sorted(actions._contexts(identity,item))
+        choices={}
+        for value in contexts[offset:offset+20]:
+            candidate=Path(value)
+            if candidate.suffix.casefold() not in VIDEO_SUFFIXES:continue
+            try:
+                path=actions.guard.safe(candidate)
+                info=path.stat()
+                if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=MAX_VIDEO:continue
+                choices[edition_key(path,info)]=path
+            except (OSError,ValueError,ServiceError):continue
+        return actions,choices,len(contexts)>offset+20
+
+    @routes.route('/api/admin/catalog/<int:identity>/subtitles/embedded',methods=['GET','POST'])
+    @admin
+    def embedded_subtitles(identity):
+        from .book_reader import READ_ERRORS,open_book
+        from .embedded_subtitles import MAX_VIDEO,extract,track_choices
+        from .services import ServiceError
+        title_context(identity)
+        if request.method=='GET':
+            offset=request.args.get('offset',0,type=int)
+            if not 0<=offset<=100000:raise ValueError('Choose a valid video page.')
+            _,choices,more=embedded_videos(identity,offset)
+            return jsonify(items=[{'id':key,'name':path.name} for key,path in choices.items()],offset=offset,hasMore=more)
+        body=request.get_json(silent=True)
+        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset','track'})
+                or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
+                or type(body.get('offset')) is not int or not 0<=body['offset']<=100000
+                or ('track' in body and (type(body['track']) is not int or not 0<=body['track']<1024))):
+            raise ValueError('Choose a verified video and embedded caption track.')
+        if not extraction_slot.acquire(blocking=False):
+            return jsonify(message='Another embedded subtitle is being read. Try again shortly.'),429
+        try:
+            actions,choices,_=embedded_videos(identity,body['offset'])
+            path=choices.get(body['video'])
+            if path is None:raise ValueError('The video changed. Refresh the file list.')
+            try:
+                with open_book(actions.root,path.relative_to(actions.root),body['video'],max_size=MAX_VIDEO) as video:
+                    before=os.fstat(video.fileno())
+                    tracks=track_choices(video)
+                    if 'track' in body:
+                        selected=next((row for row in tracks if row['index']==body['track'] and row['exportable']),None)
+                        if selected is None:raise ValueError('Only embedded text tracks can be exported. Image tracks require OCR.')
+                        content=extract(video,selected)
+                    after=os.fstat(video.fileno())
+            except READ_ERRORS as error:
+                if isinstance(error,ValueError):raise
+                raise ServiceError('The video could not be read. Refresh the file list.') from None
+            _,checked,_=embedded_videos(identity,body['offset'])
+            if (body['video'] not in checked or before.st_ctime_ns!=after.st_ctime_ns):
+                raise ValueError('The video or its access changed. Refresh the file list.')
+            if 'track' not in body:return jsonify(tracks=tracks)
+            filename=f'subtitle-track-{selected["index"]}.srt'
+            return jsonify(filename=filename,content=content.decode('utf-8'))
+        finally:extraction_slot.release()
 
     @routes.get('/api/admin/catalog/<int:identity>/subtitles/preferences')
     @admin
