@@ -92,6 +92,32 @@ class RequestPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'lifetime series limit'):
             self.library.request(self.member,title('anime','second show'),season_policy=scope)
         self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
+
+    def test_imported_rolling_usage_expires_from_original_dates_not_migration_day(self):
+        from datetime import datetime,timezone
+        from storiesonhand_core.imported_video_policy import add,source_policy
+        from storiesonhand_core.schema import apply
+        apply(self.db)
+        observed=1764780000
+        def event(kind,days,seasons=None):
+            return {'type':kind,'status':2,'ignoreQuota':False,'seasons':seasons,
+                    'createdAt':datetime.fromtimestamp(observed-days*86400,timezone.utc).isoformat()}
+        timeline=[event('movie',6),event('movie',3),event('tv',6,[0]),event('tv',3,[3])]
+        used={'limit':2,'days':7,'used':2,'restricted':True}
+        imported=source_policy(32,{'movie':used,'tv':used},effective=True,history=timeline,observed=observed)
+        with self.db:self.assertTrue(add(self.db,2,imported))
+        movie=self.library.catalog(kind='movie',provider='fixture',provider_id='video-1',title='One film')
+        series=self.library.catalog(kind='tv',provider='fixture',provider_id='video-2',title='One show')
+        scope={'mode':'selected','seasons':[1],'knownMax':2,'futureSeasons':False}
+        with patch('time.time',return_value=observed):
+            with self.assertRaisesRegex(ValueError,'7-day movie limit'):
+                self.library.request(self.member,movie)
+            with self.assertRaisesRegex(ValueError,'7-day series limit'):
+                self.library.request(self.member,series,season_policy=scope)
+        with patch('time.time',return_value=observed+86400+1):
+            self.library.request(self.member,movie)
+            self.library.request(self.member,series,season_policy=scope)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
     def test_4k_approval_and_pending_capacity(self):
         value=copy.deepcopy(policy.DEFAULT)
         value.update(approve4k=True,pendingLimit=1)

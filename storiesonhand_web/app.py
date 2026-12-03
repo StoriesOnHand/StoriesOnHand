@@ -2247,10 +2247,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def admin_request_policy():
         from storiesonhand_core.request_policy import settings,check_scope
-        from storiesonhand_core.imported_video_policy import read as imported_policy
+        from storiesonhand_core.imported_video_policy import read as imported_policy, summary as summarize_imported_policy
         identity=int(request.args.get('userId','0'))
         check_scope(db(),identity)
-        return jsonify(importedVideoPolicy=imported_policy(db(),identity),hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
+        return jsonify(importedVideoPolicy=summarize_imported_policy(imported_policy(db(),identity)),hasOverride=bool(identity and db().execute('SELECT 1 FROM request_policy WHERE scope=?',(identity,)).fetchone()),settings=settings(db(),identity),users=[{'id':r['id'],'name':r['display_name']} for r in db().execute('SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name')])
 
     @app.post('/api/admin/request-policy')
     @administrator
