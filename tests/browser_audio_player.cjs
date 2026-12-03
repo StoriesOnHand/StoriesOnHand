@@ -11,13 +11,14 @@ function setup(conflict=false,multipart=false){
     return Object.assign(node,{callbacks,addEventListener:(name,fn)=>{callbacks[name]=fn;},removeEventListener:name=>{delete callbacks[name];}});
   }
   const audio=events({duration:90,currentTime:0,ended:false,async play(){this.played=true;this.paused=false;},pause(){this.paused=true;},load(){},removeAttribute(){this.src='';}});
-  const status={},rate={},partPicker={},writes=[],reads=[],chapters=events({open:false}),chapterList={};
+  const status={},rate={},partPicker={},retry={},writes=[],reads=[],chapters=events({open:false}),chapterList={};
   const panel={isConnected:true,querySelector:s=>({
-    audio,'[data-audio-part]':partPicker,'[data-audio-status]':status,'[data-native-audio-rate]':rate,
+    audio,'[data-audio-retry]':retry,'[data-audio-part]':partPicker,'[data-audio-status]':status,'[data-native-audio-rate]':rate,
     '[data-audio-chapters]':chapters,'[data-audio-chapter-list]':chapterList
   })[s]};
   const host={querySelector:()=>panel},dialog=events({open:true}),window=events({}),state={demo:false,authEpoch:4};
-  const ctx={window,state,dialogVersion:1,document:events({}),$:(s)=>s==='#detail-content'?host:dialog,
+  const navigator={onLine:true};
+  const ctx={window,state,navigator,dialogVersion:1,document:events({}),$:(s)=>s==='#detail-content'?host:dialog,
     beginDialog:()=>1,escape:String,icon:()=>'',MutationObserver:class{observe(){}disconnect(){}},
     api:async (url,options)=>{
       if(!options){
@@ -31,7 +32,7 @@ function setup(conflict=false,multipart=false){
       return {revision:'next'};
     }};
   vm.runInNewContext(source,ctx);
-  return {audio,window,state,status,rate,writes,reads,partPicker,open:()=>window.openNativeAudio(51,'a'.repeat(64),'Fictional book','Part 2')};
+  return {audio,window,state,navigator,status,rate,writes,reads,partPicker,retry,open:()=>window.openNativeAudio(51,'a'.repeat(64),'Fictional book','Part 2')};
 }
 
 test('playback resumes without writing and saves a pause with the current revision',async()=>{
@@ -91,5 +92,53 @@ test('a save conflict cannot auto-advance into a different part',async()=>{
   f.audio.ended=true;
   await f.audio.callbacks.ended();
   assert.match(f.status.textContent,/updated in another player/);
+  assert.equal(f.reads.length,1);
+});
+
+test('a temporary disconnect keeps the newest local position and syncs on reconnect',async()=>{
+  const f=setup();
+  await f.open();
+  f.audio.callbacks.playing();
+  f.navigator.onLine=false;
+  f.audio.currentTime=30;
+  f.audio.callbacks.pause();
+  assert.deepEqual(f.writes,[]);
+  assert.match(f.status.textContent,/Keep this player open/);
+  f.audio.currentTime=45;
+  f.audio.callbacks.seeked();
+  f.navigator.onLine=true;
+  await f.window.callbacks.online();
+  assert.deepEqual(f.writes,[{position:45,duration:90,finished:false,revision:'old'}]);
+  assert.equal(f.retry.hidden,true);
+});
+
+test('no deferred playback position is posted after changing accounts',async()=>{
+  const f=setup();
+  await f.open();
+  f.audio.callbacks.playing();
+  f.navigator.onLine=false;
+  f.audio.currentTime=30;
+  f.audio.callbacks.pause();
+  const retryFromOldPlayer=f.window.callbacks.online;
+  f.state.authEpoch++;
+  f.window.callbacks['storiesonhand:account-changed']();
+  f.navigator.onLine=true;
+  await retryFromOldPlayer();
+  assert.deepEqual(f.writes,[]);
+});
+
+test('an offline completion cannot overwrite a newer device position on reconnect',async()=>{
+  const f=setup(true,true);
+  await f.open();
+  f.audio.callbacks.playing();
+  f.navigator.onLine=false;
+  f.audio.currentTime=90;
+  f.audio.ended=true;
+  await f.audio.callbacks.ended();
+  assert.equal(f.writes.length,0);
+  f.navigator.onLine=true;
+  await f.window.callbacks.online();
+  assert.match(f.status.textContent,/updated in another player/);
+  assert.equal(f.writes.length,1);
   assert.equal(f.reads.length,1);
 });
