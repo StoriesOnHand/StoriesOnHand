@@ -20,7 +20,7 @@ The administrator creates the initial local owner during installation; there is
 no public account-registration form. Being a media-server administrator does not
 automatically make someone a Stories on Hand administrator.
 
-If you use several servers, link your existing sign-ins under **Settings â†’ Your
+If you use several servers, link your existing sign-ins under **Settings → Your
 account**. Similar names or email addresses alone do not prove ownership and will
 not merge accounts. A confirmed link keeps one Stories on Hand profile for your
 requests, preferences and recommendations; it does not merge the native servers.
@@ -31,7 +31,7 @@ sign-in codes and setup links out of screenshots and support reports.
 
 ## Discover and search
 
-Use **Card size â†’ Compact** to fit more titles on screen. This also applies to
+Use **Card size → Compact** to fit more titles on screen. This also applies to
 My library and Saved for later, and is remembered in your browser. Look under
 the title on each card for its availability or request status.
 
@@ -52,8 +52,8 @@ recommendations or hide titles you have already requested.
 
 ## Read a book here or on your phone
 
-On a matched DRM-free EPUB, select **Read now â†’ Read in Stories on Hand**.
-Contents uses the publisherâ€™s chapter titles when available. The reader shows
+On a matched DRM-free EPUB, select **Read now → Read in Stories on Hand**.
+Contents uses the publisher’s chapter titles when available. The reader shows
 embedded raster illustrations, captions and lists. It does not fetch remote
 images or run code from a book. **Bookmarks & notes** are private and saved per
 EPUB edition. Fixed-layout and DRM-protected books still
@@ -63,16 +63,16 @@ reader renders pages locally in your browser for unprotected files up to 48 MiB.
 It does not run PDF scripts or open links inside the document. CBR remains
 unsupported in the built-in reader.
 Your section and position are saved to your account per edition. The reader
-shows reflowable text and headings, not the publisherâ€™s full layout or artwork.
+shows reflowable text and headings, not the publisher’s full layout or artwork.
 Administrators can read matched library books. Members can read files from
 their own requests. An administrator can also grant a reading folder, or allow
-or deny one title, under Settings â†’ Library folders â†’ Shared reading access.
+or deny one title, under Settings → Library folders → Shared reading access.
 A folder grant or a title allow never overrides that member's age limit,
 category limit, or a title deny. Removing a grant or an allow signs that
 member's phone reading apps out. Catalog visibility by itself does not grant
 access to the underlying files.
 
-For compatible phone apps, go to **Settings â†’ Your account â†’ Phone reading
+For compatible phone apps, go to **Settings → Your account → Phone reading
 apps** over HTTPS. Add a named device and enter the displayed catalog address,
 device username and device password in your reader's OPDS catalog settings.
 The catalog offers matched EPUBs, PDFs up to 48 MiB, and CBZ comics. Your phone
@@ -113,10 +113,10 @@ native player. The key is not saved and Audiobookshelf is not changed.
 Open a cover to see its description, availability and main action. A long
 description can scroll while the key details and actions remain visible. **Back**
 returns to the previous title, collection or author view; **Close** returns to
-browsing. The **â€¢â€¢â€¢** menu holds less-frequent actions and administrator tools.
+browsing. The **•••** menu holds less-frequent actions and administrator tools.
 
 **Audience** separates an official US video rating, a source classification,
-and the minimum age reviewed by an administrator. Open **â€¢â€¢â€¢ â†’ Audience rating**
+and the minimum age reviewed by an administrator. Open **••• → Audience rating**
 to set or clear a review. Reviews on movies, TV and anime only tighten access for
 age-limited members. They do not replace official ratings or bypass rating caps.
 An age-limited member cannot read an unreviewed ebook. ComicInfo labels are shown
@@ -130,7 +130,7 @@ desired field when editing an existing sidecar. These options do not propagate
 the reviewed age or change a user's external parental controls.
 
 For a linked Jellyfin or Emby member, save the local video limits first. Reopen
-**Users & access â†’ Content settings â†’ Send saved rating limits** to preview one
+**Users & access → Content settings → Send saved rating limits** to preview one
 server. The server must report a complete US rating map. The handoff only
 tightens its existing ceiling and blocks unrated movies or shows as applicable.
 A single server ceiling may be stricter than the two Stories on Hand caps. This
@@ -183,7 +183,7 @@ every six hours while automatic requests are enabled.
 
 ## Languages and editions
 
-Under **Settings â†’ Your account â†’ Language & recommendations**, set your request
+Under **Settings → Your account → Language & recommendations**, set your request
 language. Automatic uses your browser language. For foreign video, choose original
 audio with your subtitles, audio in your language, or original plus dubbed audio
 when available. Dual audio is a preference, not a promise that a publisher has
@@ -229,7 +229,7 @@ chapters remain blocked. A configured Suwayomi connector is a separate optional
 route; neither route guarantees access through a site's restrictions.
 
 Toonily's family mode is per account. An administrator can review **Users &
-access â†’ Content settings â†’ Allow mature reading sources** for the individual.
+access → Content settings → Allow mature reading sources** for the individual.
 Only an explicit grant changes that person's source access; it does not switch
 off filtering for everyone. Permissions in an external reading app are separate.
 
@@ -263,7 +263,7 @@ The avatar in the top-right opens your account menu. Choose personal settings,
 administrator settings if permitted, or the explicit sign-out action.
 
 Your notification inbox works without an external delivery service. Configure
-optional destinations under **Settings â†’ Notifications**. Email addresses require
+optional destinations under **Settings → Notifications**. Email addresses require
 verification. Browser push requires a supported browser and permission on that
 device; the public demo cannot register real delivery destinations. An installed
 web app may be required by a mobile browser before it allows push.
@@ -276,7 +276,7 @@ repeated uncertain failures are held for review rather than resent forever.
 ## Administrator setup checklist
 
 1. Install the prebuilt application and create the initial administrator in the browser guide using your private one-time setup code.
-2. Open **Settings â†’ Connections**, connect the media servers and sync their users.
+2. Open **Settings → Connections**, connect the media servers and sync their users.
 3. Connect metadata catalogs, Prowlarr and at least one download client for automatic acquisition.
 4. Under **Library folders**, configure category destinations and existing-library mappings. Check the mounted folders as well as their names in the UI.
 5. Review quality profiles, reading formats, request approvals, budgets and language defaults.
@@ -338,7 +338,7 @@ administrator is created.
 
 The guide then walks through media-server sign-ins, download clients/catalogs,
 library folders, readers/default library grants, request language and a final
-review. Steps can be skipped and resumed through **Settings â†’ Setup guide**.
+review. Steps can be skipped and resumed through **Settings → Setup guide**.
 Finishing does not enable acquisition: new installs remain paused until you
 explicitly resume them. Other users sign in through connected media servers;
 there is no public signup. Existing installations retain their accounts, settings
@@ -363,7 +363,7 @@ or commit these private files.
 - **Kavita and Grimmory:** reading accounts and library access. **Audiobookshelf:** authenticated audiobook sync and listening links. **OpenSubtitles:** movie and television subtitles. Gestdown is built in for supported television; Bazarr remains an optional service link.
 - **Suwayomi:** optional illustrated-reading connector. Built-in public reading sources are a separate option.
 
-Use **Connect/Edit â†’ Test connection** before saving. Saved credentials are not
+Use **Connect/Edit → Test connection** before saving. Saved credentials are not
 displayed again; leave a saved secret field blank to keep it. A successful
 connection checks the supported API, not every possible source title or download.
 If a service is behind a separate sign-in gate, a server-to-server client may
@@ -376,7 +376,7 @@ an existing account does not require creating a new invitation.
 
 ## Hide unused media types
 
-An administrator can open **Settings â†’ Instance & diagnostics â†’ Media types**,
+An administrator can open **Settings → Instance & diagnostics → Media types**,
 or choose types during initial setup. **Movies & shows only** keeps Movies,
 TV Shows and Anime. **Reading only** keeps books, audiobooks, manga, manhwa,
 comics and webtoons. Select individual checkboxes for a custom combination,
@@ -396,7 +396,7 @@ has saved a selection.
 
 ## Folders and existing-library matching
 
-Under **Settings â†’ Library folders â†’ Set up your library**, choose a mounted
+Under **Settings → Library folders → Set up your library**, choose a mounted
 parent and either **Scan my existing folders (read-only)** or **Create category folders for new imports**.
 Review the proposed categories and paths before adding them. Existing media stays
 in place. Scanning needs no write approval and new scan-only folders cannot receive imports,
@@ -411,7 +411,7 @@ write permissions, shared libraries and container path examples.
 Distinguish the physical folder on your host from the path inside each container.
 Plex might see `/media/Movies` while Stories on Hand sees `/library/video/movies`;
 these can be two names for the same files. Configure that pair under **Library
-folders â†’ Match existing libraries**. Identical approved paths need no translation.
+folders → Match existing libraries**. Identical approved paths need no translation.
 
 Choose **Automatic** when Plex, Emby and Jellyfin share the same collection. It
 checks one healthy video server and falls back if needed, avoiding duplicate
@@ -447,16 +447,16 @@ These preferences do not convert arbitrary formats or recreate a missing edition
 ## Naming and managing existing files
 
 Configure movie, series, season, specials, daily and anime naming under **Library
-folders â†’ Folders & naming**. Fictional examples update as you edit. Saving these
+folders → Folders & naming**. Fictional examples update as you edit. Saving these
 settings controls new imports; it does not bulk-rename an existing library.
 
-For an existing video, an administrator can use **Title â†’ â€¢â€¢â€¢ â†’ Organize existing
+For an existing video, an administrator can use **Title → ••• → Organize existing
 video files**. Review exact current/proposed paths and confirm the title before
 applying. Checks run in the background so ordinary browsing remains usable. A
 changed file, current playback, unavailable playback checks or changed permissions
 can require waiting or making a new preview.
 
-**Manage â†’ Library tools â†’ Bulk library** previews a whole registered folder before moving it. The preview is paged and includes every file; it does not stop at a hidden limit. A queued move copies and verifies each file, refuses to overwrite an existing destination name, and will not run while a matched file is playing. If the server restarts mid-move, verified originals are restored or finished copies are kept. Bulk import matches files in an approved downloads or staging folder to wanted items and imports one confirmed batch. The duplicate and edition report lists paths that share a provider id or ISBN, with edition and quality details. It never deletes or merges files. For an unmatched or ambiguous file, choose **Match manually**. Search for a compatible
+**Manage → Library tools → Bulk library** previews a whole registered folder before moving it. The preview is paged and includes every file; it does not stop at a hidden limit. A queued move copies and verifies each file, refuses to overwrite an existing destination name, and will not run while a matched file is playing. If the server restarts mid-move, verified originals are restored or finished copies are kept. Bulk import matches files in an approved downloads or staging folder to wanted items and imports one confirmed batch. The duplicate and edition report lists paths that share a provider id or ISBN, with edition and quality details. It never deletes or merges files. For an unmatched or ambiguous file, choose **Match manually**. Search for a compatible
 Wanted item, including a specific TV episode, then preview its library path and
 confirm the copy. The original staging file is kept. File validation and current
 content permissions still apply. Changed sources or naming rules require a new
@@ -472,7 +472,7 @@ approved request and upgrade-enabled profile.
 
 ## Automatic requests, monitoring and upgrades
 
-**Connections â†’ Automatic requests** pauses or resumes new acquisition. Pausing
+**Connections → Automatic requests** pauses or resumes new acquisition. Pausing
 does not cancel an already active download. The client preference chooses which
 route to try first, while matching rules and account permissions still apply.
 
@@ -518,7 +518,7 @@ are added without replacing existing shelf contents.
 In [Grimmory Notebook](https://grimmory.org/docs/notebook/), filter to a single
 book before using **Export**. Select that Markdown file (up to 32 KB) from the
 matching book's reading choices. Review the destination before confirming.
-The text opens under **Bookmarks & notes â†’ Imported notebooks**. It keeps
+The text opens under **Bookmarks & notes → Imported notebooks**. It keeps
 Grimmory's chapter headings and text without guessing positions or rendering
 Markdown links.
 
@@ -572,7 +572,7 @@ selection with future monitoring turned off. A limit with no reset period is
 shown as a lifetime limit. Historical Seerr requests do not
 carry over prior quota consumption. Administrator and user-management
 privileges, quota exemptions, and incomplete or unmatched rules do not
-transfer. Inspect or remove imported rules for a member in **Settings â†’
+transfer. Inspect or remove imported rules for a member in **Settings →
 Request policies**.
 
 Shelfmark uses a separate local import procedure, described below. Keep old
@@ -626,14 +626,14 @@ result before removing temporary private mapping inputs.
 
 Under **Request policies**, select the default for members or a specific account
 override. Choose whether approval is required and set each category's rolling
-title allowance over a rolling period of 1â€“365 days (default 7). **0 means unlimited.** Movies and book collection
+title allowance over a rolling period of 1–365 days (default 7). **0 means unlimited.** Movies and book collection
 members count separately; television budgets count shows, not every episode.
 Deleting a request does not refund its recent usage. Existing requests and
 imported history keep their status. Administrators' own requests are exempt.
 
 Approve or decline individual requests or pending collection members from Requests.
 Approval still respects paused acquisition, content access and destination rules.
-Under **Users & access â†’ Delegated management**, grant only the individual request
+Under **Users & access → Delegated management**, grant only the individual request
 or issue tasks a helper needs. A delegate does not receive server configuration,
 private requester identity or another member's file access merely by approving work.
 
@@ -664,7 +664,7 @@ Open **Details & error reference** only when you need the technical cause or
 source location. **View affected activity** opens the relevant request group;
 Activity also accepts a job number such as `#42` in its search box. **Copy error
 report** copies the plain explanation, next step, version and safe technical
-details. The same `SOH-â€¦` reference appears in the corresponding container log
+details. The same `SOH-…` reference appears in the corresponding container log
 and on-screen error so a member can give it to an administrator.
 
 **Mark reviewed** acknowledges a report; it does not fix, retry, delete or cancel
@@ -690,16 +690,16 @@ the event filter to review confirmed grabs, completed imports and failed release
 attempts. History starts after the update and keeps at most 5,000 entries for
 90 days. Existing jobs are not backfilled.
 
-Choose **Blockâ€¦** on a search result or **Block this releaseâ€¦** in history.
+Choose **Block…** on a search result or **Block this release…** in history.
 Confirm the preview to exclude that specific result from future grabs. This
 does not hide the title, stop a submitted download or remove a file. Results
 with a different provider or release ID are evaluated separately. To reverse
-it, choose **Blocked releases â†’ Unblock**. An individual job can still skip
+it, choose **Blocked releases → Unblock**. An individual job can still skip
 a copy that failed previously.
 
 
 - **Delete request:** remove a request record without removing library files.
-- **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. **Settings â†’ Recycle bin** controls immediate permanent deletion or retention for 1â€“30 days (initially seven). Retained files can be restored without overwriting an existing filename; they still use disk space until expiry. Retention also covers older copies retired by opt-in upgrades. Changing retention applies to files already retained. See [administrator deletion controls](ADMINISTRATION.md#recycle-bin-and-deletion-retention).
+- **Delete from library:** administrator-only file preview and title confirmation. Requests and taste history remain; only verified files in approved writable mounts are eligible. Download and seeding sources are protected. Unrelated artwork/files remain. **Settings → Recycle bin** controls immediate permanent deletion or retention for 1–30 days (initially seven). Retained files can be restored without overwriting an existing filename; they still use disk space until expiry. Retention also covers older copies retired by opt-in upgrades. Changing retention applies to files already retained. See [administrator deletion controls](ADMINISTRATION.md#recycle-bin-and-deletion-retention).
 - **Block title:** hide or prevent the title according to the administrator's blocklist policy. This is different from deleting media while retaining recommendation signals.
 
 After library deletion, automatic acquisition stays suppressed. An administrator
@@ -776,7 +776,7 @@ Increasing concurrency can make a busy disk or small server slower.
 
 If you need help, include the application version, page/action, approximate time,
 expected result and a redacted screenshot/message. Administrators can inspect
-**Instance & diagnostics â†’ Recent problems** for explanations, next steps and a
+**Instance & diagnostics → Recent problems** for explanations, next steps and a
 copyable report, or **Inspect diagnostics** for aggregate counts. Review even a
 redacted report before posting it publicly.
 
@@ -803,14 +803,14 @@ your request identity or library files. Public-catalog fallback is used only for
 a verified, unambiguous match. Failed images receive bounded retries; an unresolved
 title keeps a readable title/author placeholder rather than a guessed cover.
 
-Click the version beside your profile, or open **Settings â†’ Version & updates**.
+Click the version beside your profile, or open **Settings → Version & updates**.
 The indicator is green when your installation is current, yellow when a routine
 update is available, and red when an update includes important or security fixes.
 Gray means the release status is unavailable; it does not mean you are up to date.
 The same status is written out on the updates page for clarity.
 
 **Changes since your version** includes every skipped release, including security
-fixes in an earlier update. **Whatâ€™s new in this version** describes the release
+fixes in an earlier update. **What’s new in this version** describes the release
 you have installed. Earlier release notes are collapsed below it.
 
 Release information is checked anonymously against the official project site,
@@ -828,12 +828,12 @@ updates itself and does not need access to the Docker socket.
 
 ## Subtitles
 
-Under **Settings â†’ Subtitles**, use **Language profile** to choose server defaults or a
+Under **Settings → Subtitles**, use **Language profile** to choose server defaults or a
 video library folder. A folder can have up to five languages. Clear its selections
 and save to inherit server languages. The most specific folder applies, and a
-titleâ€™s explicit preferences take precedence over folder settings.
+title’s explicit preferences take precedence over folder settings.
 
-To look for a better copy without replacing a subtitle, use **More â†’ Find
+To look for a better copy without replacing a subtitle, use **More → Find
 alternate subtitles** on the movie or show. The search checks files that already
 have an external subtitle in a preferred language. In **Subtitle activity**, choose
 a candidate, preview its cues and save a separate SRT. The original remains in place.
@@ -841,7 +841,7 @@ Player support for picking up an alternate automatically varies; select it manua
 if necessary.
 
 For automatic checks, set **Look back for verified subtitle upgrades** to
-1â€“30 days under **Settings â†’ Subtitles**. The default is off. This checks
+1–30 days under **Settings → Subtitles**. The default is off. This checks
 unchanged SRTs that this version downloaded automatically using a release-name
 match. A different subtitle must match the actual video file hash and the
 same caption type. Stories on Hand saves it as a separate `.verified.srt`
@@ -860,8 +860,8 @@ one near the beginning and one later. Each pair records when a caption starts an
 when you hear that line. Preview the adjustment before saving the new sidecar.
 
 
-Choose **Media â†’ Subtitles** from the Settings overview. The language box
-includes OpenSubtitlesâ€™ full catalog. Search by language name or code, then
+Choose **Media → Subtitles** from the Settings overview. The language box
+includes OpenSubtitles’ full catalog. Search by language name or code, then
 check up to five choices. Selected chips stay visible when you filter; removing
 a chip deselects it. Choose **Save preferences** to keep your changes.
 Regional choices such as Portuguese (BR) and Chinese (traditional) remain distinct.
@@ -869,19 +869,19 @@ The complete bundled list works offline; **Refresh list** updates public languag
 metadata without sending credentials or library information. If unavailable, the
 last complete list remains usable. Other providers may support fewer languages.
 
-Find API credentials under **Settings â†’ Connections â†’ Subtitles**. OpenSubtitles
+Find API credentials under **Settings → Connections → Subtitles**. OpenSubtitles
 and SubDL each have their own connection card. The OpenSubtitles editor links to
 its API Consumers page. Keep keys out of chat and bug reports.
 
 
-Administrators open **Settings â†’ Subtitles**. Select up to five languages, choose
+Administrators open **Settings → Subtitles**. Select up to five languages, choose
 hearing-impaired or forced-dialogue preferences, and enable automatic checks when
 ready. Acquisition must also be resumed. The feature starts off; existing video
 and subtitle files are never overwritten.
 
 Gestdown supports television with a verified TVDB identity and needs no API key.
 For movies and more television results, add your own OpenSubtitles API key under
-**Settings â†’ Connections â†’ OpenSubtitles**. Provider download limits and availability
+**Settings → Connections → OpenSubtitles**. Provider download limits and availability
 still apply. Stories on Hand does not purchase subscriptions or bypass limits.
 Searches send the title identifier, release name and a video hash to providers.
 
@@ -891,7 +891,7 @@ for a manual release choice; select the release you actually have, since timing
 cannot be guaranteed from an episode number alone. SRT files are validated before
 being added beside the video using language, forced and SDH filename flags.
 
-From a movie or show, open **More â†’ Find subtitles** to queue one batch of up to
+From a movie or show, open **More → Find subtitles** to queue one batch of up to
 20 video files. Automatic discovery continues through later batches for long
 shows. **Subtitle activity** has status filters and numbered pages. Expand
 **Compare subtitle releases** when a choice is needed. Search again retries a job;
@@ -918,15 +918,15 @@ preview expires after 15 minutes; cancel or search again to discard it. At most
 files and provider sources are kept. Editing existing sidecars, OCR and the full
 Bazarr provider catalog are not implemented.
 
-In Settings â†’ Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More â†’ Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.
+In Settings → Subtitles, enable the matching-audio option to skip ordinary subtitles when a main audio track already uses that language. Forced dialogue and hearing-impaired preferences still apply. Use More → Subtitle preferences on a title for an exception, or choose Use server preferences to remove it.
 
-Under **Compare subtitle releases â†’ Adjust text and timing**, select a caption layout to clean up repeated spaces or wrap long lines at 32 or 42 characters. The preview shows up to three changed captions with their original text. Speaker lines and unsplittable words stay together. Save the reviewed subtitle to publish the new sidecar.
+Under **Compare subtitle releases → Adjust text and timing**, select a caption layout to clean up repeated spaces or wrap long lines at 32 or 42 characters. The preview shows up to three changed captions with their original text. Speaker lines and unsplittable words stay together. Save the reviewed subtitle to publish the new sidecar.
 
 Use **Skip this release for this search** when a subtitle does not fit. This remembers the provider file for that video and language preference across rescans. Other videos and other providers are unaffected. **Restore skipped and search again** includes those files in the next search.
 
 ## Episode numbering
 
-Administrators open a show, then **More â†’ Episode numbering**. Choose the canonical
+Administrators open a show, then **More → Episode numbering**. Choose the canonical
 season. Review a catalog episode group or enter alternate season/episode numbers
 and anime absolute numbers individually. Catalog group previews do not change
 matching until you save the reviewed page.
@@ -945,12 +945,12 @@ containing multiple episodes are not silently renamed as a single episode.
 
 ## Movie cuts
 
-For an administrator's movie request, **Request options â†’ Movie cut** chooses an
+For an administrator's movie request, **Request options → Movie cut** chooses an
 extended, theatrical, director's or other supported edition. **Any edition** keeps
 the ordinary matching behavior. A specific cut requires matching release or
 filename evidence; an unlabeled release does not prove a theatrical cut. Options
 lock once acquisition starts. Delivered folders and files include a Plex-style
-`{edition-â€¦}` marker so connected media servers can distinguish the selected cut.
+`{edition-…}` marker so connected media servers can distinguish the selected cut.
 Independent HD/4K requests remain supported; several parallel cuts within one
 request are not automatically managed.
 
@@ -968,16 +968,16 @@ If the files cannot be grouped confidently, they stay individually selectable.
 outside Stories on Hand does not sync its position back to the app.
 
 Administrators add the Audiobookshelf server address, API key and public browser
-address under **Connections**, then open **Settings â†’ Audiobooks**. Select only
+address under **Connections**, then open **Settings → Audiobooks**. Select only
 the book libraries to sync. Podcasts and ebook-only items are excluded. This
 integration starts off and preserves existing listening accounts and progress.
 
-From **Settings â†’ Audiobooks**, select **Edit metadata** on a synced book.
+From **Settings → Audiobooks**, select **Edit metadata** on a synced book.
 Preview title, subtitle, description, publisher, year or language before committing
 those fields to Audiobookshelf. This does not tag or convert the audio files in
 Stories on Hand. Sync books afterward to refresh the Stories on Hand catalog.
 
-On a matched audiobookâ€™s reader picker, choose **Listening progress** to import a
+On a matched audiobook’s reader picker, choose **Listening progress** to import a
 position from your own Audiobookshelf account over HTTPS. The key is used for that
 request only and is not saved. Stories on Hand stores the position privately under
 your account and does not write back, start playback or link listening accounts.
@@ -988,7 +988,7 @@ catalog entry alone does not prove local availability: all declared playable
 tracks must map to existing files of the declared size through approved mounts.
 Excluded tracks do not count. This check does not decode the audio.
 **Check folders** means the book is known but its local files were not
-verified. Add an Audiobookshelf folder mapping under **Library folders â†’ Library
+verified. Add an Audiobookshelf folder mapping under **Library folders → Library
 matching** if the two apps use different container paths.
 
 Matched titles can open their own Audiobookshelf item page. Users sign in to
@@ -1023,7 +1023,7 @@ assistance disclosure. The software is licensed AGPL-3.0-only, without warranty.
 AI tools contribute to its code, documentation, design and some assets; that does
 not replace review, testing or the operator's responsibilities.
 
-Open **Watchlist â†’ My reading shelves** to organize books, audiobooks and illustrated
-series. On a title, use **More â†’ Save to reading shelf**. The shelf's **Transfer
+Open **Watchlist → My reading shelves** to organize books, audiobooks and illustrated
+series. On a title, use **More → Save to reading shelf**. The shelf's **Transfer
 shelf titles** section previews portable list imports and counts titles available
 on this server. See [personal reading shelves](READING_ENGINE.md#personal-reading-shelves).

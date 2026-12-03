@@ -345,11 +345,11 @@ class Engine:
             "SELECT 1 FROM sqlite_master WHERE name='library_folder'").fetchone() and db.execute(
             "SELECT 1 FROM library_folder WHERE kind='movie' AND name='Asian Movies' LIMIT 1").fetchone()
         if not legacy and not has_routing_rules(db,item['kind']):return item
-        if not self.catalog:raise ServiceError('TMDB metadata is required to match this libraryâ€™s routing tags.')
+        if not self.catalog:raise ServiceError('TMDB metadata is required to match this library’s routing tags.')
         from .catalog import CatalogUnavailable
         try:fresh=self.catalog.details(dict(item))
         except CatalogUnavailable:raise ServiceError('TMDB metadata is temporarily unavailable. Tag-based imports need a verified match.') from None
-        if not fresh.get('routingMetadataVerified'):raise ServiceError('The titleâ€™s routing metadata could not be verified.')
+        if not fresh.get('routingMetadataVerified'):raise ServiceError('The title’s routing metadata could not be verified.')
         keys=('language','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres','genreIds',
               'certification','usRatings','usRatingChecked','usRatingCheckedAt','destination')
         with db:db.execute('UPDATE catalog SET metadata=json_patch(metadata,?) WHERE id=?',
@@ -640,7 +640,7 @@ class Engine:
                 if chapter.get('id')!=unit['chapterId'] or manga.get('id') not in parents or str(manga.get('sourceId')) not in allowed or chapter.get('chapterNumber')!=unit.get('number'):raise ServiceError('The chapter no longer matches its reading source.')
                 unit['sourceMangaId']=manga['id']
                 with db:db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
-                release={'title':item['title']+' Ã‚Â· '+unit['name'],'protocol':'chapters','chapterId':unit['chapterId'],'sourceMangaId':unit['sourceMangaId'],
+                release={'title':item['title']+' · '+unit['name'],'protocol':'chapters','chapterId':unit['chapterId'],'sourceMangaId':unit['sourceMangaId'],
                          'provider':'Suwayomi source','guid':str(unit['chapterId']),'size':0,'seeders':0,'fetched':time.time(),
                          'assessment':{'eligible':True,'identityMatches':True,'reasons':[],'score':100,'resolution':None,'size':0}}
                 jobs.releases(job['id'],[release]);choice=jobs.choices(job['id'])[0]

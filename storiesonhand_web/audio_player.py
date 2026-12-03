@@ -103,7 +103,7 @@ def chapters(location,edition):
             '-of','json','fd:'],stdin=stream,stdout=output,stderr=subprocess.DEVNULL,timeout=8)
         output.seek(0);raw=output.read(131073)
         if result.returncode or len(raw)>131072:
-            raise ValueError('Could not inspect this fileâ€™s chapters.')
+            raise ValueError('Could not inspect this file’s chapters.')
         data=json.loads(raw).get('chapters',[])
         if not isinstance(data,list) or len(data)>500:
             raise ValueError('This file has an unsupported chapter list.')
@@ -201,7 +201,7 @@ def register(app,config,inventory,db,account,authenticated,catalog_item,catalogs
         except BlockingIOError:
             return jsonify(message='Another audio file is being checked. Reopen Chapters to retry.'),503
         except (*book_reader.READ_ERRORS,subprocess.TimeoutExpired,AttributeError,TypeError):
-            return jsonify(message='This fileâ€™s embedded chapters could not be read.'),422
+            return jsonify(message='This file’s embedded chapters could not be read.'),422
         return jsonify(items=items)
 
     app.register_blueprint(routes)
