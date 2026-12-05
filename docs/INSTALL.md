@@ -4,20 +4,24 @@
 
 Use current Docker Compose with Linux containers. The standard installation pulls
 the prebuilt `ghcr.io/storiesonhand/storiesonhand:latest` image.
-The starter uses three private host folders: `./config`, `./data` and `./testing`.
-Its two optional media mounts are a completed-download parent at `/downloads`
-and a library parent at `/library`. Category folders are chosen inside the app.
+The starter runs one service. Docker keeps the app's private data and test
+imports in named volumes. The only optional host folders are completed
+downloads at `/downloads` and your library at `/library`. Pick or create
+category folders inside the app.
 
 No source checkout, local build or registry account is needed. Create an empty
 installation folder and run:
 
 ```sh
-curl -fL https://storiesonhand.com/compose.yaml -o compose.yaml
+curl -fL https://storiesonhand.com/compose.starter.yaml -o compose.yaml
 docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt
 ```
 
-Open `http://localhost:18187` (or your HTTPS address). Read the one-time code in
-private `./data/setup-code.txt`, then create your administrator in the browser.
+Open `http://localhost:18187` (or your HTTPS address) and enter the one-time
+code to create your administrator. Keep that code private.
+In Dockge, use the starter to create a **new** stack. The same setup code is
+available in the Stories on Hand container terminal at `/data/setup-code.txt`.
 Choose the media types your instance will show: movies and shows, reading, or a
 custom selection. This is an administrator setting for everyone, available later
 under **Settings → Instance & diagnostics → Media types**. Existing requests,
@@ -28,13 +32,16 @@ language and a final review. Steps can be skipped and resumed in Settings.
 The code is consumed after account creation and is never printed to logs.
 Downloads remain paused until you explicitly enable them.
 
-The `setup` service automatically prepares fresh private folders and exits before
-the application starts; it does not ask terminal questions. The normal service runs as
-UID/GID 1000 with a read-only container filesystem. Setup only initializes the
-application's fresh private folders. On Linux it restricts config, data and
-testing folders to user/group 1000 with mode 0700; the settings file is 0600.
-Guided installs save their administrator/encryption configuration in private
-`./data/settings.json`. Older and CLI installs retain `./config/settings.json`.
+The service runs as UID/GID 1000 with a read-only container filesystem.
+Uncomment only the two mount lines you need and replace the host paths. The
+app user needs read access to downloads and write access to the library
+only if you enable imports. Docker keeps private settings in `/data/settings.json`
+inside the data volume. Do not delete that volume when updating.
+
+**Prefer host folders?** Use [the host-folder Compose](../compose.yaml).
+Its short-lived `setup` service prepares fresh `./config`, `./data` and
+`./testing` folders. For that layout, you can also find the setup code in
+`./data/setup-code.txt`. Older and CLI installs may use `./config/settings.json`.
 Preserve the applicable original file for recovery; in-app database backups
 deliberately exclude those keys. Restore it before starting a restored database.
 Keep its mounts away from existing media.
@@ -47,7 +54,7 @@ supported only on loopback for local setup. For other devices, use HTTPS through
 a reverse proxy, set the actual HTTPS application URL during initialization, and
 expose only the intended private listener. To change the host port, edit `18187`
 in the `ports:` line; keep the container port `8080`. To choose a different
-reviewed prebuilt release, change the tag on both `image:` lines. Use `latest` for
+reviewed prebuilt release, change the `image:` tag (both lines in the host-folder Compose). Use `latest` for
 the current public beta. The application displays **Beta** with its installed
 version; the `beta` image tag is optional and reserved for experimental previews.
 Use a numbered tag such as `0.2.4-beta.10` to pin an older build.
