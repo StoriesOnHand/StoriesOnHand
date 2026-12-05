@@ -6,8 +6,9 @@ runs once, in order, and is safe to retry: statements use IF NOT EXISTS.
 from __future__ import annotations
 
 import sqlite3
+from .profiles import PROFILE_SCHEMA
 
-LATEST = 10
+LATEST = 13
 
 NOTEBOOK_SCHEMA = """
 CREATE TABLE IF NOT EXISTS imported_reader_notebook (
@@ -261,6 +262,27 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS imported_series_budget_window
       ON imported_series_budget(owner_id,created);
     """,
+    """
+    CREATE TABLE IF NOT EXISTS arr_naming_migration (
+      id TEXT PRIMARY KEY,
+      actor INTEGER NOT NULL REFERENCES gather_user(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK(source IN ('sonarr','radarr')),
+      created INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('preview','applied','undone')),
+      changes TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS arr_naming_migration_actor ON arr_naming_migration(actor,created);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS import_list_exclusion (
+      identity_type TEXT NOT NULL CHECK(identity_type IN ('tmdb-movie','tvdb-series')),
+      external_id INTEGER NOT NULL CHECK(external_id BETWEEN 1 AND 2147483647),
+      plan TEXT NOT NULL,
+      PRIMARY KEY(identity_type,external_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS import_list_exclusion_plan ON import_list_exclusion(plan);
+    """,
+    PROFILE_SCHEMA,
 )
 
 

@@ -202,7 +202,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
+  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
   const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
   const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
@@ -234,7 +234,7 @@ function renderNavigation() {
     `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
   const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
   const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
@@ -252,7 +252,7 @@ function navigate(view, options = {}) {
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
   let url = state.view==='home' ? '/' : state.view==='browse' ? '/?kind='+state.kind : '/'+state.view;
-  if (['account','profiles','server','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
+  if (['account','profiles','server','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
   if (['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.kind!=='all')url+='?kind='+state.kind;
   if(['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.requestPage>1)url+=(url.includes('?')?'&':'?')+'page='+state.requestPage;
   if (state.view==='search') url += '?q='+encodeURIComponent(state.query)+'&kind='+state.kind;
@@ -343,7 +343,7 @@ async function render() {
   const main = $('#main');
   try{const media=await api('/api/media-types');if(id!==state.renderId)return;state.visibleMediaKinds=media.visibleKinds;renderNavigation();}catch(error){if(id===state.renderId)sectionError(main,error);return;}
   if ((['browse','charts','search'].includes(state.view)&&state.kind!=='all'&&!availableKinds().includes(state.kind))||(state.view==='free'&&!hasFree())||(state.view==='explore'&&!availableKinds().some(kind=>['movie','tv','anime'].includes(kind)))){main.innerHTML=intro('Media type unavailable','The administrator controls which types are shown, alongside your content access settings.')+'<button class="secondary" data-nav="home">Back to Discover</button>';return;}
-  if (['server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','activity','blocklist','policies','notifications-admin','instance','setup'].includes(state.view) && !state.user.admin) { navigate('settings',{replace:true}); return; }
+  if (['server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notifications-admin','instance','setup'].includes(state.view) && !state.user.admin) { navigate('settings',{replace:true}); return; }
   if(state.view==='free'){
     main.innerHTML=intro(freeLabel(),'Public-domain and openly licensed stories. No ads or subscriptions.')+`<form id="free-filter" class="free-filter" role="search"><label><span class="sr-only">Search titles or authors</span><input id="free-query" type="search" maxlength="150" placeholder="Search titles or authors" autocomplete="off"></label><label><span class="sr-only">Catalog</span><select id="free-kind">${state.demo?'<option value="featured">Featured sources</option>':(availableKinds().includes('book')?'<option value="standard">Books · Standard Ebooks</option><option value="gutenberg">Books · Project Gutenberg</option>':'')+(availableKinds().includes('movie')?'<option value="archive">Films · Internet Archive</option>':'')+'<option value="featured">Featured sources</option>'}</select></label></form><p id="free-catalog-status" class="free-catalog-status" aria-live="polite"></p><div id="free-results" class="free-shelf" aria-live="polite"></div><div id="free-more" class="browse-more"></div><details class="free-source-note"><summary>About these sources</summary><p>Only public-domain and openly licensed catalogs are included. A source’s copyright declaration can require checking for your country. Open a title for its source and license; books and films are not automatically downloaded to your server.</p><p>Project Gutenberg catalog metadata is provided by Gutendex. If a catalog is unavailable, you can use the others.</p><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a></details>`;
     state.freeOffers=new Map();let version=0,timer,controller,page=1,hasMore=false;
@@ -480,6 +480,8 @@ async function render() {
     await userSettings(main,id);
   } else if (state.view==='server') {
     await connectionSettings(main,id);
+  } else if (state.view==='arr-migration') {
+    await arrMigrationSettings(main);
   } else if (state.view==='migration') {
     await migrationSettings(main,id);
   }
@@ -509,6 +511,12 @@ async function loadChart(id){
 }
 
 const requestStates={pending:'Awaiting approval',declined:'Declined',imported:'Imported',requested:'Requested',manual:'Choose a version',saved:'Not started',queued:'Queued',retrying:'Trying another copy',searching:'Finding a copy',expanding:'Checking episodes',expanded:'Scheduled',downloading:'Downloading',importing:'Checking files',available:'Ready',partial:'Partly ready',waiting:'Waiting for a match',monitoring:'Monitoring series',blocked:'Needs attention',failed:'Download failed',uncertain:'Check download client',submitting:'Sending to client',paused:'Paused',removed:'Removed from library'};
+function requestTone(status){
+  if(['available','imported'].includes(status))return 'ready';
+  if(['downloading','importing','searching','submitting','expanding','partial','retrying'].includes(status))return 'active';
+  if(['failed','blocked','uncertain','declined'].includes(status))return 'attention';
+  return ['pending','requested','queued','manual','waiting','monitoring'].includes(status)?'waiting':'quiet';
+}
 function requestTimestamp(value){
   if(!value)return '';
   const date=new Date(value);if(Number.isNaN(date.getTime()))return '';
@@ -540,7 +548,7 @@ function requestRowActions(item, opened) {
     !(item.canDelete!==false&&item.canManage!==false)?`<button class="text-button" data-title="${item.catalogId}">View title</button>`:''
   ].join('');
   const menu=secondary?`<details class="request-menu" data-request-menu="${key}" ${opened.has(key)?'open':''}><summary>More</summary><div>${secondary}</div></details>`:'';
-  return `<div class="request-actions"><span class="status ${item.state==='available'?'ready':''}">${escape(requestStates[item.state]||item.state)}</span>${primary?`<div class="request-primary-actions">${primary}</div>`:''}${menu}</div>`;
+  return `<div class="request-actions"><span class="status request-status" data-tone="${requestTone(item.state)}">${escape(requestStates[item.state]||item.state)}</span>${primary?`<div class="request-primary-actions">${primary}</div>`:''}${menu}</div>`;
 }
 function renderTransferBar(transfer) {
   const percent=Math.min(100,Math.max(0,Math.round(Number(transfer.percent)||0)));
@@ -585,6 +593,89 @@ async function refreshRequests(id) {
     state.requestTimer=setTimeout(()=>refreshRequests(id),10000);
     $('#request-results').insertAdjacentHTML('beforeend',requestPagination(result));
   }catch(error){if(id===state.renderId)sectionError($('#request-results'),error);}
+}
+
+async function arrMigrationSettings(main){
+  main.innerHTML=settingsPage('Import Sonarr or Radarr settings','Review naming, list exclusions and quality profiles without replacing your defaults.',`
+    <section class="automation-settings" data-keep-expanded><h3>1. Connect the old app</h3>
+      <p class="subtle">Stories on Hand only reads settings. The address and key are not saved.</p>
+      <form id="arr-preview-form" class="migration-form">
+        <label>App<select name="source"><option value="sonarr">Sonarr · TV and anime</option><option value="radarr">Radarr · Movies</option></select></label>
+        <label>Server address<input name="url" required autocomplete="off" inputmode="url" maxlength="500" placeholder="http://sonarr:8989"></label>
+        <label>API key<input name="apiKey" type="password" required autocomplete="off" maxlength="128"></label>
+        <small>Find the key under Settings → General in the old app.</small>
+        <button type="submit" class="primary" ${state.demo?'disabled':''}>Compare settings</button>
+      </form>
+      ${state.demo?'<p class="subtle">Connecting another service is disabled in the public demo.</p>':''}
+    </section>
+    <div id="arr-review" aria-live="polite"></div>
+    <section class="automation-settings" data-keep-expanded><h3>Import history</h3><p class="subtle">Undo keeps later naming edits and removes only exclusions added by that import.</p><div id="arr-history" aria-live="polite"></div></section>`);
+  await refreshArrHistory($('#arr-history'));
+}
+const arrPaths={movie:'Movie',episode:'Episode',daily:'Daily show',anime:'Anime',special:'Special',multiple:'Multi-episode'};
+function renderArrReview(target,data){
+  const type=data.source==='radarr'?['movie']:Object.keys(arrPaths).filter(k=>k!=='movie');
+  const paths=type.filter(k=>data.examples.before[k]!==data.examples.after[k]);
+  const counts=[data.profileCount==null?'Quality profiles could not be read.':`${data.profileCount} quality profiles found.`,data.exclusionCount==null?'List exclusions could not be read.':`${data.exclusionCount} list exclusions found.`];
+  target.innerHTML=`<section class="automation-settings" data-keep-expanded><h3>2. Review changes</h3>
+    <p class="subtle">${escape(counts.join(' '))} Imported profiles won't be assigned to any defaults, folders or requests.</p>
+    ${data.skipped.length?`<ul class="subtle">${data.skipped.map(note=>`<li>${escape(note)}</li>`).join('')}</ul>`:''}
+    ${paths.length?`<details class="setup-panel arr-examples"><summary>See sample paths with all changes selected</summary>
+      <dl>${paths.map(k=>`<dt>${arrPaths[k]}</dt><dd><small>Before</small> <code>${escape(data.examples.before[k])}</code></dd><dd><small>After</small> <code>${escape(data.examples.after[k])}</code></dd>`).join('')}</dl></details>`:''}
+    ${data.planId?`<form id="arr-apply-form" data-plan="${escape(data.planId)}">
+      <fieldset class="arr-diff"><legend>Choose what to apply</legend>
+        ${data.changes.map(row=>`<label><input type="checkbox" name="field" value="${escape(row.id)}"><span><strong>${escape(row.label)}</strong>
+          <small>Before <code>${escape(arrValue(row.before))}</code></small><small>After <code>${escape(arrValue(row.after))}</code></small></span></label>`).join('')}
+        ${data.newExclusions?`<label><input type="checkbox" name="exclusions"><span><strong>Add ${Number(data.newExclusions)} list exclusions</strong><small>Applies only to new requests from automatic import lists. People can still request these titles manually.</small></span></label>`:''}
+      </fieldset>
+      ${arrQualityPreview(data.qualityProfiles)}
+      <p class="subtle">${data.changes.length?'Pause new downloads and let active jobs finish if applying naming changes. ':''}This doesn't change existing files, requests or the old apps.</p>
+      <button class="primary" type="submit">Apply selected changes</button>
+    </form>`:`${arrQualityPreview(data.qualityProfiles,false)}<p>No new profiles, exclusions or compatible naming changes to apply.</p>`}</section>`;
+}
+const arrValue=value=>typeof value==='boolean'?(value?'On':'Off'):String(value);
+function arrProfileRules(profile){
+  return `<p class="subtle">Highest priority first. Qualities in the same group share a rank.</p>
+    <ol class="arr-quality-tiers">${profile.tiers.map(tier=>`<li><strong>${escape(tier.name)}</strong> <small>${tier.allowed?'Allowed':'Disabled'}</small>
+      ${tier.items?.length?`<small>${escape(tier.items.join(' · '))}</small>`:''}</li>`).join('')}</ol>
+    <p class="subtle">Minimum format score ${Number(profile.minimumScore)}${profile.cutoff?' · Cutoff '+escape(profile.cutoff):''}</p>
+    ${profile.scores.length?`<dl class="arr-score-list">${profile.scores.map(format=>`<div><dt>${escape(format.name)}</dt><dd>${format.score>0?'+':''}${Number(format.score)}</dd></div>`).join('')}</dl>`:'<p class="subtle">No custom-format scores.</p>'}
+    ${profile.issues.length?`<ul class="subtle">${profile.issues.map(issue=>`<li>${escape(issue)}</li>`).join('')}</ul>`:''}`;
+}
+function arrQualityPreview(items=[],canApply=true){
+  if(!items.length)return '';
+  return `<fieldset class="arr-quality-review"><legend>Quality profiles</legend>
+      ${items.map(profile=>`<div class="arr-quality-preview">
+        <label>${canApply&&!profile.duplicate?`<input type="checkbox" name="profile" value="${Number(profile.id)}">`:''}
+          <span><strong>${escape(profile.name)}</strong><small>${profile.duplicate?'Already imported':profile.ready?'Ready to assign after import':'Review-only draft · unsupported rules'}</small></span></label>
+        <details><summary>Preview quality order and scores</summary>${arrProfileRules(profile)}</details>
+      </div>`).join('')}</fieldset>`;
+}
+async function refreshArrHistory(target){
+  if(!target)return;
+  if(state.demo){target.textContent='No imports in the public demo.';return;}
+  try{
+    const data=await api('/api/admin/migration/arr');if(!target.isConnected)return;
+    target.innerHTML=data.items.map(item=>`<div class="arr-history-row"><div><strong>${item.source==='sonarr'?'Sonarr':'Radarr'} · ${escape(new Date(item.created*1000).toLocaleDateString())}</strong><small>${escape(item.fields.join(', '))}</small></div>
+      ${item.status==='applied'?`<details class="arr-undo"><summary class="secondary">Undo import</summary><p class="subtle">Restore matching naming settings and remove only the exclusions and unused, unedited profiles this import added. Default assignments and existing files stay as they are.</p><button type="button" class="secondary" data-arr-undo="${escape(item.id)}">Confirm undo</button></details>`:'<span class="subtle">Undo reviewed</span>'}</div>`).join('')||'<p class="subtle">No imports yet.</p>';
+  }catch(error){if(target.isConnected)target.textContent=error.message;}
+}
+async function submitArrMigration(form){
+  const target=$('#arr-review'),history=$('#arr-history'),button=form.querySelector('button[type=submit]');
+  if(!target||button.disabled)return;
+  const preview=form.id==='arr-preview-form',params=new FormData(form);
+  const body=preview?Object.fromEntries(params):{fields:params.getAll('field'),exclusions:params.has('exclusions'),profiles:params.getAll('profile').map(Number)};
+  if(!preview&&!body.fields.length&&!body.exclusions&&!body.profiles.length){toast('Select at least one change.');return;}
+  if(preview){form.elements.apiKey.value='';target.textContent='Reading the old app settings…';}
+  const endpoint=preview?'preview':encodeURIComponent(form.dataset.plan)+'/apply';
+  button.disabled=true;
+  try{
+    const result=await api('/api/admin/migration/arr/'+endpoint,{method:'POST',body});
+    if(!target.isConnected)return;
+    if(preview)renderArrReview(target,result);
+    else{target.textContent=result.message;await refreshArrHistory(history);}
+  }catch(error){if(target.isConnected){if(preview)target.textContent=error.message;else toast(error.message);}}
+  finally{button.disabled=false;}
 }
 
 async function migrationSettings(main,id){
@@ -733,14 +824,15 @@ async function showReleases(requestId,jobId){
     const selectedJob=data.jobs.find(job=>job.id===data.selectedJob);
     state.releaseSelected=selectedJob&&['downloading','importing','available'].includes(selectedJob.state)?selectedJob.selected_release:null;
     state.releasePreference=data.downloadPreference||'usenet-first';
-    $('#detail-content').innerHTML=`<section class="release-picker"><button class="close-dialog" data-close aria-label="Close versions">${icon('close')}</button><div class="eyebrow">REQUEST MANAGEMENT</div><h2>Choose a version</h2><p class="subtle">Choose another quality or edition. Wrong titles and failed copies cannot be selected.</p>${data.jobs.length?`<div class="release-toolbar"><label>Title / episode<select id="release-job">${data.jobs.map(job=>`<option value="${job.id}" ${job.id===data.selectedJob?'selected':''}>${escape(job.unit_key==='title'?'Full title':job.unit_key.toUpperCase())} · ${escape(requestStates[job.state]||job.state)}</option>`).join('')}</select></label><button class="primary" id="search-releases">Search versions</button></div><div id="release-results"></div>`:`<p class="subtle">${data.preparing?'Stories on Hand is checking the aired episodes. Refresh this list in a moment.':'Start this request first to compare available versions.'}</p><button class="secondary" data-releases="${requestId}">Refresh list</button>`}</section>`;
+    $('#detail-content').innerHTML=`<section class="release-picker"><button class="close-dialog" data-close aria-label="Close versions">${icon('close')}</button><div class="eyebrow">REQUEST MANAGEMENT</div><h2>Choose a version</h2><p class="subtle">Choose another quality or edition. Wrong titles and failed copies cannot be selected.</p>${data.jobs.length?`<div class="release-toolbar"><label>Title / episode<select id="release-job">${data.jobs.map(job=>`<option value="${job.id}" ${job.id===data.selectedJob?'selected':''}>${escape(job.label||(job.unit_key==='title'?'Full title':job.unit_key.toUpperCase()))} · ${escape(requestStates[job.state]||job.state)}</option>`).join('')}</select></label><button class="primary" id="search-releases">Search versions</button></div><div id="release-results"></div>`:`<p class="subtle">${data.preparing?'Stories on Hand is checking the aired episodes. Refresh this list in a moment.':'Start this request first to compare available versions.'}</p><button class="secondary" data-releases="${requestId}">Refresh list</button>`}</section>`;
     if(data.jobs.length){
       if(state.user.admin&&data.readingEdition!==null&&data.readingEdition!==undefined){const p=data.readingEdition,locked=data.jobs.some(j=>['submitting','uncertain','downloading','importing','available'].includes(j.state));$('#release-results').insertAdjacentHTML('beforebegin',`<details class="setup-panel"><summary>Edition preferences</summary><form data-edition-request="${requestId}" class="panel-body"><p class="subtle">Optional. Limit this request to an ISBN${data.kind==='audiobook'?', narrator or recording type':''}. This does not change other users’ requests or replace existing files.</p><label>ISBN (optional)<input name="isbn" value="${escape((p.isbn||[]).join(', '))}" maxlength="150" placeholder="ISBN-10 or ISBN-13"></label>${data.kind==='audiobook'?`<label>Narrators (optional)<input name="narrators" value="${escape((p.narrators||[]).join(', '))}" maxlength="1000" placeholder="Separate names with commas"></label><label>Recording<select name="production"><option value="">Use audiobook profile</option>${[['standard','Standard narration'],['dramatized','Dramatized / full cast'],['any','Either recording type']].map(([v,t])=>`<option value="${v}" ${p.production===v?'selected':''}>${t}</option>`).join('')}</select></label>`:''}<button type="submit" class="secondary" ${locked?'disabled':''}>Save edition preference</button>${locked?'<p class="profile-help">This copy is already active or available. Its edition is kept.</p>':''}</form></details>`);}
       if(selectedJob?.state==='uncertain')$('#release-results').insertAdjacentHTML('beforebegin',`<section class="setup-panel"><h3>Check this download</h3><p class="subtle">The client did not confirm the original submission. Check for that job before selecting another version.</p><button class="secondary" data-recover-job="${selectedJob.id}">Check download client</button></section>`);
-      $('#search-releases').textContent='Refresh versions';
-      $('#release-results').insertAdjacentHTML('beforebegin',`<div class="release-controls"><label>Show<select id="release-filter"><option value="matching">Matching titles</option><option value="recommended">Meets my profile</option><option value="all">All search results</option></select></label><button class="text-button" data-auto-request="${requestId}">Let Stories on Hand choose</button></div>`);
+      $('#search-releases').textContent=state.demo?'Fictional results':'Refresh versions';
+      $('#search-releases').disabled=!!state.demo;
+      $('#release-results').insertAdjacentHTML('beforebegin',`<div class="release-controls"><label>Show<select id="release-filter"><option value="matching">Matching titles</option><option value="recommended">Meets my profile</option><option value="unavailable">Unavailable copies</option><option value="all">All search results</option></select></label><button class="text-button" data-auto-request="${requestId}" ${state.demo?'disabled':''}>Let Stories on Hand choose</button></div>`);
       $('#release-filter').value=state.releaseFilter;
-      renderReleases(data.items);if(!data.items.some(item=>item.assessment.selectable??item.assessment.identityMatches))await searchVersions();
+      renderReleases(data.items);if(!state.demo&&!data.items.some(item=>item.assessment.selectable??item.assessment.identityMatches))await searchVersions();
     }
   }catch(error){if(!current())return;$('#detail-content').innerHTML=`<div class="release-picker"><button class="close-dialog" data-close aria-label="Close versions">${icon('close')}</button><p class="subtle">${escape(error.message)}</p></div>`;}
 }
@@ -760,13 +852,36 @@ async function searchVersions(){
 function renderReleases(items){
   const target=$('#release-results');if(!target)return;
   state.releaseItems=items;
-  const shown=items.filter(item=>state.releaseFilter==='all'||(state.releaseFilter==='recommended'?item.assessment.eligible:item.assessment.identityMatches));
+  const selectable=item=>item.assessment.selectable??item.assessment.identityMatches;
+  const shown=items.filter(item=>state.releaseFilter==='all'||(state.releaseFilter==='unavailable'?!selectable(item):state.releaseFilter==='recommended'?item.assessment.eligible:item.assessment.identityMatches));
   const count=items.filter(item=>item.assessment.eligible).length;
   const preference=state.releasePreference==='torrent-first'?'Torrents preferred':'Usenet preferred';
+  const first=items.find(item=>item.assessment.eligible);
+  const differences={protocol:'The first choice uses your preferred download type.',quality:'The first choice has a higher quality rank in your profile.',
+    'custom-format':'The first choice has a higher custom-format score.',preferences:'The first choice scored higher on your request and profile preferences.',
+    revision:'The first choice is a newer correction of a release.',tie:'Tied with the first choice on the ranking rules.'};
+  const firstReasons={protocol:'Your preferred download type put this copy first.',quality:'This copy has the highest quality rank among the top choices.',
+    'custom-format':'A higher custom-format score put this copy first.',preferences:'This copy scored highest on the applicable request and profile preferences.',
+    revision:'A newer release correction put this copy first.',tie:'This copy tied with the next eligible result and is listed first.',
+    'only-eligible':'This is the only result that passed every automatic download check.'};
   target.innerHTML=`<p class="subtle">${count} meet your profile · ${shown.length} shown · ${preference}</p>`+(shown.length?`<div class="release-list">${shown.map(item=>{
-    const canSelect=item.assessment.selectable??item.assessment.identityMatches,current=item.id===state.releaseSelected;
-    return `<article class="release-option"><div><strong>${escape(item.title)}</strong><div class="release-meta"><span>${item.assessment.resolution?item.assessment.resolution+'p':'Reading'}</span><span>${item.size?(item.size/1024**3).toFixed(2)+' GB':'Size unknown'}</span><span>${escape(item.provider)}</span><span>${item.protocol==='usenet'?'Usenet':item.protocol==='torrent'?'Torrent · '+item.seeders+' seeders':'Chapters'}</span></div><p class="${item.assessment.eligible?'release-match':'subtle'}">${current?'Current version · ':''}${item.assessment.eligible?'Recommended match':escape(item.assessment.reasons.join(' · '))}</p></div><div class="release-option-actions"><button class="secondary" data-select-release="${item.id}" ${!canSelect||current?'disabled':''}>${current?'Current version':!canSelect?'Unavailable':item.assessment.eligible?'Get this version':'Choose anyway'}</button>${state.user.admin&&!state.demo&&!item.assessment.releaseBlocked?`<button class="text-button" data-block-release="${item.id}" type="button">Block…</button>`:''}</div></article>`;
-  }).join('')}</div>`:`<div class="empty compact"><h3>${items.length?'No copies match this filter':'No copies found yet'}</h3><p>${items.length?'Choose All search results to see why copies were skipped.':'Stories on Hand keeps checking automatically. You can refresh versions whenever you want.'}</p></div>`);
+    const a=item.assessment,canSelect=selectable(item),current=item.id===state.releaseSelected;
+    const decision=item.decision?.status||(item===first?'first':a.eligible?'alternative':canSelect?'manual':'unavailable');
+    const labels={first:'First choice',alternative:'Meets profile',manual:'Manual choice only',unavailable:'Unavailable'};
+    const reasons=(a.reasons||[]).filter(Boolean);
+    const protocol=item.protocol==='usenet'?'Usenet':item.protocol==='torrent'?'Torrent · '+(Number(item.seeders)||0)+' seeders':item.protocol==='chapters'?'Chapters':'Source';
+    const summary=decision==='first'?(firstReasons[item.decision?.basis]||'First in the current automatic search order. Your profile and download preference were used.'):
+      decision==='alternative'?(differences[item.decision?.basis]||'Another eligible copy in the current results.'):
+      reasons[0]||'This release did not pass every check.';
+    const details=a.eligible?[a.quality|| (a.resolution?`${Number(a.resolution)}p`:''),a.qualityRank>0?`Quality rank ${Number(a.qualityRank)}`:'',Number.isFinite(a.customFormatScore)?`Custom-format score ${a.customFormatScore}`:''].filter(Boolean):reasons.slice(1);
+    return `<article class="release-option release-decision" data-decision="${escape(decision)}"><div>
+      <div class="release-tags">${current?'<span>Current version</span>':''}<span>${labels[decision]||'Review'}</span></div>
+      <strong>${escape(item.title)}</strong>
+      <div class="release-meta">${a.resolution?`<span>${Number(a.resolution)}p</span>`:''}<span>${item.size?(item.size/1024**3).toFixed(2)+' GB':'Size unknown'}</span><span>${escape(item.provider)}</span><span>${protocol}</span></div>
+      <p>${escape(summary)}</p>
+      ${details.length?`<details><summary>${a.eligible?'Ranking details':'Other checks'}</summary><ul>${details.map(detail=>`<li>${escape(detail)}</li>`).join('')}</ul></details>`:''}
+      </div><div class="release-option-actions"><button class="secondary" data-select-release="${item.id}" ${!canSelect||current||state.demo?'disabled':''}>${current?'Current version':!canSelect?'Unavailable':a.eligible?'Get this version':'Choose anyway'}</button>${state.user.admin&&!state.demo&&!a.releaseBlocked?`<button class="text-button" data-block-release="${item.id}" type="button">Block…</button>`:''}</div></article>`;
+  }).join('')}</div>`:`<div class="empty compact"><h3>${items.length?'No copies match this filter':'No copies found yet'}</h3><p>${items.length?'Choose All search results to see the other copies and their checks.':'Refresh versions to check your configured providers again.'}</p></div>`);
 }
 
 async function userSettings(main,id){
@@ -867,7 +982,8 @@ function settingsSections(){
       ['server','Connections','cloud','Catalogs, downloads, subtitles and media servers.'],
       ['libraries','Library folders','library','Scan existing folders or configure new imports.'],
       ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
-      ['migration','Import from Seerr','requests','Bring over existing request history.']]],
+      ['migration','Import from Seerr','requests','Bring over existing request history.'],
+      ['arr-migration','Import from Sonarr / Radarr','requests','Compare naming and apply or undo selected settings.']]],
     ['Media',[
       ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
       ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
@@ -1015,7 +1131,7 @@ function profileOptions(kind, selected, inherit=false) {
   const data=state.profileData;
   const current=data.profiles.find(profile=>profile.id===data.defaults[kind]);
   return (inherit?`<option value="">Use ${escape(labels[kind])} default${current?' · '+escape(current.name):''}</option>`:'')+
-    data.profiles.filter(profile=>profile.mediaTypes.includes(kind)).map(profile=>`<option value="${profile.id}" ${profile.id===selected?'selected':''}>${escape(profile.name)}</option>`).join('');
+    data.profiles.filter(profile=>profile.mediaTypes.includes(kind)&&(!profile.definition?.arrMigration||profile.definition.acquisitionReady)).map(profile=>`<option value="${profile.id}" ${profile.id===selected?'selected':''}>${escape(profile.name)}</option>`).join('');
 }
 function profileSummary(kind){
   const p=state.profileData.profiles.find(row=>row.id===state.profileData.defaults[kind]);if(!p)return 'Choose a profile';
@@ -1035,7 +1151,7 @@ async function qualityProfiles(main,id) {
     $('#profile-content').innerHTML=`<section class="setup-panel"><div class="panel-heading"><div><h2>Your defaults</h2><p>These apply to new searches. Changes save automatically. Existing files are kept.</p></div></div><div class="panel-body default-grid">${['movie','tv','anime'].map(kind=>`<label>${labels[kind]}<span class="profile-help">${escape(profileSummary(kind))}</span><select data-default-profile="${kind}" aria-label="${labels[kind]} default profile">${profileOptions(kind,data.defaults[kind])}</select></label>`).join('')}</div></section>
       <section class="setup-panel"><div class="panel-heading"><div><h2>Books & audiobooks</h2><p>Match the work and language first, then prefer your chosen format. Existing files are kept. Series catalogs are checked every six hours while requests are enabled.</p></div></div><div class="panel-body default-grid">${Object.entries(data.reading||{}).map(([kind,p])=>`<form data-reading-profile="${kind}"><h3>${labels[kind]}</h3><label>Preferred format<select name="format">${(kind==='book'?['epub','pdf']:['m4b','mp3','flac']).map(f=>`<option value="${f}" ${p.formats[0]===f?'selected':''}>${f.toUpperCase()}</option>`).join('')}</select></label><label>Maximum size (GB)<input name="maximumGB" type="number" min="0.01" max="32" step="0.01" value="${Number(p.maximumGB)}" required></label>${kind==='audiobook'?`<label>Recording<select name="production">${[['standard','Standard narration'],['dramatized','Dramatized / full cast'],['any','Either recording type']].map(([v,t])=>`<option value="${v}" ${p.production===v?'selected':''}>${t}</option>`).join('')}</select></label><label class="reading-check"><input name="abridged" type="checkbox" ${p.allowAbridged?'checked':''}> Allow abridged recordings</label><label class="reading-check"><input name="convertM4b" type="checkbox" ${p.convertM4b?'checked':''}> Combine verified MP3 or FLAC parts into M4B when that is the preferred format</label><p class="profile-help">Off by default. Conversion keeps the source and uses one encoder thread. Multiple parts need clear track numbers.</p>`:'<p class="profile-help">EPUB preferred by default; PDF remains a fallback.</p>'}<button class="secondary" type="submit">Save ${kind==='book'?'books':'audiobooks'}</button></form>`).join('')}</div></section>
       <section class="setup-panel video-profile-section"><div class="panel-heading"><h2>Your video profiles</h2><button class="secondary" id="browse-guides">Browse TRaSH Guides</button></div>
-      <div class="profile-grid">${data.profiles.map(profile=>`<article class="profile-card"><div class="eyebrow">${profile.mediaTypes.map(kind=>labels[kind]).join(' · ')}</div><h3>${escape(profile.name)}</h3><p>${escape(profile.description)}</p><div class="profile-card-footer"><span class="subtle">${profile.definition.source?(profile.definition.acquisitionReady?'Imported guide · active':'Imported guide · draft'):'Stories on Hand preference'}</span><button class="text-button" data-own-profile="${profile.id}">View profile</button></div></article>`).join('')}</div>
+      <div class="profile-grid">${data.profiles.map(profile=>`<article class="profile-card"><div class="eyebrow">${profile.mediaTypes.map(kind=>labels[kind]).join(' · ')}</div><h3>${escape(profile.name)}</h3><p>${escape(profile.description)}</p><div class="profile-card-footer"><span class="subtle">${profile.definition.arrMigration?(profile.definition.acquisitionReady?'Imported profile · available':'Imported profile · review only'):profile.definition.source?(profile.definition.acquisitionReady?'Imported guide · active':'Imported guide · draft'):'Stories on Hand preference'}</span><button class="text-button" data-own-profile="${profile.id}">View profile</button></div></article>`).join('')}</div>
       </section><section id="guide-catalog" class="guide-catalog setup-panel" hidden><div class="section-heading"><h2>TRaSH Guides catalog</h2></div><p class="subtle">Official profiles, available offline. Review quality, scores and file limits before activating.</p><div id="guide-catalog-content"></div></section>
       <p class="subtle">Want a different profile for one folder? Set an override under <a href="/settings/libraries" data-nav="libraries">Libraries</a>. Folders without an override follow your defaults above.</p>`;
   } catch(error) {if(id===state.renderId)sectionError($('#profile-content'),error);}
@@ -1449,41 +1565,88 @@ document.addEventListener('input',event=>{
   clearTimeout(activitySearchTimer);activitySearchTimer=setTimeout(refreshActivityJobs,220);
 });
 function activityUrl(){return '/api/admin/activity?'+new URLSearchParams(activityFilters);}
+const jobStateWords={queued:'Queued',requested:'Requested',waiting:'Waiting',searching:'Searching',expanding:'Preparing',
+  submitting:'Sending to client',downloading:'Downloading',importing:'Checking files',downloaded:'Downloaded',monitoring:'Monitoring',
+  paused:'Paused',manual:'Choose a release',retrying:'Retry scheduled',blocked:'Needs attention',uncertain:'Check the client',
+  error:'Needs attention',failed:'Failed',available:'In library',ready:'In library'};
+function activityDuration(value){
+  if(!Number.isFinite(value)||value<=0)return '';
+  if(value<60)return 'Under a minute left';
+  const minutes=Math.ceil(value/60),hours=Math.floor(minutes/60);
+  return hours?`${hours}h ${minutes%60}m left`:`${minutes}m left`;
+}
+function activityDetailMarkup(data){
+  const pct=value=>Math.max(0,Math.min(100,Math.round(Number(value)||0)));
+  const observation={missing:'Client did not list the download',unreachable:'Client status unavailable'};
+  return `<div class="workbench-detail-head"><strong>Individual jobs</strong><button class="text-button" type="button" data-job-page="${data.page}">Refresh status</button></div>
+    <ul class="workbench-job-details">${data.items.map(job=>`<li><div class="workbench-detail-title"><strong>${escape(job.label)}</strong><span>${escape([jobStateWords[job.state]||'Needs review',job.client].filter(Boolean).join(' · '))}</span><small>Job #${Number(job.id)}</small></div>
+      ${['downloading','importing'].includes(job.state)?`<div class="workbench-job-progress"><progress max="100" value="${pct(job.percent)}" aria-label="${escape(job.label)} transfer progress"></progress><span>${pct(job.percent)}%${job.observation?' last seen':activityDuration(job.secondsLeft)?' · '+escape(activityDuration(job.secondsLeft)):''}</span></div>`:''}
+      ${job.message||job.observation?`<p>${escape(job.message||observation[job.observation]||'')}</p>`:''}</li>`).join('')||'<li>No tracked jobs for this title.</li>'}</ul>
+    ${data.pages>1?`<nav class="activity-pagination" aria-label="Individual job pages"><span>Page ${data.page} of ${data.pages} · ${data.total} jobs</span><div><button type="button" class="secondary" data-job-page="${data.page-1}" ${data.page<=1?'disabled':''}>Previous</button><button type="button" class="secondary" data-job-page="${data.page+1}" ${data.page>=data.pages?'disabled':''}>Next</button></div></nav>`:''}`;
+}
+async function loadActivityDetail(row,page=1){
+  const result=row.querySelector('.workbench-detail-results'),id=Number(row.dataset.activityTitle);
+  if(!Number.isInteger(id)||id<1||!result||result.dataset.busy==='yes')return;
+  result.dataset.busy='yes';result.setAttribute('aria-busy','true');
+  try{
+    const data=await api(`/api/admin/activity/${id}?page=${encodeURIComponent(page)}`);
+    if(!row.isConnected)return;
+    result.innerHTML=activityDetailMarkup(data);
+    row.dataset.loaded='yes';
+    row.dataset.page=String(data.page);
+  }catch(error){
+    if(row.isConnected)result.innerHTML=`<p role="alert">${escape(error.message)}</p><button type="button" class="secondary" data-job-page="${Number(page)}">Try again</button>`;
+  }finally{delete result.dataset.busy;result.removeAttribute('aria-busy');}
+}
+document.addEventListener('toggle',event=>{
+  const row=event.target;
+  if(row instanceof HTMLDetailsElement&&row.matches('[data-activity-title]')&&row.open&&row.dataset.loaded!=='yes'){
+    void loadActivityDetail(row,Number(row.dataset.page)||1);
+  }
+},true);
 function activityJobsMarkup(data){
   const group=data.jobGroups||{items:[],page:1,pages:1,total:0},jobs=group.items;
   const statusLabels={active:'In progress',attention:'Needs attention',ready:'Ready',monitoring:'Monitoring',waiting:'Waiting'};
   const date=value=>{const parsed=new Date(value);return value&&!Number.isNaN(parsed.valueOf())?parsed.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';};
   return `<div class="activity-job-list">${jobs.map(job=>{
     const summary=[`${job.ready} of ${job.total} ready`,job.active?`${job.active} in progress`:'',job.waiting?`${job.waiting} waiting`:'',job.attention?`${job.attention} need attention`:'',job.monitoring?'Checking for new releases':''].filter(Boolean).join(' · ');
-    return `<div class="activity-job-row"><div><strong>${escape(job.title)}</strong><small>${escape(labels[job.kind]||job.kind)} · ${escape(summary)}</small><time datetime="${escape(job.updated)}">Updated ${escape(date(job.updated))}</time></div><span class="activity-state ${job.state==='ready'?'ready':job.state}">${statusLabels[job.state]||'Waiting'}</span></div>`;
+    return `<details class="workbench-title" data-activity-title="${Number(job.catalog_id)}"><summary class="activity-job-row"><span class="workbench-title-icon" aria-hidden="true">${icon(['movie','tv','anime'].includes(job.kind)?'movie':'book')}</span><span class="workbench-title-label"><strong>${escape(job.title)}</strong><small>${escape(labels[job.kind]||job.kind)} · ${escape(summary)}</small><time datetime="${escape(job.updated)}">Updated ${escape(date(job.updated))}</time></span><span class="activity-state ${Object.hasOwn(statusLabels,job.state)?job.state:'waiting'}">${statusLabels[job.state]||'Waiting'}</span><span class="workbench-row-chevron" aria-hidden="true">›</span></summary><div class="workbench-detail-results" aria-live="polite"><p>Loading jobs…</p></div></details>`;
   }).join('')||`<div class="activity-empty">${icon('requests')}<h3>${activityFilters.q||activityFilters.kind?'No matching titles':activityFilters.status==='current'?'You’re all caught up':'No titles in this view'}</h3><p>${activityFilters.q||activityFilters.kind?'Try a different search or media type.':'Use the status filter to browse completed jobs or other activity.'}</p></div>`}</div>
     <nav class="activity-pagination" aria-label="Job pages"><span>${group.total?`${(group.page-1)*group.pageSize+1}–${Math.min(group.page*group.pageSize,group.total)} of ${group.total} titles`:'0 titles'}</span><div><button class="secondary" data-activity-page="${group.page-1}" ${group.page<=1?'disabled':''} aria-label="Previous job page">←</button><span>Page ${group.page} of ${group.pages}</span><button class="secondary" data-activity-page="${group.page+1}" ${group.page>=group.pages?'disabled':''} aria-label="Next job page">→</button></div></nav>`;
 }
-async function refreshActivityJobs(){
+async function refreshActivityJobs(keepOpen=false){
   clearTimeout(activitySearchTimer);
   const version=++activityVersion,renderId=state.renderId,target=$('#activity-results');if(!target||state.view!=='activity')return;
   target.setAttribute('aria-busy','true');
   try{
     const data=await api(activityUrl());if(version!==activityVersion||renderId!==state.renderId||state.view!=='activity')return;
+    const open=keepOpen?new Map(Array.from(target.querySelectorAll('[data-activity-title][open]'), row=>[row.dataset.activityTitle,row.dataset.page||'1'])):new Map();
     activityFilters.page=data.jobGroups.page;target.innerHTML=activityJobsMarkup(data);
+    const metrics=$('#activity-metrics');if(metrics)metrics.innerHTML=activityMetrics(data);
+    for(const row of target.querySelectorAll('[data-activity-title]')){
+      if(open.has(row.dataset.activityTitle)){row.dataset.page=open.get(row.dataset.activityTitle);row.open=true;}
+    }
   }catch(error){if(version===activityVersion&&renderId===state.renderId)toast(error.message);}
   finally{if(version===activityVersion)target.removeAttribute('aria-busy');}
 }
-function activityMarkup(data){
-  activityFilters.page=data.jobGroups?.page||1;
+function activityMetrics(data){
   const states=new Map((data.states||[]).map(row=>[row.state,Math.max(0,Number(row.count)||0)]));
   const count=keys=>keys.reduce((total,key)=>total+(states.get(key)||0),0);
   const metrics=[['In progress',count(['searching','expanding','submitting','downloading','downloaded','importing']),'active'],['Waiting',count(['requested','queued','waiting','paused','manual','retrying','monitoring']),'waiting'],['Ready',count(['available','ready']),'ready'],['Needs attention',count(['failed','error','blocked','uncertain']),'attention']];
+  return metrics.map(([label,value,kind])=>`<div class="activity-metric ${kind}"><span>${label}</span><strong>${value.toLocaleString()}</strong></div>`).join('');
+}
+function activityMarkup(data){
+  activityFilters.page=data.jobGroups?.page||1;
   const date=value=>{const parsed=new Date(value);return value&&!Number.isNaN(parsed.valueOf())?parsed.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';};
   const actions=data.recentActions||[],enabled=!!data.downloadsEnabled;
-  return `<div class="activity-page"><p><a class="secondary" href="/settings/blocklist" data-nav="blocklist">Release history &amp; blocks</a></p>
+  return `<div class="activity-page workbench-page"><div class="workbench-tools"><a class="secondary" href="/settings/blocklist" data-nav="blocklist">Release history</a><button class="secondary" type="button" data-activity-refresh>Refresh jobs</button></div>
     <section class="activity-engine" aria-label="Download engine status">
       <div><span class="activity-running ${enabled?'is-running':'is-paused'}">${enabled?'Downloads enabled':'New downloads paused'}</span><p>${enabled?'Requests are being matched to your quality and language preferences.':'Existing downloads and your library stay in place.'}</p></div>
       <button class="secondary" data-engine-toggle="${!enabled}">${enabled?'Pause new downloads':'Resume downloads'}</button>
     </section>
-    <div class="activity-metrics" aria-label="Job summary">${metrics.map(([label,value,kind])=>`<div class="activity-metric ${kind}"><span>${label}</span><strong>${value.toLocaleString()}</strong></div>`).join('')}</div>
+    <div id="activity-metrics" class="activity-metrics" aria-label="Job summary">${activityMetrics(data)}</div>
     <div class="activity-columns">
-      <section class="activity-panel activity-recent"><header><h2>Recent jobs</h2><span>Grouped by title</span></header>
+      <section class="activity-panel activity-recent"><header><h2>Download activity</h2><span>Open a title to see its jobs</span></header>
         <div class="activity-filters"><label>Show<select id="activity-status">${Object.entries({current:'Current jobs',active:'In progress',waiting:'Waiting / monitoring',attention:'Needs attention',completed:'Completed',all:'All jobs'}).map(([key,label])=>`<option value="${key}" ${activityFilters.status===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Media type<select id="activity-kind"><option value="">All media</option>${Object.entries(labels).filter(([key])=>key!=='all').map(([key,label])=>`<option value="${key}" ${activityFilters.kind===key?'selected':''}>${label}</option>`).join('')}</select></label><label class="activity-search">Find a title or job #<input id="activity-search" type="search" maxlength="150" placeholder="Search jobs…" value="${escape(activityFilters.q)}"></label></div>
         <div id="activity-results" aria-live="polite">${activityJobsMarkup(data)}</div>
       </section>
@@ -1588,6 +1751,8 @@ document.addEventListener('submit',async event=>{
 document.addEventListener('click',async event=>{
   const homeGroup=event.target.closest('[data-home-group]');if(homeGroup){state.homeGroup=homeGroup.dataset.homeGroup;render();return;}
   const activityPage=event.target.closest('[data-activity-page]');if(activityPage){activityFilters.page=Number(activityPage.dataset.activityPage);await refreshActivityJobs();return;}
+  const jobPage=event.target.closest('button[data-job-page]');if(jobPage){const row=jobPage.closest('[data-activity-title]');if(row)await loadActivityDetail(row,Number(jobPage.dataset.jobPage));return;}
+  if(event.target.closest('[data-activity-refresh]')){await refreshActivityJobs(true);return;}
   const monitor=event.target.closest('[data-monitor-collection]');if(monitor){monitor.disabled=true;try{const enabled=monitor.dataset.enable==='true';const result=await api('/api/collection-requests/'+monitor.dataset.monitorCollection+'/monitor',{method:'POST',body:{enabled}});const group=state.requestCollections?.find(g=>g.id===Number(monitor.dataset.monitorCollection));if(group){group.monitor.enabled=enabled?1:0;group.monitor.message='';viewCollectionRequest(group.id);}toast(result.message);}catch(error){toast(error.message);}finally{monitor.disabled=false;}return;}
   const reading=event.target.closest('[data-reading-title]');if(reading){await showReadingTitle(Number(reading.dataset.readingTitle));return;}
   const pdf=event.target.closest('[data-pdf-edition]');if(pdf){await window.openPdfReader?.(Number(pdf.dataset.pdfTitle),pdf.dataset.pdfEdition);return;}
@@ -1608,6 +1773,13 @@ document.addEventListener('click',async event=>{
   const engineToggle=event.target.closest('[data-engine-toggle]');if(engineToggle){engineToggle.disabled=true;try{const result=await api('/api/admin/engine',{method:'POST',body:{enabled:engineToggle.dataset.engineToggle==='true'}});toast(result.message);render();}catch(error){toast(error.message);engineToggle.disabled=false;}return;}
   const seasons=event.target.closest('[data-seasons]');if(seasons){await showSeasonPicker(Number(seasons.dataset.seasons),seasons.dataset.manual==='true');return;}
   if(event.target.closest('[data-request-page]')){navigate(state.view,{kind:state.kind,page:Number(event.target.closest('[data-request-page]').dataset.requestPage)});return;}
+  const arrUndo=event.target.closest('[data-arr-undo]');
+  if(arrUndo){
+    arrUndo.disabled=true;
+    try{const result=await api('/api/admin/migration/arr/'+encodeURIComponent(arrUndo.dataset.arrUndo)+'/undo',{method:'POST',body:{confirmed:true}});toast(result.message);await refreshArrHistory(arrUndo.closest('#arr-history'));}
+    catch(error){toast(error.message);}finally{arrUndo.disabled=false;}
+    return;
+  }
   if(event.target.closest('#start-history-import')){const button=event.target.closest('#start-history-import');button.disabled=true;const preview=button.closest('#migration-preview');const body=preview?{sourceAccounts:[...preview.querySelectorAll('[name="seerr-source-account"]:checked')].map(input=>Number(input.value)),watchlist:!!preview.querySelector('#seerr-include-watchlist')?.checked,blocklist:!!preview.querySelector('#seerr-include-blocklist')?.checked,permissions:!!preview.querySelector('#seerr-include-permissions')?.checked}:{};try{await api('/api/admin/migration/seerr/'+encodeURIComponent(state.migrationPlan)+'/start',{method:'POST',body});if($('#migration-preview'))$('#migration-preview').innerHTML='';await pollMigration();}catch(error){toast(error.message);button.disabled=false;}return;}
   if(event.target.closest('#refresh-inventory')){try{const result=await api('/api/admin/library/inventory/refresh',{method:'POST',body:{}});toast(result.message);}catch(error){toast(error.message);}return;}
   if(event.target.closest('#load-more-browse')){event.target.closest('button').disabled=true;await loadBrowsePage();return;}
@@ -1756,7 +1928,12 @@ document.addEventListener('click',async event=>{
     const definition=profile.definition;
     const qualities=definition.profile?.items?.filter(item=>item.allowed).map(item=>item.name)||[definition.preferredResolution+'p'];
     $('#detail-content').innerHTML=`<article class="profile-dialog"><button class="close-dialog" data-close aria-label="Close profile">${icon('close')}</button><div class="eyebrow">${profile.mediaTypes.map(kind=>labels[kind]).join(' · ')}</div><h2>${escape(profile.name)}</h2><p class="subtle">${escape(profile.description)}</p><div class="quality-list">${qualities.map(value=>`<span class="quality-badge">${escape(value)}</span>`).join('')}</div>${definition.targetSizeGB?`<p class="subtle">Target movie size: ${definition.targetSizeGB.join('–')} GB</p>`:''}<p class="subtle">Choose this profile as a default, or assign it to individual library folders. Your administrator controls when automatic acquisition is enabled.</p></article>`;
-    $('#detail-content .profile-dialog').insertAdjacentHTML('beforeend',videoPolicyForm(profile));
+    const panel=$('#detail-content .profile-dialog');
+    if(definition.arrMigration){
+      if(!definition.acquisitionReady)panel.lastElementChild.textContent='Review-only draft. Unsupported rules are not used to download.';
+      panel.insertAdjacentHTML('beforeend',`<details class="arr-quality-preview"><summary>Imported quality order and scores</summary>${arrProfileRules({tiers:definition.profile.items,scores:definition.arrFormatScores,issues:definition.arrIssues,cutoff:definition.profile.cutoff,minimumScore:definition.profile.minFormatScore})}</details>`);
+    }
+    if(!definition.arrMigration||definition.acquisitionReady)panel.insertAdjacentHTML('beforeend',videoPolicyForm(profile));
     $('#detail-dialog').showModal();return;
   }
   const guideFilter=event.target.closest('[data-guide-filter]');
@@ -1818,6 +1995,7 @@ document.addEventListener('submit',async event=>{
   if(event.target.id==='issue-report-form'||event.target.id==='issue-comment-form'){event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;try{const result=await api(form.id==='issue-report-form'?'/api/issues':'/api/issues/'+form.dataset.identity+'/comments',{method:'POST',body:form.id==='issue-report-form'?{catalogId:Number(form.dataset.identity),type:form.elements.type.value,body:form.elements.body.value}:{body:form.elements.body.value}});toast(result.message);$('#detail-dialog').close();navigate('issues');}catch(error){toast(error.message);button.disabled=false;}return;}
   if(event.target.id==='season-request-form'){event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;try{const result=await api('/api/requests',{method:'POST',body:{catalogId:Number(form.dataset.identity),manual:form.dataset.manual==='true',seasonSelection:{seasons:[...form.querySelectorAll('[name=season]:checked:not(:disabled)')].map(input=>Number(input.value)),futureSeasons:!!form.elements.futureSeasons?.checked}}});toast(result.message);$('#detail-dialog').close();if(form.dataset.manual==='true'&&result.downloadsEnabled)await showReleases(result.id);else navigate('requests');}catch(error){toast(error.message);updateSeasonChoice();}return;}
   if(event.target.id==='migration-form'){event.preventDefault();await previewMigration(event.target);return;}
+  if(['arr-preview-form','arr-apply-form'].includes(event.target.id)){event.preventDefault();await submitArrMigration(event.target);return;}
   if(event.target.id==='content-policy-form'){event.preventDefault();await saveContentPolicy(event.target);return;}
   if(event.target.id==='audience-form'){event.preventDefault();const form=event.target,value=form.elements.minimumAge.value;try{const result=await api('/api/admin/catalog/'+form.dataset.identity+'/audience',{method:'POST',body:{minimumAge:value===''?null:Number(value),scope:form.elements.series?.checked?'series':'title'}});$('#detail-dialog').close();toast(result.message);}catch(error){toast(error.message);}return;}
   if(event.target.id==='connection-form'){event.preventDefault();await submitConnection(true);return;}

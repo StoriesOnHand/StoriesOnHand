@@ -571,6 +571,23 @@ notes, paths or credentials. Legacy position files still import. Direct sync,
 Kavita reading positions, PDF page positions and comic positions are not
 supported by these transfers.
 
+## Sonarr and Radarr migration
+
+In **Settings → Setup & services → Import from Sonarr / Radarr**, choose the old
+app, enter its server address and API key, and click **Compare settings**.
+Review the before and after names and select the individual settings to apply.
+The old app is read-only and its address and key aren't saved.
+
+Pause new downloads and let active jobs finish before applying naming changes.
+You can also import list exclusions. They affect new requests from automatic
+import lists only, never manual requests or existing files. If a Sonarr
+exclusion can't be checked against a show's TVDB ID, the list skips the title
+and reports why. **Import history → Undo import** leaves later naming edits
+alone and removes only the exclusions and unused, unchanged profiles that
+import added. Profile previews show the original quality priority and
+custom-format scores. Importing a profile does not assign it or change
+defaults. Profiles with unsupported rules are saved for review only.
+
 ## Importing history
 
 **Import from Seerr** previews old requests using the old server address and API
@@ -768,6 +785,7 @@ deletion for each title. Do not leave both managers racing to maintain the same 
 - **Budget reached:** the submission was rejected, so no new request was queued. Review the allowance and submit again when permitted. A collection can use more than one title slot.
 - **Queued / paused:** check whether automatic requests are enabled and whether earlier work is using the bounded download slots.
 - **Searching / no matching copy:** check provider availability, title/edition, language, profile, size and enabled download routes. Use the administrator's version chooser to inspect candidates.
+- **Choosing a version:** First choice is the result currently ranked highest for automatic selection. Meets profile means another eligible result. Manual choice only means the copy can be chosen explicitly but would not be grabbed automatically. Unavailable means it cannot be selected. Use that filter to see rejections and expand Other checks when shown. These results are not proof that a download or import has succeeded.
 - **Downloading:** check the owned transfer in its configured client. A source may be slow or unavailable independently of the application.
 - **Importing / retry import:** check completed-file paths, mounted access, destination space and file validation. Explicit import retry reuses the verified completed transfer rather than ordering another download.
 - **Uncertain submission:** inspect the client and use administrator reconciliation. An ambiguous reply does not prove a failed download; automatically resubmitting could create duplicates.
@@ -775,9 +793,14 @@ deletion for each title. Do not leave both managers racing to maintain the same 
 - **Ready but not visible in a player:** check the physical destination and the media server's library scan, then refresh matching. Correct file naming does not replace a server's own rescan.
 
 The **Activity & maintenance** page groups recent work and offers filters and
-bounded pages. Use its relevant recovery controls rather than repeatedly adding
-the same title. If a request changes while work is running, the worker rechecks
-current permissions and request identity before publishing files.
+pages. Open a title in **Download activity** to see its individual jobs, last
+known progress, and any estimate from the download client. On a phone, open
+the Download activity section first. If the client stops responding, the
+estimate is hidden and the app keeps checking. If the client repeatedly stops
+listing the job, check its queue and history before retrying. Stories on Hand
+does not submit another copy based on that alone. If a request changes while
+work is running, the worker rechecks permissions and request identity before
+publishing files.
 
 ## Connection, search and reader troubleshooting
 

@@ -20,11 +20,12 @@ import uuid
 import requests
 
 from storiesonhand_core.acquisition import Jobs,now
+from storiesonhand_core import client_observation
 from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.languages import policy_key,language,verify_streams
 from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes,includes_unit,fingerprint
-from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload,DownloadLanguageMismatch,DownloadClientUnavailable
+from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload,DownloadLanguageMismatch,DownloadClientUnavailable,DownloadNotPresent
 from .library_delivery import LibraryDelivery
 
 class ProfileUnavailable(ServiceError):pass
@@ -1077,7 +1078,14 @@ class Engine:
                 try:self.services.stop_owned(job['client_id'])
                 except ServiceError:pass
                 jobs.update(job['id'],state='blocked',message='Content restrictions prevent this request. Existing files were kept.');return
-            progress=self.services.progress(job['client_id'])
+            try:
+                progress=self.services.progress(job['client_id'])
+            except DownloadNotPresent:
+                client_observation.observe(db,job,'missing')
+                return
+            except (ServiceError,requests.RequestException,ValueError):
+                client_observation.observe(db,job,'unreachable')
+                return
             current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
             if self.video_operation_busy(db,job['catalog_id']):return
             if (not current or current['detached'] or current['state'] not in ('downloading','importing')
@@ -1085,6 +1093,7 @@ class Engine:
             if not self.permitted(db,current,self.item(db,current),allow_blocked=not retry_import):
                 jobs.update(job['id'],state='blocked',message='Content restrictions prevent this request. Existing files were kept.');return
             job=current
+            client_observation.clear(db,job)
             source=progress.pop('path',None)
             if retry_import and (progress.get('state')!='importing' or not source):
                 jobs.update(job['id'],state='blocked',message='The completed download could not be confirmed. Check the client before retrying import.');return

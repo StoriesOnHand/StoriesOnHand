@@ -18,7 +18,7 @@ from PIL import Image
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.library import Library,Principal
 from storiesonhand_web.engine import Engine
-from storiesonhand_web.services import ServiceError,Services
+from storiesonhand_web.services import DownloadNotPresent,ServiceError,Services
 from test_import_recovery import epub
 
 
@@ -76,6 +76,8 @@ class LocalClients:
                 fixture.reads.append(('qb',parse_qs(url.query)))
                 if fixture.phase=='outage':
                     self.send([],503);return
+                if fixture.phase=='absent':
+                    self.send([]);return
                 state={'busy':'checkingUP','done':'stalledUP','broken':'missingFiles',
                        'missing-path':'stalledUP'}[fixture.phase]
                 self.send([{'hash':'a'*40,'category':'gather','tags':fixture.qb_tag,'progress':1,
@@ -129,6 +131,13 @@ class DownloadAdapterTests(unittest.TestCase):
             result=self.service.progress(identity)
             self.assertEqual(result['state'],'blocked')
             self.assertNotIn('path',result)
+
+    def test_empty_exact_lookup_is_distinct_from_an_outage(self):
+        self.clients.phase='absent'
+        for identity in ('sabnzbd:'+self.clients.sab_id,'qbittorrent:'+self.clients.qb_tag):
+            with self.subTest(identity=identity),self.assertRaises(DownloadNotPresent):
+                self.service.progress(identity)
+        self.assertEqual(self.clients.writes,[])
 
     def test_completed_suwayomi_chapter_recovers_only_its_own_archive(self):
         with BytesIO() as image_bytes,BytesIO() as archive_bytes:
@@ -233,7 +242,7 @@ class CompletedDownloadMatrix(unittest.TestCase):
             jobs.update(job_id,state='downloading',client_id=client_id)
             job=lambda connection:connection.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
             with patch.object(Services,'search') as search,patch.object(Services,'submit') as submit:
-                for phase in ('busy','outage'):
+                for phase in ('busy','absent','outage'):
                     clients.phase=phase;engine.poll(db,job(db))
                     self.assertEqual(job(db)['state'],'downloading')
                     self.assertEqual(job(db)['client_id'],client_id)

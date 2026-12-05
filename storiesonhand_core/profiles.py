@@ -4,6 +4,17 @@ from .library import KINDS
 import json
 
 MEDIA = ('movie', 'tv', 'anime')
+PROFILE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS quality_profile(
+  id INTEGER PRIMARY KEY,source_key TEXT NOT NULL UNIQUE,name TEXT NOT NULL,
+  description TEXT NOT NULL,media_types TEXT NOT NULL,definition TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS profile_default(
+  kind TEXT PRIMARY KEY,profile_id INTEGER NOT NULL REFERENCES quality_profile(id));
+CREATE TABLE IF NOT EXISTS library_folder(
+  id INTEGER PRIMARY KEY,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,profile_id INTEGER REFERENCES quality_profile(id),routing_tags TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS library_scan_only(folder_id INTEGER PRIMARY KEY);
+"""
 SPECIAL_FOLDERS={'Asian Movies','Asian TV','Kids Movies'}
 DEFAULTS = (
     ('gather:movie-balanced', '4K Balanced', 'Prefers 4K movies around 18–20 GB within your chosen download-protocol preference; supports 1080p fallback around 6–14 GB.', ['movie'],
@@ -71,17 +82,7 @@ def library_folder(db,item):
 class Profiles:
     def __init__(self, connection):
         self.db=connection
-        self.db.executescript('''
-        CREATE TABLE IF NOT EXISTS quality_profile(
-          id INTEGER PRIMARY KEY,source_key TEXT NOT NULL UNIQUE,name TEXT NOT NULL,
-          description TEXT NOT NULL,media_types TEXT NOT NULL,definition TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS profile_default(
-          kind TEXT PRIMARY KEY,profile_id INTEGER NOT NULL REFERENCES quality_profile(id));
-        CREATE TABLE IF NOT EXISTS library_folder(
-          id INTEGER PRIMARY KEY,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,
-          kind TEXT NOT NULL,profile_id INTEGER REFERENCES quality_profile(id),routing_tags TEXT NOT NULL DEFAULT '[]');
-        CREATE TABLE IF NOT EXISTS library_scan_only(folder_id INTEGER PRIMARY KEY);
-        ''')
+        self.db.executescript(PROFILE_SCHEMA)
         with self.db:
             if not any(row[1]=='routing_tags' for row in self.db.execute('PRAGMA table_info(library_folder)')):
                 self.db.execute("ALTER TABLE library_folder ADD COLUMN routing_tags TEXT NOT NULL DEFAULT '[]'")
@@ -114,6 +115,8 @@ class Profiles:
         row=self.db.execute('SELECT * FROM quality_profile WHERE id=?',(profile_id,)).fetchone()
         if row is None or kind not in json.loads(row['media_types']):
             raise ValueError('This profile does not support the selected media type')
+        if row['source_key'].startswith('arr-profile:') and not json.loads(row['definition']).get('acquisitionReady'):
+            raise ValueError('This imported profile is a review-only draft. Choose a profile with supported rules.')
 
     def defaults(self):
         return {row['kind']:row['profile_id'] for row in self.db.execute('SELECT * FROM profile_default')}
