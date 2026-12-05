@@ -152,7 +152,7 @@ jobs:
             # named starter volumes; --rm also removes the disposable volumes.
             docker run --rm --platform "linux/$arch" --network none --read-only --cap-drop ALL \
               --mount type=volume,dst=/data --mount type=volume,dst=/testing \
-              --tmpfs /tmp:rw,size=64m,mode=1777 "$ref" python scripts/check_starter_storage.py
+              --tmpfs /tmp:rw,size=64m,mode=1777 "$ref" python -m scripts.check_starter_storage
             ARCH="$arch" python3 - <<'PY'
           import json,os
           report=json.load(open('/tmp/smoke-'+os.environ['ARCH']+'.json'))
