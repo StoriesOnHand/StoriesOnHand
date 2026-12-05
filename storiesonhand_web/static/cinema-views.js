@@ -139,6 +139,7 @@
       const data = await api('/api/admin/lists');
       if (id !== state.renderId) return;
       const result = (row) => row.last_result ? `${row.last_result.ok ? '' : '⚠ '}${escape(row.last_result.message)} · ${escape(new Date(row.last_sync * 1000).toLocaleString())}` : 'Not synced yet';
+      const movies=Number(data.importedExclusions?.movies)||0,shows=Number(data.importedExclusions?.shows)||0;
       $('#lists-content').innerHTML = `
         <section class="automation-settings cine-panel"><h3>Add a list</h3>
           <form id="list-add" class="cine-form">
@@ -151,6 +152,7 @@
           <p class="subtle">Video lists must be public. Hardcover lists use the connected API key’s access. Lists sync every six hours; new titles become your requests and start automatically when downloads are on. Removing a list keeps the requests it created.</p>
         </section>
         <section class="automation-settings cine-panel"><h3>Lists</h3>
+          ${movies||shows?`<p class="subtle">${movies} movie exclusions · ${shows} show exclusions. These apply only to new requests from lists. <a href="/settings/arr-migration" data-nav="arr-migration">View import history</a></p>`:''}
           ${data.items.length ? `<ul class="cine-backup-list">${data.items.map((row) => `<li><span><strong>${escape(row.name)}</strong><small>${escape(row.source.toUpperCase())} · ${escape(row.identifier)} · ${escape({both: 'movies and shows', movie: 'movies', tv: 'shows', book:'books'}[row.kind])}</small><small>${result(row)}</small></span><span class="cine-list-actions"><button type="button" class="secondary" data-list-sync="${Number(row.id)}">Sync now</button><button type="button" class="secondary" data-list-remove="${Number(row.id)}">Remove</button></span></li>`).join('')}</ul>` : '<p class="subtle">No lists yet.</p>'}
         </section>
         <section class="automation-settings cine-panel"><h3>Trakt</h3>

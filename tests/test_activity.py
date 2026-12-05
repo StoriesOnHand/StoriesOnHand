@@ -1,8 +1,11 @@
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 
-from storiesonhand_core.acquisition import SCHEMA
-from storiesonhand_core.activity import activity_jobs
+from storiesonhand_core.acquisition import Jobs, SCHEMA
+from storiesonhand_core.activity import activity_details, activity_jobs
+from storiesonhand_core.client_observation import ABSENCE_WINDOW, CHECKING, MISSING, OUTAGE, clear, observe
 import test_request_visibility as fixture
 
 
@@ -77,6 +80,58 @@ class ActivityTests(unittest.TestCase):
         for args in ({'page':'bad'},{'status':'invalid'}):
             with self.assertRaises(ValueError):activity_jobs(self.db,**args)
 
+    def test_detail_page_is_bounded_and_does_not_expose_client_identity(self):
+        identity=self.title('Orbit Nine',states=['available']*15)
+        self.job(identity,'s01e09','blocked')
+        self.job(identity,'old','removed')
+        self.db.execute("UPDATE acquisition_job SET client_id='sabnzbd:private-marker',progress=42 WHERE state='blocked'")
+        data=activity_details(self.db,identity)
+        self.assertEqual((data['total'],data['pages'],len(data['items'])),(16,2,12))
+        first=data['items'][0]
+        self.assertEqual((first['label'],first['client'],first['percent']),('S01E09','SABnzbd',42))
+        self.assertNotIn('private-marker',str(data))
+        self.assertEqual(len(activity_details(self.db,identity,page=999)['items']),4)
+
+    def test_client_absence_requires_two_samples_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'fixture.db'
+            def connect():
+                db=sqlite3.connect(path)
+                db.row_factory=sqlite3.Row
+                return db
+            def job(db):
+                return db.execute('SELECT * FROM acquisition_job').fetchone()
+            db=connect()
+            try:
+                Jobs(db)
+                db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,updated,progress,client_id,selected_release)
+                    VALUES(1,'title','{}','downloading','demo',28,'sabnzbd:example','{}')""")
+                db.execute("INSERT INTO acquisition_transfer_estimate VALUES(1,'sabnzbd:example',100,300)")
+                db.commit()
+                observe(db,job(db),'missing',stamp=100)
+                self.assertEqual(job(db)['message'],CHECKING)
+                self.assertIsNone(db.execute('SELECT job_id FROM acquisition_transfer_estimate').fetchone())
+                observe(db,job(db),'missing',stamp=101)
+                self.assertEqual(job(db)['state'],'downloading')
+                observe(db,job(db),'unreachable',stamp=120)
+                self.assertEqual(job(db)['message'],OUTAGE)
+                observe(db,job(db),'missing',stamp=140)
+                self.assertEqual(job(db)['state'],'downloading')
+                clear(db,job(db))
+                observe(db,job(db),'missing',stamp=200)
+                self.assertEqual(job(db)['state'],'downloading')
+            finally:
+                db.close()
+            db=connect()
+            try:
+                observe(db,job(db),'missing',stamp=200+ABSENCE_WINDOW)
+                result=job(db)
+                self.assertEqual((result['state'],result['message']),('blocked',MISSING))
+                self.assertEqual((result['progress'],result['client_id'],result['selected_release']),
+                                 (28,'sabnzbd:example','{}'))
+            finally:
+                db.close()
+
 
 class ActivityEndpointTests(unittest.TestCase):
     setUp=fixture.VisibilityTests.setUp
@@ -85,6 +140,8 @@ class ActivityEndpointTests(unittest.TestCase):
 
     def test_admin_only_and_invalid_filters_rejected(self):
         self.assertEqual(self.get('/api/admin/activity').status_code,403)
+        self.assertEqual(self.get('/api/admin/activity/1').status_code,403)
+        self.assertEqual(self.get('/api/admin/activity/1?page=bad',True).status_code,400)
         for query in ('kind=invalid','status=invalid','page=bad'):
             self.assertEqual(self.get('/api/admin/activity?'+query,True).status_code,400)
         data=self.get('/api/admin/activity',True).json

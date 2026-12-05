@@ -64,7 +64,7 @@ requirements or costs.
 - [Starter Compose](compose.yaml) — private config/data/testing folders and two optional media parents.
 - [Installation and updates](docs/INSTALL.md) — permissions, HTTPS, pinned builds and recovery.
 - [Existing folders](docs/LIBRARY_LAYOUT.md) — recognize category folders or preview new ones.
-- [Seerr migration](docs/MIGRATING_FROM_SEERR.md) · [Shelfmark migration](docs/MIGRATING_FROM_SHELFMARK.md).
+- [Sonarr and Radarr naming migration](docs/MIGRATING_FROM_ARR.md) · [Seerr migration](docs/MIGRATING_FROM_SEERR.md) · [Shelfmark migration](docs/MIGRATING_FROM_SHELFMARK.md).
 
 **Already installed?** Keep your existing mounts and data when updating. Do not
 replace them with a fresh install's folders. `latest` follows the current public

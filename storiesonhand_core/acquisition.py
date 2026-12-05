@@ -24,6 +24,10 @@ CREATE INDEX IF NOT EXISTS acquisition_native_number ON acquisition_job(catalog_
 CREATE TABLE IF NOT EXISTS acquisition_transfer_estimate(
  job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
  client_id TEXT NOT NULL, sampled_at INTEGER NOT NULL, seconds INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS acquisition_client_observation(
+ job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
+ client_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('missing','unreachable')),
+ first_seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS acquisition_timing_wait(
  job_id INTEGER PRIMARY KEY REFERENCES acquisition_job(id) ON DELETE CASCADE,
  reason TEXT NOT NULL, due REAL, job_updated TEXT NOT NULL);
@@ -107,6 +111,7 @@ def assess(release,item,unit,*,verified_pack_span=None):
             else:
                 try:
                     quality_details=evaluate(profile,release,item)
+                    if profile.get('arrMigration'):quality_details['arrOrder']=True
                     if not quality_details['qualityRank']:reasons.append('Quality is not enabled in this guide profile')
                     if not quality_details['meetsMinimum']:reasons.append('Custom format score is below this profile’s minimum')
                     maximum=quality_details['maximumSizeGB']*episode_count(unit)
@@ -380,7 +385,33 @@ class Jobs:
                 r['assessment']=dict(r['assessment'],eligible=False,selectable=False,releaseBlocked=True,reasons=r['assessment']['reasons']+['This release is blocked by an administrator'])
             result.append({key:r.get(key) for key in ('title','provider','protocol','size','seeders','assessment')}|{'id':row['id']})
         preferred='torrent' if self.preference()=='torrent-first' else 'usenet'
-        return sorted(result,key=lambda r:(not r['assessment']['eligible'],not r['assessment'].get('selectable',r['assessment']['identityMatches']),r['protocol']!=preferred,-r['assessment'].get('qualityRank',0),-r['assessment'].get('customFormatScore',0),-r['assessment']['score'],-r['assessment'].get('correction',{}).get('revision',0)))
+        arr_order=any(r['assessment'].get('arrOrder') for r in result)
+        def order(r):
+            a=r['assessment']
+            protocol=(r['protocol']!=preferred,)
+            ranking=(-a.get('qualityRank',0),-a.get('customFormatScore',0))
+            return (not a['eligible'],not a.get('selectable',a['identityMatches']),
+                    *(ranking+protocol if arr_order else protocol+ranking),
+                    -a['score'],-a.get('correction',{}).get('revision',0))
+        result.sort(key=order)
+        eligible=[r for r in result if r['assessment']['eligible']]
+        priority=('quality','custom-format','protocol') if arr_order else ('protocol','quality','custom-format')
+        reasons=('profile','availability',*priority,'preferences','revision')
+        def difference(best, other):
+            pairs=zip(order(best),order(other))
+            return next((name for name,(top,lower) in zip(reasons,pairs) if top!=lower),'tie')
+        for r in result:
+            a=r['assessment']
+            if a['eligible']:
+                best=eligible[0]
+                if r is best:
+                    decision={'status':'first','basis':difference(best,eligible[1]) if len(eligible)>1 else 'only-eligible'}
+                else:
+                    decision={'status':'alternative','basis':difference(best,r)}
+            else:
+                decision={'status':'manual' if a.get('selectable',a['identityMatches']) else 'unavailable'}
+            r['decision']=decision
+        return result
 
     def detach(self,request_id):
         with self.db:

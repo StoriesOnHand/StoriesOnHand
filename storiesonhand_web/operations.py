@@ -445,9 +445,12 @@ class ImportLists:
     def sync(self, db, list_id):
         from storiesonhand_core.library import Library, Principal
         from storiesonhand_core.request_policy import allowed
+        from .catalog import CatalogUnavailable
         row = db.execute('SELECT * FROM import_list WHERE id=?', (list_id,)).fetchone()
         if not row or not row['enabled']:raise ValueError('Choose an enabled import list.')
         counts = {'added': 0, 'existing': 0, 'skipped': 0}
+        excluded = deferred = 0
+        exclusions_available = bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='import_list_exclusion'").fetchone())
         deadline = time.monotonic() + 120
         hardcover_key=self.config.get('hardcover_key') if row['source']=='hardcover' else None
         try:
@@ -456,7 +459,6 @@ class ImportLists:
             shelf_books={}
             if row['source']=='hardcover':
                 from .books import Books
-                from .catalog import CatalogUnavailable
                 books=Books(self.config,self.catalogs)
                 try:
                     for offset in range(0,len(entries),25):
@@ -480,11 +482,36 @@ class ImportLists:
                 if row['source']=='hardcover' and self.config.get('hardcover_key')!=hardcover_key:
                     raise ValueError('The Hardcover connection changed. Sync the list again.')
                 try:
+                    exclusion_guard = ''
+                    if exclusions_available and media=='movie':
+                        exclusion_guard = f"EXISTS(SELECT 1 FROM import_list_exclusion WHERE identity_type='tmdb-movie' AND external_id={remote_id})"
+                    check_series = (exclusions_available and media=='tv' and db.execute(
+                        "SELECT 1 FROM import_list_exclusion WHERE identity_type='tvdb-series' LIMIT 1").fetchone())
+                    if exclusion_guard and db.execute('SELECT '+exclusion_guard).fetchone()[0]:
+                        counts['skipped']+=1;excluded+=1;continue
                     if media=='book':
                         item=shelf_books.get(remote_id)
                     else:
-                        details = self.catalogs.cached(('list-title', media, remote_id),
-                            lambda: self.catalogs.tmdb(f'{media}/{remote_id}'), ttl=86400) or {}
+                        if check_series:
+                            try:
+                                details = self.catalogs.cached(('list-title-with-tvdb',remote_id), lambda:
+                                    self.catalogs.tmdb(f'tv/{remote_id}',append_to_response='external_ids'), ttl=86400) or {}
+                            except CatalogUnavailable:
+                                counts['skipped']+=1;deferred+=1;continue
+                        else:
+                            details = self.catalogs.cached(('list-title', media, remote_id),
+                                lambda: self.catalogs.tmdb(f'{media}/{remote_id}'), ttl=86400) or {}
+                        if exclusions_available and media=='tv':
+                            external = details.get('external_ids') if check_series and isinstance(details,dict) and details.get('id')==remote_id else None
+                            tvdb = external.get('tvdb_id') if isinstance(external,dict) else None
+                            exact = type(tvdb) is int and 0 < tvdb <= 2147483647
+                            match = f' AND external_id={tvdb}' if exact else ''
+                            exclusion_guard = "EXISTS(SELECT 1 FROM import_list_exclusion WHERE identity_type='tvdb-series'"+match+")"
+                            if db.execute('SELECT '+exclusion_guard).fetchone()[0]:
+                                counts['skipped']+=1
+                                if exact:excluded+=1
+                                else:deferred+=1
+                                continue
                         details = dict(details, genre_ids=details.get('genre_ids') or [g.get('id') for g in details.get('genres', []) if isinstance(g, dict)])
                         item = self.catalogs.video(details, media)
                     if not item:counts['skipped'] += 1;continue
@@ -494,10 +521,12 @@ class ImportLists:
                     with self.engine.lock:
                         # This connection-local trigger runs inside Library.request's
                         # own BEGIN IMMEDIATE, after its live actor/policy/quota checks.
-                        # Deletion, disabling or reassignment cannot race its commit.
+                        # Deletion, reassignment or a newly accepted exclusion
+                        # cannot race request creation.
                         db.execute('CREATE TEMP TRIGGER import_list_request_guard BEFORE INSERT ON main.request '
-                                   'WHEN NOT EXISTS(SELECT 1 FROM import_list WHERE ' + predicate + ') '
-                                   "BEGIN SELECT RAISE(ABORT,'The import list changed.'); END")
+                                   'WHEN NOT EXISTS(SELECT 1 FROM import_list WHERE ' + predicate + ')'
+                                   + (' OR '+exclusion_guard if exclusion_guard else '')
+                                   + " BEGIN SELECT RAISE(ABORT,'The import list or its exclusions changed.'); END")
                         try:request_id = library.request(principal, identity)
                         finally:db.execute('DROP TRIGGER IF EXISTS temp.import_list_request_guard')
                         with db:db.execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (request_id,))
@@ -508,6 +537,8 @@ class ImportLists:
             result = {'ok': True, **counts, 'message': f"{counts['added']} added, {counts['existing']} already requested, {counts['skipped']} skipped"}
         except ValueError as error:
             result = {'ok': False, **counts, 'message': str(error)}
+        if excluded:result['message']+=f'. Excluded by an imported rule: {excluded}'
+        if deferred:result['message']+=f'. Skipped without a verified TVDB ID: {deferred}'
         # A deleted/reassigned list must not receive a stale completion result.
         with db:
             saved=db.execute('UPDATE import_list SET last_sync=?,last_result=? WHERE id=? AND source=? AND identifier=? AND kind=? AND owner_id=? AND enabled=?',
@@ -744,7 +775,9 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     def list_rows():
         setting = db().execute("SELECT 1 FROM engine_setting WHERE key='trakt-client-id'").fetchone()
         rows = [dict(row, last_result=json.loads(row['last_result']) if row['last_result'] else None) for row in db().execute('SELECT * FROM import_list ORDER BY id')]
-        return jsonify(items=rows,traktConfigured=bool(setting),hardcoverConfigured=bool(config.get('hardcover_key')))
+        exclusions=dict(db().execute('SELECT identity_type,count(*) FROM import_list_exclusion GROUP BY identity_type'))
+        return jsonify(items=rows,traktConfigured=bool(setting),hardcoverConfigured=bool(config.get('hardcover_key')),
+                       importedExclusions={'movies':exclusions.get('tmdb-movie',0),'shows':exclusions.get('tvdb-series',0)})
 
     @app.get('/api/admin/lists')
     @administrator

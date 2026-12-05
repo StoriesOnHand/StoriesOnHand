@@ -498,6 +498,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/audiobooks')
     @app.get('/settings/users')
     @app.get('/settings/migration')
+    @app.get('/settings/arr-migration')
     @app.get('/settings/activity')
     @app.get('/settings/blocklist')
     @app.get('/settings/instance')
@@ -1575,7 +1576,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         owned=owned_request(identity,manage=True)
         if owned is None:return jsonify(message='Request not found.'),404
         jobs=Jobs(db())
-        rows=[dict(row) for row in db().execute("SELECT j.id,j.unit_key,j.state,j.message,j.selected_release FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' ORDER BY j.id",(identity,))]
+        from storiesonhand_core.activity import _unit_label
+        rows=[dict(row) for row in db().execute("""SELECT j.id,j.unit_key,j.state,j.message,j.selected_release,
+            json_extract(CASE WHEN json_valid(j.unit) THEN j.unit ELSE '{}' END,'$.number') AS chapter
+            FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
+            WHERE s.request_id=? AND j.detached=0 AND j.state NOT IN ('expanded','removed') ORDER BY j.id""",(identity,))]
+        for row in rows:row['label']=_unit_label(row['unit_key'],row.pop('chapter'))
         kind=db().execute('SELECT kind FROM catalog WHERE id=?',(owned['catalog_id'],)).fetchone()[0]
         if kind in ('tv','anime'):rows=[row for row in rows if row['unit_key']!='title']
         selected=request.args.get('jobId',type=int) or (rows[0]['id'] if rows else None)
@@ -1730,6 +1736,24 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/admin/migration/seerr/<plan>')
     @administrator
     def history_status(plan):return jsonify(migration.status(account().id,plan))
+
+    @app.get('/api/admin/migration/arr')
+    @administrator
+    def arr_migration_history():
+        from . import arr_migration
+        return jsonify(items=arr_migration.history(db(),account().id))
+
+    @app.post('/api/admin/migration/arr/preview')
+    @administrator
+    def arr_migration_preview():
+        from . import arr_migration
+        return jsonify(arr_migration.preview(db(),account().id,request.get_json(silent=True)))
+
+    @app.post('/api/admin/migration/arr/<plan>/<any(apply,undo):action>')
+    @administrator
+    def arr_migration_transition(plan,action):
+        from . import arr_migration
+        return jsonify(arr_migration.transition(db(),account().id,plan,request.get_json(silent=True),action))
 
     from storiesonhand_core import release_timing, movie_availability
 
@@ -2124,6 +2148,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         groups=activity_jobs(db(),status=request.args.get('status','current'),kind=kind,query=request.args.get('q',''),page=request.args.get('page','1'))
         return jsonify(downloadsEnabled=jobs.enabled(),states=groups.pop('stateCounts'),jobGroups=groups,cacheEntries=len(getattr(catalogs,'cache',{})),
             recentActions=[dict(row) for row in db().execute('SELECT event,created_at FROM account_audit ORDER BY id DESC LIMIT 40')])
+
+    @app.get('/api/admin/activity/<int:catalog_id>')
+    @administrator
+    def system_activity_detail(catalog_id):
+        from storiesonhand_core.activity import activity_details
+        Jobs(db())
+        return jsonify(activity_details(db(),catalog_id,page=request.args.get('page','1')))
 
     @app.post('/api/admin/cache/clear')
     @administrator

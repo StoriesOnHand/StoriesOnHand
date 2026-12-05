@@ -340,6 +340,43 @@ class ImportListTests(unittest.TestCase):
         self.assertEqual(self.post(f'/api/admin/lists/{identity}/sync', {}).json['existing'], 2)
         self.assertEqual(self.post('/api/admin/lists', {'source': 'tmdb', 'identifier': '42'}).status_code, 400)  # duplicate list
 
+    def test_import_exclusions_only_affect_automatic_lists_and_match_exact_catalog(self):
+        from storiesonhand_core.library import Library, Principal
+        identity=self.post('/api/admin/lists',{'source':'tmdb','identifier':'42'}).json['id']
+        with self.db:
+            self.db.executemany("INSERT INTO import_list_exclusion VALUES(?,?,'fixture')",
+                                [('tmdb-movie',1),('tvdb-series',507)])
+        lists=self.app.extensions['import_lists'];original=lists.catalogs.tmdb
+        def fetch(path,**params):
+            value=original(path,**params)
+            if path=='tv/2':
+                self.assertEqual(params.get('append_to_response'),'external_ids')
+                value['external_ids']={'tvdb_id':507}
+            return value
+        with patch.object(lists.catalogs,'tmdb',side_effect=fetch):
+            result=self.post(f'/api/admin/lists/{identity}/sync',{}).json
+        self.assertEqual((result['added'],result['skipped']),(0,2))
+        self.assertIn('Excluded by an imported rule: 2',result['message'])
+        lib=Library(self.db)
+        item=lists.catalogs.video(original('movie/1'),'movie')
+        catalog=lib.catalog(kind='movie',provider='tmdb',provider_id='1',title=item['title'],metadata=item)
+        lib.request(Principal(1,True,True),catalog)
+        self.assertEqual(self.titles(),['Listed Film'])
+
+    def test_unverified_tvdb_and_rule_added_mid_sync_do_not_create_requests(self):
+        identity=self.post('/api/admin/lists',{'source':'tmdb','identifier':'42'}).json['id']
+        with self.db:self.db.execute("INSERT INTO import_list_exclusion VALUES('tvdb-series',507,'fixture')")
+        lists=self.app.extensions['import_lists'];original=lists.catalogs.tmdb
+        def fetch(path,**params):
+            if path=='movie/1':
+                with self.db:self.db.execute("INSERT INTO import_list_exclusion VALUES('tmdb-movie',1,'fixture')")
+            return original(path,**params)
+        with patch.object(lists.catalogs,'tmdb',side_effect=fetch):
+            result=self.post(f'/api/admin/lists/{identity}/sync',{}).json
+        self.assertEqual((result['added'],result['skipped']),(0,2))
+        self.assertIn('Skipped without a verified TVDB ID: 1',result['message'])
+        self.assertEqual(self.titles(),[])
+
     def test_hardcover_list_requires_connection_and_adds_ebook_requests_once(self):
         from storiesonhand_web.collections import Collections
         body={'source':'hardcover','identifier':'123','kind':'book'}

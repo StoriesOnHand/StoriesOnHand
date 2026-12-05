@@ -204,6 +204,27 @@ def create_demo():
         kind=request.args.get('kind');rows=[r for r in rows if not kind or kind=='all' or r['kind']==kind]
         return jsonify(**listing(rows),collections=[],downloadsEnabled=False,requesters=[{'id':1,'name':'Demo Visitor'}])
 
+    @app.get('/api/requests/<int:identity>/releases')
+    def demo_releases(identity):
+        if identity not in (1,3,36):return jsonify(message='Fictional request not found.'),404
+        jobs=[{'id':11,'unit_key':'title','label':'Full title','state':'waiting'}]
+        if identity==36:
+            jobs=[{'id':11,'unit_key':'s01e01','label':'S01E01','state':'waiting'},
+                  {'id':12,'unit_key':'s01e02','label':'S01E02','state':'waiting'}]
+        job=request.args.get('jobId',type=int) or jobs[0]['id']
+        if job not in {row['id'] for row in jobs}:return jsonify(message='Fictional job not found.'),404
+        title=('Beyond the Pines '+next(x['label'] for x in jobs if x['id']==job)) if identity==36 else item(identity)['title']
+        def sample(number,label,protocol,resolution,decision,why=(),basis=None):
+            return {'id':number,'title':title+' · '+label,'protocol':protocol,'provider':'Demo source',
+                    'size':2_800_000_000,'seeders':8,'decision':{'status':decision,'basis':basis},
+                    'assessment':{'eligible':not why,'identityMatches':True,'selectable':decision!='unavailable',
+                                  'resolution':resolution,'reasons':list(why)}}
+        items=[sample(1,'1080p Blu-ray','usenet',1080,'first'),
+               sample(2,'1080p WEB','torrent',1080,'alternative',basis='protocol'),
+               sample(3,'2160p WEB','usenet',2160,'manual',('Outside this HD profile',)),
+               sample(4,'1080p alternate','usenet',1080,'unavailable',('This copy previously failed','Skipped during automatic search'))]
+        return jsonify(jobs=jobs,items=items,selectedJob=job,downloadPreference='usenet-first',readOnly=True)
+
     @app.get('/api/library')
     @app.get('/api/watchlist')
     def library():return jsonify(**listing([deepcopy(i) for i in ITEMS if i['inLibrary']]),collections=[])
@@ -319,10 +340,23 @@ def create_demo():
 
     @app.get('/api/admin/activity')
     def activity():
-        row={'catalog_id':1,'title':'The Last Lighthouse','kind':'tv','total':12,'ready':2,'active':0,'waiting':10,'attention':0,'monitoring':True,'state':'waiting','updated':'2026-01-15T16:00:00Z'}
-        rows=[row] if request.args.get('status','current') in ('current','waiting','all') and request.args.get('kind','') in ('','tv') and request.args.get('q','').casefold() in row['title'].casefold() else []
-        return jsonify(downloadsEnabled=False,states=[{'state':'waiting','count':10},{'state':'available','count':2}],
+        row={'catalog_id':1,'title':'The Last Lighthouse','kind':'tv','total':12,'ready':2,'active':1,'waiting':8,'attention':1,'monitoring':True,'state':'attention','updated':'2026-01-15T16:00:00Z'}
+        rows=[row] if request.args.get('status','current') in ('current','active','attention','waiting','all') and request.args.get('kind','') in ('','tv') and request.args.get('q','').casefold() in row['title'].casefold() else []
+        return jsonify(downloadsEnabled=False,states=[{'state':'waiting','count':8},{'state':'available','count':2},{'state':'downloading','count':1},{'state':'blocked','count':1}],
           jobGroups={'items':rows,'page':1,'pages':1,'total':len(rows),'pageSize':10},cacheEntries=0,recentActions=[])
+
+    @app.get('/api/admin/activity/<int:catalog_id>')
+    def activity_detail(catalog_id):
+        sample=[
+            {'id':31,'label':'S01E04','state':'blocked','percent':100,'client':'SABnzbd',
+             'message':'The location of the completed download needs a review. Existing files were kept.'},
+            {'id':30,'label':'S01E03','state':'downloading','percent':62,'client':'qBittorrent',
+             'message':'Downloading in qBittorrent','secondsLeft':184},
+            {'id':29,'label':'S01E02','state':'available','percent':100,'message':'Ready in your library'},
+            {'id':28,'label':'S01E01','state':'available','percent':100,'message':'Ready in your library'},
+            *[{'id':32+n,'label':f'S01E{5+n:02}','state':'waiting','percent':0,'message':'Waiting for a release'} for n in range(8)],
+        ] if catalog_id==1 else []
+        return jsonify(items=sample,page=1,pages=1,total=len(sample))
 
     @app.get('/api/admin/profiles')
     def profiles():

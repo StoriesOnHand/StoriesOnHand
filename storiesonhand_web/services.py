@@ -14,6 +14,7 @@ from storiesonhand_core.languages import language,LANGUAGES
 class ServiceError(Exception):pass
 class SubmissionUncertain(ServiceError):pass
 class DownloadClientUnavailable(ServiceError):pass
+class DownloadNotPresent(ServiceError):pass
 class InvalidDownload(ServiceError):pass
 class DownloadLanguageMismatch(InvalidDownload):pass
 class ReadingTitleNotFound(ServiceError):pass
@@ -504,7 +505,7 @@ class Services:
                         'message':messages.get(status,'Downloading in SABnzbd') if isinstance(status,str) else 'Downloading in SABnzbd'}
             slot=self.sab_job('history',identifier)
             if slot is None:
-                return {'state':'blocked','progress':0,'message':'Download is no longer in the client. Check it before retrying.'}
+                raise DownloadNotPresent('SABnzbd returned neither a queued nor a historical job.')
             status=slot.get('status')
             if status=='Completed':
                 source=slot.get('storage')
@@ -527,6 +528,8 @@ class Services:
             slots=response.json()
         if not isinstance(slots,list) or any(not isinstance(row,dict) for row in slots):
             raise ServiceError('qBittorrent returned an incomplete torrent status.')
+        if not slots:
+            raise DownloadNotPresent('qBittorrent did not return the tracked torrent.')
         if len(slots)!=1 or not self.matches_torrent(slots[0],identifier,client=='qbittorrent-shared'):
             return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
         slot=slots[0];value=slot.get('progress');state=slot.get('state')
