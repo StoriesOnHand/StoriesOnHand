@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.7.0-beta.6",
+      "date": "2026-12-05",
+      "severity": "normal",
+      "changes": [
+        "Install from a one-service Compose starter. Docker manages private storage and you only supply a downloads folder and a library folder if you need them.",
+        "Existing installs can keep their original Compose file, mounts and settings. The website offers the simpler starter for fresh installs."
+      ]
+    },
+    {
       "version": "0.7.0-beta.5",
       "date": "2026-12-05",
       "severity": "normal",
