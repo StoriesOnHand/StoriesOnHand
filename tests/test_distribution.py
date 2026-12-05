@@ -32,6 +32,28 @@ class ComposeDistributionTests(unittest.TestCase):
         self.assertEqual(services['storiesonhand']['ports'][0]['host_ip'],'127.0.0.1')
         self.assertTrue(next(v for v in services['storiesonhand']['volumes'] if v['target']=='/config')['read_only'])
 
+    def test_single_service_starter_uses_private_volumes_and_prebuilt_image(self):
+        resolved=self.config('compose.starter.yaml',image='registry.example.invalid/other:fixture')
+        self.assertEqual(resolved['name'],'storiesonhand')
+        self.assertEqual(set(resolved['services']),{'storiesonhand'})
+        app=resolved['services']['storiesonhand']
+        self.assertEqual(app['image'],IMAGE)
+        self.assertEqual(app['pull_policy'],'always')
+        self.assertNotIn('build',app)
+        self.assertNotIn('user',app)
+        self.assertEqual(app['ports'][0]['host_ip'],'127.0.0.1')
+        self.assertEqual({(v['type'],v['source'],v['target']) for v in app['volumes']},
+                         {('volume','data','/data'),('volume','testing','/testing')})
+        self.assertTrue(app['read_only'])
+        self.assertEqual(app['cap_drop'],['ALL'])
+        source=(ROOT/'compose.starter.yaml').read_text(encoding='utf-8')
+        expanded=source.replace('      # - /path/to/downloads','      - /fictional/downloads').replace('      # - /path/to/library','      - /fictional/library')
+        with tempfile.TemporaryDirectory(prefix='soh-starter-') as folder:
+            path=Path(folder)/'compose.yaml';path.write_text(expanded,encoding='utf-8')
+            mounts={v['target']:v for v in self.config(path)['services']['storiesonhand']['volumes']}
+        self.assertTrue(mounts['/downloads']['read_only'])
+        self.assertFalse(mounts['/library'].get('read_only',False))
+
     def test_commented_shared_media_example_preserves_source_permissions_and_setup_isolation(self):
         source=(ROOT/'compose.yaml').read_text(encoding='utf-8')
         for suffix in ('/downloads:ro','/library:rw'):

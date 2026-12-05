@@ -43,12 +43,13 @@ before retiring anything.
 Requires Docker with Compose and Linux containers. From an empty installation folder:
 
 ```sh
-curl -fL https://storiesonhand.com/compose.yaml -o compose.yaml
+curl -fL https://storiesonhand.com/compose.starter.yaml -o compose.yaml
 docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt
 ```
 
-Open **[localhost:18187](http://localhost:18187)**. Read the one-time code in
-`./data/setup-code.txt`, then follow the guided setup. Acquisition starts paused.
+Enter the one-time code at **[localhost:18187](http://localhost:18187)**, then
+follow the guided setup. Acquisition starts paused.
 For **movies, TV and anime**, the guide asks you to connect **TMDB** using an API
 key or API Read Access Token from [your TMDB API settings](https://www.themoviedb.org/settings/api).
 The guide shows where to get it and tests it before saving. Choose **Reading only**
@@ -61,7 +62,7 @@ build, registry login or paid service is required to install the app. Prebuilt
 images support Linux amd64 and arm64. Your external providers may have their own
 requirements or costs.
 
-- [Starter Compose](compose.yaml) — private config/data/testing folders and two optional media parents.
+- [Starter Compose](compose.starter.yaml) — one service, private Docker volumes, optional library and downloads folders.
 - [Installation and updates](docs/INSTALL.md) — permissions, HTTPS, pinned builds and recovery.
 - [Existing folders](docs/LIBRARY_LAYOUT.md) — recognize category folders or preview new ones.
 - [Sonarr and Radarr naming migration](docs/MIGRATING_FROM_ARR.md) · [Seerr migration](docs/MIGRATING_FROM_SEERR.md) · [Shelfmark migration](docs/MIGRATING_FROM_SHELFMARK.md).
@@ -71,9 +72,9 @@ replace them with a fresh install's folders. `latest` follows the current public
 beta; numbered tags pin a build. The optional `beta` tag is for experimental
 previews. The app's version badge links to update status and release notes.
 
-The short-lived `setup` helper prepares only private folders and exits before the
-app starts. It has no network or media access. The app runs without root; preserve
-its original private settings file with its encryption keys for recovery.
+The app runs without root. Use [the host-folder Compose](compose.yaml) if you
+prefer to keep private data in folders you manage directly. Keep your original
+private settings with your backups because it contains your encryption keys.
 
 ## What stays connected
 

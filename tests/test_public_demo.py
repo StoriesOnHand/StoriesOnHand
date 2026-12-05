@@ -92,6 +92,8 @@ class ProjectSiteTests(unittest.TestCase):
             revision=hashlib.sha256((root/name).read_bytes()).hexdigest()[:12]
             self.assertIn(('/site-assets/'+name+'?v='+revision).encode(),home.data)
         self.assertIn(b'id="copy-status"',home.data)
+        self.assertIn(b'/compose.starter.yaml',home.data)
+        self.assertNotIn(b'service_completed_successfully',home.data)
         with client.get('/site-assets/site.js') as response:self.assertEqual(response.status_code,200)
 
     def test_source_redirect_and_compose_download_use_only_public_fixed_targets(self):
@@ -103,6 +105,10 @@ class ProjectSiteTests(unittest.TestCase):
                 self.assertEqual(response.status_code,200);self.assertEqual(response.mimetype,'application/yaml')
                 self.assertIn('attachment;',response.headers['Content-Disposition']);self.assertIn('compose.yaml',response.headers['Content-Disposition'])
                 self.assertEqual(response.data,(Path(__file__).resolve().parents[1]/'compose.yaml').read_bytes())
+            with client.get('/compose.starter.yaml?file=runtime/settings.json') as response:
+                self.assertEqual(response.status_code,200)
+                self.assertEqual(response.mimetype,'application/yaml')
+                self.assertEqual(response.data,(Path(__file__).resolve().parents[1]/'compose.starter.yaml').read_bytes())
             self.assertEqual(client.get('/settings.json').status_code,404)
             self.assertEqual(client.get('/compose.build.yaml').status_code,404)
         with patch.dict(os.environ,{'PROJECT_REPOSITORY_URL':''}):self.assertEqual(create_site().test_client().get('/source').status_code,404)

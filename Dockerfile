@@ -4,13 +4,18 @@ ARG APP_REVISION=unknown
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STORIESONHAND_VERSION=${APP_VERSION} STORIESONHAND_REVISION=${APP_REVISION}
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
+# Docker copies this ownership and mode into new named volumes. Existing mounts
+# replace these paths, so their ownership and contents are not changed.
+RUN install -d -m 0700 -o 1000 -g 1000 /data /testing \
+    && install -m 0400 -o 1000 -g 1000 /dev/null /data/.volume-ready \
+    && install -m 0400 -o 1000 -g 1000 /dev/null /testing/.volume-ready
 COPY requirements.txt requirements-server.txt ./
 RUN pip install --no-cache-dir -r requirements-server.txt
 COPY storiesonhand_core ./storiesonhand_core
 COPY storiesonhand_web ./storiesonhand_web
 COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md /app/legal/
 COPY licenses ./licenses
-COPY Dockerfile compose.yaml compose.build.yaml compose.public.example.yaml compose.libraries.example.yaml .env.example .dockerignore README.md LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md SECURITY.md CONTRIBUTING.md PUBLIC_RELEASE.md REPLACEMENT_REVIEW.md DEVELOPMENT_STATUS.md source-provenance.json ./
+COPY Dockerfile compose.yaml compose.starter.yaml compose.build.yaml compose.public.example.yaml compose.libraries.example.yaml .env.example .dockerignore README.md LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md SECURITY.md CONTRIBUTING.md PUBLIC_RELEASE.md REPLACEMENT_REVIEW.md DEVELOPMENT_STATUS.md source-provenance.json ./
 COPY scripts ./scripts
 COPY tests ./tests
 COPY docs ./docs

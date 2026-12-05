@@ -297,22 +297,23 @@ prebuilt AMD64 or ARM64 image; you do not compile the source.
 
 The starter uses `latest` with `pull_policy: always` for the current public beta.
 The app displays **Beta** beside its installed version. The optional `beta` tag
-is reserved for experimental previews. Replace `latest` on both `image:` lines
+is reserved for experimental previews. Replace `latest` on the `image:` line
 with a numbered release such as `0.2.4-beta.10` to stay on that build. Moving
 channel names are not stability guarantees. Instance settings also show the
 installed revision.
 
 ```sh
-curl -fL https://storiesonhand.com/compose.yaml -o compose.yaml
+curl -fL https://storiesonhand.com/compose.starter.yaml -o compose.yaml
 docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt
 ```
 
-For a new installation, open the browser guide and use the one-time code in
-private `data/setup-code.txt`. See **Guided first launch** below. The default bind is local-only. Remote access needs
+For a new installation, open the browser guide and enter the one-time code.
+The default bind is local-only. Remote access needs
 HTTPS at your configured public address, usually through an HTTPS reverse proxy
 with an appropriate private connection and bind address. Changing the bind alone
 does not provide HTTPS; plain HTTP setup is limited to localhost/127.0.0.1.
-The starter keeps `./config`, `./data` and `./testing` beside the Compose file.
+The starter keeps app data and test imports in two Docker-managed volumes.
 It shows two editable media mounts: completed downloads at `/downloads` and the library parent at `/library`. Category folders are managed inside the app.
 Change the host paths and uncomment the media lines you need only after setup;
 keep existing media/download sources read-only and review import destinations.
@@ -330,12 +331,10 @@ backup you choose before maintenance; the application does not create one for yo
 
 ## Guided first launch
 
-Start a fresh installation with `docker compose up -d`, then open
-`http://localhost:18187` (or your HTTPS address). The automatic initializer prepares
-private storage and exits. Open the private `data/setup-code.txt` file beside your
-Compose file and enter its one-time code in the browser. It is never printed to
-logs. Choose an administrator username/password; the code is consumed after the
-administrator is created.
+Open `http://localhost:18187` (or your HTTPS address) and enter the one-time
+code from the command above. With the alternate host-folder Compose, the code
+is also in private `data/setup-code.txt` beside the Compose file. It is never
+printed to logs and stops working once you create the administrator.
 
 The guide then walks through media-server sign-ins, download clients/catalogs,
 library folders, readers/default library grants, request language and a final
