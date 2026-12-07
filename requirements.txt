@@ -3,5 +3,5 @@ requests==2.34.2
 defusedxml==0.7.1
 cryptography==50.0.0
 Pillow==13.0.0
-regex==2026.11.25
+regex==2026.12.2
 pywebpush==2.5.0
