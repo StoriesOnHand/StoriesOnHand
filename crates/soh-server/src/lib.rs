@@ -5,3 +5,4 @@ pub mod auth_routes;
 pub mod admin_routes;
 pub mod connections_routes;
 pub mod local_invitation_routes;
+pub mod policy_routes;

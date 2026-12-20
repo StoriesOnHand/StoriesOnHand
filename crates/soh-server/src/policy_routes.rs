@@ -1,0 +1,348 @@
+//! Policy, window and free-shelf routes backed by the ported core modules.
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use soh_core::content_policy::ContentPolicies;
+use soh_core::error::Error;
+use soh_core::request_policy::{self, RpError};
+
+use crate::app::{AppState, SessionCtx};
+use crate::admin_routes::{administrator, json_error, parse_body, principal};
+
+fn rp_response(error: RpError) -> Response {
+    match error {
+        RpError::Invalid(m) => json_error(StatusCode::BAD_REQUEST, &m),
+        RpError::Forbidden(m) => json_error(StatusCode::FORBIDDEN, &m),
+        RpError::Internal(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The requested page or operation is unavailable.",
+        ),
+    }
+}
+
+fn blocking_response(result: Result<Response, Response>) -> Response {
+    match result {
+        Ok(r) | Err(r) => r,
+    }
+}
+
+async fn wait(
+    _state: &Arc<AppState>,
+    work: impl FnOnce() -> Result<Response, Response> + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(r) => blocking_response(r),
+        Err(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The requested page or operation is unavailable.",
+        ),
+    }
+}
+
+/// `GET /api/free-sources`.
+pub async fn free_sources(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let text = query.get("q").cloned().unwrap_or_default();
+    let kind = query.get("kind").cloned().unwrap_or_else(|| "all".to_string());
+    let db = state.db.clone();
+    let q = text.trim().to_string();
+    wait(&state, move || {
+        let rows = match soh_core::free_sources::catalog(&q, &kind) {
+            Ok(rows) => rows,
+            Err(message) => return Err(json_error(StatusCode::BAD_REQUEST, &message)),
+        };
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let blocked = soh_core::community::Community::new(&conn)
+            .blocks()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let policies = ContentPolicies::new(&conn)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let policy = policies
+            .get(user.id)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let mut items = Vec::new();
+        for row in rows {
+            let reference = row.get("ref").and_then(Value::as_str).unwrap_or("");
+            if blocked.contains(reference) {
+                continue;
+            }
+            if policies.permits(&policy, &row).unwrap_or(false) {
+                items.push(row);
+            }
+        }
+        Ok(Json(soh_core::free_sources::response(items)).into_response())
+    })
+    .await
+}
+
+/// `GET /api/request-policy` — the signed-in user's own usage.
+pub async fn own_request_policy(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    wait(&state, move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        match request_policy::usage(&conn, user.id) {
+            Ok(value) => Ok(Json(value).into_response()),
+            Err(e) => Err(rp_response(e)),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/request-policy?userId=`.
+pub async fn admin_request_policy(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let _ = admin;
+    let identity: i64 = query
+        .get("userId")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        if let Err(e) = request_policy::check_scope(&conn, identity) {
+            return Err(rp_response(e));
+        }
+        let imported = soh_core::imported_video_policy::read(&conn, identity)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let has_override: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM request_policy WHERE scope=?",
+                rusqlite::params![identity],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let settings = request_policy::settings(&conn, identity).map_err(rp_response)?;
+        let mut stmt = conn
+            .prepare("SELECT id,display_name FROM gather_user WHERE disabled=0 AND merged_into IS NULL ORDER BY display_name")
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let users: Vec<Value> = stmt
+            .query_map([], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?})))
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        Ok(Json(json!({
+            "importedVideoPolicy": imported,
+            "hasOverride": identity != 0 && has_override.is_some(),
+            "settings": settings,
+            "users": users
+        }))
+        .into_response())
+    })
+    .await
+}
+
+/// `POST /api/admin/request-policy`.
+pub async fn save_request_policy(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let Some(map) = body.as_object() else {
+            return Err(json_error(StatusCode::BAD_REQUEST, "Choose a member policy or the server default."));
+        };
+        let identity = match map.get("userId") {
+            None => 0,
+            Some(Value::Number(n)) => n.as_i64().filter(|v| *v >= 0).ok_or_else(|| {
+                json_error(StatusCode::BAD_REQUEST, "Choose a member policy or the server default.")
+            })?,
+            Some(_) => {
+                return Err(json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Choose a member policy or the server default.",
+                ))
+            }
+        };
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        let special_remove = sorted == ["removeImportedVideoPolicy", "userId"]
+            && map.get("removeImportedVideoPolicy") == Some(&Value::Bool(true))
+            && identity != 0;
+        let special_default = sorted == ["useDefault", "userId"]
+            && map.get("useDefault") == Some(&Value::Bool(true))
+            && identity != 0;
+        let settings_only = sorted == ["settings"];
+        let user_settings = sorted == ["settings", "userId"];
+        if !special_remove && !special_default && !settings_only && !user_settings {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Choose a member policy or the server default.",
+            ));
+        }
+        let settings_value = map.get("settings").cloned().unwrap_or(Value::Null);
+        let outcome: Result<Value, Response> = db
+            .write(|conn| {
+                let still_admin: Option<i64> = conn
+                    .query_row(
+                        "SELECT 1 FROM gather_user WHERE id=? AND is_admin=1 AND disabled=0 AND merged_into IS NULL",
+                        rusqlite::params![admin.id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(Error::Database)?;
+                if still_admin.is_none() {
+                    return Err(Error::Invalid(format!("__RP:403:Administrator access is required.")));
+                }
+                if let Err(e) = request_policy::check_scope(conn, identity) {
+                    return Err(Error::Invalid(format!("__RP:{}:{}", e.status(), e.message())));
+                }
+                if special_remove {
+                    conn.execute("DELETE FROM imported_video_policy WHERE owner_id=?", rusqlite::params![identity])
+                        .map_err(Error::Database)?;
+                    return Ok(json!({"message": "Imported video limits removed. Local request rules still apply."}));
+                }
+                if special_default {
+                    conn.execute("DELETE FROM request_policy WHERE scope=?", rusqlite::params![identity])
+                        .map_err(Error::Database)?;
+                    let settings = request_policy::settings(conn, identity)
+                        .map_err(|e| Error::Invalid(format!("__RP:{}:{}", e.status(), e.message())))?;
+                    return Ok(json!({"settings": settings, "message": "This member now uses the default policy."}));
+                }
+                let saved = request_policy::save(conn, &admin, identity, &settings_value)
+                    .map_err(|e| Error::Invalid(format!("__RP:{}:{}", e.status(), e.message())))?;
+                Ok(json!({"settings": saved, "message": "Request policy saved."}))
+            })
+            .map_err(|e| match e {
+                Error::Invalid(m) if m.starts_with("__RP:") => {
+                    let rest = &m[5..];
+                    let (status, message) = rest.split_once(':').unwrap_or(("400", "Invalid request."));
+                    let code = status.parse().unwrap_or(400);
+                    let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+                    json_error(status, message)
+                }
+                _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."),
+            });
+        match outcome {
+            Ok(value) => Ok(Json(value).into_response()),
+            Err(response) => Err(response),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/movie-window`.
+pub async fn save_movie_window(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let settings = match soh_core::movie_availability::validate(&body) {
+            Ok(s) => s,
+            Err(message) => return Err(json_error(StatusCode::BAD_REQUEST, &message)),
+        };
+        let result = db.write(|conn| {
+            let current = soh_core::movie_availability::policy(conn).map_err(Error::Invalid)?;
+            if settings != current {
+                conn.execute(
+                    "INSERT INTO engine_setting VALUES('movie-window',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    rusqlite::params![serde_json::to_string(&settings).unwrap()],
+                )
+                .map_err(Error::Database)?;
+                let _ = soh_core::release_timing::wake_waiters(conn, Some("window"), None);
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => Ok(Json(json!({"message": "Movie release window saved."})).into_response()),
+            Err(Error::Invalid(m)) => Err(json_error(StatusCode::BAD_REQUEST, &m)),
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/users/<identity>/content-policy`. Reader-library grants are
+/// handled by the reader accounts module; until that lands, requests carrying
+/// `readerLibraries` are refused rather than silently dropped.
+pub async fn save_content_policy(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let mut body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let exists: Option<i64> = {
+            let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+            conn.query_row("SELECT 1 FROM gather_user WHERE id=?", rusqlite::params![identity], |r| r.get(0))
+                .optional()
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?
+        };
+        if exists.is_none() {
+            return Err(json_error(StatusCode::NOT_FOUND, "User not found."));
+        }
+        if let Some(map) = body.as_object_mut() {
+            if map.remove("readerLibraries").is_some() {
+                return Err(json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Reader libraries are not available in this build yet.",
+                ));
+            }
+        }
+        let outcome = db.write(|conn| {
+            let mut policies = ContentPolicies::new(conn).map_err(Error::Invalid)?;
+            let saved = policies
+                .save(identity, &body)
+                .map_err(Error::Invalid)?;
+            soh_core::admin::audit(conn, admin.id, "content-policy-updated", json!({"userId": identity}))?;
+            Ok(saved)
+        });
+        match outcome {
+            Ok(policy) => Ok(Json(json!({
+                "ok": true,
+                "contentPolicy": policy,
+                "message": "Content settings saved. They apply to discovery, requests and files."
+            }))
+            .into_response()),
+            Err(Error::Invalid(m)) => Err(json_error(StatusCode::BAD_REQUEST, &m)),
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}

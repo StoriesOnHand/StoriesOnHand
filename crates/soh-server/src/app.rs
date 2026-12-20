@@ -102,6 +102,21 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/instance",
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
+        .route("/api/free-sources", get(crate::policy_routes::free_sources))
+        .route("/api/request-policy", get(crate::policy_routes::own_request_policy))
+        .route(
+            "/api/admin/request-policy",
+            get(crate::policy_routes::admin_request_policy)
+                .post(crate::policy_routes::save_request_policy),
+        )
+        .route(
+            "/api/admin/movie-window",
+            axum::routing::post(crate::policy_routes::save_movie_window),
+        )
+        .route(
+            "/api/admin/users/{identity}/content-policy",
+            axum::routing::post(crate::policy_routes::save_content_policy),
+        )
         .route("/api/version", get(crate::admin_routes::get_version))
         .route("/api/admin/diagnostics", get(crate::admin_routes::get_diagnostics))
         .route("/api/admin/users", get(crate::admin_routes::admin_users))

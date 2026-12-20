@@ -114,7 +114,7 @@ pub fn settings(conn: &Connection, owner_id: i64) -> Result<Value, RpError> {
     Ok(value)
 }
 
-fn check_scope(conn: &Connection, owner_id: i64) -> Result<(), RpError> {
+pub fn check_scope(conn: &Connection, owner_id: i64) -> Result<(), RpError> {
     if !(0..i64::MAX).contains(&owner_id) {
         return Err(RpError::Invalid("Choose a request policy scope.".to_string()));
     }

@@ -25,6 +25,7 @@ pub mod video_editions;
 pub mod free_sources;
 pub mod movie_availability;
 pub mod catalog_tags;
+pub mod community;
 pub mod password;
 pub mod connections;
 pub mod paths;

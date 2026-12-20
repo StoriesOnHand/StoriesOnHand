@@ -1339,6 +1339,7 @@ dependencies = [
  "http",
  "mime_guess",
  "percent-encoding",
+ "rusqlite",
  "serde",
  "serde_json",
  "soh-core",

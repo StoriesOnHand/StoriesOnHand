@@ -20,11 +20,11 @@ const SIGN_IN_REQUIRED: &str = "Please sign in to Stories on Hand.";
 const ADMIN_REQUIRED: &str = "Only administrators can do that.";
 const GENERIC: &str = "The requested page or operation is unavailable.";
 
-fn json_error(status: StatusCode, message: &str) -> Response {
+pub(crate) fn json_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"message": message}))).into_response()
 }
 
-fn parse_body(bytes: &Bytes) -> Value {
+pub(crate) fn parse_body(bytes: &Bytes) -> Value {
     serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null)
 }
 
@@ -35,7 +35,7 @@ fn error_response(error: Error) -> Response {
     }
 }
 
-async fn principal(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
+pub(crate) async fn principal(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
     let db = state.db.clone();
     let data = ctx.data.clone();
     let result = tokio::task::spawn_blocking(move || auth::load_user(&db, &data))
@@ -48,7 +48,7 @@ async fn principal(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Resp
     }
 }
 
-async fn administrator(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
+pub(crate) async fn administrator(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
     let user = principal(state, ctx).await?;
     let db = state.db.clone();
     let id = user.id;
