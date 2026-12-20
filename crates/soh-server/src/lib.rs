@@ -7,3 +7,4 @@ pub mod connections_routes;
 pub mod local_invitation_routes;
 pub mod policy_routes;
 pub mod catalog_routes;
+pub mod community_routes;

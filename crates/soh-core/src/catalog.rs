@@ -210,7 +210,7 @@ impl Catalog {
         serde_json::from_str(&response.body).map_err(|_| CatalogError::InvalidResponse)
     }
 
-    fn tmdb(&self, path: &str, params: &[(&str, String)]) -> Result<Value, CatalogError> {
+    pub(crate) fn tmdb(&self, path: &str, params: &[(&str, String)]) -> Result<Value, CatalogError> {
         let credential = self.tmdb_key.trim();
         if credential.is_empty() {
             return Err(CatalogError::MissingCredential);
@@ -556,7 +556,7 @@ pub fn is_western_comic(document: &Value) -> bool {
         && subjects.iter().any(|value| COMIC_SUBJECT.is_match(value))
 }
 
-fn normalize_video(row: &Value, forced_kind: Option<&str>) -> Option<Value> {
+pub(crate) fn normalize_video(row: &Value, forced_kind: Option<&str>) -> Option<Value> {
     let source_kind = forced_kind.or_else(|| row.get("media_type").and_then(Value::as_str))?;
     if !matches!(source_kind, "movie" | "tv")
         || row.get("adult").and_then(Value::as_bool).unwrap_or(false)

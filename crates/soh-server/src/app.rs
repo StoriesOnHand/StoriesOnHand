@@ -103,6 +103,29 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route("/api/watchlist", get(crate::community_routes::watchlist))
+        .route(
+            "/api/catalog/{identity}/watchlist",
+            axum::routing::post(crate::community_routes::update_watchlist),
+        )
+        .route("/api/admin/blocklist", get(crate::community_routes::blocklist))
+        .route(
+            "/api/admin/catalog/{identity}/block",
+            axum::routing::post(crate::community_routes::update_block),
+        )
+        .route(
+            "/api/issues",
+            get(crate::community_routes::issues).post(crate::community_routes::create_issue),
+        )
+        .route("/api/issues/{identity}", get(crate::community_routes::issue_detail))
+        .route(
+            "/api/issues/{identity}/comments",
+            axum::routing::post(crate::community_routes::add_comment),
+        )
+        .route(
+            "/api/issues/{identity}/state",
+            axum::routing::post(crate::community_routes::update_issue_state),
+        )
         .route("/api/free-sources", get(crate::policy_routes::free_sources))
         .route("/api/request-policy", get(crate::policy_routes::own_request_policy))
         .route(
