@@ -27,6 +27,7 @@ url.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
 fancy-regex.workspace = true
+roxmltree = "0.20"
 libc = "0.2"
 
 [dev-dependencies]
