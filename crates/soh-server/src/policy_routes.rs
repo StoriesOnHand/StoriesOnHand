@@ -373,6 +373,59 @@ pub async fn decide_request(
     .await
 }
 
+/// `POST /api/admin/folders`.
+pub async fn create_folder(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    save_folder_inner(state, ctx, body, None, StatusCode::CREATED).await
+}
+
+/// `PUT /api/admin/folders/<identity>`.
+pub async fn update_folder(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    save_folder_inner(state, ctx, body, Some(identity), StatusCode::OK).await
+}
+
+async fn save_folder_inner(
+    state: Arc<AppState>,
+    ctx: SessionCtx,
+    body: Bytes,
+    identity: Option<i64>,
+    success: StatusCode,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    let config = (*state.config).clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let setup = soh_core::library_setup::LibrarySetup::new(config);
+        db.write(|conn| {
+            setup
+                .save_folder(conn, &admin, &body, identity)
+                .map_err(|e| Error::Invalid(format!("__LF:{}:{}", e.status(), e.message())))
+        })
+    })
+    .await;
+    match outcome {
+        Ok(Ok(value)) => (success, Json(value)).into_response(),
+        Ok(Err(Error::Invalid(m))) if m.starts_with("__LF:") => {
+            let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid library folder."));
+            let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+            json_error(status, message)
+        }
+        Ok(Err(_)) | Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."),
+    }
+}
+
 /// `GET /api/admin/activity`.
 pub async fn admin_activity(
     State(state): State<Arc<AppState>>,

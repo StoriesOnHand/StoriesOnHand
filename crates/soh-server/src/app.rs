@@ -157,6 +157,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/requests/{identity}/decision",
             axum::routing::post(crate::policy_routes::decide_request),
         )
+        .route(
+            "/api/admin/folders",
+            axum::routing::post(crate::policy_routes::create_folder),
+        )
+        .route(
+            "/api/admin/folders/{identity}",
+            axum::routing::put(crate::policy_routes::update_folder),
+        )
         .route("/api/admin/activity", get(crate::policy_routes::admin_activity))
         .route(
             "/api/admin/activity/{catalog_id}",
