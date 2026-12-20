@@ -92,6 +92,10 @@ pub mod audiobookshelf;
 pub mod web_media;
 pub mod reading_web;
 pub mod video_web_routes;
+pub mod onboarding_ext;
+pub mod reader_formats;
+pub mod audio_subtitle_web;
+pub mod provider_integrations;
 
 pub use config::Config;
 pub use db::Db;
