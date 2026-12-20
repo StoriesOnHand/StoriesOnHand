@@ -1,0 +1,183 @@
+//! Regional movie release windows from TMDB's release-date records.
+//! Mirrors Python `movie_availability.py`.
+use regex::Regex;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+use crate::auth::now_secs;
+
+pub const WINDOWS: [&str; 3] = ["announced", "cinema", "home"];
+
+pub fn validate(value: &Value) -> Result<Value, String> {
+    let error = || "Choose a release window and a two-letter country code.".to_string();
+    let Some(obj) = value.as_object() else { return Err(error()) };
+    if obj.len() != 2 || !obj.contains_key("window") || !obj.contains_key("country") {
+        return Err(error());
+    }
+    let window = match obj.get("window").and_then(Value::as_str) {
+        Some(w) if WINDOWS.contains(&w) => w,
+        _ => return Err("Choose announced, theatrical or home release.".to_string()),
+    };
+    let country = match obj.get("country").and_then(Value::as_str) {
+        Some(c) if Regex::new("^[A-Za-z]{2}$").unwrap().is_match(c) => c.to_ascii_uppercase(),
+        _ => return Err("Enter a two-letter country code such as US or GB.".to_string()),
+    };
+    Ok(json!({"window": window, "country": country}))
+}
+
+pub fn policy(conn: &Connection) -> Result<Value, String> {
+    let raw: Option<String> = conn
+        .query_row("SELECT value FROM engine_setting WHERE key='movie-window'", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match raw {
+        Some(text) => validate(&serde_json::from_str(&text).map_err(|e| e.to_string())?),
+        None => Ok(json!({"window": "announced", "country": "US"})),
+    }
+}
+
+/// Days since 1970-01-01 for a strict YYYY-MM-DD date.
+pub fn parse_day(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let y: i64 = text[0..4].parse().ok()?;
+    let m: i64 = text[5..7].parse().ok()?;
+    let d: i64 = text[8..10].parse().ok()?;
+    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+pub fn today_utc() -> i64 {
+    (now_secs() / 86400.0).floor() as i64
+}
+
+pub fn regional_dates(groups: &Value) -> Value {
+    let mut result: Map<String, Value> = Map::new();
+    let country_re = Regex::new("^[A-Z]{2}$").unwrap();
+    let Some(groups) = groups.as_array() else { return Value::Object(result) };
+    for group in groups {
+        let Some(group) = group.as_object() else { continue };
+        let Some(country) = group.get("iso_3166_1").and_then(Value::as_str) else { continue };
+        if !country_re.is_match(country) {
+            continue;
+        }
+        let entry = result.entry(country.to_string()).or_insert_with(|| json!({}));
+        let Some(records) = group.get("release_dates").and_then(Value::as_array) else { continue };
+        for record in records {
+            let Some(record) = record.as_object() else { continue };
+            let kind = match record.get("type").and_then(Value::as_i64) {
+                Some(k @ (2 | 3 | 4 | 5)) => k,
+                _ => continue,
+            };
+            let Some(raw) = record.get("release_date").and_then(Value::as_str) else { continue };
+            let Some(day) = parse_day(raw.chars().take(10).collect::<String>().as_str()) else { continue };
+            let day_text = raw[..10].to_string();
+            let windows: &[&str] = if kind == 4 || kind == 5 { &["cinema", "home"] } else { &["cinema"] };
+            let map = entry.as_object_mut().unwrap();
+            for window in windows {
+                let earliest = map.get(*window).and_then(Value::as_str).and_then(parse_day);
+                if earliest.is_none_or(|e| day < e) {
+                    map.insert((*window).to_string(), json!(day_text));
+                }
+            }
+        }
+    }
+    Value::Object(result)
+}
+
+pub fn waiting(item: &Value, settings: &Value, today: Option<i64>) -> Option<String> {
+    if item.get("kind").and_then(Value::as_str) != Some("movie")
+        || settings.get("window").and_then(Value::as_str) == Some("announced")
+    {
+        return None;
+    }
+    let country = settings.get("country").and_then(Value::as_str).unwrap_or("US");
+    let window = settings.get("window").and_then(Value::as_str).unwrap_or("cinema");
+    let day = item
+        .get("regionalReleaseDates")
+        .and_then(|r| r.get(country))
+        .and_then(|r| r.get(window))
+        .and_then(Value::as_str);
+    let label = if window == "cinema" { "theatrical or home" } else { "digital or physical" };
+    let Some(day) = day else {
+        return Some(format!("Waiting for a confirmed {label} release date in {country}."));
+    };
+    let Some(released) = parse_day(day) else {
+        return Some(format!("Waiting for a confirmed {label} release date in {country}."));
+    };
+    if released > today.unwrap_or_else(today_utc) {
+        return Some(format!("Waiting for the {label} release in {country} on {day}."));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_policy_and_dates() {
+        assert_eq!(validate(&json!({"window":"home","country":"gb"})).unwrap(), json!({"window":"home","country":"GB"}));
+        assert!(validate(&json!({"window":"announced","country":"USA"})).is_err());
+        assert!(validate(&json!({"window":"dvd","country":"US"})).is_err());
+        assert!(parse_day("2024-02-29").is_some());
+        assert!(parse_day("2023-02-29").is_none());
+        assert_eq!(parse_day("1970-01-01"), Some(0));
+        assert_eq!(parse_day("2024-03-01").unwrap() - parse_day("2024-02-28").unwrap(), 2);
+    }
+
+    #[test]
+    fn regional_dates_pick_earliest_window() {
+        let groups = json!([
+            {"iso_3166_1": "US", "release_dates": [
+                {"type": 4, "release_date": "2024-01-10T00:00:00.000Z"},
+                {"type": 5, "release_date": "2024-01-05T00:00:00.000Z"},
+                {"type": 4, "release_date": "2024-01-20T00:00:00.000Z"},
+                {"type": 3, "release_date": "2024-02-01T00:00:00.000Z"},
+                {"type": 2, "release_date": "2024-02-01T00:00:00.000Z"}
+            ]},
+            {"iso_3166_1": "usa", "release_dates": [{"type": 4, "release_date": "2099-01-01"}]}
+        ]);
+        let got = regional_dates(&groups);
+        assert_eq!(got["US"]["cinema"], "2024-01-05");
+        assert_eq!(got["US"]["home"], "2024-01-05");
+        assert!(got.get("usa").is_none());
+    }
+
+    #[test]
+    fn waiting_reports_confirmed_future_dates() {
+        let item = json!({"kind": "movie", "regionalReleaseDates": {"US": {"cinema": "2024-06-01"}}});
+        let settings = json!({"window": "cinema", "country": "US"});
+        assert_eq!(waiting(&item, &settings, Some(parse_day("2024-05-01").unwrap())).unwrap(), "Waiting for the theatrical or home release in US on 2024-06-01.");
+        assert!(waiting(&item, &settings, Some(parse_day("2024-06-01").unwrap())).is_none());
+        let missing = json!({"kind": "movie"});
+        assert_eq!(waiting(&missing, &settings, None).unwrap(), "Waiting for a confirmed theatrical or home release date in US.");
+        assert!(waiting(&item, &json!({"window": "announced", "country": "US"}), None).is_none());
+    }
+}
