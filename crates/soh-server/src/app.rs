@@ -125,6 +125,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/naming/preview",
             axum::routing::post(crate::policy_routes::preview_naming),
         )
+        .route(
+            "/api/admin/profiles/{identity}/video-policy",
+            axum::routing::post(crate::policy_routes::save_video_policy),
+        )
+        .route(
+            "/api/admin/requests/{identity}/decision",
+            axum::routing::post(crate::policy_routes::decide_request),
+        )
         .route("/api/admin/profiles", get(crate::policy_routes::admin_profiles))
         .route(
             "/api/admin/profiles/defaults",

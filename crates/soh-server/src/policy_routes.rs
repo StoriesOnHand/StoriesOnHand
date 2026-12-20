@@ -292,6 +292,87 @@ pub async fn save_movie_window(
     .await
 }
 
+/// `POST /api/admin/profiles/<identity>/video-policy`.
+pub async fn save_video_policy(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let outcome = db.write(|conn| {
+            let policy = soh_core::quality_policy::save(conn, &admin, identity, &body)
+                .map_err(|e| Error::Invalid(format!("__VF:{}:{}", e.status(), e.message())))?;
+            Ok(policy)
+        });
+        match outcome {
+            Ok(policy) => Ok(Json(json!({
+                "policy": policy,
+                "message": "Video policy saved. Existing copies are kept."
+            }))
+            .into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__VF:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid video policy."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/requests/<identity>/decision`.
+pub async fn decide_request(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let decision = body.get("decision").and_then(Value::as_str).unwrap_or("").to_string();
+    let db = state.db.clone();
+    wait(&state, move || {
+        let outcome = db.write(|conn| {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT catalog_id FROM request WHERE id=?",
+                    rusqlite::params![identity],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(Error::Database)?;
+            if exists.is_none() {
+                return Err(Error::Invalid("__RQ:400:Choose an existing request.".to_string()));
+            }
+            if let Err(e) = request_policy::decide(conn, &user, identity, &decision) {
+                return Err(Error::Invalid(format!("__RQ:{}:{}", e.status(), e.message())));
+            }
+            Ok(())
+        });
+        match outcome {
+            Ok(()) => Ok(Json(json!({"message": if decision == "approved" { "Request approved." } else if decision == "declined" { "Request declined." } else { "Request updated." }})).into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__RQ:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid request."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
 /// `GET /api/admin/naming`.
 pub async fn admin_naming(
     State(state): State<Arc<AppState>>,

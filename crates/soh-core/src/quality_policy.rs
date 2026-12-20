@@ -314,6 +314,71 @@ pub fn baseline(definition: &Value, assessment: &Value) -> Value {
     result
 }
 
+/// Python `quality_policy.save(db, principal, identity, value)`.
+pub fn save(
+    conn: &rusqlite::Connection,
+    principal: &crate::auth::User,
+    identity: i64,
+    value: &Value,
+) -> Result<Value, crate::profiles::ProfileError> {
+    use crate::profiles::ProfileError;
+    use rusqlite::{params, OptionalExtension};
+    if !principal.is_admin {
+        return Err(ProfileError::Forbidden(
+            "Only administrators can change video policies.".to_string(),
+        ));
+    }
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT definition FROM quality_profile WHERE id=?",
+            params![identity],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ProfileError::Internal(e.to_string()))?;
+    let Some(stored) = stored else {
+        return Err(ProfileError::Invalid("Choose a video profile.".to_string()));
+    };
+    let mut definition: Value =
+        serde_json::from_str(&stored).map_err(|e| ProfileError::Internal(e.to_string()))?;
+    let mut effective = value.clone();
+    if let Some(map) = effective.as_object_mut() {
+        if !map.contains_key("corrections") {
+            if let Ok(current) = policy(&definition) {
+                map.insert(
+                    "corrections".to_string(),
+                    current.get("corrections").cloned().unwrap_or(json!("ignore")),
+                );
+            }
+        }
+    }
+    let checked = validate(&effective).map_err(ProfileError::Invalid)?;
+    if checked.get("upgrades").and_then(Value::as_bool) == Some(true) {
+        let has_source = definition.get("source").is_some_and(|v| !v.is_null())
+            && definition.get("source").and_then(Value::as_str) != Some("");
+        let upgrade_allowed = definition
+            .get("profile")
+            .and_then(|p| p.get("upgradeAllowed"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let ready = definition.get("acquisitionReady").and_then(Value::as_bool) == Some(true);
+        if !has_source || !upgrade_allowed || !ready {
+            return Err(ProfileError::Invalid(
+                "Upgrades require an activated guide profile that allows upgrades.".to_string(),
+            ));
+        }
+    }
+    if let Some(obj) = definition.as_object_mut() {
+        obj.insert("videoPolicy".to_string(), checked.clone());
+    }
+    conn.execute(
+        "UPDATE quality_profile SET definition=? WHERE id=?",
+        params![definition.to_string(), identity],
+    )
+    .map_err(|e| ProfileError::Internal(e.to_string()))?;
+    Ok(checked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
