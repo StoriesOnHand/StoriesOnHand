@@ -292,6 +292,93 @@ pub async fn save_movie_window(
     .await
 }
 
+/// `GET /api/admin/profiles`.
+pub async fn admin_profiles(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let db = state.db.clone();
+    wait(&state, move || {
+        let outcome = db.write(|conn| {
+            let profiles = soh_core::profiles::Profiles::new(conn)
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            let items = profiles
+                .all()
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            let defaults = profiles
+                .defaults()
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            let folders = profiles
+                .folders()
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            let downloads = soh_core::auth::jobs_enabled(conn).unwrap_or(false);
+            Ok(json!({
+                "profiles": items,
+                "defaults": defaults,
+                "folders": folders,
+                "downloadsEnabled": downloads,
+                "reading": []
+            }))
+        });
+        match outcome {
+            Ok(value) => Ok(Json(value).into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__PF:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid profile."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/profiles/defaults`.
+pub async fn save_profile_default(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
+        let profile_id = body.get("profileId").and_then(Value::as_i64);
+        let outcome = db.write(|conn| {
+            let profiles = soh_core::profiles::Profiles::new(conn)
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            profiles
+                .set_default(&admin, kind, profile_id.unwrap_or(0))
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            profiles
+                .defaults()
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))
+        });
+        match outcome {
+            Ok(defaults) => Ok(Json(json!({
+                "ok": true,
+                "defaults": defaults,
+                "message": "Default saved. New searches use this profile; existing files are kept."
+            }))
+            .into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__PF:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid profile."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
 /// `POST /api/admin/users/<identity>/content-policy`. Reader-library grants are
 /// handled by the reader accounts module; until that lands, requests carrying
 /// `readerLibraries` are refused rather than silently dropped.
