@@ -358,6 +358,28 @@ pub async fn decide_request(
             if let Err(e) = request_policy::decide(conn, &user, identity, &decision) {
                 return Err(Error::Invalid(format!("__RQ:{}:{}", e.status(), e.message())));
             }
+            if decision == "approved" {
+                if let Ok(Some(metadata)) = conn
+                    .query_row(
+                        "SELECT c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id=?",
+                        rusqlite::params![identity],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                {
+                    if let Ok(mut item) = serde_json::from_str::<Value>(&metadata) {
+                        if let Some(obj) = item.as_object_mut() {
+                            obj.insert("catalogId".into(), json!(exists));
+                        }
+                        let _ = soh_core::engine::enqueue(
+                            conn,
+                            identity,
+                            &item,
+                            &soh_core::engine::EnqueueOptions::default(),
+                        );
+                    }
+                }
+            }
             Ok(())
         });
         match outcome {
