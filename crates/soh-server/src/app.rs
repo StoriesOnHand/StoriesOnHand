@@ -102,6 +102,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/instance",
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
+        .route("/api/search", get(crate::catalog_routes::search))
         .route("/api/free-sources", get(crate::policy_routes::free_sources))
         .route("/api/request-policy", get(crate::policy_routes::own_request_policy))
         .route(

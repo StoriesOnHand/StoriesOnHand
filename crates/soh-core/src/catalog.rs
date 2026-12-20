@@ -1,0 +1,916 @@
+//! Direct TMDB and Open Library catalog adapters used by search.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::{Value, json};
+use thiserror::Error;
+use url::Url;
+
+use crate::catalog_tags::{tmdb_fields, video_destination};
+
+pub const VIDEO_KINDS: [&str; 3] = ["movie", "tv", "anime"];
+pub const READING_KINDS: [&str; 6] = ["book", "audiobook", "manga", "manhwa", "comic", "webtoon"];
+pub const ALL_KINDS: [&str; 9] = [
+    "movie",
+    "tv",
+    "anime",
+    "book",
+    "audiobook",
+    "manga",
+    "manhwa",
+    "comic",
+    "webtoon",
+];
+
+const OPENLIBRARY_FIELDS: &str = "key,title,author_name,cover_i,first_publish_year,subject,ddc,editions,editions.key,editions.title,editions.language,editions.cover_i,editions.isbn";
+
+static WORK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^OL[1-9][0-9]*W$").unwrap());
+static COMIC_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:graphic novels?|comic books?|comic strips?|comics)\b").unwrap()
+});
+static ASIAN_COMIC_SUBJECT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:manga|manhwa|manhua)\b").unwrap());
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CatalogError {
+    #[error("TMDB credential is missing")]
+    MissingCredential,
+    #[error("TMDB credential was rejected")]
+    RejectedCredential,
+    #[error("TMDB is busy")]
+    Busy,
+    #[error("TMDB is unreachable")]
+    Unreachable,
+    #[error("catalog provider is unavailable")]
+    ProviderUnavailable,
+    #[error("catalog provider returned invalid data")]
+    InvalidResponse,
+    #[error("choose a supported media type")]
+    InvalidKind,
+}
+
+impl CatalogError {
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::MissingCredential => Some("tmdb_missing"),
+            Self::RejectedCredential => Some("tmdb_rejected"),
+            Self::Busy => Some("tmdb_busy"),
+            Self::Unreachable => Some("tmdb_unreachable"),
+            Self::ProviderUnavailable | Self::InvalidResponse | Self::InvalidKind => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportError {
+    Unreachable,
+    InvalidResponse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: String,
+}
+
+pub trait CatalogTransport: Send + Sync {
+    fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError>;
+}
+
+#[derive(Default)]
+pub struct UreqTransport;
+
+impl CatalogTransport for UreqTransport {
+    fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout_connect(Duration::from_secs(3))
+            .timeout(Duration::from_secs(8))
+            .build();
+        let mut call = agent
+            .get(&request.url)
+            .set("User-Agent", "Stories on Hand/0.1 private-test catalog");
+        for (name, value) in &request.headers {
+            call = call.set(name, value);
+        }
+        let response = match call.call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(_, response)) => response,
+            Err(ureq::Error::Transport(_)) => return Err(TransportError::Unreachable),
+        };
+        let status = response.status();
+        let body = response
+            .into_string()
+            .map_err(|_| TransportError::InvalidResponse)?;
+        Ok(HttpResponse { status, body })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProviderStatus {
+    pub name: String,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SearchResult {
+    pub items: Vec<Value>,
+    pub providers: Vec<ProviderStatus>,
+}
+
+#[derive(Clone)]
+pub struct Catalog {
+    pub tmdb_key: String,
+    tmdb_base: String,
+    openlibrary_base: String,
+    metadata_language: String,
+    metadata_region: String,
+    transport: Arc<dyn CatalogTransport>,
+}
+
+impl Catalog {
+    pub fn new(tmdb_key: String) -> Self {
+        Self::with_transport(tmdb_key, Arc::new(UreqTransport))
+    }
+
+    pub fn with_transport(tmdb_key: String, transport: Arc<dyn CatalogTransport>) -> Self {
+        Self {
+            tmdb_key,
+            tmdb_base: "https://api.themoviedb.org/3".to_string(),
+            openlibrary_base: "https://openlibrary.org".to_string(),
+            metadata_language: "en-US".to_string(),
+            metadata_region: "US".to_string(),
+            transport,
+        }
+    }
+
+    /// Override provider bases, primarily for a local HTTP test service.
+    pub fn with_http_bases(
+        mut self,
+        tmdb_base: impl Into<String>,
+        openlibrary_base: impl Into<String>,
+    ) -> Self {
+        self.tmdb_base = tmdb_base.into().trim_end_matches('/').to_string();
+        self.openlibrary_base = openlibrary_base.into().trim_end_matches('/').to_string();
+        self
+    }
+
+    pub fn with_http_base(mut self, tmdb_base: impl Into<String>) -> Self {
+        self.tmdb_base = tmdb_base.into().trim_end_matches('/').to_string();
+        self
+    }
+
+    pub fn with_locale(mut self, language: impl Into<String>, region: impl Into<String>) -> Self {
+        self.metadata_language = language.into();
+        self.metadata_region = region.into();
+        self
+    }
+
+    fn get_json(
+        &self,
+        provider: &str,
+        mut url: Url,
+        params: &[(&str, String)],
+        headers: Vec<(String, String)>,
+    ) -> Result<Value, CatalogError> {
+        {
+            let mut pairs = url.query_pairs_mut();
+            for (key, value) in params {
+                pairs.append_pair(key, value);
+            }
+        }
+        let request = HttpRequest {
+            url: url.into(),
+            headers,
+        };
+        let response = self
+            .transport
+            .execute(&request)
+            .map_err(|error| match error {
+                TransportError::Unreachable if provider == "tmdb" => CatalogError::Unreachable,
+                TransportError::Unreachable => CatalogError::ProviderUnavailable,
+                TransportError::InvalidResponse => CatalogError::InvalidResponse,
+            })?;
+        if !(200..300).contains(&response.status) {
+            return Err(map_http_error(provider, response.status));
+        }
+        if response.body.len() > 4_000_000 {
+            return Err(CatalogError::InvalidResponse);
+        }
+        serde_json::from_str(&response.body).map_err(|_| CatalogError::InvalidResponse)
+    }
+
+    fn tmdb(&self, path: &str, params: &[(&str, String)]) -> Result<Value, CatalogError> {
+        let credential = self.tmdb_key.trim();
+        if credential.is_empty() {
+            return Err(CatalogError::MissingCredential);
+        }
+        if credential
+            .bytes()
+            .any(|byte| matches!(byte, b'\r' | b'\n' | b'\0'))
+        {
+            return Err(CatalogError::RejectedCredential);
+        }
+        let bearer_prefix = credential
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "));
+        let (token, bearer) = if bearer_prefix {
+            (credential.get(7..).unwrap_or_default().trim(), true)
+        } else {
+            (credential, credential.matches('.').count() == 2)
+        };
+        if token.is_empty() {
+            return Err(CatalogError::RejectedCredential);
+        }
+        let mut query = vec![
+            ("language", self.metadata_language.clone()),
+            ("region", self.metadata_region.clone()),
+        ];
+        let mut headers = Vec::new();
+        if bearer {
+            headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+        } else {
+            query.push(("api_key", token.to_string()));
+        }
+        query.extend_from_slice(params);
+        let url = Url::parse(&format!(
+            "{}/{}",
+            self.tmdb_base,
+            path.trim_start_matches('/')
+        ))
+        .map_err(|_| CatalogError::Unreachable)?;
+        self.get_json("tmdb", url, &query, headers)
+    }
+
+    pub fn video_search(&self, query: &str, kind: &str) -> Result<Vec<Value>, CatalogError> {
+        if !matches!(kind, "all" | "movie" | "tv" | "anime") {
+            return Err(CatalogError::InvalidKind);
+        }
+        let path = if matches!(kind, "movie" | "tv") {
+            format!("search/{kind}")
+        } else {
+            "search/multi".to_string()
+        };
+        let result = self.tmdb(
+            &path,
+            &[
+                ("query", query.to_string()),
+                ("include_adult", "false".to_string()),
+            ],
+        )?;
+        let forced = matches!(kind, "movie" | "tv").then_some(kind);
+        Ok(result
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| normalize_video(row, forced))
+            .filter(|item| {
+                kind != "anime" || item.get("kind").and_then(Value::as_str) == Some("anime")
+            })
+            .collect())
+    }
+
+    pub fn book_search(&self, query: &str, kind: &str) -> Result<Vec<Value>, CatalogError> {
+        if !matches!(kind, "book" | "audiobook" | "comic") {
+            return Err(CatalogError::InvalidKind);
+        }
+        let query = if kind == "comic" {
+            if query == "subject:comics" {
+                query.to_string()
+            } else {
+                format!("({query}) AND subject:comics")
+            }
+        } else {
+            query.to_string()
+        };
+        let url = Url::parse(&format!("{}/search.json", self.openlibrary_base))
+            .map_err(|_| CatalogError::Unreachable)?;
+        let result = self.get_json(
+            "openlibrary",
+            url,
+            &[
+                ("q", query),
+                ("lang", "en".to_string()),
+                (
+                    "limit",
+                    if kind == "comic" { "48" } else { "24" }.to_string(),
+                ),
+                ("fields", OPENLIBRARY_FIELDS.to_string()),
+            ],
+            Vec::new(),
+        )?;
+        Ok(result
+            .get("docs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|row| kind != "comic" || is_western_comic(row))
+            .filter_map(|row| normalize_book(row, kind))
+            .collect())
+    }
+
+    pub fn search(
+        &self,
+        query: &str,
+        kind: &str,
+        allow_mature: bool,
+        enabled_kinds: Option<&[&str]>,
+    ) -> Result<SearchResult, CatalogError> {
+        if kind != "all" && !ALL_KINDS.contains(&kind) {
+            return Err(CatalogError::InvalidKind);
+        }
+        let enabled: HashSet<&str> = enabled_kinds
+            .map(|kinds| {
+                kinds
+                    .iter()
+                    .copied()
+                    .filter(|value| ALL_KINDS.contains(value))
+                    .collect()
+            })
+            .unwrap_or_else(|| ALL_KINDS.into_iter().collect());
+        if kind != "all" && !enabled.contains(kind) {
+            return Ok(SearchResult {
+                items: Vec::new(),
+                providers: Vec::new(),
+            });
+        }
+        let mut items = Vec::new();
+        let mut providers = Vec::new();
+        if (kind == "all" && enabled.iter().any(|value| VIDEO_KINDS.contains(value)))
+            || VIDEO_KINDS.contains(&kind)
+        {
+            match self.video_search(query, kind) {
+                Ok(rows) => {
+                    items.extend(rows);
+                    providers.push(ProviderStatus {
+                        name: "Movies and shows".to_string(),
+                        available: true,
+                    });
+                }
+                Err(_) => providers.push(ProviderStatus {
+                    name: "Movies and shows".to_string(),
+                    available: false,
+                }),
+            }
+        }
+        if (kind == "all"
+            && enabled
+                .iter()
+                .any(|value| matches!(*value, "book" | "audiobook" | "comic")))
+            || matches!(kind, "book" | "audiobook" | "comic")
+        {
+            let reading_kind = if kind == "all" {
+                ["book", "audiobook", "comic"]
+                    .into_iter()
+                    .find(|value| enabled.contains(value))
+                    .unwrap_or("book")
+            } else {
+                kind
+            };
+            match self.book_search(query, reading_kind) {
+                Ok(rows) => {
+                    items.extend(rows);
+                    providers.push(ProviderStatus {
+                        name: "Books".to_string(),
+                        available: true,
+                    });
+                }
+                Err(_) => providers.push(ProviderStatus {
+                    name: "Books".to_string(),
+                    available: false,
+                }),
+            }
+        }
+        items.retain(|item| {
+            let visible = item
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|value| enabled.contains(value));
+            let mature = item
+                .get("isAdult")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || item
+                    .get("requiresMature")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            visible && (allow_mature || !mature)
+        });
+        Ok(SearchResult {
+            items: interleave_by_kind(items),
+            providers,
+        })
+    }
+}
+
+pub fn map_http_error(provider: &str, status: u16) -> CatalogError {
+    match (provider, status) {
+        ("tmdb", 401 | 403) => CatalogError::RejectedCredential,
+        ("tmdb", 429) => CatalogError::Busy,
+        ("tmdb", 500 | 502 | 503 | 504) => CatalogError::Unreachable,
+        _ => CatalogError::ProviderUnavailable,
+    }
+}
+
+pub fn plain(value: impl AsRef<str>) -> String {
+    let source: String = value.as_ref().chars().take(15_000).collect();
+    let mut text = String::new();
+    let mut chars = source.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '<' {
+            for next in chars.by_ref() {
+                if next == '>' {
+                    break;
+                }
+            }
+            text.push(' ');
+        } else if ch == '&' {
+            let mut entity = String::new();
+            while let Some(&next) = chars.peek() {
+                if next == ';' {
+                    chars.next();
+                    break;
+                }
+                if entity.len() >= 12 || next.is_whitespace() || next == '<' {
+                    entity.clear();
+                    break;
+                }
+                entity.push(next);
+                chars.next();
+            }
+            match decode_entity(&entity) {
+                Some(decoded) => text.push(decoded),
+                None => {
+                    text.push('&');
+                    text.push_str(&entity);
+                    if !entity.is_empty() {
+                        text.push(';');
+                    }
+                }
+            }
+        } else {
+            text.push(ch);
+        }
+    }
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(5_000)
+        .collect()
+}
+
+fn decode_entity(entity: &str) -> Option<char> {
+    match entity {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" | "#39" => Some('\''),
+        "nbsp" => Some(' '),
+        value if value.starts_with("#x") || value.starts_with("#X") => {
+            u32::from_str_radix(&value[2..], 16)
+                .ok()
+                .and_then(char::from_u32)
+        }
+        value if value.starts_with('#') => value[1..].parse::<u32>().ok().and_then(char::from_u32),
+        _ => None,
+    }
+}
+
+pub fn destination(item: &Value) -> String {
+    match item.get("kind").and_then(Value::as_str).unwrap_or("") {
+        "book" => "Books".to_string(),
+        "audiobook" => "Audiobooks".to_string(),
+        "manga" => "Manga".to_string(),
+        "manhwa" => "Manhwa".to_string(),
+        "comic" => "Comics".to_string(),
+        "webtoon" => "Webtoons".to_string(),
+        _ => video_destination(item),
+    }
+}
+
+pub fn r#ref(item: &Value) -> String {
+    format!(
+        "{}:{}:{}",
+        item.get("provider").and_then(Value::as_str).unwrap_or(""),
+        item.get("kind").and_then(Value::as_str).unwrap_or(""),
+        value_as_text(item.get("providerId"))
+    )
+}
+
+pub fn catalog_ref(item: &Value) -> String {
+    r#ref(item)
+}
+
+fn value_as_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(value)) => value.clone(),
+        Some(Value::Number(value)) => value.to_string(),
+        Some(Value::Bool(value)) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn is_western_comic(document: &Value) -> bool {
+    let subjects: Vec<String> = document
+        .get("subject")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.as_str().map(str::to_lowercase))
+        .filter(|value| !value.starts_with("nyt:"))
+        .collect();
+    let classifications: Vec<&str> = document
+        .get("ddc")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .collect();
+    if classifications
+        .iter()
+        .any(|value| value.starts_with("741.5952"))
+        || subjects
+            .iter()
+            .any(|value| ASIAN_COMIC_SUBJECT.is_match(value))
+        || classifications.iter().any(|value| value.starts_with('8'))
+    {
+        return false;
+    }
+    classifications
+        .iter()
+        .any(|value| value.starts_with("741.5"))
+        && subjects.iter().any(|value| COMIC_SUBJECT.is_match(value))
+}
+
+fn normalize_video(row: &Value, forced_kind: Option<&str>) -> Option<Value> {
+    let source_kind = forced_kind.or_else(|| row.get("media_type").and_then(Value::as_str))?;
+    if !matches!(source_kind, "movie" | "tv")
+        || row.get("adult").and_then(Value::as_bool).unwrap_or(false)
+    {
+        return None;
+    }
+    let anime = source_kind == "tv"
+        && row.get("original_language").and_then(Value::as_str) == Some("ja")
+        && row
+            .get("genre_ids")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(16)));
+    let kind = if anime { "anime" } else { source_kind };
+    let id = value_as_text(row.get("id"));
+    if id.is_empty() {
+        return None;
+    }
+    let title = row
+        .get("title")
+        .and_then(Value::as_str)
+        .or_else(|| row.get("name").and_then(Value::as_str))
+        .unwrap_or("Untitled");
+    let date = row
+        .get("release_date")
+        .and_then(Value::as_str)
+        .or_else(|| row.get("first_air_date").and_then(Value::as_str))
+        .unwrap_or("");
+    let year: String = date.chars().take(4).collect();
+    let cover = row
+        .get("poster_path")
+        .and_then(Value::as_str)
+        .map(|path| format!("https://image.tmdb.org/t/p/w342{path}"));
+    let backdrop = row
+        .get("backdrop_path")
+        .and_then(Value::as_str)
+        .map(|path| format!("https://image.tmdb.org/t/p/w1280{path}"));
+    let mut aliases = Vec::new();
+    for field in ["original_title", "original_name"] {
+        if let Some(value) = row.get(field).and_then(Value::as_str) {
+            if !aliases.iter().any(|current| current == value) {
+                aliases.push(value.to_string());
+            }
+        }
+    }
+    let item = json!({
+        "provider":"tmdb", "providerId":id, "kind":kind, "title":title, "year":year,
+        "cover":cover, "backdrop":backdrop, "description":plain(row.get("overview").and_then(Value::as_str).unwrap_or("")),
+        "rating":row.get("vote_average").and_then(Value::as_f64).unwrap_or(0.0),
+        "language":row.get("original_language").cloned().unwrap_or(Value::Null),
+        "genreIds":row.get("genre_ids").cloned().unwrap_or_else(|| json!([])),
+        "aliases":aliases, "sourceKind":source_kind
+    });
+    let mut item = tmdb_fields(&item, row, false);
+    let reference = r#ref(&item);
+    let target = destination(&item);
+    let object = item.as_object_mut()?;
+    object.insert("ref".to_string(), json!(reference));
+    object.insert("destination".to_string(), json!(target));
+    Some(item)
+}
+
+fn normalize_book(row: &Value, kind: &str) -> Option<Value> {
+    let identity = row
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .strip_prefix("/works/")
+        .unwrap_or_else(|| row.get("key").and_then(Value::as_str).unwrap_or(""));
+    if !WORK_ID.is_match(identity) {
+        return None;
+    }
+    let editions = row
+        .get("editions")
+        .and_then(|value| value.get("docs"))
+        .and_then(Value::as_array);
+    let edition = editions.and_then(|items| {
+        items.iter().find(|item| {
+            item.get("language")
+                .and_then(Value::as_array)
+                .is_some_and(|values| values.iter().any(|value| value.as_str() == Some("eng")))
+        })
+    });
+    let title = edition
+        .and_then(|item| item.get("title"))
+        .and_then(Value::as_str)
+        .or_else(|| row.get("title").and_then(Value::as_str))
+        .unwrap_or("Untitled");
+    let cover = edition
+        .and_then(|item| item.get("cover_i"))
+        .and_then(Value::as_i64)
+        .or_else(|| row.get("cover_i").and_then(Value::as_i64));
+    let authors = array_strings(row.get("author_name"), 5);
+    let subjects = array_strings(row.get("subject"), 40);
+    let isbns = edition
+        .map(|item| array_strings(item.get("isbn"), 4))
+        .unwrap_or_default();
+    let year = row
+        .get("first_publish_year")
+        .map(|value| value_as_text(Some(value)))
+        .unwrap_or_default();
+    let edition_id = edition
+        .and_then(|item| item.get("key"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut aliases = Vec::new();
+    for value in [
+        row.get("title").and_then(Value::as_str),
+        edition
+            .and_then(|item| item.get("title"))
+            .and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if value != title && !aliases.iter().any(|current| current == value) {
+            aliases.push(value.to_string());
+        }
+    }
+    let mut item = json!({
+        "provider":"openlibrary", "providerId":identity, "kind":kind, "title":title,
+        "authors":authors, "year":year, "cover":cover.map(|id| format!("https://covers.openlibrary.org/b/id/{id}-M.jpg")),
+        "description":"", "rating":0, "language":"en", "subjects":subjects,
+        "editionId":edition_id, "isbn":isbns, "aliases":aliases
+    });
+    let reference = r#ref(&item);
+    let target = destination(&item);
+    let object = item.as_object_mut()?;
+    object.insert("ref".to_string(), json!(reference));
+    object.insert("destination".to_string(), json!(target));
+    Some(item)
+}
+
+fn array_strings(value: Option<&Value>, limit: usize) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .take(limit)
+        .map(str::to_string)
+        .collect()
+}
+
+fn interleave_by_kind(items: Vec<Value>) -> Vec<Value> {
+    let mut order = Vec::<String>::new();
+    let mut groups = Vec::<VecDeque<Value>>::new();
+    for item in items {
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let index = order
+            .iter()
+            .position(|value| value == &kind)
+            .unwrap_or_else(|| {
+                order.push(kind);
+                groups.push(VecDeque::new());
+                groups.len() - 1
+            });
+        groups[index].push_back(item);
+    }
+    let mut result = Vec::new();
+    while groups.iter().any(|group| !group.is_empty()) {
+        for group in &mut groups {
+            if let Some(item) = group.pop_front() {
+                result.push(item);
+            }
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct FixtureTransport {
+        responses: Mutex<Vec<Result<HttpResponse, TransportError>>>,
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+
+    impl FixtureTransport {
+        fn from_json(value: serde_json::Value) -> Self {
+            Self {
+                responses: Mutex::new(vec![Ok(HttpResponse {
+                    status: 200,
+                    body: value.to_string(),
+                })]),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CatalogTransport for FixtureTransport {
+        fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request.clone());
+            self.responses.lock().unwrap().remove(0)
+        }
+    }
+
+    #[test]
+    fn helpers_match_catalog_contract() {
+        assert_eq!(
+            plain("<p>Hello <b>world</b> &amp; friends</p>"),
+            "Hello world & friends"
+        );
+        assert_eq!(plain("a   b\n c"), "a b c");
+        let book = json!({"provider":"openlibrary","providerId":"OL1W","kind":"book"});
+        assert_eq!(destination(&book), "Books");
+        assert_eq!(catalog_ref(&book), "openlibrary:book:OL1W");
+        assert_eq!(destination(&json!({"kind":"anime"})), "Anime");
+    }
+
+    #[test]
+    fn tmdb_fixture_normalizes_movie_and_filters_adult() {
+        let transport = Arc::new(FixtureTransport::from_json(json!({"results":[
+            {"id":11,"media_type":"movie","title":"Arrival","original_title":"L'Arrivée","release_date":"2016-11-11","poster_path":"/p.jpg","backdrop_path":"/b.jpg","overview":"<b>First contact</b>","vote_average":7.6,"original_language":"en","genre_ids":[18,878],"adult":false,"origin_country":["US"]},
+            {"id":12,"media_type":"movie","title":"Hidden","adult":true}
+        ]})));
+        let catalog = Catalog::with_transport("v3-key".into(), transport.clone());
+        let rows = catalog.video_search("arrival", "all").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["provider"], "tmdb");
+        assert_eq!(rows[0]["providerId"], "11");
+        assert_eq!(rows[0]["kind"], "movie");
+        assert_eq!(rows[0]["cover"], "https://image.tmdb.org/t/p/w342/p.jpg");
+        assert_eq!(rows[0]["description"], "First contact");
+        assert_eq!(rows[0]["genreIds"], json!([18, 878]));
+        assert_eq!(rows[0]["originCountries"], json!(["US"]));
+        assert_eq!(rows[0]["aliases"], json!(["L'Arrivée"]));
+        assert_eq!(rows[0]["ref"], "tmdb:movie:11");
+        let request = transport.requests.lock().unwrap()[0].clone();
+        assert!(request.url.contains("/search/multi"));
+        assert!(request.url.contains("api_key=v3-key"));
+        assert!(request.url.contains("include_adult=false"));
+    }
+
+    #[test]
+    fn tmdb_bearer_and_anime_normalization_match_python() {
+        let transport = Arc::new(FixtureTransport::from_json(json!({"results":[
+            {"id":7,"media_type":"tv","name":"Anime","first_air_date":"2020-01-01","original_language":"ja","genre_ids":[16],"adult":false},
+            {"id":8,"media_type":"tv","name":"Drama","original_language":"ja","genre_ids":[18],"adult":false}
+        ]})));
+        let catalog = Catalog::with_transport("a.b.c".into(), transport.clone());
+        let rows = catalog.video_search("anime", "anime").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["kind"], "anime");
+        assert_eq!(rows[0]["destination"], "Anime");
+        let request = transport.requests.lock().unwrap()[0].clone();
+        assert_eq!(
+            request
+                .headers
+                .iter()
+                .find(|(k, _)| k == "Authorization")
+                .unwrap()
+                .1,
+            "Bearer a.b.c"
+        );
+        assert!(!request.url.contains("api_key="));
+    }
+
+    #[test]
+    fn openlibrary_fixture_normalizes_books_and_comic_evidence() {
+        let fixture = json!({"docs":[
+            {"key":"/works/OL123W","title":"Novel","author_name":["A"],"first_publish_year":1999,"cover_i":10,"subject":["Fiction"],"editions":{"docs":[{"key":"OL1M","title":"English Novel","language":["eng"],"cover_i":20,"isbn":["1","2"]}]}},
+            {"key":"/works/not-valid","title":"Bad"}
+        ]});
+        let transport = Arc::new(FixtureTransport::from_json(fixture));
+        let catalog = Catalog::with_transport(String::new(), transport.clone());
+        let rows = catalog.book_search("novel", "book").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["provider"], "openlibrary");
+        assert_eq!(rows[0]["providerId"], "OL123W");
+        assert_eq!(rows[0]["title"], "English Novel");
+        assert_eq!(rows[0]["editionId"], "OL1M");
+        assert_eq!(
+            rows[0]["cover"],
+            "https://covers.openlibrary.org/b/id/20-M.jpg"
+        );
+        assert_eq!(rows[0]["destination"], "Books");
+        let request = transport.requests.lock().unwrap()[0].clone();
+        assert!(request.url.contains("openlibrary"));
+        assert!(request.url.contains("fields="));
+    }
+
+    #[test]
+    fn comic_classifier_requires_graphic_class_and_subject() {
+        assert!(is_western_comic(
+            &json!({"ddc":["741.5"],"subject":["Comic books"]})
+        ));
+        assert!(!is_western_comic(
+            &json!({"ddc":["741.5"],"subject":["Manga"]})
+        ));
+        assert!(!is_western_comic(
+            &json!({"ddc":["813.6","741.5"],"subject":["Graphic novels"]})
+        ));
+        assert!(!is_western_comic(&json!({"subject":["Comics"]})));
+    }
+
+    #[test]
+    fn errors_keep_tmdb_unavailable_reasons() {
+        assert_eq!(
+            map_http_error("tmdb", 401),
+            CatalogError::RejectedCredential
+        );
+        assert_eq!(
+            map_http_error("tmdb", 403),
+            CatalogError::RejectedCredential
+        );
+        assert_eq!(map_http_error("tmdb", 429), CatalogError::Busy);
+        assert_eq!(map_http_error("tmdb", 503), CatalogError::Unreachable);
+        assert_eq!(
+            map_http_error("openlibrary", 429),
+            CatalogError::ProviderUnavailable
+        );
+        assert_eq!(CatalogError::ProviderUnavailable.reason(), None);
+        assert_eq!(CatalogError::Unreachable.reason(), Some("tmdb_unreachable"));
+        assert_eq!(
+            Catalog::new(String::new())
+                .video_search("x", "movie")
+                .unwrap_err(),
+            CatalogError::MissingCredential
+        );
+    }
+
+    #[test]
+    fn all_search_interleaves_enabled_kinds_and_reports_providers() {
+        let transport = Arc::new(FixtureTransport {
+            responses: Mutex::new(vec![
+                Ok(HttpResponse {
+                    status: 200,
+                    body:
+                        json!({"results":[{"id":1,"media_type":"movie","title":"M","adult":false}]})
+                            .to_string(),
+                }),
+                Ok(HttpResponse {
+                    status: 200,
+                    body: json!({"docs":[{"key":"/works/OL1W","title":"B"}]}).to_string(),
+                }),
+            ]),
+            requests: Mutex::new(Vec::new()),
+        });
+        let catalog = Catalog::with_transport("key".into(), transport);
+        let result = catalog
+            .search("x", "all", false, Some(&["movie", "book"]))
+            .unwrap();
+        assert_eq!(result.items.len(), 2);
+        assert_eq!(result.items[0]["kind"], "movie");
+        assert_eq!(result.items[1]["kind"], "book");
+        assert_eq!(result.providers.len(), 2);
+        assert!(result.providers.iter().all(|provider| provider.available));
+    }
+}
