@@ -103,6 +103,19 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route(
+            "/api/requests",
+            get(crate::request_routes::list).post(crate::request_routes::create),
+        )
+        .route(
+            "/api/requests/{identity}",
+            get(crate::request_routes::detail).delete(crate::request_routes::cancel),
+        )
+        .route("/api/notifications", get(crate::notification_routes::list))
+        .route(
+            "/api/notifications/read",
+            axum::routing::post(crate::notification_routes::mark_read),
+        )
         .route("/api/watchlist", get(crate::community_routes::watchlist))
         .route(
             "/api/catalog/{identity}/watchlist",

@@ -1,0 +1,420 @@
+//! Request history, creation, detail, and cancellation routes.
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value, json};
+use soh_core::content_policy::ContentPolicies;
+use soh_core::error::Error;
+use soh_core::library::{Library, LibraryError, Principal};
+
+use crate::admin_routes::{json_error, parse_body, principal};
+use crate::app::{AppState, SessionCtx};
+
+const GENERIC: &str = "The requested page or operation is unavailable.";
+
+fn library_response(error: LibraryError) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if status == StatusCode::INTERNAL_SERVER_ERROR {
+        json_error(status, GENERIC)
+    } else {
+        json_error(status, error.message())
+    }
+}
+
+fn write_response(error: Error) -> Response {
+    match error {
+        Error::Invalid(message) if message.starts_with("__LIB:") => {
+            let (status, message) = message[6..].split_once(':').unwrap_or(("500", GENERIC));
+            let status = StatusCode::from_u16(status.parse().unwrap_or(500))
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            json_error(
+                status,
+                if status.is_server_error() {
+                    GENERIC
+                } else {
+                    message
+                },
+            )
+        }
+        _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+async fn wait(work: impl FnOnce() -> Result<Response, Response> + Send + 'static) -> Response {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(response)) | Ok(Err(response)) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+fn core_principal(user: &soh_core::auth::User) -> Result<Principal, Response> {
+    Principal::new(user.id, user.can_request, user.is_admin).map_err(library_response)
+}
+
+fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            [name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+fn downloads_enabled(conn: &Connection) -> bool {
+    soh_core::auth::jobs_enabled(conn).unwrap_or(false)
+}
+
+fn request_item(
+    conn: &Connection,
+    user: &soh_core::auth::User,
+    request_id: i64,
+) -> Result<Option<Value>, Response> {
+    let row: Option<(i64, i64, String, String, String, String, String, String, String, String, Option<String>)> = conn
+        .query_row(
+            "SELECT r.owner_id,r.catalog_id,r.created_at,r.variant,r.edition,c.kind,c.title,c.provider,c.provider_id,c.metadata,u.display_name \
+             FROM request r JOIN catalog c ON c.id=r.catalog_id LEFT JOIN gather_user u ON u.id=r.owner_id WHERE r.id=?",
+            [request_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?)),
+        )
+        .optional()
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let Some((
+        owner_id,
+        catalog_id,
+        created_at,
+        variant,
+        edition,
+        kind,
+        title,
+        provider,
+        provider_id,
+        metadata,
+        owner,
+    )) = row
+    else {
+        return Ok(None);
+    };
+    let metadata: Value = serde_json::from_str(&metadata)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let policies = ContentPolicies::new(conn)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let policy = policies
+        .get(user.id)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    if !policies.permits(&policy, &metadata).unwrap_or(false) {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Content is unavailable for this account",
+        ));
+    }
+    let approval = soh_core::request_policy::state(conn, request_id)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let stored_state = if has_table(conn, "request_state").unwrap_or(false) {
+        conn.query_row(
+            "SELECT state FROM request_state WHERE request_id=?",
+            [request_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap_or(None)
+    } else {
+        None
+    };
+    let state = if approval == "approved" {
+        stored_state.unwrap_or_else(|| "saved".to_string())
+    } else {
+        approval.clone()
+    };
+    let own = owner_id == user.id;
+    let caps = soh_core::auth::capabilities(conn, user)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let can_manage = user.is_admin
+        || own
+        || caps
+            .get("requests.manage")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let mut item = Map::new();
+    item.insert("id".into(), json!(request_id));
+    item.insert("catalogId".into(), json!(catalog_id));
+    item.insert("created_at".into(), json!(created_at));
+    item.insert("requested_at".into(), json!(created_at));
+    item.insert("variant".into(), json!(variant));
+    item.insert("edition".into(), json!(edition));
+    item.insert("kind".into(), json!(kind));
+    item.insert("title".into(), json!(title));
+    item.insert("provider".into(), json!(provider));
+    item.insert("provider_id".into(), json!(provider_id));
+    item.insert(
+        "cover".into(),
+        metadata.get("cover").cloned().unwrap_or(Value::Null),
+    );
+    item.insert(
+        "authors".into(),
+        metadata
+            .get("authors")
+            .cloned()
+            .unwrap_or_else(|| json!([])),
+    );
+    item.insert("state".into(), json!(state));
+    item.insert("ready".into(), json!(0));
+    item.insert("total".into(), json!(0));
+    item.insert("progress".into(), json!(0));
+    item.insert(
+        "message".into(),
+        json!(match approval.as_str() {
+            "pending" => "Waiting for administrator approval.",
+            "declined" => "This request was declined by an administrator.",
+            _ => "Saved to Stories on Hand.",
+        }),
+    );
+    item.insert("canManage".into(), json!(can_manage));
+    item.insert("canOpenFiles".into(), json!(user.is_admin || own));
+    item.insert("canDelete".into(), json!(user.is_admin || own));
+    if user.is_admin {
+        item.insert("owner_id".into(), json!(owner_id));
+        item.insert(
+            "owner".into(),
+            owner.map(Value::String).unwrap_or(Value::Null),
+        );
+    }
+    Ok(Some(Value::Object(item)))
+}
+
+/// `POST /api/requests` for an already cataloged title.
+pub async fn create(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let actor = match core_principal(&user) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some(catalog_id) = body.get("catalogId").and_then(Value::as_i64) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a title from the catalog.");
+    };
+    let manual = match body.get("manual") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return json_error(StatusCode::BAD_REQUEST, "Choose a request mode."),
+    };
+    if manual && !user.is_admin {
+        return json_error(StatusCode::FORBIDDEN, "Only administrators can do that.");
+    }
+    if body.get("options").is_some()
+        || body.get("chapterSelection").is_some()
+        || body.get("seasonSelection").is_some()
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Advanced request options are not available in this build yet.",
+        );
+    }
+    let variant = body
+        .get("variant")
+        .and_then(Value::as_str)
+        .unwrap_or("standard")
+        .to_string();
+    let db = state.db.clone();
+    wait(move || {
+        {
+            let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let exists = conn.query_row("SELECT 1 FROM catalog WHERE id=?", [catalog_id], |_| Ok(()))
+                .optional().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            if exists.is_none() {
+                return Err(json_error(StatusCode::NOT_FOUND, "Search for this title again."));
+            }
+        }
+        let request_id = {
+            // `Library::request` owns its transaction, so use a pooled connection
+            // directly rather than nesting it inside `Db::write`'s transaction.
+            let conn = db
+                .read()
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            Library::new(&conn)
+                .request(&actor, catalog_id, &variant, "any", None, None)
+                .map_err(library_response)?
+        };
+        db.write(|conn| {
+            if has_table(conn, "request_state")? {
+                conn.execute(
+                    "INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING",
+                    [request_id],
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(write_response)?;
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let enabled = downloads_enabled(&conn);
+        let approval = soh_core::request_policy::state(&conn, request_id)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let (status, message) = if approval != "approved" {
+            (approval.clone(), if approval == "pending" { "Waiting for administrator approval." } else { "This request was declined by an administrator." })
+        } else if enabled {
+            ("queued".to_string(), "Request queued. Stories on Hand will search your providers and choose a matching copy.")
+        } else {
+            ("saved".to_string(), "Saved to Stories on Hand. Requests are currently paused.")
+        };
+        Ok((StatusCode::CREATED, Json(json!({
+            "id": request_id, "status": status, "downloadsEnabled": enabled, "message": message
+        }))).into_response())
+    }).await
+}
+
+/// `GET /api/requests`.
+pub async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let kind = query.get("kind").filter(|v| !v.is_empty()).cloned();
+    if kind
+        .as_deref()
+        .is_some_and(|kind| !soh_core::library::KINDS.contains(&kind))
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a media type.");
+    }
+    let owner = match query.get("owner") {
+        None => None,
+        Some(value) if user.is_admin => match value.parse::<i64>() {
+            Ok(value) if value > 0 => Some(value),
+            _ => return json_error(StatusCode::BAD_REQUEST, "Choose a valid request owner."),
+        },
+        Some(_) => {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Only administrators can filter other users.",
+            );
+        }
+    };
+    let all = query.get("scope").is_some_and(|value| value == "all") || owner.is_some();
+    let db = state.db.clone();
+    wait(move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let can_view_all = if all {
+            soh_core::auth::capabilities(&conn, &user).ok()
+                .and_then(|caps| caps.get("requests.view").and_then(Value::as_bool)).unwrap_or(false)
+        } else { false };
+        let owner_filter = if all && can_view_all { owner } else { Some(user.id) };
+        let mut stmt = conn.prepare(
+            "SELECT r.id FROM request r JOIN catalog c ON c.id=r.catalog_id \
+             WHERE (? IS NULL OR r.owner_id=?) AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) \
+             ORDER BY r.created_at DESC,r.id DESC"
+        ).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let ids = stmt.query_map(params![owner_filter, owner_filter, kind, kind, kind], |row| row.get::<_, i64>(0))
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let mut items = Vec::new();
+        for id in ids {
+            if let Some(item) = request_item(&conn, &user, id.map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?)? {
+                items.push(item);
+            }
+        }
+        let mut response = json!({"items": items, "collections": [], "downloadsEnabled": downloads_enabled(&conn)});
+        if user.is_admin {
+            let mut requesters = conn.prepare("SELECT DISTINCT u.id,u.display_name FROM gather_user u JOIN request r ON r.owner_id=u.id ORDER BY u.display_name COLLATE NOCASE")
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let rows = requesters.query_map([], |row| Ok(json!({"id": row.get::<_, i64>(0)?, "name": row.get::<_, String>(1)?})))
+                .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            response["requesters"] = json!(rows);
+        }
+        Ok(Json(response).into_response())
+    }).await
+}
+
+/// `GET /api/requests/{identity}`.
+pub async fn detail(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    wait(move || {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let owner: Option<i64> = conn
+            .query_row(
+                "SELECT owner_id FROM request WHERE id=?",
+                [identity],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let Some(owner) = owner else {
+            return Err(json_error(StatusCode::NOT_FOUND, "Request not found."));
+        };
+        if owner != user.id && !user.is_admin {
+            return Err(json_error(
+                StatusCode::FORBIDDEN,
+                "This request belongs to another account.",
+            ));
+        }
+        let item = request_item(&conn, &user, identity)?
+            .ok_or_else(|| json_error(StatusCode::NOT_FOUND, "Request not found."))?;
+        Ok(
+            Json(json!({"item": item, "downloadsEnabled": downloads_enabled(&conn)}))
+                .into_response(),
+        )
+    })
+    .await
+}
+
+/// `DELETE /api/requests/{identity}`.
+pub async fn cancel(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    wait(move || {
+        let outcome = db.write(|conn| {
+            let owner: Option<i64> = conn.query_row("SELECT owner_id FROM request WHERE id=?", [identity], |row| row.get(0)).optional()?;
+            let Some(owner) = owner else {
+                return Err(Error::Invalid("__LIB:404:Request not found.".into()));
+            };
+            if owner != user.id && !user.is_admin {
+                return Err(Error::Invalid("__LIB:403:This request belongs to another account.".into()));
+            }
+            request_item(conn, &user, identity)
+                .map_err(|_| Error::Invalid("__LIB:403:Content is unavailable for this account".into()))?;
+            if has_table(conn, "request_state")? {
+                conn.execute("DELETE FROM request_state WHERE request_id=?", [identity])?;
+            }
+            conn.execute("DELETE FROM request WHERE id=?", [identity])?;
+            Ok(())
+        });
+        outcome.map_err(write_response)?;
+        Ok(Json(json!({
+            "ok": true,
+            "message": "Request removed from Stories on Hand. Library files and active downloads were kept."
+        })).into_response())
+    }).await
+}

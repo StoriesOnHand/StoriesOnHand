@@ -51,6 +51,8 @@ pub mod discover;
 pub mod library_setup;
 pub mod migration;
 pub mod arr_migration;
+pub mod engine;
+pub mod collections;
 pub mod password;
 pub mod connections;
 pub mod paths;

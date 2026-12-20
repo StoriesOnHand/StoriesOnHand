@@ -8,3 +8,5 @@ pub mod local_invitation_routes;
 pub mod policy_routes;
 pub mod catalog_routes;
 pub mod community_routes;
+pub mod request_routes;
+pub mod notification_routes;
