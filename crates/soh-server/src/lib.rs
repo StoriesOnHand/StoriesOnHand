@@ -12,3 +12,5 @@ pub mod request_routes;
 pub mod notification_routes;
 pub mod collection_routes;
 pub mod operations_routes;
+pub mod library_routes;
+pub mod subtitle_routes;

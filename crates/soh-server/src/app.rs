@@ -103,6 +103,30 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route("/api/library", get(crate::library_routes::browse))
+        .route("/api/catalog/{identity}", get(crate::library_routes::detail))
+        .route(
+            "/api/admin/subtitles/settings",
+            get(crate::subtitle_routes::settings).post(crate::subtitle_routes::save_settings),
+        )
+        .route(
+            "/api/admin/catalog/{identity}/subtitles/preferences",
+            get(crate::subtitle_routes::title_preferences)
+                .post(crate::subtitle_routes::save_title_preferences),
+        )
+        .route(
+            "/api/admin/subtitles/folders/{folder_id}",
+            axum::routing::post(crate::subtitle_routes::save_folder),
+        )
+        .route("/api/admin/subtitles", get(crate::subtitle_routes::jobs))
+        .route(
+            "/api/admin/catalog/{identity}/subtitles/scan",
+            axum::routing::post(crate::subtitle_routes::scan),
+        )
+        .route(
+            "/api/admin/subtitles/{identity}/{action}",
+            axum::routing::post(crate::subtitle_routes::action),
+        )
         .route(
             "/api/wanted/missing",
             get(crate::operations_routes::wanted_missing),

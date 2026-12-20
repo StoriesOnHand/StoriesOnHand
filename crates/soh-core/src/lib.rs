@@ -66,6 +66,7 @@ pub mod reading_bundle;
 pub mod release_feed;
 pub mod book_reader;
 pub mod native_reading;
+pub mod reader_accounts;
 pub mod password;
 pub mod connections;
 pub mod paths;
