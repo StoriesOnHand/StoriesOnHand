@@ -807,7 +807,7 @@ pub fn instance_describe(config: &Config) -> Value {
 /// `InstanceSettings.save(principal, body)`.
 pub fn save_instance(config: &Config, actor: &User, body: &Value) -> Result<Value> {
     if !actor.is_admin {
-        return Err(Error::Invalid(
+        return Err(Error::Forbidden(
             "Only administrators can change instance settings.".into(),
         ));
     }

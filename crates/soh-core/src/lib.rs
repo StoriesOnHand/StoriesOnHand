@@ -83,6 +83,12 @@ pub mod acquisition_jobs;
 pub mod custom_formats;
 pub mod services;
 pub mod session;
+pub mod web_settings;
+pub mod settings_ext;
+pub mod diagnostics;
+pub mod webpush;
+pub mod notification_settings;
+pub mod audiobookshelf;
 
 pub use config::Config;
 pub use db::Db;

@@ -24,6 +24,16 @@ pub enum Error {
 }
 
 impl Error {
+    /// HTTP status for user-facing core errors.
+    pub fn status(&self) -> u16 {
+        match self {
+            Error::Invalid(_) | Error::Json(_) | Error::Config(_) => 400,
+            Error::Forbidden(_) => 403,
+            Error::Service(_) => 503,
+            Error::Database(_) | Error::Pool(_) | Error::Io(_) | Error::Crypto(_) => 500,
+        }
+    }
+
     /// Stable diagnostic code used by the diagnostics store.
     pub fn code(&self) -> &'static str {
         match self {
