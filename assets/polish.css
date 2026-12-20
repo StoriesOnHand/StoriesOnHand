@@ -1,0 +1,56 @@
+/* Clean neutral refresh: calmer slate surfaces, quieter borders, clearer hierarchy.
+   Loaded last so it tunes the existing theme without changing layout or markup. */
+:root {
+  --bg: #0d1016;
+  --surface: #151a22;
+  --surface2: #1c222c;
+  --line: #262d39;
+  --text: #e9edf5;
+  --muted: #96a0b3;
+  --purple: #93a4ff;
+  --accent: #5a78f0;
+  --green: #6fd3a0;
+  --radius: 14px;
+}
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+.topbar { background: rgba(11, 14, 20, .88); border-bottom-color: var(--line); }
+.sidebar { border-right-color: var(--line); }
+.nav-link { border-radius: 10px; color: #a9b2c4; }
+.nav-link:hover { background: rgba(255, 255, 255, .045); color: #fff; }
+.nav-link.active { background: rgba(90, 120, 240, .14); color: #c3cfff; }
+.nav-link.active .icon { color: #93a4ff; }
+.global-search { background: #171c25; border-color: #2b3341; border-radius: 12px; }
+.global-search:focus-within { border-color: #4a63c8; box-shadow: 0 0 0 3px rgba(90, 120, 240, .16); }
+input, select { border-radius: 10px; border-color: #2b3341; background: #10141b; }
+input:focus, select:focus { border-color: #4a63c8; box-shadow: 0 0 0 3px rgba(90, 120, 240, .15); outline: none; }
+.primary { background: var(--accent); border-radius: 10px; box-shadow: none; }
+.primary:hover { background: #6d89ff; }
+.secondary { background: #1a2029; border-color: #303949; border-radius: 10px; }
+.secondary:hover { background: #222a36; border-color: #3d4860; }
+.settings-shortcut, .setting-card, .profile-card, .connection-card, .user-card, .panel-body, .setup-panel {
+  border-color: var(--line); border-radius: 12px;
+}
+.settings-shortcut:hover { border-color: #4a63c8; background: #171d27; }
+.chip { border-color: #2b3341; background: #131821; border-radius: 999px; color: #a9b2c4; }
+.chip:hover { border-color: #46506a; color: #fff; }
+.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.poster { border-radius: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.media-card:hover .poster { transform: translateY(-4px); box-shadow: 0 12px 26px rgba(0, 0, 0, .5); outline-color: rgba(147, 164, 255, .6); }
+.media-kind { background: rgba(12, 15, 22, .82); border-radius: 6px; letter-spacing: .3px; }
+.destination { font-weight: 600; letter-spacing: .1px; }
+.notice { background: rgba(90, 120, 240, .08); border-color: rgba(90, 120, 240, .28); color: #b9c4e6; border-radius: 12px; }
+.request-row { border-radius: 12px; background: var(--surface); }
+.status { border-radius: 999px; padding: 5px 10px; font-weight: 600; }
+.settings-tabs a.active { color: #c3cfff; border-color: var(--accent); background: rgba(90, 120, 240, .12); }
+dialog { background: #151a22; border-color: #2c3444; border-radius: 16px; box-shadow: 0 32px 90px rgba(0, 0, 0, .65); }
+dialog::backdrop { background: rgba(5, 8, 14, .78); backdrop-filter: blur(8px); }
+.close-dialog { background: #222a36; border-radius: 10px; }
+.hero { border-radius: 18px; background: #171d27; }
+.hero:after { background: linear-gradient(90deg, rgba(11, 14, 20, .96) 0%, rgba(13, 17, 24, .82) 32%, rgba(13, 17, 24, .18) 86%), linear-gradient(0deg, rgba(11, 14, 20, .78), transparent 68%); }
+.scrollbar-thin, .card-row { scrollbar-color: #323a4b transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: #2b3341; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: #3a4458; background-clip: padding-box; }
+*::-webkit-scrollbar-track { background: transparent; }
+.mobile-nav { background: rgba(11, 14, 20, .94); border-top-color: var(--line); }
+.toast { background: #1d2430; border-color: #3d4a6a; border-radius: 12px; }
