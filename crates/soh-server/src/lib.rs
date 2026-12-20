@@ -11,3 +11,4 @@ pub mod community_routes;
 pub mod request_routes;
 pub mod notification_routes;
 pub mod collection_routes;
+pub mod operations_routes;

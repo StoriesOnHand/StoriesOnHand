@@ -104,6 +104,38 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/search", get(crate::catalog_routes::search))
         .route(
+            "/api/wanted/missing",
+            get(crate::operations_routes::wanted_missing),
+        )
+        .route(
+            "/api/wanted/cutoff",
+            get(crate::operations_routes::wanted_cutoff),
+        )
+        .route(
+            "/api/wanted/search",
+            axum::routing::post(crate::operations_routes::wanted_search),
+        )
+        .route(
+            "/api/admin/jobs/{identity}/{operation}",
+            axum::routing::post(crate::operations_routes::job_operation),
+        )
+        .route(
+            "/api/admin/library/inventory",
+            get(crate::operations_routes::inventory_status),
+        )
+        .route(
+            "/api/admin/library/recycle-bin",
+            get(crate::operations_routes::recycle_list),
+        )
+        .route(
+            "/api/admin/library/recycle-bin/policy",
+            axum::routing::post(crate::operations_routes::recycle_policy),
+        )
+        .route(
+            "/api/admin/library/recycle-bin/{identity}/{operation}",
+            axum::routing::post(crate::operations_routes::recycle_operation),
+        )
+        .route(
             "/api/catalog/{identity}/collections",
             get(crate::collection_routes::options),
         )
