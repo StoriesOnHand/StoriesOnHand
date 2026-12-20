@@ -104,6 +104,26 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/search", get(crate::catalog_routes::search))
         .route(
+            "/api/catalog/{identity}/collections",
+            get(crate::collection_routes::options),
+        )
+        .route(
+            "/api/catalog/{identity}/collections/preview",
+            get(crate::collection_routes::preview),
+        )
+        .route(
+            "/api/catalog/{identity}/collections/request",
+            axum::routing::post(crate::collection_routes::request),
+        )
+        .route(
+            "/api/collection-requests/{identity}",
+            axum::routing::delete(crate::collection_routes::delete_request),
+        )
+        .route(
+            "/api/collection-requests/{identity}/monitor",
+            axum::routing::post(crate::collection_routes::monitor),
+        )
+        .route(
             "/api/requests",
             get(crate::request_routes::list).post(crate::request_routes::create),
         )
