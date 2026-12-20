@@ -292,6 +292,87 @@ pub async fn save_movie_window(
     .await
 }
 
+/// `GET /api/admin/naming`.
+pub async fn admin_naming(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let db = state.db.clone();
+    wait(&state, move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let naming = match soh_core::naming::Naming::new(&conn) {
+            Ok(n) => n,
+            Err(m) => return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, &m)),
+        };
+        let settings = naming.get().map_err(|m| json_error(StatusCode::BAD_REQUEST, &m))?;
+        let preview = soh_core::naming::preview(Some(&settings)).map_err(|m| json_error(StatusCode::BAD_REQUEST, &m))?;
+        let tokens: serde_json::Map<String, Value> = soh_core::naming::TOKENS
+            .iter()
+            .map(|(k, v)| (k.to_string(), json!(v)))
+            .collect();
+        Ok(Json(json!({"settings": settings, "preview": preview, "tokens": tokens})).into_response())
+    })
+    .await
+}
+
+/// `POST /api/admin/naming/preview`.
+pub async fn preview_naming(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let body = parse_body(&body);
+    let body = if body.is_null() { json!({}) } else { body };
+    wait(&state, move || match soh_core::naming::preview(Some(&body)) {
+        Ok(preview) => Ok(Json(preview).into_response()),
+        Err(m) => Err(json_error(StatusCode::BAD_REQUEST, &m)),
+    })
+    .await
+}
+
+/// `POST /api/admin/naming`.
+pub async fn save_naming(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let body = if body.is_null() { json!({}) } else { body };
+    let db = state.db.clone();
+    wait(&state, move || {
+        let outcome = db.write(|conn| {
+            let naming = soh_core::naming::Naming::new(conn).map_err(Error::Invalid)?;
+            let saved = naming.save(&admin, &body).map_err(Error::Invalid)?;
+            let preview = soh_core::naming::preview(Some(&saved)).map_err(Error::Invalid)?;
+            Ok((saved, preview))
+        });
+        match outcome {
+            Ok((settings, preview)) => Ok(Json(json!({
+                "settings": settings,
+                "preview": preview,
+                "message": "Naming saved for new imports. Existing files and seeding sources are kept."
+            }))
+            .into_response()),
+            Err(Error::Invalid(m)) => {
+                let status = if m.contains("Only administrators") { StatusCode::FORBIDDEN } else { StatusCode::BAD_REQUEST };
+                Err(json_error(status, &m))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
 /// `GET /api/admin/profiles`.
 pub async fn admin_profiles(
     State(state): State<Arc<AppState>>,

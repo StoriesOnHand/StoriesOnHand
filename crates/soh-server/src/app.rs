@@ -117,6 +117,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/users/{identity}/content-policy",
             axum::routing::post(crate::policy_routes::save_content_policy),
         )
+        .route(
+            "/api/admin/naming",
+            get(crate::policy_routes::admin_naming).post(crate::policy_routes::save_naming),
+        )
+        .route(
+            "/api/admin/naming/preview",
+            axum::routing::post(crate::policy_routes::preview_naming),
+        )
         .route("/api/admin/profiles", get(crate::policy_routes::admin_profiles))
         .route(
             "/api/admin/profiles/defaults",
