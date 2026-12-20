@@ -1,0 +1,32 @@
+[package]
+name = "soh-core"
+description = "Stories on Hand core: config, SQLite access, cryptography and Flask-compatible session cookies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+r2d2.workspace = true
+r2d2_sqlite.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+base64.workspace = true
+flate2.workspace = true
+fernet.workspace = true
+scrypt.workspace = true
+pbkdf2.workspace = true
+subtle.workspace = true
+rand.workspace = true
+ureq.workspace = true
+url.workspace = true
+regex.workspace = true
+unicode-normalization.workspace = true
+fancy-regex.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,159 @@
+# Status — 2026-12-20
+
+Scope locked by owner: full suite minus music; Rust (see `docs/ARCHITECTURE.md`);
+downloaders connection-only; parity checklist and milestones M1–M11 in
+`docs/PARITY.md`. Python reference: 28.8k lines, 408 routes, 120 tables,
+143 test files. M0 below is complete; current milestone is **M1 (auth &
+session lifecycle)**.
+
+## Verified now
+
+- `cargo test --workspace`: 25 core unit tests + 12 HTTP integration tests +
+  7 M1 auth integration tests (`tests/m1_auth.rs`) pass — 44 total.
+- `scripts/smoke.sh`: server starts against a synthetic DB; `/health` 200 JSON
+  with CSP/nosniff/DENY/same-origin/permissions headers and `no-store`;
+  `/settings` serves `index.html`; unknown `/api/*` returns the exact Python
+  JSON 404 message; `/assets/app.js` 286 225 bytes; CSRF-less POST → 403;
+  untrusted Host → 400; graceful SIGTERM shutdown.
+- Compatibility vectors confirmed against the live Python runtime
+  (`docker exec storiesonhand python`): derived session key
+  `c05b25fe…cee8d2c`, deterministic cookie at ts 1700000000 ending
+  `.ZVPxAA.fPwCK-T3GI3-YVwOlT6flczy_H8`, Flask-issued cookie decodes, Python
+  scrypt/pbkdf2 hashes verify, Werkzeug implicit PBKDF2 default is 1 000 000.
+- Fernet crate switched to pure-Rust `rustcrypto` feature (no OpenSSL system
+  dependency).
+- `serde_json` built with `preserve_order` so session JSON key order matches
+  Flask's insertion order (needed for byte-identical cookies).
+
+## M1 auth + session lifecycle — implemented (2026-12-20)
+
+- `soh-core/src/auth.rs`: the compatibility layer ported from the Python
+  reference. `load_user()` reproduces `session.clear()` semantics (invalid
+  identity → None), owner sessions (`sha256("storiesonhand-owner-session\0"+t)`,
+  7-day expiry), local reader sessions (43-char tokens, SHA-256 digests,
+  `BEGIN IMMEDIATE` login recheck, expired/disabled/merged users rejected),
+  Werkzeug hash verification, `capabilities()` over the 6 `user_privilege`
+  keys, `content_policy` defaults/visibleKinds, `visible-media-types`,
+  `onboarding-complete`, `Jobs.enabled()` (`engine_setting['enabled']=='true'`),
+  public reader URL validation, and redacted `instance.enc` public settings
+  (`name`, `welcome` only).
+- `soh-server/src/auth_routes.rs`: `GET /api/session`, `POST /api/login`,
+  `POST /api/logout` matching the Flask contract (anonymous shape, provider
+  list, fresh CSRF on cleared sessions, `downloadsEnabled`, `setupRequired`,
+  `sharedLibrary`, `readingLibraries`, `nativeReadingSources`,
+  `contentPolicy`, `visibleMediaKinds`, `instance`). Login accepts the owner
+  account (case-insensitive username) or a local reader; 15-minute sliding
+  limits of 10/user/IP and 30/IP; proxy-hop-aware client IP from
+  `proxyHops`/`trustedProxyCidrs`; logout deletes owner/local/media sessions
+  rows and clears the cookie.
+- Logout revokes rows server-side, so replaying an old cookie returns 401.
+
+## Not done (current scope boundary)
+
+- No routes yet for Arr integrations, discovery/requests, libraries,
+  downloads, settings/connections, subtitles, jobs, or migrations.
+- Live Python app untouched: no restart, no container swap, no data written.
+- Rust server is not packaged into the Docker image yet.
+
+## Next milestones
+
+- M1 auth + session lifecycle: `/api/session`, login/logout, owner + reader
+  accounts, first-run setup, `/api/config`, account settings, session rotation —
+  reusing `password.rs` and `session.rs`, with cookie `Set-Cookie` on login.
+- M2 settings/connections: instance settings store, connections CRUD with
+  Fernet round-trip tests against Python-encrypted fixtures, service connection
+  tests, notification test endpoints.
+- M3 Arr replacement core: Radarr/Sonarr/Prowlarr clients, discovery/search,
+  request submission, queue/history, wanted/missing, calendar.
+- M4 libraries + reader: book/audiobook/comic catalogue, reader session,
+  progress, offline downloads.
+- M5 admin/ops: backups, recycle bin, diagnostics, scheduler/background jobs,
+  webpush, migration of existing `gather.sqlite3`.
+- M6 hardening + UI polish pass, browser tests, parallel run alongside Flask,
+  then cutover with rollback path.
+
+## Test gaps to close
+
+- Fernet store fixtures encrypted by Python and decrypted in Rust (only key
+  derivation is covered so far).
+- Full HTTP behavior diff against the live Flask app route-by-route
+  (`docs/routes.json`, 332 routes, 1487 Python test functions).
+- Browser/e2e tests of the reused frontend against the Rust API.
+
+## Progress 2026-12-20 (later)
+
+- Verified Python Fernet connections.enc compatibility both directions:
+  Rust loads a Python-encrypted store (unit test) and Python decrypts a
+  Rust-encrypted store (`roundtrip_probe::rust_encrypted_roundtrip`, ignored
+  diagnostic; temp fixture removed). `cargo test -p soh-core`: 41 passed.
+- Added `soh-core/src/services.rs` — port of `Services.health` targets/probes
+  (SABnzbd, qBittorrent, Prowlarr, library services) using ureq, with
+  Python-matching row order and default messages.
+- Added `GET /api/admin/connections` (admin-only, 20s cache in `AppState`)
+  and aligned `POST /api/admin/connections/<key>` responses:
+  `{ok, message:"Connection saved and verified.", items}`; error mapping
+  ValueError→400 message, PermissionError→403 generic, ServiceError→422 message.
+- `Error::Service` added (`service.failed` code); connections verify failures use it.
+- `cargo check -p soh-core -p soh-server` clean except unused `api_not_found`.
+
+Still unported: discovery/search/catalog, requests, acquisition engine
+(`storiesonhand_core/acquisition.py` Jobs/assess), notifications/issues,
+Arr migration, readers/audiobookshelf/comics, static UI rewiring, packaging.
+Python remains the live deployment; Rust is not deployed or live-verified.
+
+## Policy core batch — 2026-12-20 12:38 CST
+
+Pure-logic parity modules ported into `soh-core` (each with unit tests):
+
+- `quality_policy.rs` — profile validation/policy, `limits`, `better`,
+  `can_improve`, `baseline`.
+- `video_revisions.rs` — corrected-release (`PROPER`/`REPACK`) evidence.
+- `languages.rs` — language normalisation, browser `Accept-Language`,
+  release language evidence, `assess_language`, `verify_streams`.
+- `indexer_flags.rs` — Prowlarr names → Radarr/Sonarr flag masks.
+- `release_timing.rs` — delay validation, per-protocol age hold/evaluate,
+  `acquisition_timing_wait` hold/wake.
+- `release_management.rs` — fingerprints, blocks, history record/prune,
+  `review_block`.
+- `custom_formats.rs` — rule validation, quality resolution, custom format
+  scoring/evaluation with backtrack limits and an 80 ms deadline.
+
+Verified: `cargo test --workspace` → 64 core + 12 HTTP + 7 M1 + 5 M2 = 88
+passing tests (1 ignored). No live service or data touched. Next ports:
+`acquisition.rs` (`normalize`, `assess`, `Jobs`), `reading_identity.rs`,
+`season_packs.py`/`request_options.py` helpers, then Prowlarr feed adapter
+(`release_feed.py`).
+
+## Acquisition core batch — 2026-12-20 13:03 CST
+
+Ported into `soh-core` (unit-tested):
+
+- `reading_identity.rs` — `person_matches`/`person_parts`, `author_in_release`
+  (Chebyshev token-window candidates), EPUB/audiobook `assess_reading` with
+  series, language, safety and score evidence. Fixed candidate window to match
+  Python slice `tokens[i-length:i+1]`.
+- `acquisition.rs` — `now`, `normalize` (NFKD ASCII casefold), `assess`:
+  strict title/alias/year/edition/episode/series-number identity before
+  preference; chapters protocol; custom-format profile path with `arrOrder`,
+  size cap and 80 ms evaluation deadline; legacy movie/episode fallbacks;
+  quality size `limits`; corrected-release evidence; release timing hold;
+  language assessment; book/audiobook reading evidence. Early video identity
+  rejection returns the narrow Python payload. Integral scores serialise as
+  integers like Python `round()`.
+- `acquisition_jobs.rs` — `Jobs` DB-backed methods: download preference,
+  engine enabled, release feed flag, `reject` with failure recording,
+  `record_release`/`releases` (fingerprint upsert), `choices` (eligible /
+  selectable / protocol-first vs `arrOrder` ranking, failed/blocked flags,
+  `decision` with basis), `summary` (pack-aware state/progress/message),
+  `transfers` (episode/chapter/season-pack labels, percent clamp, fresh ETA),
+  `detach`, `update_in_transaction` (grabbed/imported history hooks and
+  transfer estimate). Notification hooks (`notifications.job_event`) and
+  `enqueue` remain unported.
+
+Verified: `cargo test --workspace` → 77 core + 12 HTTP + 7 M1 + 5 M2 = 101
+passing (1 ignored). Python remains live; nothing deployed or restarted.
+
+Next: `season_packs.py`/`request_options.py`/`request_policy.py` then
+`Jobs.enqueue` + notification job events, Prowlarr/Newznab/Torznab feed
+adapter (`release_feed.py`), discovery/search/catalog, requests, migration,
+UI and live verification.

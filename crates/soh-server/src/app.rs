@@ -1,0 +1,480 @@
+//! HTTP layer: routing, session handling, CSRF/Origin enforcement, trusted-host
+//! checks and security headers, mirroring `storiesonhand_web/app.py`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::body::{Body, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::header::{self, HeaderName, HeaderValue};
+use axum::http::{Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use percent_encoding::percent_decode_str;
+use serde_json::{Map, Value, json};
+use soh_core::config::{Config, hostname_only};
+use soh_core::password::constant_time_eq;
+use soh_core::session::{COOKIE_NAME, SessionCodec};
+use soh_core::Db;
+use tower_http::services::ServeDir;
+
+pub const MAX_BODY_BYTES: usize = 65536;
+const GENERIC_ERROR: &str = "The requested page or operation is unavailable.";
+
+/// Per-request session context, parsed once by the guard middleware.
+#[derive(Debug, Clone, Default)]
+pub struct SessionCtx {
+    pub data: Map<String, Value>,
+    /// A cookie was present but failed verification/expiry.
+    pub invalid_cookie: bool,
+}
+
+impl SessionCtx {
+    pub fn str_value(&self, key: &str) -> Option<&str> {
+        self.data.get(key).and_then(Value::as_str)
+    }
+}
+
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub db: Arc<Db>,
+    pub codec: Arc<SessionCodec>,
+    pub assets_dir: PathBuf,
+    pub attempts: tokio::sync::Mutex<crate::auth_routes::Attempts>,
+    pub connections: tokio::sync::Mutex<soh_core::connections::ConnectionSettings>,
+    pub health_cache: tokio::sync::Mutex<Option<(std::time::Instant, Vec<serde_json::Value>)>>,
+}
+
+impl AppState {
+    pub fn new(config: Config, db: Db, assets_dir: PathBuf) -> Arc<AppState> {
+        let codec = SessionCodec::new(&config.session_secret);
+        let connections = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
+            .unwrap_or_else(|error| {
+                eprintln!("connections settings unavailable: {error}");
+                soh_core::connections::ConnectionSettings::empty(&config.raw)
+            });
+        Arc::new(AppState {
+            config: Arc::new(config),
+            db: Arc::new(db),
+            codec: Arc::new(codec),
+            assets_dir,
+            attempts: tokio::sync::Mutex::new(crate::auth_routes::Attempts::default()),
+            connections: tokio::sync::Mutex::new(connections),
+        health_cache: tokio::sync::Mutex::new(None),
+        })
+    }
+
+    /// Encode the session map into the signed `gather_session` cookie.
+    pub fn session_cookie(&self, data: &Map<String, Value>) -> HeaderValue {
+        let encoded = self.codec.encode(data, now_unix());
+        build_session_cookie(self, &encoded, soh_core::session::SESSION_MAX_AGE_SECS)
+    }
+}
+
+pub fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Build the complete application router.
+pub fn router(state: Arc<AppState>) -> Router {
+    let assets = ServeDir::new(state.assets_dir.clone());
+    Router::new()
+        .route("/health", get(health))
+        .route("/api/session", get(crate::auth_routes::get_session))
+        .route("/api/login", axum::routing::post(crate::auth_routes::login))
+        .route("/api/logout", axum::routing::post(crate::auth_routes::logout))
+        .route(
+            "/api/preferences",
+            get(crate::admin_routes::get_preferences).post(crate::admin_routes::save_preferences),
+        )
+        .route("/api/media-types", get(crate::admin_routes::get_media_types))
+        .route(
+            "/api/admin/media-types",
+            axum::routing::put(crate::admin_routes::save_media_types),
+        )
+        .route(
+            "/api/admin/instance",
+            get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
+        )
+        .route("/api/version", get(crate::admin_routes::get_version))
+        .route("/api/admin/diagnostics", get(crate::admin_routes::get_diagnostics))
+        .route("/api/admin/users", get(crate::admin_routes::admin_users))
+        .route(
+            "/api/admin/users/{identity}/access",
+            axum::routing::post(crate::admin_routes::update_access),
+        )
+        .route(
+            "/api/admin/users/{identity}/privileges",
+            axum::routing::post(crate::admin_routes::delegated_access),
+        )
+        .route("/api/admin/privileges", get(crate::admin_routes::privilege_directory))
+        .route(
+            "/api/admin/privileges/bulk",
+            axum::routing::post(crate::admin_routes::bulk_delegated_access),
+        )
+        .route("/api/admin/engine", axum::routing::post(crate::admin_routes::set_engine))
+        .route(
+            "/api/admin/connections",
+            get(crate::connections_routes::health),
+        )
+        .route(
+            "/api/admin/connections/configuration",
+            get(crate::connections_routes::configuration),
+        )
+        .route(
+            "/api/admin/connections/{key}/test",
+            axum::routing::post(crate::connections_routes::test),
+        )
+        .route(
+            "/api/admin/connections/{key}",
+            axum::routing::post(crate::connections_routes::save),
+        )
+        .route(
+            "/api/admin/local-invitations",
+            get(crate::local_invitation_routes::list)
+                .post(crate::local_invitation_routes::invite),
+        )
+        .route(
+            "/api/admin/local-invitations/revoke",
+            axum::routing::post(crate::local_invitation_routes::revoke),
+        )
+        .route(
+            "/api/auth/local-invitation",
+            axum::routing::post(crate::local_invitation_routes::accept),
+        )
+        .nest_service("/assets", assets)
+        .route("/brand-assets/{name}", get(brand_asset))
+        .route("/service-worker.js", get(service_worker))
+        .fallback(fallback)
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .layer(middleware::from_fn_with_state(state.clone(), security_headers))
+        .with_state(state)
+}
+
+async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({"ok": true, "mode": state.config.health_mode()}))
+}
+
+async fn brand_asset(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    const BRAND_ASSETS: &[&str] = &["brand.css", "stories-mark.png", "stories-wordmark.png", "stories-icon.png"];
+    if !BRAND_ASSETS.contains(&name.as_str()) {
+        return json_error(StatusCode::NOT_FOUND, GENERIC_ERROR);
+    }
+    serve_file(&state.assets_dir.join(&name), Some("public, max-age=300")).await
+}
+
+async fn service_worker(State(state): State<Arc<AppState>>) -> Response {
+    let mut response = serve_file(&state.assets_dir.join("service-worker.js"), None).await;
+    if response.status().is_success() {
+        response
+            .headers_mut()
+            .insert("service-worker-allowed", HeaderValue::from_static("/"));
+    }
+    response
+}
+
+async fn serve_file(path: &std::path::Path, cache_control: Option<&'static str>) -> Response {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            let mut response = Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                .body(Body::from(bytes))
+                .unwrap();
+            if let Some(cache) = cache_control {
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            }
+            response
+        }
+        Err(_) => json_error(StatusCode::NOT_FOUND, GENERIC_ERROR),
+    }
+}
+
+/// SPA fallback mirroring the Flask routes: the known page paths serve
+/// `index.html`; unknown API/asset paths return JSON 404; unknown HTML
+/// navigation redirects to `/`; everything else is a JSON 404.
+async fn fallback(State(state): State<Arc<AppState>>, request: Request) -> Response {
+    let path = request.uri().path().to_string();
+    let accept = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let method = request.method().clone();
+    if path.starts_with("/api") || path.starts_with("/assets") {
+        return json_error(StatusCode::NOT_FOUND, GENERIC_ERROR);
+    }
+    if (method == Method::GET || method == Method::HEAD) && is_page_route(&path) {
+        return serve_index(&state).await;
+    }
+    if (method == Method::GET || method == Method::HEAD) && accept.contains("text/html") {
+        return Response::builder()
+            .status(StatusCode::FOUND)
+            .header(header::LOCATION, "/")
+            .body(Body::empty())
+            .unwrap();
+    }
+    json_error(StatusCode::NOT_FOUND, GENERIC_ERROR)
+}
+
+/// Page routes served by the Python `index` view (see `docs/routes.json`).
+fn is_page_route(path: &str) -> bool {
+    const PAGES: &[&str] = &[
+        "/", "/login", "/discover", "/search", "/free", "/charts", "/explore", "/requests",
+        "/library", "/watchlist", "/notifications", "/issues", "/calendar", "/wanted",
+        "/backups", "/lists", "/library-tools", "/setup", "/settings", "/settings/account",
+        "/settings/backups", "/settings/lists", "/settings/updates", "/settings/profiles",
+        "/settings/server", "/settings/policies", "/settings/notification-settings",
+        "/settings/notifications-admin", "/settings/setup", "/settings/libraries",
+        "/settings/recycle-bin", "/settings/subtitles", "/settings/audiobooks",
+        "/settings/users", "/settings/migration", "/settings/arr-migration",
+        "/settings/activity", "/settings/blocklist", "/settings/instance",
+        "/offline-audiobooks/",
+    ];
+    let trimmed = path.trim_end_matches('/');
+    let trimmed = if trimmed.is_empty() { "/" } else { trimmed };
+    if PAGES.contains(&trimmed) {
+        return true;
+    }
+    for prefix in ["/login/", "/discover/"] {
+        if path.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+async fn serve_index(state: &AppState) -> Response {
+    let mut response = serve_file(&state.assets_dir.join("index.html"), None).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn api_not_found() -> Response {
+    json_error(StatusCode::NOT_FOUND, GENERIC_ERROR)
+}
+
+pub fn json_error(status: StatusCode, message: &str) -> Response {
+    let body = json!({ "message": message }).to_string();
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+/// Request guard: trusted host, alias redirect, session parse, Origin + CSRF
+/// + JSON body enforcement for mutating requests.
+async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: Next) -> Response {
+    // Trusted host check (Flask TRUSTED_HOSTS).
+    let host_header = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| request.uri().authority().map(|a| a.to_string()));
+    let host = host_header.as_deref().map(hostname_only).unwrap_or_default();
+    if !state.config.trusted_hostnames().contains(&host) {
+        return json_error(StatusCode::BAD_REQUEST, GENERIC_ERROR);
+    }
+
+    // Alias hosts are redirected to the canonical public URL.
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && host != state.config.public_origin_parts().1
+        && state.config.alias_hostnames().contains(&host)
+    {
+        let path = request.uri().path();
+        if !path.starts_with("/api") && path != "/health" {
+            let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+            let target = format!("{}{}{}", state.config.public_url, path, query);
+            return Response::builder()
+                .status(StatusCode::PERMANENT_REDIRECT)
+                .header(header::LOCATION, target)
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
+
+    // Parse the Flask-compatible session cookie.
+    let mut ctx = SessionCtx::default();
+    let raw_cookie = request
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookies| parse_cookie(cookies, COOKIE_NAME));
+    if let Some(raw) = raw_cookie {
+        match state.codec.decode(&raw, now_unix()) {
+            Some(data) => ctx.data = data,
+            None => ctx.invalid_cookie = true,
+        }
+    }
+
+    let req_path = request.uri().path().to_string();
+    let mut response = if is_mutating(request.method()) {
+        match enforce_mutation(&state, &ctx, &mut request).await {
+            Ok(()) => {
+                request.extensions_mut().insert(ctx.clone());
+                next.run(request).await
+            }
+            Err(response) => response,
+        }
+    } else {
+        request.extensions_mut().insert(ctx.clone());
+        next.run(request).await
+    };
+
+    // Browser clients cache API responses poorly; never let them.
+    if req_path.starts_with("/api") {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    if ctx.invalid_cookie && req_path.starts_with("/api") {
+        let cookie = clear_cookie_header(&state);
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+fn is_mutating(method: &Method) -> bool {
+    !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+async fn enforce_mutation(
+    state: &Arc<AppState>,
+    ctx: &SessionCtx,
+    request: &mut Request,
+) -> std::result::Result<(), Response> {
+    // Origin check (when the browser sent one).
+    if let Some(origin) = request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let origin = origin.trim_end_matches('/');
+        let allowed = state
+            .config
+            .public_origins()
+            .iter()
+            .any(|o| constant_time_eq(o, origin));
+        if !allowed {
+            return Err(json_error(StatusCode::FORBIDDEN, "Please refresh Stories on Hand and try again."));
+        }
+    }
+
+    // CSRF token check against the signed session.
+    let provided = request
+        .headers()
+        .get("x-csrf-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let expected = ctx.str_value("csrf").unwrap_or("");
+    if expected.is_empty() || !constant_time_eq(expected, provided) {
+        return Err(json_error(StatusCode::FORBIDDEN, "Please refresh Stories on Hand and try again."));
+    }
+
+    // JSON content type.
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !is_json_content_type(content_type) {
+        return Err(json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "A JSON request is required."));
+    }
+
+    // Size-limited body read and JSON object validation.
+    let (parts, body) = std::mem::replace(request, Request::new(Body::empty())).into_parts();
+    let bytes = match to_bytes(body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            *request = Request::from_parts(parts, Body::empty());
+            return Err(json_error(StatusCode::PAYLOAD_TOO_LARGE, GENERIC_ERROR));
+        }
+    };
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(_)) => {
+            *request = Request::from_parts(parts, Body::from(bytes));
+            Ok(())
+        }
+        _ => Err(json_error(StatusCode::BAD_REQUEST, "A JSON object is required.")),
+    }
+}
+
+fn is_json_content_type(value: &str) -> bool {
+    let mime = value.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))
+}
+
+fn parse_cookie(header_value: &str, name: &str) -> Option<String> {
+    for part in header_value.split(';') {
+        let part = part.trim();
+        if let Some((key, value)) = part.split_once('=') {
+            if key.trim() == name {
+                return Some(percent_decode_str(value.trim()).decode_utf8_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+pub fn clear_cookie_header(state: &AppState) -> HeaderValue {
+    build_session_cookie(state, "", -1)
+}
+
+fn build_session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
+    let mut cookie = format!("{COOKIE_NAME}={value}; HttpOnly; SameSite=Lax; Path=/");
+    if state.config.cookie_secure() {
+        cookie.push_str("; Secure");
+    }
+    if max_age >= 0 {
+        cookie.push_str(&format!("; Max-Age={max_age}"));
+    } else {
+        cookie.push_str("; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+    HeaderValue::from_str(&cookie).unwrap()
+}
+
+/// Security headers mirroring the Python `after_request` hook.
+async fn security_headers(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_string();
+    let mut response = next.run(request).await;
+    if !path.starts_with("/assets/") && !response.headers().contains_key(header::CACHE_CONTROL) {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        ),
+    );
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    headers.insert(
+        HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+    );
+    if state.config.public_origin_parts().0 == "https" {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=15552000; includeSubDomains"),
+        );
+    }
+    response
+}

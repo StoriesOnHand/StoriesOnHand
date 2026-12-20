@@ -1,0 +1,472 @@
+//! M2 administration routes: preferences, media types, instance settings,
+//! user directory, delegated privileges, engine pause/resume, version and
+//! redacted diagnostics. Mirrors `storiesonhand_web/{app,administration}.py`.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+use soh_core::admin;
+use soh_core::auth::{self, User};
+use soh_core::error::Error;
+
+use crate::app::{AppState, SessionCtx};
+
+const SIGN_IN_REQUIRED: &str = "Please sign in to Stories on Hand.";
+const ADMIN_REQUIRED: &str = "Only administrators can do that.";
+const GENERIC: &str = "The requested page or operation is unavailable.";
+
+fn json_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"message": message}))).into_response()
+}
+
+fn parse_body(bytes: &Bytes) -> Value {
+    serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null)
+}
+
+fn error_response(error: Error) -> Response {
+    match error {
+        Error::Invalid(message) => json_error(StatusCode::BAD_REQUEST, &message),
+        _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+async fn principal(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
+    let db = state.db.clone();
+    let data = ctx.data.clone();
+    let result = tokio::task::spawn_blocking(move || auth::load_user(&db, &data))
+        .await
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    match result {
+        Ok(Some(user)) => Ok(user),
+        Ok(None) => Err(json_error(StatusCode::UNAUTHORIZED, SIGN_IN_REQUIRED)),
+        Err(error) => Err(error_response(error)),
+    }
+}
+
+async fn administrator(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
+    let user = principal(state, ctx).await?;
+    let db = state.db.clone();
+    let id = user.id;
+    let admin = tokio::task::spawn_blocking(move || admin::is_active_admin(&db, id))
+        .await
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    match admin {
+        Ok(true) => Ok(user),
+        Ok(false) => Err(json_error(StatusCode::FORBIDDEN, ADMIN_REQUIRED)),
+        Err(error) => Err(error_response(error)),
+    }
+}
+
+async fn blocking<T, F>(work: F) -> Result<T, Response>
+where
+    T: Send + 'static,
+    F: FnOnce() -> soh_core::Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?
+        .map_err(error_response)
+}
+
+// --- preferences -----------------------------------------------------------
+
+/// `GET /api/preferences`.
+pub async fn get_preferences(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    // `LanguagePreferences.detect`: store the browser language while the user
+    // is on automatic.
+    let header = headers
+        .get("accept-language")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let db = state.db.clone();
+    let id = user.id;
+    let result = blocking(move || {
+        if let Some(detected) = browser_language(&header) {
+            let (should_update, settings) = {
+                let conn = db.read()?;
+                let settings = admin::preferences_settings(&conn, id)?;
+                let automatic = settings
+                    .get("preferredLanguage")
+                    .and_then(Value::as_str)
+                    .map(|p| p == "auto")
+                    .unwrap_or(true);
+                let stored = settings
+                    .get("detectedLanguage")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                (automatic && stored.as_deref() != Some(detected.as_str()), settings)
+            };
+            if should_update {
+                let mut map = settings.as_object().cloned().unwrap_or_default();
+                map.insert("detectedLanguage".into(), Value::String(detected));
+                admin::preferences_save(&db, id, &Value::Object(map))?;
+            }
+        }
+        let conn = db.read()?;
+        admin::preferences_settings(&conn, id)
+    })
+    .await;
+    match result {
+        Ok(settings) => {
+            let mut map = settings.as_object().cloned().unwrap_or_default();
+            let language = map
+                .get("preferredLanguage")
+                .and_then(admin::language_code)
+                .or_else(|| map.get("detectedLanguage").and_then(admin::language_code))
+                .unwrap_or_else(|| "en".to_string());
+            map.insert("requestLanguage".into(), Value::String(language));
+            map.insert("languages".into(), admin::languages_json());
+            Json(Value::Object(map)).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+/// A small Accept-Language parser matching `languages.browser_language`.
+fn browser_language(header: &str) -> Option<String> {
+    let mut candidates: Vec<(String, f32, usize)> = Vec::new();
+    for (index, part) in header.split(',').enumerate() {
+        let mut pieces = part.trim().split(';');
+        let tag = pieces.next().unwrap_or("").trim();
+        if tag.is_empty() || tag == "*" {
+            continue;
+        }
+        let mut quality = 1.0f32;
+        for piece in pieces {
+            if let Some(value) = piece.trim().strip_prefix('q') {
+                if let Some(value) = value.strip_prefix('=') {
+                    quality = value.trim().parse::<f32>().unwrap_or(0.0);
+                }
+            }
+        }
+        if !(0.0..=1.0).contains(&quality) {
+            continue;
+        }
+        if let Some(code) = admin::language_code(&json!(tag)) {
+            candidates.push((code, quality, index));
+        }
+    }
+    candidates.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.2.cmp(&b.2))
+    });
+    candidates
+        .into_iter()
+        .find(|(_, quality, _)| *quality > 0.0)
+        .map(|(code, _, _)| code)
+}
+
+/// `POST /api/preferences`.
+pub async fn save_preferences(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    let id = user.id;
+    match blocking(move || admin::update_preferences(&db, id, &body)).await {
+        Ok(_) => Json(json!({"ok": true, "message": "Preferences saved."})).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `GET /api/media-types`.
+pub async fn get_media_types(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = principal(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    match blocking(move || {
+        let conn = db.read()?;
+        auth::visible_media_kinds(&conn)
+    })
+    .await
+    {
+        Ok(kinds) => Json(json!({
+            "visibleKinds": kinds,
+            "kinds": auth::KINDS,
+            "mediaTypes": kinds,
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `PUT /api/admin/media-types`.
+pub async fn save_media_types(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    match blocking(move || admin::save_media_types(&db, &user, &body)).await {
+        Ok(kinds) => Json(json!({"visibleKinds": kinds, "message": "Media types saved."})).into_response(),
+        Err(response) => response,
+    }
+}
+
+// --- instance + version ----------------------------------------------------
+
+fn release_info() -> Value {
+    let raw = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| "development".into());
+    let version = if !raw.is_empty()
+        && raw.len() <= 80
+        && raw.chars().all(|c| c.is_ascii_alphanumeric() || ".+_-".contains(c))
+    {
+        raw
+    } else {
+        "development".into()
+    };
+    let revision_raw = std::env::var("STORIESONHAND_REVISION").unwrap_or_else(|_| "unknown".into());
+    let revision = if (7..=64).contains(&revision_raw.len())
+        && revision_raw.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        revision_raw
+    } else {
+        "unknown".into()
+    };
+    json!({
+        "version": version,
+        "revision": revision,
+        "stage": "beta",
+        "source": "/api/source",
+        "license": "/license",
+    })
+}
+
+/// `GET /api/version`.
+pub async fn get_version(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = principal(&state, &ctx).await {
+        return response;
+    }
+    Json(release_info()).into_response()
+}
+
+/// `GET /api/admin/instance`.
+pub async fn get_instance(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let config = state.config.clone();
+    match blocking(move || Ok(admin::instance_describe(&config))).await {
+        Ok(settings) => Json(json!({"settings": settings, "release": release_info()})).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/instance`.
+pub async fn save_instance(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let config = state.config.clone();
+    match blocking(move || admin::save_instance(&config, &user, &body)).await {
+        Ok(settings) => Json(json!({
+            "settings": settings,
+            "message": "Instance preferences saved. New catalog requests use these preferences.",
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `GET /api/admin/diagnostics`.
+pub async fn get_diagnostics(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    match blocking(move || admin::diagnostics(&db)).await {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => response,
+    }
+}
+
+// --- user directory + access ----------------------------------------------
+
+/// `GET /api/admin/users`.
+pub async fn admin_users(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    let config = state.config.clone();
+    match blocking(move || admin::admin_users(&db, &config)).await {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/users/<identity>/access`.
+pub async fn update_access(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    match blocking(move || admin::update_access(&db, &user, identity, &body)).await {
+        Ok(()) => Json(json!({"message": "Access updated. Linked server accounts and their passwords are kept."}))
+            .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `GET /api/admin/privileges`.
+pub async fn privilege_directory(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    match blocking(move || admin::privilege_directory(&db)).await {
+        Ok(users) => Json(json!({
+            "users": users,
+            "capabilities": admin::capability_map(),
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/users/<identity>/privileges`.
+pub async fn delegated_access(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let actor = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    match blocking(move || admin::save_privileges_one(&db, &actor, identity, &body)).await {
+        Ok(capabilities) => Json(json!({
+            "capabilities": capabilities,
+            "message": "Delegated access saved. Requester names remain administrator-only.",
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/privileges/bulk`.
+pub async fn bulk_delegated_access(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let actor = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some(map) = body.as_object() else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose members and permission changes.");
+    };
+    if map.len() != 2 || !map.contains_key("userIds") || !map.contains_key("changes") {
+        return json_error(StatusCode::BAD_REQUEST, "Choose members and permission changes.");
+    }
+    let users = map["userIds"].clone();
+    let changes = map["changes"].clone();
+    let db = state.db.clone();
+    match blocking(move || admin::save_privileges(&db, &actor, &users, &changes)).await {
+        Ok(updated) => {
+            let count = updated.as_object().map(|m| m.len()).unwrap_or(0);
+            let members: Vec<Value> = updated
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .map(|(id, caps)| json!({"id": id, "capabilities": caps}))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Json(json!({
+                "members": members,
+                "message": format!("Permissions updated for {count} members."),
+            }))
+            .into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/engine`.
+pub async fn set_engine(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose whether downloads should run.");
+    };
+    let db = state.db.clone();
+    let config = state.config.clone();
+    match blocking(move || admin::set_engine_enabled(&db, &config, enabled)).await {
+        Ok(()) => Json(json!({
+            "enabled": enabled,
+            "message": if enabled { "Downloads resumed." } else { "Downloads paused." },
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}

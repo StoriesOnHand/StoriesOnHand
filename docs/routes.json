@@ -1,0 +1,4092 @@
+[
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/admin/privileges",
+  "methods": [
+   "GET"
+  ],
+  "func": "privilege_directory",
+  "line": 12
+ },
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/privileges",
+  "methods": [
+   "POST"
+  ],
+  "func": "delegated_access",
+  "line": 21
+ },
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/admin/privileges/bulk",
+  "methods": [
+   "POST"
+  ],
+  "func": "bulk_delegated_access",
+  "line": 27
+ },
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/admin/instance",
+  "methods": [
+   "GET"
+  ],
+  "func": "instance_configuration",
+  "line": 37
+ },
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/admin/instance",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_instance",
+  "line": 41
+ },
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/version",
+  "methods": [
+   "GET"
+  ],
+  "func": "build_version",
+  "line": 60
+ },
+ {
+  "module": "administration",
+  "blueprint": "app",
+  "rule": "/api/admin/diagnostics",
+  "methods": [
+   "GET"
+  ],
+  "func": "diagnostics",
+  "line": 64
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/login",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/login/",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/login/<path:legacy>",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/discover",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/discover/",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/discover/<path:legacy>",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/search",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/free",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/charts",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/explore",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/requests",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/library",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/watchlist",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/notifications",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/issues",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/account",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/backups",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/lists",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/updates",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/profiles",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/server",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/policies",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/notification-settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/notifications-admin",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/libraries",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/recycle-bin",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/subtitles",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/audiobooks",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/users",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/migration",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/arr-migration",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/activity",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/blocklist",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/settings/instance",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/calendar",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/wanted",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/backups",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/lists",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/library-tools",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 510
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/offline-audiobooks/",
+  "methods": [
+   "GET"
+  ],
+  "func": "offline_audiobooks",
+  "line": 514
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/offline-audiobooks/worker.js",
+  "methods": [
+   "GET"
+  ],
+  "func": "offline_audiobooks_worker",
+  "line": 526
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/health",
+  "methods": [
+   "GET"
+  ],
+  "func": "health",
+  "line": 530
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/license",
+  "methods": [
+   "GET"
+  ],
+  "func": "license_text",
+  "line": 534
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/source",
+  "methods": [
+   "GET"
+  ],
+  "func": "source_offer",
+  "line": 540
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/disclaimer",
+  "methods": [
+   "GET"
+  ],
+  "func": "disclaimer_text",
+  "line": 547
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/ai-disclosure",
+  "methods": [
+   "GET"
+  ],
+  "func": "disclaimer_text",
+  "line": 547
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/session",
+  "methods": [
+   "GET"
+  ],
+  "func": "get_session",
+  "line": 552
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/login",
+  "methods": [
+   "POST"
+  ],
+  "func": "login",
+  "line": 562
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/logout",
+  "methods": [
+   "POST"
+  ],
+  "func": "logout",
+  "line": 610
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/local-invitations",
+  "methods": [
+   "POST"
+  ],
+  "func": "invite_local_member",
+  "line": 634
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/local-invitations",
+  "methods": [
+   "GET"
+  ],
+  "func": "list_local_invitations",
+  "line": 642
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/local-invitations/revoke",
+  "methods": [
+   "POST"
+  ],
+  "func": "revoke_local_invitation",
+  "line": 650
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/auth/local-invitation",
+  "methods": [
+   "POST"
+  ],
+  "func": "accept_local_invitation",
+  "line": 654
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/auth/media/<provider>",
+  "methods": [
+   "POST"
+  ],
+  "func": "media_login",
+  "line": 660
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/auth/plex/start",
+  "methods": [
+   "POST"
+  ],
+  "func": "plex_start",
+  "line": 667
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/auth/plex/complete",
+  "methods": [
+   "POST"
+  ],
+  "func": "plex_complete",
+  "line": 681
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/free-sources",
+  "methods": [
+   "GET"
+  ],
+  "func": "free_sources",
+  "line": 693
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/free-catalog",
+  "methods": [
+   "GET"
+  ],
+  "func": "free_catalog_search",
+  "line": 701
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/free-catalog/request",
+  "methods": [
+   "POST"
+  ],
+  "func": "request_free_edition",
+  "line": 715
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/search",
+  "methods": [
+   "GET"
+  ],
+  "func": "search",
+  "line": 739
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/discover",
+  "methods": [
+   "GET"
+  ],
+  "func": "discover",
+  "line": 758
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/charts/regions",
+  "methods": [
+   "GET"
+  ],
+  "func": "chart_regions",
+  "line": 814
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/charts",
+  "methods": [
+   "GET"
+  ],
+  "func": "charts",
+  "line": 819
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/feedback",
+  "methods": [
+   "POST"
+  ],
+  "func": "taste_feedback",
+  "line": 833
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>",
+  "methods": [
+   "GET"
+  ],
+  "func": "details",
+  "line": 850
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "catalog_readers",
+  "line": 877
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/book/<edition>/<int:chapter>",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "catalog_book",
+  "line": 908
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/book/<edition>/image/<asset>",
+  "methods": [
+   "GET"
+  ],
+  "func": "catalog_book_image",
+  "line": 932
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/comic/<edition>",
+  "methods": [
+   "GET"
+  ],
+  "func": "catalog_comic",
+  "line": 951
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/comic/<edition>/page/<int:number>",
+  "methods": [
+   "GET"
+  ],
+  "func": "catalog_comic",
+  "line": 951
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/pdf/<edition>",
+  "methods": [
+   "GET"
+  ],
+  "func": "catalog_pdf",
+  "line": 973
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/account/reading-devices",
+  "methods": [
+   "GET",
+   "POST",
+   "DELETE"
+  ],
+  "func": "reading_devices",
+  "line": 1013
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/opds",
+  "methods": [
+   "GET"
+  ],
+  "func": "reading_feed",
+  "line": 1066
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/opds/<int:identity>/<edition>.<extension>",
+  "methods": [
+   "GET"
+  ],
+  "func": "reading_download",
+  "line": 1095
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/seasons",
+  "methods": [
+   "GET"
+  ],
+  "func": "season_preview",
+  "line": 1128
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/episodes/unmonitor",
+  "methods": [
+   "POST"
+  ],
+  "func": "unmonitor_episode",
+  "line": 1153
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/chapters",
+  "methods": [
+   "GET"
+  ],
+  "func": "chapter_preview",
+  "line": 1184
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/cover",
+  "methods": [
+   "GET"
+  ],
+  "func": "reading_cover",
+  "line": 1211
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/collections",
+  "methods": [
+   "GET"
+  ],
+  "func": "collection_options",
+  "line": 1249
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/collections/preview",
+  "methods": [
+   "GET"
+  ],
+  "func": "collection_preview",
+  "line": 1255
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/collections/request",
+  "methods": [
+   "POST"
+  ],
+  "func": "collection_request",
+  "line": 1268
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/collection-requests/<int:identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "delete_collection_request",
+  "line": 1296
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/collection-requests/<int:identity>/monitor",
+  "methods": [
+   "POST"
+  ],
+  "func": "monitor_collection",
+  "line": 1303
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/request-members",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_members",
+  "line": 1315
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/request-for",
+  "methods": [
+   "POST"
+  ],
+  "func": "request_for_member",
+  "line": 1326
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_request",
+  "line": 1349
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests",
+  "methods": [
+   "GET"
+  ],
+  "func": "list_requests",
+  "line": 1417
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/shared",
+  "methods": [
+   "GET"
+  ],
+  "func": "shared_requests",
+  "line": 1486
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/library/inventory",
+  "methods": [
+   "GET"
+  ],
+  "func": "inventory_status",
+  "line": 1520
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/library/inventory/refresh",
+  "methods": [
+   "POST"
+  ],
+  "func": "refresh_inventory",
+  "line": 1525
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/library",
+  "methods": [
+   "GET"
+  ],
+  "func": "owned_library",
+  "line": 1532
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "delete_request",
+  "line": 1545
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/start",
+  "methods": [
+   "POST"
+  ],
+  "func": "start_request",
+  "line": 1556
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/releases",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_releases",
+  "line": 1575
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/reading-edition",
+  "methods": [
+   "POST"
+  ],
+  "func": "request_reading_edition",
+  "line": 1594
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/jobs/<int:identity>/search",
+  "methods": [
+   "POST"
+  ],
+  "func": "search_releases",
+  "line": 1617
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/jobs/<int:identity>/select",
+  "methods": [
+   "POST"
+  ],
+  "func": "select_release",
+  "line": 1634
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/jobs/<int:identity>/recover",
+  "methods": [
+   "POST"
+  ],
+  "func": "recover_submission",
+  "line": 1651
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/files",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_files",
+  "line": 1662
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/history-files/<fingerprint>",
+  "methods": [
+   "GET"
+  ],
+  "func": "download_history_file",
+  "line": 1678
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/files/<int:job_id>/<int:position>",
+  "methods": [
+   "GET"
+  ],
+  "func": "download_file",
+  "line": 1691
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "settings",
+  "line": 1708
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/seerr/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "preview_history",
+  "line": 1723
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/seerr",
+  "methods": [
+   "GET"
+  ],
+  "func": "history_plans",
+  "line": 1729
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/seerr/<plan>/start",
+  "methods": [
+   "POST"
+  ],
+  "func": "import_history",
+  "line": 1734
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/seerr/<plan>",
+  "methods": [
+   "GET"
+  ],
+  "func": "history_status",
+  "line": 1738
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/arr",
+  "methods": [
+   "GET"
+  ],
+  "func": "arr_migration_history",
+  "line": 1742
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/arr/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "arr_migration_preview",
+  "line": 1748
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/migration/arr/<plan>/<any(apply,undo):action>",
+  "methods": [
+   "POST"
+  ],
+  "func": "arr_migration_transition",
+  "line": 1754
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/movie-window",
+  "methods": [
+   "POST"
+  ],
+  "func": "movie_window",
+  "line": 1762
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/release-delays",
+  "methods": [
+   "POST"
+  ],
+  "func": "release_delays",
+  "line": 1775
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/download-preference",
+  "methods": [
+   "POST"
+  ],
+  "func": "download_preference",
+  "line": 1782
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/connections",
+  "methods": [
+   "GET"
+  ],
+  "func": "connections",
+  "line": 1789
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/release-feed",
+  "methods": [
+   "POST"
+  ],
+  "func": "release_feed_control",
+  "line": 1793
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/connections/configuration",
+  "methods": [
+   "GET"
+  ],
+  "func": "connection_configuration",
+  "line": 1801
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/connections/<key>/test",
+  "methods": [
+   "POST"
+  ],
+  "func": "test_connection",
+  "line": 1806
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/connections/<key>",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_connection",
+  "line": 1814
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/engine",
+  "methods": [
+   "POST"
+  ],
+  "func": "engine_control",
+  "line": 1839
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users",
+  "methods": [
+   "GET"
+  ],
+  "func": "all_users",
+  "line": 1853
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/content-policy",
+  "methods": [
+   "POST"
+  ],
+  "func": "content_policy",
+  "line": 1869
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/account/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "own_readers",
+  "line": 1883
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/account/readers/<provider>/credentials",
+  "methods": [
+   "POST"
+  ],
+  "func": "reader_credentials",
+  "line": 1887
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/account/readers/<provider>/link",
+  "methods": [
+   "POST"
+  ],
+  "func": "link_reader",
+  "line": 1893
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/account/readers/<provider>/create",
+  "methods": [
+   "POST"
+  ],
+  "func": "create_reader",
+  "line": 1903
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "reader_configuration",
+  "line": 1908
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/readers/<provider>/defaults",
+  "methods": [
+   "POST"
+  ],
+  "func": "reader_defaults",
+  "line": 1912
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "user_reader_access",
+  "line": 1922
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/readers/<provider>",
+  "methods": [
+   "POST"
+  ],
+  "func": "user_reader_grant",
+  "line": 1928
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/audience",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "title_audience",
+  "line": 1937
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/audience/nfo",
+  "methods": [
+   "GET"
+  ],
+  "func": "audience_nfo",
+  "line": 1964
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/audience/sync/<provider>",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "sync_title_audience",
+  "line": 2023
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/audience/sync/<provider>",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "sync_member_audience",
+  "line": 2027
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/sync",
+  "methods": [
+   "POST"
+  ],
+  "func": "sync_users",
+  "line": 2031
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/merge",
+  "methods": [
+   "POST"
+  ],
+  "func": "merge_users",
+  "line": 2038
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/account/sign-ins",
+  "methods": [
+   "GET"
+  ],
+  "func": "account_signins",
+  "line": 2047
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/watchlist",
+  "methods": [
+   "GET"
+  ],
+  "func": "watchlist",
+  "line": 2057
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/watchlist",
+  "methods": [
+   "POST"
+  ],
+  "func": "watchlist_update",
+  "line": 2065
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/blocklist",
+  "methods": [
+   "GET"
+  ],
+  "func": "blocked_titles",
+  "line": 2073
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/block",
+  "methods": [
+   "POST"
+  ],
+  "func": "block_title",
+  "line": 2079
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/issues",
+  "methods": [
+   "GET"
+  ],
+  "func": "issues",
+  "line": 2093
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/issues",
+  "methods": [
+   "POST"
+  ],
+  "func": "create_issue",
+  "line": 2108
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/issues/<int:identity>",
+  "methods": [
+   "GET"
+  ],
+  "func": "issue_details",
+  "line": 2117
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/issues/<int:identity>/comments",
+  "methods": [
+   "POST"
+  ],
+  "func": "add_issue_comment",
+  "line": 2129
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/issues/<int:identity>/state",
+  "methods": [
+   "POST"
+  ],
+  "func": "issue_state",
+  "line": 2136
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/activity",
+  "methods": [
+   "GET"
+  ],
+  "func": "system_activity",
+  "line": 2143
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/activity/<int:catalog_id>",
+  "methods": [
+   "GET"
+  ],
+  "func": "system_activity_detail",
+  "line": 2154
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/cache/clear",
+  "methods": [
+   "POST"
+  ],
+  "func": "clear_catalog_cache",
+  "line": 2161
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/access",
+  "methods": [
+   "POST"
+  ],
+  "func": "account_access",
+  "line": 2167
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/preferences",
+  "methods": [
+   "GET"
+  ],
+  "func": "get_preferences",
+  "line": 2182
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/media-types",
+  "methods": [
+   "GET"
+  ],
+  "func": "media_types",
+  "line": 2188
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/media-types",
+  "methods": [
+   "PUT"
+  ],
+  "func": "save_media_types",
+  "line": 2192
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/preferences",
+  "methods": [
+   "POST"
+  ],
+  "func": "set_preferences",
+  "line": 2199
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/guides",
+  "methods": [
+   "GET"
+  ],
+  "func": "guide_profiles",
+  "line": 2221
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/guides/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "guide_preview",
+  "line": 2239
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/profiles",
+  "methods": [
+   "GET"
+  ],
+  "func": "list_profiles",
+  "line": 2255
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/profiles/<int:identity>/video-policy",
+  "methods": [
+   "POST"
+  ],
+  "func": "video_profile_policy",
+  "line": 2267
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/request-policy",
+  "methods": [
+   "GET"
+  ],
+  "func": "own_request_policy",
+  "line": 2273
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/request-policy",
+  "methods": [
+   "GET"
+  ],
+  "func": "admin_request_policy",
+  "line": 2279
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/request-policy",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_request_policy",
+  "line": 2288
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/requests/<int:identity>/decision",
+  "methods": [
+   "POST"
+  ],
+  "func": "decide_request",
+  "line": 2315
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/collection-requests/<int:identity>/decision",
+  "methods": [
+   "POST"
+  ],
+  "func": "decide_collection_request",
+  "line": 2331
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/naming",
+  "methods": [
+   "GET"
+  ],
+  "func": "naming_settings",
+  "line": 2350
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/removal-preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "preview_library_removal",
+  "line": 2361
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/remove-library",
+  "methods": [
+   "POST"
+  ],
+  "func": "remove_library_title",
+  "line": 2366
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/resume-acquisition",
+  "methods": [
+   "POST"
+  ],
+  "func": "resume_title_acquisition",
+  "line": 2382
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/naming/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "preview_naming",
+  "line": 2396
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/naming",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_naming",
+  "line": 2401
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/profiles/reading",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_reading_profile",
+  "line": 2407
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/profiles/defaults",
+  "methods": [
+   "POST"
+  ],
+  "func": "profile_defaults",
+  "line": 2415
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/folders",
+  "methods": [
+   "POST"
+  ],
+  "func": "create_folder",
+  "line": 2423
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/folders/<int:identity>",
+  "methods": [
+   "PUT"
+  ],
+  "func": "update_folder",
+  "line": 2428
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/folders/profiles/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "preview_folder_profiles",
+  "line": 2433
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/folders/profiles/apply",
+  "methods": [
+   "POST"
+  ],
+  "func": "apply_folder_profiles",
+  "line": 2439
+ },
+ {
+  "module": "app",
+  "blueprint": "app",
+  "rule": "/api/admin/profiles/import",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_profile_draft",
+  "line": 2445
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/audiobookshelf/books/<identity>/metadata",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "audiobook_metadata",
+  "line": 234
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/catalog/<int:catalog_id>/audiobookshelf/<identity>/progress",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "audiobook_progress",
+  "line": 277
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/catalog/<int:catalog_id>/audiobookshelf/<identity>/progress/native-transfer",
+  "methods": [
+   "POST"
+  ],
+  "func": "transfer_native",
+  "line": 344
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/audiobookshelf",
+  "methods": [
+   "GET"
+  ],
+  "func": "audiobook_status",
+  "line": 378
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/audiobookshelf/settings",
+  "methods": [
+   "POST"
+  ],
+  "func": "audiobook_save",
+  "line": 393
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/audiobookshelf/<action>",
+  "methods": [
+   "POST"
+  ],
+  "func": "audiobook_action",
+  "line": 413
+ },
+ {
+  "module": "audiobookshelf_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/audiobookshelf/books",
+  "methods": [
+   "GET"
+  ],
+  "func": "audiobook_books",
+  "line": 420
+ },
+ {
+  "module": "branding",
+  "blueprint": "routes",
+  "rule": "/brand-assets/<name>",
+  "methods": [
+   "GET"
+  ],
+  "func": "asset",
+  "line": 21
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/move/execute",
+  "methods": [
+   "POST"
+  ],
+  "func": "move_execute",
+  "line": 1143
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/move/<plan_id>",
+  "methods": [
+   "GET"
+  ],
+  "func": "move_status",
+  "line": 1148
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/bulk-import/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "import_preview",
+  "line": 1153
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/bulk-import/execute",
+  "methods": [
+   "POST"
+  ],
+  "func": "import_execute",
+  "line": 1158
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/bulk-import/<batch_id>/<int:ordinal>/choices",
+  "methods": [
+   "GET"
+  ],
+  "func": "reviewed_choices",
+  "line": 1163
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/bulk-import/<batch_id>/<int:ordinal>/match",
+  "methods": [
+   "POST"
+  ],
+  "func": "reviewed_match",
+  "line": 1168
+ },
+ {
+  "module": "bulk_library",
+  "blueprint": "app",
+  "rule": "/api/admin/library/duplicates",
+  "methods": [
+   "GET"
+  ],
+  "func": "duplicates",
+  "line": 1178
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/health",
+  "methods": [
+   "GET"
+  ],
+  "func": "health",
+  "line": 49
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/free-sources",
+  "methods": [
+   "GET"
+  ],
+  "func": "free_sources",
+  "line": 52
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/native-reading",
+  "methods": [
+   "GET"
+  ],
+  "func": "native_reading",
+  "line": 58
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/plex-watchlist",
+  "methods": [
+   "GET"
+  ],
+  "func": "plex_watchlist",
+  "line": 61
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/notifications",
+  "methods": [
+   "GET"
+  ],
+  "func": "notifications",
+  "line": 64
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/notification-settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "notification_settings",
+  "line": 68
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/notification-settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "notification_settings",
+  "line": 68
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/session",
+  "methods": [
+   "GET"
+  ],
+  "func": "session",
+  "line": 75
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/media-types",
+  "methods": [
+   "GET"
+  ],
+  "func": "media_types",
+  "line": 81
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/explore/options",
+  "methods": [
+   "GET"
+  ],
+  "func": "explore_options",
+  "line": 93
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/explore",
+  "methods": [
+   "GET"
+  ],
+  "func": "explore",
+  "line": 96
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/people/<int:identity>",
+  "methods": [
+   "GET"
+  ],
+  "func": "person",
+  "line": 111
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/request-policy",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_policy",
+  "line": 116
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/discover",
+  "methods": [
+   "GET"
+  ],
+  "func": "discover",
+  "line": 123
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/search",
+  "methods": [
+   "GET"
+  ],
+  "func": "discover",
+  "line": 123
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/charts",
+  "methods": [
+   "GET"
+  ],
+  "func": "discover",
+  "line": 123
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>",
+  "methods": [
+   "GET"
+  ],
+  "func": "details",
+  "line": 132
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/cover",
+  "methods": [
+   "GET"
+  ],
+  "func": "cover",
+  "line": 141
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/seasons",
+  "methods": [
+   "GET"
+  ],
+  "func": "seasons",
+  "line": 166
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/episodes",
+  "methods": [
+   "GET"
+  ],
+  "func": "episodes",
+  "line": 170
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/providers",
+  "methods": [
+   "GET"
+  ],
+  "func": "providers",
+  "line": 178
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/chapters",
+  "methods": [
+   "GET"
+  ],
+  "func": "chapters",
+  "line": 184
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/collections",
+  "methods": [
+   "GET"
+  ],
+  "func": "collections",
+  "line": 189
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/catalog/<int:identity>/collections/preview",
+  "methods": [
+   "GET"
+  ],
+  "func": "collection_preview",
+  "line": 193
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/requests",
+  "methods": [
+   "GET"
+  ],
+  "func": "requests_list",
+  "line": 199
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/requests/shared",
+  "methods": [
+   "GET"
+  ],
+  "func": "requests_list",
+  "line": 199
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/releases",
+  "methods": [
+   "GET"
+  ],
+  "func": "demo_releases",
+  "line": 208
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/library",
+  "methods": [
+   "GET"
+  ],
+  "func": "library",
+  "line": 230
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/watchlist",
+  "methods": [
+   "GET"
+  ],
+  "func": "library",
+  "line": 230
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/wanted/missing",
+  "methods": [
+   "GET"
+  ],
+  "func": "wanted",
+  "line": 243
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/wanted/cutoff",
+  "methods": [
+   "GET"
+  ],
+  "func": "wanted",
+  "line": 243
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/calendar",
+  "methods": [
+   "GET"
+  ],
+  "func": "calendar",
+  "line": 257
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/lists",
+  "methods": [
+   "GET"
+  ],
+  "func": "import_lists",
+  "line": 273
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/backups",
+  "methods": [
+   "GET"
+  ],
+  "func": "backups",
+  "line": 278
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/preferences",
+  "methods": [
+   "GET"
+  ],
+  "func": "preferences",
+  "line": 283
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/account/sign-ins",
+  "methods": [
+   "GET"
+  ],
+  "func": "signins",
+  "line": 286
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/account/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "reader_accounts",
+  "line": 291
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "reader_accounts",
+  "line": 291
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/users/<int:identity>/readers",
+  "methods": [
+   "GET"
+  ],
+  "func": "reader_accounts",
+  "line": 291
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "settings",
+  "line": 294
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/instance",
+  "methods": [
+   "GET"
+  ],
+  "func": "instance_settings",
+  "line": 297
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/version",
+  "methods": [
+   "GET"
+  ],
+  "func": "version",
+  "line": 303
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/updates",
+  "methods": [
+   "GET"
+  ],
+  "func": "updates",
+  "line": 308
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/diagnostics",
+  "methods": [
+   "GET"
+  ],
+  "func": "diagnostics",
+  "line": 314
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/problems",
+  "methods": [
+   "GET"
+  ],
+  "func": "problems",
+  "line": 317
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/privileges",
+  "methods": [
+   "GET"
+  ],
+  "func": "privileges",
+  "line": 328
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/request-options",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_options",
+  "line": 335
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/options",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_options",
+  "line": 335
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/activity",
+  "methods": [
+   "GET"
+  ],
+  "func": "activity",
+  "line": 342
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/activity/<int:catalog_id>",
+  "methods": [
+   "GET"
+  ],
+  "func": "activity_detail",
+  "line": 349
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/profiles",
+  "methods": [
+   "GET"
+  ],
+  "func": "profiles",
+  "line": 362
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/guides",
+  "methods": [
+   "GET"
+  ],
+  "func": "guides",
+  "line": 372
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/library/inventory",
+  "methods": [
+   "GET"
+  ],
+  "func": "inventory",
+  "line": 385
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/library/mappings",
+  "methods": [
+   "GET"
+  ],
+  "func": "library_mappings",
+  "line": 388
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/library/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "library_setup",
+  "line": 391
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/library/duplicates",
+  "methods": [
+   "GET"
+  ],
+  "func": "library_duplicates",
+  "line": 397
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/settings/overview",
+  "methods": [
+   "GET"
+  ],
+  "func": "settings_overview",
+  "line": 405
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "setup_guide",
+  "line": 408
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/library/video-policy",
+  "methods": [
+   "GET"
+  ],
+  "func": "video_policy",
+  "line": 414
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/catalog/<int:identity>/managed-copy-requests",
+  "methods": [
+   "GET"
+  ],
+  "func": "managed_copy_requests",
+  "line": 417
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/naming",
+  "methods": [
+   "GET"
+  ],
+  "func": "naming",
+  "line": 420
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/connections",
+  "methods": [
+   "GET"
+  ],
+  "func": "connections",
+  "line": 426
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/connections/configuration",
+  "methods": [
+   "GET"
+  ],
+  "func": "connections",
+  "line": 426
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/users",
+  "methods": [
+   "GET"
+  ],
+  "func": "users",
+  "line": 429
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/issues",
+  "methods": [
+   "GET"
+  ],
+  "func": "empty",
+  "line": 433
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/api/admin/blocklist",
+  "methods": [
+   "GET"
+  ],
+  "func": "empty",
+  "line": 433
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/disclaimer",
+  "methods": [
+   "GET"
+  ],
+  "func": "legal",
+  "line": 438
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/license",
+  "methods": [
+   "GET"
+  ],
+  "func": "legal",
+  "line": 438
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/ai-disclosure",
+  "methods": [
+   "GET"
+  ],
+  "func": "legal",
+  "line": 438
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 444
+ },
+ {
+  "module": "demo",
+  "blueprint": "app",
+  "rule": "/<path:path>",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 444
+ },
+ {
+  "module": "diagnostics",
+  "blueprint": "app",
+  "rule": "/api/admin/problems",
+  "methods": [
+   "GET"
+  ],
+  "func": "recent_problems",
+  "line": 136
+ },
+ {
+  "module": "diagnostics",
+  "blueprint": "app",
+  "rule": "/api/admin/problems/<reference>/review",
+  "methods": [
+   "POST"
+  ],
+  "func": "review_problem",
+  "line": 144
+ },
+ {
+  "module": "episode_numbering",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/numbering",
+  "methods": [
+   "GET"
+  ],
+  "func": "numbering",
+  "line": 64
+ },
+ {
+  "module": "episode_numbering",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/numbering/groups",
+  "methods": [
+   "GET"
+  ],
+  "func": "numbering_groups",
+  "line": 74
+ },
+ {
+  "module": "episode_numbering",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/numbering/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "numbering_preview",
+  "line": 84
+ },
+ {
+  "module": "episode_numbering",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/numbering",
+  "methods": [
+   "POST"
+  ],
+  "func": "numbering_save",
+  "line": 97
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/health",
+  "methods": [
+   "GET"
+  ],
+  "func": "health",
+  "line": 52
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 56
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 56
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/login",
+  "methods": [
+   "GET"
+  ],
+  "func": "index",
+  "line": 56
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/assets/<path:name>",
+  "methods": [
+   "GET"
+  ],
+  "func": "asset",
+  "line": 58
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/api/setup/session",
+  "methods": [
+   "GET"
+  ],
+  "func": "setup_session",
+  "line": 62
+ },
+ {
+  "module": "first_run",
+  "blueprint": "app",
+  "rule": "/api/setup/claim",
+  "methods": [
+   "POST"
+  ],
+  "func": "claim",
+  "line": 66
+ },
+ {
+  "module": "help_pages",
+  "blueprint": "routes",
+  "rule": "/api/help",
+  "methods": [
+   "GET"
+  ],
+  "func": "help_data",
+  "line": 76
+ },
+ {
+  "module": "help_pages",
+  "blueprint": "routes",
+  "rule": "/help",
+  "methods": [
+   "GET"
+  ],
+  "func": "help_page",
+  "line": 80
+ },
+ {
+  "module": "help_pages",
+  "blueprint": "routes",
+  "rule": "/help/",
+  "methods": [
+   "GET"
+  ],
+  "func": "help_page",
+  "line": 80
+ },
+ {
+  "module": "help_pages",
+  "blueprint": "routes",
+  "rule": "/help/guide.md",
+  "methods": [
+   "GET"
+  ],
+  "func": "help_markdown",
+  "line": 84
+ },
+ {
+  "module": "help_pages",
+  "blueprint": "routes",
+  "rule": "/help-assets/<name>",
+  "methods": [
+   "GET"
+  ],
+  "func": "help_asset",
+  "line": 88
+ },
+ {
+  "module": "inventory_settings",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/mappings",
+  "methods": [
+   "GET"
+  ],
+  "func": "settings",
+  "line": 133
+ },
+ {
+  "module": "inventory_settings",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/mappings",
+  "methods": [
+   "POST"
+  ],
+  "func": "save",
+  "line": 136
+ },
+ {
+  "module": "library_setup",
+  "blueprint": "app",
+  "rule": "/api/admin/library/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "setup_status",
+  "line": 329
+ },
+ {
+  "module": "library_setup",
+  "blueprint": "app",
+  "rule": "/api/admin/library/storage",
+  "methods": [
+   "PUT"
+  ],
+  "func": "storage_save",
+  "line": 340
+ },
+ {
+  "module": "library_setup",
+  "blueprint": "app",
+  "rule": "/api/admin/library/setup/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "setup_preview",
+  "line": 343
+ },
+ {
+  "module": "library_setup",
+  "blueprint": "app",
+  "rule": "/api/admin/library/move/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "move_preview",
+  "line": 346
+ },
+ {
+  "module": "library_setup",
+  "blueprint": "app",
+  "rule": "/api/admin/library/setup/apply",
+  "methods": [
+   "POST"
+  ],
+  "func": "setup_apply",
+  "line": 349
+ },
+ {
+  "module": "native_reading_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/native-reading/<int:identity>/migration/preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "migration_preview",
+  "line": 14
+ },
+ {
+  "module": "native_reading_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/native-reading/<int:identity>/migration/apply",
+  "methods": [
+   "POST"
+  ],
+  "func": "migration_apply",
+  "line": 25
+ },
+ {
+  "module": "native_reading_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/native-reading",
+  "methods": [
+   "GET"
+  ],
+  "func": "settings",
+  "line": 31
+ },
+ {
+  "module": "native_reading_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/native-reading",
+  "methods": [
+   "POST"
+  ],
+  "func": "save",
+  "line": 34
+ },
+ {
+  "module": "native_reading_routes",
+  "blueprint": "routes",
+  "rule": "/api/reading-source/resolve",
+  "methods": [
+   "POST"
+  ],
+  "func": "resolve",
+  "line": 55
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/notifications",
+  "methods": [
+   "GET"
+  ],
+  "func": "inbox",
+  "line": 17
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/notifications/read",
+  "methods": [
+   "POST"
+  ],
+  "func": "read",
+  "line": 33
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/notification-settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "describe",
+  "line": 42
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "describe",
+  "line": 42
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/notification-settings/channels",
+  "methods": [
+   "POST"
+  ],
+  "func": "save",
+  "line": 47
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings/channels",
+  "methods": [
+   "POST"
+  ],
+  "func": "save",
+  "line": 47
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/notification-settings/channels/<identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "delete",
+  "line": 56
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings/channels/<identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "delete",
+  "line": 56
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/notification-settings/channels/<identity>/<action>",
+  "methods": [
+   "POST"
+  ],
+  "func": "channel_action",
+  "line": 62
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings/channels/<identity>/<action>",
+  "methods": [
+   "POST"
+  ],
+  "func": "channel_action",
+  "line": 62
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings/smtp",
+  "methods": [
+   "POST"
+  ],
+  "func": "smtp",
+  "line": 74
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings/servers",
+  "methods": [
+   "POST"
+  ],
+  "func": "server",
+  "line": 78
+ },
+ {
+  "module": "notification_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/notification-settings/servers/<identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "delete_server",
+  "line": 82
+ },
+ {
+  "module": "onboarding",
+  "blueprint": "app",
+  "rule": "/api/admin/settings/overview",
+  "methods": [
+   "GET"
+  ],
+  "func": "overview",
+  "line": 16
+ },
+ {
+  "module": "onboarding",
+  "blueprint": "app",
+  "rule": "/api/admin/setup",
+  "methods": [
+   "GET"
+  ],
+  "func": "status",
+  "line": 27
+ },
+ {
+  "module": "onboarding",
+  "blueprint": "app",
+  "rule": "/api/admin/setup/progress",
+  "methods": [
+   "POST"
+  ],
+  "func": "progress",
+  "line": 43
+ },
+ {
+  "module": "onboarding",
+  "blueprint": "app",
+  "rule": "/api/admin/setup/finish",
+  "methods": [
+   "POST"
+  ],
+  "func": "finish",
+  "line": 50
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/wanted/missing",
+  "methods": [
+   "GET"
+  ],
+  "func": "wanted_missing",
+  "line": 698
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/wanted/cutoff",
+  "methods": [
+   "GET"
+  ],
+  "func": "wanted_cutoff",
+  "line": 704
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/wanted/search",
+  "methods": [
+   "POST"
+  ],
+  "func": "wanted_search",
+  "line": 710
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/calendar",
+  "methods": [
+   "GET"
+  ],
+  "func": "calendar_view",
+  "line": 728
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/backups",
+  "methods": [
+   "GET"
+  ],
+  "func": "backup_list",
+  "line": 739
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/backups",
+  "methods": [
+   "POST"
+  ],
+  "func": "backup_now",
+  "line": 744
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/backups/settings",
+  "methods": [
+   "POST"
+  ],
+  "func": "backup_settings",
+  "line": 750
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/backups/<name>",
+  "methods": [
+   "GET"
+  ],
+  "func": "backup_download",
+  "line": 755
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/manual-import",
+  "methods": [
+   "GET"
+  ],
+  "func": "manual_browse",
+  "line": 760
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/manual-import",
+  "methods": [
+   "POST"
+  ],
+  "func": "manual_run",
+  "line": 765
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/lists",
+  "methods": [
+   "GET"
+  ],
+  "func": "lists_index",
+  "line": 784
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/lists",
+  "methods": [
+   "POST"
+  ],
+  "func": "lists_create",
+  "line": 789
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/lists/<int:identity>/sync",
+  "methods": [
+   "POST"
+  ],
+  "func": "lists_sync",
+  "line": 808
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/lists/<int:identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "lists_delete",
+  "line": 814
+ },
+ {
+  "module": "operations",
+  "blueprint": "app",
+  "rule": "/api/admin/lists/settings",
+  "methods": [
+   "POST"
+  ],
+  "func": "lists_settings",
+  "line": 820
+ },
+ {
+  "module": "plex_watchlist",
+  "blueprint": "routes",
+  "rule": "/api/plex-watchlist",
+  "methods": [
+   "GET"
+  ],
+  "func": "status",
+  "line": 134
+ },
+ {
+  "module": "plex_watchlist",
+  "blueprint": "routes",
+  "rule": "/api/plex-watchlist",
+  "methods": [
+   "POST"
+  ],
+  "func": "configure",
+  "line": 137
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/",
+  "methods": [
+   "GET"
+  ],
+  "func": "home",
+  "line": 33
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/health",
+  "methods": [
+   "GET"
+  ],
+  "func": "health",
+  "line": 38
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/updates.json",
+  "methods": [
+   "GET"
+  ],
+  "func": "updates",
+  "line": 41
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/source",
+  "methods": [
+   "GET"
+  ],
+  "func": "source",
+  "line": 46
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/compose.yaml",
+  "methods": [
+   "GET"
+  ],
+  "func": "compose",
+  "line": 51
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/compose.starter.yaml",
+  "methods": [
+   "GET"
+  ],
+  "func": "compose_starter",
+  "line": 55
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/site-assets/stories-brand.svg",
+  "methods": [
+   "GET"
+  ],
+  "func": "brand",
+  "line": 59
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/site-assets/typeface.ttf",
+  "methods": [
+   "GET"
+  ],
+  "func": "font",
+  "line": 62
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/site-assets/heading-typeface.ttf",
+  "methods": [
+   "GET"
+  ],
+  "func": "heading_font",
+  "line": 65
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/disclaimer",
+  "methods": [
+   "GET"
+  ],
+  "func": "legal",
+  "line": 70
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/license",
+  "methods": [
+   "GET"
+  ],
+  "func": "legal",
+  "line": 70
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/ai-disclosure",
+  "methods": [
+   "GET"
+  ],
+  "func": "legal",
+  "line": 70
+ },
+ {
+  "module": "public_site",
+  "blueprint": "app",
+  "rule": "/robots.txt",
+  "methods": [
+   "GET"
+  ],
+  "func": "robots",
+  "line": 75
+ },
+ {
+  "module": "reading_access_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/reading-access",
+  "methods": [
+   "GET"
+  ],
+  "func": "reading_access_overview",
+  "line": 21
+ },
+ {
+  "module": "reading_access_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/reading-access/grants",
+  "methods": [
+   "POST"
+  ],
+  "func": "grant_reading_folder",
+  "line": 26
+ },
+ {
+  "module": "reading_access_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/reading-access/grants/<int:grant_id>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "revoke_reading_folder",
+  "line": 35
+ },
+ {
+  "module": "reading_access_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/reading-access/exceptions",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_reading_exception",
+  "line": 43
+ },
+ {
+  "module": "reading_access_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/reading-access/exceptions/<int:exception_id>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "revoke_reading_exception",
+  "line": 53
+ },
+ {
+  "module": "reading_bundle",
+  "blueprint": "routes",
+  "rule": "/api/reading/edition-transfer/match",
+  "methods": [
+   "POST"
+  ],
+  "func": "transfer_match",
+  "line": 262
+ },
+ {
+  "module": "reading_bundle",
+  "blueprint": "routes",
+  "rule": "/api/reading/edition-transfer/batch",
+  "methods": [
+   "POST"
+  ],
+  "func": "transfer_batch",
+  "line": 339
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>/source-matches",
+  "methods": [
+   "POST"
+  ],
+  "func": "source_matches",
+  "line": 113
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves",
+  "methods": [
+   "GET"
+  ],
+  "func": "shelves",
+  "line": 135
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>/cbl",
+  "methods": [
+   "POST"
+  ],
+  "func": "cbl",
+  "line": 142
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves",
+  "methods": [
+   "POST"
+  ],
+  "func": "create",
+  "line": 205
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>/remove",
+  "methods": [
+   "POST"
+  ],
+  "func": "remove_shelf",
+  "line": 221
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>",
+  "methods": [
+   "GET"
+  ],
+  "func": "titles",
+  "line": 239
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>/titles",
+  "methods": [
+   "POST"
+  ],
+  "func": "update",
+  "line": 245
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>/export",
+  "methods": [
+   "GET"
+  ],
+  "func": "export",
+  "line": 265
+ },
+ {
+  "module": "reading_shelves",
+  "blueprint": "app",
+  "rule": "/api/reading-shelves/<int:shelf>/import",
+  "methods": [
+   "POST"
+  ],
+  "func": "restore",
+  "line": 276
+ },
+ {
+  "module": "reading_transfer",
+  "blueprint": "bp",
+  "rule": "/api/catalog/<int:identity>/book/<edition>/position-transfer",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "transfer",
+  "line": 48
+ },
+ {
+  "module": "release_management_routes",
+  "blueprint": "blueprint",
+  "rule": "/api/admin/releases",
+  "methods": [
+   "GET"
+  ],
+  "func": "listing",
+  "line": 32
+ },
+ {
+  "module": "release_management_routes",
+  "blueprint": "blueprint",
+  "rule": "/api/admin/releases/block",
+  "methods": [
+   "POST"
+  ],
+  "func": "block",
+  "line": 54
+ },
+ {
+  "module": "release_management_routes",
+  "blueprint": "blueprint",
+  "rule": "/api/admin/releases/block/<key>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "unblock",
+  "line": 80
+ },
+ {
+  "module": "request_option_routes",
+  "blueprint": "app",
+  "rule": "/api/request-options",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_choices",
+  "line": 28
+ },
+ {
+  "module": "request_option_routes",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/options",
+  "methods": [
+   "GET"
+  ],
+  "func": "request_options",
+  "line": 36
+ },
+ {
+  "module": "request_option_routes",
+  "blueprint": "app",
+  "rule": "/api/requests/<int:identity>/options",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_request_options",
+  "line": 42
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/local",
+  "methods": [
+   "GET"
+  ],
+  "func": "list_local_subtitles",
+  "line": 70
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/local",
+  "methods": [
+   "POST"
+  ],
+  "func": "adjust_local_subtitle",
+  "line": 80
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/embedded",
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "func": "embedded_subtitles",
+  "line": 142
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/speech",
+  "methods": [
+   "POST"
+  ],
+  "func": "speech_subtitles",
+  "line": 201
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles/translation",
+  "methods": [
+   "GET"
+  ],
+  "func": "translation_languages",
+  "line": 266
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles/translation",
+  "methods": [
+   "POST"
+  ],
+  "func": "translate_subtitles",
+  "line": 280
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/preferences",
+  "methods": [
+   "GET"
+  ],
+  "func": "title_preferences",
+  "line": 300
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/preferences",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_title_preferences",
+  "line": 309
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles/settings",
+  "methods": [
+   "GET"
+  ],
+  "func": "subtitle_settings",
+  "line": 323
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles/settings",
+  "methods": [
+   "POST"
+  ],
+  "func": "subtitle_save_settings",
+  "line": 336
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles/folders/<int:folder_id>",
+  "methods": [
+   "POST"
+  ],
+  "func": "subtitle_folder",
+  "line": 342
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles",
+  "methods": [
+   "GET"
+  ],
+  "func": "subtitle_list",
+  "line": 350
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/subtitles/scan",
+  "methods": [
+   "POST"
+  ],
+  "func": "subtitle_scan",
+  "line": 377
+ },
+ {
+  "module": "subtitle_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/subtitles/<identity>/<action>",
+  "methods": [
+   "POST"
+  ],
+  "func": "subtitle_action",
+  "line": 389
+ },
+ {
+  "module": "updates",
+  "blueprint": "app",
+  "rule": "/api/updates",
+  "methods": [
+   "GET"
+  ],
+  "func": "updates",
+  "line": 96
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/video-policy",
+  "methods": [
+   "GET"
+  ],
+  "func": "policy",
+  "line": 101
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/video-policy",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_policy",
+  "line": 105
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/recycle-bin",
+  "methods": [
+   "GET"
+  ],
+  "func": "recycle_items",
+  "line": 115
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/recycle-bin/policy",
+  "methods": [
+   "POST"
+  ],
+  "func": "recycle_policy",
+  "line": 122
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/recycle-bin/<identity>/<operation>",
+  "methods": [
+   "POST"
+  ],
+  "func": "recycle_operation",
+  "line": 137
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/organize-preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "preview",
+  "line": 147
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/organize-apply",
+  "methods": [
+   "POST"
+  ],
+  "func": "apply",
+  "line": 159
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/library/operations/<identity>",
+  "methods": [
+   "GET"
+  ],
+  "func": "operation",
+  "line": 167
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/managed-copy-requests",
+  "methods": [
+   "GET"
+  ],
+  "func": "managed_requests",
+  "line": 171
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/adoption-preview",
+  "methods": [
+   "POST"
+  ],
+  "func": "adoption_preview",
+  "line": 180
+ },
+ {
+  "module": "video_library_action_routes",
+  "blueprint": "routes",
+  "rule": "/api/admin/catalog/<int:identity>/adoption-apply",
+  "methods": [
+   "POST"
+  ],
+  "func": "adoption_apply",
+  "line": 188
+ },
+ {
+  "module": "video_routes",
+  "blueprint": "routes",
+  "rule": "/api/explore/options",
+  "methods": [
+   "GET"
+  ],
+  "func": "options",
+  "line": 17
+ },
+ {
+  "module": "video_routes",
+  "blueprint": "routes",
+  "rule": "/api/explore",
+  "methods": [
+   "GET"
+  ],
+  "func": "discover",
+  "line": 21
+ },
+ {
+  "module": "video_routes",
+  "blueprint": "routes",
+  "rule": "/api/catalog/<int:identity>/episodes",
+  "methods": [
+   "GET"
+  ],
+  "func": "episodes",
+  "line": 30
+ },
+ {
+  "module": "video_routes",
+  "blueprint": "routes",
+  "rule": "/api/catalog/<int:identity>/providers",
+  "methods": [
+   "GET"
+  ],
+  "func": "providers",
+  "line": 49
+ },
+ {
+  "module": "video_routes",
+  "blueprint": "routes",
+  "rule": "/api/people/<int:identity>",
+  "methods": [
+   "GET"
+  ],
+  "func": "person",
+  "line": 53
+ },
+ {
+  "module": "webpush",
+  "blueprint": "app",
+  "rule": "/service-worker.js",
+  "methods": [
+   "GET"
+  ],
+  "func": "service_worker",
+  "line": 167
+ },
+ {
+  "module": "webpush",
+  "blueprint": "app",
+  "rule": "/api/webpush",
+  "methods": [
+   "GET"
+  ],
+  "func": "browser_notifications",
+  "line": 173
+ },
+ {
+  "module": "webpush",
+  "blueprint": "app",
+  "rule": "/api/webpush",
+  "methods": [
+   "POST"
+  ],
+  "func": "save_browser_notifications",
+  "line": 176
+ },
+ {
+  "module": "webpush",
+  "blueprint": "app",
+  "rule": "/api/webpush/<identity>",
+  "methods": [
+   "DELETE"
+  ],
+  "func": "delete_browser_notifications",
+  "line": 181
+ },
+ {
+  "module": "webpush",
+  "blueprint": "app",
+  "rule": "/api/webpush/remove",
+  "methods": [
+   "POST"
+  ],
+  "func": "remove_this_browser",
+  "line": 185
+ },
+ {
+  "module": "webpush",
+  "blueprint": "app",
+  "rule": "/api/webpush/test",
+  "methods": [
+   "POST"
+  ],
+  "func": "test_browser_notifications",
+  "line": 191
+ }
+]

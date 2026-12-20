@@ -1,0 +1,23 @@
+/* The same approved artwork, sized for its place in the interface. */
+.soh-brand{display:inline-flex;align-items:center;gap:9px;flex:none;max-width:100%;text-decoration:none;color:inherit}
+.soh-brand img{display:block;object-fit:contain;flex:none}
+.soh-brand-wordmark img{width:216px;height:27px;max-width:100%;object-fit:contain}
+.soh-brand-small{font-size:inherit;vertical-align:middle;white-space:nowrap}
+.soh-dialog-heading{display:flex;align-items:center;gap:11px;min-width:0}
+.soh-dialog-heading>img{flex:none;object-fit:contain}
+.soh-document{margin:0;background:radial-gradient(ellipse 65% 420px at 55% 0,#38bdf80c,transparent 80%),#090a0f;color:#eaf1ff;font:16px/1.75 system-ui,sans-serif;color-scheme:dark}
+.soh-document *{box-sizing:border-box}
+.soh-document a{color:#bdcfff;text-underline-offset:4px}
+.soh-document-header,.soh-document main,.soh-document-footer{width:min(1120px,calc(100% - 48px));margin-inline:auto}
+.soh-document-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:20px;padding-block:24px;border-bottom:1px solid #ffffff20}
+.soh-document-header nav,.soh-document-footer nav{display:flex;align-items:center;gap:20px;flex-wrap:wrap;font-size:14px}
+.soh-document main{padding-block:40px 52px}
+.soh-document h1{font-size:clamp(28px,4vw,42px);line-height:1.2;letter-spacing:-.035em;margin:0 0 28px}
+.soh-document pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:85ch;font:inherit;color:#b6c7de;margin:0}
+.soh-document-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px;border-top:1px solid #ffffff20;padding-block:24px 36px;color:#a3b4cd;font-size:13px}
+.soh-document a:focus-visible,.soh-brand:focus-visible{outline:2px solid #a9c5ff;outline-offset:5px;border-radius:4px}
+.soh-skip{position:absolute;top:-100px;left:16px;background:#172944;padding:10px 16px}
+.soh-skip:focus{top:10px}
+@media(max-width:480px){.soh-document-header,.soh-document main,.soh-document-footer{width:calc(100% - 36px)}.soh-brand-wordmark img{width:192px;height:24px}.soh-document-header nav{gap:18px}.soh-document main{padding-block:30px 38px}.soh-document-header{padding-block:20px}}
+
+.login-card .soh-brand-wordmark{justify-content:center;min-height:48px}.login-card .soh-brand-wordmark img{width:240px;height:30px;max-width:100%}.masthead>.soh-brand-wordmark{min-height:44px}

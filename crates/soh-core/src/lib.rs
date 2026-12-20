@@ -1,0 +1,43 @@
+//! Core services for the Stories on Hand Rust backend.
+//!
+//! Compatibility anchors that must never drift from the Python
+//! implementation:
+//! * `gather.sqlite3` schema and file headers (`db`)
+//! * Fernet store key derivation and token format (`crypto`)
+//! * Flask signed `gather_session` cookie (`session`)
+//! * Werkzeug password hashes (`password`)
+
+pub mod admin;
+pub mod auth;
+pub mod config;
+pub mod crypto;
+pub mod db;
+pub mod error;
+pub mod local_accounts;
+pub mod notifications;
+pub mod seasons;
+pub mod content_policy;
+pub mod imported_video_policy;
+pub mod request_policy;
+pub mod episode_identity;
+pub mod season_packs;
+pub mod password;
+pub mod connections;
+pub mod paths;
+pub mod arr_identity;
+pub mod quality_policy;
+pub mod video_revisions;
+pub mod languages;
+pub mod indexer_flags;
+pub mod release_timing;
+pub mod release_management;
+pub mod reading_identity;
+pub mod acquisition;
+pub mod acquisition_jobs;
+pub mod custom_formats;
+pub mod services;
+pub mod session;
+
+pub use config::Config;
+pub use db::Db;
+pub use error::{Error, Result};

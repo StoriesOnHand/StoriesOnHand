@@ -1,0 +1,1406 @@
+//! Admin-managed connections: write-only secrets, encrypted overrides, safe
+//! probes. Ported from `storiesonhand_web/connections.py`.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use crate::crypto::{Store, StoreCipher};
+use crate::error::{Error, Result};
+use crate::paths::{self, valid_url};
+
+/// `(key, name, group, credential field)` in Python insertion order.
+pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 17] = [
+    ("prowlarr", "Prowlarr", "Search", Some("api_key")),
+    ("sabnzbd", "SABnzbd", "Downloads", Some("api_key")),
+    ("qbittorrent", "qBittorrent", "Downloads", Some("password")),
+    ("tmdb", "TMDB", "Catalogs", Some("api_key")),
+    ("hardcover", "Hardcover", "Catalogs", Some("api_key")),
+    ("opensubtitles", "OpenSubtitles", "Subtitles", Some("api_key")),
+    ("subdl", "SubDL", "Subtitles", Some("api_key")),
+    ("libretranslate", "LibreTranslate", "Subtitles", Some("api_key")),
+    ("speech", "Speech transcription", "Subtitles", Some("api_key")),
+    ("plex", "Plex", "Accounts & libraries", Some("api_key")),
+    ("emby", "Emby", "Accounts & libraries", Some("api_key")),
+    ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
+    ("suwayomi", "Suwayomi", "Reading sources", None),
+    ("grimmory", "Grimmory", "Library apps", Some("password")),
+    ("kavita", "Kavita", "Library apps", Some("api_key")),
+    ("audiobookshelf", "Audiobookshelf", "Library apps", Some("api_key")),
+    ("bazarr", "Bazarr", "Library apps", None),
+];
+
+pub const OVERRIDE_KEYS: [&str; 8] = [
+    "indexer_connector",
+    "download_clients",
+    "tmdb_key",
+    "hardcover_key",
+    "services",
+    "media_providers",
+    "user_directory",
+    "illustrated_sources",
+];
+
+#[derive(Clone)]
+pub struct ConnectionSettings {
+    pub config: Value,
+    overrides: Map<String, Value>,
+    cipher: StoreCipher,
+    path: PathBuf,
+}
+
+fn object<'a>(value: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
+    value.get(key).and_then(Value::as_object)
+}
+
+impl ConnectionSettings {
+    pub fn load(config: &Value, data: &Path) -> Result<ConnectionSettings> {
+        let secret = config
+            .get("session_secret")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Config("session_secret is required".into()))?;
+        let path = data.join("connections.enc");
+        let cipher = StoreCipher::new(secret, Store::Connections);
+        let mut config = config.clone();
+        let mut overrides = Map::new();
+        if path.exists() {
+            let token = fs::read_to_string(&path)?;
+            let value = cipher.decrypt_json(&token)?;
+            let parsed = value
+                .as_object()
+                .cloned()
+                .ok_or_else(|| invalid("Invalid saved connection settings"))?;
+            if parsed
+                .keys()
+                .any(|key| !OVERRIDE_KEYS.contains(&key.as_str()))
+            {
+                return Err(invalid("Invalid saved connection settings"));
+            }
+            if let Some(target) = config.as_object_mut() {
+                for (key, value) in &parsed {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+            overrides = parsed;
+        }
+        Ok(ConnectionSettings {
+            config,
+            overrides,
+            cipher,
+            path,
+        })
+    }
+
+    /// The effective configuration after encrypted overrides are applied.
+    pub fn raw_config(&self) -> Value {
+        self.config.clone()
+    }
+
+    /// Borrowable copy for work moved onto a blocking thread.
+    pub fn clone_for_blocking(&self) -> ConnectionSettings {
+        self.clone()
+    }
+
+    /// Empty settings that keep the supplied configuration untouched.
+    pub fn empty(config: &Value) -> ConnectionSettings {
+        let secret = config
+            .get("session_secret")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        ConnectionSettings {
+            config: config.clone(),
+            overrides: Map::new(),
+            cipher: StoreCipher::new(secret, Store::Connections),
+            path: PathBuf::new(),
+        }
+    }
+
+    pub fn current(&self, key: &str) -> Result<Map<String, Value>> {
+        if !CONNECTIONS.iter().any(|c| c.0 == key) {
+            return Err(invalid("Choose a supported connection."));
+        }
+        let clone_map = |value: Option<&Value>| value.and_then(Value::as_object).cloned().unwrap_or_default();
+        Ok(match key {
+            "prowlarr" => clone_map(self.config.get("indexer_connector")),
+            "sabnzbd" | "qbittorrent" => clone_map(
+                object(&self.config, "download_clients").and_then(|clients| clients.get(key)),
+            ),
+            "tmdb" => {
+                let mut map = Map::new();
+                map.insert("url".into(), json!("https://api.themoviedb.org"));
+                map.insert(
+                    "api_key".into(),
+                    self.config.get("tmdb_key").cloned().unwrap_or(json!("")),
+                );
+                map
+            }
+            "hardcover" => {
+                let mut map = Map::new();
+                map.insert("url".into(), json!("https://api.hardcover.app"));
+                map.insert(
+                    "api_key".into(),
+                    self.config.get("hardcover_key").cloned().unwrap_or(json!("")),
+                );
+                map
+            }
+            "opensubtitles" | "subdl" => {
+                let base = if key == "opensubtitles" {
+                    "https://api.opensubtitles.com"
+                } else {
+                    "https://api.subdl.com"
+                };
+                let mut map = Map::new();
+                map.insert("url".into(), json!(base));
+                if let Some(value) =
+                    object(&self.config, "services").and_then(|services| services.get(key))
+                {
+                    if let Some(value) = value.as_object() {
+                        for (k, v) in value {
+                            map.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                map
+            }
+            _ => {
+                let mut value = clone_map(
+                    object(&self.config, "services").and_then(|services| services.get(key)),
+                );
+                if matches!(key, "plex" | "emby" | "jellyfin") {
+                    let token_key = if key == "plex" { "token" } else { "api_key" };
+                    let stored = object(&self.config, "user_directory")
+                        .and_then(|directory| directory.get(key))
+                        .and_then(|entry| entry.get(token_key))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    value.insert("api_key".into(), json!(stored));
+                }
+                value
+            }
+        })
+    }
+
+    pub fn describe(&self) -> Result<Vec<Value>> {
+        let mut items = Vec::new();
+        for (key, name, group, secret) in CONNECTIONS {
+            let current = self.current(key)?;
+            let get = |field: &str| current.get(field).cloned().unwrap_or(json!(""));
+            let text = |field: &str| {
+                current
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let mut fields = Map::new();
+            fields.insert("url".into(), get("url"));
+            if matches!(key, "kavita" | "grimmory" | "audiobookshelf") {
+                fields.insert(
+                    "public_url".into(),
+                    current
+                        .get("public_url")
+                        .cloned()
+                        .unwrap_or_else(|| get("url")),
+                );
+            }
+            if key == "speech" {
+                fields.insert(
+                    "model".into(),
+                    current.get("model").cloned().unwrap_or(json!("whisper-1")),
+                );
+            }
+            if key == "grimmory" {
+                fields.insert("username".into(), get("username"));
+            }
+            if key == "qbittorrent" {
+                fields.insert("username".into(), get("username"));
+                let client_root = self
+                    .config
+                    .get("engine")
+                    .and_then(|engine| engine.get("client_media_root"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("/data");
+                fields.insert(
+                    "save_path".into(),
+                    current
+                        .get("save_path")
+                        .cloned()
+                        .unwrap_or_else(|| json!(format!("{client_root}/downloads/gather"))),
+                );
+            }
+            if matches!(key, "sabnzbd" | "qbittorrent") {
+                let (remote, local) = paths::defaults(&self.config);
+                fields.insert(
+                    "remote_download_root".into(),
+                    current
+                        .get("remote_download_root")
+                        .cloned()
+                        .unwrap_or_else(|| json!(remote)),
+                );
+                fields.insert(
+                    "local_download_root".into(),
+                    current
+                        .get("local_download_root")
+                        .cloned()
+                        .unwrap_or_else(|| json!(local)),
+                );
+            }
+            let credential_configured = secret.is_some_and(|field| {
+                current
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| !v.is_empty())
+            });
+            let invitation_logging_safe = if key == "kavita" {
+                json!(current.get("invitation_logging_safe") == Some(&json!(true)))
+            } else {
+                Value::Null
+            };
+            let configured = !text("url").is_empty()
+                && (secret.is_none()
+                    || matches!(key, "libretranslate" | "speech")
+                    || credential_configured);
+            items.push(json!({
+                "id": key,
+                "name": name,
+                "group": group,
+                "fields": Value::Object(fields),
+                "credentialField": secret,
+                "credentialConfigured": credential_configured,
+                "invitationLoggingSafe": invitation_logging_safe,
+                "configured": configured,
+            }));
+        }
+        Ok(items)
+    }
+
+    pub fn candidate(&self, key: &str, body: &Value) -> Result<Map<String, Value>> {
+        let current = self.current(key)?;
+        let secret = CONNECTIONS
+            .iter()
+            .find(|c| c.0 == key)
+            .ok_or_else(|| invalid("Choose a supported connection."))?
+            .3;
+        let body = body
+            .as_object()
+            .ok_or_else(|| invalid("Check the connection fields."))?;
+        let mut allowed: Vec<&str> = vec!["url", "username", "credential", "save_path"];
+        if matches!(key, "kavita" | "grimmory" | "audiobookshelf") {
+            allowed.push("public_url");
+        }
+        if key == "kavita" {
+            allowed.push("invitation_logging_safe");
+        }
+        if key == "speech" {
+            allowed.push("model");
+        }
+        if matches!(key, "sabnzbd" | "qbittorrent") {
+            allowed.extend(["remote_download_root", "local_download_root"]);
+        }
+        if body.keys().any(|k| !allowed.contains(&k.as_str())) {
+            return Err(invalid("Check the connection fields."));
+        }
+        let body_str = |field: &str| body.get(field).and_then(Value::as_str);
+        let current_str = |field: &str| current.get(field).and_then(Value::as_str);
+        let raw_url = body_str("url")
+            .or_else(|| current_str("url"))
+            .unwrap_or("");
+        let url = valid_url(raw_url)?;
+        let official = match key {
+            "opensubtitles" => Some(("https://api.opensubtitles.com", "OpenSubtitles uses its official API address.")),
+            "subdl" => Some(("https://api.subdl.com", "SubDL uses its official API address.")),
+            "tmdb" => Some(("https://api.themoviedb.org", "TMDB uses its official server address.")),
+            "hardcover" => Some(("https://api.hardcover.app", "Hardcover uses its official server address.")),
+            _ => None,
+        };
+        if let Some((expected, message)) = official {
+            if url != expected {
+                return Err(invalid(message));
+            }
+        }
+        let credential = body.get("credential").and_then(Value::as_str).unwrap_or("");
+        if body
+            .get("credential")
+            .is_some_and(|v| !v.is_string())
+            || credential.chars().count() > 4096
+            || credential.contains(['\n', '\r', '\0'])
+        {
+            return Err(invalid("The connection credential is invalid."));
+        }
+        let explicit_secret = secret.is_some()
+            && !matches!(key, "libretranslate" | "speech");
+        let current_url_trimmed = current_str("url").unwrap_or("").trim_end_matches('/');
+        if explicit_secret && url != current_url_trimmed && credential.is_empty() {
+            return Err(invalid(
+                "Enter the credential again when changing the server address.",
+            ));
+        }
+        let mut candidate = current.clone();
+        candidate.insert("url".into(), json!(url));
+        if let Some(field) = secret {
+            let existing = if url == current_url_trimmed {
+                current_str(field).unwrap_or("")
+            } else {
+                ""
+            };
+            let value = if credential.is_empty() {
+                existing
+            } else {
+                credential
+            };
+            candidate.insert(field.into(), json!(value));
+        }
+        if let Some(field) = secret {
+            if explicit_secret
+                && candidate
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+            {
+                return Err(invalid("Enter the API key or password for this service."));
+            }
+        }
+        if key == "speech" {
+            let model = body_str("model")
+                .or_else(|| current_str("model"))
+                .unwrap_or("whisper-1");
+            let valid = (1..=120).contains(&model.len())
+                && model
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b));
+            if !valid {
+                return Err(invalid("Enter a supported speech model ID."));
+            }
+            candidate.insert("model".into(), json!(model));
+        }
+        if key == "hardcover" {
+            let cleaned = candidate
+                .get("api_key")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .strip_prefix("Bearer ")
+                .unwrap_or_else(|| candidate.get("api_key").and_then(Value::as_str).unwrap_or(""))
+                .trim()
+                .to_string();
+            candidate.insert("api_key".into(), json!(cleaned));
+        }
+        if matches!(key, "kavita" | "grimmory" | "audiobookshelf") {
+            let public_raw = body_str("public_url")
+                .or_else(|| current_str("public_url"))
+                .unwrap_or(url.as_str());
+            candidate.insert("public_url".into(), json!(valid_url(public_raw)?));
+        }
+        if key == "kavita" {
+            let safe = body
+                .get("invitation_logging_safe")
+                .or_else(|| current.get("invitation_logging_safe"))
+                .cloned()
+                .unwrap_or(json!(false));
+            if !safe.is_boolean() {
+                return Err(invalid("Confirm the reader invitation privacy setting."));
+            }
+            candidate.insert("invitation_logging_safe".into(), safe);
+        }
+        if matches!(key, "qbittorrent" | "grimmory") {
+            let username = body_str("username")
+                .or_else(|| current_str("username"))
+                .unwrap_or("");
+            let trimmed = username.trim();
+            if !(1..=128).contains(&trimmed.chars().count()) {
+                return Err(invalid("Enter the download-client username."));
+            }
+            candidate.insert("username".into(), json!(trimmed));
+        }
+        let mut validated_remote = String::new();
+        if matches!(key, "sabnzbd" | "qbittorrent") {
+            let (remote, local) = paths::defaults(&self.config);
+            let remote_input = body_str("remote_download_root")
+                .or_else(|| current_str("remote_download_root"))
+                .unwrap_or(&remote);
+            let local_input = body_str("local_download_root")
+                .or_else(|| current_str("local_download_root"))
+                .unwrap_or(&local);
+            let (remote, local) = paths::validate_mapping(&self.config, remote_input, local_input)?;
+            validated_remote = remote.clone();
+            candidate.insert("remote_download_root".into(), json!(remote));
+            candidate.insert("local_download_root".into(), json!(local));
+        }
+        if key == "qbittorrent" {
+            let (remote_base, windows) = paths::remote_path(&validated_remote)?;
+            let separator = if windows { '\\' } else { '/' };
+            let default_save = format!(
+                "{}{separator}gather",
+                remote_base.trim_end_matches(['/', '\\'])
+            );
+            let location = body_str("save_path")
+                .or_else(|| current_str("save_path"))
+                .map(str::to_string)
+                .unwrap_or(default_save);
+            paths::relative_remote(&location, &validated_remote)?;
+            candidate.insert("save_path".into(), json!(location));
+        }
+        Ok(candidate)
+    }
+
+    pub fn test(&self, key: &str, body: &Value) -> Result<()> {
+        let candidate = self.candidate(key, body)?;
+        probe(key, &candidate, &self.config)?;
+        Ok(())
+    }
+
+    /// `save()` — probe, create the download category, persist encrypted overrides.
+    pub fn save(&mut self, key: &str, body: &Value) -> Result<()> {
+        let candidate = self.candidate(key, body)?;
+        let verified = probe(key, &candidate, &self.config)?;
+        if key == "sabnzbd" {
+            ensure_sabnzbd_category(&candidate)?;
+        } else if key == "qbittorrent" {
+            ensure_qbittorrent_category(&candidate)?;
+        }
+        self.store(key, candidate, verified)
+    }
+
+    fn store(&mut self, key: &str, candidate: Map<String, Value>, verified: Value) -> Result<()> {
+        let mut updated = Map::new();
+        for name in OVERRIDE_KEYS {
+            if let Some(value) = self.config.get(name) {
+                updated.insert(name.to_string(), value.clone());
+            }
+        }
+        if key == "prowlarr" {
+            updated.insert("indexer_connector".into(), Value::Object(candidate));
+        } else if matches!(key, "sabnzbd" | "qbittorrent") {
+            let entry = updated
+                .entry("download_clients".to_string())
+                .or_insert_with(|| json!({}));
+            if let Some(map) = entry.as_object_mut() {
+                map.insert(key.to_string(), Value::Object(candidate));
+            }
+        } else if key == "tmdb" {
+            updated.insert(
+                "tmdb_key".into(),
+                candidate.get("api_key").cloned().unwrap_or(json!("")),
+            );
+        } else if key == "hardcover" {
+            updated.insert(
+                "hardcover_key".into(),
+                candidate.get("api_key").cloned().unwrap_or(json!("")),
+            );
+        } else {
+            let keep_key = matches!(
+                key,
+                "kavita" | "opensubtitles" | "subdl" | "audiobookshelf" | "libretranslate" | "speech"
+            );
+            let mut public = Map::new();
+            for (field, value) in &candidate {
+                if field != "api_key" || keep_key {
+                    public.insert(field.clone(), value.clone());
+                }
+            }
+            public.entry("name".to_string()).or_insert_with(|| {
+                json!(CONNECTIONS
+                    .iter()
+                    .find(|c| c.0 == key)
+                    .map(|c| c.1)
+                    .unwrap_or(key))
+            });
+            if key == "suwayomi" {
+                updated.insert(
+                    "illustrated_sources".into(),
+                    verified
+                        .get("illustrated_sources")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                );
+                public.insert(
+                    "catalog_sources".into(),
+                    verified
+                        .get("catalog_sources")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                );
+            }
+            let entry = updated
+                .entry("services".to_string())
+                .or_insert_with(|| json!({}));
+            if let Some(map) = entry.as_object_mut() {
+                map.insert(key.to_string(), Value::Object(public));
+            }
+            if matches!(key, "plex" | "emby" | "jellyfin") {
+                let server_id = verified.get("server_id").cloned().unwrap_or(json!(""));
+                let providers = updated
+                    .entry("media_providers".to_string())
+                    .or_insert_with(|| json!({}));
+                if let Some(map) = providers.as_object_mut() {
+                    let entry = map.entry(key.to_string()).or_insert_with(|| json!({}));
+                    if let Some(provider) = entry.as_object_mut() {
+                        provider.insert("server_id".into(), server_id);
+                        if key != "plex" {
+                            provider.insert(
+                                "url".into(),
+                                candidate.get("url").cloned().unwrap_or(json!("")),
+                            );
+                        }
+                    }
+                }
+                let directory = updated
+                    .entry("user_directory".to_string())
+                    .or_insert_with(|| json!({}));
+                if let Some(map) = directory.as_object_mut() {
+                    let entry = map.entry(key.to_string()).or_insert_with(|| json!({}));
+                    if let Some(folder) = entry.as_object_mut() {
+                        let token_key = if key == "plex" { "token" } else { "api_key" };
+                        folder.insert(
+                            token_key.into(),
+                            candidate.get("api_key").cloned().unwrap_or(json!("")),
+                        );
+                    }
+                }
+            }
+        }
+        let encrypted = self.cipher.encrypt_json(&Value::Object(updated.clone()));
+        let temporary = self.path.with_extension("pending");
+        let write = (|| -> std::io::Result<()> {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode_private()
+                .open(&temporary)?;
+            file.write_all(encrypted.as_bytes())?;
+            file.flush()?;
+            file.sync_all()?;
+            drop(file);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
+            }
+            fs::rename(&temporary, &self.path)
+        })();
+        if write.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        write?;
+        if let Some(target) = self.config.as_object_mut() {
+            for (name, value) in &updated {
+                target.insert(name.clone(), value.clone());
+            }
+        }
+        self.overrides = updated;
+        Ok(())
+    }
+}
+
+trait PrivateMode {
+    fn mode_private(&mut self) -> &mut Self;
+}
+
+impl PrivateMode for fs::OpenOptions {
+    fn mode_private(&mut self) -> &mut Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            self.mode(0o600);
+        }
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+
+const VERIFY_FAILED: &str =
+    "Could not verify the connection. Check the address, credential and service status.";
+const TMDB_REJECTED: &str = "TMDB rejected the saved credential. Use its API key or API Read Access Token from your TMDB account settings.";
+const TMDB_UNVERIFIED: &str =
+    "TMDB could not be verified. Check the credential and the server\u{2019}s connection to TMDB.";
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::Invalid(message.into())
+}
+
+fn service() -> Error {
+    Error::Service(VERIFY_FAILED.to_string())
+}
+
+struct Reply {
+    status: u16,
+    body: String,
+    set_cookie: Vec<String>,
+}
+
+impl Reply {
+    fn json(&self) -> Result<Value> {
+        serde_json::from_str(&self.body).map_err(|_| service())
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(8))
+        .build()
+}
+
+struct Request<'a> {
+    method: &'a str,
+    url: &'a str,
+    headers: Vec<(String, String)>,
+    query: Vec<(String, String)>,
+    json: Option<Value>,
+    form: Option<Vec<(String, String)>>,
+    cookie: Option<&'a str>,
+}
+
+impl<'a> Request<'a> {
+    fn new(method: &'a str, url: &'a str) -> Self {
+        Request {
+            method,
+            url,
+            headers: Vec::new(),
+            query: Vec::new(),
+            json: None,
+            form: None,
+            cookie: None,
+        }
+    }
+
+    fn header(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.headers.push((name.to_string(), value.into()));
+        self
+    }
+
+    fn query(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.query.push((name.to_string(), value.into()));
+        self
+    }
+
+    fn json(mut self, value: Value) -> Self {
+        self.json = Some(value);
+        self
+    }
+
+    fn form(mut self, values: Vec<(String, String)>) -> Self {
+        self.form = Some(values);
+        self
+    }
+
+    fn cookie(mut self, cookie: &'a str) -> Self {
+        self.cookie = Some(cookie);
+        self
+    }
+
+    fn send(&self) -> std::result::Result<Reply, ureq::Error> {
+        let mut request = agent().request(self.method, self.url);
+        for (name, value) in &self.headers {
+            request = request.set(name, value);
+        }
+        for (name, value) in &self.query {
+            request = request.query(name, value);
+        }
+        if let Some(cookie) = self.cookie {
+            request = request.set("Cookie", cookie);
+        }
+        let response = if let Some(body) = &self.json {
+            request
+                .set("Content-Type", "application/json")
+                .send_string(&body.to_string())
+        } else if let Some(form) = &self.form {
+            let encoded: Vec<(&str, &str)> = form
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            request.send_form(&encoded)
+        } else {
+            request.call()
+        };
+        let reply = match response {
+            Ok(reply) => reply,
+            Err(ureq::Error::Status(code, reply)) => {
+                return Ok(Reply {
+                    status: code,
+                    body: reply.into_string().unwrap_or_default(),
+                    set_cookie: Vec::new(),
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        let mut set_cookie = Vec::new();
+        for name in reply.headers_names() {
+            if name.eq_ignore_ascii_case("set-cookie") {
+                if let Some(value) = reply.header(&name) {
+                    set_cookie.push(value.to_string());
+                }
+            }
+        }
+        Ok(Reply {
+            status: reply.status(),
+            body: reply.into_string().unwrap_or_default(),
+            set_cookie,
+        })
+    }
+}
+
+fn media_auth_headers(device_id: &str, token: Option<&str>) -> Vec<(String, String)> {
+    let mut auth = format!(
+        "MediaBrowser Client=\"Stories on Hand\", Device=\"Stories on Hand Web\", DeviceId=\"{device_id}\", Version=\"0.1\""
+    );
+    if let Some(token) = token {
+        auth.push_str(&format!(", Token=\"{token}\""));
+    }
+    let mut headers = vec![
+        ("Authorization".to_string(), auth.clone()),
+        ("X-Emby-Authorization".to_string(), auth),
+    ];
+    if let Some(token) = token {
+        headers.push(("X-Emby-Token".to_string(), token.to_string()));
+    }
+    headers
+}
+
+fn apply_headers<'a>(mut request: Request<'a>, headers: &[(String, String)]) -> Request<'a> {
+    for (name, value) in headers {
+        request = request.header(name, value.clone());
+    }
+    request
+}
+
+// ---------------------------------------------------------------------------
+// Client-specific probe helpers
+// ---------------------------------------------------------------------------
+
+fn kavita_libraries(url: &str, key: &str) -> Result<()> {
+    let reply = Request::new("GET", &format!("{url}/api/library/libraries"))
+        .header("x-api-key", key)
+        .send()
+        .map_err(|_| service())?;
+    if reply.status != 200 {
+        return Err(invalid(
+            "Connect a reader administrator to manage reader accounts.",
+        ));
+    }
+    let data = reply.json()?;
+    if !data.is_array() {
+        return Err(invalid("The reader library list is unavailable."));
+    }
+    Ok(())
+}
+
+fn grimmory_libraries(url: &str, username: &str, password: &str) -> Result<()> {
+    let reply = Request::new("POST", &format!("{url}/api/v1/auth/login"))
+        .json(json!({"username": username, "password": password}))
+        .send()
+        .map_err(|_| invalid("Connect a reader administrator to manage reader accounts."))?;
+    if reply.status != 200 {
+        return Err(invalid(
+            "Connect a reader administrator to manage reader accounts.",
+        ));
+    }
+    let data = reply
+        .json()
+        .map_err(|_| invalid("Connect a reader administrator to manage reader accounts."))?;
+    let token = data
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            invalid("The reader did not supply a valid administrator session.")
+        })?;
+    if !(16..=16000).contains(&token.len()) {
+        return Err(invalid(
+            "The reader did not supply a valid administrator session.",
+        ));
+    }
+    let reply = Request::new("GET", &format!("{url}/api/v1/libraries"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .map_err(|_| service())?;
+    if reply.status != 200 {
+        return Err(invalid("The reader library list is unavailable."));
+    }
+    if !reply.json()?.is_array() {
+        return Err(invalid("The reader library list is unavailable."));
+    }
+    Ok(())
+}
+
+fn sab_request(url: &str, key: &str, extra: Vec<(String, String)>) -> Result<Value> {
+    let mut form = vec![
+        ("apikey".to_string(), key.to_string()),
+        ("output".to_string(), "json".to_string()),
+    ];
+    form.extend(extra);
+    let reply = Request::new("POST", &format!("{url}/api"))
+        .form(form)
+        .send()
+        .map_err(|_| service())?;
+    if reply.status != 200 {
+        return Err(service());
+    }
+    reply.json()
+}
+
+fn qb_login(url: &str, username: &str, password: &str) -> Result<(String, String)> {
+    let reply = Request::new("POST", &format!("{url}/api/v2/auth/login"))
+        .form(vec![
+            ("username".to_string(), username.to_string()),
+            ("password".to_string(), password.to_string()),
+        ])
+        .send()
+        .map_err(|_| service())?;
+    if reply.status != 200 || reply.body.trim() != "Ok." {
+        return Err(service());
+    }
+    let cookie = reply
+        .set_cookie
+        .iter()
+        .filter_map(|line| line.split(';').next())
+        .filter(|pair| pair.starts_with("SID=") || pair.starts_with("QBT_SID"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if cookie.is_empty() {
+        return Err(service());
+    }
+    Ok((cookie, url.to_string()))
+}
+
+fn ensure_sabnzbd_category(candidate: &Map<String, Value>) -> Result<()> {
+    let url = candidate.get("url").and_then(Value::as_str).unwrap_or("");
+    let key = candidate.get("api_key").and_then(Value::as_str).unwrap_or("");
+    let config = sab_request(
+        url,
+        key,
+        vec![("mode".into(), "get_config".into()), ("section".into(), "categories".into())],
+    )?;
+    let categories = config
+        .get("config")
+        .and_then(|c| c.get("categories"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if categories
+        .iter()
+        .any(|row| row.get("name").and_then(Value::as_str) == Some("gather"))
+    {
+        return Ok(());
+    }
+    let reply = sab_request(
+        url,
+        key,
+        vec![
+            ("mode".into(), "set_config".into()),
+            ("section".into(), "categories".into()),
+            ("name".into(), "gather".into()),
+            ("dir".into(), "gather".into()),
+            ("script".into(), "None".into()),
+            ("pp".into(), "3".into()),
+        ],
+    )?;
+    if reply
+        .get("error")
+        .is_some_and(|e| !e.is_null() && e != &json!("") && e != &json!(false))
+    {
+        return Err(invalid(
+            "Could not create Stories on Hand\u{2019}s download category. Existing categories were kept.",
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_qbittorrent_category(candidate: &Map<String, Value>) -> Result<()> {
+    let url = candidate.get("url").and_then(Value::as_str).unwrap_or("");
+    let username = candidate.get("username").and_then(Value::as_str).unwrap_or("");
+    let password = candidate.get("password").and_then(Value::as_str).unwrap_or("");
+    let save_path = candidate.get("save_path").and_then(Value::as_str).unwrap_or("");
+    let (cookie, _) = qb_login(url, username, password)?;
+    let reply = Request::new("GET", &format!("{url}/api/v2/torrents/categories"))
+        .cookie(&cookie)
+        .send()
+        .map_err(|_| invalid("Could not read download categories."))?;
+    if reply.status != 200 {
+        return Err(invalid("Could not read download categories."));
+    }
+    let categories = reply
+        .json()
+        .map_err(|_| invalid("Could not read download categories."))?;
+    if categories.get("gather").is_some() {
+        return Ok(());
+    }
+    let reply = Request::new("POST", &format!("{url}/api/v2/torrents/createCategory"))
+        .cookie(&cookie)
+        .form(vec![
+            ("category".to_string(), "gather".to_string()),
+            ("savePath".to_string(), save_path.to_string()),
+        ])
+        .send()
+        .map_err(|_| invalid("Could not create Stories on Hand\u{2019}s download category."))?;
+    if reply.status != 200 {
+        return Err(invalid(
+            "Could not create Stories on Hand\u{2019}s download category.",
+        ));
+    }
+    Ok(())
+}
+
+fn tmdb_probe(credential: &str) -> Result<()> {
+    let value = credential.trim();
+    if value.is_empty() || value.contains(['\r', '\n', '\0']) {
+        return Err(invalid("Enter a TMDB API key or API Read Access Token."));
+    }
+    let (bearer, token) = if value.len() >= 7 && value[..7].eq_ignore_ascii_case("bearer ") {
+        (true, value[7..].trim())
+    } else {
+        (false, value)
+    };
+    if token.is_empty() {
+        return Err(invalid("Enter a TMDB API key or API Read Access Token."));
+    }
+    let mut request = Request::new("GET", "https://api.themoviedb.org/3/configuration");
+    if bearer || token.matches('.').count() == 2 {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    } else {
+        request = request.query("api_key", token);
+    }
+    let reply = request.send().map_err(|_| invalid(TMDB_UNVERIFIED))?;
+    if matches!(reply.status, 401 | 403) {
+        return Err(invalid(TMDB_REJECTED));
+    }
+    if reply.status != 200 {
+        return Err(invalid(TMDB_UNVERIFIED));
+    }
+    let data = serde_json::from_str::<Value>(&reply.body)
+        .map_err(|_| invalid(TMDB_UNVERIFIED))?;
+    if data.get("images").is_none() {
+        return Err(invalid(TMDB_UNVERIFIED));
+    }
+    Ok(())
+}
+
+fn suwayomi_sources(url: &str) -> Result<Value> {
+    let reply = Request::new("GET", &format!("{url}/api/v1/source/list"))
+        .send()
+        .map_err(|_| service())?;
+    if reply.status != 200 {
+        return Err(service());
+    }
+    let sources = reply.json()?;
+    let rows = sources.as_array().ok_or_else(service)?;
+    let mut catalog = Vec::new();
+    let mut identifiers: Vec<String> = Vec::new();
+    for row in rows {
+        if row.get("lang").and_then(Value::as_str) != Some("en") {
+            continue;
+        }
+        let id = row.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+        let nsfw = row.get("isNsfw").and_then(Value::as_bool) == Some(true);
+        if !nsfw {
+            identifiers.push(id.clone());
+        }
+        if name == "Webtoons.com" && !nsfw {
+            catalog.push(json!({"id": id, "name": "WEBTOON", "kind": "webtoon", "familyOnly": false}));
+        }
+        if name == "Toonily" {
+            let prefs = Request::new("GET", &format!("{url}/api/v1/source/{id}/preferences"))
+                .send()
+                .map_err(|_| service())?;
+            if prefs.status != 200 {
+                continue;
+            }
+            let list = prefs.json()?;
+            let mature = list.as_array().is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    row.get("props")
+                        .and_then(|props| props.get("key"))
+                        .and_then(Value::as_str)
+                        == Some("pref_show_mature")
+                })
+            });
+            if mature {
+                catalog.push(json!({"id": id, "name": "Toonily", "kind": "manhwa", "familyOnly": true}));
+            }
+        }
+    }
+    let mut all = identifiers.clone();
+    for row in &catalog {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            if !all.iter().any(|x| x == id) {
+                all.push(id.to_string());
+            }
+        }
+    }
+    Ok(json!({"illustrated_sources": all, "catalog_sources": catalog}))
+}
+
+fn media_server_probe(
+    key: &str,
+    value: &Map<String, Value>,
+    config: &Value,
+) -> Result<Value> {
+    let url = value.get("url").and_then(Value::as_str).unwrap_or("");
+    let api_key = value.get("api_key").and_then(Value::as_str).unwrap_or("");
+    let server = if key == "plex" {
+        let reply = Request::new("GET", &format!("{url}/identity"))
+            .send()
+            .map_err(|_| service())?;
+        if reply.status != 200 {
+            return Err(service());
+        }
+        let attribute = reply
+            .body
+            .split("machineIdentifier=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .map(str::to_string)
+            .ok_or_else(service)?;
+        Some(attribute)
+    } else {
+        let reply = Request::new("GET", &format!("{url}/System/Info/Public"))
+            .send()
+            .map_err(|_| service())?;
+        if reply.status != 200 {
+            return Err(service());
+        }
+        let data = serde_json::from_str::<Value>(&reply.body).map_err(|_| service())?;
+        data.get("Id").and_then(Value::as_str).map(str::to_string)
+    };
+    let server = server.filter(|s| !s.is_empty()).ok_or_else(service)?;
+    let expected = config
+        .get("media_providers")
+        .and_then(|providers| providers.get(key))
+        .and_then(|provider| provider.get("server_id"))
+        .and_then(Value::as_str);
+    if let Some(expected) = expected {
+        if expected != server {
+            return Err(invalid(
+                "This is a different media server. Existing accounts must be reviewed before replacing it.",
+            ));
+        }
+    }
+    let endpoint = if key == "plex" {
+        format!("{url}/library/sections")
+    } else {
+        format!("{url}/Users")
+    };
+    let request = if key == "plex" {
+        Request::new("GET", &endpoint).header("X-Plex-Token", api_key)
+    } else {
+        let headers = media_auth_headers("storiesonhand-connection-test", Some(api_key));
+        apply_headers(Request::new("GET", &endpoint), &headers)
+    };
+    let reply = request.send().map_err(|_| service())?;
+    if reply.status != 200 {
+        return Err(service());
+    }
+    if key != "plex" && !reply.json()?.is_array() {
+        return Err(service());
+    }
+    Ok(json!({"server_id": server}))
+}
+
+// ---------------------------------------------------------------------------
+// Probe dispatch
+// ---------------------------------------------------------------------------
+
+fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value> {
+    let text = |field: &str| value.get(field).and_then(Value::as_str).unwrap_or("");
+    let url = text("url");
+    if key == "kavita" {
+        if !text("api_key").is_empty() {
+            kavita_libraries(url, text("api_key"))?;
+        } else {
+            let reply = Request::new("GET", &format!("{url}/api/settings/opds-enabled"))
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 || !reply.json()?.is_boolean() {
+                return Err(service());
+            }
+        }
+        return Ok(json!({}));
+    }
+    if key == "grimmory" && !text("password").is_empty() {
+        grimmory_libraries(url, text("username"), text("password"))?;
+        return Ok(json!({}));
+    }
+    match key {
+        "prowlarr" => {
+            let reply = Request::new("GET", &format!("{url}/api/v1/system/status"))
+                .header("X-Api-Key", text("api_key"))
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            reply.json()?;
+            Ok(json!({}))
+        }
+        "sabnzbd" => {
+            let data = sab_request(url, text("api_key"), vec![("mode".into(), "version".into())])?;
+            if data
+                .get("version")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "qbittorrent" => {
+            let (cookie, _) = qb_login(url, text("username"), text("password"))?;
+            let reply = Request::new("GET", &format!("{url}/api/v2/app/version"))
+                .cookie(&cookie)
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "tmdb" => {
+            tmdb_probe(text("api_key"))?;
+            Ok(json!({}))
+        }
+        "audiobookshelf" => {
+            let reply = Request::new("GET", &format!("{url}/api/libraries"))
+                .header("Authorization", format!("Bearer {}", text("api_key")))
+                .header("Accept", "application/json")
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            if !data.get("libraries").is_some_and(Value::is_array) {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "opensubtitles" => {
+            let reply = Request::new("GET", "https://api.opensubtitles.com/api/v1/subtitles")
+                .header("Api-Key", text("api_key"))
+                .header("User-Agent", "StoriesOnHand/0.3")
+                .header("Accept", "application/json")
+                .query("imdb_id", "1")
+                .query("languages", "en")
+                .query("type", "movie")
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            if !data.is_object() {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "speech" => {
+            let reply = Request::new("GET", &format!("{url}/models"))
+                .header("Authorization", format!("Bearer {}", text("api_key")))
+                .send()
+                .map_err(|_| invalid("The speech server did not list its models."))?;
+            if reply.status != 200 {
+                return Err(invalid("The speech server did not list its models."));
+            }
+            let data = serde_json::from_str::<Value>(&reply.body)
+                .map_err(|_| invalid("The speech server did not list its models."))?;
+            let model = value
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("whisper-1");
+            let listed = data.get("data").and_then(Value::as_array).is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.get("id").and_then(Value::as_str) == Some(model))
+            });
+            if !listed {
+                return Err(invalid(
+                    "The selected speech model is not installed on this server.",
+                ));
+            }
+            Ok(json!({}))
+        }
+        "libretranslate" => {
+            let reply = Request::new("GET", &format!("{url}/languages"))
+                .header("Authorization", format!("Bearer {}", text("api_key")))
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            let rows = data
+                .as_array()
+                .ok_or_else(|| invalid("The translator language list is invalid."))?;
+            if !(1..=250).contains(&rows.len()) {
+                return Err(invalid("The translator language list is invalid."));
+            }
+            let is_lang = |code: &str| {
+                (1..=20).contains(&code.len())
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'_')
+            };
+            let mut valid = false;
+            for row in rows {
+                let (Some(code), Some(name)) = (
+                    row.get("code").and_then(Value::as_str),
+                    row.get("name").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                if !is_lang(code)
+                    || !(1..=80).contains(&name.chars().count())
+                    || !name.chars().all(|c| !c.is_control())
+                {
+                    continue;
+                }
+                valid = true;
+            }
+            if !valid {
+                return Err(invalid("No supported translation languages were returned."));
+            }
+            Ok(json!({}))
+        }
+        "subdl" => {
+            let reply = Request::new("GET", "https://api.subdl.com/api/v2/subtitles/search")
+                .header("Authorization", format!("Bearer {}", text("api_key")))
+                .header("Accept", "application/json")
+                .query("imdb_id", "tt0000001")
+                .query("type", "movie")
+                .query("languages", "en")
+                .query("unpack", "1")
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            if data.get("status") != Some(&json!(true)) {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "hardcover" => {
+            let reply = Request::new("POST", "https://api.hardcover.app/v1/graphql")
+                .header("Authorization", format!("Bearer {}", text("api_key")))
+                .json(json!({"query": "query { me { id } }"}))
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            let errors = data.get("errors").is_some_and(|errors| match errors {
+                Value::Null => false,
+                Value::Array(rows) => !rows.is_empty(),
+                _ => true,
+            });
+            let me = data
+                .get("data")
+                .and_then(|d| d.get("me"))
+                .is_some_and(|me| match me {
+                    Value::Null => false,
+                    Value::Array(rows) => !rows.is_empty(),
+                    Value::Object(map) => !map.is_empty(),
+                    _ => true,
+                });
+            if errors || !me {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "plex" | "emby" | "jellyfin" => media_server_probe(key, value, config),
+        "suwayomi" => {
+            let reply = Request::new("GET", &format!("{url}/api/v1/settings/about"))
+                .send()
+                .map_err(|_| service())?;
+            if !matches!(reply.status, 200 | 301 | 302 | 303 | 307 | 308 | 401) {
+                return Err(service());
+            }
+            suwayomi_sources(url)
+        }
+        _ => {
+            let path = if key == "audiobookshelf" { "/ping" } else { "/" };
+            let reply = Request::new("GET", &format!("{url}{path}"))
+                .send()
+                .map_err(|_| service())?;
+            if !matches!(reply.status, 200 | 301 | 302 | 303 | 307 | 308 | 401) {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_python_fernet_connection_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = "gAAAAABrKA6Jama3QaXUjjqSRGraYR4vkyh53dXEamwIsm05NIFmgVcRcb75ata2uu3u8IXpDRakpYZ6wMK8GdbuuCLk9udu-ZXu4yvjfas3cGC2ktgCph0xkjf8ZprDE4VT75pp07w9XCnPM_agRIC9B3ZOPvU9Z2fFZzGtA4cactEGffdcuWP5NK_OOIIksf0WbCGUcTDG";
+        fs::write(dir.path().join("connections.enc"), token).unwrap();
+        let config = json!({
+            "session_secret": "test-session-secret-for-parity",
+            "public_url": "https://example.test"
+        });
+        let settings = ConnectionSettings::load(&config, dir.path()).unwrap();
+        assert_eq!(settings.config["tmdb_key"], json!("py-key"));
+        assert_eq!(settings.config["services"]["kavita"]["url"], json!("http://k.local"));
+        let describe = settings.describe().unwrap();
+        let tmdb = describe.iter().find(|row| row["id"] == "tmdb").unwrap();
+        assert_eq!(tmdb["fields"]["url"], "https://api.themoviedb.org");
+    }
+
+    #[test]
+    fn describe_matches_python_shape() {
+        let config = json!({
+            "session_secret": "s",
+            "public_url": "https://example.test",
+            "indexer_connector": {"url": "http://p", "api_key": "secret"}
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let settings = ConnectionSettings::load(&config, dir.path()).unwrap();
+        let rows = settings.describe().unwrap();
+        assert_eq!(rows.len(), CONNECTIONS.len());
+        let prowlarr = rows.iter().find(|r| r["id"] == "prowlarr").unwrap();
+        assert_eq!(prowlarr["name"], "Prowlarr");
+        assert_eq!(prowlarr["group"], "Search");
+        assert_eq!(prowlarr["credentialField"], "api_key");
+        assert_eq!(prowlarr["credentialConfigured"], true);
+        assert_eq!(prowlarr["configured"], true);
+    }
+}
+
+
+#[cfg(test)]
+mod roundtrip_probe {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn rust_encrypted_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = json!({
+            "session_secret": "test-session-secret-for-parity",
+            "public_url": "https://example.test"
+        });
+        let settings = ConnectionSettings::load(&config, dir.path()).unwrap();
+        let key = settings
+            .cipher
+            .encrypt_json(&json!({"tmdb_key": "rust-key", "services": {"kavita": {"url": "http://r.local"}}}));
+        fs::write(dir.path().join("connections.enc"), &key).unwrap();
+        let reloaded = ConnectionSettings::load(&config, dir.path()).unwrap();
+        assert_eq!(reloaded.config["tmdb_key"], json!("rust-key"));
+        fs::copy(dir.path().join("connections.enc"), "/tmp/rust_connections.enc").unwrap();
+    }
+}
