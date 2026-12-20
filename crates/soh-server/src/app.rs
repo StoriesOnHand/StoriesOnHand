@@ -133,6 +133,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/requests/{identity}/decision",
             axum::routing::post(crate::policy_routes::decide_request),
         )
+        .route("/api/admin/activity", get(crate::policy_routes::admin_activity))
+        .route(
+            "/api/admin/activity/{catalog_id}",
+            get(crate::policy_routes::admin_activity_detail),
+        )
         .route("/api/admin/profiles", get(crate::policy_routes::admin_profiles))
         .route(
             "/api/admin/profiles/defaults",

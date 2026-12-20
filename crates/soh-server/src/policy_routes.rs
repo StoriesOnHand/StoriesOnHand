@@ -373,6 +373,78 @@ pub async fn decide_request(
     .await
 }
 
+/// `GET /api/admin/activity`.
+pub async fn admin_activity(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let status = query.get("status").cloned().unwrap_or_else(|| "current".into());
+    let kind = query.get("kind").cloned().unwrap_or_default();
+    if !kind.is_empty() && !soh_core::content_policy::KINDS.contains(&kind.as_str()) {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a media type.");
+    }
+    let search = query.get("q").cloned().unwrap_or_default();
+    let page: i64 = query.get("page").and_then(|v| v.parse().ok()).unwrap_or(1);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let mut groups = match soh_core::activity::activity_jobs(&conn, &status, &kind, &search, page) {
+            Ok(v) => v,
+            Err(m) => return Err(json_error(StatusCode::BAD_REQUEST, &m)),
+        };
+        let states = groups
+            .as_object_mut()
+            .and_then(|m| m.remove("stateCounts"))
+            .unwrap_or(json!({}));
+        let recent: Vec<Value> = if soh_core::auth::has_table(&conn, "account_audit").unwrap_or(false) {
+            let mut stmt = conn
+                .prepare("SELECT event,created_at FROM account_audit ORDER BY id DESC LIMIT 40")
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+            stmt.query_map([], |r| Ok(json!({"event": r.get::<_, String>(0)?, "created_at": r.get::<_, String>(1)?})))
+                .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let downloads = soh_core::auth::jobs_enabled(&conn).unwrap_or(false);
+        Ok(Json(json!({
+            "downloadsEnabled": downloads,
+            "states": states,
+            "jobGroups": groups,
+            "cacheEntries": 0,
+            "recentActions": recent
+        }))
+        .into_response())
+    })
+    .await
+}
+
+/// `GET /api/admin/activity/<catalog_id>`.
+pub async fn admin_activity_detail(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(catalog_id): Path<i64>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let page: i64 = query.get("page").and_then(|v| v.parse().ok()).unwrap_or(1);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        match soh_core::activity::activity_details(&conn, catalog_id, page) {
+            Ok(v) => Ok(Json(v).into_response()),
+            Err(m) => Err(json_error(StatusCode::BAD_REQUEST, &m)),
+        }
+    })
+    .await
+}
+
 /// `GET /api/admin/naming`.
 pub async fn admin_naming(
     State(state): State<Arc<AppState>>,
