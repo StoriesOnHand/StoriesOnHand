@@ -89,6 +89,9 @@ pub mod diagnostics;
 pub mod webpush;
 pub mod notification_settings;
 pub mod audiobookshelf;
+pub mod web_media;
+pub mod reading_web;
+pub mod video_web_routes;
 
 pub use config::Config;
 pub use db::Db;
