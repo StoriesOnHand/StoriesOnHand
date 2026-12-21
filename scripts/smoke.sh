@@ -23,7 +23,11 @@ PY
 
 SOH_CONFIG=$D/settings.json SOH_ASSETS_DIR=assets SOH_BIND=127.0.0.1:18731 ./target/debug/soh-server >"$D/server.log" 2>&1 &
 PID=$!
-sleep 1
+for _ in $(seq 1 60); do
+  if curl -sS -o /dev/null http://127.0.0.1:18731/health 2>/dev/null; then break; fi
+  if ! kill -0 "$PID" 2>/dev/null; then cat "$D/server.log"; exit 1; fi
+  sleep 0.25
+done
 
 echo "--- health"
 curl -sS -i http://127.0.0.1:18731/health | sed -n '1,10p'
