@@ -34,11 +34,18 @@ async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response 
         .unwrap_or_else(|_| internal())
 }
 
-fn guide_snapshot(config: &Value, data_dir: &std::path::Path) -> Result<GuideSnapshot, String> {
+fn guide_snapshot(
+    config: &Value,
+    data_dir: &std::path::Path,
+    assets_dir: &std::path::Path,
+) -> Result<GuideSnapshot, String> {
     let value = if let Some(value) = config.get("guide_snapshot") {
         value.clone()
     } else {
-        let raw = std::fs::read(data_dir.join("guide-snapshot.json")).map_err(|e| e.to_string())?;
+        let installed = data_dir.join("guide-snapshot.json");
+        let packaged = assets_dir.join("data").join("trash-guides.json");
+        let path = if installed.is_file() { installed } else { packaged };
+        let raw = std::fs::read(&path).map_err(|e| e.to_string())?;
         serde_json::from_slice(&raw).map_err(|e| e.to_string())?
     };
     GuideSnapshot::from_value(value).map_err(|e| e.message().to_string())
@@ -53,7 +60,8 @@ pub async fn guides(
     }
     let raw = state.config.raw.clone();
     let data = state.config.data_dir.clone();
-    blocking(move || match guide_snapshot(&raw, &data) {
+    let assets = state.assets_dir.clone();
+    blocking(move || match guide_snapshot(&raw, &data, &assets) {
         Ok(snapshot) => {
             let profiles = snapshot.profiles().into_iter().map(|(path, profile)| {
                 let application = path.split('/').nth(2).unwrap_or("");
@@ -111,7 +119,7 @@ pub async fn guide_preview(
     let raw = state.config.raw.clone();
     let data = state.config.data_dir.clone();
     blocking(move || {
-        let snapshot=match guide_snapshot(&raw,&data){Ok(v)=>v,Err(_)=>return internal()};
+        let snapshot=match guide_snapshot(&raw,&data,&state.assets_dir){Ok(v)=>v,Err(_)=>return internal()};
         let plan=match guide_plan(&snapshot,&actor,&body){Ok(v)=>v,Err(r)=>return r};
         let resolved:Value=match serde_json::from_str(&plan.payload_json){Ok(v)=>v,Err(_)=>return internal()};
         let profile=&resolved["profile"];
@@ -136,7 +144,7 @@ pub async fn import_profile(
     let data = state.config.data_dir.clone();
     let db = state.db.clone();
     blocking(move||{
-        let snapshot=match guide_snapshot(&raw,&data){Ok(v)=>v,Err(_)=>return internal()};
+        let snapshot=match guide_snapshot(&raw,&data,&state.assets_dir){Ok(v)=>v,Err(_)=>return internal()};
         let plan=match guide_plan(&snapshot,&actor,&body){Ok(v)=>v,Err(r)=>return r};
         let digest=body.get("digest").and_then(Value::as_str).unwrap_or("");
         let definition=match soh_core::onboarding_ext::guide_definition(&actor,&plan,digest){Ok(v)=>v,Err(e)=>return json_error(status(e.status()),e.message())};

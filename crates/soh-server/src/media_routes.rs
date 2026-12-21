@@ -560,7 +560,10 @@ pub async fn help(
     if let Err(r) = principal(&state, &ctx).await {
         return r;
     }
-    match reader_formats::help_guide(&state.config.data_dir.join("HELP.md")) {
+    let installed = state.config.data_dir.join("HELP.md");
+    let packaged = state.assets_dir.join("HELP.md");
+    let path = if installed.is_file() { installed } else { packaged };
+    match reader_formats::help_guide(&path) {
         Ok(v) => Json(json!({"title":v.title,"sections":v.sections,"revision":v.revision}))
             .into_response(),
         Err(e) => format_error(e),

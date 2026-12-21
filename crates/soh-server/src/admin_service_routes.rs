@@ -800,12 +800,12 @@ impl soh_core::webpush::PushTransport for WebPushHttp {
         payload: &Value,
     ) -> Result<u16, String> {
         let client_bytes = URL_SAFE_NO_PAD
-            .decode(&subscription.p256dh)
+            .decode(&subscription.keys.p256dh)
             .map_err(|_| "invalid browser public key")?;
         let client =
             PublicKey::from_sec1_bytes(&client_bytes).map_err(|_| "invalid browser public key")?;
         let auth = URL_SAFE_NO_PAD
-            .decode(&subscription.auth)
+            .decode(&subscription.keys.auth)
             .map_err(|_| "invalid browser auth secret")?;
         let vapid_bytes = URL_SAFE_NO_PAD
             .decode(vapid_private_key)

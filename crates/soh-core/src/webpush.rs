@@ -38,11 +38,15 @@ impl WebPushError {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PushSubscription {
-    pub endpoint: String,
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct PushKeys {
     pub p256dh: String,
     pub auth: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct PushSubscription {
+    pub endpoint: String,
+    pub keys: PushKeys,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Row {
@@ -122,10 +126,10 @@ fn validate(s: &PushSubscription) -> Result<(), WebPushError> {
             "Use a supported browser push service over HTTPS.".into(),
         ));
     }
-    let public = decode(&s.p256dh, 65)?;
+    let public = decode(&s.keys.p256dh, 65)?;
     PublicKey::from_sec1_bytes(&public)
         .map_err(|_| WebPushError::Invalid("The browser supplied an invalid public key.".into()))?;
-    decode(&s.auth, 16)?;
+    decode(&s.keys.auth, 16)?;
     Ok(())
 }
 pub trait PushTransport {
@@ -306,8 +310,7 @@ mod tests {
     fn rejects_unapproved_endpoint() {
         let s = PushSubscription {
             endpoint: "https://example.com/push/capability".into(),
-            p256dh: "x".into(),
-            auth: "x".into(),
+            keys: PushKeys { p256dh: "x".into(), auth: "x".into() },
         };
         assert_eq!(validate(&s).unwrap_err().status(), 400)
     }
