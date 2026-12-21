@@ -256,6 +256,31 @@ impl Catalog {
         self.get_json("tmdb", url, &query, headers)
     }
 
+    pub fn import_list_page(&self, identifier: &str, page: usize) -> Result<Value, CatalogError> {
+        if identifier.is_empty() || page == 0 || page > 25 {
+            return Err(CatalogError::InvalidResponse);
+        }
+        self.tmdb(&format!("list/{identifier}"), &[("page", page.to_string())])
+    }
+
+    pub fn resolve_imdb(&self, imdb_id: &str) -> Result<Value, CatalogError> {
+        self.tmdb(&format!("find/{imdb_id}"), &[("external_source", "imdb_id".into())])
+    }
+
+    pub fn import_video(&self, media: &str, identity: i64) -> Result<Option<Value>, CatalogError> {
+        if !matches!(media, "movie" | "tv") || identity < 1 {
+            return Err(CatalogError::InvalidKind);
+        }
+        let mut row = self.tmdb(&format!("{media}/{identity}"), &[])?;
+        if row.get("genre_ids").is_none() {
+            row["genre_ids"] = Value::Array(
+                row.get("genres").and_then(Value::as_array).into_iter().flatten()
+                    .filter_map(|genre| genre.get("id").cloned()).collect(),
+            );
+        }
+        Ok(normalize_video(&row, Some(media)))
+    }
+
     pub fn person_credits(&self, identity: i64, page: usize) -> Result<Value, CatalogError> {
         if identity < 1 || !(1..=100).contains(&page) {
             return Err(CatalogError::InvalidResponse);

@@ -1,5 +1,6 @@
 //! Backup, import-list, delivery-test, and subtitle translation routes.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -608,6 +609,9 @@ fn run_list_sync(
     tmdb_key: String,
     tmdb_base: String,
     trakt_base: String,
+    imdb_base: String,
+    hardcover_key: String,
+    hardcover_base: String,
 ) {
     let result = (|| -> Result<(i64, i64, i64), String> {
         let conn = db.read().map_err(|e| e.to_string())?;
@@ -622,22 +626,12 @@ fn run_list_sync(
         if !row.4 {
             return Err("Choose an enabled import list.".into());
         }
+        let providers = soh_core::import_lists::ImportListProviders::new(tmdb_key.clone())
+            .with_bases(&tmdb_base, &imdb_base, &hardcover_base);
         let mut entries = Vec::<(String, i64)>::new();
+        let mut reading_items = HashMap::<i64, Value>::new();
         match row.0.as_str() {
-            "tmdb" => {
-                if tmdb_key.is_empty() { return Err("Connect TMDB before syncing this list.".into()); }
-                for page in 1..=25 {
-                    let separator = if tmdb_base.contains('?') { '&' } else { '?' };
-                    let mut url = format!("{}/list/{}{}page={page}",tmdb_base.trim_end_matches('/'),row.1,separator);
-                    let mut owned_headers = Vec::<(String,String)>::new();
-                    if tmdb_key.starts_with("ey") { owned_headers.push(("Authorization".into(),format!("Bearer {tmdb_key}"))); } else { url.push_str(&format!("&api_key={tmdb_key}")); }
-                    let headers=owned_headers.iter().map(|(a,b)|(a.as_str(),b.as_str())).collect::<Vec<_>>();
-                    let document=fetch_json(&url,&headers)?;
-                    let items=document.get("items").and_then(Value::as_array).ok_or("The list service returned invalid items.")?;
-                    for item in items.iter().take(500-entries.len()) { if let (Some(media),Some(id))=(item.get("media_type").and_then(Value::as_str),item.get("id").and_then(Value::as_i64)) { entries.push((media.into(),id)); } }
-                    if entries.len()>=500 || items.is_empty() || page>=document.get("total_pages").and_then(Value::as_i64).unwrap_or(1) { break; }
-                }
-            }
+            "tmdb" => entries = providers.tmdb_list(&row.1)?,
             "trakt" => {
                 let client: String=conn.query_row("SELECT value FROM engine_setting WHERE key='trakt-client-id'",[],|r|r.get(0)).map_err(|_|"Add a Trakt client ID under Import lists first.".to_string())?;
                 let (user,slug)=row.1.split_once('/').ok_or("Choose a supported list source.")?;
@@ -645,8 +639,15 @@ fn run_list_sync(
                 let document=fetch_json(&format!("{}/{}",trakt_base.trim_end_matches('/'),path),&[("trakt-api-version","2"),("trakt-api-key",&client)])?;
                 for entry in document.as_array().into_iter().flatten().take(500) { let media=match entry.get("type").and_then(Value::as_str){Some("movie")=>"movie",Some("show")=>"tv",_=>continue}; if let Some(id)=entry.get(media).or_else(||entry.get(if media=="tv"{"show"}else{"movie"})).and_then(|v|v.pointer("/ids/tmdb")).and_then(Value::as_i64){entries.push((media.into(),id));} }
             }
-            "imdb" => return Err("IMDb list synchronization requires CSV and IMDb-to-TMDB resolution, which is not yet available in the Rust catalog transport.".into()),
-            "hardcover" => return Err("Hardcover list synchronization requires the Hardcover GraphQL connection, which is not yet exposed to this Rust route.".into()),
+            "imdb" => entries = providers.imdb_list(&row.1)?,
+            "hardcover" => {
+                let list_id = row.1.parse::<i64>().map_err(|_| "Use the numeric Hardcover list ID.".to_string())?;
+                for item in providers.hardcover_list(list_id, &hardcover_key)? {
+                    let Some(id) = item.get("providerId").and_then(Value::as_str).and_then(|v| v.parse::<i64>().ok()) else { continue };
+                    reading_items.insert(id, item);
+                    entries.push(("book".into(), id));
+                }
+            }
             _ => return Err("Choose a supported list source.".into()),
         }
         let owner: (bool, bool) = conn
@@ -666,36 +667,22 @@ fn run_list_sync(
             if row.2 != "both" && row.2 != media {
                 continue;
             }
-            let mut url = format!("{}/{media}/{id}", tmdb_base.trim_end_matches('/'));
-            let mut owned_headers = Vec::<(String, String)>::new();
-            if tmdb_key.starts_with("ey") {
-                owned_headers.push(("Authorization".into(), format!("Bearer {tmdb_key}")));
-            } else if !tmdb_key.is_empty() {
-                url.push_str(&format!("?api_key={tmdb_key}"));
-            }
-            let headers = owned_headers
-                .iter()
-                .map(|(a, b)| (a.as_str(), b.as_str()))
-                .collect::<Vec<_>>();
-            let Ok(mut item) = fetch_json(&url, &headers) else {
+            let item = if media == "book" {
+                reading_items.remove(&id)
+            } else {
+                providers.video(&media, id).ok().flatten()
+            };
+            let Some(item) = item else {
                 skipped += 1;
                 continue;
             };
-            let title = item
-                .get(if media == "movie" { "title" } else { "name" })
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let title = item.get("title").and_then(Value::as_str).unwrap_or("").to_string();
             if title.is_empty() {
                 skipped += 1;
                 continue;
             }
-            item["kind"] = json!(media);
-            item["provider"] = json!("tmdb");
-            item["providerId"] = json!(id.to_string());
-            let Ok(catalog) =
-                library.catalog(&media, "tmdb", &id.to_string(), &title, Some(&item), true)
-            else {
+            let provider = if media == "book" { "hardcover" } else { "tmdb" };
+            let Ok(catalog) = library.catalog(&media, provider, &id.to_string(), &title, Some(&item), true) else {
                 skipped += 1;
                 continue;
             };
@@ -739,14 +726,21 @@ pub async fn sync_list(
         return response;
     }
     let db = state.db.clone();
-    let tmdb_key = {
+    let (tmdb_key, hardcover_key) = {
         let connections = state.connections.lock().await;
-        connections
+        let tmdb_key = connections
             .current("tmdb")
             .ok()
             .and_then(|v| v.get("api_key").and_then(Value::as_str).map(str::to_string))
             .or_else(|| state.config.raw.get("tmdb_key").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let hardcover_key = connections
+            .current("hardcover")
+            .ok()
+            .and_then(|v| v.get("api_key").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| state.config.raw.get("hardcover_key").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        (tmdb_key, hardcover_key)
     };
     let tmdb_base = state
         .config
@@ -762,6 +756,20 @@ pub async fn sync_list(
         .and_then(Value::as_str)
         .unwrap_or("https://api.trakt.tv")
         .to_string();
+    let imdb_base = state
+        .config
+        .raw
+        .get("imdb_base")
+        .and_then(Value::as_str)
+        .unwrap_or("https://www.imdb.com")
+        .to_string();
+    let hardcover_base = state
+        .config
+        .raw
+        .get("hardcover_base")
+        .and_then(Value::as_str)
+        .unwrap_or("https://api.hardcover.app/v1/graphql")
+        .to_string();
     blocking(move || {
         match db.write(|conn| {
             initialize_lists(conn)?;
@@ -773,7 +781,7 @@ pub async fn sync_list(
         }) {
             Ok(result) => {
                 let worker = db.clone();
-                std::thread::spawn(move || run_list_sync(worker, identity, tmdb_key, tmdb_base, trakt_base));
+                std::thread::spawn(move || run_list_sync(worker, identity, tmdb_key, tmdb_base, trakt_base, imdb_base, hardcover_key, hardcover_base));
                 (StatusCode::ACCEPTED, Json(result)).into_response()
             },
             Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),

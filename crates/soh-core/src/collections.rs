@@ -744,7 +744,7 @@ fn push_series_option(options: &mut Vec<Value>, series: &Map<String, Value>, roo
     }
     options.push(json!({"ref":reference,"title":name,"type":"book_series","expectedCount":series.get("primary_books_count").cloned().unwrap_or(Value::Null),"rootProviderId":root.to_string()}));
 }
-fn book_item(
+pub(crate) fn book_item(
     row: &Value,
     kind: &str,
     position: Option<i64>,
