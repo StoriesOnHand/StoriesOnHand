@@ -1517,6 +1517,7 @@ name = "soh-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "http",
  "mime_guess",
  "percent-encoding",
@@ -1531,6 +1532,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]

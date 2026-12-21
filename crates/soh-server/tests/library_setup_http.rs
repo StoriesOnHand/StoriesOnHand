@@ -1,0 +1,245 @@
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+};
+use serde_json::{Map, Value, json};
+use soh_core::{
+    Db,
+    auth::{now_secs, owner_token_hash},
+    config::Config,
+    session::{COOKIE_NAME, SessionCodec},
+};
+use soh_server::app::{AppState, now_unix, router};
+use tower::ServiceExt;
+
+const SECRET: &str = "library-setup-test-session-secret";
+const PUBLIC_URL: &str = "https://stories.example.test";
+const OWNER_TOKEN: &str = "owner-session-token";
+
+struct Harness {
+    app: Router,
+    codec: SessionCodec,
+    db_path: std::path::PathBuf,
+    root: std::path::PathBuf,
+    downloads: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn harness() -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let root = dir.path().join("library");
+    let downloads = dir.path().join("downloads");
+    for path in [&assets, &root, &downloads] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    std::fs::write(assets.join("index.html"), "<!doctype html>").unwrap();
+    let db_path = dir.path().join("gather.sqlite3");
+    let db = Db::open(&db_path).unwrap();
+    db.write(|conn| {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS gather_user(id INTEGER PRIMARY KEY,username TEXT NOT NULL,display_name TEXT NOT NULL,is_admin INTEGER NOT NULL,can_request INTEGER NOT NULL,disabled INTEGER NOT NULL DEFAULT 0,merged_into INTEGER); CREATE TABLE IF NOT EXISTS owner_session(token_hash TEXT PRIMARY KEY,created REAL NOT NULL,seen REAL NOT NULL); CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,provider_id TEXT NOT NULL,metadata TEXT NOT NULL); CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,created REAL NOT NULL); DELETE FROM gather_user; INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);")?;
+        conn.execute("INSERT OR REPLACE INTO owner_session VALUES(?,?,?)", rusqlite::params![owner_token_hash(OWNER_TOKEN), now_secs(), now_secs()])?;
+        soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
+        conn.execute("INSERT INTO catalog(id,title,kind,provider,provider_id,metadata) VALUES(10,'Example Film','movie','tmdb','10','{\"kind\":\"movie\",\"title\":\"Example Film\"}')", [])?;
+        conn.execute("INSERT INTO request(id,owner_id,catalog_id,created) VALUES(20,1,10,0)", [])?;
+        conn.execute("INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,updated) VALUES(30,20,10,'title','{}','waiting','No release','now')", [])?;
+        conn.execute("INSERT INTO acquisition_release(id,job_id,fingerprint,payload) VALUES(40,30,'fp','{\"title\":\"Example.Release\"}')", [])?;
+        Ok(())
+    }).unwrap();
+    let config = Config::from_value(json!({
+        "public_url":PUBLIC_URL,"session_secret":SECRET,
+        "owner":{"username":"owner","password_hash":"scrypt:32768:8:1$salt$abcd"},
+        "data_dir":dir.path(),
+        "engine":{"library_root":root,"existing_root":root,"downloads_root":downloads,"manual_import_root":downloads,"import_mode":"shared-library","library_write_roots":[root]}
+    })).unwrap();
+    Harness {
+        app: router(AppState::new(config, db, assets)),
+        codec: SessionCodec::new(SECRET),
+        db_path,
+        root,
+        downloads,
+        _dir: dir,
+    }
+}
+
+impl Harness {
+    fn cookie(&self) -> String {
+        let mut session = Map::new();
+        session.insert("user_id".into(), json!(1));
+        session.insert("owner_session".into(), json!(OWNER_TOKEN));
+        session.insert("csrf".into(), json!("csrf-token"));
+        format!("{COOKIE_NAME}={}", self.codec.encode(&session, now_unix()))
+    }
+}
+
+async fn send(h: &Harness, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "stories.example.test")
+        .header(header::COOKIE, h.cookie());
+    let payload = if let Some(body) = body {
+        builder = builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-csrf-token", "csrf-token")
+            .header(header::ORIGIN, PUBLIC_URL);
+        Body::from(body.to_string())
+    } else {
+        Body::empty()
+    };
+    let response = h
+        .app
+        .clone()
+        .oneshot(builder.body(payload).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn setup_and_move_routes_are_preview_only() {
+    let h = harness();
+    let (status, preview) = send(
+        &h,
+        Method::POST,
+        "/api/admin/library/setup/preview",
+        Some(json!({"root":h.root,"mode":"new","kinds":["movie"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["previewOnly"], true);
+    assert_eq!(preview["items"][0]["kind"], "movie");
+    assert!(!h.root.join("Movies").exists());
+
+    let (status, skipped) = send(
+        &h,
+        Method::POST,
+        "/api/admin/library/setup/apply",
+        Some(json!({"planId":preview["id"],"selected":[0]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(skipped["skipped"], true);
+
+    let source = h.root.join("source");
+    let destination = h.root.join("destination");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&destination).unwrap();
+    std::fs::write(source.join("film.mkv"), b"fixture").unwrap();
+    let db = Db::open(&h.db_path).unwrap();
+    db.write(|conn| {
+        soh_core::profiles::Profiles::new(conn).map_err(|error| soh_core::Error::Invalid(error.message().to_string()))?;
+        conn.execute("INSERT INTO library_folder(name,path,kind,profile_id) VALUES('Source',?,'movie',NULL)", [source.to_string_lossy().as_ref()])?;
+        let source_id = conn.last_insert_rowid();
+        conn.execute("INSERT INTO library_folder(name,path,kind,profile_id) VALUES('Destination',?,'movie',NULL)", [destination.to_string_lossy().as_ref()])?;
+        let destination_id = conn.last_insert_rowid();
+        Ok((source_id, destination_id))
+    }).unwrap();
+    let conn = db.read().unwrap();
+    let ids: (i64, i64) = conn
+        .query_row("SELECT min(id),max(id) FROM library_folder", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    drop(conn);
+    let (status, moved) = send(
+        &h,
+        Method::POST,
+        "/api/admin/library/move/preview",
+        Some(json!({"sourceId":ids.0,"destinationId":ids.1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["previewOnly"], true);
+    assert_eq!(moved["files"], 1);
+    assert!(source.join("film.mkv").exists());
+}
+
+#[tokio::test]
+async fn job_control_selects_locally_and_skips_external_io() {
+    let h = harness();
+    let (status, selected) = send(
+        &h,
+        Method::POST,
+        "/api/admin/jobs/30/select",
+        Some(json!({"releaseId":40,"replace":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{selected}");
+    assert_eq!(selected["ok"], true);
+    let db = Db::open(&h.db_path).unwrap();
+    let conn = db.read().unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT release_id FROM release_selection WHERE job_id=30",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        40
+    );
+    drop(conn);
+
+    for route in ["search", "recover"] {
+        let (status, body) = send(
+            &h,
+            Method::POST,
+            &format!("/api/admin/jobs/30/{route}"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+        assert_eq!(body["skipped"], true);
+    }
+}
+
+#[tokio::test]
+async fn manual_import_browse_is_read_only() {
+    let h = harness();
+    std::fs::write(h.downloads.join("example.epub"), b"book").unwrap();
+    let (status, body) = send(&h, Method::GET, "/api/admin/manual-import", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["readOnly"], true);
+    assert_eq!(body["items"][0]["name"], "example.epub");
+}
+
+#[tokio::test]
+async fn bulk_import_preview_persists_read_only_batch() {
+    let h = harness();
+    std::fs::write(h.downloads.join("Example.Film.mkv"), b"video").unwrap();
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        "/api/admin/library/bulk-import/preview",
+        Some(json!({"mount":"downloads","path":""})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["previewOnly"], true);
+    assert_eq!(body["items"][0]["state"], "matched");
+    let batch = body["batchId"].as_str().unwrap();
+    let (status, choices) = send(
+        &h,
+        Method::GET,
+        &format!("/api/admin/library/bulk-import/{batch}/0/choices?q=Example"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{choices}");
+    assert_eq!(choices["previewOnly"], true);
+
+    let (status, skipped) = send(
+        &h,
+        Method::POST,
+        "/api/admin/library/bulk-import/execute",
+        Some(json!({"batchId":batch,"confirmation":"IMPORT"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(skipped["skipped"], true);
+}

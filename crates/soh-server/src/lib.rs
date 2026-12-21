@@ -22,3 +22,7 @@ pub mod discover_routes;
 pub mod request_detail_routes;
 pub mod library_action_routes;
 pub mod integration_routes;
+pub mod catalog_actions_routes;
+pub mod library_setup_routes;
+pub mod media_routes;
+pub mod misc_routes;
