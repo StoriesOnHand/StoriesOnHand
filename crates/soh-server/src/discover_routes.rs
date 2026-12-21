@@ -568,6 +568,20 @@ pub async fn updates(
     if let Err(v) = principal(&state, &ctx).await {
         return v;
     }
+    if let Ok(conn) = state.db.read() {
+        let saved: Option<String> = conn
+            .query_row(
+                "SELECT value FROM engine_setting WHERE key='update-state'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some(value) = saved.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            return Json(value).into_response();
+        }
+    }
     let installed = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| "development".into());
     let state = soh_core::settings_ext::UpdateState::new(
         installed,

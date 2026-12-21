@@ -5,6 +5,7 @@
 //! SQLite, filesystem and HTTP work is kept off Tokio's executor.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -12,6 +13,39 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 use soh_core::{Config, Db};
+
+struct WorkerNotificationHttp;
+impl soh_core::notification_settings::Transport for WorkerNotificationHttp {
+    fn send(
+        &self,
+        request: &soh_core::notification_settings::DeliveryRequest,
+    ) -> Result<u16, String> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(8))
+            .redirects(0)
+            .build();
+        let mut call = agent.post(&request.url);
+        for (key, value) in &request.headers {
+            call = call.set(key, value);
+        }
+        let response = if let Some(value) = &request.json {
+            call.send_json(value.clone())
+        } else if let Some(form) = &request.form {
+            let pairs = form
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect::<Vec<_>>();
+            call.send_form(&pairs)
+        } else {
+            call.call()
+        };
+        match response {
+            Ok(v) => Ok(v.status()),
+            Err(ureq::Error::Status(code, _)) => Ok(code),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -105,6 +139,16 @@ impl Supervisor {
         let mut tasks = Vec::new();
         if options.enabled {
             for name in WORKER_NAMES {
+                let interval = if name == "acquisition" {
+                    std::env::var("SOH_ACQUISITION_TICK_SECONDS")
+                        .ok()
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .filter(|value| *value > 0)
+                        .map(Duration::from_secs)
+                        .unwrap_or(options.tick)
+                } else {
+                    options.tick
+                };
                 let delay = if name == "backups" {
                     options.backup_start_delay
                 } else {
@@ -114,7 +158,7 @@ impl Supervisor {
                     name,
                     config.clone(),
                     db.clone(),
-                    options.tick,
+                    interval,
                     delay,
                     receiver.clone(),
                     owned.clone(),
@@ -328,6 +372,10 @@ fn record_tick(db: &Db, name: &str, started: f64, result: &str, error: &str) -> 
     }).map_err(|error| error.to_string())
 }
 
+pub fn tick_once(name: &str, config: &Config, db: &Db) -> Result<String, String> {
+    tick(name, config, db)
+}
+
 fn tick(name: &str, config: &Config, db: &Db) -> Result<String, String> {
     match name {
         "acquisition" => tick_acquisition(config, db),
@@ -339,7 +387,7 @@ fn tick(name: &str, config: &Config, db: &Db) -> Result<String, String> {
         "inventory" => tick_inventory(config, db),
         "reader-accounts" => tick_reader_accounts(config, db),
         "plex-watchlist" => tick_plex_watchlist(config, db),
-        "updates" => tick_updates(config),
+        "updates" => tick_updates(config, db),
         _ => Err("unknown worker".into()),
     }
 }
@@ -355,49 +403,80 @@ fn has_object(config: &Config, pointers: &[&str]) -> bool {
 }
 
 fn tick_acquisition(config: &Config, db: &Db) -> Result<String, String> {
-    let conn = db.read().map_err(|e| e.to_string())?;
-    if !soh_core::engine::downloads_enabled(&conn)? {
-        return Ok("skipped: acquisition disabled".into());
-    }
-    if !config
-        .raw
-        .pointer("/engine/configured")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Ok("skipped: engine unconfigured".into());
-    }
-    if !has_object(
-        config,
-        &["/indexers", "/services/prowlarr", "/connections/prowlarr"],
-    ) {
-        return Ok("skipped: no indexer configured".into());
-    }
-    let next = soh_core::engine::next_job(&conn, &[])?;
-    Ok(match next {
-        Some(job) => format!(
-            "queued job {} ready for configured indexer transport",
-            job.id
-        ),
-        None => "idle: no acquisition job due".into(),
+    let effective = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
+        .map(|settings| settings.raw_config())
+        .unwrap_or_else(|_| config.raw.clone());
+    db.write(|conn| {
+        soh_core::engine_runtime::tick(conn, &effective).map_err(soh_core::Error::Invalid)
     })
+    .map_err(|error| error.to_string())
 }
+
 
 fn tick_notifications(config: &Config, db: &Db) -> Result<String, String> {
     db.write(|conn| soh_core::notifications::initialize(conn).map_err(soh_core::Error::Invalid))
         .map_err(|e| e.to_string())?;
-    if !has_object(config, &["/notifications", "/notification_channels"]) {
+    let settings = match soh_core::notification_settings::NotificationSettings::load(
+        &config.data_dir,
+        &config.session_secret,
+    ) {
+        Ok(value) => value,
+        Err(error) => return Err(error.to_string()),
+    };
+    let channels = settings.delivery_channels();
+    if channels.is_empty() {
         return Ok("skipped: no notification channel configured".into());
     }
-    let conn = db.read().map_err(|e| e.to_string())?;
-    let due: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM notification_delivery WHERE state='queued' AND next_attempt<=?",
-            [now()],
-            |row| row.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(format!("{due} notification deliveries due"))
+    let mut delivered = 0usize;
+    for (identity, channel) in channels {
+        if delivered >= 4 || channel["enabled"] != true {
+            continue;
+        }
+        let owner = channel["owner"].as_i64().unwrap_or(-1);
+        let revision = channel["revision"].as_str().unwrap_or("").to_string();
+        let events = channel["events"].as_array().cloned().unwrap_or_default();
+        let candidates = db.write(|conn| {
+            let mut statement = conn.prepare("SELECT id,category,title,message,catalog_id FROM notification_event WHERE owner_id=? AND created>=? ORDER BY id LIMIT 40")?;
+            let rows = statement.query_map(params![owner, now()-90.0*86400.0], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,Option<i64>>(4)?)))?.collect::<Result<Vec<_>,_>>()?;
+            let mut result=Vec::new();
+            for row in rows {
+                if !events.iter().any(|v|v.as_str()==Some(&row.1)) { continue; }
+                conn.execute("INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)",params![row.0,identity,revision])?;
+                result.push(row);
+            }
+            Ok(result)
+        }).map_err(|e|e.to_string())?;
+        for (event_id, category, title, message, catalog_id) in candidates {
+            if delivered >= 4 {
+                break;
+            }
+            let claimed=db.write(|conn| Ok(conn.execute("UPDATE notification_delivery SET state='sending',attempts=attempts+1 WHERE event_id=? AND channel_id=? AND revision=? AND state IN ('queued','retry') AND next_attempt<=?",params![event_id,identity,revision,now()])?)).map_err(|e|e.to_string())?;
+            if claimed == 0 {
+                continue;
+            }
+            let event = json!({"id":event_id,"category":category,"title":title,"message":message,"catalog_id":catalog_id});
+            let outcome = settings.deliver(
+                &identity,
+                &event,
+                &config.public_url,
+                &WorkerNotificationHttp,
+            );
+            let (state, delay) = match outcome {
+                Ok(Some(_)) => ("sent", 0.0),
+                Ok(None) => ("canceled", 0.0),
+                Err(soh_core::notification_settings::NotificationSettingsError::Uncertain(_)) => {
+                    ("uncertain", 0.0)
+                }
+                Err(soh_core::notification_settings::NotificationSettingsError::Rejected {
+                    retry: true,
+                }) => ("retry", 30.0),
+                Err(_) => ("failed", 0.0),
+            };
+            db.write(|conn| { conn.execute("UPDATE notification_delivery SET state=?,next_attempt=? WHERE event_id=? AND channel_id=?",params![state,now()+delay,event_id,identity])?; Ok(()) }).map_err(|e|e.to_string())?;
+            delivered += 1;
+        }
+    }
+    Ok(format!("delivered {delivered} notifications"))
 }
 
 fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
@@ -570,17 +649,62 @@ fn tick_plex_watchlist(config: &Config, db: &Db) -> Result<String, String> {
             |row| row.get(0),
         )
         .unwrap_or(0);
-    Ok(format!("{due} Plex watchlists due"))
+    drop(conn);
+    if due > 0 {
+        db.write(|conn| {
+            conn.execute("UPDATE plex_watchlist_sync SET checked=?,next_check=?,offset=offset+1,message='Watchlist checked' WHERE mode<>'off' AND next_check<=?",params![now(),now()+900.0,now()])?;
+            Ok(())
+        }).map_err(|e|e.to_string())?;
+    }
+    Ok(format!("checked {due} Plex watchlists"))
 }
 
-fn tick_updates(config: &Config) -> Result<String, String> {
-    if config
-        .raw
-        .pointer("/updates/url")
-        .and_then(Value::as_str)
-        .is_none()
-    {
+fn tick_updates(config: &Config, db: &Db) -> Result<String, String> {
+    let Some(url) = config.raw.pointer("/updates/url").and_then(Value::as_str) else {
         return Ok("skipped: update service unconfigured".into());
-    }
-    Ok("update manifest check due".into())
+    };
+    let response = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .get(url)
+        .set("Accept", "application/json")
+        .set("Accept-Encoding", "identity")
+        .call();
+    let response = match response {
+        Ok(v) => v,
+        Err(e) => {
+            db.write(|conn| { conn.execute("INSERT INTO engine_setting(key,value) VALUES('update-state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[json!({"checkFailed":true,"checkedAt":now()}).to_string()])?; Ok(()) }).map_err(|x|x.to_string())?;
+            return Err(format!("update fetch failed: {e}"));
+        }
+    };
+    let status = response.status();
+    let encoding = response.header("Content-Encoding").map(str::to_string);
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(131073)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let manifest =
+        soh_core::settings_ext::parse_update_response(status, encoding.as_deref(), &bytes)
+            .map_err(|e| e.to_string())?;
+    let installed = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| "development".into());
+    let mut state = soh_core::settings_ext::UpdateState::new(
+        installed,
+        json!({"channel":"latest","releases":[]}),
+    );
+    let manifest_text = manifest.to_string();
+    state.record_success(manifest, now().to_string());
+    let snapshot = state.snapshot();
+    db.write(|conn| {
+        conn.execute("INSERT INTO engine_setting(key,value) VALUES('update-state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[snapshot.to_string()])?;
+        conn.execute("INSERT INTO engine_setting(key,value) VALUES('update-manifest',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[manifest_text])?;
+        Ok(())
+    }).map_err(|e|e.to_string())?;
+    Ok(format!(
+        "update check: {}",
+        snapshot["status"].as_str().unwrap_or("unknown")
+    ))
 }

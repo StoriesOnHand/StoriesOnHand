@@ -569,6 +569,16 @@ impl NotificationSettings {
         self.state.smtp.clone()
     }
 
+    /// Return delivery-ready channels. This is intentionally not exposed by
+    /// HTTP; background dispatch needs the encrypted fields and revisions.
+    pub fn delivery_channels(&self) -> Vec<(String, Value)> {
+        self.state
+            .channels
+            .iter()
+            .map(|(id, channel)| (id.clone(), channel.clone()))
+            .collect()
+    }
+
     pub fn channel(&self, identity: &str, owner: i64) -> Result<Value, NotificationSettingsError> {
         self.state
             .channels
