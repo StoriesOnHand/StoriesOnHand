@@ -532,9 +532,17 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
     if base.is_empty()||key.is_empty(){return Ok("skipped: Prowlarr unconfigured".into());}
     let transport=soh_core::release_feed::ProwlarrTransport::new(base,key).map_err(|e|e.message().to_string())?;
     let sources=soh_core::release_feed::discover_sources(&transport).map_err(|e|e.message().to_string())?;
-    let Some(source)=sources.first() else{return Ok("release feed: no RSS sources".into())};
-    let provider=json!({"url":base,"protocol":source.protocol});
-    let releases=soh_core::release_feed::fetch_source(&transport,source,now(),|link,_|soh_core::services::safe_link(&provider,link)).map_err(|e|e.message().to_string())?;
+    if sources.is_empty(){return Ok("release feed: no RSS sources".into());}
+    let mut fetched=None;
+    let mut last_error=String::new();
+    for source in sources.iter().take(10){
+        let provider=json!({"url":base,"protocol":source.protocol});
+        match soh_core::release_feed::fetch_source(&transport,source,now(),|link,_|soh_core::services::safe_link(&provider,link)){
+            Ok(releases)=>{fetched=Some(releases);break;}
+            Err(error)=>{last_error=error.message().to_string();}
+        }
+    }
+    let Some(releases)=fetched else{return Err(if last_error.is_empty(){"Prowlarr release feeds are unavailable.".into()}else{last_error});};
     let matched=db.write(|conn|{
         soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
         let mut statement=conn.prepare("SELECT j.id,c.title FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.detached=0 AND j.state='waiting' ORDER BY j.id LIMIT 20")?;
