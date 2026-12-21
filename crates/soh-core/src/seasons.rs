@@ -134,8 +134,8 @@ pub fn fingerprint(policy: Option<&Value>) -> String {
     }
 }
 
-pub struct SeasonRequests {
-    pub conn: Connection,
+pub struct SeasonRequests<'a> {
+    pub conn: &'a Connection,
 }
 
 fn has_table(conn: &Connection, name: &str) -> bool {
@@ -150,8 +150,8 @@ fn has_table(conn: &Connection, name: &str) -> bool {
     .is_some()
 }
 
-impl SeasonRequests {
-    pub fn new(conn: Connection) -> Result<Self, String> {
+impl<'a> SeasonRequests<'a> {
+    pub fn new(conn: &'a Connection) -> Result<Self, String> {
         conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         Ok(Self { conn })
     }
@@ -605,7 +605,8 @@ mod tests {
         assert_eq!(picked["episodes"], json!({"1": [2]}));
         let err = SeasonRequests::validate(&json!({"seasons": [7]}), &item, None::<fn(i64, i64) -> Result<Value, String>>).unwrap_err();
         assert!(err.contains("season list changed"));
-        let cot = SeasonRequests::new(db()).unwrap();
+        let db = db();
+        let cot = SeasonRequests::new(&db).unwrap();
         cot.conn.execute("INSERT INTO request VALUES(1)", []).unwrap();
         let merged = cot.merge(1, &picked, false).unwrap();
         assert_eq!(merged["episodes"], json!({"1": [2]}));

@@ -252,7 +252,6 @@ pub async fn create(
         .or_else(|| body.get("edition").and_then(Value::as_str))
         .unwrap_or("any")
         .to_string();
-    let db_path = state.config.database_path();
     let tmdb_key = if season_selection.is_some() {
         crate::discover_routes::key(&state).await
     } else {
@@ -330,10 +329,10 @@ pub async fn create(
             None
         };
         let (request_id, existing_request) = {
-            // `Library::request` owns its transaction, so use a pooled connection
-            // directly rather than nesting it inside `Db::write`'s transaction.
+            // `Library::request` owns its transaction, so borrow the single
+            // writer connection under its mutex instead of pooling a second writer.
             let conn = db
-                .read()
+                .lock_writer()
                 .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             let existing: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?)",
@@ -346,9 +345,10 @@ pub async fn create(
             (id, existing)
         };
         if let Some(policy) = validated_season {
-            let storage = Connection::open(&db_path)
+            let storage = db
+                .lock_writer()
                 .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-            let seasons = soh_core::seasons::SeasonRequests::new(storage)
+            let seasons = soh_core::seasons::SeasonRequests::new(&storage)
                 .map_err(|message| json_error(StatusCode::INTERNAL_SERVER_ERROR, &message))?;
             let merged = seasons
                 .merge(request_id, &policy, existing_request)

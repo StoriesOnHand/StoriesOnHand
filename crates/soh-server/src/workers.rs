@@ -284,16 +284,31 @@ async fn worker_loop(
     }
     let owner = owner_token(name);
     let lease_seconds = interval.as_secs_f64().mul_add(4.0, 30.0).max(30.0);
-    let acquired = acquire_lease(&db, name, &owner, lease_seconds).unwrap_or_else(|error| {
+    let mut acquired = acquire_lease(&db, name, &owner, lease_seconds).unwrap_or_else(|error| {
         tracing::warn!(worker=name, %error, "worker lease failed");
         false
     });
     if let Ok(mut map) = owned.lock() {
         map.insert(name.to_string(), acquired);
     }
-    if !acquired {
-        tracing::debug!(worker = name, "worker lease is owned by another instance");
-        return;
+    while !acquired {
+        // A replacement container can briefly overlap the previous process's
+        // lease. Keep waiting instead of exiting forever, otherwise a restart
+        // silently disables every worker until the next restart.
+        tracing::debug!(worker = name, "waiting for another instance's worker lease");
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+            changed = shutdown.changed() => { if changed.is_ok() { return; } }
+        }
+        acquired = acquire_lease(&db, name, &owner, lease_seconds).unwrap_or_else(|error| {
+            tracing::warn!(worker=name, %error, "worker lease failed");
+            false
+        });
+        if acquired {
+            if let Ok(mut map) = owned.lock() {
+                map.insert(name.to_string(), true);
+            }
+        }
     }
     tracing::info!(worker = name, "background worker started");
     if name == "acquisition" {
@@ -671,7 +686,7 @@ fn tick_inventory(config: &Config, db: &Db) -> Result<String, String> {
         std::fs::File::open(path).map_err(|e|e.to_string())?.take(16*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
         let roots=[config.raw.pointer("/engine/library_root").and_then(Value::as_str).unwrap_or("/library"),config.raw.pointer("/engine/existing_root").and_then(Value::as_str).unwrap_or("/existing")].into_iter().filter_map(|p|std::fs::canonicalize(p).ok()).collect::<Vec<_>>();
         let rows=soh_core::inventory::validate_manifest(&bytes,&roots,|p|p.canonicalize().ok().filter(|v|v.is_file()))?;
-        { let conn=db.read().map_err(|e|e.to_string())?; soh_core::inventory::Inventory::new(&conn)?.refresh_source("manifest",&rows,true,false,&now().to_string(),&[])?; }
+        { let conn=db.lock_writer().map_err(|e|e.to_string())?; soh_core::inventory::Inventory::new(&conn)?.refresh_source("manifest",&rows,true,false,&now().to_string(),&[])?; }
         refreshed+=1;
     }
     if let Some(sources)=options.get("sources").and_then(Value::as_object) {
@@ -690,7 +705,7 @@ fn tick_inventory(config: &Config, db: &Db) -> Result<String, String> {
                 let identity=row.get("identity").and_then(Value::as_str).map(str::to_string).unwrap_or_else(||index.to_string());
                 payload.get("kind")?.as_str()?;Some((identity,payload))
             }).collect::<Vec<_>>();
-            { let conn=db.read().map_err(|e|e.to_string())?; soh_core::inventory::Inventory::new(&conn)?.refresh_source(name,&rows,true,false,&now().to_string(),&[])?; }
+            { let conn=db.lock_writer().map_err(|e|e.to_string())?; soh_core::inventory::Inventory::new(&conn)?.refresh_source(name,&rows,true,false,&now().to_string(),&[])?; }
             refreshed+=1;
         }
     }
@@ -781,7 +796,7 @@ fn tick_plex_watchlist(config: &Config, db: &Db) -> Result<String, String> {
                 let meta:Value=agent.get(tmdb_url.as_str()).set("Accept","application/json").call().map_err(|e|e.to_string())?.into_json().map_err(|_|"TMDB returned invalid JSON".to_string())?;
                 let title=meta.get(if media=="movie"{"title"}else{"name"}).and_then(Value::as_str).unwrap_or("");if title.is_empty(){continue}
                 {
-                    let conn=db.read().map_err(|e|e.to_string())?;
+                    let conn=db.lock_writer().map_err(|e|e.to_string())?;
                     let user:(bool,bool)=conn.query_row("SELECT can_request,is_admin FROM gather_user WHERE id=? AND disabled=0 AND merged_into IS NULL",[owner],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
                     let library=soh_core::library::Library::new(&conn);let principal=soh_core::library::Principal::new(owner,user.0,user.1).map_err(|e|format!("{e:?}"))?;
                     let item=json!({"ref":format!("tmdb:{media}:{}",tmdb[0]),"kind":media,"provider":"tmdb","providerId":tmdb[0],"title":title,"metadata":meta});

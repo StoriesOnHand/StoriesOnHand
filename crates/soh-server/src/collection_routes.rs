@@ -319,7 +319,7 @@ pub async fn monitor(
     };
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Response, Response> {
-        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let conn = db.lock_writer().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let owner: Option<i64> = conn.query_row("SELECT owner_id FROM collection_request WHERE id=?", [identity], |row| row.get(0)).optional().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         if owner.is_none() || (owner != Some(user.id) && !user.is_admin) {
             return Err(json_error(StatusCode::FORBIDDEN, GENERIC));

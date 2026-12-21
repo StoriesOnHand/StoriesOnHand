@@ -1129,6 +1129,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             security_headers,
         ))
+        .layer(tower_http::compression::CompressionLayer::new())
         .with_state(state)
 }
 
@@ -1513,10 +1514,17 @@ async fn security_headers(
 ) -> Response {
     let path = request.uri().path().to_string();
     let mut response = next.run(request).await;
-    if !path.starts_with("/assets/") && !response.headers().contains_key(header::CACHE_CONTROL) {
+    if !response.headers().contains_key(header::CACHE_CONTROL) {
+        let cache = if path.starts_with("/assets/") {
+            // Revalidate scripts and styles after each deployment so stale UI
+            // bundles never leave buttons wired to retired handlers.
+            "no-cache"
+        } else {
+            "no-store"
+        };
         response
             .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     let headers = response.headers_mut();
     headers.insert(

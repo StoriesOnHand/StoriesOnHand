@@ -776,8 +776,8 @@ pub async fn unmonitor_episode(
     if !(0..=1000).contains(&season) || !(1..=10000).contains(&episode) {
         return json_error(StatusCode::BAD_REQUEST, "Choose a valid episode.");
     }
-    let path = state.config.database_path();
-    blocking(move||{let c=match Connection::open(path){Ok(v)=>v,Err(_)=>return internal()};let request:Option<i64>=c.query_row("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",params![user.id,identity],|r|r.get(0)).optional().unwrap_or(None);let Some(request)=request else{return json_error(StatusCode::BAD_REQUEST,"This show is not in your requests.")};match soh_core::seasons::SeasonRequests::new(c).and_then(|s|s.unmonitor(request,season,episode)){Ok(_)=>Json(json!({"message":"Episode monitoring stopped for your request. Existing files are kept."})).into_response(),Err(m)=>json_error(StatusCode::BAD_REQUEST,&m)}}).await
+    let db = state.db.clone();
+    blocking(move||{let c=match db.lock_writer(){Ok(v)=>v,Err(_)=>return internal()};let request:Option<i64>=c.query_row("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",params![user.id,identity],|r|r.get(0)).optional().unwrap_or(None);let Some(request)=request else{return json_error(StatusCode::BAD_REQUEST,"This show is not in your requests.")};match soh_core::seasons::SeasonRequests::new(&c).and_then(|s|s.unmonitor(request,season,episode)){Ok(_)=>Json(json!({"message":"Episode monitoring stopped for your request. Existing files are kept."})).into_response(),Err(m)=>json_error(StatusCode::BAD_REQUEST,&m)}}).await
 }
 
 pub async fn book_position_transfer(

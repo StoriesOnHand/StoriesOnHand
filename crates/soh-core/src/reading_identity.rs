@@ -403,12 +403,12 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
-pub struct ReadingProfiles {
-    conn: Connection,
+pub struct ReadingProfiles<'a> {
+    conn: &'a mut Connection,
 }
 
-impl ReadingProfiles {
-    pub fn new(conn: Connection) -> Result<Self, String> {
+impl<'a> ReadingProfiles<'a> {
+    pub fn new(conn: &'a mut Connection) -> Result<Self, String> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS reading_profile(kind TEXT PRIMARY KEY,definition TEXT NOT NULL)",
             [],

@@ -2007,7 +2007,7 @@ pub async fn request_for(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         let item = match catalog_item(&conn, identity) {
             Ok(Some(item)) => item,
             Ok(None) => return json_error(StatusCode::NOT_FOUND, "Search for this title again."),

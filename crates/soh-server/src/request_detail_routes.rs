@@ -227,7 +227,7 @@ pub async fn releases(
         .and_then(|value| value.parse::<i64>().ok());
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return internal() };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return internal() };
         let catalog_id = match request_access(&conn, &user, identity, true) { Ok(v) => v, Err(r) => return r };
         let kind: String = match conn.query_row("SELECT kind FROM catalog WHERE id=?", [catalog_id], |row| row.get(0)) { Ok(v) => v, Err(_) => return internal() };
         let mut statement = match conn.prepare(

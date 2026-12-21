@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use rand::RngCore;
-use rusqlite::{Connection, params};
+use rusqlite::params;
 use serde_json::{Value, json};
 use soh_core::reading_identity::ReadingProfiles;
 
@@ -157,10 +157,10 @@ pub async fn save_reading_profile(
         .unwrap_or("")
         .to_string();
     let definition = body.get("definition").cloned().unwrap_or(Value::Null);
-    let path = state.db.path().to_path_buf();
+    let db = state.db.clone();
     match tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(path).map_err(|error| error.to_string())?;
-        let mut profiles = ReadingProfiles::new(conn)?;
+        let mut conn = db.lock_writer().map_err(|error| error.to_string())?;
+        let mut profiles = ReadingProfiles::new(&mut conn)?;
         profiles.save(&kind, &definition)?;
         profiles.all()
     })

@@ -99,6 +99,15 @@ impl Db {
         Ok(self.pool.get()?)
     }
 
+    /// Borrow the single writer connection under its mutex for callers that
+    /// manage their own transaction (including legacy `BEGIN IMMEDIATE`
+    /// helpers shared with the embedded core).
+    pub fn lock_writer(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.writer
+            .lock()
+            .map_err(|_| Error::Database(rusqlite::Error::InvalidQuery))
+    }
+
     /// Run a closure inside a `BEGIN IMMEDIATE` transaction on the single
     /// writer. Rolls back on error, commits on success.
     pub fn write<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {

@@ -138,7 +138,7 @@ pub async fn setup_preview(
         }
         let root = root.unwrap();
         let setup = LibrarySetup::new(config);
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         if let Err(error) = setup.admin(&conn, &user) { return setup_error(error); }
         if !setup.roots().contains(&root) || !root.is_dir() || std::fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_symlink()) {
             return json_error(StatusCode::BAD_REQUEST, "Choose an available mounted parent folder.");
@@ -205,7 +205,7 @@ pub async fn setup_apply(
     let db = state.db.clone();
     let config = (*state.config).clone();
     blocking(move || {
-        let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
+        let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
         if initialize_setup_plans(&conn).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
         let raw:Option<String>=conn.query_row("SELECT items FROM library_setup_plan WHERE id=? AND actor_id=? AND state='preview' AND expires>=?",params![plan_id,user.id,now()],|r|r.get(0)).optional().unwrap_or(None);
         let Some(raw)=raw else{return json_error(StatusCode::CONFLICT,"This library setup preview expired or was already used.")};
@@ -254,7 +254,7 @@ pub async fn storage(
     }
     let db = state.db.clone();
     blocking(move||{
-        let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
+        let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
         if conn.execute_batch("CREATE TABLE IF NOT EXISTS engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);").is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
         for (key,value) in [("import-mode",body["mode"].to_string()),("allow-library-writes",body.get("allowLibraryWrites").cloned().unwrap_or(Value::Bool(false)).to_string())] {
             if conn.execute("INSERT INTO engine_setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
@@ -285,7 +285,7 @@ pub async fn move_preview(
     let config = (*state.config).clone();
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         let setup = LibrarySetup::new(config);
         if let Err(error) = setup.admin(&conn, &user) { return setup_error(error); }
         let folders: Option<(String, String)> = conn.query_row(
@@ -324,7 +324,7 @@ pub async fn move_execute(
     let config = (*state.config).clone();
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(v) => v,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -353,7 +353,7 @@ pub async fn move_status(
     }
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         let row: Option<(String, String, i64, i64, i64)> = conn.query_row(
             "SELECT state,message,total_files,total_bytes,conflict_count FROM bulk_file_plan WHERE id=?", [&identity],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?))
@@ -468,7 +468,7 @@ pub async fn bulk_import_preview(
         }
         let mut paths = Vec::new();
         if collect_files(&selected, FsPath::new(""), &mut paths).is_err() { return json_error(StatusCode::BAD_REQUEST, "The import folder could not be read."); }
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         if let Err(error) = initialize_bulk_import(&conn) {
             eprintln!("bulk import schema initialization failed: {error}");
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
@@ -518,7 +518,7 @@ pub async fn bulk_import_execute(
     let config = (*state.config).clone();
     let db = state.db.clone();
     blocking(move||{
-        let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}; if initialize_bulk_import(&conn).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
+        let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}; if initialize_bulk_import(&conn).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
         let row:Option<(String,String)>=conn.query_row("SELECT mount,relative_path FROM bulk_import_batch WHERE id=? AND actor_id=? AND state='preview' AND expires_at>=?",params![batch,user.id,now()],|r|Ok((r.get(0)?,r.get(1)?))).optional().unwrap_or(None); let Some((mount,path))=row else{return json_error(StatusCode::CONFLICT,"This bulk import preview expired or was already used.")};
         let mounts=roots(&config); let Some(base)=mounts.get(&mount) else{return json_error(StatusCode::BAD_REQUEST,"The import mount is no longer configured.")}; let source=base.join(path);
         let mut stmt=match conn.prepare("SELECT relative_path FROM bulk_import_item WHERE batch_id=? AND match_state='matched' ORDER BY ordinal"){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}; let paths:Vec<String>=match stmt.query_map([&batch],|r|r.get(0)).and_then(|rows|rows.collect()){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}; drop(stmt); if paths.is_empty(){return json_error(StatusCode::BAD_REQUEST,"This batch has no matched files to import.")}
@@ -545,7 +545,7 @@ pub async fn bulk_import_choices(
         .unwrap_or_default();
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         let path: Option<String> = conn.query_row("SELECT i.relative_path FROM bulk_import_item i JOIN bulk_import_batch b ON b.id=i.batch_id WHERE b.id=? AND b.actor_id=? AND b.state='preview' AND i.ordinal=?", params![batch,user.id,ordinal], |row| row.get(0)).optional().unwrap_or(None);
         let Some(path) = path else { return json_error(StatusCode::NOT_FOUND, "Choose a file from a current bulk import preview.") };
         let suffix = FsPath::new(&path).extension().and_then(|v| v.to_str()).unwrap_or("");
@@ -574,7 +574,7 @@ pub async fn bulk_import_match(
         .map(str::to_string)
     {
         let db = state.db.clone();
-        return blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};if initialize_bulk_import(&conn).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}let job:Option<i64>=conn.query_row("SELECT job_id FROM bulk_import_review WHERE id=? AND batch_id=? AND ordinal=? AND actor_id=? AND state='preview' AND expires>=?",params![preview,batch,ordinal,user.id,now()],|r|r.get(0)).optional().unwrap_or(None);let Some(job)=job else{return json_error(StatusCode::CONFLICT,"The match preview expired. Preview the file again.")};if conn.execute("UPDATE bulk_import_item SET job_id=?,match_state='matched',detail='Administrator-reviewed match.' WHERE batch_id=? AND ordinal=? AND match_state IN ('unmatched','ambiguous')",params![job,batch,ordinal]).unwrap_or(0)!=1{return json_error(StatusCode::CONFLICT,"The staged file is no longer eligible.")}let _=conn.execute("UPDATE bulk_import_review SET state='complete' WHERE id=? AND state='preview'",[preview]);Json(json!({"ok":true,"batchId":batch,"ordinal":ordinal,"jobId":job,"message":"Reviewed match saved. Confirm the batch to import it."})).into_response()}).await;
+        return blocking(move||{let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};if initialize_bulk_import(&conn).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}let job:Option<i64>=conn.query_row("SELECT job_id FROM bulk_import_review WHERE id=? AND batch_id=? AND ordinal=? AND actor_id=? AND state='preview' AND expires>=?",params![preview,batch,ordinal,user.id,now()],|r|r.get(0)).optional().unwrap_or(None);let Some(job)=job else{return json_error(StatusCode::CONFLICT,"The match preview expired. Preview the file again.")};if conn.execute("UPDATE bulk_import_item SET job_id=?,match_state='matched',detail='Administrator-reviewed match.' WHERE batch_id=? AND ordinal=? AND match_state IN ('unmatched','ambiguous')",params![job,batch,ordinal]).unwrap_or(0)!=1{return json_error(StatusCode::CONFLICT,"The staged file is no longer eligible.")}let _=conn.execute("UPDATE bulk_import_review SET state='complete' WHERE id=? AND state='preview'",[preview]);Json(json!({"ok":true,"batchId":batch,"ordinal":ordinal,"jobId":job,"message":"Reviewed match saved. Confirm the batch to import it."})).into_response()}).await;
     }
     let Some(job_id) = body.get("jobId").and_then(Value::as_i64) else {
         return json_error(
@@ -584,7 +584,7 @@ pub async fn bulk_import_match(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         let row: Option<(String,String,String)> = conn.query_row("SELECT i.relative_path,c.title,j.unit_key FROM bulk_import_item i JOIN bulk_import_batch b ON b.id=i.batch_id JOIN acquisition_job j ON j.id=? JOIN catalog c ON c.id=j.catalog_id WHERE b.id=? AND b.actor_id=? AND b.state='preview' AND i.ordinal=?", params![job_id,batch,user.id,ordinal], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().unwrap_or(None);
         match row {
             Some((path,title,unit)) => { let preview=random_id(); if initialize_bulk_import(&conn).is_err()||conn.execute("INSERT INTO bulk_import_review VALUES(?,?,?,?,?,?, 'preview')",params![preview,batch,ordinal,user.id,job_id,now()+600.0]).is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)} Json(json!({"preview":preview,"batchId":batch,"ordinal":ordinal,"jobId":job_id,"files":[{"source":path,"destination":path}],"title":title,"unitKey":unit,"previewOnly":true,"message":"Review this match. No file was copied."})).into_response() },
@@ -735,7 +735,7 @@ pub async fn job_select(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         if let Err(response) = capability(&conn, &user, "requests.manage") { return response; }
         let valid = conn.query_row("SELECT 1 FROM acquisition_release r JOIN acquisition_job j ON j.id=r.job_id WHERE r.id=? AND r.job_id=? AND j.detached=0", params![release,identity], |_| Ok(())).optional().ok().flatten().is_some();
         if !valid { return json_error(StatusCode::BAD_REQUEST, "Choose a release from these search results."); }
@@ -777,7 +777,7 @@ pub async fn job_recover(
     drop(conn);
     let db = state.db.clone();
     blocking(move||{
-        let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
+        let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
         match conn.execute("UPDATE acquisition_job SET state='waiting',client_id=NULL,message='Submission recovery requested; waiting for a fresh search.',progress=0,updated=? WHERE id=? AND detached=0 AND state IN ('failed','blocked','uncertain','submitting','manual','paused','waiting')",params![now().to_string(),identity]) {
             Ok(1)=>Json(json!({"ok":true,"jobId":identity,"state":"waiting","message":"Job recovered and queued for a fresh search."})).into_response(),
             Ok(_)=>json_error(StatusCode::CONFLICT,"This job is not in a recoverable state."),Err(_)=>json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)
@@ -806,7 +806,7 @@ pub async fn collection_decision(
     let decision = decision.unwrap();
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         if let Err(response) = capability(&conn, &user, "requests.approve") { return response; }
         let exists = conn.query_row("SELECT 1 FROM collection_request WHERE id=?", [identity], |_| Ok(())).optional().ok().flatten().is_some();
         if !exists { return json_error(StatusCode::BAD_REQUEST, "This collection no longer exists."); }
@@ -842,7 +842,7 @@ pub async fn manual_import_run(
         let root = match std::fs::canonicalize(root) { Ok(value) => value, Err(_) => return json_error(StatusCode::BAD_REQUEST, "Choose an entry inside the mounted import source.") };
         let source = root.join(&path);
         let source = match std::fs::canonicalize(&source) { Ok(value) if value.starts_with(&root) => value, _ => return json_error(StatusCode::BAD_REQUEST, "Choose an entry inside the mounted import source.") };
-        let conn = match db.read() { Ok(value) => value, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(value) => value, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         match soh_core::manual_import::run(&conn, &config, job_id, &source) {
             Ok(files) => { let count=files.len(); Json(json!({"ok":true,"files":files,"message":format!("Imported {count} file(s). The source file was kept.")})).into_response() }
             Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),

@@ -480,7 +480,7 @@ pub async fn free_catalog_request(
         });
         let result = prepared.and_then(|(catalog_id, provider_id, rights_url)| {
             let request_id = {
-                let conn = db.read()?;
+                let conn = db.lock_writer()?;
                 soh_core::library::Library::new(&conn)
                     .request(&actor, catalog_id, "standard", "any", None, None)
                     .map_err(|error| {
