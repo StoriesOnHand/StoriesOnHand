@@ -18,3 +18,7 @@ pub mod account_routes;
 pub mod reading_routes;
 pub mod catalog_admin_routes;
 pub mod admin_tools_routes;
+pub mod discover_routes;
+pub mod request_detail_routes;
+pub mod library_action_routes;
+pub mod integration_routes;

@@ -103,6 +103,78 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route("/api/discover", get(crate::discover_routes::discover))
+        .route("/api/explore", get(crate::discover_routes::explore))
+        .route("/api/explore/options", get(crate::discover_routes::explore_options))
+        .route("/api/charts", get(crate::discover_routes::charts))
+        .route("/api/charts/regions", get(crate::discover_routes::chart_regions))
+        .route("/api/calendar", get(crate::discover_routes::calendar))
+        .route("/api/updates", get(crate::discover_routes::updates))
+        .route("/api/free-catalog", get(crate::discover_routes::free_catalog))
+        .route(
+            "/api/free-catalog/request",
+            axum::routing::post(crate::discover_routes::free_catalog_request),
+        )
+        .route("/api/plex-watchlist", get(crate::discover_routes::plex_watchlist))
+        .route("/api/people/{identity}", get(crate::discover_routes::people))
+        .route("/api/feedback", axum::routing::post(crate::discover_routes::feedback))
+        .route("/api/source", get(crate::discover_routes::source))
+        .route("/api/requests/shared", get(crate::discover_routes::shared_requests))
+        .route("/api/request-options", get(crate::request_detail_routes::request_choices))
+        .route(
+            "/api/requests/{identity}/options",
+            get(crate::request_detail_routes::request_options)
+                .post(crate::request_detail_routes::save_request_options),
+        )
+        .route("/api/requests/{identity}/files", get(crate::request_detail_routes::files))
+        .route("/api/requests/{identity}/releases", get(crate::request_detail_routes::releases))
+        .route(
+            "/api/requests/{identity}/start",
+            axum::routing::post(crate::request_detail_routes::start),
+        )
+        .route(
+            "/api/admin/library/inventory/refresh",
+            axum::routing::post(crate::library_action_routes::inventory_refresh),
+        )
+        .route(
+            "/api/admin/library/mappings",
+            get(crate::library_action_routes::mappings_get)
+                .post(crate::library_action_routes::mappings_save),
+        )
+        .route(
+            "/api/admin/folders/profiles/preview",
+            axum::routing::post(crate::library_action_routes::folder_profiles_preview),
+        )
+        .route(
+            "/api/admin/folders/profiles/apply",
+            axum::routing::post(crate::library_action_routes::folder_profiles_apply),
+        )
+        .route(
+            "/api/admin/release-feed",
+            axum::routing::post(crate::integration_routes::release_feed),
+        )
+        .route(
+            "/api/admin/profiles/reading",
+            axum::routing::post(crate::integration_routes::save_reading_profile),
+        )
+        .route(
+            "/api/admin/audiobookshelf",
+            get(crate::integration_routes::audiobookshelf_status),
+        )
+        .route(
+            "/api/admin/audiobookshelf/books",
+            get(crate::integration_routes::audiobookshelf_books),
+        )
+        .route(
+            "/api/account/reading-devices",
+            get(crate::integration_routes::reading_devices)
+                .post(crate::integration_routes::reading_devices)
+                .delete(crate::integration_routes::reading_devices),
+        )
+        .route(
+            "/api/webpush/remove",
+            axum::routing::post(crate::integration_routes::webpush_remove),
+        )
         .route("/api/admin/settings", get(crate::account_routes::settings))
         .route("/api/admin/settings/overview", get(crate::account_routes::settings_overview))
         .route("/api/admin/setup", get(crate::account_routes::setup_status))

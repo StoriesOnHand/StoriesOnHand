@@ -1,0 +1,308 @@
+//! Request file metadata, options, release choices, and restart routes.
+use std::collections::HashMap;
+use std::path::Path as FilePath;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+
+use crate::admin_routes::{json_error, parse_body, principal};
+use crate::app::{AppState, SessionCtx};
+
+const GENERIC: &str = "The requested page or operation is unavailable.";
+
+async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))
+}
+
+fn web_error(error: soh_core::video_web_routes::VideoWebRouteError) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    json_error(
+        status,
+        if status.is_server_error() {
+            GENERIC
+        } else {
+            error.message()
+        },
+    )
+}
+
+fn internal() -> Response {
+    json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC)
+}
+
+fn request_access(
+    conn: &Connection,
+    user: &soh_core::auth::User,
+    identity: i64,
+    manage: bool,
+) -> Result<i64, Response> {
+    let row: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT owner_id,catalog_id FROM request WHERE id=?",
+            [identity],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| internal())?;
+    let Some((owner, catalog_id)) = row else {
+        return Err(json_error(StatusCode::NOT_FOUND, "Request not found."));
+    };
+    let delegated = manage
+        && soh_core::auth::capabilities(conn, user)
+            .ok()
+            .and_then(|caps| caps.get("requests.manage").and_then(Value::as_bool))
+            .unwrap_or(false);
+    if owner != user.id && !user.is_admin && !delegated {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "This request belongs to another account.",
+        ));
+    }
+    Ok(catalog_id)
+}
+
+/// `GET /api/request-options`.
+pub async fn request_choices(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(catalog_id) = query
+        .get("catalogId")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0)
+    else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a video title.");
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return internal(),
+        };
+        match soh_core::video_web_routes::request_choices(
+            &conn,
+            &user,
+            json!({"catalogId": catalog_id}),
+        ) {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => web_error(error),
+        }
+    })
+    .await
+}
+
+/// `GET /api/requests/{identity}/options`.
+pub async fn request_options(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return internal(),
+        };
+        match soh_core::video_web_routes::request_options(
+            &conn,
+            &user,
+            json!({"requestId": identity}),
+        ) {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => web_error(error),
+        }
+    })
+    .await
+}
+
+/// `POST /api/requests/{identity}/options`.
+pub async fn save_request_options(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let options = parse_body(&body);
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return internal(),
+        };
+        match soh_core::video_web_routes::save_request_options(
+            &conn,
+            &user,
+            json!({"requestId": identity, "options": options}),
+        ) {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => web_error(error),
+        }
+    })
+    .await
+}
+
+/// `GET /api/requests/{identity}/files` returns file metadata only.
+pub async fn files(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() { Ok(conn) => conn, Err(_) => return internal() };
+        if let Err(response) = request_access(&conn, &user, identity, false) {
+            return response;
+        }
+        let mut statement = match conn.prepare(
+            "SELECT j.id,j.imported,j.unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id \
+             WHERE s.request_id=? AND j.state='available' AND j.detached=0 ORDER BY j.id",
+        ) { Ok(value) => value, Err(_) => return internal() };
+        let rows = match statement.query_map([identity], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?))
+        }) { Ok(value) => value, Err(_) => return internal() };
+        let mut items = Vec::new();
+        for row in rows {
+            let Ok((job_id, imported, unit)) = row else { return internal() };
+            let data: Value = match serde_json::from_str(imported.as_deref().unwrap_or("{}")) { Ok(v) => v, Err(_) => return internal() };
+            let unit: Value = match serde_json::from_str(&unit) { Ok(v) => v, Err(_) => return internal() };
+            let existing = data.get("existing").and_then(Value::as_bool).unwrap_or(false);
+            for (position, path) in data.get("files").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                let Some(path) = path.as_str() else { return internal() };
+                let chapter = unit.get("chapterId").is_some().then(|| unit.get("number")).flatten();
+                let name = if let Some(number) = chapter.and_then(Value::as_f64) {
+                    format!("Chapter {}", if number.fract() == 0.0 { format!("{number:.0}") } else { number.to_string() })
+                } else {
+                    FilePath::new(path).file_name().and_then(|v| v.to_str()).unwrap_or(path).to_string()
+                };
+                items.push(json!({
+                    "name": name,
+                    "existing": existing,
+                    "url": format!("/api/requests/{identity}/files/{job_id}/{position}")
+                }));
+            }
+        }
+        Json(json!({"items": items})).into_response()
+    })
+    .await
+}
+
+/// `GET /api/requests/{identity}/releases`.
+pub async fn releases(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let requested = query
+        .get("jobId")
+        .and_then(|value| value.parse::<i64>().ok());
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() { Ok(conn) => conn, Err(_) => return internal() };
+        let catalog_id = match request_access(&conn, &user, identity, true) { Ok(v) => v, Err(r) => return r };
+        let kind: String = match conn.query_row("SELECT kind FROM catalog WHERE id=?", [catalog_id], |row| row.get(0)) { Ok(v) => v, Err(_) => return internal() };
+        let mut statement = match conn.prepare(
+            "SELECT j.id,j.unit_key,j.state,j.message,j.selected_release,j.unit FROM acquisition_job j \
+             JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 \
+             AND j.state NOT IN ('expanded','removed') ORDER BY j.id",
+        ) { Ok(v) => v, Err(_) => return internal() };
+        let mapped = match statement.query_map([identity], |row| {
+            Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,Option<i64>>(4)?,row.get::<_,String>(5)?))
+        }) { Ok(v) => v, Err(_) => return internal() };
+        let mut jobs = Vec::new();
+        for row in mapped {
+            let Ok((id,key,state,message,selected_release,unit)) = row else { return internal() };
+            if matches!(kind.as_str(), "tv" | "anime") && key == "title" { continue; }
+            let unit: Value = serde_json::from_str(&unit).unwrap_or_else(|_| json!({}));
+            let chapter = unit.get("number").map(|value| match value { Value::String(v) => v.clone(), Value::Number(v) => v.to_string(), _ => String::new() });
+            jobs.push(json!({"id":id,"unit_key":key,"state":state,"message":message,"selected_release":selected_release,
+                "label":soh_core::activity::unit_label(&key,chapter.as_deref())}));
+        }
+        let selected = requested.or_else(|| jobs.first().and_then(|job| job["id"].as_i64()));
+        if selected.is_some_and(|id| !jobs.iter().any(|job| job["id"] == id)) {
+            return json_error(StatusCode::NOT_FOUND, "Unknown episode or request.");
+        }
+        let mut items = Vec::new();
+        if let Some(job_id) = selected {
+            let mut releases = match conn.prepare("SELECT id,payload,rejected FROM acquisition_release WHERE job_id=?") { Ok(v) => v, Err(_) => return internal() };
+            let rows = match releases.query_map([job_id], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,i64>(2)?))) { Ok(v) => v, Err(_) => return internal() };
+            for row in rows {
+                let Ok((id,payload,rejected)) = row else { return internal() };
+                let Ok(value) = serde_json::from_str::<Value>(&payload) else { return internal() };
+                if value.get("baselineOnly").and_then(Value::as_bool) == Some(true) { continue; }
+                let mut assessment = value.get("assessment").and_then(Value::as_object).cloned().unwrap_or_default();
+                if rejected != 0 { assessment.insert("eligible".into(), json!(false)); assessment.insert("selectable".into(), json!(false)); }
+                items.push(json!({"id":id,"title":value.get("title"),"provider":value.get("provider"),"protocol":value.get("protocol"),"size":value.get("size"),"seeders":value.get("seeders"),"assessment":assessment}));
+            }
+        }
+        let preference: Option<String> = conn.query_row("SELECT value FROM engine_setting WHERE key='download-preference'", [], |row| row.get(0)).optional().unwrap_or(None);
+        Json(json!({"jobs":jobs,"selectedJob":selected,"items":items,"preparing":jobs.is_empty() && matches!(kind.as_str(),"tv"|"anime"),
+            "downloadPreference":preference.unwrap_or_else(|| "usenet-first".into()),"kind":kind,"readingEdition":Value::Null})).into_response()
+    })
+    .await
+}
+
+/// `POST /api/requests/{identity}/start`.
+pub async fn start(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() { Ok(conn) => conn, Err(_) => return internal() };
+        let catalog_id = match request_access(&conn, &user, identity, true) { Ok(v) => v, Err(r) => return r };
+        if !soh_core::engine::downloads_enabled(&conn).unwrap_or(false) {
+            return json_error(StatusCode::BAD_REQUEST, "Requests are paused. Ask an administrator to resume them.");
+        }
+        let metadata: String = match conn.query_row("SELECT metadata FROM catalog WHERE id=?", [catalog_id], |row| row.get(0)) { Ok(v) => v, Err(_) => return internal() };
+        let mut item: Value = match serde_json::from_str(&metadata) { Ok(v) => v, Err(_) => return internal() };
+        item["catalogId"] = json!(catalog_id);
+        let _ = soh_core::engine::enqueue(&conn, identity, &item, &soh_core::engine::EnqueueOptions::default());
+        let mut statement = match conn.prepare("SELECT j.id,j.unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state IN ('waiting','blocked','failed','paused','manual') AND j.detached=0") { Ok(v) => v, Err(_) => return internal() };
+        let rows = match statement.query_map([identity], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))) { Ok(v) => v, Err(_) => return internal() };
+        for row in rows {
+            let Ok((job_id, text)) = row else { return internal() };
+            let mut unit: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
+            if let Some(object) = unit.as_object_mut() {
+                object.remove("_pickedManually"); object.remove("_submissionReviewHold"); object.insert("manual".into(), json!(false));
+            }
+            if conn.execute("UPDATE acquisition_job SET state='queued',unit=? WHERE id=?", params![unit.to_string(),job_id]).is_err() { return internal() }
+        }
+        Json(json!({"ok":true,"message":"Request queued for a fresh search."})).into_response()
+    })
+    .await
+}
