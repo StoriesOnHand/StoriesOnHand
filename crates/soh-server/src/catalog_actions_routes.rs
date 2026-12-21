@@ -7,9 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path as FsPath, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -622,7 +624,7 @@ pub async fn adoption_preview(
         Err(r) => return r,
     };
     let db = state.db.clone();
-    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};if conn.query_row("SELECT 1 FROM request WHERE id=? AND catalog_id=?",rusqlite::params![request_id,identity],|_|Ok(())).optional().ok().flatten().is_none(){return json_error(StatusCode::BAD_REQUEST,"Choose an approved request for these existing files.")}let item=match catalog_item(&conn,identity){Ok(Some(v))=>v,_=>return json_error(StatusCode::NOT_FOUND,"Choose an existing title.")};let title=item["title"].as_str().unwrap_or("");let paths=match verified_media_paths(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let mut entries=Vec::new();for(relative,path)in paths{let fp=match soh_core::recycle_bin::fingerprint(&path){Ok(v)=>v,Err(e)=>return typed_error(e.status(),e.message())};let sha=match digest_file(&path){Ok(v)=>v,Err(r)=>return r};entries.push(soh_core::video_library_actions::PlanEntry::new(relative,None::<String>,fp,sha));}match soh_core::video_library_actions::create_plan(&conn,&actor,identity,title,soh_core::video_library_actions::Operation::Adopt,entries,soh_core::auth::now_secs()){Ok(p)=>Json(json!({"planId":p.id,"requestId":request_id,"files":p.entries,"confirmation":title,"message":"Review each file quality before adoption."})).into_response(),Err(e)=>action_error(e)}}).await
+    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};if conn.query_row("SELECT 1 FROM request WHERE id=? AND catalog_id=?",rusqlite::params![request_id,identity],|_|Ok(())).optional().ok().flatten().is_none(){return json_error(StatusCode::BAD_REQUEST,"Choose an approved request for these existing files.")}let item=match catalog_item(&conn,identity){Ok(Some(v))=>v,_=>return json_error(StatusCode::NOT_FOUND,"Choose an existing title.")};let title=item["title"].as_str().unwrap_or("");let paths=match verified_media_paths(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let mut entries=Vec::new();for(relative,path)in paths{let fp=match soh_core::recycle_bin::fingerprint(&path){Ok(v)=>v,Err(e)=>return typed_error(e.status(),&e.to_string())};let sha=match digest_file(&path){Ok(v)=>v,Err(r)=>return r};entries.push(soh_core::video_library_actions::PlanEntry::new(relative,None::<String>,fp,sha));}match soh_core::video_library_actions::create_plan(&conn,&actor,identity,title,soh_core::video_library_actions::Operation::Adopt,entries,soh_core::auth::now_secs()){Ok(p)=>Json(json!({"planId":p.id,"requestId":request_id,"files":p.entries,"confirmation":title,"message":"Review each file quality before adoption."})).into_response(),Err(e)=>action_error(e)}}).await
 }
 pub async fn adoption_apply(
     State(state): State<Arc<AppState>>,
@@ -640,6 +642,76 @@ pub async fn adoption_apply(
     )
 }
 
+fn stable_path_id(relative: &str) -> String {
+    let mut sha = Sha256::new();
+    sha.update(relative.as_bytes());
+    format!("{:x}", sha.finalize())
+}
+
+fn run_with_timeout(
+    mut child: std::process::Child,
+    seconds: u64,
+    unavailable: &str,
+    failed: &str,
+) -> Result<(), Response> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err(json_error(StatusCode::UNPROCESSABLE_ENTITY, failed)),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(json_error(StatusCode::SERVICE_UNAVAILABLE, unavailable));
+            }
+            Err(_) => return Err(json_error(StatusCode::SERVICE_UNAVAILABLE, unavailable)),
+        }
+    }
+}
+
+fn local_sidecars(
+    conn: &rusqlite::Connection,
+    identity: i64,
+    root: &FsPath,
+) -> Result<Vec<(String, String, String, PathBuf)>, Response> {
+    let media = verified_media_paths(conn, identity, root)?;
+    let mut items = Vec::new();
+    for (relative, video) in media {
+        let Some(parent) = video.parent() else {
+            continue;
+        };
+        let Some(video_name) = video.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            continue;
+        };
+        for entry in entries.flatten().take(4096) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if soh_core::subtitles::parse_sidecar_name(video_name, &name).is_none()
+                || !entry.file_type().is_ok_and(|v| v.is_file())
+            {
+                continue;
+            }
+            let side_relative = FsPath::new(&relative)
+                .parent()
+                .unwrap_or(FsPath::new(""))
+                .join(&name)
+                .to_string_lossy()
+                .replace('\\', "/");
+            items.push((
+                stable_path_id(&side_relative),
+                name,
+                video_name.to_string(),
+                entry.path(),
+            ));
+        }
+    }
+    items.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(items)
+}
+
 pub async fn local_subtitles(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -653,21 +725,50 @@ pub async fn local_subtitles(
         Err(r) => return r,
     };
     let db = state.db.clone();
-    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let media=match verified_media_paths(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let mut items=Vec::new();for(relative,video)in media{let Some(parent)=video.parent()else{continue};let Some(video_name)=video.file_name().and_then(|v|v.to_str())else{continue};let Ok(entries)=std::fs::read_dir(parent)else{continue};for entry in entries.flatten().take(4096){let name=entry.file_name().to_string_lossy().into_owned();let Some(parsed)=soh_core::subtitles::parse_sidecar_name(video_name,&name)else{continue};if entry.file_type().is_ok_and(|v|v.is_file()){items.push(json!({"id":format!("{}:{}",relative,name),"name":name,"video":video_name,"language":parsed.language,"forced":parsed.forced,"hearingImpaired":parsed.hearing_impaired}))}}}Json(json!({"items":items,"hasMore":false,"offset":0})).into_response()}).await
+    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let sidecars=match local_sidecars(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let items=sidecars.into_iter().filter_map(|(id,name,video,_)|{let parsed=soh_core::subtitles::parse_sidecar_name(&video,&name)?;Some(json!({"id":id,"name":name,"video":video,"language":parsed.language,"forced":parsed.forced,"hearingImpaired":parsed.hearing_impaired}))}).collect::<Vec<_>>();Json(json!({"items":items,"hasMore":false,"offset":0})).into_response()}).await
 }
 pub async fn local_subtitles_post(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
-    Path(_identity): Path<i64>,
-    _body: Bytes,
+    Path(identity): Path<i64>,
+    body: Bytes,
 ) -> Response {
-    if let Err(r) = administrator(&state, &ctx).await {
-        return r;
+    let actor = match administrator(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let valid = body.as_object().is_some_and(|o| {
+        o.keys()
+            .all(|k| matches!(k.as_str(), "id" | "offset" | "timing" | "previewId"))
+            && body
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            && body
+                .get("offset")
+                .and_then(Value::as_i64)
+                .is_some_and(|v| (0..=100000).contains(&v))
+            && body.get("timing").is_some()
+    });
+    if !valid {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a local subtitle and adjustment.",
+        );
     }
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "A local subtitle timing editor (ffmpeg) is not installed or configured.",
-    )
+    let wanted = body["id"].as_str().unwrap().to_string();
+    let timing = body["timing"].clone();
+    let preview = body
+        .get("previewId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let (root, _) = match roots(&state) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let choices=match local_sidecars(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let Some((_,name,_,path))=choices.into_iter().find(|v|v.0==wanted)else{return json_error(StatusCode::BAD_REQUEST,"The subtitle is no longer available. Refresh the file list.")};let metadata=match std::fs::metadata(&path){Ok(v) if v.len()>0&&v.len()<=4*1024*1024=>v,_=>return json_error(StatusCode::BAD_REQUEST,"Choose a readable SRT under 4 MB.")};let original=match std::fs::read(&path){Ok(v)=>v,Err(_)=>return json_error(StatusCode::BAD_REQUEST,"Choose a readable SRT under 4 MB.")};let corrected=match soh_core::audio_subtitle_web::adjust_subtitle_timing(&original,&timing){Ok(v)=>v,Err(e)=>return typed_error(e.status(),&e.to_string())};let mut hash=Sha256::new();hash.update(actor.id.to_le_bytes());hash.update(identity.to_le_bytes());hash.update(path.to_string_lossy().as_bytes());hash.update(metadata.len().to_le_bytes());hash.update(&original);hash.update(&corrected);let proof=format!("{:x}",hash.finalize());if preview.is_none(){let samples=match soh_core::audio_subtitle_web::review_samples(&original,&corrected){Ok(v)=>v,Err(e)=>return typed_error(e.status(),&e.to_string())};return Json(json!({"previewId":proof,"before":samples.before,"after":samples.after})).into_response()}if preview.as_deref()!=Some(&proof){return json_error(StatusCode::BAD_REQUEST,"The subtitle or adjustment changed. Preview again.")}let stem=FsPath::new(&name).file_stem().and_then(|v|v.to_str()).unwrap_or("subtitle");Json(json!({"filename":format!("{stem}.corrected.srt"),"content":String::from_utf8_lossy(&corrected)})).into_response()}).await
 }
 fn run_ffprobe(path: &FsPath) -> Result<Vec<u8>, Response> {
     let mut child=std::process::Command::new("ffprobe").args(["-v","error","-max_alloc","33554432","-protocol_whitelist","file","-format_whitelist","mov,matroska,webm,avi","-probesize","2000000","-analyzeduration","2000000","-select_streams","s","-show_entries","stream=index,codec_name:stream_tags=language:stream_disposition=forced,hearing_impaired","-of","json"]).arg(path).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|_|json_error(StatusCode::SERVICE_UNAVAILABLE,"ffprobe is required for embedded subtitle discovery."))?;
@@ -713,6 +814,24 @@ fn run_ffprobe(path: &FsPath) -> Result<Vec<u8>, Response> {
         }
     }
 }
+fn embedded_choices(
+    conn: &rusqlite::Connection,
+    identity: i64,
+    root: &FsPath,
+) -> Result<Vec<(String, String, PathBuf)>, Response> {
+    Ok(verified_media_paths(conn, identity, root)?
+        .into_iter()
+        .map(|(relative, path)| {
+            let name = path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .unwrap_or("")
+                .to_string();
+            (stable_path_id(&relative), name, path)
+        })
+        .collect())
+}
+
 pub async fn embedded_subtitles(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -731,13 +850,199 @@ pub async fn embedded_subtitles(
             Ok(v) => v,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
-        let media = match verified_media_paths(&conn, identity, &root) {
+        let choices = match embedded_choices(&conn, identity, &root) {
             Ok(v) => v,
             Err(r) => return r,
         };
-        let mut items = Vec::new();
-        for (relative, path) in media {
-            let raw = match run_ffprobe(&path) {
+        let items = choices
+            .into_iter()
+            .map(|(id, name, _)| json!({"id":id,"name":name}))
+            .collect::<Vec<_>>();
+        Json(json!({"items":items,"offset":0,"hasMore":false})).into_response()
+    })
+    .await
+}
+fn extract_embedded(path: &FsPath, track: u16) -> Result<Value, Response> {
+    let raw = run_ffprobe(path)?;
+    let tracks = soh_core::audio_subtitle_web::parse_embedded_tracks(&raw)
+        .map_err(|e| typed_error(e.status(), &e.to_string()))?;
+    let Some(selected) = tracks.iter().find(|v| v.index == track) else {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Only embedded text tracks can be exported directly.",
+        ));
+    };
+    if !selected.exportable {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Only embedded text tracks can be exported directly.",
+        ));
+    }
+    let parent = path.parent().ok_or_else(|| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "The video changed. Refresh the file list.",
+        )
+    })?;
+    let filename = format!("subtitle-track-{track}.srt");
+    let target = parent.join(&filename);
+    if target.exists() {
+        return Err(json_error(
+            StatusCode::CONFLICT,
+            "That extracted subtitle already exists beside the video.",
+        ));
+    }
+    let temporary = parent.join(format!(".{filename}.{}.tmp", std::process::id()));
+    let child = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-threads",
+            "1",
+            "-max_alloc",
+            "33554432",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            "mov,matroska,webm,avi",
+            "-probesize",
+            "2000000",
+            "-analyzeduration",
+            "2000000",
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-map",
+            &format!("0:{track}"),
+            "-vn",
+            "-an",
+            "-dn",
+            "-map_metadata",
+            "-1",
+            "-c:s",
+            "srt",
+            "-fs",
+            "4194305",
+            "-f",
+            "srt",
+            "-y",
+        ])
+        .arg(&temporary)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ffmpeg is required for embedded subtitle extraction.",
+            )
+        })?;
+    if let Err(r) = run_with_timeout(
+        child,
+        25,
+        "ffmpeg timed out while extracting embedded subtitles.",
+        "The selected stream did not produce a valid SRT within the export limit.",
+    ) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(r);
+    }
+    let content = std::fs::read(&temporary).map_err(|_| {
+        json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The selected stream did not produce a valid SRT within the export limit.",
+        )
+    })?;
+    if content.is_empty() || content.len() > 4 * 1024 * 1024 {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The selected stream did not produce a valid SRT within the export limit.",
+        ));
+    }
+    std::fs::rename(&temporary, &target).map_err(|_| {
+        json_error(
+            StatusCode::CONFLICT,
+            "The extracted subtitle could not be saved beside the video.",
+        )
+    })?;
+    Ok(json!({"filename":filename,"content":String::from_utf8_lossy(&content)}))
+}
+
+pub async fn embedded_subtitles_post(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = administrator(&state, &ctx).await {
+        return r;
+    }
+    let body = parse_body(&body);
+    let actions = if let Some(rows) = body.get("items").and_then(Value::as_array) {
+        if rows.is_empty() || rows.len() > 20 {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "Choose a verified video and embedded caption track.",
+            );
+        }
+        rows.clone()
+    } else {
+        vec![body]
+    };
+    let (root, _) = match roots(&state) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(v) => v,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let choices = match embedded_choices(&conn, identity, &root) {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let mut results = Vec::new();
+        for action in &actions {
+            let valid = action.as_object().is_some_and(|o| {
+                o.keys()
+                    .all(|k| matches!(k.as_str(), "video" | "offset" | "track"))
+                    && action
+                        .get("video")
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v.len() == 64)
+                    && action
+                        .get("offset")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|v| (0..=100000).contains(&v))
+            });
+            if !valid {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Choose a verified video and embedded caption track.",
+                );
+            }
+            let wanted = action["video"].as_str().unwrap();
+            let Some((_, _, path)) = choices.iter().find(|v| v.0 == wanted) else {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "The video changed. Refresh the file list.",
+                );
+            };
+            if let Some(index) = action
+                .get("track")
+                .and_then(Value::as_u64)
+                .filter(|v| *v < 1024)
+            {
+                match extract_embedded(path, index as u16) {
+                    Ok(v) => results.push(v),
+                    Err(r) => return r,
+                }
+            } else if action.get("track").is_none() && actions.len() == 1 {
+                let raw = match run_ffprobe(path) {
                 Ok(v) => v,
                 Err(r) => return r,
             };
@@ -745,41 +1050,311 @@ pub async fn embedded_subtitles(
                 Ok(v) => v,
                 Err(e) => return typed_error(e.status(), &e.to_string()),
             };
-            for track in tracks {
-                items.push(json!({"video":relative,"track":track}))
+                return Json(json!({"tracks":tracks})).into_response();
+            } else {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Choose a verified video and embedded caption track.",
+                );
             }
         }
-        Json(json!({"items":items})).into_response()
+        if results.len() == 1 {
+            Json(results.remove(0)).into_response()
+        } else {
+            Json(json!({"items":results})).into_response()
+        }
     })
     .await
 }
-pub async fn embedded_subtitles_post(
-    State(state): State<Arc<AppState>>,
-    Extension(ctx): Extension<SessionCtx>,
-    Path(_identity): Path<i64>,
-    _body: Bytes,
-) -> Response {
-    if let Err(r) = administrator(&state, &ctx).await {
-        return r;
-    }
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "ffmpeg subtitle extraction is not configured for this server build.",
-    )
+fn speech_proof(secret: &str, actor: i64, settings: &Value) -> String {
+    let mut h = Sha256::new();
+    h.update(secret);
+    h.update(actor.to_le_bytes());
+    h.update(settings.to_string());
+    format!("{:x}", h.finalize())
 }
+fn audio_tracks(path: &FsPath) -> Result<Vec<Value>, Response> {
+    let o = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=index:stream_tags=language:stream_disposition=comment",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|_| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ffprobe is required for speech subtitle discovery.",
+            )
+        })?;
+    if !o.status.success() || o.stdout.len() > 96000 {
+        return Err(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The video audio tracks could not be verified.",
+        ));
+    }
+    let v: Value = serde_json::from_slice(&o.stdout).map_err(|_| {
+        json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The video audio tracks could not be verified.",
+        )
+    })?;
+    let rows = v["streams"]
+        .as_array()
+        .filter(|v| v.len() <= 60)
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The video audio tracks could not be verified.",
+            )
+        })?;
+    Ok(rows.iter().filter_map(|r|r["index"].as_u64().filter(|v|*v<1024).map(|index|json!({"index":index,"language":r["tags"]["language"].as_str().unwrap_or("").chars().take(8).collect::<String>(),"commentary":r["disposition"]["comment"]==1}))).collect())
+}
+fn speech_transcribe(
+    path: &FsPath,
+    track: u64,
+    start: u64,
+    seconds: u64,
+    language: &str,
+    settings: &Value,
+) -> Result<String, Response> {
+    let tmp = path
+        .parent()
+        .unwrap()
+        .join(format!(".speech-{}.wav", std::process::id()));
+    let child = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-threads",
+            "1",
+            "-ss",
+            &start.to_string(),
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-map",
+            &format!("0:{track}"),
+            "-vn",
+            "-sn",
+            "-dn",
+            "-t",
+            &seconds.to_string(),
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-af",
+            "aresample=async=1:first_pts=0",
+            "-map_metadata",
+            "-1",
+            "-c:a",
+            "pcm_s16le",
+            "-fs",
+            "3840045",
+            "-f",
+            "wav",
+            "-y",
+        ])
+        .arg(&tmp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ffmpeg is required for speech subtitle extraction.",
+            )
+        })?;
+    if let Err(r) = run_with_timeout(
+        child,
+        22,
+        "ffmpeg timed out while preparing the speech clip.",
+        "No usable audio was available within that clip.",
+    ) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(r);
+    }
+    let audio = std::fs::read(&tmp).map_err(|_| {
+        json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No usable audio was available within that clip.",
+        )
+    })?;
+    let _ = std::fs::remove_file(&tmp);
+    if audio.len() < 300 || audio.len() > 3_840_100 {
+        return Err(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No usable audio was available within that clip.",
+        ));
+    }
+    let url = settings["url"].as_str().unwrap().trim_end_matches('/');
+    let model = settings["model"].as_str().unwrap_or("whisper-1");
+    if model.is_empty()
+        || model.len() > 120
+        || !model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b))
+    {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Enter a supported speech model ID.",
+        ));
+    }
+    let boundary = format!("soh{}", std::process::id());
+    let mut form = Vec::new();
+    for (name, value) in [
+        ("model", model),
+        ("response_format", "srt"),
+        ("language", language),
+    ] {
+        if !value.is_empty() {
+            write!(
+                &mut form,
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .unwrap()
+        }
+    }
+    write!(&mut form,"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech-clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n").unwrap();
+    form.extend_from_slice(&audio);
+    write!(&mut form, "\r\n--{boundary}--\r\n").unwrap();
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(55))
+        .build();
+    let mut req = agent.post(&format!("{url}/audio/transcriptions")).set(
+        "Content-Type",
+        &format!("multipart/form-data; boundary={boundary}"),
+    );
+    if let Some(key) = settings["api_key"].as_str().filter(|v| !v.is_empty()) {
+        req = req.set("Authorization", &format!("Bearer {key}"))
+    }
+    let response = req.send_bytes(&form).map_err(|_| {
+    json_error(
+            StatusCode::BAD_GATEWAY,
+            "The speech server did not return a valid timed SRT.",
+    )
+    })?;
+    let mut raw = Vec::new();
+    response
+        .into_reader()
+        .take(4_194_305)
+        .read_to_end(&mut raw)
+        .map_err(|_| {
+            json_error(
+                StatusCode::BAD_GATEWAY,
+                "The speech server did not return a valid timed SRT.",
+            )
+        })?;
+    let shifted = soh_core::audio_subtitle_web::adjust_subtitle_timing(
+        &raw,
+        &json!({"offsetMs":start*1000,"fromFps":"same","toFps":"same"}),
+    )
+    .map_err(|_| {
+        json_error(
+            StatusCode::BAD_GATEWAY,
+            "The speech server did not return a valid timed SRT.",
+        )
+    })?;
+    String::from_utf8(shifted).map_err(|_| {
+        json_error(
+            StatusCode::BAD_GATEWAY,
+            "The speech server did not return a valid timed SRT.",
+        )
+    })
+}
+
 pub async fn speech_subtitles(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
-    Path(_identity): Path<i64>,
-    _body: Bytes,
+    Path(identity): Path<i64>,
+    body: Bytes,
 ) -> Response {
-    if let Err(r) = administrator(&state, &ctx).await {
-        return r;
-    }
-    json_error(
+    let actor = match administrator(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let config = state.connections.lock().await.raw_config();
+    let settings = config["services"]["speech"].clone();
+    if settings
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .is_none()
+    {
+        return json_error(
         StatusCode::SERVICE_UNAVAILABLE,
-        "A local Whisper speech-to-text tool is not installed or configured.",
+            "Connect an SRT-capable Whisper speech server under Connections first.",
+        );
+    }
+    let body = parse_body(&body);
+    let valid = body.as_object().is_some_and(|o| {
+        o.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "video" | "offset" | "track" | "start" | "seconds" | "language" | "connection"
     )
+        }) && body
+            .get("video")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            && body
+                .get("offset")
+                .and_then(Value::as_i64)
+                .is_some_and(|v| (0..=100000).contains(&v))
+    });
+    if !valid {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a verified video file.");
+    }
+    let selected = body.get("track").is_some();
+    if selected
+        && !(body
+            .get("track")
+            .and_then(Value::as_u64)
+            .is_some_and(|v| v < 1024)
+            && body
+                .get("start")
+                .and_then(Value::as_u64)
+                .is_some_and(|v| v <= 43199)
+            && body
+                .get("seconds")
+                .and_then(Value::as_u64)
+                .is_some_and(|v| (1..=120).contains(&v))
+            && body
+                .get("language")
+                .and_then(Value::as_str)
+                .is_some_and(|v| {
+                    v.is_empty() || (v.len() == 2 && v.bytes().all(|b| b.is_ascii_lowercase()))
+                })
+            && body.get("connection").and_then(Value::as_str)
+                == Some(&speech_proof(
+                    &state.config.session_secret,
+                    actor.id,
+                    &settings,
+                )))
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose an audio track, language, and clip up to 120 seconds.",
+        );
+    }
+    let wanted = body["video"].as_str().unwrap().to_string();
+    let db = state.db.clone();
+    let (root, _) = match roots(&state) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let secret = state.config.session_secret.clone();
+    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let choices=match embedded_choices(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let Some((_,_,path))=choices.into_iter().find(|v|v.0==wanted)else{return json_error(StatusCode::BAD_REQUEST,"The video changed. Refresh the file list.")};let tracks=match audio_tracks(&path){Ok(v)=>v,Err(r)=>return r};if !selected{return Json(json!({"configured":true,"tracks":tracks,"connection":speech_proof(&secret,actor.id,&settings)})).into_response()}let track=body["track"].as_u64().unwrap();if !tracks.iter().any(|v|v["index"]==track){return json_error(StatusCode::BAD_REQUEST,"Choose an available audio track.")}let start=body["start"].as_u64().unwrap();match speech_transcribe(&path,track,start,body["seconds"].as_u64().unwrap(),body["language"].as_str().unwrap(),&settings){Ok(content)=>Json(json!({"filename":format!("speech-{start}.srt"),"content":content})).into_response(),Err(r)=>r}}).await
 }
 fn canonical_episodes(item: &Value, season: i64) -> BTreeMap<i64, (Value, String, Option<String>)> {
     let mut out = BTreeMap::new();
@@ -922,38 +1497,493 @@ pub async fn numbering_preview(
     }).await
 }
 
+#[derive(Clone)]
+struct CatalogAudienceProfile {
+    provider: String,
+    base: String,
+    identity: String,
+    token: String,
+}
+fn audience_profile(config: &Value, provider: &str) -> Result<CatalogAudienceProfile, Response> {
+    if !matches!(provider, "plex" | "jellyfin" | "emby") {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a supported audience server.",
+        ));
+    }
+    let p = &config["media_providers"][provider];
+    let identity = p
+        .get("server_id")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Connect the media server and configure its administrator credential first.",
+            )
+        })?;
+    let key = if provider == "plex" {
+        "token"
+    } else {
+        "api_key"
+    };
+    let token = config["user_directory"][provider]
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Connect the media server and configure its administrator credential first.",
+            )
+        })?;
+    let base = if provider == "plex" {
+        config["services"]["plex"]
+            .get("url")
+            .and_then(Value::as_str)
+            .or_else(|| p.get("url").and_then(Value::as_str))
+    } else {
+        p.get("url").and_then(Value::as_str)
+    }
+    .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
+    .ok_or_else(|| {
+        json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The media-server address is not configured.",
+        )
+    })?;
+    Ok(CatalogAudienceProfile {
+        provider: provider.into(),
+        base: base.trim_end_matches('/').into(),
+        identity: identity.into(),
+        token: token.into(),
+    })
+}
+fn plex_xml(raw: &str) -> Option<Value> {
+    fn attr(tag: &str, key: &str) -> Option<String> {
+        let n = format!("{key}=\"");
+        let s = tag.find(&n)? + n.len();
+        let e = tag[s..].find('"')? + s;
+        Some(tag[s..e].into())
+    }
+    let root = raw.split('>').next()?;
+    let machine = attr(root, "machineIdentifier");
+    let mut rows = Vec::new();
+    for marker in ["<Video ", "<Directory "] {
+        for tail in raw.split(marker).skip(1) {
+            let tag = tail.split('>').next().unwrap_or("");
+            let mut row = json!({"ratingKey":attr(tag,"ratingKey"),"type":attr(tag,"type"),"contentRating":attr(tag,"contentRating"),"Guid":[],"Field":[]});
+            let close = if marker.contains("Video") {
+                "</Video>"
+            } else {
+                "</Directory>"
+            };
+            let block = tail.split(close).next().unwrap_or("");
+            for g in block.split("<Guid ").skip(1) {
+                if let Some(id) = attr(g.split('>').next().unwrap_or(""), "id") {
+                    row["Guid"].as_array_mut().unwrap().push(json!({"id":id}))
+                }
+            }
+            for f in block.split("<Field ").skip(1) {
+                let t = f.split('>').next().unwrap_or("");
+                row["Field"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":attr(t,"name"),"locked":attr(t,"locked")}))
+            }
+            rows.push(row)
+        }
+    }
+    Some(json!({"MediaContainer":{"machineIdentifier":machine,"Metadata":rows}}))
+}
+fn media_call(
+    p: &CatalogAudienceProfile,
+    method: &str,
+    path: &str,
+    query: &[(&str, String)],
+    body: Option<&Value>,
+    auth: bool,
+) -> Result<Option<Value>, Response> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(12))
+        .build();
+    let mut req = agent
+        .request(method, &format!("{}{}", p.base, path))
+        .set("Accept", "application/json");
+    if auth {
+        if p.provider == "plex" {
+            req = req
+                .set("X-Plex-Token", &p.token)
+                .set("X-Plex-Client-Identifier", "storiesonhand-ratings")
+        } else {
+            req=req.set("X-Emby-Token",&p.token).set("Authorization",&format!("MediaBrowser Client=\"Stories on Hand\", Device=\"Stories on Hand Web\", DeviceId=\"storiesonhand-ratings\", Version=\"0.1\", Token=\"{}\"",p.token))
+        }
+    }
+    for (k, v) in query {
+        req = req.query(k, v)
+    }
+    let result = if let Some(v) = body {
+        req.send_json(v.clone())
+    } else {
+        req.call()
+    };
+    let response = match result {
+        Ok(v) if matches!(v.status(), 200 | 204) => v,
+        Err(ureq::Error::Transport(_)) => {
+            return Err(json_error(
+                StatusCode::BAD_GATEWAY,
+                "The media server did not return a usable response.",
+            ));
+        }
+        _ => {
+            return Err(json_error(
+                StatusCode::BAD_GATEWAY,
+                "The media server rejected the operation. Check its connection and permissions.",
+            ));
+        }
+    };
+    if method != "GET" || response.status() == 204 {
+        return Ok(None);
+    }
+    let mut raw = String::new();
+    response
+        .into_reader()
+        .take(2_000_001)
+        .read_to_string(&mut raw)
+        .map_err(|_| {
+            json_error(
+                StatusCode::BAD_GATEWAY,
+                "The media server did not return a usable response.",
+            )
+        })?;
+    if raw.len() > 2_000_000 {
+        return Err(json_error(
+            StatusCode::BAD_GATEWAY,
+            "The media server returned too much data.",
+        ));
+    }
+    serde_json::from_str(&raw)
+        .ok()
+        .or_else(|| {
+            if p.provider == "plex" {
+                plex_xml(&raw)
+            } else {
+                None
+            }
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::BAD_GATEWAY,
+                "The media server did not return a usable response.",
+            )
+        })
+}
+fn verify_media_server(p: &CatalogAudienceProfile) -> Result<(), Response> {
+    let (path, value) = if p.provider == "plex" {
+        ("/identity", "machineIdentifier")
+    } else {
+        ("/System/Info/Public", "Id")
+    };
+    let data = media_call(p, "GET", path, &[], None, false)?.unwrap();
+    let observed = if p.provider == "plex" {
+        data["MediaContainer"].get(value)
+    } else {
+        data.get(value)
+    }
+    .and_then(Value::as_str);
+    if observed != Some(&p.identity) {
+        return Err(json_error(
+            StatusCode::BAD_GATEWAY,
+            "The configured media server no longer matches its saved identity.",
+        ));
+    }
+    Ok(())
+}
+fn external_ref(item: &Value) -> Option<(&'static str, String)> {
+    if let Some(v) = item
+        .get("tmdbId")
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0)
+        .map(|v| v.to_string())
+        .or_else(|| {
+            (item.get("provider").and_then(Value::as_str) == Some("tmdb"))
+                .then(|| {
+                    item.get("providerId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .flatten()
+        })
+    {
+        return Some(("tmdb", v));
+    }
+    if let Some(v) = item
+        .get("imdbId")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+    {
+        return Some(("imdb", v.into()));
+    }
+    item.get("tvdbId")
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0)
+        .map(|v| ("tvdb", v.to_string()))
+}
+fn plan_audience(
+    p: &CatalogAudienceProfile,
+    item: &Value,
+) -> Result<(Value, String, String), Response> {
+    verify_media_server(p)?;
+    let target = item
+        .get("usRating")
+        .or_else(|| item.get("certification"))
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::BAD_REQUEST,
+                "This title does not have a verified US video certificate.",
+            )
+        })?;
+    let (source, id) = external_ref(item).ok_or_else(|| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "This title does not have a verified external identity.",
+        )
+    })?;
+    if p.provider == "plex" {
+        let guid = format!("{source}://{id}");
+        let search = media_call(
+            p,
+            "GET",
+            "/library/all",
+            &[
+                ("guid", guid.clone()),
+                ("includeGuids", "1".into()),
+                ("includeFields", "1".into()),
+            ],
+            None,
+            true,
+        )?
+        .unwrap();
+        let matches = search["MediaContainer"]["Metadata"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| {
+                r["Guid"]
+                    .as_array()
+                    .is_some_and(|g| g.iter().any(|v| v["id"] == guid))
+            })
+            .collect::<Vec<_>>();
+        if matches.len() != 1 {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Exactly one Plex title must match. Refresh the Plex library inventory or resolve duplicate editions.",
+            ));
+        }
+        let key = matches[0]["ratingKey"]
+            .as_str()
+            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| {
+                json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Plex did not verify the exact title identity.",
+                )
+            })?
+            .to_string();
+        let endpoint = format!("/library/metadata/{key}");
+        let detail = media_call(
+            p,
+            "GET",
+            &endpoint,
+            &[("includeGuids", "1".into()), ("includeFields", "1".into())],
+            None,
+            true,
+        )?
+        .unwrap();
+        let row = detail["MediaContainer"]["Metadata"]
+            .as_array()
+            .and_then(|v| v.first())
+            .ok_or_else(|| {
+                json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Plex did not verify the exact title identity.",
+                )
+            })?;
+        let existing = row["contentRating"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+        if existing.as_deref().is_some_and(|v| v != target) {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Plex already has a different rating. Review it in Plex instead of overwriting it.",
+            ));
+        }
+        let locked = row["Field"].as_array().is_some_and(|v| {
+            v.iter().any(|f| {
+                f["name"] == "contentRating" && matches!(f["locked"].as_str(), Some("1" | "true"))
+            })
+        });
+        if locked && existing.as_deref() != Some(target) {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Plex has locked this title’s rating.",
+            ));
+        }
+        return Ok((
+            json!({"currentRating":existing,"rating":target,"alreadyApplied":existing.as_deref()==Some(target)}),
+            endpoint,
+            key,
+        ));
+    }
+    let provider_name = if source == "tmdb" {
+        "Tmdb"
+    } else if source == "imdb" {
+        "Imdb"
+    } else {
+        "Tvdb"
+    };
+    let data = media_call(
+        p,
+        "GET",
+        "/Items",
+        &[
+            ("AnyProviderIdEquals", format!("{provider_name}.{id}")),
+            ("Recursive", "true".into()),
+            (
+                "IncludeItemTypes",
+                if item["kind"] == "movie" {
+                    "Movie".into()
+                } else {
+                    "Series".into()
+                },
+            ),
+            ("Fields", "ProviderIds,OfficialRating".into()),
+        ],
+        None,
+        true,
+    )?
+    .unwrap();
+    let rows = data["Items"].as_array().cloned().unwrap_or_default();
+    if rows.len() != 1 {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Exactly one media-server title must match this external identity.",
+        ));
+    }
+    let key = rows[0]["Id"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::BAD_GATEWAY,
+                "The media server did not verify the exact title identity.",
+            )
+        })?
+        .to_string();
+    let existing = rows[0]["OfficialRating"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    if existing.as_deref().is_some_and(|v| v != target) {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "The media server already has a different rating. Review it there instead of overwriting it.",
+        ));
+    }
+    Ok((
+        json!({"currentRating":existing,"rating":target,"alreadyApplied":existing.as_deref()==Some(target)}),
+        format!("/Items/{key}"),
+        key,
+    ))
+}
+fn audience_preview(
+    secret: &str,
+    actor: i64,
+    identity: i64,
+    provider: &str,
+    key: &str,
+    changes: &Value,
+) -> String {
+    let mut h = Sha256::new();
+    h.update(secret.as_bytes());
+    h.update(actor.to_le_bytes());
+    h.update(identity.to_le_bytes());
+    h.update(provider.as_bytes());
+    h.update(key.as_bytes());
+    h.update(changes.to_string());
+    format!("{:x}", h.finalize())
+}
+
 pub async fn unavailable_sync_get(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path((identity, provider)): Path<(i64, String)>,
 ) -> Response {
-    if let Err(r) = administrator(&state, &ctx).await {
-        return r;
-    }
-    if !matches!(provider.as_str(), "plex" | "jellyfin" | "emby") {
-        return json_error(StatusCode::BAD_REQUEST, "Choose Plex, Jellyfin, or Emby.");
-    }
-    let conn = match state.db.read() {
+    let actor = match administrator(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let config = state.connections.lock().await.raw_config();
+    let profile = match audience_profile(&config, &provider) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    let secret = state.config.session_secret.clone();
+    blocking(move || {
+        let conn = match db.read() {
         Ok(v) => v,
         Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     };
-    if catalog_item(&conn, identity).ok().flatten().is_none() {
-        return json_error(StatusCode::NOT_FOUND, "Choose an existing title.");
-    }
-    json_error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        &format!(
-            "The {provider} audience synchronization provider is not configured with a verified local connection."
-        ),
-    )
+        let item = match catalog_item(&conn, identity) {
+            Ok(Some(v)) => v,
+            Ok(None) => return json_error(StatusCode::NOT_FOUND, "Choose an existing title."),
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let (changes, _, key) = match plan_audience(&profile, &item) {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let preview = audience_preview(&secret, actor.id, identity, &provider, &key, &changes);
+        Json(json!({"provider":provider,"changes":changes,"preview":preview})).into_response()
+    })
+    .await
 }
 pub async fn unavailable_sync_post(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path((identity, provider)): Path<(i64, String)>,
-    _body: Bytes,
+    body: Bytes,
 ) -> Response {
-    unavailable_sync_get(State(state), Extension(ctx), Path((identity, provider))).await
+    let actor = match administrator(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    if body.as_object().is_none_or(|o| o.len() != 1)
+        || body.get("preview").and_then(Value::as_str).is_none()
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Preview this audience change before confirming it.",
+        );
+    }
+    let supplied = body["preview"].as_str().unwrap().to_string();
+    let config = state.connections.lock().await.raw_config();
+    let profile = match audience_profile(&config, &provider) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    let secret = state.config.session_secret.clone();
+    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let item=match catalog_item(&conn,identity){Ok(Some(v))=>v,_=>return json_error(StatusCode::NOT_FOUND,"Choose an existing title.")};let (changes,endpoint,key)=match plan_audience(&profile,&item){Ok(v)=>v,Err(r)=>return r};if supplied!=audience_preview(&secret,actor.id,identity,&provider,&key,&changes){return json_error(StatusCode::BAD_REQUEST,"This preview has expired or the media-server title changed. Preview again.")}if !changes["alreadyApplied"].as_bool().unwrap_or(false){if provider=="plex"{if let Err(r)=media_call(&profile,"PUT",&endpoint,&[("contentRating",changes["rating"].as_str().unwrap().into())],None,true){return r}}else{let mut current=match media_call(&profile,"GET",&endpoint,&[],None,true){Ok(Some(v))=>v,Ok(None)=>json!({}),Err(r)=>return r};current["OfficialRating"]=changes["rating"].clone();if let Err(r)=media_call(&profile,"POST",&endpoint,&[],Some(&current),true){return r}}}let (confirmed,_,_)=match plan_audience(&profile,&item){Ok(v)=>v,Err(r)=>return r};if !confirmed["alreadyApplied"].as_bool().unwrap_or(false){return json_error(StatusCode::BAD_GATEWAY,"The media server has not confirmed the new rating. Check the title before retrying.")}Json(json!({"ok":true,"message":format!("{} confirmed the title rating. This did not change any user restrictions.",if provider=="plex"{"Plex"}else if provider=="jellyfin"{"Jellyfin"}else{"Emby"})})).into_response()}).await
 }
 
 /// `POST /api/admin/catalog/{identity}/request-for`.

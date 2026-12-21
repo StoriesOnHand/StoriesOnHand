@@ -21,6 +21,10 @@ struct Harness {
 }
 
 fn harness() -> Harness {
+    harness_with_media(None)
+}
+
+fn harness_with_media(media: Option<Value>) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     let library = dir.path().join("library");
@@ -56,7 +60,7 @@ fn harness() -> Harness {
         )?;
         Ok(())
     }).unwrap();
-    let config = Config::from_value(json!({
+    let mut raw_config = json!({
         "public_url": PUBLIC_URL,
         "session_secret": SECRET,
         "owner": {"username":"owner","password_hash":"scrypt:32768:8:1$salt$abcd"},
@@ -67,8 +71,15 @@ fn harness() -> Harness {
             "downloads_root": downloads,
             "library_write_roots": [movies]
         }
-    }))
-    .unwrap();
+    });
+    if let Some(media) = media {
+        for key in ["services", "media_providers", "user_directory"] {
+            if let Some(value) = media.get(key) {
+                raw_config[key] = value.clone();
+            }
+        }
+    }
+    let config = Config::from_value(raw_config).unwrap();
     Harness {
         app: router(AppState::new(config, db, assets)),
         codec: SessionCodec::new(SECRET),
@@ -243,4 +254,169 @@ async fn numbering_uses_stored_canonical_episode_metadata() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+}
+
+#[tokio::test]
+async fn embedded_subtitle_track_is_extracted_to_verified_sidecar() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: ffmpeg is not installed");
+        return;
+    }
+    let h = harness();
+    let video = h.library.join("Movies/Existing.Name.mkv");
+    let source = h.library.join("Movies/source.srt");
+    std::fs::write(
+        &source,
+        "1\n00:00:00,100 --> 00:00:00,900\nEmbedded fixture\n",
+    )
+    .unwrap();
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=160x90:r=1:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=420:duration=2",
+            "-i",
+        ])
+        .arg(&source)
+        .args([
+            "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-c:a", "aac", "-c:s",
+            "srt",
+        ])
+        .arg(&video)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (status, body, _) = send(&h, "GET", "/api/admin/catalog/10/subtitles/embedded", None).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let listing: Value = serde_json::from_slice(&body).unwrap();
+    let video_id = listing["items"][0]["id"].as_str().unwrap();
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/embedded",
+        Some(json!({"video":video_id,"offset":0,"track":2})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        result["content"]
+            .as_str()
+            .unwrap()
+            .contains("Embedded fixture")
+    );
+    assert!(h.library.join("Movies/subtitle-track-2.srt").exists());
+}
+
+#[tokio::test]
+async fn local_subtitle_timing_preview_and_confirmation_match_python_contract() {
+    let h = harness();
+    let (_, body, _) = send(&h, "GET", "/api/admin/catalog/10/subtitles/local", None).await;
+    let listing: Value = serde_json::from_slice(&body).unwrap();
+    let id = listing["items"][0]["id"].as_str().unwrap();
+    let timing = json!({"offsetMs":1500,"fromFps":"same","toFps":"same"});
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/local",
+        Some(json!({"id":id,"offset":0,"timing":timing})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let preview: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        preview["after"][0]["timing"],
+        "00:00:01,500 --> 00:00:02,500"
+    );
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/local",
+        Some(json!({"id":id,"offset":0,"timing":timing,"previewId":preview["previewId"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(result["filename"], "Existing.Name.en.corrected.srt");
+    assert!(result["content"].as_str().unwrap().contains("00:00:01,500"));
+}
+
+fn plex_fixture() -> (String, std::sync::Arc<std::sync::Mutex<Option<String>>>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let rating = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let shared = rating.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buffer = [0u8; 16384];
+            let n = stream.read(&mut buffer).unwrap_or(0);
+            let request = String::from_utf8_lossy(&buffer[..n]);
+            let first = request.lines().next().unwrap_or("");
+            let current = shared.lock().unwrap().clone();
+            let body = if first.contains(" /identity ") {
+                json!({"MediaContainer":{"machineIdentifier":"plex-fixture"}})
+            } else if first.contains(" /library/all?") {
+                json!({"MediaContainer":{"Metadata":[{"ratingKey":"77","type":"movie","Guid":[{"id":"tmdb://329865"}],"contentRating":current,"Field":[]}]}})
+            } else if first.contains(" /library/metadata/77") {
+                if first.starts_with("PUT ") {
+                    *shared.lock().unwrap() = Some("PG-13".into());
+                    Value::Null
+                } else {
+                    json!({"MediaContainer":{"Metadata":[{"ratingKey":"77","type":"movie","Guid":[{"id":"tmdb://329865"}],"contentRating":current,"Field":[]}]}})
+                }
+            } else {
+                json!({"unexpected":first})
+            };
+            let payload = if body.is_null() {
+                String::new()
+            } else {
+                body.to_string()
+            };
+            let code = if body.is_null() {
+                "204 No Content"
+            } else {
+                "200 OK"
+            };
+            write!(stream, "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload).ok();
+        }
+    });
+    (address, rating)
+}
+
+#[tokio::test]
+async fn plex_audience_sync_previews_and_confirms_rating() {
+    let (url, rating) = plex_fixture();
+    let h = harness_with_media(Some(json!({
+        "services":{"plex":{"url":url}},
+        "media_providers":{"plex":{"server_id":"plex-fixture"}},
+        "user_directory":{"plex":{"token":"fixture-token"}}
+    })));
+    let (status, body, _) = send(&h, "GET", "/api/admin/catalog/10/audience/sync/plex", None).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let preview: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(preview["changes"]["rating"], "PG-13");
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/audience/sync/plex",
+        Some(json!({"preview":preview["preview"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["ok"], true);
+    assert_eq!(*rating.lock().unwrap(), Some("PG-13".into()));
 }
