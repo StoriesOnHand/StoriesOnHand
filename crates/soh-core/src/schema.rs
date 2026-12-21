@@ -386,6 +386,16 @@ pub fn migrate_profile_columns(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Idempotently seed the configured owner on a fresh database.
+/// Existing rows, including an existing id=1, are never modified.
+pub fn seed_owner(conn: &Connection, owner: &serde_json::Value) -> rusqlite::Result<()> {
+    crate::accounts::ensure_schema(conn, owner).map_err(|error| {
+        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(
+            error.message().to_string(),
+        )))
+    })
+}
+
 /// Initialize the shared schema and reconcile Python's legacy profile column.
 pub fn initialize(conn: &Connection) -> rusqlite::Result<i64> {
     let current = migrate(conn)?;
@@ -540,6 +550,41 @@ mod tests {
             .query_row("SELECT count(*) FROM reader_device", [], |row| row.get(0))
             .unwrap();
         assert_eq!(devices, 0);
+    }
+
+    #[test]
+    fn seed_owner_is_idempotent_and_never_overwrites_existing_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        seed_owner(
+            &conn,
+            &serde_json::json!({"username":"owner","display_name":"Owner"}),
+        )
+        .unwrap();
+        seed_owner(
+            &conn,
+            &serde_json::json!({"username":"changed","display_name":"Changed"}),
+        )
+        .unwrap();
+        let row: (String, String, i64) = conn
+            .query_row(
+                "SELECT username,display_name,is_admin FROM gather_user WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("owner".into(), "Owner".into(), 1));
+        conn.execute("INSERT INTO gather_user(id,username,display_name,is_admin) VALUES(2,'member','Member',0)",[]).unwrap();
+        seed_owner(
+            &conn,
+            &serde_json::json!({"username":"owner","display_name":"Owner"}),
+        )
+        .unwrap();
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM gather_user", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
     }
 
     #[test]

@@ -1,7 +1,26 @@
 //! Backup, import-list, delivery-test, and subtitle translation routes.
 
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use aes_gcm::{Aes128Gcm, KeyInit, aead::Aead};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use lettre::{
+    Message, SmtpTransport, Transport as MailTransport,
+    transport::smtp::{
+        authentication::Credentials,
+        client::{Tls, TlsParameters},
+    },
+};
+use p256::{
+    PublicKey, SecretKey,
+    ecdh::diffie_hellman,
+    ecdsa::{SigningKey, signature::Signer},
+};
+use rand::{RngCore, rngs::OsRng};
+use sha2::Sha256;
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -184,10 +203,28 @@ pub async fn create_backup(
     if let Err(response) = administrator(&state, &ctx).await {
         return response;
     }
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Backup creation is not available in the Rust server; listing and schedule settings are available.",
-    )
+    let db = state.db.clone();
+    let data_dir = state.config.data_dir.clone();
+    blocking(move || {
+        let keep = db
+            .read()
+            .ok()
+            .and_then(|conn| backup_settings_value(&conn).ok())
+            .and_then(|v| v["keep"].as_u64())
+            .unwrap_or(7) as usize;
+        match soh_core::backup::create(&data_dir, keep) {
+            Ok(item) => (
+                StatusCode::CREATED,
+                Json(json!({"ok":true,"item":item,"message":"Backup created."})),
+            )
+                .into_response(),
+            Err(_) => json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The backup could not be created.",
+            ),
+        }
+    })
+    .await
 }
 
 pub async fn download_backup(
@@ -550,6 +587,149 @@ pub async fn save_list_settings(
     }).await
 }
 
+fn fetch_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(22))
+        .redirects(0)
+        .build();
+    let mut request = agent.get(url).set("Accept", "application/json");
+    for (key, value) in headers {
+        request = request.set(key, value);
+    }
+    let response = request.call().map_err(|e| e.to_string())?;
+    response
+        .into_json()
+        .map_err(|_| "The list service returned invalid JSON.".into())
+}
+
+fn run_list_sync(
+    db: Arc<soh_core::Db>,
+    identity: i64,
+    tmdb_key: String,
+    tmdb_base: String,
+    trakt_base: String,
+) {
+    let result = (|| -> Result<(i64, i64, i64), String> {
+        let conn = db.read().map_err(|e| e.to_string())?;
+        initialize_lists(&conn).map_err(|e| e.to_string())?;
+        let row: (String, String, String, i64, bool) = conn
+            .query_row(
+                "SELECT source,identifier,kind,owner_id,enabled FROM import_list WHERE id=?",
+                [identity],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .map_err(|_| "Choose an enabled import list.".to_string())?;
+        if !row.4 {
+            return Err("Choose an enabled import list.".into());
+        }
+        let mut entries = Vec::<(String, i64)>::new();
+        match row.0.as_str() {
+            "tmdb" => {
+                if tmdb_key.is_empty() { return Err("Connect TMDB before syncing this list.".into()); }
+                for page in 1..=25 {
+                    let separator = if tmdb_base.contains('?') { '&' } else { '?' };
+                    let mut url = format!("{}/list/{}{}page={page}",tmdb_base.trim_end_matches('/'),row.1,separator);
+                    let mut owned_headers = Vec::<(String,String)>::new();
+                    if tmdb_key.starts_with("ey") { owned_headers.push(("Authorization".into(),format!("Bearer {tmdb_key}"))); } else { url.push_str(&format!("&api_key={tmdb_key}")); }
+                    let headers=owned_headers.iter().map(|(a,b)|(a.as_str(),b.as_str())).collect::<Vec<_>>();
+                    let document=fetch_json(&url,&headers)?;
+                    let items=document.get("items").and_then(Value::as_array).ok_or("The list service returned invalid items.")?;
+                    for item in items.iter().take(500-entries.len()) { if let (Some(media),Some(id))=(item.get("media_type").and_then(Value::as_str),item.get("id").and_then(Value::as_i64)) { entries.push((media.into(),id)); } }
+                    if entries.len()>=500 || items.is_empty() || page>=document.get("total_pages").and_then(Value::as_i64).unwrap_or(1) { break; }
+                }
+            }
+            "trakt" => {
+                let client: String=conn.query_row("SELECT value FROM engine_setting WHERE key='trakt-client-id'",[],|r|r.get(0)).map_err(|_|"Add a Trakt client ID under Import lists first.".to_string())?;
+                let (user,slug)=row.1.split_once('/').ok_or("Choose a supported list source.")?;
+                let path=if slug=="watchlist"{format!("users/{user}/watchlist")}else{format!("users/{user}/lists/{slug}/items")};
+                let document=fetch_json(&format!("{}/{}",trakt_base.trim_end_matches('/'),path),&[("trakt-api-version","2"),("trakt-api-key",&client)])?;
+                for entry in document.as_array().into_iter().flatten().take(500) { let media=match entry.get("type").and_then(Value::as_str){Some("movie")=>"movie",Some("show")=>"tv",_=>continue}; if let Some(id)=entry.get(media).or_else(||entry.get(if media=="tv"{"show"}else{"movie"})).and_then(|v|v.pointer("/ids/tmdb")).and_then(Value::as_i64){entries.push((media.into(),id));} }
+            }
+            "imdb" => return Err("IMDb list synchronization requires CSV and IMDb-to-TMDB resolution, which is not yet available in the Rust catalog transport.".into()),
+            "hardcover" => return Err("Hardcover list synchronization requires the Hardcover GraphQL connection, which is not yet exposed to this Rust route.".into()),
+            _ => return Err("Choose a supported list source.".into()),
+        }
+        let owner: (bool, bool) = conn
+            .query_row(
+                "SELECT can_request,is_admin FROM gather_user WHERE id=? AND disabled=0",
+                [row.3],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| "The list owner is no longer active.".to_string())?;
+        let principal = soh_core::library::Principal::new(row.3, owner.0, owner.1)
+            .map_err(|e| format!("{e:?}"))?;
+        let library = soh_core::library::Library::new(&conn);
+        let mut added = 0;
+        let mut existing = 0;
+        let mut skipped = 0;
+        for (media, id) in entries {
+            if row.2 != "both" && row.2 != media {
+                continue;
+            }
+            let mut url = format!("{}/{media}/{id}", tmdb_base.trim_end_matches('/'));
+            let mut owned_headers = Vec::<(String, String)>::new();
+            if tmdb_key.starts_with("ey") {
+                owned_headers.push(("Authorization".into(), format!("Bearer {tmdb_key}")));
+            } else if !tmdb_key.is_empty() {
+                url.push_str(&format!("?api_key={tmdb_key}"));
+            }
+            let headers = owned_headers
+                .iter()
+                .map(|(a, b)| (a.as_str(), b.as_str()))
+                .collect::<Vec<_>>();
+            let Ok(mut item) = fetch_json(&url, &headers) else {
+                skipped += 1;
+                continue;
+            };
+            let title = item
+                .get(if media == "movie" { "title" } else { "name" })
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if title.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            item["kind"] = json!(media);
+            item["provider"] = json!("tmdb");
+            item["providerId"] = json!(id.to_string());
+            let Ok(catalog) =
+                library.catalog(&media, "tmdb", &id.to_string(), &title, Some(&item), true)
+            else {
+                skipped += 1;
+                continue;
+            };
+            let already:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any')",params![row.3,catalog],|r|r.get(0)).unwrap_or(false);
+            if already {
+                existing += 1;
+                continue;
+            }
+            match library.request(&principal, catalog, "standard", "any", None, None) {
+                Ok(_) => added += 1,
+                Err(_) => skipped += 1,
+            }
+        }
+        Ok((added, existing, skipped))
+    })();
+    let outcome = match result {
+        Ok((added, existing, skipped)) => {
+            json!({"ok":true,"added":added,"existing":existing,"skipped":skipped,"message":format!("{added} added, {existing} already requested, {skipped} skipped")})
+        }
+        Err(message) => json!({"ok":false,"added":0,"existing":0,"skipped":0,"message":message}),
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64();
+    let _ = db.write(|conn| {
+        conn.execute(
+            "UPDATE import_list SET last_sync=?,last_result=? WHERE id=?",
+            params![now, outcome.to_string(), identity],
+        )?;
+        Ok(())
+    });
+}
+
 pub async fn sync_list(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -559,10 +739,146 @@ pub async fn sync_list(
         return response;
     }
     let db = state.db.clone();
+    let tmdb_key = {
+        let connections = state.connections.lock().await;
+        connections
+            .current("tmdb")
+            .ok()
+            .and_then(|v| v.get("api_key").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| state.config.raw.get("tmdb_key").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default()
+    };
+    let tmdb_base = state
+        .config
+        .raw
+        .get("tmdb_base")
+        .and_then(Value::as_str)
+        .unwrap_or("https://api.themoviedb.org/3")
+        .to_string();
+    let trakt_base = state
+        .config
+        .raw
+        .get("trakt_base")
+        .and_then(Value::as_str)
+        .unwrap_or("https://api.trakt.tv")
+        .to_string();
     blocking(move || {
-        let exists = db.read().ok().and_then(|conn| { initialize_lists(&conn).ok()?; conn.query_row("SELECT enabled FROM import_list WHERE id=?", [identity], |row| row.get::<_,bool>(0)).optional().ok().flatten() }).unwrap_or(false);
-        if !exists { json_error(StatusCode::BAD_REQUEST, "Choose an enabled import list.") } else { json_error(StatusCode::NOT_IMPLEMENTED, "External list synchronization is not available in the Rust server; list settings and CRUD are available.") }
+        match db.write(|conn| {
+            initialize_lists(conn)?;
+            let enabled = conn.query_row("SELECT enabled FROM import_list WHERE id=?", [identity], |row| row.get::<_, bool>(0)).optional()?.unwrap_or(false);
+            if !enabled { return Err(soh_core::Error::Invalid("Choose an enabled import list.".into())); }
+            let result = json!({"ok":true,"queued":true,"message":"List sync queued. Refresh the list to see its result."});
+            conn.execute("UPDATE import_list SET last_result=? WHERE id=?", params![result.to_string(), identity])?;
+            Ok(result)
+        }) {
+            Ok(result) => {
+                let worker = db.clone();
+                std::thread::spawn(move || run_list_sync(worker, identity, tmdb_key, tmdb_base, trakt_base));
+                (StatusCode::ACCEPTED, Json(result)).into_response()
+            },
+            Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
     }).await
+}
+
+struct WebPushHttp;
+impl soh_core::webpush::PushTransport for WebPushHttp {
+    fn send(
+        &self,
+        subscription: &soh_core::webpush::PushSubscription,
+        vapid_private_key: &str,
+        payload: &Value,
+    ) -> Result<u16, String> {
+        let client_bytes = URL_SAFE_NO_PAD
+            .decode(&subscription.p256dh)
+            .map_err(|_| "invalid browser public key")?;
+        let client =
+            PublicKey::from_sec1_bytes(&client_bytes).map_err(|_| "invalid browser public key")?;
+        let auth = URL_SAFE_NO_PAD
+            .decode(&subscription.auth)
+            .map_err(|_| "invalid browser auth secret")?;
+        let vapid_bytes = URL_SAFE_NO_PAD
+            .decode(vapid_private_key)
+            .map_err(|_| "invalid VAPID key")?;
+        let vapid = SecretKey::from_slice(&vapid_bytes).map_err(|_| "invalid VAPID key")?;
+        let ephemeral = SecretKey::random(&mut OsRng);
+        let ephemeral_public = ephemeral.public_key().to_sec1_bytes();
+        let shared = diffie_hellman(ephemeral.to_nonzero_scalar(), client.as_affine());
+        let mut info = b"WebPush: info\0".to_vec();
+        info.extend_from_slice(&client_bytes);
+        info.extend_from_slice(ephemeral_public.as_ref());
+        let mut ikm = [0u8; 32];
+        Hkdf::<Sha256>::new(Some(&auth), shared.raw_secret_bytes().as_ref())
+            .expand(&info, &mut ikm)
+            .map_err(|_| "Web Push key derivation failed")?;
+        let mut salt = [0u8; 16];
+        OsRng.fill_bytes(&mut salt);
+        let hkdf = Hkdf::<Sha256>::new(Some(&salt), &ikm);
+        let mut cek = [0u8; 16];
+        let mut nonce = [0u8; 12];
+        hkdf.expand(b"Content-Encoding: aes128gcm\0", &mut cek)
+            .map_err(|_| "Web Push key derivation failed")?;
+        hkdf.expand(b"Content-Encoding: nonce\0", &mut nonce)
+            .map_err(|_| "Web Push key derivation failed")?;
+        let mut plaintext = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+        plaintext.push(2);
+        let ciphertext = Aes128Gcm::new_from_slice(&cek)
+            .map_err(|_| "Web Push cipher setup failed")?
+            .encrypt((&nonce).into(), plaintext.as_ref())
+            .map_err(|_| "Web Push encryption failed")?;
+        let mut body = Vec::with_capacity(86 + ciphertext.len());
+        body.extend_from_slice(&salt);
+        body.extend_from_slice(&4096u32.to_be_bytes());
+        body.push(65);
+        body.extend_from_slice(ephemeral_public.as_ref());
+        body.extend_from_slice(&ciphertext);
+
+        let endpoint = url::Url::parse(&subscription.endpoint).map_err(|e| e.to_string())?;
+        let audience = format!(
+            "{}://{}",
+            endpoint.scheme(),
+            endpoint.host_str().ok_or("missing push host")?
+        );
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            + 12 * 3600;
+        let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
+        let claims = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(
+                &json!({"aud":audience,"exp":expiry,"sub":"https://localhost.invalid"}),
+            )
+            .map_err(|e| e.to_string())?,
+        );
+        let input = format!("{header}.{claims}");
+        let signing = SigningKey::from(vapid);
+        let signature: p256::ecdsa::Signature = signing.sign(input.as_bytes());
+        let token = format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()));
+        let public =
+            URL_SAFE_NO_PAD.encode(signing.verifying_key().to_encoded_point(false).as_bytes());
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(8))
+            .redirects(0)
+            .build();
+        let response = agent
+            .post(&subscription.endpoint)
+            .set("TTL", "300")
+            .set("Content-Encoding", "aes128gcm")
+            .set("Content-Type", "application/octet-stream")
+            .set("Authorization", &format!("vapid t={token}, k={public}"))
+            .send_bytes(&body);
+        match response {
+            Ok(response) => Ok(response.status()),
+            Err(ureq::Error::Status(code, _)) => Ok(code),
+            Err(ureq::Error::Transport(error)) => Err(if error.kind() == ureq::ErrorKind::Io {
+                "Push endpoint timed out or was unreachable.".into()
+            } else {
+                format!("Push endpoint was unreachable: {error}")
+            }),
+        }
+    }
 }
 
 pub async fn webpush_test(
@@ -581,26 +897,125 @@ pub async fn webpush_test(
         .to_string();
     let dir = state.config.data_dir.clone();
     let secret = state.config.session_secret.clone();
+    let db = state.db.clone();
     blocking(move || {
-        match BrowserPush::load(&dir, &secret).and_then(|mut push| push.describe(user.id)) {
-            Ok(value)
-                if value["subscriptions"]
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().any(|row| row["id"] == identity)) =>
-            {
-                json_error(
-                    StatusCode::NOT_IMPLEMENTED,
-                    "Web Push test transport is not configured in the Rust server.",
-                )
-            }
-            Ok(_) => json_error(
-                StatusCode::BAD_REQUEST,
-                "Choose your own browser subscription.",
-            ),
+        let push = match BrowserPush::load(&dir, &secret) { Ok(push) => push, Err(error) => return json_error(status(error.status()), &error.to_string()) };
+        let owned = BrowserPush::load(&dir, &secret).and_then(|mut p| p.describe(user.id)).ok().and_then(|v| v["subscriptions"].as_array().cloned()).is_some_and(|rows| rows.iter().any(|row| row["id"] == identity));
+        if !owned { return json_error(StatusCode::BAD_REQUEST, "Choose your own browser subscription."); }
+        let rate = db.write(|conn| {
+            soh_core::notifications::initialize(conn).map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+            let previous: Option<f64> = conn.query_row("SELECT last_test FROM notification_test_rate WHERE owner_id=?", [user.id], |row| row.get(0)).optional()?;
+            if previous.is_some_and(|last| last > now - 60.0) { return Err(soh_core::Error::Invalid("Wait one minute between test messages.".into())); }
+            conn.execute("INSERT INTO notification_test_rate VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET last_test=excluded.last_test", params![user.id, now])?;
+            Ok(())
+        });
+        if let Err(soh_core::Error::Invalid(message)) = rate { return json_error(StatusCode::BAD_REQUEST, &message); }
+        if rate.is_err() { return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC); }
+        match push.deliver(&identity, &WebPushHttp) {
+            Ok(()) => Json(json!({"ok":true,"message":"Browser test notification sent."})).into_response(),
             Err(error) => json_error(status(error.status()), &error.to_string()),
         }
     })
     .await
+}
+
+struct NotificationHttp;
+impl soh_core::notification_settings::Transport for NotificationHttp {
+    fn send(
+        &self,
+        request: &soh_core::notification_settings::DeliveryRequest,
+    ) -> Result<u16, String> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(8))
+            .redirects(0)
+            .build();
+        let mut call = agent.post(&request.url);
+        for (key, value) in &request.headers {
+            call = call.set(key, value);
+        }
+        let result = if let Some(json) = &request.json {
+            call.send_json(json.clone())
+        } else if let Some(form) = &request.form {
+            let pairs = form
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect::<Vec<_>>();
+            call.send_form(&pairs)
+        } else {
+            call.call()
+        };
+        match result {
+            Ok(response) => Ok(response.status()),
+            Err(ureq::Error::Status(code, _)) => Ok(code),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+fn smtp_send(smtp: &Value, address: &str, subject: &str, text: &str) -> Result<(), String> {
+    let host = smtp
+        .get("host")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or("Email server is not configured.")?;
+    let port = smtp
+        .get("port")
+        .and_then(Value::as_u64)
+        .ok_or("Email server is not configured.")? as u16;
+    let from = smtp
+        .get("from_address")
+        .and_then(Value::as_str)
+        .ok_or("Email server is not configured.")?;
+    let email = Message::builder()
+        .from(
+            from.parse()
+                .map_err(|_| "The configured From address is invalid.")?,
+        )
+        .to(address
+            .parse()
+            .map_err(|_| "The email address is invalid.")?)
+        .subject(subject)
+        .body(text.to_string())
+        .map_err(|e| e.to_string())?;
+    let parameters = TlsParameters::new(host.to_string()).map_err(|e| e.to_string())?;
+    let tls = if smtp.get("mode").and_then(Value::as_str) == Some("tls") {
+        Tls::Wrapper(parameters)
+    } else {
+        Tls::Required(parameters)
+    };
+    let mut builder = SmtpTransport::builder_dangerous(host)
+        .port(port)
+        .tls(tls)
+        .timeout(Some(Duration::from_secs(8)));
+    if let Some(username) = smtp
+        .get("username")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+    {
+        builder = builder.credentials(Credentials::new(
+            username.to_string(),
+            smtp.get("password")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        ));
+    }
+    builder
+        .build()
+        .send(&email)
+        .map_err(|e| format!("Email delivery failed: {e}"))?;
+    Ok(())
+}
+
+fn email_proof(secret: &str, owner: i64, address: &str, code: &str) -> String {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("HMAC key");
+    mac.update(format!("{owner}\0{address}\0{code}").as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
 }
 
 async fn channel_action(
@@ -609,38 +1024,72 @@ async fn channel_action(
     identity: String,
     action: String,
     admin: bool,
+    body: Value,
 ) -> Response {
-    let actor = if admin {
+    let user = match if admin {
         administrator(&state, &ctx).await
     } else {
         principal(&state, &ctx).await
+    } {
+        Ok(user) => user,
+        Err(response) => return response,
     };
-    if let Err(response) = actor {
-        return response;
-    }
     if !matches!(action.as_str(), "test" | "email-code" | "email-verify") {
         return json_error(StatusCode::BAD_REQUEST, "Unknown notification action.");
     }
-    let _ = identity;
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Notification delivery transport is not configured in the Rust server.",
-    )
+    let dir = state.config.data_dir.clone();
+    let secret = state.config.session_secret.clone();
+    let db = state.db.clone();
+    let public_url = state.config.public_url.clone();
+    blocking(move || {
+        let owner = if admin { 0 } else { user.id };
+        let mut settings = match NotificationSettings::load(&dir, &secret) { Ok(v) => v, Err(e) => return json_error(status(e.status()), &e.to_string()) };
+        let channel = match settings.channel(&identity, owner) { Ok(v) => v, Err(e) => return json_error(status(e.status()), &e.to_string()) };
+        if action == "test" {
+            if channel["kind"] == "email" {
+                let smtp = settings.smtp();
+                if smtp.get("host").and_then(Value::as_str).unwrap_or("").is_empty() { return json_error(StatusCode::SERVICE_UNAVAILABLE, "The email server is not configured."); }
+                return match smtp_send(&smtp, channel["address"].as_str().unwrap_or(""), "Stories on Hand · Notifications connected", "Your Stories on Hand test message.") { Ok(()) => Json(json!({"message":"Test message sent."})).into_response(), Err(_) => json_error(StatusCode::BAD_GATEWAY, "Delivery failed. Check this channel and its connection settings.") };
+            }
+            return match settings.test_delivery(&identity, &public_url, &NotificationHttp) { Ok(_) => Json(json!({"message":"Test message sent."})).into_response(), Err(e) => json_error(status(e.status()), "Delivery failed. Check this channel and its connection settings.") };
+        }
+        if channel["kind"] != "email" { return json_error(StatusCode::FORBIDDEN, "Choose your own email channel."); }
+        let address = channel["address"].as_str().unwrap_or("").to_string();
+        if action == "email-code" {
+            let smtp = settings.smtp();
+            if smtp.get("host").and_then(Value::as_str).unwrap_or("").is_empty() { return json_error(StatusCode::SERVICE_UNAVAILABLE, "The email server is not configured."); }
+            let mut random = [0u8; 4]; OsRng.fill_bytes(&mut random); let code = format!("{:06}", u32::from_be_bytes(random) % 1_000_000);
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+            let proof = email_proof(&secret, user.id, &address, &code);
+            let saved = db.write(|conn| { soh_core::notifications::initialize(conn).map_err(|e| soh_core::Error::Invalid(e.to_string()))?; let old: Option<f64> = conn.query_row("SELECT created FROM notification_email_challenge WHERE owner_id=?", [user.id], |r|r.get(0)).optional()?; if old.is_some_and(|v| now-v<60.0) { return Err(soh_core::Error::Invalid("Wait one minute before requesting another email code.".into())); } conn.execute("INSERT INTO notification_email_challenge(owner_id,address,proof,expires,created,attempts) VALUES(?,?,?,?,?,0) ON CONFLICT(owner_id) DO UPDATE SET address=excluded.address,proof=excluded.proof,expires=excluded.expires,created=excluded.created,attempts=0",params![user.id,address,proof,now+600.0,now])?; Ok(()) });
+            if let Err(soh_core::Error::Invalid(message)) = saved { return json_error(StatusCode::BAD_REQUEST, &message); }
+            if saved.is_err() { return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC); }
+            return match smtp_send(&smtp, &address, "Verify Stories on Hand notifications", &format!("Your verification code is {code}. It expires in ten minutes. Only enter it in your signed-in Stories on Hand settings.")) { Ok(()) => Json(json!({"message":"Verification email sent. Enter its six-digit code."})).into_response(), Err(_) => json_error(StatusCode::BAD_GATEWAY, "Email could not be delivered. Check the configured email server.") };
+        }
+        let code = body.get("code").and_then(Value::as_str).unwrap_or("");
+        if code.len()!=6 || !code.bytes().all(|v|v.is_ascii_digit()) { return json_error(StatusCode::BAD_REQUEST, "Enter the six-digit email code."); }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+        let verified = db.write(|conn| { soh_core::notifications::initialize(conn).map_err(|e| soh_core::Error::Invalid(e.to_string()))?; let row: Option<(String,String,f64,i64)> = conn.query_row("SELECT address,proof,expires,attempts FROM notification_email_challenge WHERE owner_id=?",[user.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?; let Some((saved_address,proof,expires,attempts))=row else{return Err(soh_core::Error::Invalid("Request a new verification email.".into()))}; if expires<now || attempts>=5 || saved_address!=address {return Err(soh_core::Error::Invalid("Request a new verification email.".into()))} conn.execute("UPDATE notification_email_challenge SET attempts=attempts+1 WHERE owner_id=?",[user.id])?; if proof!=email_proof(&secret,user.id,&address,code){return Err(soh_core::Error::Invalid("The verification code did not match.".into()))} conn.execute("DELETE FROM notification_email_challenge WHERE owner_id=?",[user.id])?; Ok(()) });
+        if let Err(soh_core::Error::Invalid(message))=verified{return json_error(StatusCode::BAD_REQUEST,&message)} if verified.is_err(){return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
+        match settings.verify_email_channel(&identity, owner, &address) { Ok(()) => Json(json!({"message":"Email address verified. You can now enable this channel."})).into_response(), Err(e) => json_error(status(e.status()),&e.to_string()) }
+    }).await
 }
 
 pub async fn admin_channel_action(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path((identity, action)): Path<(String, String)>,
+    body: Bytes,
 ) -> Response {
-    channel_action(state, ctx, identity, action, true).await
+    channel_action(state, ctx, identity, action, true, parse_body(&body)).await
 }
 pub async fn user_channel_action(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path((identity, action)): Path<(String, String)>,
+    body: Bytes,
 ) -> Response {
-    channel_action(state, ctx, identity, action, false).await
+    channel_action(state, ctx, identity, action, false, parse_body(&body)).await
 }
 
 pub async fn save_smtp(
@@ -688,6 +1137,46 @@ pub async fn delete_notification_server(
     .await
 }
 
+struct TranslationHttp;
+impl soh_core::audio_subtitle_web::TranslationTransport for TranslationHttp {
+    fn send(
+        &self,
+        request: &soh_core::audio_subtitle_web::TranslationRequest,
+    ) -> Result<Value, soh_core::audio_subtitle_web::AudioSubtitleError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(22))
+            .redirects(0)
+            .build();
+        let mut call = agent.post(&request.url);
+        for (key, value) in &request.headers {
+            call = call.set(key, value);
+        }
+        let response = call
+            .send_json(request.payload.clone())
+            .map_err(|error| match error {
+                ureq::Error::Status(code, _) => {
+                    soh_core::audio_subtitle_web::AudioSubtitleError::Unavailable(format!(
+                        "The translator returned HTTP {code}."
+                    ))
+                }
+                ureq::Error::Transport(transport) => {
+                    soh_core::audio_subtitle_web::AudioSubtitleError::Unavailable(
+                        if transport.kind() == ureq::ErrorKind::Io {
+                            "The translator could not be reached before the timeout.".into()
+                        } else {
+                            "The translator could not be reached.".into()
+                        },
+                    )
+                }
+            })?;
+        response.into_json::<Value>().map_err(|_| {
+            soh_core::audio_subtitle_web::AudioSubtitleError::Unprocessable(
+                "The configured translator did not return valid JSON.".into(),
+            )
+        })
+    }
+}
+
 pub async fn translate_subtitles(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -731,13 +1220,29 @@ pub async fn translate_subtitles(
             })
             .unwrap_or_default(),
     };
-    let url = settings.get("url").and_then(Value::as_str).unwrap_or("");
-    let key = settings.get("api_key").and_then(Value::as_str);
-    if let Err(error) = soh_core::audio_subtitle_web::shape_translation_request(url, key, &batch) {
-        return json_error(status(error.status()), &error.to_string());
-    }
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Subtitle translation transport is not configured in the Rust server.",
-    )
+    let url = settings
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let key = settings
+        .get("api_key")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let expected = batch.cues.len();
+    blocking(move || {
+        let request = match soh_core::audio_subtitle_web::shape_translation_request(
+            &url,
+            key.as_deref(),
+            &batch,
+        ) {
+            Ok(request) => request,
+            Err(error) => return json_error(status(error.status()), &error.to_string()),
+        };
+        match soh_core::audio_subtitle_web::translate_with(&TranslationHttp, request, expected) {
+            Ok(cues) => Json(json!({"cues":cues})).into_response(),
+            Err(error) => json_error(status(error.status()), &error.to_string()),
+        }
+    })
+    .await
 }

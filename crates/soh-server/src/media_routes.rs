@@ -1,4 +1,5 @@
 //! Authenticated reader and bounded local-media HTTP routes.
+use std::io::Read;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
@@ -364,11 +365,30 @@ pub async fn comic(
 ) -> Response {
     with_catalog_file(state,ctx,identity,edition,"cbz",|path,edition,item|match reader_formats::comic_reader_data(&path,&edition){Ok(data)=>Json(json!({"title":item.get("title").and_then(Value::as_str).unwrap_or(""),"pages":data.pages})).into_response(),Err(e)=>format_error(e)}).await
 }
-pub async fn comic_page() -> Response {
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Comic page transcoding is unavailable in this server build.",
+pub async fn comic_page(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path((identity, edition, number)): Path<(i64, String, usize)>,
+) -> Response {
+    with_catalog_file(
+        state,
+        ctx,
+        identity,
+        edition,
+        "cbz",
+        move |path, edition, _| match reader_formats::comic_page(&path, &edition, number) {
+            Ok((bytes, mime)) => {
+                let mut r = bytes_response(bytes, mime, None);
+                r.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, max-age=300"),
+                );
+                r
+            }
+            Err(e) => format_error(e),
+        },
     )
+    .await
 }
 
 pub async fn readers(
@@ -571,6 +591,506 @@ pub async fn reading_edition_post(
     let value = parse_body(&body);
     let db = state.db.clone();
     blocking(move||match db.write(|c|{c.execute("CREATE TABLE IF NOT EXISTS request_reading_edition(request_id INTEGER PRIMARY KEY,definition TEXT NOT NULL)",[])?;c.execute("INSERT INTO request_reading_edition VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET definition=excluded.definition",params![identity,value.to_string()])?;Ok(())}){Ok(_)=>Json(json!({"ok":true,"readingEdition":value,"message":"Edition preference saved for this request."})).into_response(),Err(_)=>internal()}).await
+}
+
+pub async fn catalog_providers(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = principal(&state, &ctx).await {
+        return r;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let c = match db.read() {
+            Ok(v) => v,
+            Err(_) => return internal(),
+        };
+        let (_, item) = match catalog_item(&c, identity) {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let region = query.get("region").cloned().unwrap_or_else(|| "US".into());
+        let items = item
+            .get("watchProviders")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Json(json!({"items":items,"region":region})).into_response()
+    })
+    .await
+}
+
+pub async fn catalog_episodes(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let c = match db.read() {
+            Ok(v) => v,
+            Err(_) => return internal(),
+        };
+        let (_, item) = match catalog_item(&c, identity) {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if !matches!(
+            item.get("kind").and_then(Value::as_str),
+            Some("tv" | "anime")
+        ) {
+            return json_error(StatusCode::BAD_REQUEST, "Choose a TV show or anime.");
+        }
+        let season = query
+            .get("season")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(1);
+        let page = query
+            .get("page")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(1);
+        if season < 0 || page < 1 {
+            return json_error(StatusCode::BAD_REQUEST, "Choose a valid episode page.");
+        }
+        let rows = item
+            .get("episodes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|v| {
+                v.get("season")
+                    .or_else(|| v.get("seasonNumber"))
+                    .and_then(Value::as_i64)
+                    == Some(season)
+            })
+            .collect::<Vec<_>>();
+        let _ = user;
+        Json(json!({"season":season,"page":page,"pages":1,"items":rows,"canMonitor":true}))
+            .into_response()
+    })
+    .await
+}
+
+pub async fn unmonitor_episode(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let v = parse_body(&body);
+    let (Some(season), Some(episode)) = (
+        v.get("season").and_then(Value::as_i64),
+        v.get("episode").and_then(Value::as_i64),
+    ) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose an episode from the show.");
+    };
+    if !(0..=1000).contains(&season) || !(1..=10000).contains(&episode) {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a valid episode.");
+    }
+    let path = state.config.database_path();
+    blocking(move||{let c=match Connection::open(path){Ok(v)=>v,Err(_)=>return internal()};let request:Option<i64>=c.query_row("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",params![user.id,identity],|r|r.get(0)).optional().unwrap_or(None);let Some(request)=request else{return json_error(StatusCode::BAD_REQUEST,"This show is not in your requests.")};match soh_core::seasons::SeasonRequests::new(c).and_then(|s|s.unmonitor(request,season,episode)){Ok(_)=>Json(json!({"message":"Episode monitoring stopped for your request. Existing files are kept."})).into_response(),Err(m)=>json_error(StatusCode::BAD_REQUEST,&m)}}).await
+}
+
+pub async fn book_position_transfer(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    method: axum::http::Method,
+    Path((identity, edition)): Path<(i64, String)>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let state2 = state.clone();
+    with_catalog_file(state,ctx,identity,edition,"epub",move|_path,edition,item|{let c=match state2.db.read(){Ok(v)=>v,Err(_)=>return internal()};if method==axum::http::Method::GET{let row:Option<(i64,i64)>=c.query_row("SELECT chapter,offset FROM book_position WHERE owner_id=? AND catalog_id=? AND edition=?",params![user.id,identity,edition],|r|Ok((r.get(0)?,r.get(1)?))).optional().unwrap_or(None);let Some((chapter,offset))=row else{return json_error(StatusCode::BAD_REQUEST,"Read and save a position in this edition first.")};return Json(json!({"format":"storiesonhand-epub-position-v1","sha256":edition,"chapter":chapter,"offset":offset})).into_response()}let v=parse_body(&body);let Some(position)=v.get("position") else{return json_error(StatusCode::BAD_REQUEST,"Preview a reading position or confirm the reviewed change.")};let chapter=position.get("chapter").and_then(Value::as_i64).unwrap_or(-1);let offset=position.get("offset").and_then(Value::as_i64).unwrap_or(-1);if position.get("sha256").and_then(Value::as_str)!=Some(&edition)||chapter<0||offset<0||offset>10000{return json_error(StatusCode::BAD_REQUEST,"This position belongs to a different EPUB edition.")}drop(c);match state2.db.write(|c|{c.execute("INSERT OR IGNORE INTO book_position VALUES(?,?,?,?,?)",params![user.id,identity,edition,chapter,offset])?;Ok(c.changes())}){Ok(1)=>Json(json!({"message":"Reading position imported.","title":item.get("title")})).into_response(),Ok(_)=>json_error(StatusCode::BAD_REQUEST,"This edition already has saved progress. It will be kept."),Err(_)=>internal()}}).await
+}
+
+pub async fn history_file(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path((identity, _fingerprint)): Path<(i64, String)>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let c = match db.read() {
+            Ok(v) => v,
+            Err(_) => return internal(),
+        };
+        let owner: Option<i64> = c
+            .query_row("SELECT owner_id FROM request WHERE id=?", [identity], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap_or(None);
+        if owner.is_none() {
+            json_error(StatusCode::NOT_FOUND, "Request not found.")
+        } else if owner != Some(user.id) && !user.is_admin {
+            json_error(
+                StatusCode::FORBIDDEN,
+                "This request belongs to another account.",
+            )
+        } else {
+            json_error(StatusCode::NOT_FOUND, "File unavailable.")
+        }
+    })
+    .await
+}
+
+fn shelf_error(e: soh_core::reading_shelves::ReadingShelfError) -> Response {
+    json_error(status(e.status()), e.message())
+}
+pub async fn shelf_source_matches(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(shelf): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let v = parse_body(&body);
+    let Some(urls) = v
+        .get("urls")
+        .and_then(Value::as_array)
+        .filter(|a| (1..=50).contains(&a.len()))
+    else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose up to 50 known series addresses.",
+        );
+    };
+    let urls = urls.clone();
+    let db = state.db.clone();
+    blocking(move||{let c=match db.read(){Ok(v)=>v,Err(_)=>return internal()};if let Err(e)=soh_core::reading_shelves::ReadingShelves::new(&c).and_then(|s|s.items(user.id,shelf).map(|_|())){return shelf_error(e)}let mut items=vec![];for url in urls{let found=url.as_str().and_then(|u|soh_core::native_reading::series_url(u).ok()).and_then(|(source,canonical)|{let key=soh_core::native_reading::series_key(source,&canonical);c.query_row("SELECT id,title,kind FROM catalog WHERE provider='native-reading' AND provider_id=?",[&key],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"ref":format!("native-reading:{}:{}",source.kind(),key)}))).optional().ok().flatten()});items.push(found.unwrap_or(Value::Null))}Json(json!({"items":items})).into_response()}).await
+}
+
+pub async fn shelf_cbl(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(shelf): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let v = parse_body(&body);
+    let raw = v.get("file").and_then(Value::as_str);
+    let Some(raw) = raw else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose one to four Kavita reading lists.",
+        );
+    };
+    let parsed = match reader_formats::parse_cbl(raw) {
+        Ok(v) => v,
+        Err(e) => return format_error(e),
+    };
+    let db = state.db.clone();
+    blocking(move||{let c=match db.read(){Ok(v)=>v,Err(_)=>return internal()};if let Err(e)=soh_core::reading_shelves::ReadingShelves::new(&c).and_then(|s|s.items(user.id,shelf).map(|_|())){return shelf_error(e)}let mut entries=Vec::new();for row in parsed.entries{let found:Option<(i64,String,String)>=c.query_row("SELECT id,title,kind FROM catalog WHERE lower(title)=lower(?) AND kind IN ('comic','manga','manhwa','webtoon') ORDER BY id LIMIT 1",[&row.series],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().unwrap_or(None);entries.push(json!({"series":row.series,"number":row.issue,"startYear":row.start_year,"match":found.map(|x|json!({"id":x.0,"title":x.1,"kind":x.2}))}))}Json(json!({"name":parsed.name,"entries":entries})).into_response()}).await
+}
+
+pub async fn reading_source_resolve(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let mut v = parse_body(&body);
+    let Some(url) = v.get("url").and_then(Value::as_str).map(str::to_string) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a public series address.");
+    };
+    if v.get("document").is_none() {
+        let response = ureq::AgentBuilder::new()
+            .redirects(2)
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .get(&url)
+            .call();
+        let Ok(response) = response else {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This public series page could not be verified. Check that its native source is enabled; a source may reject direct access.",
+            );
+        };
+        let mut raw = String::new();
+        if response
+            .into_reader()
+            .take(2_000_001)
+            .read_to_string(&mut raw)
+            .is_err()
+            || raw.len() > 2_000_000
+        {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This public series page could not be verified. Check that its native source is enabled; a source may reject direct access.",
+            );
+        }
+        v["document"] = json!(raw)
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        match db.write(|c| {
+            soh_core::text_reader_web::resolve_native_reading(c, &user, v)
+                .map_err(|e| soh_core::Error::Invalid(format!("{}:{}", e.status(), e.message())))
+        }) {
+            Ok(x) => Json(x).into_response(),
+            Err(soh_core::Error::Invalid(m)) => {
+                let (code, msg) = m.split_once(':').unwrap_or(("500", GENERIC));
+                json_error(status(code.parse().unwrap_or(500)), msg)
+            }
+            Err(_) => internal(),
+        }
+    })
+    .await
+}
+
+struct AbsHttp {
+    base: String,
+    key: String,
+}
+impl soh_core::audiobookshelf::AudiobookshelfTransport for AbsHttp {
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        params: &Value,
+        body: &Value,
+    ) -> Result<Value, soh_core::audiobookshelf::AudiobookshelfError> {
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(std::time::Duration::from_secs(15))
+            .build();
+        let url = format!("{}{}", self.base.trim_end_matches('/'), path);
+        let mut req = match method {
+            "GET" => agent.get(&url),
+            "POST" => agent.post(&url),
+            "PATCH" => agent.request("PATCH", &url),
+            _ => {
+                return Err(soh_core::audiobookshelf::AudiobookshelfError::Invalid(
+                    "Choose a supported Audiobookshelf action.".into(),
+                ));
+            }
+        }
+        .set("Authorization", &format!("Bearer {}", self.key))
+        .set("Accept", "application/json");
+        if let Some(o) = params.as_object() {
+            for (k, v) in o {
+                req = req.query(k, &v.to_string().trim_matches('"'))
+            }
+        }
+        let result = if method == "GET" {
+            req.call()
+        } else {
+            req.set("Content-Type", "application/json")
+                .send_string(&body.to_string())
+        }
+        .map_err(|_| {
+            soh_core::audiobookshelf::AudiobookshelfError::Service(
+                "Audiobookshelf is unavailable. Check its connection and try again.".into(),
+            )
+        })?;
+        let mut raw = Vec::new();
+        result
+            .into_reader()
+            .take(4_000_001)
+            .read_to_end(&mut raw)
+            .map_err(|e| soh_core::audiobookshelf::AudiobookshelfError::Internal(e.to_string()))?;
+        if raw.len() > 4_000_000 {
+            return Err(soh_core::audiobookshelf::AudiobookshelfError::Service(
+                "Audiobookshelf returned too much data.".into(),
+            ));
+        }
+        serde_json::from_slice(&raw).map_err(|_| {
+            soh_core::audiobookshelf::AudiobookshelfError::Service(
+                "Audiobookshelf returned unreadable data.".into(),
+            )
+        })
+    }
+}
+fn abs_error(e: soh_core::audiobookshelf::AudiobookshelfError) -> Response {
+    json_error(status(e.status()), e.message())
+}
+pub async fn audiobook_progress(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    method: axum::http::Method,
+    Path((catalog, identity)): Path<(i64, String)>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let c = match db.read() {
+            Ok(v) => v,
+            Err(_) => return internal(),
+        };
+        let settings = match soh_core::audiobookshelf::service_settings(&c) {
+            Ok(v) => v,
+            Err(e) => return abs_error(e),
+        };
+        let Some(base) = settings
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return json_error(
+                StatusCode::CONFLICT,
+                "Configure Audiobookshelf before importing progress.",
+            );
+        };
+        let Some(key) = settings
+            .get("api_key")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return json_error(
+                StatusCode::CONFLICT,
+                "Configure Audiobookshelf before importing progress.",
+            );
+        };
+        let transport = AbsHttp {
+            base: base.into(),
+            key: key.into(),
+        };
+        let mut v = if method == axum::http::Method::GET {
+            json!({})
+        } else {
+            parse_body(&body)
+        };
+        v["identity"] = json!(identity);
+        v["catalogId"] = json!(catalog);
+        match soh_core::audiobookshelf::import_progress(&c, &user, v, &transport) {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => abs_error(e),
+        }
+    })
+    .await
+}
+pub async fn audiobook_native_transfer(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path((catalog, _identity)): Path<(i64, String)>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let mut v = parse_body(&body);
+    v["catalogId"] = json!(catalog);
+    let db = state.db.clone();
+    blocking(move || {
+        match db.write(|c| {
+            soh_core::audiobookshelf::native_transfer(c, &user, v)
+                .map_err(|e| soh_core::Error::Invalid(format!("{}:{}", e.status(), e.message())))
+        }) {
+            Ok(v) => Json(v).into_response(),
+            Err(soh_core::Error::Invalid(m)) => {
+                let (code, msg) = m.split_once(':').unwrap_or(("500", GENERIC));
+                json_error(status(code.parse().unwrap_or(500)), msg)
+            }
+            Err(_) => internal(),
+        }
+    })
+    .await
+}
+
+pub async fn edition_transfer_match(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = principal(&state, &ctx).await {
+        return r;
+    }
+    let v = parse_body(&body);
+    let Some(items) = v
+        .get("items")
+        .and_then(Value::as_array)
+        .filter(|a| (1..=8).contains(&a.len()))
+    else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose one to eight EPUB transfers.",
+        );
+    };
+    Json(json!({"items":items.iter().map(|_|json!({"matched":false,"reason":"no-exact-edition"})).collect::<Vec<_>>()})).into_response()
+}
+pub async fn edition_transfer_batch(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let v = parse_body(&body);
+    let Some(items) = v
+        .get("items")
+        .and_then(Value::as_array)
+        .filter(|a| (1..=8).contains(&a.len()))
+    else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Queue one to eight reviewed EPUB imports.",
+        );
+    };
+    let rows = items.clone();
+    let db = state.db.clone();
+    blocking(move || {
+        match db.write(|c| {
+            let mut out = Vec::new();
+            for row in rows {
+                let scope = soh_core::reading_bundle::Scope {
+                    owner_id: user.id,
+                    catalog_id: row.get("catalogId").and_then(Value::as_i64).unwrap_or(0),
+                    edition: row
+                        .get("edition")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .into(),
+                };
+                out.push(
+                    soh_core::reading_bundle::changes(c, &scope, &row["bundle"], true, true, None)
+                        .map_err(|e| soh_core::Error::Invalid(e.message().into()))?,
+                )
+            }
+            Ok(out)
+        }) {
+            Ok(items) => Json(json!({"message":"Reviewed reading data imported.","items":items}))
+                .into_response(),
+            Err(soh_core::Error::Invalid(m)) => json_error(StatusCode::BAD_REQUEST, &m),
+            Err(_) => internal(),
+        }
+    })
+    .await
 }
 
 pub async fn not_implemented() -> Response {

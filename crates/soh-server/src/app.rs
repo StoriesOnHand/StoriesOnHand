@@ -15,10 +15,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
+use soh_core::Db;
 use soh_core::config::{Config, hostname_only};
 use soh_core::password::constant_time_eq;
 use soh_core::session::{COOKIE_NAME, SessionCodec};
-use soh_core::Db;
 use tower_http::services::ServeDir;
 
 pub const MAX_BODY_BYTES: usize = 65536;
@@ -70,11 +70,24 @@ impl AppState {
         audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
     ) -> Arc<AppState> {
         let codec = SessionCodec::new(&config.session_secret);
-        let connections = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
-            .unwrap_or_else(|error| {
-                eprintln!("connections settings unavailable: {error}");
-                soh_core::connections::ConnectionSettings::empty(&config.raw)
-            });
+        if !config.owner.username.trim().is_empty() {
+            let owner = config
+                .raw
+                .get("owner")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if let Err(error) = db.write(|conn| {
+                soh_core::schema::seed_owner(conn, &owner).map_err(soh_core::Error::from)
+            }) {
+                eprintln!("owner bootstrap unavailable: {error}");
+            }
+        }
+        let connections =
+            soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
+                .unwrap_or_else(|error| {
+                    eprintln!("connections settings unavailable: {error}");
+                    soh_core::connections::ConnectionSettings::empty(&config.raw)
+                });
         Arc::new(AppState {
             config: Arc::new(config),
             db: Arc::new(db),
@@ -110,12 +123,18 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/api/session", get(crate::auth_routes::get_session))
         .route("/api/login", axum::routing::post(crate::auth_routes::login))
-        .route("/api/logout", axum::routing::post(crate::auth_routes::logout))
+        .route(
+            "/api/logout",
+            axum::routing::post(crate::auth_routes::logout),
+        )
         .route(
             "/api/preferences",
             get(crate::admin_routes::get_preferences).post(crate::admin_routes::save_preferences),
         )
-        .route("/api/media-types", get(crate::admin_routes::get_media_types))
+        .route(
+            "/api/media-types",
+            get(crate::admin_routes::get_media_types),
+        )
         .route(
             "/api/admin/media-types",
             axum::routing::put(crate::admin_routes::save_media_types),
@@ -125,7 +144,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
-        .route("/api/admin/readers", get(crate::reader_routes::admin_readers))
+        .route(
+            "/api/admin/readers",
+            get(crate::reader_routes::admin_readers),
+        )
         .route(
             "/api/admin/readers/{provider}/defaults",
             axum::routing::post(crate::reader_routes::reader_defaults),
@@ -138,7 +160,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/users/{identity}/readers/{provider}",
             axum::routing::post(crate::reader_routes::user_reader_grant),
         )
-        .route("/api/account/readers", get(crate::reader_routes::own_readers))
+        .route(
+            "/api/account/readers",
+            get(crate::reader_routes::own_readers),
+        )
         .route(
             "/api/account/readers/{provider}/create",
             axum::routing::post(crate::reader_routes::create_reader),
@@ -248,19 +273,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/catalog/{identity}/adoption-preview",
-            axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),
+            axum::routing::post(crate::catalog_actions_routes::adoption_preview),
         )
         .route(
             "/api/admin/catalog/{identity}/adoption-apply",
-            axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),
+            axum::routing::post(crate::catalog_actions_routes::adoption_apply),
         )
         .route(
             "/api/admin/catalog/{identity}/organize-preview",
-            axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),
+            axum::routing::post(crate::catalog_actions_routes::organize_preview),
         )
         .route(
             "/api/admin/catalog/{identity}/organize-apply",
-            axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),
+            axum::routing::post(crate::catalog_actions_routes::organize_apply),
         )
         .route(
             "/api/admin/catalog/{identity}/removal-preview",
@@ -276,16 +301,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/catalog/{identity}/numbering/preview",
-            axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),
+            axum::routing::post(crate::catalog_actions_routes::numbering_preview),
         )
         .route(
             "/api/admin/catalog/{identity}/numbering",
-            get(crate::catalog_actions_routes::unavailable_catalog_get)
-                .post(crate::catalog_actions_routes::unavailable_catalog_post),
+            get(crate::catalog_actions_routes::numbering_get)
+                .post(crate::catalog_actions_routes::numbering_save),
         )
         .route(
             "/api/admin/catalog/{identity}/numbering/groups",
-            get(crate::catalog_actions_routes::unavailable_catalog_get),
+            get(crate::catalog_actions_routes::numbering_groups),
         )
         .route(
             "/api/admin/catalog/{identity}/audience/sync/{provider}",
@@ -298,17 +323,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/catalog/{identity}/subtitles/embedded",
-            get(crate::catalog_actions_routes::unavailable_catalog_get)
-                .post(crate::catalog_actions_routes::unavailable_catalog_post),
+            get(crate::catalog_actions_routes::embedded_subtitles)
+                .post(crate::catalog_actions_routes::embedded_subtitles_post),
         )
         .route(
             "/api/admin/catalog/{identity}/subtitles/local",
-            get(crate::catalog_actions_routes::unavailable_catalog_get)
-                .post(crate::catalog_actions_routes::unavailable_catalog_post),
+            get(crate::catalog_actions_routes::local_subtitles)
+                .post(crate::catalog_actions_routes::local_subtitles_post),
         )
         .route(
             "/api/admin/catalog/{identity}/subtitles/speech",
-            axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),
+            axum::routing::post(crate::catalog_actions_routes::speech_subtitles),
         )
         .route(
             "/api/admin/library/setup/preview",
@@ -358,19 +383,25 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/collection-requests/{identity}/decision",
             axum::routing::post(crate::library_setup_routes::collection_decision),
         )
-        .route("/api/catalog/{identity}/cover", get(crate::media_routes::cover))
-        .route("/api/catalog/{identity}/readers", get(crate::media_routes::readers))
+        .route(
+            "/api/catalog/{identity}/cover",
+            get(crate::media_routes::cover),
+        )
+        .route(
+            "/api/catalog/{identity}/readers",
+            get(crate::media_routes::readers),
+        )
         .route(
             "/api/catalog/{identity}/providers",
-            get(crate::media_routes::not_implemented),
+            get(crate::media_routes::catalog_providers),
         )
         .route(
             "/api/catalog/{identity}/episodes",
-            get(crate::media_routes::not_implemented),
+            get(crate::media_routes::catalog_episodes),
         )
         .route(
             "/api/catalog/{identity}/episodes/unmonitor",
-            axum::routing::post(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::unmonitor_episode),
         )
         .route(
             "/api/catalog/{identity}/book/{edition}/{chapter}",
@@ -378,7 +409,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/catalog/{identity}/book/{edition}/position-transfer",
-            get(crate::media_routes::not_implemented).post(crate::media_routes::not_implemented),
+            get(crate::media_routes::book_position_transfer)
+                .post(crate::media_routes::book_position_transfer),
         )
         .route(
             "/api/catalog/{identity}/book/{edition}/image/{asset}",
@@ -392,14 +424,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/catalog/{identity}/comic/{edition}/page/{number}",
             get(crate::media_routes::comic_page),
         )
-        .route("/api/catalog/{identity}/pdf/{edition}", get(crate::media_routes::pdf))
+        .route(
+            "/api/catalog/{identity}/pdf/{edition}",
+            get(crate::media_routes::pdf),
+        )
         .route(
             "/api/catalog/{identity}/audiobookshelf/{edition}/progress",
-            get(crate::media_routes::not_implemented),
+            get(crate::media_routes::audiobook_progress)
+                .post(crate::media_routes::audiobook_progress),
         )
         .route(
             "/api/catalog/{identity}/audiobookshelf/{edition}/progress/native-transfer",
-            get(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::audiobook_native_transfer),
         )
         .route(
             "/api/requests/{identity}/files/{job_id}/{position}",
@@ -407,7 +443,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/requests/{identity}/history-files/{fingerprint}",
-            get(crate::media_routes::not_implemented),
+            get(crate::media_routes::history_file),
         )
         .route(
             "/api/requests/{identity}/reading-edition",
@@ -415,29 +451,35 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(crate::media_routes::reading_edition_post),
         )
         .route("/api/opds", get(crate::media_routes::opds))
-        .route("/api/opds/{identity}/{file}", get(crate::media_routes::opds_download))
+        .route(
+            "/api/opds/{identity}/{file}",
+            get(crate::media_routes::opds_download),
+        )
         .route("/api/help", get(crate::media_routes::help))
         .route(
             "/api/reading-shelves/{identity}/cbl",
-            axum::routing::post(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::shelf_cbl),
         )
         .route(
             "/api/reading-shelves/{identity}/source-matches",
-            axum::routing::post(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::shelf_source_matches),
         )
         .route(
             "/api/reading-source/resolve",
-            axum::routing::post(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::reading_source_resolve),
         )
         .route(
             "/api/reading/edition-transfer/match",
-            axum::routing::post(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::edition_transfer_match),
         )
         .route(
             "/api/reading/edition-transfer/batch",
-            axum::routing::post(crate::media_routes::not_implemented),
+            axum::routing::post(crate::media_routes::edition_transfer_batch),
         )
-        .route("/api/admin/guides", axum::routing::post(crate::misc_routes::guides))
+        .route(
+            "/api/admin/guides",
+            axum::routing::post(crate::misc_routes::guides),
+        )
         .route(
             "/api/admin/guides/preview",
             axum::routing::post(crate::misc_routes::guide_preview),
@@ -460,29 +502,63 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/discover", get(crate::discover_routes::discover))
         .route("/api/explore", get(crate::discover_routes::explore))
-        .route("/api/explore/options", get(crate::discover_routes::explore_options))
+        .route(
+            "/api/explore/options",
+            get(crate::discover_routes::explore_options),
+        )
         .route("/api/charts", get(crate::discover_routes::charts))
-        .route("/api/charts/regions", get(crate::discover_routes::chart_regions))
+        .route(
+            "/api/charts/regions",
+            get(crate::discover_routes::chart_regions),
+        )
         .route("/api/calendar", get(crate::discover_routes::calendar))
         .route("/api/updates", get(crate::discover_routes::updates))
-        .route("/api/free-catalog", get(crate::discover_routes::free_catalog))
+        .route(
+            "/api/free-catalog",
+            get(crate::discover_routes::free_catalog),
+        )
         .route(
             "/api/free-catalog/request",
             axum::routing::post(crate::discover_routes::free_catalog_request),
         )
-        .route("/api/plex-watchlist", get(crate::discover_routes::plex_watchlist))
-        .route("/api/people/{identity}", get(crate::discover_routes::people))
-        .route("/api/feedback", axum::routing::post(crate::discover_routes::feedback))
+        .route(
+            "/api/plex-watchlist",
+            get(crate::discover_routes::plex_watchlist),
+        )
+        .route(
+            "/api/people/{identity}",
+            get(crate::discover_routes::people),
+        )
+        .route(
+            "/api/catalog/person/{identity}/credits",
+            get(crate::discover_routes::people),
+        )
+        .route(
+            "/api/feedback",
+            axum::routing::post(crate::discover_routes::feedback),
+        )
         .route("/api/source", get(crate::discover_routes::source))
-        .route("/api/requests/shared", get(crate::discover_routes::shared_requests))
-        .route("/api/request-options", get(crate::request_detail_routes::request_choices))
+        .route(
+            "/api/requests/shared",
+            get(crate::discover_routes::shared_requests),
+        )
+        .route(
+            "/api/request-options",
+            get(crate::request_detail_routes::request_choices),
+        )
         .route(
             "/api/requests/{identity}/options",
             get(crate::request_detail_routes::request_options)
                 .post(crate::request_detail_routes::save_request_options),
         )
-        .route("/api/requests/{identity}/files", get(crate::request_detail_routes::files))
-        .route("/api/requests/{identity}/releases", get(crate::request_detail_routes::releases))
+        .route(
+            "/api/requests/{identity}/files",
+            get(crate::request_detail_routes::files),
+        )
+        .route(
+            "/api/requests/{identity}/releases",
+            get(crate::request_detail_routes::releases),
+        )
         .route(
             "/api/requests/{identity}/start",
             axum::routing::post(crate::request_detail_routes::start),
@@ -531,39 +607,127 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::integration_routes::webpush_remove),
         )
         .route("/api/admin/settings", get(crate::account_routes::settings))
-        .route("/api/admin/settings/overview", get(crate::account_routes::settings_overview))
+        .route(
+            "/api/admin/settings/overview",
+            get(crate::account_routes::settings_overview),
+        )
         .route("/api/admin/setup", get(crate::account_routes::setup_status))
-        .route("/api/admin/setup/progress", axum::routing::post(crate::account_routes::setup_progress))
-        .route("/api/admin/setup/finish", axum::routing::post(crate::account_routes::setup_finish))
-        .route("/api/admin/request-members", get(crate::account_routes::request_members))
-        .route("/api/admin/download-preference", axum::routing::post(crate::account_routes::download_preference))
-        .route("/api/admin/users/merge", axum::routing::post(crate::account_routes::merge_users))
-        .route("/api/account/sign-ins", get(crate::account_routes::account_signins))
-        .route("/api/notification-settings", get(crate::account_routes::notification_settings))
-        .route("/api/admin/notification-settings", get(crate::account_routes::admin_notification_settings))
-        .route("/api/notification-settings/channels", axum::routing::post(crate::account_routes::notification_save))
-        .route("/api/admin/notification-settings/channels", axum::routing::post(crate::account_routes::admin_notification_save))
-        .route("/api/notification-settings/channels/{identity}", axum::routing::delete(crate::account_routes::notification_delete))
-        .route("/api/admin/notification-settings/channels/{identity}", axum::routing::delete(crate::account_routes::admin_notification_delete))
-        .route("/api/admin/notification-settings/servers", axum::routing::post(crate::reading_routes::save_notification_server))
-        .route("/api/webpush", get(crate::reading_routes::webpush_settings).post(crate::reading_routes::save_webpush))
-        .route("/api/webpush/{identity}", axum::routing::delete(crate::reading_routes::delete_webpush))
-        .route("/api/admin/reading-access", get(crate::reading_routes::reading_access_overview))
-        .route("/api/admin/reading-access/grants", axum::routing::post(crate::reading_routes::grant_reading_access))
-        .route("/api/admin/reading-access/grants/{identity}", axum::routing::delete(crate::reading_routes::revoke_reading_access))
-        .route("/api/admin/reading-access/exceptions", axum::routing::post(crate::reading_routes::save_reading_exception))
-        .route("/api/admin/reading-access/exceptions/{identity}", axum::routing::delete(crate::reading_routes::revoke_reading_exception))
-        .route("/api/reading-shelves", get(crate::reading_routes::list_shelves).post(crate::reading_routes::create_shelf))
-        .route("/api/reading-shelves/{identity}", get(crate::reading_routes::shelf_items))
-        .route("/api/reading-shelves/{identity}/remove", axum::routing::post(crate::reading_routes::remove_shelf))
-        .route("/api/reading-shelves/{identity}/titles", axum::routing::post(crate::reading_routes::set_shelf_title))
-        .route("/api/reading-shelves/{identity}/export", get(crate::reading_routes::export_shelf))
-        .route("/api/reading-shelves/{identity}/import", axum::routing::post(crate::reading_routes::import_shelf))
-        .route("/api/catalog/{identity}/seasons", get(crate::catalog_admin_routes::seasons))
-        .route("/api/catalog/{identity}/chapters", get(crate::catalog_admin_routes::chapters))
+        .route(
+            "/api/admin/setup/progress",
+            axum::routing::post(crate::account_routes::setup_progress),
+        )
+        .route(
+            "/api/admin/setup/finish",
+            axum::routing::post(crate::account_routes::setup_finish),
+        )
+        .route(
+            "/api/admin/request-members",
+            get(crate::account_routes::request_members),
+        )
+        .route(
+            "/api/admin/download-preference",
+            axum::routing::post(crate::account_routes::download_preference),
+        )
+        .route(
+            "/api/admin/users/merge",
+            axum::routing::post(crate::account_routes::merge_users),
+        )
+        .route(
+            "/api/account/sign-ins",
+            get(crate::account_routes::account_signins),
+        )
+        .route(
+            "/api/notification-settings",
+            get(crate::account_routes::notification_settings),
+        )
+        .route(
+            "/api/admin/notification-settings",
+            get(crate::account_routes::admin_notification_settings),
+        )
+        .route(
+            "/api/notification-settings/channels",
+            axum::routing::post(crate::account_routes::notification_save),
+        )
+        .route(
+            "/api/admin/notification-settings/channels",
+            axum::routing::post(crate::account_routes::admin_notification_save),
+        )
+        .route(
+            "/api/notification-settings/channels/{identity}",
+            axum::routing::delete(crate::account_routes::notification_delete),
+        )
+        .route(
+            "/api/admin/notification-settings/channels/{identity}",
+            axum::routing::delete(crate::account_routes::admin_notification_delete),
+        )
+        .route(
+            "/api/admin/notification-settings/servers",
+            axum::routing::post(crate::reading_routes::save_notification_server),
+        )
+        .route(
+            "/api/webpush",
+            get(crate::reading_routes::webpush_settings).post(crate::reading_routes::save_webpush),
+        )
+        .route(
+            "/api/webpush/{identity}",
+            axum::routing::delete(crate::reading_routes::delete_webpush),
+        )
+        .route(
+            "/api/admin/reading-access",
+            get(crate::reading_routes::reading_access_overview),
+        )
+        .route(
+            "/api/admin/reading-access/grants",
+            axum::routing::post(crate::reading_routes::grant_reading_access),
+        )
+        .route(
+            "/api/admin/reading-access/grants/{identity}",
+            axum::routing::delete(crate::reading_routes::revoke_reading_access),
+        )
+        .route(
+            "/api/admin/reading-access/exceptions",
+            axum::routing::post(crate::reading_routes::save_reading_exception),
+        )
+        .route(
+            "/api/admin/reading-access/exceptions/{identity}",
+            axum::routing::delete(crate::reading_routes::revoke_reading_exception),
+        )
+        .route(
+            "/api/reading-shelves",
+            get(crate::reading_routes::list_shelves).post(crate::reading_routes::create_shelf),
+        )
+        .route(
+            "/api/reading-shelves/{identity}",
+            get(crate::reading_routes::shelf_items),
+        )
+        .route(
+            "/api/reading-shelves/{identity}/remove",
+            axum::routing::post(crate::reading_routes::remove_shelf),
+        )
+        .route(
+            "/api/reading-shelves/{identity}/titles",
+            axum::routing::post(crate::reading_routes::set_shelf_title),
+        )
+        .route(
+            "/api/reading-shelves/{identity}/export",
+            get(crate::reading_routes::export_shelf),
+        )
+        .route(
+            "/api/reading-shelves/{identity}/import",
+            axum::routing::post(crate::reading_routes::import_shelf),
+        )
+        .route(
+            "/api/catalog/{identity}/seasons",
+            get(crate::catalog_admin_routes::seasons),
+        )
+        .route(
+            "/api/catalog/{identity}/chapters",
+            get(crate::catalog_admin_routes::chapters),
+        )
         .route(
             "/api/admin/catalog/{identity}/audience",
-            get(crate::catalog_admin_routes::audience_get).post(crate::catalog_admin_routes::audience_save),
+            get(crate::catalog_admin_routes::audience_get)
+                .post(crate::catalog_admin_routes::audience_save),
         )
         .route(
             "/api/admin/catalog/{identity}/managed-copy-requests",
@@ -575,10 +739,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/library/video-policy",
-            get(crate::catalog_admin_routes::video_policy_get).post(crate::catalog_admin_routes::video_policy_save),
+            get(crate::catalog_admin_routes::video_policy_get)
+                .post(crate::catalog_admin_routes::video_policy_save),
         )
-        .route("/api/admin/library/setup", get(crate::catalog_admin_routes::library_setup))
-        .route("/api/admin/library/duplicates", get(crate::catalog_admin_routes::duplicates))
+        .route(
+            "/api/admin/library/setup",
+            get(crate::catalog_admin_routes::library_setup),
+        )
+        .route(
+            "/api/admin/library/duplicates",
+            get(crate::catalog_admin_routes::duplicates),
+        )
         .route(
             "/api/admin/library/operations/{identity}",
             get(crate::catalog_admin_routes::operation_status),
@@ -604,12 +775,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_tools_routes::native_reading)
                 .post(crate::admin_tools_routes::save_native_reading),
         )
-        .route("/api/admin/problems", get(crate::admin_tools_routes::problems))
+        .route(
+            "/api/admin/problems",
+            get(crate::admin_tools_routes::problems),
+        )
         .route(
             "/api/admin/problems/{reference}/review",
             axum::routing::post(crate::admin_tools_routes::review_problem),
         )
-        .route("/api/admin/releases", get(crate::admin_tools_routes::releases))
+        .route(
+            "/api/admin/releases",
+            get(crate::admin_tools_routes::releases),
+        )
         .route(
             "/api/admin/releases/block/{key}",
             axum::routing::delete(crate::admin_tools_routes::unblock_release),
@@ -623,7 +800,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::admin_tools_routes::cache_clear),
         )
         .route("/api/library", get(crate::library_routes::browse))
-        .route("/api/catalog/{identity}", get(crate::library_routes::detail))
+        .route(
+            "/api/catalog/{identity}",
+            get(crate::library_routes::detail),
+        )
         .route(
             "/api/admin/subtitles/settings",
             get(crate::subtitle_routes::settings).post(crate::subtitle_routes::save_settings),
@@ -716,7 +896,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/catalog/{identity}/watchlist",
             axum::routing::post(crate::community_routes::update_watchlist),
         )
-        .route("/api/admin/blocklist", get(crate::community_routes::blocklist))
+        .route(
+            "/api/admin/blocklist",
+            get(crate::community_routes::blocklist),
+        )
         .route(
             "/api/admin/catalog/{identity}/block",
             axum::routing::post(crate::community_routes::update_block),
@@ -725,7 +908,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/issues",
             get(crate::community_routes::issues).post(crate::community_routes::create_issue),
         )
-        .route("/api/issues/{identity}", get(crate::community_routes::issue_detail))
+        .route(
+            "/api/issues/{identity}",
+            get(crate::community_routes::issue_detail),
+        )
         .route(
             "/api/issues/{identity}/comments",
             axum::routing::post(crate::community_routes::add_comment),
@@ -735,7 +921,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::community_routes::update_issue_state),
         )
         .route("/api/free-sources", get(crate::policy_routes::free_sources))
-        .route("/api/request-policy", get(crate::policy_routes::own_request_policy))
+        .route(
+            "/api/request-policy",
+            get(crate::policy_routes::own_request_policy),
+        )
         .route(
             "/api/admin/request-policy",
             get(crate::policy_routes::admin_request_policy)
@@ -773,18 +962,27 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/folders/{identity}",
             axum::routing::put(crate::policy_routes::update_folder),
         )
-        .route("/api/admin/activity", get(crate::policy_routes::admin_activity))
+        .route(
+            "/api/admin/activity",
+            get(crate::policy_routes::admin_activity),
+        )
         .route(
             "/api/admin/activity/{catalog_id}",
             get(crate::policy_routes::admin_activity_detail),
         )
-        .route("/api/admin/profiles", get(crate::policy_routes::admin_profiles))
+        .route(
+            "/api/admin/profiles",
+            get(crate::policy_routes::admin_profiles),
+        )
         .route(
             "/api/admin/profiles/defaults",
             axum::routing::post(crate::policy_routes::save_profile_default),
         )
         .route("/api/version", get(crate::admin_routes::get_version))
-        .route("/api/admin/diagnostics", get(crate::admin_routes::get_diagnostics))
+        .route(
+            "/api/admin/diagnostics",
+            get(crate::admin_routes::get_diagnostics),
+        )
         .route("/api/admin/users", get(crate::admin_routes::admin_users))
         .route(
             "/api/admin/users/{identity}/access",
@@ -794,12 +992,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/users/{identity}/privileges",
             axum::routing::post(crate::admin_routes::delegated_access),
         )
-        .route("/api/admin/privileges", get(crate::admin_routes::privilege_directory))
+        .route(
+            "/api/admin/privileges",
+            get(crate::admin_routes::privilege_directory),
+        )
         .route(
             "/api/admin/privileges/bulk",
             axum::routing::post(crate::admin_routes::bulk_delegated_access),
         )
-        .route("/api/admin/engine", axum::routing::post(crate::admin_routes::set_engine))
+        .route(
+            "/api/admin/engine",
+            axum::routing::post(crate::admin_routes::set_engine),
+        )
         .route(
             "/api/admin/connections",
             get(crate::connections_routes::health),
@@ -818,8 +1022,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/local-invitations",
-            get(crate::local_invitation_routes::list)
-                .post(crate::local_invitation_routes::invite),
+            get(crate::local_invitation_routes::list).post(crate::local_invitation_routes::invite),
         )
         .route(
             "/api/admin/local-invitations/revoke",
@@ -834,7 +1037,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/service-worker.js", get(service_worker))
         .fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
-        .layer(middleware::from_fn_with_state(state.clone(), security_headers))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers,
+        ))
         .with_state(state)
 }
 
@@ -846,7 +1052,12 @@ async fn brand_asset(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Response {
-    const BRAND_ASSETS: &[&str] = &["brand.css", "stories-mark.png", "stories-wordmark.png", "stories-icon.png"];
+    const BRAND_ASSETS: &[&str] = &[
+        "brand.css",
+        "stories-mark.png",
+        "stories-wordmark.png",
+        "stories-icon.png",
+    ];
     if !BRAND_ASSETS.contains(&name.as_str()) {
         return json_error(StatusCode::NOT_FOUND, GENERIC_ERROR);
     }
@@ -914,15 +1125,45 @@ async fn fallback(State(state): State<Arc<AppState>>, request: Request) -> Respo
 /// Page routes served by the Python `index` view (see `docs/routes.json`).
 fn is_page_route(path: &str) -> bool {
     const PAGES: &[&str] = &[
-        "/", "/login", "/discover", "/search", "/free", "/charts", "/explore", "/requests",
-        "/library", "/watchlist", "/notifications", "/issues", "/calendar", "/wanted",
-        "/backups", "/lists", "/library-tools", "/setup", "/settings", "/settings/account",
-        "/settings/backups", "/settings/lists", "/settings/updates", "/settings/profiles",
-        "/settings/server", "/settings/policies", "/settings/notification-settings",
-        "/settings/notifications-admin", "/settings/setup", "/settings/libraries",
-        "/settings/recycle-bin", "/settings/subtitles", "/settings/audiobooks",
-        "/settings/users", "/settings/migration", "/settings/arr-migration",
-        "/settings/activity", "/settings/blocklist", "/settings/instance",
+        "/",
+        "/login",
+        "/discover",
+        "/search",
+        "/free",
+        "/charts",
+        "/explore",
+        "/requests",
+        "/library",
+        "/watchlist",
+        "/notifications",
+        "/issues",
+        "/calendar",
+        "/wanted",
+        "/backups",
+        "/lists",
+        "/library-tools",
+        "/setup",
+        "/settings",
+        "/settings/account",
+        "/settings/backups",
+        "/settings/lists",
+        "/settings/updates",
+        "/settings/profiles",
+        "/settings/server",
+        "/settings/policies",
+        "/settings/notification-settings",
+        "/settings/notifications-admin",
+        "/settings/setup",
+        "/settings/libraries",
+        "/settings/recycle-bin",
+        "/settings/subtitles",
+        "/settings/audiobooks",
+        "/settings/users",
+        "/settings/migration",
+        "/settings/arr-migration",
+        "/settings/activity",
+        "/settings/blocklist",
+        "/settings/instance",
         "/offline-audiobooks/",
     ];
     let trimmed = path.trim_end_matches('/');
@@ -946,10 +1187,6 @@ async fn serve_index(state: &AppState) -> Response {
     response
 }
 
-fn api_not_found() -> Response {
-    json_error(StatusCode::NOT_FOUND, GENERIC_ERROR)
-}
-
 pub fn json_error(status: StatusCode, message: &str) -> Response {
     let body = json!({ "message": message }).to_string();
     Response::builder()
@@ -970,7 +1207,10 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         .and_then(|v| v.to_str().ok())
         .map(str::to_string)
         .or_else(|| request.uri().authority().map(|a| a.to_string()));
-    let host = host_header.as_deref().map(hostname_only).unwrap_or_default();
+    let host = host_header
+        .as_deref()
+        .map(hostname_only)
+        .unwrap_or_default();
     if !state.config.trusted_hostnames().contains(&host) {
         return json_error(StatusCode::BAD_REQUEST, GENERIC_ERROR);
     }
@@ -982,7 +1222,11 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
     {
         let path = request.uri().path();
         if !path.starts_with("/api") && path != "/health" {
-            let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+            let query = request
+                .uri()
+                .query()
+                .map(|q| format!("?{q}"))
+                .unwrap_or_default();
             let target = format!("{}{}{}", state.config.public_url, path, query);
             return Response::builder()
                 .status(StatusCode::PERMANENT_REDIRECT)
@@ -1043,7 +1287,11 @@ async fn enforce_mutation(
     request: &mut Request,
 ) -> std::result::Result<(), Response> {
     // Origin check (when the browser sent one).
-    if let Some(origin) = request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+    if let Some(origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+    {
         let origin = origin.trim_end_matches('/');
         let allowed = state
             .config
@@ -1051,7 +1299,10 @@ async fn enforce_mutation(
             .iter()
             .any(|o| constant_time_eq(o, origin));
         if !allowed {
-            return Err(json_error(StatusCode::FORBIDDEN, "Please refresh Stories on Hand and try again."));
+            return Err(json_error(
+                StatusCode::FORBIDDEN,
+                "Please refresh Stories on Hand and try again.",
+            ));
         }
     }
 
@@ -1063,7 +1314,10 @@ async fn enforce_mutation(
         .unwrap_or("");
     let expected = ctx.str_value("csrf").unwrap_or("");
     if expected.is_empty() || !constant_time_eq(expected, provided) {
-        return Err(json_error(StatusCode::FORBIDDEN, "Please refresh Stories on Hand and try again."));
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Please refresh Stories on Hand and try again.",
+        ));
     }
 
     // JSON content type.
@@ -1073,7 +1327,10 @@ async fn enforce_mutation(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     if !is_json_content_type(content_type) {
-        return Err(json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "A JSON request is required."));
+        return Err(json_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "A JSON request is required.",
+        ));
     }
 
     // Size-limited body read and JSON object validation.
@@ -1090,12 +1347,20 @@ async fn enforce_mutation(
             *request = Request::from_parts(parts, Body::from(bytes));
             Ok(())
         }
-        _ => Err(json_error(StatusCode::BAD_REQUEST, "A JSON object is required.")),
+        _ => Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "A JSON object is required.",
+        )),
     }
 }
 
 fn is_json_content_type(value: &str) -> bool {
-    let mime = value.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = value
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))
 }
 
@@ -1104,7 +1369,11 @@ fn parse_cookie(header_value: &str, name: &str) -> Option<String> {
         let part = part.trim();
         if let Some((key, value)) = part.split_once('=') {
             if key.trim() == name {
-                return Some(percent_decode_str(value.trim()).decode_utf8_lossy().into_owned());
+                return Some(
+                    percent_decode_str(value.trim())
+                        .decode_utf8_lossy()
+                        .into_owned(),
+                );
             }
         }
     }
@@ -1129,7 +1398,11 @@ fn build_session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderVa
 }
 
 /// Security headers mirroring the Python `after_request` hook.
-async fn security_headers(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+async fn security_headers(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
     let path = request.uri().path().to_string();
     let mut response = next.run(request).await;
     if !path.starts_with("/assets/") && !response.headers().contains_key(header::CACHE_CONTROL) {
@@ -1144,9 +1417,15 @@ async fn security_headers(State(state): State<Arc<AppState>>, request: Request, 
             "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         ),
     );
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
     headers.insert(
         HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"),

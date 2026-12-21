@@ -1,0 +1,33 @@
+# Rust Stories on Hand image.
+#
+# Build from the repository root after `cargo build --release -p soh-server`:
+#   docker build -f Dockerfile.rust -t storiesonhand-rust:local .
+#
+# The runtime uses the same conventions as the Python image the compose stack
+# already runs: settings at /config/settings.json (read-only), data at /data,
+# libraries under /library, /existing, /downloads, non-root uid 1000, and a
+# read-only root filesystem with /tmp on tmpfs.
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 soh \
+    && useradd --uid 1000 --gid 1000 --home-dir /app --shell /usr/sbin/nologin soh
+
+WORKDIR /app
+COPY target/release/soh-server /app/soh-server
+COPY assets /app/assets
+RUN chmod 0755 /app/soh-server && chmod -R a+rX /app/assets
+
+ENV SOH_ASSETS_DIR=/app/assets \
+    SOH_BIND=0.0.0.0:8080 \
+    STORIESONHAND_CONFIG=/config/settings.json
+
+USER 1000:1000
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/app/soh-server", "--healthcheck"]
+
+ENTRYPOINT ["/app/soh-server"]

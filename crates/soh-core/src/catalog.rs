@@ -210,7 +210,11 @@ impl Catalog {
         serde_json::from_str(&response.body).map_err(|_| CatalogError::InvalidResponse)
     }
 
-    pub(crate) fn tmdb(&self, path: &str, params: &[(&str, String)]) -> Result<Value, CatalogError> {
+    pub(crate) fn tmdb(
+        &self,
+        path: &str,
+        params: &[(&str, String)],
+    ) -> Result<Value, CatalogError> {
         let credential = self.tmdb_key.trim();
         if credential.is_empty() {
             return Err(CatalogError::MissingCredential);
@@ -250,6 +254,56 @@ impl Catalog {
         ))
         .map_err(|_| CatalogError::Unreachable)?;
         self.get_json("tmdb", url, &query, headers)
+    }
+
+    pub fn person_credits(&self, identity: i64, page: usize) -> Result<Value, CatalogError> {
+        if identity < 1 || !(1..=100).contains(&page) {
+            return Err(CatalogError::InvalidResponse);
+        }
+        let profile = self.tmdb(&format!("person/{identity}"), &[])?;
+        if profile.get("adult").and_then(Value::as_bool) == Some(true)
+            || profile.get("id").and_then(Value::as_i64) != Some(identity)
+        {
+            return Err(CatalogError::InvalidResponse);
+        }
+        let credits = self.tmdb(&format!("person/{identity}/combined_credits"), &[])?;
+        let mut rows = credits
+            .get("cast")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        rows.extend(
+            credits
+                .get("crew")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        rows.sort_by(|a, b| {
+            b.get("popularity")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                .partial_cmp(&a.get("popularity").and_then(Value::as_f64).unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut seen = std::collections::HashSet::new();
+        let items = rows
+            .into_iter()
+            .take(3000)
+            .filter_map(|r| {
+                let media = r.get("media_type").and_then(Value::as_str)?;
+                if !matches!(media, "movie" | "tv") {
+                    return None;
+                }
+                let item = normalize_video(&r, Some(media))?;
+                seen.insert(item.get("ref")?.as_str()?.to_string())
+                    .then_some(item)
+            })
+            .collect::<Vec<_>>();
+        let offset = (page - 1) * 40;
+        Ok(
+            json!({"name":plain(profile.get("name").and_then(Value::as_str).unwrap_or("")),"biography":plain(profile.get("biography").and_then(Value::as_str).unwrap_or("")),"items":items.iter().skip(offset).take(40).cloned().collect::<Vec<_>>(),"page":page,"hasMore":offset+40<items.len()}),
+        )
     }
 
     pub fn video_search(&self, query: &str, kind: &str) -> Result<Vec<Value>, CatalogError> {

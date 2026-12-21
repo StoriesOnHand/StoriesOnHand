@@ -52,6 +52,7 @@ impl Harness {
         let mut m = Map::new();
         m.insert("user_id".into(), json!(1));
         m.insert("owner_session".into(), json!(TOKEN));
+        m.insert("csrf".into(), json!("csrf-token"));
         format!("{COOKIE_NAME}={}", self.codec.encode(&m, now_unix()))
     }
     async fn get(&self, uri: &str) -> axum::response::Response {
@@ -68,6 +69,66 @@ impl Harness {
             .await
             .unwrap()
     }
+    async fn post(&self, uri: &str, value: serde_json::Value) -> axum::response::Response {
+        self.app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header(header::HOST, "stories.example.test")
+                    .header(header::COOKIE, self.cookie())
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-csrf-token", "csrf-token")
+                    .header(header::ORIGIN, "https://stories.example.test")
+                    .body(Body::from(value.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn catalog_provider_route_returns_fixture_metadata_without_network() {
+    let h = harness();
+    let response = h.get("/api/catalog/10/providers?region=US").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["items"], json!([]));
+    assert_eq!(body["region"], "US");
+}
+
+#[tokio::test]
+async fn history_file_route_preserves_not_found_contract() {
+    let h = harness();
+    let response=h.get("/api/requests/999/history-files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn edition_match_is_fixture_only_and_typed() {
+    let h = harness();
+    let response = h
+        .post(
+            "/api/reading/edition-transfer/match",
+            json!({"items":[{"title":"Fixture","bundle":{}}]}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["items"][0]["reason"], "no-exact-edition");
+}
+
+#[tokio::test]
+async fn audiobookshelf_progress_requires_configuration_without_network() {
+    let h = harness();
+    let response = h
+        .get("/api/catalog/10/audiobookshelf/fixture/progress")
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
 }
 
 #[tokio::test]

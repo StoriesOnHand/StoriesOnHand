@@ -518,23 +518,47 @@ pub async fn free_catalog_request(
     }
 }
 
-/// GET /api/people/{identity}. Person-credit provider calls are not exposed by
-/// the ported catalog adapter yet; keep a typed route instead of falling through.
+/// GET person credits from TMDB through the catalog transport.
 pub async fn people(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path(identity): Path<i64>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(v) = principal(&state, &ctx).await {
-        return v;
-    }
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(v) => return v,
+    };
     if identity < 1 {
         return json_error(StatusCode::BAD_REQUEST, "Choose a person.");
     }
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Person credits are not available in this server build.",
-    )
+    let page = query
+        .get("page")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1);
+    if !(1..=100).contains(&page) {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a valid credits page.");
+    }
+    let api_key = key(&state).await;
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
+        let value = Catalog::new(api_key)
+            .person_credits(identity, page)
+            .map_err(catalog_error)?;
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let mut out = value;
+        let rows = out["items"].as_array().cloned().unwrap_or_default();
+        out["items"] = json!(visible_items(&conn, user.id, rows)?);
+        Ok(out)
+    })
+    .await
+    {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(v)) => v,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
 }
 
 pub async fn updates(

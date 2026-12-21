@@ -31,7 +31,12 @@ fn harness() -> Harness {
         std::fs::create_dir_all(path).unwrap();
     }
     std::fs::write(assets.join("index.html"), "<!doctype html>").unwrap();
-    std::fs::write(movies.join("Arrival.mkv"), b"movie fixture").unwrap();
+    std::fs::write(movies.join("Existing.Name.mkv"), b"movie fixture").unwrap();
+    std::fs::write(
+        movies.join("Existing.Name.en.srt"),
+        b"1\n00:00:00,000 --> 00:00:01,000\nHello\n",
+    )
+    .unwrap();
     let db = Db::open(dir.path().join("gather.sqlite3")).unwrap();
     db.write(|conn| {
         conn.execute_batch(
@@ -42,7 +47,8 @@ fn harness() -> Harness {
              CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);
              INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);
              INSERT INTO catalog VALUES(10,'movie','Arrival','tmdb','329865','{\"kind\":\"movie\",\"title\":\"Arrival\",\"provider\":\"tmdb\",\"providerId\":\"329865\",\"ref\":\"tmdb:movie:329865\",\"certification\":\"PG-13\",\"usRatingChecked\":true}');
-             INSERT INTO acquisition_job VALUES(20,10,'available',0,'{\"root\":\"library\",\"existing\":false,\"files\":[\"Movies/Arrival.mkv\"]}','',100);",
+             INSERT INTO catalog VALUES(11,'tv','Fixture Show','tmdb','11','{\"kind\":\"tv\",\"title\":\"Fixture Show\",\"provider\":\"tmdb\",\"providerId\":\"11\",\"ref\":\"tmdb:tv:11\",\"seasonList\":[{\"number\":1,\"name\":\"Season 1\"}],\"canonicalEpisodes\":[{\"season\":1,\"episode\":1,\"id\":101,\"name\":\"Pilot\",\"airDate\":\"2024-01-01\"}]}');
+             INSERT INTO acquisition_job VALUES(20,10,'available',0,'{\"root\":\"library\",\"existing\":false,\"files\":[\"Movies/Existing.Name.mkv\"]}','',100);",
         )?;
         conn.execute(
             "INSERT INTO owner_session VALUES(?,?,?)",
@@ -151,7 +157,7 @@ async fn removal_preview_and_apply_recycle_verified_file() {
     assert_eq!(status, StatusCode::OK);
     let preview: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(preview["fileCount"], 1);
-    assert_eq!(preview["files"][0]["name"], "Movies/Arrival.mkv");
+    assert_eq!(preview["files"][0]["name"], "Movies/Existing.Name.mkv");
     let plan = preview["planId"].as_str().unwrap();
 
     let (status, body, _) = send(
@@ -165,5 +171,76 @@ async fn removal_preview_and_apply_recycle_verified_file() {
     let result: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(result["ok"], true);
     assert_eq!(result["removedFiles"], 1);
-    assert!(!h.library.join("Movies/Arrival.mkv").exists());
+    assert!(!h.library.join("Movies/Existing.Name.mkv").exists());
+}
+
+#[tokio::test]
+async fn organize_preview_and_apply_rename_without_overwrite() {
+    let h = harness();
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/organize-preview",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let preview: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(preview["entries"][0]["target"], "Movies/Arrival.mkv");
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/organize-apply",
+        Some(json!({"planId":preview["planId"],"confirmation":"Arrival"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(h.library.join("Movies/Arrival.mkv").exists());
+    assert!(!h.library.join("Movies/Existing.Name.mkv").exists());
+}
+
+#[tokio::test]
+async fn local_subtitles_are_discovered_for_verified_media() {
+    let h = harness();
+    let (status, body, _) = send(&h, "GET", "/api/admin/catalog/10/subtitles/local", None).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["items"][0]["name"], "Existing.Name.en.srt");
+    assert_eq!(value["items"][0]["language"], "en");
+}
+
+#[tokio::test]
+async fn speech_subtitles_name_missing_local_tool() {
+    let h = harness();
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/speech",
+        Some(json!({})),
+    )
+    .await;
+    assert!(matches!(
+        status,
+        StatusCode::NOT_IMPLEMENTED | StatusCode::SERVICE_UNAVAILABLE
+    ));
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert!(value["message"].as_str().unwrap().contains("Whisper"));
+}
+
+#[tokio::test]
+async fn numbering_uses_stored_canonical_episode_metadata() {
+    let h = harness();
+    let (status, body, _) = send(&h, "GET", "/api/admin/catalog/11/numbering?season=1", None).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let page: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page["items"][0]["name"], "Pilot");
+    assert_eq!(page["items"][0]["canMap"], true);
+    let (status, body, _) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/11/numbering?season=1",
+        Some(json!({"revision":page["revision"],"mappings":[{"episode":1,"sceneSeason":2,"sceneEpisode":3,"absolute":1}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 }

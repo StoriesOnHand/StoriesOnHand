@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{Error, Result, Redacted};
+use crate::error::{Error, Redacted, Result};
 
 /// Owner credentials as stored in `settings.json`.
 #[derive(Clone, Deserialize)]
@@ -82,7 +82,13 @@ impl Config {
                 .ok_or_else(|| Error::Config("owner is required".into()))?,
         )
         .map_err(|e| Error::Config(format!("owner section is invalid: {e}")))?;
-        if owner.username.trim().is_empty() || !owner.password_hash.contains('$') {
+        let setup_required = raw
+            .get("setup_required")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !setup_required
+            && (owner.username.trim().is_empty() || !owner.password_hash.contains('$'))
+        {
             return Err(Error::Config(
                 "owner.username and owner.password_hash are required".into(),
             ));
@@ -233,7 +239,10 @@ mod tests {
         let config = Config::from_value(sample()).unwrap();
         assert_eq!(config.public_url, "https://over.lagonsoul.com");
         assert_eq!(config.health_mode(), "shared-library-test");
-        assert_eq!(config.database_path(), PathBuf::from("/data/gather.sqlite3"));
+        assert_eq!(
+            config.database_path(),
+            PathBuf::from("/data/gather.sqlite3")
+        );
         assert!(config.cookie_secure());
     }
 
@@ -249,10 +258,20 @@ mod tests {
             ]
         );
         let hosts = config.trusted_hostnames();
-        for h in ["over.lagonsoul.com", "gather.lagonsoul.com", "192.168.50.96", "localhost", "127.0.0.1", "nas.local"] {
+        for h in [
+            "over.lagonsoul.com",
+            "gather.lagonsoul.com",
+            "192.168.50.96",
+            "localhost",
+            "127.0.0.1",
+            "nas.local",
+        ] {
             assert!(hosts.contains(&h.to_string()), "missing {h}");
         }
-        assert_eq!(config.alias_hostnames(), vec!["gather.lagonsoul.com", "192.168.50.96"]);
+        assert_eq!(
+            config.alias_hostnames(),
+            vec!["gather.lagonsoul.com", "192.168.50.96"]
+        );
     }
 
     #[test]

@@ -8,10 +8,33 @@ use tracing_subscriber::EnvFilter;
 
 
 const DEFAULT_CONFIG: &str = "/config/settings.json";
-const DEFAULT_BIND: &str = "0.0.0.0:8000";
+const DEFAULT_BIND: &str = "0.0.0.0:8080";
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().skip(1).any(|arg| arg == "--healthcheck") {
+        let address = std::env::var("SOH_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_string());
+        let target = address
+            .rsplit_once(':')
+            .map(|(_, port)| format!("127.0.0.1:{port}"))
+            .unwrap_or_else(|| "127.0.0.1:8080".to_string());
+        match std::net::TcpStream::connect(&target) {
+            Ok(mut stream) => {
+                use std::io::{Read, Write};
+                let request = "GET /health HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+                if stream.write_all(request.as_bytes()).is_err() {
+                    std::process::exit(1);
+                }
+                let mut response = String::new();
+                let _ = stream.read_to_string(&mut response);
+                if response.starts_with("HTTP/1.0 200") || response.starts_with("HTTP/1.1 200") {
+                    std::process::exit(0);
+                }
+                std::process::exit(1);
+            }
+            Err(_) => std::process::exit(1),
+        }
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,soh_server=info,soh_core=info")),
@@ -26,11 +49,20 @@ async fn main() {
 }
 
 async fn run() -> Result<(), String> {
-    let config_path = std::env::var("SOH_CONFIG").unwrap_or_else(|_| DEFAULT_CONFIG.to_string());
+    let config_path = std::env::var("SOH_CONFIG")
+        .or_else(|_| std::env::var("STORIESONHAND_CONFIG"))
+        .unwrap_or_else(|_| DEFAULT_CONFIG.to_string());
     let config = Config::load(&config_path).map_err(|e| e.to_string())?;
     let assets_dir = std::env::var("SOH_ASSETS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("assets"));
+        .unwrap_or_else(|_| {
+            let bundled = PathBuf::from("/app/assets");
+            if bundled.join("index.html").is_file() {
+                bundled
+            } else {
+                PathBuf::from("assets")
+            }
+        });
     if !assets_dir.join("index.html").is_file() {
         return Err(format!(
             "assets directory {} does not contain index.html (set SOH_ASSETS_DIR)",

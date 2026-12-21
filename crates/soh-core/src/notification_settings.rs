@@ -503,7 +503,9 @@ impl NotificationSettings {
         let mode = value.get("mode").and_then(Value::as_str).unwrap_or("");
         if host.is_empty()
             || host.len() > 253
-            || !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            || !host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
             || !(1..=65535).contains(&port)
             || !matches!(mode, "starttls" | "tls")
         {
@@ -516,10 +518,15 @@ impl NotificationSettings {
             let text = field(key);
             text.len() > 2000 || text.contains(['\r', '\n', '\0'])
         }) {
-            return Err(NotificationSettingsError::Invalid("An email field is invalid.".into()));
+            return Err(NotificationSettingsError::Invalid(
+                "An email field is invalid.".into(),
+            ));
         }
         let from = field("from_address");
-        if !Regex::new(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$").unwrap().is_match(from) {
+        if !Regex::new(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
+            .unwrap()
+            .is_match(from)
+        {
             return Err(NotificationSettingsError::Invalid(
                 "Enter the From email address.".into(),
             ));
@@ -529,7 +536,12 @@ impl NotificationSettings {
             .iter()
             .all(|key| saved.get(key) == self.state.smtp.get(key));
         if field("password").is_empty()
-            && self.state.smtp.get("password").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
+            && self
+                .state
+                .smtp
+                .get("password")
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.is_empty())
         {
             if !same {
                 return Err(NotificationSettingsError::Invalid(
@@ -539,13 +551,50 @@ impl NotificationSettings {
             saved["password"] = self.state.smtp["password"].clone();
         }
         if field("username").is_empty() == false
-            && saved.get("password").and_then(Value::as_str).unwrap_or("").is_empty()
+            && saved
+                .get("password")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
         {
             return Err(NotificationSettingsError::Invalid(
                 "Enter the mail account password.".into(),
             ));
         }
         self.state.smtp = saved;
+        self.persist()
+    }
+
+    pub fn smtp(&self) -> Value {
+        self.state.smtp.clone()
+    }
+
+    pub fn channel(&self, identity: &str, owner: i64) -> Result<Value, NotificationSettingsError> {
+        self.state
+            .channels
+            .get(identity)
+            .filter(|v| v["owner"] == owner)
+            .cloned()
+            .ok_or_else(|| {
+                NotificationSettingsError::Forbidden("Choose your own notification channel.".into())
+            })
+    }
+
+    pub fn verify_email_channel(
+        &mut self,
+        identity: &str,
+        owner: i64,
+        address: &str,
+    ) -> Result<(), NotificationSettingsError> {
+        let channel = self
+            .state
+            .channels
+            .get_mut(identity)
+            .filter(|v| v["owner"] == owner && v["kind"] == "email" && v["address"] == address)
+            .ok_or_else(|| {
+                NotificationSettingsError::Forbidden("Choose your own email channel.".into())
+            })?;
+        channel["verified"] = json!(true);
         self.persist()
     }
 
@@ -560,9 +609,16 @@ impl NotificationSettings {
             ));
         }
         if !self.state.servers.contains_key(identity) {
-            return Err(NotificationSettingsError::Invalid("Choose a saved server.".into()));
+            return Err(NotificationSettingsError::Invalid(
+                "Choose a saved server.".into(),
+            ));
         }
-        if self.state.channels.values().any(|channel| channel["serverId"] == identity) {
+        if self
+            .state
+            .channels
+            .values()
+            .any(|channel| channel["serverId"] == identity)
+        {
             return Err(NotificationSettingsError::Invalid(
                 "Remove the channels using this server first.".into(),
             ));
@@ -603,13 +659,32 @@ impl NotificationSettings {
         base: &str,
         transport: &T,
     ) -> Result<Option<u16>, NotificationSettingsError> {
+        self.deliver_inner(identity, event, base, transport, false)
+    }
+    pub fn test_delivery<T: Transport>(
+        &self,
+        identity: &str,
+        base: &str,
+        transport: &T,
+    ) -> Result<Option<u16>, NotificationSettingsError> {
+        self.deliver_inner(identity, &json!({"id":0,"category":"test","title":"Notifications connected","message":"Your Stories on Hand test message."}), base, transport, true)
+    }
+    fn deliver_inner<T: Transport>(
+        &self,
+        identity: &str,
+        event: &Value,
+        base: &str,
+        transport: &T,
+        force: bool,
+    ) -> Result<Option<u16>, NotificationSettingsError> {
         let ch = self.state.channels.get(identity).ok_or_else(|| {
             NotificationSettingsError::Invalid("Choose a notification channel.".into())
         })?;
-        if ch["enabled"] != true
-            || !ch["events"]
-                .as_array()
-                .is_some_and(|a| a.contains(&event["category"]))
+        if !force
+            && (ch["enabled"] != true
+                || !ch["events"]
+                    .as_array()
+                    .is_some_and(|a| a.contains(&event["category"])))
         {
             return Ok(None);
         }

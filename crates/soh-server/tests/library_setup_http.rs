@@ -102,7 +102,7 @@ async fn send(h: &Harness, method: Method, uri: &str, body: Option<Value>) -> (S
 }
 
 #[tokio::test]
-async fn setup_and_move_routes_are_preview_only() {
+async fn setup_apply_creates_selected_folder_and_move_execute_is_journaled() {
     let h = harness();
     let (status, preview) = send(
         &h,
@@ -116,15 +116,16 @@ async fn setup_and_move_routes_are_preview_only() {
     assert_eq!(preview["items"][0]["kind"], "movie");
     assert!(!h.root.join("Movies").exists());
 
-    let (status, skipped) = send(
+    let (status, applied) = send(
         &h,
         Method::POST,
         "/api/admin/library/setup/apply",
         Some(json!({"planId":preview["id"],"selected":[0]})),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(skipped["skipped"], true);
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(applied["created"], 1);
+    assert!(h.root.join("Movies").is_dir());
 
     let source = h.root.join("source");
     let destination = h.root.join("destination");
@@ -142,7 +143,7 @@ async fn setup_and_move_routes_are_preview_only() {
     }).unwrap();
     let conn = db.read().unwrap();
     let ids: (i64, i64) = conn
-        .query_row("SELECT min(id),max(id) FROM library_folder", [], |r| {
+        .query_row("SELECT (SELECT id FROM library_folder WHERE name='Source'),(SELECT id FROM library_folder WHERE name='Destination')", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .unwrap();
@@ -158,10 +159,21 @@ async fn setup_and_move_routes_are_preview_only() {
     assert_eq!(moved["previewOnly"], true);
     assert_eq!(moved["files"], 1);
     assert!(source.join("film.mkv").exists());
+    let (status, result) = send(
+        &h,
+        Method::POST,
+        "/api/admin/library/move/execute",
+        Some(json!({"planId":moved["planId"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["changedFiles"], 1);
+    assert!(!source.join("film.mkv").exists());
+    assert!(destination.join("film.mkv").exists());
 }
 
 #[tokio::test]
-async fn job_control_selects_locally_and_skips_external_io() {
+async fn job_search_lists_local_releases_and_recovery_requeues_job() {
     let h = harness();
     let (status, selected) = send(
         &h,
@@ -185,17 +197,30 @@ async fn job_control_selects_locally_and_skips_external_io() {
     );
     drop(conn);
 
-    for route in ["search", "recover"] {
-        let (status, body) = send(
-            &h,
-            Method::POST,
-            &format!("/api/admin/jobs/30/{route}"),
-            Some(json!({})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
-        assert_eq!(body["skipped"], true);
-    }
+    let (status, searched) = send(
+        &h,
+        Method::POST,
+        "/api/admin/jobs/30/search",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{searched}");
+    assert_eq!(searched["items"][0]["id"], 40);
+    let db = Db::open(&h.db_path).unwrap();
+    db.write(|conn| {
+        conn.execute("UPDATE acquisition_job SET state='failed' WHERE id=30", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let (status, recovered) = send(
+        &h,
+        Method::POST,
+        "/api/admin/jobs/30/recover",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{recovered}");
+    assert_eq!(recovered["state"], "waiting");
 }
 
 #[tokio::test]
@@ -233,13 +258,38 @@ async fn bulk_import_preview_persists_read_only_batch() {
     assert_eq!(status, StatusCode::OK, "{choices}");
     assert_eq!(choices["previewOnly"], true);
 
-    let (status, skipped) = send(
+    let db = Db::open(&h.db_path).unwrap();
+    db.write(|conn| {
+        conn.execute(
+            "UPDATE bulk_import_item SET match_state='ambiguous',job_id=NULL WHERE batch_id=? AND ordinal=0",
+            [batch],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let match_path = format!("/api/admin/library/bulk-import/{batch}/0/match");
+    let (status, reviewed) = send(&h, Method::POST, &match_path, Some(json!({"jobId":30}))).await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["previewOnly"], true);
+    let (status, saved) = send(
+        &h,
+        Method::POST,
+        &match_path,
+        Some(json!({"preview":reviewed["preview"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["jobId"], 30);
+
+    let (status, imported) = send(
         &h,
         Method::POST,
         "/api/admin/library/bulk-import/execute",
         Some(json!({"batchId":batch,"confirmation":"IMPORT"})),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(skipped["skipped"], true);
+    assert_eq!(status, StatusCode::OK, "{imported}");
+    assert_eq!(imported["importedCount"], 1);
+    assert!(h.root.join("Example.Film.mkv").exists());
+    assert!(h.downloads.join("Example.Film.mkv").exists());
 }

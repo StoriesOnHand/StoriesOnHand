@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path};
 use std::sync::Mutex;
 
@@ -319,6 +320,9 @@ struct ZipRow {
     name: String,
     flags: u16,
     size: u64,
+    method: u16,
+    compressed_size: usize,
+    local_offset: usize,
 }
 fn u16le(b: &[u8], p: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*b.get(p)?, *b.get(p + 1)?]))
@@ -347,7 +351,10 @@ fn zip_rows(path: &Path) -> Result<Vec<ZipRow>, ReaderFormatError> {
             return Err(unreadable("This reading archive is inconsistent."));
         }
         let flags = u16le(&b, p + 8).unwrap_or(1);
+        let method = u16le(&b, p + 10).unwrap_or(u16::MAX);
+        let compressed_size = u32le(&b, p + 20).unwrap_or(u32::MAX) as usize;
         let size = u32le(&b, p + 24).unwrap_or(u32::MAX) as u64;
+        let local_offset = u32le(&b, p + 42).unwrap_or(u32::MAX) as usize;
         let nl = u16le(&b, p + 28).unwrap_or(0) as usize;
         let xl = u16le(&b, p + 30).unwrap_or(0) as usize;
         let cl = u16le(&b, p + 32).unwrap_or(0) as usize;
@@ -357,7 +364,14 @@ fn zip_rows(path: &Path) -> Result<Vec<ZipRow>, ReaderFormatError> {
                 .to_vec(),
         )
         .map_err(|_| unreadable("This reading archive has unsupported contents."))?;
-        rows.push(ZipRow { name, flags, size });
+        rows.push(ZipRow {
+            name,
+            flags,
+            size,
+            method,
+            compressed_size,
+            local_offset,
+        });
         p = p
             .checked_add(46 + nl + xl + cl)
             .ok_or_else(|| unreadable("This reading archive is incomplete."))?;
@@ -429,6 +443,69 @@ pub fn comic_page_names(path: &Path, edition: &str) -> Result<Vec<String>, Reade
     }
     pages.sort_by(|a, b| natural(a, b));
     Ok(pages)
+}
+
+/// Safely extract one naturally ordered CBZ page with bounded decompression.
+pub fn comic_page(
+    path: &Path,
+    edition: &str,
+    number: usize,
+) -> Result<(Vec<u8>, &'static str), ReaderFormatError> {
+    let names = comic_page_names(path, edition)?;
+    let name = names
+        .get(number)
+        .ok_or_else(|| ReaderFormatError::NotFound("Comic page not found.".into()))?;
+    let bytes = fs::read(path).map_err(internal)?;
+    let row = zip_rows(path)?
+        .into_iter()
+        .find(|r| &r.name == name)
+        .ok_or_else(|| unreadable("This reading archive is inconsistent."))?;
+    let p = row.local_offset;
+    if bytes.get(p..p + 4) != Some(b"PK\x03\x04") {
+        return Err(unreadable("This reading archive is inconsistent."));
+    }
+    let nl = u16le(&bytes, p + 26)
+        .ok_or_else(|| unreadable("This reading archive is incomplete."))? as usize;
+    let xl = u16le(&bytes, p + 28)
+        .ok_or_else(|| unreadable("This reading archive is incomplete."))? as usize;
+    let start = p
+        .checked_add(30 + nl + xl)
+        .ok_or_else(|| unreadable("This reading archive is incomplete."))?;
+    let data = bytes
+        .get(
+            start
+                ..start
+                    .checked_add(row.compressed_size)
+                    .ok_or_else(|| unreadable("This reading archive is incomplete."))?,
+        )
+        .ok_or_else(|| unreadable("This reading archive is incomplete."))?;
+    let mut out = Vec::with_capacity(row.size as usize);
+    match row.method {
+        0 => out.extend_from_slice(data),
+        8 => {
+            flate2::read::DeflateDecoder::new(data)
+                .take(MAX_PAGE_BYTES + 1)
+                .read_to_end(&mut out)
+                .map_err(internal)?;
+        }
+        _ => return Err(unreadable("This CBZ uses unsupported compression.")),
+    }
+    if out.len() as u64 != row.size || out.len() as u64 > MAX_PAGE_BYTES {
+        return Err(unreadable("A CBZ page is protected or too large."));
+    }
+    let mime = match Path::new(name)
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return Err(unreadable("Unsupported comic page format.")),
+    };
+    Ok((out, mime))
 }
 pub fn comic_reader_data(path: &Path, edition: &str) -> Result<ComicReaderData, ReaderFormatError> {
     Ok(ComicReaderData {

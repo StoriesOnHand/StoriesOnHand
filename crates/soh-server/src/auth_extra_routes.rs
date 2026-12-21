@@ -271,17 +271,132 @@ pub async fn plex_complete(
     .await
 }
 
-pub async fn setup_session() -> Response {
-    json_error(
-        StatusCode::CONFLICT,
-        "This server is not in pre-configuration mode.",
+pub async fn setup_session(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if state
+        .config
+        .raw
+        .get("setup_required")
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return json_error(
+            StatusCode::CONFLICT,
+            "This server is not in pre-configuration mode.",
+        );
+    }
+    let mut session = ctx.data.clone();
+    let csrf = session
+        .entry("csrf")
+        .or_insert_with(|| json!(soh_core::auth::url_token(24)))
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    with_cookie(
+        &state,
+        Json(json!({"csrf":csrf,"setupRequired":true})).into_response(),
+        &session,
     )
 }
-pub async fn setup_claim() -> Response {
-    json_error(
-        StatusCode::CONFLICT,
-        "This server is not in pre-configuration mode.",
-    )
+
+pub async fn setup_claim(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    if state
+        .config
+        .raw
+        .get("setup_required")
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return json_error(
+            StatusCode::CONFLICT,
+            "This server is not in pre-configuration mode.",
+        );
+    }
+    let body = parse_body(&body);
+    let Some(object) = body.as_object().filter(|o| {
+        o.keys()
+            .all(|k| matches!(k.as_str(), "code" | "username" | "password" | "publicUrl"))
+    }) else {
+        return json_error(StatusCode::BAD_REQUEST, "Complete the setup fields.");
+    };
+    let (code, username, password, public_url) = (
+        object.get("code").and_then(Value::as_str).unwrap_or(""),
+        object
+            .get("username")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim(),
+        object.get("password").and_then(Value::as_str).unwrap_or(""),
+        object
+            .get("publicUrl")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_end_matches('/'),
+    );
+    if username.is_empty()
+        || username.len() > 128
+        || password.len() < 8
+        || password.len() > 1024
+        || public_url != state.config.public_url
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Complete the setup fields.");
+    }
+    let code_path = state.config.data_dir.join("setup-code.txt");
+    let expected = match std::fs::read_to_string(&code_path) {
+        Ok(v) => v.trim().to_string(),
+        Err(_) => {
+            return json_error(
+                StatusCode::CONFLICT,
+                "This installation is already configured.",
+            );
+        }
+    };
+    if !code.is_ascii() || !soh_core::password::constant_time_eq(code, &expected) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Read the one-time code from your private data/setup-code.txt file.",
+        );
+    }
+    let password_hash = match soh_core::password::hash_password(password) {
+        Ok(v) => v,
+        Err(_) => return internal(),
+    };
+    let mut settings = state.config.raw.clone();
+    settings["owner"] = json!({"username":username,"password_hash":password_hash});
+    settings["initial_setup_required"] = json!(true);
+    settings.as_object_mut().unwrap().remove("setup_required");
+    let encoded = match serde_json::to_vec_pretty(&settings) {
+        Ok(v) => v,
+        Err(_) => return internal(),
+    };
+    let path = state.config.data_dir.join("settings.json");
+    if path.exists() {
+        return json_error(
+            StatusCode::CONFLICT,
+            "This installation is already configured.",
+        );
+    }
+    if std::fs::write(&path, encoded).is_err() {
+        return internal();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    let owner = settings["owner"].clone();
+    if state
+        .db
+        .write(|conn| soh_core::schema::seed_owner(conn, &owner).map_err(soh_core::Error::from))
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&path);
+        return internal();
+    }
+    let _ = std::fs::remove_file(code_path);
+    Json(json!({"ok":true})).into_response()
 }
 
 struct SeerrHttp {

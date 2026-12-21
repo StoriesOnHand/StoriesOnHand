@@ -1,3 +1,7 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -16,10 +20,10 @@ const OWNER_TOKEN: &str = "owner-session-token";
 struct Harness {
     app: Router,
     codec: SessionCodec,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
-fn harness() -> Harness {
+fn harness_with(extra: Value) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     std::fs::create_dir_all(&assets).unwrap();
@@ -41,18 +45,25 @@ fn harness() -> Harness {
         )?;
         Ok(())
     }).unwrap();
-    let config = Config::from_value(json!({
+    let mut raw = json!({
         "public_url": PUBLIC_URL,
         "session_secret": SECRET,
         "owner": {"username": "owner", "password_hash": "scrypt:32768:8:1$salt$abcd"},
         "data_dir": dir.path(),
-    }))
-    .unwrap();
+    });
+    raw.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().cloned().unwrap_or_default());
+    let config = Config::from_value(raw).unwrap();
     Harness {
         app: router(AppState::new(config, db, assets)),
         codec: SessionCodec::new(SECRET),
-        _dir: dir,
+        dir,
     }
+}
+
+fn harness() -> Harness {
+    harness_with(json!({}))
 }
 
 impl Harness {
@@ -153,8 +164,13 @@ async fn external_service_actions_return_typed_transport_errors() {
         Some(json!({})),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert!(body["message"].as_str().unwrap().contains("transport"));
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("notification channel")
+    );
 
     let (status, body) = send(
         &h,
@@ -183,4 +199,122 @@ async fn smtp_settings_are_saved_and_redacted() {
     let (_, described) = send(&h, "GET", "/api/admin/notification-settings", None).await;
     assert_eq!(described["smtp"]["password"], "");
     assert_eq!(described["smtp"]["passwordConfigured"], true);
+}
+
+fn json_server(
+    response_status: &'static str,
+    response_body: &'static str,
+) -> (String, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => {
+                    bytes.extend_from_slice(&buffer[..count]);
+                    if let Some(split) = bytes.windows(4).position(|v| v == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&bytes[..split]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if bytes.len() >= split + 4 + length {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let reply = format!(
+            "HTTP/1.1 {response_status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+            response_body.len()
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    (format!("http://{address}"), handle)
+}
+
+#[tokio::test]
+async fn creates_online_backup_and_applies_retention() {
+    let h = harness();
+    let (status, first) = send(&h, "POST", "/api/admin/backups", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(first["ok"], true);
+    let name = first["item"]["name"].as_str().unwrap();
+    assert!(h.dir.path().join("backups").join(name).is_file());
+    let (_, listing) = send(&h, "GET", "/api/admin/backups", None).await;
+    assert_eq!(listing["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn subtitle_translation_posts_shaped_request_and_returns_cues() {
+    let (url, server) = json_server("200 OK", r#"{"translatedText":["<b>Bonjour</b>"]}"#);
+    let h =
+        harness_with(json!({"services":{"libretranslate":{"url":url,"api_key":"fixture-key"}}}));
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/translation",
+        Some(json!({"source":"en","target":"fr","cues":["Hello"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"cues":["Bonjour"]}));
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /translate HTTP/1.1"));
+    assert!(request.contains("fixture-key"));
+}
+
+#[tokio::test]
+async fn list_sync_is_queued_with_python_response_shape() {
+    let h = harness();
+    let (_, created) = send(
+        &h,
+        "POST",
+        "/api/admin/lists",
+        Some(json!({"source":"tmdb","identifier":"123","name":"Favorites","kind":"movie"})),
+    )
+    .await;
+    let id = created["id"].as_i64().unwrap();
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/lists/{id}/sync"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(
+        body,
+        json!({"ok":true,"queued":true,"message":"List sync queued. Refresh the list to see its result."})
+    );
+}
+
+#[tokio::test]
+async fn email_code_requires_configured_smtp() {
+    let h = harness();
+    let (created_status, created) = send(&h, "POST", "/api/admin/notification-settings/channels", Some(json!({"kind":"email","name":"Mail","enabled":false,"events":["ready"],"fields":{"address":"owner@example.test"}}))).await;
+    assert_eq!(created_status, StatusCode::OK);
+    let id = created["id"].as_str().unwrap();
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/notification-settings/channels/{id}/email-code"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body["message"].as_str().unwrap().contains("email server"));
 }
