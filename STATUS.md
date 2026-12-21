@@ -1,5 +1,19 @@
 # Status — 2026-12-20
 
+> **Update 2026-12-21 (later):** catalog discovery/search results are now
+> persisted to the `catalog` table with `catalogId` attached so hero and card
+> actions open the right detail/request flow. The interface received a full
+> visual refresh (`assets/refresh.css`, `assets/refresh.js`): warm-obsidian
+> palette, persistent full-width sidebar with expanded media navigation, real
+> search field, editorial hero with ambient backdrop, refined cards, forms,
+> settings workspace, dialogs, tables, and responsive mobile navigation.
+> Verified: `cargo test --workspace` passes (348 core tests, 1 ignored; all
+> server integration suites green), parity `missing=0 allowlist=3`, desktop and
+> 390px mobile browser sweeps across home/requests/library/watchlist/
+> notifications/issues/settings/account/calendar/wanted/library-tools with no
+> overflow, and live `https://over.lagonsoul.com` serves the refreshed sign-in
+> screen. Deployed as `storiesonhand-rust:local`; commit `10abfc1`.
+>
 > **Update 2026-12-21:** the Rust server is now live in production on TrueNAS.
 > Compose service `storiesonhand` runs local image `storiesonhand-rust:local`
 > (built from `Dockerfile.rust`); rollback file is
