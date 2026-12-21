@@ -14,3 +14,7 @@ pub mod collection_routes;
 pub mod operations_routes;
 pub mod library_routes;
 pub mod subtitle_routes;
+pub mod account_routes;
+pub mod reading_routes;
+pub mod catalog_admin_routes;
+pub mod admin_tools_routes;

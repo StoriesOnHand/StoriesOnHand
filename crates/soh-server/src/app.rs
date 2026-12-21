@@ -103,6 +103,98 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route("/api/admin/settings", get(crate::account_routes::settings))
+        .route("/api/admin/settings/overview", get(crate::account_routes::settings_overview))
+        .route("/api/admin/setup", get(crate::account_routes::setup_status))
+        .route("/api/admin/setup/progress", axum::routing::post(crate::account_routes::setup_progress))
+        .route("/api/admin/setup/finish", axum::routing::post(crate::account_routes::setup_finish))
+        .route("/api/admin/request-members", get(crate::account_routes::request_members))
+        .route("/api/admin/download-preference", axum::routing::post(crate::account_routes::download_preference))
+        .route("/api/admin/users/merge", axum::routing::post(crate::account_routes::merge_users))
+        .route("/api/account/sign-ins", get(crate::account_routes::account_signins))
+        .route("/api/notification-settings", get(crate::account_routes::notification_settings))
+        .route("/api/admin/notification-settings", get(crate::account_routes::admin_notification_settings))
+        .route("/api/notification-settings/channels", axum::routing::post(crate::account_routes::notification_save))
+        .route("/api/admin/notification-settings/channels", axum::routing::post(crate::account_routes::admin_notification_save))
+        .route("/api/notification-settings/channels/{identity}", axum::routing::delete(crate::account_routes::notification_delete))
+        .route("/api/admin/notification-settings/channels/{identity}", axum::routing::delete(crate::account_routes::admin_notification_delete))
+        .route("/api/admin/notification-settings/servers", axum::routing::post(crate::reading_routes::save_notification_server))
+        .route("/api/webpush", get(crate::reading_routes::webpush_settings).post(crate::reading_routes::save_webpush))
+        .route("/api/webpush/{identity}", axum::routing::delete(crate::reading_routes::delete_webpush))
+        .route("/api/admin/reading-access", get(crate::reading_routes::reading_access_overview))
+        .route("/api/admin/reading-access/grants", axum::routing::post(crate::reading_routes::grant_reading_access))
+        .route("/api/admin/reading-access/grants/{identity}", axum::routing::delete(crate::reading_routes::revoke_reading_access))
+        .route("/api/admin/reading-access/exceptions", axum::routing::post(crate::reading_routes::save_reading_exception))
+        .route("/api/admin/reading-access/exceptions/{identity}", axum::routing::delete(crate::reading_routes::revoke_reading_exception))
+        .route("/api/reading-shelves", get(crate::reading_routes::list_shelves).post(crate::reading_routes::create_shelf))
+        .route("/api/reading-shelves/{identity}", get(crate::reading_routes::shelf_items))
+        .route("/api/reading-shelves/{identity}/remove", axum::routing::post(crate::reading_routes::remove_shelf))
+        .route("/api/reading-shelves/{identity}/titles", axum::routing::post(crate::reading_routes::set_shelf_title))
+        .route("/api/reading-shelves/{identity}/export", get(crate::reading_routes::export_shelf))
+        .route("/api/reading-shelves/{identity}/import", axum::routing::post(crate::reading_routes::import_shelf))
+        .route("/api/catalog/{identity}/seasons", get(crate::catalog_admin_routes::seasons))
+        .route("/api/catalog/{identity}/chapters", get(crate::catalog_admin_routes::chapters))
+        .route(
+            "/api/admin/catalog/{identity}/audience",
+            get(crate::catalog_admin_routes::audience_get).post(crate::catalog_admin_routes::audience_save),
+        )
+        .route(
+            "/api/admin/catalog/{identity}/managed-copy-requests",
+            get(crate::catalog_admin_routes::managed_copy_requests),
+        )
+        .route(
+            "/api/admin/catalog/{identity}/resume-acquisition",
+            axum::routing::post(crate::catalog_admin_routes::resume_acquisition),
+        )
+        .route(
+            "/api/admin/library/video-policy",
+            get(crate::catalog_admin_routes::video_policy_get).post(crate::catalog_admin_routes::video_policy_save),
+        )
+        .route("/api/admin/library/setup", get(crate::catalog_admin_routes::library_setup))
+        .route("/api/admin/library/duplicates", get(crate::catalog_admin_routes::duplicates))
+        .route(
+            "/api/admin/library/operations/{identity}",
+            get(crate::catalog_admin_routes::operation_status),
+        )
+        .route(
+            "/api/admin/migration/arr",
+            get(crate::admin_tools_routes::arr_history),
+        )
+        .route(
+            "/api/admin/migration/arr/{plan}/{action}",
+            axum::routing::post(crate::admin_tools_routes::arr_transition),
+        )
+        .route(
+            "/api/admin/migration/seerr",
+            get(crate::admin_tools_routes::seerr_history),
+        )
+        .route(
+            "/api/admin/migration/seerr/{plan}",
+            get(crate::admin_tools_routes::seerr_status),
+        )
+        .route(
+            "/api/admin/native-reading",
+            get(crate::admin_tools_routes::native_reading)
+                .post(crate::admin_tools_routes::save_native_reading),
+        )
+        .route("/api/admin/problems", get(crate::admin_tools_routes::problems))
+        .route(
+            "/api/admin/problems/{reference}/review",
+            axum::routing::post(crate::admin_tools_routes::review_problem),
+        )
+        .route("/api/admin/releases", get(crate::admin_tools_routes::releases))
+        .route(
+            "/api/admin/releases/block/{key}",
+            axum::routing::delete(crate::admin_tools_routes::unblock_release),
+        )
+        .route(
+            "/api/admin/release-delays",
+            axum::routing::post(crate::admin_tools_routes::release_delays),
+        )
+        .route(
+            "/api/admin/cache/clear",
+            axum::routing::post(crate::admin_tools_routes::cache_clear),
+        )
         .route("/api/library", get(crate::library_routes::browse))
         .route("/api/catalog/{identity}", get(crate::library_routes::detail))
         .route(

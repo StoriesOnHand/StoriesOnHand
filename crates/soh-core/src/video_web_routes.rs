@@ -6,7 +6,7 @@
 //! previews remain orchestration concerns and are intentionally not invented.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::auth::User;
 use crate::content_policy::ContentPolicies;
