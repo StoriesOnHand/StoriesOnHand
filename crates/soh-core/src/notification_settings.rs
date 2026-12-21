@@ -475,6 +475,102 @@ impl NotificationSettings {
         self.persist()?;
         Ok(identity)
     }
+    pub fn save_smtp(
+        &mut self,
+        p: &Principal,
+        body: &Value,
+    ) -> Result<(), NotificationSettingsError> {
+        if !p.is_admin {
+            return Err(NotificationSettingsError::Forbidden(
+                "Only administrators manage the email server.".into(),
+            ));
+        }
+        let value = body.as_object().ok_or_else(|| {
+            NotificationSettingsError::Invalid("Check the email server fields.".into())
+        })?;
+        if value.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "host" | "port" | "mode" | "username" | "password" | "from_address"
+            )
+        }) {
+            return Err(NotificationSettingsError::Invalid(
+                "Check the email server fields.".into(),
+            ));
+        }
+        let host = value.get("host").and_then(Value::as_str).unwrap_or("");
+        let port = value.get("port").and_then(Value::as_i64).unwrap_or(0);
+        let mode = value.get("mode").and_then(Value::as_str).unwrap_or("");
+        if host.is_empty()
+            || host.len() > 253
+            || !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            || !(1..=65535).contains(&port)
+            || !matches!(mode, "starttls" | "tls")
+        {
+            return Err(NotificationSettingsError::Invalid(
+                "Enter a mail host, port and encrypted connection type.".into(),
+            ));
+        }
+        let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
+        if ["username", "password", "from_address"].iter().any(|key| {
+            let text = field(key);
+            text.len() > 2000 || text.contains(['\r', '\n', '\0'])
+        }) {
+            return Err(NotificationSettingsError::Invalid("An email field is invalid.".into()));
+        }
+        let from = field("from_address");
+        if !Regex::new(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$").unwrap().is_match(from) {
+            return Err(NotificationSettingsError::Invalid(
+                "Enter the From email address.".into(),
+            ));
+        }
+        let mut saved = body.clone();
+        let same = ["host", "port", "mode", "username"]
+            .iter()
+            .all(|key| saved.get(key) == self.state.smtp.get(key));
+        if field("password").is_empty()
+            && self.state.smtp.get("password").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
+        {
+            if !same {
+                return Err(NotificationSettingsError::Invalid(
+                    "Enter the password again when changing the mail connection.".into(),
+                ));
+            }
+            saved["password"] = self.state.smtp["password"].clone();
+        }
+        if field("username").is_empty() == false
+            && saved.get("password").and_then(Value::as_str).unwrap_or("").is_empty()
+        {
+            return Err(NotificationSettingsError::Invalid(
+                "Enter the mail account password.".into(),
+            ));
+        }
+        self.state.smtp = saved;
+        self.persist()
+    }
+
+    pub fn delete_server(
+        &mut self,
+        p: &Principal,
+        identity: &str,
+    ) -> Result<(), NotificationSettingsError> {
+        if !p.is_admin {
+            return Err(NotificationSettingsError::Forbidden(
+                "Only administrators manage notification servers.".into(),
+            ));
+        }
+        if !self.state.servers.contains_key(identity) {
+            return Err(NotificationSettingsError::Invalid("Choose a saved server.".into()));
+        }
+        if self.state.channels.values().any(|channel| channel["serverId"] == identity) {
+            return Err(NotificationSettingsError::Invalid(
+                "Remove the channels using this server first.".into(),
+            ));
+        }
+        self.state.servers.remove(identity);
+        self.persist()
+    }
+
     pub fn delete(
         &mut self,
         p: &Principal,

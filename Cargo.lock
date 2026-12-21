@@ -1518,6 +1518,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64",
+ "hmac",
  "http",
  "mime_guess",
  "percent-encoding",
@@ -1525,6 +1526,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "soh-core",
  "tempfile",
  "tokio",
@@ -1533,6 +1535,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "url",
 ]
 
 [[package]]

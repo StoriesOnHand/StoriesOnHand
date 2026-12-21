@@ -46,10 +46,29 @@ pub struct AppState {
     pub attempts: tokio::sync::Mutex<crate::auth_routes::Attempts>,
     pub connections: tokio::sync::Mutex<soh_core::connections::ConnectionSettings>,
     pub health_cache: tokio::sync::Mutex<Option<(std::time::Instant, Vec<serde_json::Value>)>>,
+    pub reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
+    pub audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
+    pub plex_pins: tokio::sync::Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
 }
 
 impl AppState {
     pub fn new(config: Config, db: Db, assets_dir: PathBuf) -> Arc<AppState> {
+        Self::new_with_transports(
+            config,
+            db,
+            assets_dir,
+            Arc::new(crate::reader_routes::UreqReaderTransport),
+            Arc::new(crate::reader_routes::UreqAudienceTransport),
+        )
+    }
+
+    pub fn new_with_transports(
+        config: Config,
+        db: Db,
+        assets_dir: PathBuf,
+        reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
+        audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
+    ) -> Arc<AppState> {
         let codec = SessionCodec::new(&config.session_secret);
         let connections = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
             .unwrap_or_else(|error| {
@@ -63,7 +82,10 @@ impl AppState {
             assets_dir,
             attempts: tokio::sync::Mutex::new(crate::auth_routes::Attempts::default()),
             connections: tokio::sync::Mutex::new(connections),
-        health_cache: tokio::sync::Mutex::new(None),
+            health_cache: tokio::sync::Mutex::new(None),
+            reader_transport,
+            audience_transport,
+            plex_pins: tokio::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -103,6 +125,127 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route("/api/admin/readers", get(crate::reader_routes::admin_readers))
+        .route(
+            "/api/admin/readers/{provider}/defaults",
+            axum::routing::post(crate::reader_routes::reader_defaults),
+        )
+        .route(
+            "/api/admin/users/{identity}/readers",
+            get(crate::reader_routes::user_readers),
+        )
+        .route(
+            "/api/admin/users/{identity}/readers/{provider}",
+            axum::routing::post(crate::reader_routes::user_reader_grant),
+        )
+        .route("/api/account/readers", get(crate::reader_routes::own_readers))
+        .route(
+            "/api/account/readers/{provider}/create",
+            axum::routing::post(crate::reader_routes::create_reader),
+        )
+        .route(
+            "/api/account/readers/{provider}/credentials",
+            axum::routing::post(crate::reader_routes::reader_credentials),
+        )
+        .route(
+            "/api/account/readers/{provider}/link",
+            axum::routing::post(crate::reader_routes::link_reader),
+        )
+        .route(
+            "/api/admin/users/{identity}/audience/sync/{provider}",
+            get(crate::reader_routes::sync_member_audience)
+                .post(crate::reader_routes::sync_member_audience),
+        )
+        .route(
+            "/api/admin/backups",
+            get(crate::admin_service_routes::backups)
+                .post(crate::admin_service_routes::create_backup),
+        )
+        .route(
+            "/api/admin/backups/settings",
+            get(crate::admin_service_routes::backup_settings)
+                .post(crate::admin_service_routes::save_backup_settings),
+        )
+        .route(
+            "/api/admin/backups/{name}",
+            get(crate::admin_service_routes::download_backup),
+        )
+        .route(
+            "/api/admin/lists",
+            get(crate::admin_service_routes::lists).post(crate::admin_service_routes::create_list),
+        )
+        .route(
+            "/api/admin/lists/settings",
+            get(crate::admin_service_routes::list_settings)
+                .post(crate::admin_service_routes::save_list_settings),
+        )
+        .route(
+            "/api/admin/lists/{identity}",
+            get(crate::admin_service_routes::list_detail)
+                .post(crate::admin_service_routes::update_list)
+                .delete(crate::admin_service_routes::delete_list),
+        )
+        .route(
+            "/api/admin/lists/{identity}/sync",
+            axum::routing::post(crate::admin_service_routes::sync_list),
+        )
+        .route(
+            "/api/webpush/test",
+            axum::routing::post(crate::admin_service_routes::webpush_test),
+        )
+        .route(
+            "/api/admin/notification-settings/smtp",
+            axum::routing::post(crate::admin_service_routes::save_smtp),
+        )
+        .route(
+            "/api/admin/notification-settings/servers/{identity}",
+            axum::routing::delete(crate::admin_service_routes::delete_notification_server),
+        )
+        .route(
+            "/api/admin/notification-settings/channels/{identity}/{action}",
+            axum::routing::post(crate::admin_service_routes::admin_channel_action),
+        )
+        .route(
+            "/api/notification-settings/channels/{identity}/{action}",
+            axum::routing::post(crate::admin_service_routes::user_channel_action),
+        )
+        .route(
+            "/api/admin/subtitles/translation",
+            axum::routing::post(crate::admin_service_routes::translate_subtitles),
+        )
+        .route(
+            "/api/auth/media/{provider}",
+            axum::routing::post(crate::auth_extra_routes::media_login),
+        )
+        .route(
+            "/api/auth/plex/start",
+            axum::routing::post(crate::auth_extra_routes::plex_start),
+        )
+        .route(
+            "/api/auth/plex/complete",
+            axum::routing::post(crate::auth_extra_routes::plex_complete),
+        )
+        .route(
+            "/api/setup/session",
+            get(crate::auth_extra_routes::setup_session)
+                .post(crate::auth_extra_routes::setup_session),
+        )
+        .route(
+            "/api/setup/claim",
+            axum::routing::post(crate::auth_extra_routes::setup_claim),
+        )
+        .route(
+            "/api/admin/migration/seerr/preview",
+            axum::routing::post(crate::auth_extra_routes::seerr_preview),
+        )
+        .route(
+            "/api/admin/migration/seerr/{identity}/start",
+            axum::routing::post(crate::auth_extra_routes::seerr_start),
+        )
+        .route(
+            "/api/admin/native-reading/{identity}/migration/preview",
+            axum::routing::post(crate::auth_extra_routes::native_preview),
+        )
         .route(
             "/api/admin/catalog/{identity}/adoption-preview",
             axum::routing::post(crate::catalog_actions_routes::unavailable_catalog_post),

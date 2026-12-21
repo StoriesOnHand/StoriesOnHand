@@ -26,3 +26,6 @@ pub mod catalog_actions_routes;
 pub mod library_setup_routes;
 pub mod media_routes;
 pub mod misc_routes;
+pub mod reader_routes;
+pub mod admin_service_routes;
+pub mod auth_extra_routes;
