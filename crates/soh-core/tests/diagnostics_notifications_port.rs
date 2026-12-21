@@ -122,8 +122,10 @@ fn webpush_validates_stores_and_builds_generic_payload() {
     assert!(!public.contains('='));
     let subscription = PushSubscription {
         endpoint: "https://fcm.googleapis.com/fcm/send/test-capability".into(),
-        p256dh: public.clone(),
-        auth: "MDEyMzQ1Njc4OWFiY2RlZg".into(),
+        keys: soh_core::webpush::PushKeys {
+            p256dh: public.clone(),
+            auth: "MDEyMzQ1Njc4OWFiY2RlZg".into(),
+        },
     };
     let id = push.save(7, "Firefox", subscription).unwrap();
     assert_eq!(push.describe(7).unwrap()["subscriptions"][0]["id"], id);
