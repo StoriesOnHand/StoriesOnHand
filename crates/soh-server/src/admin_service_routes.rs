@@ -604,8 +604,8 @@ fn fetch_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
         .map_err(|_| "The list service returned invalid JSON.".into())
 }
 
-fn run_list_sync(
-    db: Arc<soh_core::Db>,
+pub(crate) fn run_list_sync(
+    db: &soh_core::Db,
     identity: i64,
     tmdb_key: String,
     tmdb_base: String,
@@ -782,7 +782,7 @@ pub async fn sync_list(
         }) {
             Ok(result) => {
                 let worker = db.clone();
-                std::thread::spawn(move || run_list_sync(worker, identity, tmdb_key, tmdb_base, trakt_base, imdb_base, hardcover_key, hardcover_base));
+                std::thread::spawn(move || run_list_sync(&worker, identity, tmdb_key, tmdb_base, trakt_base, imdb_base, hardcover_key, hardcover_base));
                 (StatusCode::ACCEPTED, Json(result)).into_response()
             },
             Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
@@ -791,7 +791,7 @@ pub async fn sync_list(
     }).await
 }
 
-struct WebPushHttp;
+pub(crate) struct WebPushHttp;
 impl soh_core::webpush::PushTransport for WebPushHttp {
     fn send(
         &self,
@@ -962,7 +962,7 @@ impl soh_core::notification_settings::Transport for NotificationHttp {
     }
 }
 
-fn smtp_send(smtp: &Value, address: &str, subject: &str, text: &str) -> Result<(), String> {
+pub(crate) fn smtp_send(smtp: &Value, address: &str, subject: &str, text: &str) -> Result<(), String> {
     let host = smtp
         .get("host")
         .and_then(Value::as_str)

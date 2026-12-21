@@ -274,6 +274,16 @@ impl BrowserPush {
     pub fn enabled(&self) -> bool {
         self.state.subscriptions.values().any(|r| r.enabled)
     }
+    /// Enabled subscriptions for the background delivery worker. Secret key
+    /// material and endpoint details remain encapsulated in `deliver`.
+    pub fn delivery_subscriptions(&self) -> Vec<(String, i64, String)> {
+        self.state
+            .subscriptions
+            .iter()
+            .filter(|(_, row)| row.enabled)
+            .map(|(identity, row)| (identity.clone(), row.owner, row.revision.clone()))
+            .collect()
+    }
     pub fn payload(&self) -> Value {
         json!({"title":"Stories on Hand","body":"You have a new private update.","url":"/notifications"})
     }

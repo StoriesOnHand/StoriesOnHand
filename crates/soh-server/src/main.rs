@@ -100,9 +100,10 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot bind {bind}: {e}"))?;
     tracing::info!(%bind, "listening");
 
-    let workers = soh_server::workers::Supervisor::start_from_env(
+    let workers = soh_server::workers::Supervisor::start_from_env_with_reader(
         state.config.clone(),
         state.db.clone(),
+        state.reader_transport.clone(),
     )
     .await
     .map_err(|e| format!("cannot start background workers: {e}"))?;

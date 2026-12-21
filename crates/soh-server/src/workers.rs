@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use soh_core::{Config, Db};
 
 struct WorkerNotificationHttp;
@@ -127,6 +128,15 @@ impl Supervisor {
         db: Arc<Db>,
         options: WorkerOptions,
     ) -> Result<Self, String> {
+        Self::start_with_reader(config, db, options, None).await
+    }
+
+    pub async fn start_with_reader(
+        config: Arc<Config>,
+        db: Arc<Db>,
+        options: WorkerOptions,
+        reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
+    ) -> Result<Self, String> {
         if options.enabled {
             db.write(|conn| {
                 conn.execute_batch(SUPERVISOR_SCHEMA)?;
@@ -162,6 +172,7 @@ impl Supervisor {
                     delay,
                     receiver.clone(),
                     owned.clone(),
+                    reader_transport.clone(),
                 )));
             }
         } else {
@@ -177,6 +188,14 @@ impl Supervisor {
 
     pub async fn start_from_env(config: Arc<Config>, db: Arc<Db>) -> Result<Self, String> {
         Self::start(config, db, WorkerOptions::from_env()).await
+    }
+
+    pub async fn start_from_env_with_reader(
+        config: Arc<Config>,
+        db: Arc<Db>,
+        reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
+    ) -> Result<Self, String> {
+        Self::start_with_reader(config, db, WorkerOptions::from_env(), Some(reader_transport)).await
     }
 
     pub fn task_count(&self) -> usize {
@@ -255,6 +274,7 @@ async fn worker_loop(
     initial_delay: Duration,
     mut shutdown: watch::Receiver<bool>,
     owned: Arc<Mutex<HashMap<String, bool>>>,
+    reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
 ) {
     if !initial_delay.is_zero() {
         tokio::select! {
@@ -298,7 +318,8 @@ async fn worker_loop(
         let started = now();
         let task_db = db.clone();
         let task_config = config.clone();
-        let outcome = tokio::task::spawn_blocking(move || tick(name, &task_config, &task_db)).await;
+        let task_reader = reader_transport.clone();
+        let outcome = tokio::task::spawn_blocking(move || tick(name, &task_config, &task_db, task_reader.as_deref())).await;
         let result = match outcome {
             Ok(value) => value,
             Err(error) => Err(format!("worker task join failed: {error}")),
@@ -373,19 +394,24 @@ fn record_tick(db: &Db, name: &str, started: f64, result: &str, error: &str) -> 
 }
 
 pub fn tick_once(name: &str, config: &Config, db: &Db) -> Result<String, String> {
-    tick(name, config, db)
+    tick(name, config, db, None)
 }
 
-fn tick(name: &str, config: &Config, db: &Db) -> Result<String, String> {
+fn tick(
+    name: &str,
+    config: &Config,
+    db: &Db,
+    reader_transport: Option<&dyn soh_core::reader_accounts::ReaderTransport>,
+) -> Result<String, String> {
     match name {
         "acquisition" => tick_acquisition(config, db),
         "notifications" => tick_notifications(config, db),
         "release-feed" => tick_release_feed(config, db),
         "subtitles" => tick_subtitles(config, db),
-        "list-sync" => tick_list_sync(config),
+        "list-sync" => tick_list_sync(config, db),
         "backups" => tick_backups(config, db),
         "inventory" => tick_inventory(config, db),
-        "reader-accounts" => tick_reader_accounts(config, db),
+        "reader-accounts" => tick_reader_accounts(config, db, reader_transport),
         "plex-watchlist" => tick_plex_watchlist(config, db),
         "updates" => tick_updates(config, db),
         _ => Err("unknown worker".into()),
@@ -416,121 +442,166 @@ fn tick_acquisition(config: &Config, db: &Db) -> Result<String, String> {
 fn tick_notifications(config: &Config, db: &Db) -> Result<String, String> {
     db.write(|conn| soh_core::notifications::initialize(conn).map_err(soh_core::Error::Invalid))
         .map_err(|e| e.to_string())?;
-    let settings = match soh_core::notification_settings::NotificationSettings::load(
+    let settings = soh_core::notification_settings::NotificationSettings::load(
         &config.data_dir,
         &config.session_secret,
-    ) {
-        Ok(value) => value,
-        Err(error) => return Err(error.to_string()),
-    };
-    let channels = settings.delivery_channels();
-    if channels.is_empty() {
-        return Ok("skipped: no notification channel configured".into());
-    }
+    )
+    .map_err(|e| e.to_string())?;
     let mut delivered = 0usize;
-    for (identity, channel) in channels {
+    for (identity, channel) in settings.delivery_channels() {
         if delivered >= 4 || channel["enabled"] != true {
             continue;
         }
         let owner = channel["owner"].as_i64().unwrap_or(-1);
         let revision = channel["revision"].as_str().unwrap_or("").to_string();
         let events = channel["events"].as_array().cloned().unwrap_or_default();
-        let candidates = db.write(|conn| {
-            let mut statement = conn.prepare("SELECT id,category,title,message,catalog_id FROM notification_event WHERE owner_id=? AND created>=? ORDER BY id LIMIT 40")?;
-            let rows = statement.query_map(params![owner, now()-90.0*86400.0], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,Option<i64>>(4)?)))?.collect::<Result<Vec<_>,_>>()?;
-            let mut result=Vec::new();
-            for row in rows {
-                if !events.iter().any(|v|v.as_str()==Some(&row.1)) { continue; }
-                conn.execute("INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)",params![row.0,identity,revision])?;
-                result.push(row);
+        if events.is_empty() { continue; }
+        db.write(|conn| {
+            let mut statement = conn.prepare("SELECT id,category FROM notification_event WHERE owner_id=? AND created>=? ORDER BY id LIMIT 40")?;
+            let rows = statement.query_map(params![owner, now()-90.0*86400.0], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+            for (event_id, category) in rows {
+                if events.iter().any(|v|v.as_str()==Some(&category)) {
+                    conn.execute("INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)",params![event_id,identity,revision])?;
+                }
             }
-            Ok(result)
+            Ok(())
         }).map_err(|e|e.to_string())?;
-        for (event_id, category, title, message, catalog_id) in candidates {
-            if delivered >= 4 {
-                break;
-            }
-            let claimed=db.write(|conn| Ok(conn.execute("UPDATE notification_delivery SET state='sending',attempts=attempts+1 WHERE event_id=? AND channel_id=? AND revision=? AND state IN ('queued','retry') AND next_attempt<=?",params![event_id,identity,revision,now()])?)).map_err(|e|e.to_string())?;
-            if claimed == 0 {
+        let pending = db.write(|conn| {
+            let mut statement=conn.prepare("SELECT e.id,e.category,e.title,e.message,e.catalog_id,d.attempts,d.revision FROM notification_delivery d JOIN notification_event e ON e.id=d.event_id WHERE d.channel_id=? AND d.state IN ('queued','retry') AND d.next_attempt<=? ORDER BY e.id LIMIT 4")?;
+            Ok(statement.query_map(params![identity,now()],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,Option<i64>>(4)?,row.get::<_,i64>(5)?,row.get::<_,String>(6)?)))?.collect::<Result<Vec<_>,_>>()?)
+        }).map_err(|e|e.to_string())?;
+        for (event_id, category, title, message, catalog_id, attempts, saved_revision) in pending {
+            if delivered >= 4 { break; }
+            if saved_revision != revision {
+                db.write(|conn| { conn.execute("UPDATE notification_delivery SET state='canceled' WHERE event_id=? AND channel_id=?",params![event_id,identity])?; Ok(()) }).map_err(|e|e.to_string())?;
                 continue;
             }
+            let kind=channel["kind"].as_str().unwrap_or("");
+            if kind=="email" && settings.smtp().get("host").and_then(Value::as_str).unwrap_or("").is_empty() { continue; }
+            let claimed=db.write(|conn| Ok(conn.execute("UPDATE notification_delivery SET state='sending',attempts=attempts+1 WHERE event_id=? AND channel_id=? AND state IN ('queued','retry')",params![event_id,identity])?)).map_err(|e|e.to_string())?;
+            if claimed == 0 { continue; }
             let event = json!({"id":event_id,"category":category,"title":title,"message":message,"catalog_id":catalog_id});
-            let outcome = settings.deliver(
-                &identity,
-                &event,
-                &config.public_url,
-                &WorkerNotificationHttp,
-            );
-            let (state, delay) = match outcome {
-                Ok(Some(_)) => ("sent", 0.0),
-                Ok(None) => ("canceled", 0.0),
-                Err(soh_core::notification_settings::NotificationSettingsError::Uncertain(_)) => {
-                    ("uncertain", 0.0)
+            let outcome: Result<(), (&str,bool)> = if kind=="email" {
+                if channel["verified"] != true { Err(("failed",false)) } else {
+                    let subject=format!("Stories on Hand · {}",event["title"].as_str().unwrap_or(""));
+                    let text=format!("{}\n{}/requests",event["message"].as_str().unwrap_or(""),config.public_url.trim_end_matches('/'));
+                    crate::admin_service_routes::smtp_send(&settings.smtp(),channel["address"].as_str().unwrap_or(""),&subject,&text).map_err(|_|("retry",true))
                 }
-                Err(soh_core::notification_settings::NotificationSettingsError::Rejected {
-                    retry: true,
-                }) => ("retry", 30.0),
-                Err(_) => ("failed", 0.0),
+            } else {
+                settings.deliver(&identity,&event,&config.public_url,&WorkerNotificationHttp).map(|_|()).map_err(|error| match error {
+                    soh_core::notification_settings::NotificationSettingsError::Uncertain(_) => ("uncertain",false),
+                    soh_core::notification_settings::NotificationSettingsError::Rejected{retry} => ("retry",retry),
+                    _ => ("failed",false),
+                })
             };
-            db.write(|conn| { conn.execute("UPDATE notification_delivery SET state=?,next_attempt=? WHERE event_id=? AND channel_id=?",params![state,now()+delay,event_id,identity])?; Ok(()) }).map_err(|e|e.to_string())?;
-            delivered += 1;
+            let (state,delay)=match outcome {
+                Ok(())=>("sent",0.0),
+                Err(("uncertain",_))=>("uncertain",0.0),
+                Err((_,true)) if attempts < 4 => ("retry",(30.0*2f64.powi(attempts as i32)).min(900.0)),
+                Err(_)=>("failed",0.0),
+            };
+            db.write(|conn| {conn.execute("UPDATE notification_delivery SET state=?,next_attempt=? WHERE event_id=? AND channel_id=?",params![state,now()+delay,event_id,identity])?;Ok(())}).map_err(|e|e.to_string())?;
+            delivered+=1;
+        }
+    }
+    if delivered < 4 {
+        if let Ok(push)=soh_core::webpush::BrowserPush::load(&config.data_dir,&config.session_secret) {
+            for (identity,owner,revision) in push.delivery_subscriptions() {
+                if delivered>=4 {break;}
+                db.write(|conn| {let mut statement=conn.prepare("SELECT id FROM notification_event WHERE owner_id=? AND created>=? ORDER BY id LIMIT 40")?;let ids=statement.query_map(params![owner,now()-90.0*86400.0],|r|r.get::<_,i64>(0))?.collect::<Result<Vec<_>,_>>()?;for id in ids{conn.execute("INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)",params![id,format!("webpush:{identity}"),revision])?;}Ok(())}).map_err(|e|e.to_string())?;
+                let channel_id=format!("webpush:{identity}");
+                let pending:Option<(i64,i64)>=db.write(|conn|Ok(conn.query_row("SELECT event_id,attempts FROM notification_delivery WHERE channel_id=? AND state IN ('queued','retry') AND next_attempt<=? ORDER BY event_id LIMIT 1",params![channel_id,now()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)).map_err(|e|e.to_string())?;
+                let Some((event_id,attempts))=pending else{continue};
+                db.write(|conn|{conn.execute("UPDATE notification_delivery SET state='sending',attempts=attempts+1 WHERE event_id=? AND channel_id=?",params![event_id,channel_id])?;Ok(())}).map_err(|e|e.to_string())?;
+                let (state,delay)=match push.deliver(&identity,&crate::admin_service_routes::WebPushHttp){Ok(())=>("sent",0.0),Err(_) if attempts<4=>("retry",(30.0*2f64.powi(attempts as i32)).min(900.0)),Err(_)=>("failed",0.0)};
+                db.write(|conn|{conn.execute("UPDATE notification_delivery SET state=?,next_attempt=? WHERE event_id=? AND channel_id=?",params![state,now()+delay,event_id,channel_id])?;Ok(())}).map_err(|e|e.to_string())?;
+                delivered+=1;
+            }
         }
     }
     Ok(format!("delivered {delivered} notifications"))
 }
 
 fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
-    let conn = db.read().map_err(|e| e.to_string())?;
-    let enabled: Option<String> = conn
-        .query_row(
-            "SELECT value FROM engine_setting WHERE key='release-feed-enabled'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    if enabled.as_deref() != Some("true") {
-        return Ok("skipped: release feed disabled".into());
-    }
-    if !has_object(config, &["/services/prowlarr", "/connections/prowlarr"]) {
-        return Ok("skipped: Prowlarr unconfigured".into());
-    }
-    Ok("release feed due for configured Prowlarr transport".into())
+    let enabled:Option<String>=db.read().map_err(|e|e.to_string())?.query_row("SELECT value FROM engine_setting WHERE key='release-feed-enabled'",[],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+    if enabled.as_deref()!=Some("true"){return Ok("skipped: release feed disabled".into());}
+    let connections=soh_core::connections::ConnectionSettings::load(&config.raw,&config.data_dir).map_err(|e|e.to_string())?;
+    let prowlarr=connections.current("prowlarr").map_err(|_|"Prowlarr unconfigured".to_string())?;
+    let base=prowlarr.get("url").and_then(Value::as_str).unwrap_or("");
+    let key=prowlarr.get("api_key").and_then(Value::as_str).unwrap_or("");
+    if base.is_empty()||key.is_empty(){return Ok("skipped: Prowlarr unconfigured".into());}
+    let transport=soh_core::release_feed::ProwlarrTransport::new(base,key).map_err(|e|e.message().to_string())?;
+    let sources=soh_core::release_feed::discover_sources(&transport).map_err(|e|e.message().to_string())?;
+    let Some(source)=sources.first() else{return Ok("release feed: no RSS sources".into())};
+    let provider=json!({"url":base,"protocol":source.protocol});
+    let releases=soh_core::release_feed::fetch_source(&transport,source,now(),|link,_|soh_core::services::safe_link(&provider,link)).map_err(|e|e.message().to_string())?;
+    let matched=db.write(|conn|{
+        soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
+        let mut statement=conn.prepare("SELECT j.id,c.title FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.detached=0 AND j.state='waiting' ORDER BY j.id LIMIT 20")?;
+        let jobs=statement.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+        drop(statement);
+        let mut matched=0usize;
+        for (job,title) in jobs {
+            let wanted=soh_core::acquisition::normalize(&title);
+            for release in releases.iter().filter(|row|{let name=soh_core::acquisition::normalize(row["title"].as_str().unwrap_or(""));!wanted.is_empty()&&format!(" {name} ").contains(&format!(" {wanted} "))}).take(20) {
+                let fingerprint=Sha256::digest(format!("{}\0{}",release["provider"].as_str().unwrap_or(""),release["guid"].as_str().unwrap_or("")).as_bytes()).iter().map(|b|format!("{b:02x}")).collect::<String>();
+                let inserted=conn.execute("INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload",params![job,fingerprint,release.to_string()])?;
+                if inserted>0 {matched+=1;}
+            }
+            if conn.query_row("SELECT EXISTS(SELECT 1 FROM acquisition_release WHERE job_id=? AND rejected=0)",[job],|r|r.get::<_,bool>(0)).unwrap_or(false) {
+                conn.execute("UPDATE acquisition_job SET state='retrying',message='A new release may match. Checking permissions and your library before downloading.',updated=? WHERE id=? AND state='waiting'",params![now().to_string(),job])?;
+            }
+        }
+        conn.execute("INSERT INTO engine_setting(key,value) VALUES('release-feed-status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[json!({"checkedAt":now(),"message":"Monitoring new releases through Prowlarr.","sources":sources.len(),"matched":matched}).to_string()])?;
+        Ok(matched)
+    }).map_err(|e|e.to_string())?;
+    Ok(format!("release feed fetched {} releases, matched {matched}",releases.len()))
 }
 
 fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
-    db.write(|conn| {
-        soh_core::subtitles::initialize(conn)
-            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))
-    })
-    .map_err(|e| e.to_string())?;
-    if !has_object(
-        config,
-        &[
-            "/services/opensubtitles",
-            "/services/subdl",
-            "/connections/opensubtitles",
-            "/connections/subdl",
-        ],
-    ) {
-        return Ok("skipped: no subtitle provider configured".into());
-    }
-    let conn = db.read().map_err(|e| e.to_string())?;
-    let due: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM subtitle_job WHERE state IN ('queued','retrying') AND due<=?",
-            [now()],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    Ok(format!("{due} subtitle jobs due"))
+    db.write(|conn|soh_core::subtitles::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))).map_err(|e|e.to_string())?;
+    let provider=config.raw.pointer("/services/opensubtitles").cloned().unwrap_or(Value::Null);
+    let Some(api_key)=provider.get("api_key").and_then(Value::as_str).filter(|v|!v.is_empty()) else{return Ok("skipped: no subtitle provider configured".into())};
+    let base=provider.get("url").or_else(||provider.get("base")).and_then(Value::as_str).unwrap_or("https://api.opensubtitles.com/api/v1").trim_end_matches('/');
+    let due:Option<String>=db.write(|conn|Ok(conn.query_row("SELECT id FROM subtitle_job WHERE state IN ('queued','retrying') AND due<=? ORDER BY due,id LIMIT 1",[now()],|r|r.get(0)).optional()?)).map_err(|e|e.to_string())?;
+    let Some(id)=due else{return Ok("0 subtitle jobs due".into())};
+    let job=db.write(|conn|soh_core::subtitles::load_job(conn,&id).map_err(|e|soh_core::Error::Invalid(e.to_string()))) .map_err(|e|e.to_string())?.ok_or("subtitle job disappeared")?;
+    let result=(||->Result<(),String>{
+        let mut url=url::Url::parse(&format!("{base}/subtitles")).map_err(|e|e.to_string())?;
+        {let mut q=url.query_pairs_mut();q.append_pair("languages",&job.policy.language);q.append_pair("type",if job.identity.get("episode").is_some(){"episode"}else{"movie"});if let Some(id)=job.identity.get("imdbId").or_else(||job.identity.get("imdb_id")).and_then(Value::as_str){q.append_pair("imdb_id",id.trim_start_matches("tt"));}if let Some(id)=job.identity.get("tmdbId").or_else(||job.identity.get("tmdb_id")).and_then(Value::as_i64){q.append_pair("tmdb_id",&id.to_string());}if let Some(v)=job.identity.get("season").and_then(Value::as_i64){q.append_pair("season_number",&v.to_string());}if let Some(v)=job.identity.get("episode").and_then(Value::as_i64){q.append_pair("episode_number",&v.to_string());}}
+        let agent=ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(15)).build();
+        let search:Value=agent.get(url.as_str()).set("Api-Key",api_key).set("User-Agent","StoriesOnHand/0.3").set("Accept","application/json").call().map_err(|e|e.to_string())?.into_json().map_err(|_|"subtitle provider returned invalid JSON".to_string())?;
+        let rows=search.get("data").and_then(Value::as_array).ok_or("subtitle provider returned invalid results")?;
+        let candidate=rows.iter().take(100).find_map(|row|{let a=row.get("attributes")?;let files=a.get("files")?.as_array()?;if files.len()!=1{return None}let file_id=files[0].get("file_id")?.as_i64()?;Some((file_id,a.get("hearing_impaired").and_then(Value::as_bool).unwrap_or(false),a.get("release").and_then(Value::as_str).unwrap_or("").to_string()))}).ok_or("No matching subtitles were found")?;
+        let download:Value=agent.post(&format!("{base}/download")).set("Api-Key",api_key).set("User-Agent","StoriesOnHand/0.3").set("Accept","application/json").send_json(json!({"file_id":candidate.0,"sub_format":"srt"})).map_err(|e|e.to_string())?.into_json().map_err(|_|"subtitle provider returned invalid download".to_string())?;
+        let link=download.get("link").and_then(Value::as_str).ok_or("subtitle provider omitted download link")?;
+        let parsed=url::Url::parse(link).map_err(|e|e.to_string())?;if !matches!(parsed.scheme(),"http"|"https"){return Err("unsupported subtitle download".into())}
+        let response=agent.get(link).call().map_err(|e|e.to_string())?;let mut content=Vec::new();response.into_reader().take(4_000_001).read_to_end(&mut content).map_err(|e|e.to_string())?;if content.len()>4_000_000||std::str::from_utf8(&content).ok().is_none_or(|v|!v.contains("-->")){return Err("downloaded subtitle failed verification".into())}
+        let media=std::path::Path::new(&job.media);if !media.is_file(){return Err("subtitle video is unavailable".into())}let name=soh_core::subtitles::target_filename(media.file_name().and_then(|v|v.to_str()).unwrap_or("video.mkv"),&job.policy,candidate.1);let target=media.with_file_name(name);if target.exists(){return Err("matching subtitle already exists".into())}let pending=target.with_extension("srt.pending");{use std::io::Write;let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|e|e.to_string())?;file.write_all(&content).map_err(|e|e.to_string())?;file.sync_all().map_err(|e|e.to_string())?;}std::fs::rename(&pending,&target).map_err(|e|e.to_string())?;
+        db.write(|conn|{conn.execute("UPDATE subtitle_job SET state='available',message='Subtitle saved.',selected=?,updated=? WHERE id=?",params![candidate.0.to_string(),now(),id])?;Ok(())}).map_err(|e|e.to_string())?;Ok(())
+    })();
+    if let Err(message)=result {db.write(|conn|{let attempts:i64=conn.query_row("SELECT attempts FROM subtitle_job WHERE id=?",[&id],|r|r.get(0))?;let state=if attempts>=3{"failed"}else{"retrying"};conn.execute("UPDATE subtitle_job SET state=?,message=?,attempts=attempts+1,due=?,updated=? WHERE id=?",params![state,message,now()+(60.0*2f64.powi(attempts as i32)).min(3600.0),now(),id])?;Ok(())}).map_err(|e|e.to_string())?;}
+    Ok("processed 1 subtitle job".into())
 }
 
-fn tick_list_sync(config: &Config) -> Result<String, String> {
-    if !has_object(config, &["/import_lists", "/lists"]) {
-        return Ok("skipped: no import list configured".into());
+fn tick_list_sync(config: &Config, db: &Db) -> Result<String, String> {
+    let due:Vec<i64>=db.write(|conn| {
+        conn.execute("CREATE TABLE IF NOT EXISTS import_list(id INTEGER PRIMARY KEY,source TEXT NOT NULL,identifier TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'both',owner_id INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,last_sync REAL,last_result TEXT,UNIQUE(source,identifier))",[])?;
+        let mut statement=conn.prepare("SELECT id FROM import_list WHERE enabled=1 AND (last_sync IS NULL OR last_sync<=?) ORDER BY COALESCE(last_sync,0),id LIMIT 2")?;
+        Ok(statement.query_map([now()-86400.0],|r|r.get::<_,i64>(0))?.collect::<Result<Vec<_>,_>>()?)
+    }).map_err(|e|e.to_string())?;
+    for identity in &due {
+        crate::admin_service_routes::run_list_sync(
+            db,*identity,
+            config.raw.get("tmdb_key").and_then(Value::as_str).unwrap_or("").to_string(),
+            config.raw.get("tmdb_base").and_then(Value::as_str).unwrap_or("https://api.themoviedb.org/3").to_string(),
+            config.raw.get("trakt_base").and_then(Value::as_str).unwrap_or("https://api.trakt.tv").to_string(),
+            config.raw.get("imdb_base").and_then(Value::as_str).unwrap_or("https://www.imdb.com").to_string(),
+            config.raw.get("hardcover_key").and_then(Value::as_str).unwrap_or("").to_string(),
+            config.raw.get("hardcover_base").and_then(Value::as_str).unwrap_or("https://api.hardcover.app/v1/graphql").to_string(),
+        );
     }
-    Ok("import-list schedule checked".into())
+    Ok(format!("synced {} import lists",due.len()))
 }
 
 fn tick_backups(config: &Config, db: &Db) -> Result<String, String> {
@@ -583,80 +654,133 @@ fn tick_backups(config: &Config, db: &Db) -> Result<String, String> {
 }
 
 fn tick_inventory(config: &Config, db: &Db) -> Result<String, String> {
-    db.write(|conn| {
-        soh_core::inventory::Inventory::new(conn)
-            .map(|_| ())
-            .map_err(soh_core::Error::Invalid)
-    })
-    .map_err(|e| e.to_string())?;
-    if config
-        .raw
-        .pointer("/library_inventory/enabled")
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
-        return Ok("skipped: library inventory disabled".into());
+    db.write(|conn| soh_core::inventory::Inventory::new(conn).map(|_|()).map_err(soh_core::Error::Invalid)).map_err(|e|e.to_string())?;
+    if config.raw.pointer("/library_inventory/enabled").and_then(Value::as_bool)!=Some(true){return Ok("skipped: library inventory disabled".into());}
+    let options=config.raw.pointer("/library_inventory").cloned().unwrap_or(Value::Null);
+    let mut refreshed=0usize;
+    if let Some(path)=options.get("manifest_file").and_then(Value::as_str).filter(|v|!v.is_empty()) {
+        let mut bytes=Vec::new();
+        std::fs::File::open(path).map_err(|e|e.to_string())?.take(16*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        let roots=[config.raw.pointer("/engine/library_root").and_then(Value::as_str).unwrap_or("/library"),config.raw.pointer("/engine/existing_root").and_then(Value::as_str).unwrap_or("/existing")].into_iter().filter_map(|p|std::fs::canonicalize(p).ok()).collect::<Vec<_>>();
+        let rows=soh_core::inventory::validate_manifest(&bytes,&roots,|p|p.canonicalize().ok().filter(|v|v.is_file()))?;
+        { let conn=db.read().map_err(|e|e.to_string())?; soh_core::inventory::Inventory::new(&conn)?.refresh_source("manifest",&rows,true,false,&now().to_string(),&[])?; }
+        refreshed+=1;
     }
-    if !has_object(
-        config,
-        &[
-            "/services/plex",
-            "/services/audiobookshelf",
-            "/services/calibre",
-            "/library_inventory/sources",
-        ],
-    ) {
-        return Ok("skipped: no inventory source configured".into());
+    if let Some(sources)=options.get("sources").and_then(Value::as_object) {
+        for (name,source) in sources.iter().take(3) {
+            let Some(url)=source.get("url").and_then(Value::as_str) else{continue};
+            let agent=ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(20)).build();
+            let mut request=agent.get(url).set("Accept","application/json");
+            if let Some(token)=source.get("token").and_then(Value::as_str).filter(|v|!v.is_empty()){request=request.set("Authorization",&format!("Bearer {token}"));}
+            let response=request.call().map_err(|e|e.to_string())?;
+            let mut bytes=Vec::new();response.into_reader().take(12_000_001).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+            if bytes.len()>12_000_000{return Err("Inventory response exceeds limit".into());}
+            let value:Value=serde_json::from_slice(&bytes).map_err(|_|"Inventory source returned invalid JSON".to_string())?;
+            let list=value.get("items").and_then(Value::as_array).or_else(||value.as_array()).ok_or("Inventory source returned invalid rows")?;
+            let rows=list.iter().take(30_000).enumerate().filter_map(|(index,row)|{
+                let payload=row.get("payload").unwrap_or(row).clone();
+                let identity=row.get("identity").and_then(Value::as_str).map(str::to_string).unwrap_or_else(||index.to_string());
+                payload.get("kind")?.as_str()?;Some((identity,payload))
+            }).collect::<Vec<_>>();
+            { let conn=db.read().map_err(|e|e.to_string())?; soh_core::inventory::Inventory::new(&conn)?.refresh_source(name,&rows,true,false,&now().to_string(),&[])?; }
+            refreshed+=1;
+        }
     }
-    Ok("inventory sources due for refresh".into())
+    Ok(format!("refreshed {refreshed} inventory sources"))
 }
 
-fn tick_reader_accounts(config: &Config, db: &Db) -> Result<String, String> {
-    if !has_object(
-        config,
-        &[
-            "/services/kavita",
-            "/services/audiobookshelf",
-            "/services/calibre_web",
-        ],
-    ) {
+fn tick_reader_accounts(
+    config: &Config,
+    db: &Db,
+    transport: Option<&dyn soh_core::reader_accounts::ReaderTransport>,
+) -> Result<String, String> {
+    if !has_object(config, &["/services/kavita", "/services/grimmory"]) {
         return Ok("skipped: no reader service configured".into());
     }
-    let conn = db.read().map_err(|e| e.to_string())?;
-    let pending: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM gather_user WHERE id<>1 AND disabled=0 AND merged_into IS NULL",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    Ok(format!("reader account sync checked {pending} users"))
+    let Some(transport)=transport else {
+        return Ok("skipped: reader transport unavailable".into());
+    };
+    db.write(|conn| {
+        let accounts=soh_core::reader_accounts::ReaderAccounts::new(&config.raw,conn,transport)
+            .map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;
+        let mut attempted=0usize;
+        for provider in accounts.connected() {
+            let settings=accounts.setting(&provider).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;
+            let configured=if provider=="kavita" {
+                settings.get("api_key").and_then(Value::as_str).is_some_and(|v|!v.is_empty())
+                    && settings.get("invitation_logging_safe").and_then(Value::as_bool)==Some(true)
+            } else {
+                settings.get("username").and_then(Value::as_str).is_some_and(|v|!v.is_empty())
+                    && settings.get("password").and_then(Value::as_str).is_some_and(|v|!v.is_empty())
+            };
+            if !configured {continue;}
+            let server=accounts.server_key(&provider).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;
+            let mut statement=conn.prepare("SELECT u.id FROM gather_user u WHERE u.id<>1 AND u.disabled=0 AND u.merged_into IS NULL AND EXISTS(SELECT 1 FROM media_identity i LEFT JOIN media_membership m USING(provider,server_id,remote_id) WHERE i.user_id=u.id AND COALESCE(m.active,1)=1) AND NOT EXISTS(SELECT 1 FROM reader_account r WHERE r.user_id=u.id AND r.provider=? AND r.server_key=? AND r.state='ready') AND NOT EXISTS(SELECT 1 FROM reader_account r WHERE r.user_id=u.id AND r.provider=? AND r.server_key=? AND r.updated>?) ORDER BY u.id LIMIT 8")?;
+            let users=statement.query_map(params![provider,server,provider,server,now()-600.0],|r|r.get::<_,i64>(0))?.collect::<Result<Vec<_>,_>>()?;
+            drop(statement);
+            for user in users {
+                if accounts.provision(user,&provider).is_ok(){attempted+=1;}
+                if attempted>=8{break;}
+            }
+            if attempted>=8{break;}
+        }
+        Ok(format!("provisioned {attempted} reader accounts"))
+    }).map_err(|e|e.to_string())
 }
 
 fn tick_plex_watchlist(config: &Config, db: &Db) -> Result<String, String> {
-    let conn = db.read().map_err(|e| e.to_string())?;
-    let exists = soh_core::engine::table_exists(&conn, "plex_watchlist_sync")?;
-    if !exists {
-        return Ok("skipped: Plex watchlist not configured".into());
+    db.write(|conn|{soh_core::accounts::ensure_schema(conn,config.raw.get("owner").unwrap_or(&Value::Null)).map_err(|e|soh_core::Error::Invalid(e.message().into()))?;soh_core::library::Library::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;conn.execute_batch("CREATE TABLE IF NOT EXISTS plex_watchlist_sync(owner_id INTEGER PRIMARY KEY,mode TEXT NOT NULL,payload BLOB,next_check REAL NOT NULL DEFAULT 0,offset INTEGER NOT NULL DEFAULT 0,checked REAL,message TEXT NOT NULL DEFAULT 'Not synced');CREATE TABLE IF NOT EXISTS plex_watchlist_seen(owner_id INTEGER NOT NULL,remote_key TEXT NOT NULL,catalog_id INTEGER NOT NULL,requested INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner_id,remote_key));")?;Ok(())}).map_err(|e|e.to_string())?;
+    let due:Vec<(i64,String,Option<String>,i64)>=db.write(|conn|{let mut s=conn.prepare("SELECT owner_id,mode,payload,offset FROM plex_watchlist_sync WHERE mode<>'off' AND next_check<=? ORDER BY next_check LIMIT 2")?;Ok(s.query_map([now()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<Result<Vec<_>,_>>()?)}).map_err(|e|e.to_string())?;
+    let cipher=soh_core::crypto::StoreCipher::new(&config.session_secret,soh_core::crypto::Store::PlexWatchlist);
+    let base=config.raw.get("plex_watchlist_base").and_then(Value::as_str).unwrap_or("https://discover.provider.plex.tv").trim_end_matches('/');
+    let tmdb_base=config.raw.get("tmdb_base").and_then(Value::as_str).unwrap_or("https://api.themoviedb.org/3").trim_end_matches('/');
+    let tmdb_key=config.raw.get("tmdb_key").and_then(Value::as_str).unwrap_or("");
+    let agent=ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(12)).build();
+    let mut checked=0usize;
+    for (owner,mode,payload,offset) in due {
+        let result=(||->Result<(usize,usize,i64),String>{
+            let payload=payload.as_deref().ok_or("invalid Plex identity")?;let identity=cipher.decrypt_json(payload).map_err(|_|"invalid Plex identity".to_string())?;
+            let token=identity.get("token").and_then(Value::as_str).filter(|v|!v.is_empty()).ok_or("invalid Plex identity")?;
+            let mut url=url::Url::parse(&format!("{base}/library/sections/watchlist/all")).map_err(|e|e.to_string())?;
+            url.query_pairs_mut().append_pair("X-Plex-Container-Start",&offset.to_string()).append_pair("X-Plex-Container-Size","20");
+            let response=agent.get(url.as_str()).set("Accept","application/json").set("X-Plex-Token",token).call().map_err(|e|e.to_string())?;
+            let value:Value=response.into_json().map_err(|_|"Plex returned invalid JSON".to_string())?;
+            let container=value.get("MediaContainer").ok_or("Plex returned an unsupported watchlist page")?;
+            let rows=container.get("Metadata").and_then(Value::as_array).ok_or("Plex returned an unsupported watchlist page")?;
+            if rows.len()>20{return Err("Plex returned an unsupported watchlist page".into())}
+            let total=container.get("totalSize").and_then(Value::as_i64);
+            let next=if total.is_some_and(|v|offset+(rows.len() as i64)<v)||(total.is_none()&&rows.len()==20){(offset+rows.len() as i64).min(9999)}else{0};
+            let mut saved=0usize;let mut requested=0usize;
+            for row in rows {
+                let key=row.get("ratingKey").and_then(Value::as_str).unwrap_or("");
+                if key.is_empty()||key.len()>100{continue}
+                let media=match row.get("type").and_then(Value::as_str){Some("movie")=>"movie",Some("show")=>"tv",_=>continue};
+                let guids=row.get("Guid").and_then(Value::as_array).cloned().unwrap_or_default();
+                let tmdb=guids.iter().filter_map(|g|g.get("id").and_then(Value::as_str)).filter_map(|v|v.strip_prefix("tmdb://")).filter(|v|!v.is_empty()&&v.len()<=8&&v.bytes().all(|b|b.is_ascii_digit())).collect::<Vec<_>>();
+                if tmdb.len()!=1{continue}
+                let already:bool=db.read().map_err(|e|e.to_string())?.query_row("SELECT EXISTS(SELECT 1 FROM plex_watchlist_seen WHERE owner_id=? AND remote_key=? AND (requested=1 OR ?='save'))",params![owner,key,mode],|r|r.get(0)).unwrap_or(false);
+                if already{continue}
+                let mut tmdb_url=url::Url::parse(&format!("{tmdb_base}/{media}/{}",tmdb[0])).map_err(|e|e.to_string())?;
+                if !tmdb_key.is_empty(){tmdb_url.query_pairs_mut().append_pair("api_key",tmdb_key);}
+                let meta:Value=agent.get(tmdb_url.as_str()).set("Accept","application/json").call().map_err(|e|e.to_string())?.into_json().map_err(|_|"TMDB returned invalid JSON".to_string())?;
+                let title=meta.get(if media=="movie"{"title"}else{"name"}).and_then(Value::as_str).unwrap_or("");if title.is_empty(){continue}
+                {
+                    let conn=db.read().map_err(|e|e.to_string())?;
+                    let user:(bool,bool)=conn.query_row("SELECT can_request,is_admin FROM gather_user WHERE id=? AND disabled=0 AND merged_into IS NULL",[owner],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
+                    let library=soh_core::library::Library::new(&conn);let principal=soh_core::library::Principal::new(owner,user.0,user.1).map_err(|e|format!("{e:?}"))?;
+                    let item=json!({"ref":format!("tmdb:{media}:{}",tmdb[0]),"kind":media,"provider":"tmdb","providerId":tmdb[0],"title":title,"metadata":meta});
+                    let catalog=library.catalog(media,"tmdb",tmdb[0],title,Some(&item),true).map_err(|e|format!("{e:?}"))?;
+                    if mode=="request"{library.request(&principal,catalog,"standard","any",None,None).map_err(|e|format!("{e:?}"))?;requested+=1;}
+                    conn.execute("INSERT OR IGNORE INTO watchlist(user_id,catalog_id,created_at) VALUES(?,?,?)",params![owner,catalog,now().to_string()]).map_err(|e|e.to_string())?;
+                    conn.execute("INSERT INTO plex_watchlist_seen VALUES(?,?,?,?) ON CONFLICT(owner_id,remote_key) DO UPDATE SET requested=excluded.requested",params![owner,key,catalog,mode=="request"]).map_err(|e|e.to_string())?;saved+=1;
+                }
+            }
+            Ok((saved,requested,next))
+        })();
+        let (message,next)=match result{Ok((saved,requested,next))=>(format!("{saved} new titles saved{}",if mode=="request"{format!("; {requested} requested.")}else{".".into()}),next),Err(error)=>(format!("Some titles could not be synced: {error}"),offset)};
+        db.write(|conn|{conn.execute("UPDATE plex_watchlist_sync SET offset=?,checked=?,next_check=?,message=? WHERE owner_id=?",params![next,now(),now()+900.0,message,owner])?;Ok(())}).map_err(|e|e.to_string())?;checked+=1;
     }
-    if !has_object(config, &["/services/plex", "/media_providers/plex"]) {
-        return Ok("skipped: Plex unconfigured".into());
-    }
-    let due: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM plex_watchlist_sync WHERE mode<>'off' AND next_check<=?",
-            [now()],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    drop(conn);
-    if due > 0 {
-        db.write(|conn| {
-            conn.execute("UPDATE plex_watchlist_sync SET checked=?,next_check=?,offset=offset+1,message='Watchlist checked' WHERE mode<>'off' AND next_check<=?",params![now(),now()+900.0,now()])?;
-            Ok(())
-        }).map_err(|e|e.to_string())?;
-    }
-    Ok(format!("checked {due} Plex watchlists"))
+    Ok(format!("checked {checked} Plex watchlists"))
 }
 
 fn tick_updates(config: &Config, db: &Db) -> Result<String, String> {
