@@ -100,8 +100,14 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot bind {bind}: {e}"))?;
     tracing::info!(%bind, "listening");
 
+    let mut worker_config = (*state.config).clone();
+    if let Ok(settings) =
+        soh_core::connections::ConnectionSettings::load(&worker_config.raw, &worker_config.data_dir)
+    {
+        worker_config.raw = settings.raw_config();
+    }
     let workers = soh_server::workers::Supervisor::start_from_env_with_reader(
-        state.config.clone(),
+        std::sync::Arc::new(worker_config),
         state.db.clone(),
         state.reader_transport.clone(),
     )
