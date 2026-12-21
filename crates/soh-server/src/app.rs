@@ -272,7 +272,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/subtitles/translation",
-            axum::routing::post(crate::admin_service_routes::translate_subtitles),
+            get(crate::admin_service_routes::translation_languages)
+                .post(crate::admin_service_routes::translate_subtitles),
         )
         .route(
             "/api/auth/media/{provider}",
@@ -413,7 +414,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/manual-import",
-            get(crate::library_setup_routes::manual_import),
+            get(crate::library_setup_routes::manual_import)
+                .post(crate::library_setup_routes::manual_import_run),
         )
         .route(
             "/api/admin/collection-requests/{identity}/decision",
@@ -514,7 +516,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/guides",
-            axum::routing::post(crate::misc_routes::guides),
+            get(crate::misc_routes::guides),
         )
         .route(
             "/api/admin/guides/preview",
@@ -559,7 +561,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/plex-watchlist",
-            get(crate::discover_routes::plex_watchlist),
+            get(crate::discover_routes::plex_watchlist)
+                .post(crate::discover_routes::configure_plex_watchlist),
         )
         .route(
             "/api/people/{identity}",

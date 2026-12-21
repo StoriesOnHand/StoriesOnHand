@@ -767,6 +767,42 @@ pub async fn collection_decision(
     }).await
 }
 
+/// `POST /api/admin/manual-import` imports into a verified Wanted destination.
+pub async fn manual_import_run(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await { return response; }
+    let body = parse_body(&body);
+    let valid = body.as_object().is_some_and(|object| {
+        object.keys().all(|key| matches!(key.as_str(), "path" | "jobId" | "mount"))
+            && object.get("path").and_then(Value::as_str).is_some()
+            && object.get("jobId").and_then(Value::as_i64).is_some()
+            && object.get("mount").is_none_or(|value| value.as_str().is_some())
+    });
+    if !valid { return json_error(StatusCode::BAD_REQUEST, "Choose a file and a Wanted item."); }
+    let path = body["path"].as_str().unwrap().to_string();
+    let job_id = body["jobId"].as_i64().unwrap();
+    let mount = body.get("mount").and_then(Value::as_str).unwrap_or("downloads").to_string();
+    if path.is_empty() || !safe_relative(&path) { return json_error(StatusCode::BAD_REQUEST, "Choose a file or folder in this import source."); }
+    let config = (*state.config).clone();
+    let db = state.db.clone();
+    blocking(move || {
+        let mounts = roots(&config);
+        let Some(root) = mounts.get(&mount) else { return json_error(StatusCode::BAD_REQUEST, "Choose a mounted import source."); };
+        let root = match std::fs::canonicalize(root) { Ok(value) => value, Err(_) => return json_error(StatusCode::BAD_REQUEST, "Choose an entry inside the mounted import source.") };
+        let source = root.join(&path);
+        let source = match std::fs::canonicalize(&source) { Ok(value) if value.starts_with(&root) => value, _ => return json_error(StatusCode::BAD_REQUEST, "Choose an entry inside the mounted import source.") };
+        let conn = match db.read() { Ok(value) => value, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        match soh_core::manual_import::run(&conn, &config, job_id, &source) {
+            Ok(files) => { let count=files.len(); Json(json!({"ok":true,"files":files,"message":format!("Imported {count} file(s). The source file was kept.")})).into_response() }
+            Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    }).await
+}
+
 /// `GET /api/admin/manual-import` read-only approved-mount browser.
 pub async fn manual_import(
     State(state): State<Arc<AppState>>,

@@ -98,6 +98,7 @@ pub mod reader_formats;
 pub mod audio_subtitle_web;
 pub mod provider_integrations;
 pub mod import_lists;
+pub mod manual_import;
 pub mod library_ops_web;
 pub mod text_reader_web;
 pub mod web_core_misc;

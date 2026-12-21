@@ -83,16 +83,19 @@ async fn send(h: &Harness, method: &str, uri: &str, body: Option<Value>) -> (Sta
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("status={status} body={:?}: {error}", String::from_utf8_lossy(&bytes))))
 }
 
 #[tokio::test]
 async fn guide_catalog_and_preview_are_wired() {
     let h = harness();
-    let (status, body) = send(&h, "POST", "/api/admin/guides", Some(json!({}))).await;
+    let (status, body) = send(&h, "GET", "/api/admin/guides", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["revision"], "a".repeat(40));
+    assert_eq!(body["profiles"][0]["application"], "radarr");
     assert_eq!(body["profiles"][0]["name"], "HD");
+    assert_eq!(body["profiles"][0]["available"], true);
+    assert_eq!(body["profiles"][0]["ready"], true);
 
     let (status, body) = send(
         &h,

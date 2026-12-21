@@ -1,6 +1,7 @@
 //! Backup, import-list, delivery-test, and subtitle translation routes.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -1146,6 +1147,73 @@ pub async fn delete_notification_server(
 }
 
 struct TranslationHttp;
+
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys = map.keys().collect::<Vec<_>>();
+            keys.sort();
+            format!("{{{}}}", keys.into_iter().map(|key| format!("{}:{}", serde_json::to_string(key).unwrap(), canonical_json(&map[key]))).collect::<Vec<_>>().join(","))
+        }
+        Value::Array(values) => format!("[{}]", values.iter().map(canonical_json).collect::<Vec<_>>().join(",")),
+        other => serde_json::to_string(other).unwrap(),
+    }
+}
+
+fn translator_proof(secret: &str, principal: i64, settings: &Value) -> String {
+    let payload = json!(["subtitle-provider-v1", "translation", principal, settings]);
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key");
+    mac.update(canonical_json(&payload).as_bytes());
+    mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn language_code(value: &str) -> bool {
+    let parts = value.split('-').collect::<Vec<_>>();
+    (parts[0].len() == 2 || parts[0].len() == 3)
+        && parts[0].bytes().all(|c| c.is_ascii_lowercase())
+        && parts.iter().skip(1).all(|part| (2..=8).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+}
+
+pub async fn translation_languages(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    let actor = match administrator(&state, &ctx).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let Some(settings) = state.config.raw.pointer("/services/libretranslate").cloned().filter(|value| value.get("url").and_then(Value::as_str).is_some_and(|url| !url.is_empty())) else {
+        return Json(json!({"configured":false,"connection":Value::Null,"languages":[]})).into_response();
+    };
+    let base = settings.get("url").and_then(Value::as_str).unwrap().trim_end_matches('/').to_string();
+    let secret = state.config.session_secret.clone();
+    blocking(move || {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(22)).redirects(0).build();
+        let response = match agent.get(&format!("{base}/languages")).set("Accept", "application/json").call() {
+            Ok(value) => value,
+            Err(ureq::Error::Status(code, _)) => return json_error(StatusCode::BAD_GATEWAY, &format!("The translator returned HTTP {code}.")),
+            Err(_) => return json_error(StatusCode::SERVICE_UNAVAILABLE, "The translator could not be reached before the timeout."),
+        };
+        let mut bytes = Vec::new();
+        if response.into_reader().take(150001).read_to_end(&mut bytes).is_err() || bytes.len() > 150000 {
+            return json_error(StatusCode::BAD_GATEWAY, "The translator language list is invalid.");
+        }
+        let rows: Vec<Value> = match serde_json::from_slice::<Vec<Value>>(&bytes) {
+            Ok(value) if (1..=250).contains(&value.len()) => value,
+            _ => return json_error(StatusCode::BAD_GATEWAY, "The translator language list is invalid."),
+        };
+        let mut languages = Vec::new();
+        for row in rows {
+            let (Some(code), Some(name)) = (row.get("code").and_then(Value::as_str), row.get("name").and_then(Value::as_str)) else { continue };
+            if !language_code(code) || name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) { continue; }
+            let targets = row.get("targets").and_then(Value::as_array).filter(|v| v.len() <= 250).map(|values| values.iter().filter_map(Value::as_str).filter(|v| language_code(v)).collect::<Vec<_>>());
+            languages.push(json!({"code":code,"name":name,"targets":targets}));
+        }
+        if languages.is_empty() { return json_error(StatusCode::BAD_GATEWAY, "No supported translation languages were returned."); }
+        Json(json!({"configured":true,"connection":translator_proof(&secret,actor.id,&settings),"languages":languages})).into_response()
+    }).await
+}
+
 impl soh_core::audio_subtitle_web::TranslationTransport for TranslationHttp {
     fn send(
         &self,

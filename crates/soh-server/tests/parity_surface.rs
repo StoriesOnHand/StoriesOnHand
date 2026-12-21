@@ -45,12 +45,7 @@ const DYNAMIC_ROUTE_ALLOWLIST: &[(&str, &str, &str)] = &[
 ];
 
 // Genuine parity gaps stay visible here until the Rust router implements them.
-const KNOWN_MISSING: &[(&str, &str)] = &[
-    ("/api/admin/guides", "GET"),
-    ("/api/admin/manual-import", "POST"),
-    ("/api/plex-watchlist", "POST"),
-    ("/api/admin/subtitles/translation", "GET"),
-];
+const KNOWN_MISSING: &[(&str, &str)] = &[];
 
 #[derive(Debug, Deserialize)]
 struct PythonRule {

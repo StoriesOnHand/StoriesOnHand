@@ -98,7 +98,7 @@ async fn send(h: &Harness, method: Method, uri: &str, body: Option<Value>) -> (S
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("status={status} body={:?}: {error}", String::from_utf8_lossy(&bytes))))
 }
 
 #[tokio::test]
@@ -221,6 +221,70 @@ async fn job_search_lists_local_releases_and_recovery_requeues_job() {
     .await;
     assert_eq!(status, StatusCode::OK, "{recovered}");
     assert_eq!(recovered["state"], "waiting");
+}
+
+#[tokio::test]
+async fn manual_import_post_validates_and_copies_to_named_library_path() {
+    let h = harness();
+    std::fs::write(h.downloads.join("Example.Film.mkv"), b"video").unwrap();
+    std::fs::write(h.downloads.join("Example.Film.en.srt"), b"captions").unwrap();
+
+    let (status, invalid) = send(
+        &h,
+        Method::POST,
+        "/api/admin/manual-import",
+        Some(json!({"path":"Example.Film.mkv","jobId":30,"extra":true})),
+    ).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    assert_eq!(invalid["message"], "Choose a file and a Wanted item.");
+
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        "/api/admin/manual-import",
+        Some(json!({"path":"Example.Film.mkv","jobId":30})),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["files"].as_array().unwrap().len(), 2);
+    assert_eq!(body["message"], "Imported 2 file(s). The source file was kept.");
+    assert!(h.downloads.join("Example.Film.mkv").is_file());
+    assert!(h.root.join("Example Film").join("Example Film.mkv").is_file());
+    assert!(h.root.join("Example Film").join("Example Film.en.srt").is_file());
+    let db = Db::open(&h.db_path).unwrap();
+    let conn = db.read().unwrap();
+    let (state, progress, imported): (String, f64, String) = conn.query_row(
+        "SELECT state,progress,imported FROM acquisition_job WHERE id=30", [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).unwrap();
+    assert_eq!(state, "available");
+    assert_eq!(progress, 100.0);
+    assert_eq!(serde_json::from_str::<Value>(&imported).unwrap()["files"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn plex_watchlist_post_validates_mode_and_saves_off() {
+    let h = harness();
+    let (status, invalid) = send(
+        &h,
+        Method::POST,
+        "/api/plex-watchlist",
+        Some(json!({"mode":"watch"})),
+    ).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    assert_eq!(invalid["message"], "Choose Off, Save titles or Request titles.");
+
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        "/api/plex-watchlist",
+        Some(json!({"mode":"off"})),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["message"], "Plex watchlist settings saved. Sync checks twenty entries at a time every fifteen minutes. Existing files and requests are kept.");
+    let (_, status_body) = send(&h, Method::GET, "/api/plex-watchlist", None).await;
+    assert_eq!(status_body["mode"], "off");
+    assert_eq!(status_body["message"], "Settings saved");
 }
 
 #[tokio::test]

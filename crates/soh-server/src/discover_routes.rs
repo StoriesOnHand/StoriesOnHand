@@ -576,6 +576,48 @@ pub async fn updates(
     Json(state.snapshot()).into_response()
 }
 
+pub async fn configure_plex_watchlist(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("").to_string();
+    if !matches!(mode.as_str(), "off" | "save" | "request") {
+        return json_error(StatusCode::BAD_REQUEST, "Choose Off, Save titles or Request titles.");
+    }
+    if mode == "request" && !(user.can_request || user.is_admin) {
+        return json_error(StatusCode::FORBIDDEN, "This account cannot request titles.");
+    }
+    let proof = ctx.str_value("media_session").map(str::to_string);
+    let db = state.db.clone();
+    let secret = state.config.session_secret.clone();
+    match tokio::task::spawn_blocking(move || db.write(|conn| {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS plex_watchlist_sync(owner_id INTEGER PRIMARY KEY,mode TEXT NOT NULL,payload BLOB,next_check REAL NOT NULL DEFAULT 0,offset INTEGER NOT NULL DEFAULT 0,checked REAL,message TEXT NOT NULL DEFAULT 'Not synced')")?;
+        let identity = match proof {
+            Some(proof) => soh_core::accounts::AuthSessions::new(conn, &secret)
+                .map_err(|error| soh_core::Error::Invalid(error.message().into()))?
+                .get(&proof, user.id)
+                .map_err(|error| soh_core::Error::Invalid(error.message().into()))?,
+            None => None,
+        };
+        if mode != "off" && identity.as_ref().and_then(|value| value.get("provider")).and_then(Value::as_str) != Some("plex") {
+            return Err(soh_core::Error::Invalid("Sign in through your own Plex account to connect its watchlist.".into()));
+        }
+        let payload = identity.filter(|_| mode != "off").map(|value| soh_core::crypto::StoreCipher::new(&secret, soh_core::crypto::Store::PlexWatchlist).encrypt_json(&value));
+        conn.execute("INSERT INTO plex_watchlist_sync(owner_id,mode,payload,next_check,offset,message) VALUES(?,?,?,0,0,'Settings saved') ON CONFLICT(owner_id) DO UPDATE SET mode=excluded.mode,payload=excluded.payload,next_check=0,offset=0,message='Settings saved'", rusqlite::params![user.id,mode,payload])?;
+        Ok(())
+    })).await {
+        Ok(Ok(())) => Json(json!({"message":"Plex watchlist settings saved. Sync checks twenty entries at a time every fifteen minutes. Existing files and requests are kept."})).into_response(),
+        Ok(Err(soh_core::Error::Invalid(message))) => json_error(StatusCode::BAD_REQUEST, &message),
+        _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
 pub async fn plex_watchlist(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,

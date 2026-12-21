@@ -105,7 +105,7 @@ async fn send(h: &Harness, method: &str, uri: &str, body: Option<Value>) -> (Sta
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("status={status} body={:?}: {error}", String::from_utf8_lossy(&bytes))))
 }
 
 #[tokio::test]
@@ -256,6 +256,28 @@ async fn creates_online_backup_and_applies_retention() {
     assert!(h.dir.path().join("backups").join(name).is_file());
     let (_, listing) = send(&h, "GET", "/api/admin/backups", None).await;
     assert_eq!(listing["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn subtitle_translation_languages_reports_unconfigured() {
+    let h = harness();
+    let (status, body) = send(&h, "GET", "/api/admin/subtitles/translation", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"configured":false,"connection":null,"languages":[]}));
+}
+
+#[tokio::test]
+async fn subtitle_translation_languages_fetches_and_proves_connection() {
+    let (url, server) = json_server("200 OK", r#"[{"code":"en","name":"English","targets":["fr"]},{"code":"fr","name":"French","targets":["en"]}]"#);
+    let h = harness_with(json!({"services":{"libretranslate":{"url":url,"api_key":"fixture-key"}}}));
+    let (status, body) = send(&h, "GET", "/api/admin/subtitles/translation", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["configured"], true);
+    assert_eq!(body["connection"].as_str().unwrap().len(), 64);
+    assert_eq!(body["languages"].as_array().unwrap().len(), 2);
+    assert_eq!(body["languages"][0]["code"], "en");
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /languages HTTP/1.1"));
 }
 
 #[tokio::test]
