@@ -121,6 +121,42 @@ pub fn router(state: Arc<AppState>) -> Router {
     let assets = ServeDir::new(state.assets_dir.clone());
     Router::new()
         .route("/health", get(health))
+        .route("/robots.txt", get(crate::site_extra_routes::robots))
+        .route("/compose.yaml", get(crate::site_extra_routes::compose))
+        .route(
+            "/compose.starter.yaml",
+            get(crate::site_extra_routes::compose_starter),
+        )
+        .route("/source", get(crate::site_extra_routes::source))
+        .route("/updates.json", get(crate::site_extra_routes::updates))
+        .route(
+            "/site-assets/{name}",
+            get(crate::site_extra_routes::site_asset),
+        )
+        .route(
+            "/ai-disclosure",
+            get(crate::site_extra_routes::ai_disclosure),
+        )
+        .route("/disclaimer", get(crate::site_extra_routes::disclaimer))
+        .route("/license", get(crate::site_extra_routes::license))
+        .route("/help", get(crate::site_extra_routes::help))
+        .route("/help/", get(crate::site_extra_routes::help))
+        .route(
+            "/help/guide.md",
+            get(crate::site_extra_routes::help_markdown),
+        )
+        .route(
+            "/help-assets/{name}",
+            get(crate::site_extra_routes::help_asset),
+        )
+        .route(
+            "/offline-audiobooks/",
+            get(crate::site_extra_routes::offline),
+        )
+        .route(
+            "/offline-audiobooks/worker.js",
+            get(crate::site_extra_routes::offline_worker),
+        )
         .route("/api/session", get(crate::auth_routes::get_session))
         .route("/api/login", axum::routing::post(crate::auth_routes::login))
         .route(
@@ -597,6 +633,19 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::integration_routes::audiobookshelf_books),
         )
         .route(
+            "/api/admin/audiobookshelf/settings",
+            axum::routing::post(crate::audiobookshelf_routes::settings),
+        )
+        .route(
+            "/api/admin/audiobookshelf/books/{identity}/metadata",
+            get(crate::audiobookshelf_routes::metadata)
+                .post(crate::audiobookshelf_routes::metadata),
+        )
+        .route(
+            "/api/admin/audiobookshelf/{action}",
+            axum::routing::post(crate::audiobookshelf_routes::action),
+        )
+        .route(
             "/api/account/reading-devices",
             get(crate::integration_routes::reading_devices)
                 .post(crate::integration_routes::reading_devices)
@@ -627,6 +676,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/download-preference",
             axum::routing::post(crate::account_routes::download_preference),
+        )
+        .route(
+            "/api/admin/users/sync",
+            axum::routing::post(crate::site_extra_routes::sync_users),
         )
         .route(
             "/api/admin/users/merge",

@@ -100,14 +100,21 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot bind {bind}: {e}"))?;
     tracing::info!(%bind, "listening");
 
+    let workers = soh_server::workers::Supervisor::start_from_env(
+        state.config.clone(),
+        state.db.clone(),
+    )
+    .await
+    .map_err(|e| format!("cannot start background workers: {e}"))?;
     let application: Router = router(state);
-    axum::serve(
+    let serve_result = axum::serve(
         listener,
         application.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
         .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+    workers.shutdown().await;
+    serve_result.map_err(|e| e.to_string())?;
     tracing::info!("shutdown complete");
     Ok(())
 }

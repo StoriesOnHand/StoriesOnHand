@@ -1,0 +1,30 @@
+# Fresh installs only. If upgrading, keep your existing Compose file and folders.
+name: storiesonhand
+services:
+  storiesonhand:
+    image: ghcr.io/storiesonhand/storiesonhand:latest
+    pull_policy: always
+    ports:
+      - "127.0.0.1:18187:8080" # Local browser or HTTPS reverse proxy
+    volumes:
+      - data:/data
+      - testing:/testing
+      # Uncomment and replace these paths to connect your media.
+      # - /path/to/downloads:/downloads:ro
+      # - /path/to/library:/library:rw
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+      driver: json-file
+volumes:
+  data:
+  testing:
