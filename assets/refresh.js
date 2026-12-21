@@ -59,9 +59,7 @@
       const keep = new Set(saved);
       groups.forEach((group) => { group.open = keep.has(group.dataset.sidebarGroup); });
     } else {
-      groups.forEach((group) => {
-        if (['watch', 'read'].includes(group.dataset.sidebarGroup)) group.open = true;
-      });
+      groups.forEach((group) => { group.open = false; });
     }
   }
   const sidebarHost = document.getElementById('sidebar');

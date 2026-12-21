@@ -1,0 +1,280 @@
+/* ==========================================================================
+   Stories on Hand — final visual polish (loaded after refresh.css)
+   Smoother surfaces, calmer navigation, crisper controls.
+   ========================================================================== */
+
+:root,
+body.cine {
+  --soh-bg: #07080d;
+  --soh-bg-soft: #0b0d15;
+  --soh-panel: #0f121c;
+  --soh-panel-2: #151925;
+  --soh-panel-3: #1b2030;
+  --soh-line: rgba(255, 255, 255, .075);
+  --soh-line-strong: rgba(255, 255, 255, .145);
+  --soh-ink: #f6f4ef;
+  --soh-ink-soft: #d3d4da;
+  --soh-muted: #9a9dac;
+  --soh-muted-2: #767a8b;
+  --soh-accent: #93adff;
+  --soh-accent-strong: #c6d3ff;
+  --soh-accent-ink: #0a1024;
+  --soh-gold: #efc88d;
+  --soh-sidebar: 236px;
+  --soh-topbar: 68px;
+  --soh-radius-sm: 10px;
+  --soh-radius: 16px;
+  --soh-radius-lg: 22px;
+}
+
+/* Ambient canvas without the noisy grain overlay. */
+body.cine #application::before {
+  background:
+    radial-gradient(ellipse 56% 44% at 88% -12%, rgba(126, 145, 255, .20), transparent 68%),
+    radial-gradient(ellipse 42% 38% at 8% 106%, rgba(239, 200, 141, .075), transparent 74%),
+    linear-gradient(180deg, #080a11 0%, var(--soh-bg) 52%);
+}
+body.cine #application::after { display: none; }
+
+body.cine {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -.005em;
+}
+body.cine h1, body.cine h2, body.cine h3, body.cine h4,
+body.cine .page-intro h1, body.cine .section-heading h2, body.cine .detail h2 {
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 680;
+  letter-spacing: -.035em;
+}
+
+/* Sidebar: quieter, tighter, easier to scan. */
+body.cine .sidebar,
+body.cine.cine-rail-pinned .sidebar {
+  padding: 16px 12px 14px;
+  background: linear-gradient(180deg, rgba(13, 15, 24, .98), rgba(7, 8, 13, .99));
+  border-right: 1px solid rgba(255, 255, 255, .06);
+}
+.cine-rail-brand,
+body.cine.cine-rail-pinned .sidebar .cine-rail-brand {
+  margin: 2px 8px 16px;
+  height: 34px;
+  max-width: 184px;
+}
+.cine-rail-brand .cine-rail-wordmark,
+body.cine.cine-rail-pinned .sidebar .cine-rail-wordmark {
+  width: 168px;
+  height: 26px;
+}
+body.cine .sidebar .nav-section {
+  padding: 14px 10px 5px;
+  font-size: 10px;
+  letter-spacing: .15em;
+  color: #6c7184;
+}
+body.cine .sidebar .nav-link,
+.sidebar-group > summary {
+  min-height: 36px;
+  padding: 0 11px;
+  gap: 11px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 520;
+  color: #c9cbd6;
+}
+body.cine .sidebar .nav-link .icon,
+.sidebar-group > summary .icon { width: 18px; height: 18px; color: #7d8398; }
+body.cine .sidebar .nav-link:hover,
+.sidebar-group > summary:hover { background: rgba(255, 255, 255, .055); border-color: transparent; color: #fff; }
+body.cine .sidebar .nav-link.active {
+  background: linear-gradient(95deg, rgba(147, 173, 255, .22), rgba(147, 173, 255, .07));
+  border-color: rgba(147, 173, 255, .24);
+  box-shadow: inset 0 0 0 1px rgba(147, 173, 255, .06);
+  color: #fff;
+  font-weight: 620;
+}
+body.cine .sidebar .nav-link.active .icon { color: var(--soh-accent-strong); }
+.sidebar-group { margin-top: 1px; }
+.sidebar-group-links { margin: 2px 0 6px 16px; padding-left: 11px; border-left-color: rgba(255, 255, 255, .075); }
+.sidebar-group-links .nav-link { min-height: 31px; font-size: 13px; color: #aeb3c2; }
+body.cine .sidebar .nav-divider { margin: 12px 8px 0; background: rgba(255, 255, 255, .07); }
+body.cine .sidebar .sidebar-footer { padding-top: 12px; }
+body.cine .sidebar .sidebar-note { margin: 9px 10px 0; font-size: 11px; color: #767b8d; }
+
+/* Top bar: slimmer, airier, anchored by a glass search control. */
+body.cine .topbar {
+  height: var(--soh-topbar);
+  padding: 0 28px;
+  gap: 14px;
+  background: linear-gradient(180deg, rgba(7, 8, 13, .88), rgba(7, 8, 13, .66));
+  border-bottom: 1px solid rgba(255, 255, 255, .065);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+}
+#cine-search-trigger {
+  min-height: 40px;
+  max-width: 520px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .045);
+  border-color: rgba(255, 255, 255, .085);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
+}
+#cine-search-trigger:hover { background: rgba(255, 255, 255, .075); border-color: rgba(255, 255, 255, .16); }
+#cine-search-trigger kbd { border-radius: 6px; background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .1); }
+.cine-switch {
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .035);
+  border-color: rgba(255, 255, 255, .075);
+}
+.cine-switch button { min-height: 32px; padding: 0 14px; border-radius: 9px; font-size: 12.5px; }
+.cine-switch button.active {
+  background: linear-gradient(180deg, #f7f8ff, #e6eaff);
+  color: #0a0d19;
+  box-shadow: 0 5px 14px -7px rgba(0, 0, 0, .8);
+}
+.cine-pillbtn {
+  min-height: 36px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .075);
+}
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #f2f3f8, #cdd7ff); color: #0b1020; font-weight: 700; }
+
+/* Main canvas rhythm and headings. */
+body.cine main {
+  padding: calc(var(--soh-topbar) + 30px) clamp(20px, 3vw, 42px) 72px;
+}
+body.cine .page-intro { margin-bottom: 22px; }
+body.cine .page-intro h1 { font-size: clamp(28px, 3vw, 38px); margin-bottom: 6px; }
+body.cine .page-intro p { font-size: 14.5px; color: #9a9ead; }
+body.cine .section-heading { margin-bottom: 13px; }
+body.cine .section-heading h2 { font-size: 21px; font-weight: 640; }
+body.cine .row-section { margin-bottom: 36px; }
+
+/* Chips, notices, and panels. */
+body.cine .chip {
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: #b7bac8;
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(255, 255, 255, .075);
+}
+body.cine .chip:hover { color: #fff; border-color: rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06); }
+body.cine .chip.active {
+  background: rgba(147, 173, 255, .16);
+  border-color: rgba(147, 173, 255, .32);
+  color: var(--soh-accent-strong);
+  box-shadow: inset 0 0 0 1px rgba(147, 173, 255, .08);
+}
+body.cine .notice {
+  border-radius: 13px;
+  padding: 11px 15px;
+  background: rgba(147, 173, 255, .055);
+  border: 1px solid rgba(147, 173, 255, .13);
+  color: #b9c0d6;
+  font-size: 13px;
+}
+body.cine .settings-card,
+body.cine .panel,
+body.cine .settings-panel,
+body.cine .setup-panel,
+body.cine .section-card {
+  background: linear-gradient(180deg, rgba(19, 22, 33, .78), rgba(13, 15, 24, .76));
+  border: 1px solid rgba(255, 255, 255, .075);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px -42px rgba(0, 0, 0, .95);
+}
+
+/* Controls. */
+.primary, .secondary, .danger { min-height: 40px; padding: 9px 16px; border-radius: 11px; font-size: 13px; }
+.primary {
+  background: linear-gradient(180deg, #fbfbff, #e7ebff);
+  border-color: #eef1ff;
+  color: #0a0e1d;
+  box-shadow: 0 10px 26px -18px rgba(147, 173, 255, .9);
+}
+.primary:hover { background: #fff; border-color: #fff; }
+.secondary { background: rgba(255, 255, 255, .045); border-color: rgba(255, 255, 255, .14); }
+.secondary:hover { background: rgba(255, 255, 255, .085); border-color: rgba(255, 255, 255, .24); }
+input, select, textarea {
+  min-height: 42px;
+  background: rgba(5, 7, 13, .55);
+  border-color: rgba(255, 255, 255, .115);
+  border-radius: 10px;
+}
+input:hover, select:hover, textarea:hover { border-color: rgba(255, 255, 255, .21); }
+input:focus, select:focus, textarea:focus {
+  border-color: rgba(147, 173, 255, .66);
+  box-shadow: 0 0 0 3px rgba(147, 173, 255, .13);
+  background: rgba(5, 7, 13, .72);
+}
+
+/* Media cards and search/list rows. */
+body.cine .media-card .poster {
+  border-radius: 14px;
+  border-color: rgba(255, 255, 255, .075);
+  box-shadow: 0 16px 32px -24px rgba(0, 0, 0, .95);
+}
+body.cine .media-card:hover .poster {
+  transform: translateY(-5px) scale(1.012);
+  border-color: rgba(147, 173, 255, .46);
+  box-shadow: 0 28px 48px -26px rgba(0, 0, 0, 1), 0 0 0 1px rgba(147, 173, 255, .12);
+}
+body.cine .card-title { margin-top: 9px; font-size: 14px; font-weight: 560; }
+body.cine .card-meta { font-size: 12px; color: #8b90a3; }
+body.cine .media-kind {
+  top: 8px;
+  left: 8px;
+  padding: 3px 7px;
+  font-size: 8.5px;
+  background: rgba(5, 7, 12, .68);
+  border-color: rgba(255, 255, 255, .12);
+}
+body.cine .row-section .card-row { gap: 18px; }
+body.cine .request-row, body.cine .activity-row, body.cine .issue-row {
+  border-radius: 16px;
+  border-color: rgba(255, 255, 255, .075);
+  background: linear-gradient(180deg, rgba(20, 23, 35, .66), rgba(12, 14, 22, .66));
+}
+
+/* Login: a calm glass card on a soft cinematic glow. */
+body.cine .login {
+  background:
+    radial-gradient(ellipse 58% 52% at 50% -12%, rgba(126, 145, 255, .25), transparent 68%),
+    radial-gradient(ellipse 40% 36% at 85% 110%, rgba(239, 200, 141, .08), transparent 72%),
+    #07080d;
+}
+body.cine .login-card {
+  border-radius: 22px;
+  border-color: rgba(255, 255, 255, .095);
+  background: linear-gradient(180deg, rgba(18, 21, 32, .88), rgba(10, 12, 20, .9));
+  box-shadow: 0 40px 90px -44px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .045);
+}
+.login-card .soh-brand-wordmark img { width: 228px; height: 29px; }
+body.cine .login-card h1 { font-size: 30px; margin-top: 14px; }
+body.cine .login-card button.primary { min-height: 44px; }
+body.cine .media-login-buttons button {
+  border-radius: 11px;
+  background: rgba(255, 255, 255, .05);
+  border-color: rgba(255, 255, 255, .11);
+}
+
+/* Dialogs. */
+dialog {
+  border-radius: 22px;
+  border-color: rgba(255, 255, 255, .095);
+  background: linear-gradient(180deg, #11141f, #0a0c14);
+  box-shadow: 0 42px 100px -42px #000;
+}
+::backdrop { background: rgba(3, 4, 8, .76); backdrop-filter: blur(8px); }
+
+/* Mobile: keep the glass top bar and tighter cards readable. */
+@media (max-width: 900px) {
+  body.cine .topbar { padding: 0 16px; gap: 10px; background: rgba(7, 8, 13, .9); }
+  body.cine main { padding: calc(var(--soh-topbar) + 20px) 16px 92px; }
+  body.cine .page-intro h1 { font-size: 28px; }
+  body.cine .media-card .poster { border-radius: 12px; }
+}

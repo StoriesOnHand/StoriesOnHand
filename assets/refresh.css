@@ -321,7 +321,7 @@ body.cine.cine-rail-pinned .sidebar .cine-rail-wordmark {
   clip-path: none;
   transform: none;
   transition: none;
-  background: url('/brand-assets/stories-wordmark.png') no-repeat left center / contain;
+  background: url('/brand-assets/stories-wordmark.png?v=2') no-repeat left center / contain;
 }
 .cine-rail-brand .cine-rail-wordmark img { display: none; }
 
