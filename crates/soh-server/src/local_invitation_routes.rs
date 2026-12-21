@@ -58,8 +58,11 @@ where
 
 async fn administrator(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<i64, Response> {
     let db = state.db.clone();
+    let config = state.config.clone();
     let data = ctx.data.clone();
-    let user = tokio::task::spawn_blocking(move || auth::load_user(&db, &data))
+    let user = tokio::task::spawn_blocking(move || {
+        auth::load_user_with_config(&db, &data, &config.raw, &config.session_secret)
+    })
         .await
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?
         .map_err(error_response)?;
@@ -168,8 +171,11 @@ pub async fn accept(
 ) -> Response {
     // Signed-in visitors must sign out before accepting an invitation.
     let db = state.db.clone();
+    let config = state.config.clone();
     let data = ctx.data.clone();
-    let signed_in = tokio::task::spawn_blocking(move || auth::load_user(&db, &data))
+    let signed_in = tokio::task::spawn_blocking(move || {
+        auth::load_user_with_config(&db, &data, &config.raw, &config.session_secret)
+    })
         .await
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))
         .and_then(|result| result.map_err(error_response));

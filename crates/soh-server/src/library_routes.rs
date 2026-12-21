@@ -292,11 +292,26 @@ pub async fn detail(
     }
     let db = state.db.clone();
     let config = state.config.clone();
+    let tmdb_key = crate::discover_routes::key(&state).await;
     match tokio::task::spawn_blocking(move || -> Result<Option<Value>, ()> {
-        let conn = db.read().map_err(|_| ())?;
+        let mut conn = db.read().map_err(|_| ())?;
         let raw: Option<String> = conn.query_row("SELECT metadata FROM catalog WHERE id=?", [identity], |row| row.get(0)).optional().map_err(|_| ())?;
         let Some(raw) = raw else { return Ok(None) };
         let mut item: Value = serde_json::from_str(&raw).map_err(|_| ())?;
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+        let seasons_missing = matches!(kind.as_str(), "tv" | "anime")
+            && item.get("seasonList").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
+        let needs_details = item.get("detailsHydrated").and_then(Value::as_bool) != Some(true) || seasons_missing;
+        if needs_details && !tmdb_key.is_empty() && matches!(kind.as_str(), "movie" | "tv" | "anime") {
+            let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+            let hydrated = db.write(|c| Ok(soh_core::catalog_store::hydrate_video(c, identity, &catalog)));
+            match hydrated {
+                Ok(Ok(value)) => item = value,
+                Ok(Err(error)) => eprintln!("catalog metadata hydration failed id={identity} reason={error:?}"),
+                Err(_) => eprintln!("catalog metadata hydration write failed id={identity}"),
+            }
+            conn = db.read().map_err(|_| ())?;
+        }
         if !permitted(&conn, user.id, &item)? { return Ok(Some(json!({"__forbidden":true}))); }
         let existing: Option<i64> = conn.query_row(
             "SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? ORDER BY (edition='any') DESC,id LIMIT 1",
@@ -323,11 +338,15 @@ pub async fn detail(
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
         let collection_available = kind == "movie" && item.get("movieCollection").is_some_and(|value| !value.is_null())
             || matches!(kind, "book" | "audiobook") && config.raw.get("hardcover_key").and_then(Value::as_str).is_some_and(|value| !value.is_empty());
+        let season_selection: Value = existing.and_then(|rid| {
+            conn.query_row("SELECT policy FROM request_tv_scope WHERE request_id=?", [rid], |row| row.get::<_, String>(0))
+                .optional().ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok())
+        }).unwrap_or(Value::Null);
         Ok(Some(json!({
             "item":item,"audience":audience,"acquisitionPaused":false,"readers":[],"nativeBook":false,
             "metadataUnavailable":false,"watchlisted":watchlisted,"requested":existing.is_some(),"requestId":existing,
             "requestSummary":summary,"requestLanguage":request_language,"languageNames":language_names,
-            "seasonSelection":Value::Null,"collectionAvailable":collection_available
+            "seasonSelection":season_selection,"collectionAvailable":collection_available
         })))
     }).await {
         Ok(Ok(Some(value))) if value.get("__forbidden") == Some(&Value::Bool(true)) => {

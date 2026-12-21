@@ -49,6 +49,8 @@ pub struct AppState {
     pub reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
     pub audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
     pub plex_pins: tokio::sync::Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
+    owner_override: std::sync::RwLock<soh_core::config::Owner>,
+    setup_required_flag: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -82,6 +84,14 @@ impl AppState {
                 eprintln!("owner bootstrap unavailable: {error}");
             }
         }
+        let owner_override = config.owner.clone();
+        let setup_required_flag = std::sync::atomic::AtomicBool::new(
+            config
+                .raw
+                .get("setup_required")
+                .and_then(Value::as_bool)
+                == Some(true),
+        );
         let connections =
             soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
                 .unwrap_or_else(|error| {
@@ -99,7 +109,29 @@ impl AppState {
             reader_transport,
             audience_transport,
             plex_pins: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            owner_override: std::sync::RwLock::new(owner_override),
+            setup_required_flag,
         })
+    }
+
+    /// Effective owner credentials (updated immediately after first-run setup).
+    pub fn owner(&self) -> soh_core::config::Owner {
+        self.owner_override
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Whether the server is still waiting for first-run administrator setup.
+    pub fn setup_required(&self) -> bool {
+        self.setup_required_flag.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Apply a completed first-run administrator without restarting the process.
+    pub fn complete_setup(&self, owner: soh_core::config::Owner) {
+        *self.owner_override.write().unwrap_or_else(|e| e.into_inner()) = owner;
+        self.setup_required_flag
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Encode the session map into the signed `gather_session` cookie.
@@ -1165,6 +1197,18 @@ async fn fallback(State(state): State<Arc<AppState>>, request: Request) -> Respo
     if path.starts_with("/api") || path.starts_with("/assets") {
         return json_error(StatusCode::NOT_FOUND, GENERIC_ERROR);
     }
+    if (method == Method::GET || method == Method::HEAD) && state.setup_required() {
+        if path == "/setup" || path == "/" {
+            return serve_first_run(&state).await;
+        }
+        if is_page_route(&path) || accept.contains("text/html") {
+            return Response::builder()
+                .status(StatusCode::FOUND)
+                .header(header::LOCATION, "/setup")
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
     if (method == Method::GET || method == Method::HEAD) && is_page_route(&path) {
         return serve_index(&state).await;
     }
@@ -1233,6 +1277,14 @@ fn is_page_route(path: &str) -> bool {
         }
     }
     false
+}
+
+async fn serve_first_run(state: &AppState) -> Response {
+    let mut response = serve_file(&state.assets_dir.join("first-run.html"), None).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn serve_index(state: &AppState) -> Response {

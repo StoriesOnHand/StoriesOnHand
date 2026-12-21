@@ -636,6 +636,7 @@ pub async fn catalog_episodes(
         Ok(v) => v,
         Err(r) => return r,
     };
+    let tmdb_key = crate::discover_routes::key(&state).await;
     let db = state.db.clone();
     blocking(move || {
         let c = match db.read() {
@@ -663,7 +664,7 @@ pub async fn catalog_episodes(
         if season < 0 || page < 1 {
             return json_error(StatusCode::BAD_REQUEST, "Choose a valid episode page.");
         }
-        let rows = item
+        let mut rows: Vec<Value> = item
             .get("episodes")
             .and_then(Value::as_array)
             .cloned()
@@ -675,10 +676,82 @@ pub async fn catalog_episodes(
                     .and_then(Value::as_i64)
                     == Some(season)
             })
-            .collect::<Vec<_>>();
-        let _ = user;
-        Json(json!({"season":season,"page":page,"pages":1,"items":rows,"canMonitor":true}))
-            .into_response()
+            .collect();
+        if rows.is_empty()
+            && item.get("provider").and_then(Value::as_str) == Some("tmdb")
+            && !tmdb_key.is_empty()
+        {
+            if let Some(provider_id) = item
+                .get("providerId")
+                .and_then(Value::as_str)
+                .and_then(|v| v.parse::<i64>().ok())
+            {
+                let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+                match catalog.season_episodes(provider_id, season) {
+                    Ok(found) => rows = found,
+                    Err(_) => {
+                        return json_error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Episode information is temporarily unavailable. Try again shortly.",
+                        )
+                    }
+                }
+            }
+        }
+        rows.sort_by_key(|row| row.get("number").and_then(Value::as_i64).unwrap_or(0));
+        let total = rows.len();
+        let per_page = 50usize;
+        let start = ((page - 1) as usize).saturating_mul(per_page);
+        let page_items: Vec<Value> = rows.into_iter().skip(start).take(per_page).collect();
+        let request: Option<(i64, String)> = c
+            .query_row(
+                "SELECT id, COALESCE((SELECT policy FROM request_tv_scope s WHERE s.request_id=request.id),'') FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' ORDER BY (edition='any') DESC,id DESC LIMIT 1",
+                params![user.id, identity],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let scope: Option<Value> = request
+            .as_ref()
+            .and_then(|(_, raw)| if raw.is_empty() { None } else { serde_json::from_str(raw).ok() });
+        let has_request = request.is_some();
+        let today: String = c
+            .query_row("SELECT date('now')", [], |row| row.get(0))
+            .unwrap_or_default();
+        let items: Vec<Value> = page_items
+            .into_iter()
+            .map(|row| {
+                let number = row.get("number").and_then(Value::as_i64).unwrap_or(0);
+                let air = row.get("airDate").and_then(Value::as_str).unwrap_or("");
+                let aired = air.is_empty() || today.is_empty() || air <= today.as_str();
+                let requested_by_you = has_request
+                    && soh_core::seasons::includes(scope.as_ref(), season, Some(number));
+                json!({
+                    "number": number,
+                    "name": row.get("name").cloned().unwrap_or(Value::Null),
+                    "airDate": row.get("airDate").cloned().unwrap_or(Value::Null),
+                    "description": row.get("description").cloned().unwrap_or(Value::Null),
+                    "runtime": row.get("runtime").cloned().unwrap_or(Value::Null),
+                    "still": row.get("still").cloned().unwrap_or(Value::Null),
+                    "inLibrary": row.get("inLibrary").and_then(Value::as_bool).unwrap_or(false),
+                    "aired": aired,
+                    "requestedByYou": requested_by_you,
+                    "requested": row.get("requested").and_then(Value::as_bool).unwrap_or(requested_by_you),
+                })
+            })
+            .collect();
+        let total_pages = std::cmp::max(1, total.div_ceil(per_page));
+        Json(json!({
+            "season": season,
+            "page": page,
+            "pages": total_pages,
+            "total": total,
+            "hasMore": start + per_page < total,
+            "items": items,
+            "canMonitor": true
+        }))
+        .into_response()
     })
     .await
 }
@@ -1096,9 +1169,3 @@ pub async fn edition_transfer_batch(
     .await
 }
 
-pub async fn not_implemented() -> Response {
-    json_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "This reader integration is not available in this server build.",
-    )
-}

@@ -397,9 +397,69 @@ pub fn seed_owner(conn: &Connection, owner: &serde_json::Value) -> rusqlite::Res
 }
 
 /// Initialize the shared schema and reconcile Python's legacy profile column.
+/// Create every feature table the server uses. Core migrations above cover
+/// the original schema; newer Rust ports of feature modules carry their own
+/// idempotent `SCHEMA` constants. Running them here gives fresh installations
+/// the same complete database Python's lazily-created tables provided.
+pub fn ensure_feature_tables(conn: &Connection) -> rusqlite::Result<()> {
+    let schemas: &[&str] = &[
+        crate::library::SCHEMA,
+        crate::accounts::SCHEMA,
+        crate::acquisition_jobs::SCHEMA,
+        crate::arr_migration::SCHEMA,
+        crate::audio_subtitle_web::AUDIO_SCHEMA,
+        crate::audio_subtitle_web::SPEECH_SCHEMA,
+        crate::audiobookshelf::SCHEMA,
+        crate::book_annotations::SCHEMA,
+        crate::book_reader::SCHEMA,
+        crate::bulk_files::SCHEMA,
+        crate::chapter_scope::SCHEMA,
+        crate::community::SCHEMA,
+        crate::engine::SCHEMA,
+        crate::episode_numbering::SCHEMA,
+        crate::history::SCHEMA,
+        crate::inventory::SCHEMA,
+        crate::library_ops_web::SCHEMA,
+        crate::local_accounts::SCHEMA,
+        crate::migration::SCHEMA,
+        crate::native_reading::SCHEMA,
+        crate::notifications::SCHEMA,
+        crate::profiles::SCHEMA,
+        crate::reader_accounts::SCHEMA,
+        crate::reading_access::SCHEMA,
+        crate::reading_bundle::SCHEMA,
+        crate::reading_history::SCHEMA,
+        crate::reading_web::SCHEMA,
+        crate::recycle_bin::SCHEMA,
+        crate::request_options::SCHEMA,
+        crate::request_policy::SCHEMA,
+        crate::seasons::SCHEMA,
+        crate::settings_ext::UPGRADE_SCHEMA,
+        crate::subtitles::SCHEMA,
+        crate::text_reader_web::OCR_SCHEMA,
+        crate::video_library_actions::SCHEMA,
+        crate::video_web_routes::VIDEO_OPERATION_SCHEMA,
+    ];
+    for schema in schemas {
+        conn.execute_batch(schema)?;
+    }
+    crate::diagnostics::Diagnostics
+        .initialize(conn)
+        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    Ok(())
+}
+
 pub fn initialize(conn: &Connection) -> rusqlite::Result<i64> {
     let current = migrate(conn)?;
     migrate_profile_columns(conn)?;
+    Ok(current)
+}
+
+/// Initialize a brand-new database with both the migration baseline and every
+/// feature table used by the Rust server.
+pub fn initialize_full(conn: &Connection) -> rusqlite::Result<i64> {
+    let current = initialize(conn)?;
+    ensure_feature_tables(conn)?;
     Ok(current)
 }
 

@@ -13,7 +13,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 soh \
-    && useradd --uid 1000 --gid 1000 --home-dir /app --shell /usr/sbin/nologin soh
+    && useradd --uid 1000 --gid 1000 --home-dir /app --shell /usr/sbin/nologin soh \
+    && mkdir -p /config /data /testing /library /downloads /existing \
+    && chown 1000:1000 /config /data /testing /library /downloads /existing
 
 WORKDIR /app
 COPY target/release/soh-server /app/soh-server

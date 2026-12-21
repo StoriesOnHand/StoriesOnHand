@@ -275,13 +275,7 @@ pub async fn setup_session(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
 ) -> Response {
-    if state
-        .config
-        .raw
-        .get("setup_required")
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
+    if !state.setup_required() {
         return json_error(
             StatusCode::CONFLICT,
             "This server is not in pre-configuration mode.",
@@ -302,13 +296,7 @@ pub async fn setup_session(
 }
 
 pub async fn setup_claim(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
-    if state
-        .config
-        .raw
-        .get("setup_required")
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
+    if !state.setup_required() {
         return json_error(
             StatusCode::CONFLICT,
             "This server is not in pre-configuration mode.",
@@ -333,13 +321,19 @@ pub async fn setup_claim(State(state): State<Arc<AppState>>, body: Bytes) -> Res
             .get("publicUrl")
             .and_then(Value::as_str)
             .unwrap_or("")
+            .trim()
             .trim_end_matches('/'),
     );
-    if username.is_empty()
-        || username.len() > 128
-        || password.len() < 8
-        || password.len() > 1024
-        || public_url != state.config.public_url
+    let url_ok = url::Url::parse(public_url).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.host_str().is_some()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+    });
+    if username.is_empty() || username.len() > 128 || password.len() < 8 || password.len() > 1024
+        || !url_ok
     {
         return json_error(StatusCode::BAD_REQUEST, "Complete the setup fields.");
     }
@@ -363,28 +357,46 @@ pub async fn setup_claim(State(state): State<Arc<AppState>>, body: Bytes) -> Res
         Ok(v) => v,
         Err(_) => return internal(),
     };
+    let original_settings = state.config.raw.clone();
     let mut settings = state.config.raw.clone();
     settings["owner"] = json!({"username":username,"password_hash":password_hash});
+    settings["public_url"] = json!(public_url);
     settings["initial_setup_required"] = json!(true);
     settings.as_object_mut().unwrap().remove("setup_required");
     let encoded = match serde_json::to_vec_pretty(&settings) {
         Ok(v) => v,
         Err(_) => return internal(),
     };
-    let path = state.config.data_dir.join("settings.json");
-    if path.exists() {
+    let path = state
+        .config
+        .config_path
+        .clone()
+        .unwrap_or_else(|| state.config.data_dir.join("settings.json"));
+    if state.config.config_path.is_none() && path.exists() {
         return json_error(
             StatusCode::CONFLICT,
             "This installation is already configured.",
         );
     }
-    if std::fs::write(&path, encoded).is_err() {
+    let Some(parent) = path.parent() else {
+        return internal();
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return internal();
+    }
+    let tmp = path.with_file_name(format!(".settings-{}.tmp", soh_core::auth::url_token(8)));
+    if std::fs::write(&tmp, &encoded).is_err() {
+        let _ = std::fs::remove_file(&tmp);
         return internal();
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    if std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return internal();
     }
     let owner = settings["owner"].clone();
     if state
@@ -392,11 +404,26 @@ pub async fn setup_claim(State(state): State<Arc<AppState>>, body: Bytes) -> Res
         .write(|conn| soh_core::schema::seed_owner(conn, &owner).map_err(soh_core::Error::from))
         .is_err()
     {
-        let _ = std::fs::remove_file(&path);
+        if let Ok(raw) = serde_json::to_vec_pretty(&original_settings) {
+            let _ = std::fs::write(&path, raw);
+        }
         return internal();
     }
     let _ = std::fs::remove_file(code_path);
-    Json(json!({"ok":true})).into_response()
+    let new_owner = match serde_json::from_value(owner) {
+        Ok(owner) => owner,
+        Err(_) => return internal(),
+    };
+    state.complete_setup(new_owner);
+    let should_restart = state.config.config_path.as_deref() == Some(std::path::Path::new("/config/settings.json"))
+        || std::env::var("SOH_SETUP_RESTART").is_ok_and(|v| v == "1");
+    if should_restart {
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            std::process::exit(0);
+        });
+    }
+    Json(json!({"ok":true,"restarting":should_restart})).into_response()
 }
 
 struct SeerrHttp {

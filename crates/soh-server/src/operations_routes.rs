@@ -47,7 +47,13 @@ fn recycle_bin<'a>(
     config: &soh_core::Config,
 ) -> Result<RecycleBin<'a>, RecycleBinError> {
     let setup = soh_core::library_setup::LibrarySetup::new(config.clone());
-    RecycleBin::new(conn, setup.root(), setup.approved())
+    let root = setup.root();
+    if !root.is_dir() {
+        return Err(RecycleBinError::Invalid(
+            "Configure an available library root first.".into(),
+        ));
+    }
+    RecycleBin::new(conn, root, setup.approved())
 }
 
 /// `GET /api/wanted/missing`.

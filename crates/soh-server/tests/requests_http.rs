@@ -62,6 +62,45 @@ fn harness() -> Harness {
                 }).to_string()
             ],
         )?;
+        conn.execute(
+            "INSERT INTO catalog(kind,title,provider,provider_id,metadata) VALUES(?,?,?,?,?)",
+            rusqlite::params![
+                "tv",
+                "Example Show",
+                "tmdb",
+                "20",
+                json!({
+                    "kind": "tv", "title": "Example Show", "provider": "tmdb",
+                    "providerId": "20", "ref": "tmdb:tv:20", "certification": "TV-G",
+                    "cover": "https://images.example.test/20.jpg", "authors": [],
+                    "status": "Ended", "seasonList": [
+                        {"number": 1, "name": "Season 1", "episodeCount": 2, "airDate": "2020-01-01"},
+                        {"number": 2, "name": "Season 2", "episodeCount": 1, "airDate": "2021-01-01"}
+                    ],
+                    "episodes": [
+                        {"season": 1, "number": 1, "name": "One", "airDate": "2020-01-01"},
+                        {"season": 1, "number": 2, "name": "Two", "airDate": "2020-01-08"},
+                        {"season": 2, "number": 1, "name": "Three", "airDate": "2021-01-01"}
+                    ]
+                }).to_string()
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO catalog(kind,title,provider,provider_id,metadata) VALUES(?,?,?,?,?)",
+            rusqlite::params![
+                "manga",
+                "Example Manga",
+                "suwayomi",
+                "30",
+                json!({
+                    "kind": "manga", "title": "Example Manga", "provider": "suwayomi",
+                    "providerId": "30", "ref": "suwayomi:manga:30", "certification": "G",
+                    "cover": "https://images.example.test/30.jpg", "authors": [],
+                    "nativeSource": {"key": "native:example", "name": "Built-in source"},
+                    "chapters": [{"number": 1, "name": "Start"}, {"number": 5, "name": "Five"}]
+                }).to_string()
+            ],
+        )?;
         Ok(())
     }).unwrap();
     let config = Config::from_value(json!({
@@ -188,4 +227,57 @@ async fn cancel_removes_owned_request_and_missing_is_404() {
     let (status, body) = send(&h, "GET", "/api/requests/1", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["message"], "Request not found.");
+}
+
+#[tokio::test]
+async fn advanced_request_accepts_seasons_episodes_and_chapter_ranges() {
+    let h = harness();
+    let (status, body) = send(&h, "POST", "/api/requests", Some(json!({
+        "catalogId": 2,
+        "seasonSelection": {"seasons": [1], "futureSeasons": false}
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, listed) = send(&h, "GET", "/api/requests", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let row = listed["items"].as_array().unwrap().iter().find(|row| row["catalogId"] == 2).unwrap();
+    assert_eq!(row["seasonSelection"]["mode"], "selected");
+    assert_eq!(row["seasonSelection"]["seasons"], json!([1]));
+
+    let (status, seasons) = send(&h, "GET", "/api/catalog/2/seasons", None).await;
+    assert_eq!(status, StatusCode::OK, "{seasons}");
+    assert_eq!(seasons["requestId"], 1);
+    assert_eq!(seasons["selection"]["seasons"], json!([1]));
+    assert_eq!(seasons["items"][0]["requested"], true);
+    assert_eq!(seasons["items"][1]["requested"], false);
+
+    let (status, episodes) = send(&h, "GET", "/api/catalog/2/episodes?season=1&page=1", None).await;
+    assert_eq!(status, StatusCode::OK, "{episodes}");
+    assert_eq!(episodes["total"], 2);
+    assert_eq!(episodes["hasMore"], false);
+    assert_eq!(episodes["items"][0]["number"], 1);
+    assert_eq!(episodes["items"][0]["requestedByYou"], true);
+    assert_eq!(episodes["items"][0]["aired"], true);
+
+    let (status, body) = send(&h, "POST", "/api/requests", Some(json!({
+        "catalogId": 2,
+        "seasonSelection": {"seasons": [], "episodeSelection": {"season": 2, "page": 1, "numbers": [1]}}
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, listed) = send(&h, "GET", "/api/requests", None).await;
+    let row = listed["items"].as_array().unwrap().iter().find(|row| row["catalogId"] == 2).unwrap();
+    assert_eq!(row["seasonSelection"]["seasons"], json!([1]));
+    assert_eq!(row["seasonSelection"]["episodes"]["2"], json!([1]));
+
+    let (status, body) = send(&h, "POST", "/api/requests", Some(json!({
+        "catalogId": 3,
+        "chapterSelection": {"from": 1, "through": 5}
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, listed) = send(&h, "GET", "/api/requests", None).await;
+    let row = listed["items"].as_array().unwrap().iter().find(|row| row["catalogId"] == 3).unwrap();
+    assert_eq!(row["chapterRanges"], json!([[1, 5]]));
+    let (status, chapters) = send(&h, "GET", "/api/catalog/3/chapters", None).await;
+    assert_eq!(status, StatusCode::OK, "{chapters}");
+    assert_eq!(chapters["chapterRanges"], json!([[1, 5]]));
+    assert_eq!(chapters["wholeSeries"], false);
 }

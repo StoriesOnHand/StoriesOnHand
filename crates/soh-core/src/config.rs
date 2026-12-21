@@ -34,6 +34,8 @@ pub struct Config {
     pub session_secret: String,
     pub owner: Owner,
     pub import_mode: Option<String>,
+    /// Path this configuration was loaded from, when read from disk.
+    pub config_path: Option<PathBuf>,
 }
 
 impl fmt::Debug for Config {
@@ -57,7 +59,9 @@ impl Config {
             .map_err(|e| Error::Config(format!("cannot read {}: {e}", path.display())))?;
         let value: Value = serde_json::from_str(&text)
             .map_err(|e| Error::Config(format!("{} is not valid JSON: {e}", path.display())))?;
-        Config::from_value(value)
+        let mut config = Config::from_value(value)?;
+        config.config_path = Some(path.to_path_buf());
+        Ok(config)
     }
 
     pub fn from_value(raw: Value) -> Result<Config> {
@@ -127,6 +131,7 @@ impl Config {
             owner,
             import_mode,
             raw,
+            config_path: None,
         })
     }
 

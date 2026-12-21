@@ -92,6 +92,14 @@ pub fn ensure_schema(conn: &Connection, owner: &Value) -> Result<(), AccountsErr
         "INSERT INTO gather_user(id,username,display_name,is_admin) VALUES(1,?,?,1) ON CONFLICT DO NOTHING",
         params![username, display],
     ).map_err(internal)?;
+    // Repair a blank first-run placeholder row if one was inserted before the
+    // owner existed; never touch a real existing owner account.
+    if !username.trim().is_empty() {
+        conn.execute(
+            "UPDATE gather_user SET username=?1, display_name=?2 WHERE id=1 AND trim(username)=''",
+            params![username, display],
+        ).map_err(internal)?;
+    }
     Ok(())
 }
 

@@ -623,6 +623,10 @@ select {
 .cine-btn-glass:hover { background: rgba(244, 240, 230, .17); }
 .cine-btn-icon {
   width: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 12px;
   background: rgba(244, 240, 230, .08);
   border: 1px solid rgba(244, 240, 230, .18);

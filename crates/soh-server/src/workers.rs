@@ -737,7 +737,15 @@ fn tick_reader_accounts(
 }
 
 fn tick_plex_watchlist(config: &Config, db: &Db) -> Result<String, String> {
-    db.write(|conn|{soh_core::accounts::ensure_schema(conn,config.raw.get("owner").unwrap_or(&Value::Null)).map_err(|e|soh_core::Error::Invalid(e.message().into()))?;soh_core::library::Library::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;conn.execute_batch("CREATE TABLE IF NOT EXISTS plex_watchlist_sync(owner_id INTEGER PRIMARY KEY,mode TEXT NOT NULL,payload BLOB,next_check REAL NOT NULL DEFAULT 0,offset INTEGER NOT NULL DEFAULT 0,checked REAL,message TEXT NOT NULL DEFAULT 'Not synced');CREATE TABLE IF NOT EXISTS plex_watchlist_seen(owner_id INTEGER NOT NULL,remote_key TEXT NOT NULL,catalog_id INTEGER NOT NULL,requested INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner_id,remote_key));")?;Ok(())}).map_err(|e|e.to_string())?;
+    db.write(|conn|{
+        let owner = config.raw.get("owner").unwrap_or(&Value::Null);
+        if owner.get("username").and_then(Value::as_str).is_some_and(|u| !u.trim().is_empty()) {
+            soh_core::accounts::ensure_schema(conn, owner).map_err(|e|soh_core::Error::Invalid(e.message().into()))?;
+        }
+        soh_core::library::Library::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS plex_watchlist_sync(owner_id INTEGER PRIMARY KEY,mode TEXT NOT NULL,payload BLOB,next_check REAL NOT NULL DEFAULT 0,offset INTEGER NOT NULL DEFAULT 0,checked REAL,message TEXT NOT NULL DEFAULT 'Not synced');CREATE TABLE IF NOT EXISTS plex_watchlist_seen(owner_id INTEGER NOT NULL,remote_key TEXT NOT NULL,catalog_id INTEGER NOT NULL,requested INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner_id,remote_key));")?;
+        Ok(())
+    }).map_err(|e|e.to_string())?;
     let due:Vec<(i64,String,Option<String>,i64)>=db.write(|conn|{let mut s=conn.prepare("SELECT owner_id,mode,payload,offset FROM plex_watchlist_sync WHERE mode<>'off' AND next_check<=? ORDER BY next_check LIMIT 2")?;Ok(s.query_map([now()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<Result<Vec<_>,_>>()?)}).map_err(|e|e.to_string())?;
     let cipher=soh_core::crypto::StoreCipher::new(&config.session_secret,soh_core::crypto::Store::PlexWatchlist);
     let base=config.raw.get("plex_watchlist_base").and_then(Value::as_str).unwrap_or("https://discover.provider.plex.tv").trim_end_matches('/');

@@ -21,7 +21,7 @@ fn status(code: u16) -> StatusCode {
     StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-fn tmdb_key(value: &soh_core::connections::ConnectionSettings) -> String {
+pub(crate) fn tmdb_key(value: &soh_core::connections::ConnectionSettings) -> String {
     value
         .current("tmdb")
         .ok()
@@ -29,7 +29,7 @@ fn tmdb_key(value: &soh_core::connections::ConnectionSettings) -> String {
         .unwrap_or_default()
 }
 
-async fn key(state: &AppState) -> String {
+pub(crate) async fn key(state: &AppState) -> String {
     let connections = state.connections.lock().await;
     tmdb_key(&*connections)
 }

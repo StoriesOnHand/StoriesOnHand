@@ -170,7 +170,7 @@ pub async fn get_session(
     let lookup = session.clone();
     let loaded = tokio::task::spawn_blocking(
         move || -> soh_core::Result<Option<Value>> {
-            let Some(user) = auth::load_user(&db, &lookup)? else {
+            let Some(user) = auth::load_user_with_config(&db, &lookup, &config.raw, &config.session_secret)? else {
                 return Ok(None);
             };
             let conn = db.read()?;
@@ -311,9 +311,10 @@ pub async fn login(
         }
     }
 
-    let owner_login = fold(name) == fold(&state.config.owner.username);
+    let owner = state.owner();
+    let owner_login = fold(name) == fold(&owner.username);
     let db = state.db.clone();
-    let password_hash = state.config.owner.password_hash.clone();
+    let password_hash = owner.password_hash.clone();
     let username = name.to_string();
     let csrf = auth::url_token(24);
     let csrf_for_task = csrf.clone();
@@ -360,9 +361,10 @@ pub async fn logout(
     Extension(ctx): Extension<crate::app::SessionCtx>,
 ) -> Response {
     let db = state.db.clone();
+    let config = state.config.clone();
     let session = ctx.data.clone();
     let result = tokio::task::spawn_blocking(move || -> soh_core::Result<bool> {
-        if auth::load_user(&db, &session)?.is_none() {
+        if auth::load_user_with_config(&db, &session, &config.raw, &config.session_secret)?.is_none() {
             return Ok(false);
         }
         if let Some(token) = session.get("local_session").and_then(Value::as_str) {

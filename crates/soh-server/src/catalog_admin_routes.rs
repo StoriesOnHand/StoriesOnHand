@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use soh_core::content_policy::ContentPolicies;
 use soh_core::video_web_routes::VideoWebRouteError;
@@ -433,28 +433,82 @@ pub async fn duplicates(
     .await
 }
 
-/// Metadata-only catalog seasons route; no provider or byte streaming.
+/// Metadata-only catalog seasons route; enriches missing TMDB seasons on demand.
 pub async fn seasons(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path(identity): Path<i64>,
 ) -> Response {
-    if let Err(response) = principal(&state, &ctx).await {
-        return response;
-    }
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let tmdb_key = crate::discover_routes::key(&state).await;
     let db = state.db.clone();
-    blocking(move || match db.read() {
-        Ok(conn) => match catalog_metadata(&conn, identity) {
-            Ok(Some(item)) if matches!(item.get("kind").and_then(Value::as_str), Some("tv" | "anime")) => {
-                let rows = item.get("seasonList").and_then(Value::as_array).cloned().unwrap_or_default();
-                Json(json!({"items":rows,"selection":Value::Null,"requestId":Value::Null,"ongoing":!matches!(item.get("status").and_then(Value::as_str),Some("Ended"|"Canceled"))})).into_response()
+    blocking(move || {
+        let mut conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let mut item = match catalog_metadata(&conn, identity) {
+            Ok(Some(item)) => item,
+            Ok(None) => return json_error(StatusCode::NOT_FOUND, "Search for this title again."),
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let tv = matches!(item.get("kind").and_then(Value::as_str), Some("tv" | "anime"));
+        if !tv {
+            return json_error(StatusCode::BAD_REQUEST, "Choose a TV show or anime.");
+        }
+        let missing = item.get("seasonList").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
+        if missing && !tmdb_key.is_empty() {
+            let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+            let hydrated = db.write(|c| Ok(soh_core::catalog_store::hydrate_video(c, identity, &catalog)));
+            match hydrated {
+                Ok(Ok(value)) => item = value,
+                Ok(Err(error)) => eprintln!("catalog seasons hydration failed id={identity} reason={error:?}"),
+                Err(_) => eprintln!("catalog seasons hydration write failed id={identity}"),
             }
-            Ok(Some(_)) => json_error(StatusCode::BAD_REQUEST, "Choose a TV show or anime."),
-            Ok(None) => json_error(StatusCode::NOT_FOUND, "Search for this title again."),
-            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
-        },
-        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
-    }).await
+            conn = match db.read() {
+                Ok(conn) => conn,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+        }
+        let raw = item.get("seasonList").and_then(Value::as_array).cloned().unwrap_or_default();
+        let request_id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' ORDER BY (edition='any') DESC,id DESC LIMIT 1",
+                params![user.id, identity],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        let selection: Option<Value> = request_id.and_then(|rid| {
+            conn.query_row("SELECT policy FROM request_tv_scope WHERE request_id=?", [rid], |row| row.get::<_, String>(0))
+                .optional().ok().flatten().and_then(|text| serde_json::from_str(&text).ok())
+        });
+        let rows: Vec<Value> = raw
+            .into_iter()
+            .map(|mut row| {
+                let number = row.get("number").and_then(Value::as_i64).unwrap_or(0);
+                let requested = selection
+                    .as_ref()
+                    .is_some_and(|policy| soh_core::seasons::whole_season(Some(policy), number));
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("requested".into(), json!(requested));
+                    map.entry("availableEpisodes".to_string()).or_insert(json!(0));
+                }
+                row
+            })
+            .collect();
+        Json(json!({
+            "items": rows,
+            "selection": selection,
+            "requestId": request_id,
+            "ongoing": !matches!(item.get("status").and_then(Value::as_str), Some("Ended" | "Canceled"))
+        }))
+        .into_response()
+    })
+    .await
 }
 
 /// Metadata-only illustrated-series chapter listing.
@@ -464,9 +518,10 @@ pub async fn chapters(
     Path(identity): Path<i64>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = principal(&state, &ctx).await {
-        return response;
-    }
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
     let page = match query
         .get("page")
         .map(|value| value.parse::<usize>())
@@ -485,7 +540,24 @@ pub async fn chapters(
                     "number":row.get("chapterNumber").or_else(|| row.get("number")).cloned().unwrap_or(Value::Null),
                     "name":row.get("name").cloned().unwrap_or(Value::Null)
                 })).collect();
-                Json(json!({"items":items,"total":all.len(),"page":page,"hasNext":page*50<all.len(),"source":item.get("provider"),"completeCatalog":false,"message":"All listed chapters are included when you add the series. New chapters stay monitored."})).into_response()
+                let request_id: Option<i64> = conn.query_row(
+                    "SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' ORDER BY (edition='any') DESC,id DESC LIMIT 1",
+                    params![user.id, identity], |row| row.get(0),
+                ).optional().unwrap_or(None);
+                let scope = request_id.and_then(|rid| soh_core::chapter_scope::get(&conn, rid).ok().flatten());
+                let native = item.get("nativeSource").is_some_and(Value::is_object);
+                let ranges = scope.as_ref().and_then(|policy| policy.get("ranges")).cloned().unwrap_or_else(|| json!([]));
+                let whole = request_id.is_some() && (!native || scope.is_none());
+                let protected = item.pointer("/nativeMigration/after").cloned().unwrap_or(Value::Null);
+                Json(json!({
+                    "items":items,"total":all.len(),"page":page,"hasNext":page*50<all.len(),
+                    "source":item.get("provider"),"completeCatalog":false,
+                    "requestId":request_id,
+                    "wholeSeries":whole,
+                    "chapterRanges":if native { ranges } else { Value::Null },
+                    "protectedThrough":protected,
+                    "message":"All listed chapters are included when you add the series. New chapters stay monitored."
+                })).into_response()
             }
             Ok(Some(_)) => json_error(StatusCode::BAD_REQUEST, "Choose an illustrated series."),
             Ok(None) => json_error(StatusCode::NOT_FOUND, "Search for this title again."),

@@ -186,6 +186,16 @@ fn request_item(
             owner.map(Value::String).unwrap_or(Value::Null),
         );
     }
+    let season_selection: Value = if has_table(conn, "request_tv_scope").unwrap_or(false) {
+        conn.query_row("SELECT policy FROM request_tv_scope WHERE request_id=?", [request_id], |row| row.get::<_, String>(0))
+            .optional().ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(Value::Null)
+    } else { Value::Null };
+    item.insert("seasonSelection".into(), season_selection);
+    let chapter_ranges: Value = if has_table(conn, "request_chapter_scope").unwrap_or(false) {
+        soh_core::chapter_scope::get(conn, request_id).ok().flatten()
+            .and_then(|policy| policy.get("ranges").cloned()).unwrap_or_else(|| json!([]))
+    } else { json!([]) };
+    item.insert("chapterRanges".into(), chapter_ranges);
     Ok(Some(Value::Object(item)))
 }
 
@@ -215,40 +225,138 @@ pub async fn create(
     if manual && !user.is_admin {
         return json_error(StatusCode::FORBIDDEN, "Only administrators can do that.");
     }
-    if body.get("options").is_some()
-        || body.get("chapterSelection").is_some()
-        || body.get("seasonSelection").is_some()
-    {
-        return json_error(
-            StatusCode::BAD_REQUEST,
-            "Advanced request options are not available in this build yet.",
-        );
-    }
+    let options = match body.get("options") {
+        None | Some(Value::Null) => None,
+        Some(value) if value.is_object() => Some(value.clone()),
+        Some(_) => return json_error(StatusCode::BAD_REQUEST, "Choose valid request options."),
+    };
+    let season_selection = match body.get("seasonSelection") {
+        None | Some(Value::Null) => None,
+        Some(value) if value.is_object() => Some(value.clone()),
+        Some(_) => return json_error(StatusCode::BAD_REQUEST, "Choose the seasons to request."),
+    };
+    let chapter_selection = match body.get("chapterSelection") {
+        None | Some(Value::Null) => None,
+        Some(value) if value.is_object() || value.as_str() == Some("all") => Some(value.clone()),
+        Some(_) => return json_error(StatusCode::BAD_REQUEST, "Choose the first and last chapter to monitor."),
+    };
     let variant = body
         .get("variant")
         .and_then(Value::as_str)
         .unwrap_or("standard")
         .to_string();
+    let edition = options
+        .as_ref()
+        .and_then(|value| value.get("edition"))
+        .and_then(Value::as_str)
+        .or_else(|| body.get("edition").and_then(Value::as_str))
+        .unwrap_or("any")
+        .to_string();
+    let db_path = state.config.database_path();
+    let tmdb_key = if season_selection.is_some() {
+        crate::discover_routes::key(&state).await
+    } else {
+        String::new()
+    };
     let db = state.db.clone();
     wait(move || {
-        {
+        let kind: String = {
             let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-            let exists = conn.query_row("SELECT 1 FROM catalog WHERE id=?", [catalog_id], |_| Ok(()))
+            let kind: Option<String> = conn.query_row("SELECT kind FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
                 .optional().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-            if exists.is_none() {
+            let Some(kind) = kind else {
                 return Err(json_error(StatusCode::NOT_FOUND, "Search for this title again."));
+            };
+            kind
+        };
+        if season_selection.is_some() && !matches!(kind.as_str(), "tv" | "anime") {
+            return Err(json_error(StatusCode::BAD_REQUEST, "Season choices are only available for shows."));
+        }
+        if season_selection.is_some() && !tmdb_key.is_empty() {
+            let missing = {
+                let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+                let raw: Option<String> = conn.query_row("SELECT metadata FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+                    .optional().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+                raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|item| item.get("seasonList").and_then(Value::as_array).map(|rows| rows.is_empty()))
+                    .unwrap_or(true)
+            };
+            if missing {
+                let catalog = soh_core::catalog::Catalog::new(tmdb_key.clone());
+                let hydrated = db.write(|conn| Ok(soh_core::catalog_store::hydrate_video(conn, catalog_id, &catalog)));
+                if let Ok(Err(_)) = hydrated {
+                    return Err(json_error(StatusCode::SERVICE_UNAVAILABLE, "Season information is temporarily unavailable. Try again shortly."));
+                }
             }
         }
-        let request_id = {
+        let validated_season = if let Some(selection) = &season_selection {
+            let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let raw: String = conn.query_row("SELECT metadata FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let item: Value = serde_json::from_str(&raw).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let page_item = item.clone();
+            let page_key = tmdb_key.clone();
+            let episode_page = move |season: i64, page: i64| -> Result<Value, String> {
+                let mut numbers: Vec<i64> = page_item
+                    .get("episodes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row.get("season").or_else(|| row.get("seasonNumber")).and_then(Value::as_i64) == Some(season))
+                    .filter_map(|row| row.get("number").and_then(Value::as_i64))
+                    .collect();
+                if numbers.is_empty() && !page_key.is_empty() {
+                    let provider_id = page_item.get("providerId").and_then(Value::as_str).and_then(|v| v.parse::<i64>().ok())
+                        .ok_or_else(|| "Episode information is unavailable.".to_string())?;
+                    let catalog = soh_core::catalog::Catalog::new(page_key.clone());
+                    let rows = catalog.season_episodes(provider_id, season)
+                        .map_err(|_| "Episode information is unavailable.".to_string())?;
+                    numbers = rows.iter().filter_map(|row| row.get("number").and_then(Value::as_i64)).collect();
+                }
+                numbers.sort_unstable();
+                numbers.dedup();
+                let per_page = 50usize;
+                let start = ((page - 1).max(0) as usize).saturating_mul(per_page);
+                let items: Vec<Value> = numbers.into_iter().skip(start).take(per_page).map(|number| json!({"number": number})).collect();
+                if items.is_empty() {
+                    return Err("Choose a listed episode page.".to_string());
+                }
+                Ok(json!({"season": season, "page": page, "items": items}))
+            };
+            let policy = soh_core::seasons::SeasonRequests::validate(selection, &item, Some(episode_page))
+                .map_err(|message| json_error(StatusCode::BAD_REQUEST, &message))?;
+            Some(policy)
+        } else {
+            None
+        };
+        let (request_id, existing_request) = {
             // `Library::request` owns its transaction, so use a pooled connection
             // directly rather than nesting it inside `Db::write`'s transaction.
             let conn = db
                 .read()
                 .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-            Library::new(&conn)
-                .request(&actor, catalog_id, &variant, "any", None, None)
-                .map_err(library_response)?
+            let existing: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?)",
+                params![actor.id, catalog_id, variant, edition],
+                |row| row.get(0),
+            ).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let id = Library::new(&conn)
+                .request(&actor, catalog_id, &variant, &edition, options.as_ref(), chapter_selection.as_ref())
+                .map_err(library_response)?;
+            (id, existing)
         };
+        if let Some(policy) = validated_season {
+            let storage = Connection::open(&db_path)
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let seasons = soh_core::seasons::SeasonRequests::new(storage)
+                .map_err(|message| json_error(StatusCode::INTERNAL_SERVER_ERROR, &message))?;
+            let merged = seasons
+                .merge(request_id, &policy, existing_request)
+                .map_err(|message| json_error(StatusCode::BAD_REQUEST, &message))?;
+            seasons
+                .store(request_id, &merged)
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        }
         db.write(|conn| {
             if has_table(conn, "request_state")? {
                 conn.execute(

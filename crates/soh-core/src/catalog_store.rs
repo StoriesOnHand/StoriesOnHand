@@ -1,7 +1,7 @@
 //! Persist normalized catalog items and attach their `catalogId`.
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Upsert one normalized provider item into `catalog` and return its row id.
 ///
@@ -90,4 +90,59 @@ mod tests {
         assert_eq!(meta["year"], "2024");
         assert_eq!(meta["title"], "A2");
     }
+}
+
+/// Enrich a stored TMDB video title with full provider details the first time
+/// it is opened. Returns the current (possibly unchanged) metadata.
+pub fn hydrate_video(
+    conn: &Connection,
+    catalog_id: i64,
+    catalog: &crate::catalog::Catalog,
+) -> Result<Value, crate::catalog::CatalogError> {
+    let row: Option<(String, String, String, String)> = conn
+        .query_row(
+            "SELECT kind, provider, provider_id, metadata FROM catalog WHERE id=?",
+            params![catalog_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|_| crate::catalog::CatalogError::InvalidResponse)?;
+    let Some((kind, provider, provider_id, raw)) = row else {
+        return Err(crate::catalog::CatalogError::InvalidResponse);
+    };
+    let mut metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+    if provider != "tmdb" || !matches!(kind.as_str(), "movie" | "tv" | "anime") {
+        return Ok(metadata);
+    }
+    let Ok(identity) = provider_id.parse::<i64>() else {
+        return Ok(metadata);
+    };
+    let seasons_missing = matches!(kind.as_str(), "tv" | "anime")
+        && metadata
+            .get("seasonList")
+            .and_then(Value::as_array)
+            .is_none_or(|rows| rows.is_empty());
+    let hydrated = metadata
+        .get("detailsHydrated")
+        .and_then(Value::as_bool)
+        == Some(true);
+    if hydrated && !seasons_missing {
+        return Ok(metadata);
+    }
+    let media = if kind == "movie" { "movie" } else { "tv" };
+    let Some(detail) = catalog.video_detail(media, identity)? else {
+        return Ok(metadata);
+    };
+    if let (Some(existing), Some(fresh)) = (metadata.as_object_mut(), detail.as_object()) {
+        for (key, value) in fresh {
+            existing.insert(key.clone(), value.clone());
+        }
+        existing.insert("detailsHydrated".into(), json!(true));
+    }
+    conn.execute(
+        "UPDATE catalog SET metadata=? WHERE id=?",
+        params![metadata.to_string(), catalog_id],
+    )
+    .map_err(|_| crate::catalog::CatalogError::InvalidResponse)?;
+    Ok(metadata)
 }

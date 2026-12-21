@@ -262,6 +262,27 @@ pub fn delete_media_session(db: &Db, proof: &str) -> Result<()> {
 /// Resolve the signed-in user from a decoded session map, following
 /// `load_user()` in `app.py`. Returns `None` when the session must be cleared.
 pub fn load_user(db: &Db, session: &Map<String, Value>) -> Result<Option<User>> {
+    load_user_inner(db, session, None)
+}
+
+/// Resolve the signed-in user with live media-provider revalidation. Stale
+/// Plex/Emby/Jellyfin proofs (older than 300 s) are checked against the
+/// configured provider; rejection revokes the proof, temporary outages return
+/// an error without silently signing the user out.
+pub fn load_user_with_config(
+    db: &Db,
+    session: &Map<String, Value>,
+    config: &Value,
+    secret: &str,
+) -> Result<Option<User>> {
+    load_user_inner(db, session, Some((config, secret)))
+}
+
+fn load_user_inner(
+    db: &Db,
+    session: &Map<String, Value>,
+    media: Option<(&Value, &str)>,
+) -> Result<Option<User>> {
     let Some(identity) = session.get("user_id").and_then(Value::as_i64) else {
         return Ok(None);
     };
@@ -272,13 +293,28 @@ pub fn load_user(db: &Db, session: &Map<String, Value>) -> Result<Option<User>> 
     let Some(user) = user else { return Ok(None) };
 
     if let Some(proof) = session.get("media_session").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        // Media-server proofs are revalidated against the provider every 300 s.
-        // Provider revalidation is not implemented yet in the Rust server, so a
-        // stale proof is treated like a rejected one (session cleared).
         let conn = db.read()?;
         if !has_table(&conn, "media_auth_session")? {
             return Ok(None);
         }
+        if let Some((config, secret)) = media {
+            let sessions = crate::web_core_misc::MediaSessions::new(&conn, secret)
+                .map_err(|e| crate::Error::Invalid(e.to_string()))?;
+            let auth = crate::web_core_misc::MediaAuth::new(config)
+                .map_err(|e| crate::Error::Invalid(e.to_string()))?;
+            return match crate::web_core_misc::validate_media_session(
+                &sessions,
+                &auth,
+                proof,
+                identity,
+            ) {
+                Ok(Some(_)) => Ok(Some(user)),
+                Ok(None) => Ok(None),
+                Err(error) => Err(crate::Error::Invalid(error.to_string())),
+            };
+        }
+        // Without configuration (low-level callers), honour the cached check
+        // timestamp rather than contacting a provider.
         let row: Option<(f64, f64)> = conn
             .query_row(
                 "SELECT checked, expires FROM media_auth_session WHERE id=? AND user_id=? AND expires>?",

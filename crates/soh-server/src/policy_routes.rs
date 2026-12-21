@@ -688,9 +688,7 @@ pub async fn save_profile_default(
     .await
 }
 
-/// `POST /api/admin/users/<identity>/content-policy`. Reader-library grants are
-/// handled by the reader accounts module; until that lands, requests carrying
-/// `readerLibraries` are refused rather than silently dropped.
+/// `POST /api/admin/users/<identity>/content-policy` with reader-library grants.
 pub async fn save_content_policy(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -702,6 +700,9 @@ pub async fn save_content_policy(
         Err(r) => return r,
     };
     let mut body = parse_body(&body);
+    let grants = body.as_object_mut().and_then(|map| map.remove("readerLibraries"));
+    let reader_transport = state.reader_transport.clone();
+    let config_raw = crate::reader_routes::effective_config(&state).await;
     let db = state.db.clone();
     wait(&state, move || {
         let exists: Option<i64> = {
@@ -713,19 +714,13 @@ pub async fn save_content_policy(
         if exists.is_none() {
             return Err(json_error(StatusCode::NOT_FOUND, "User not found."));
         }
-        if let Some(map) = body.as_object_mut() {
-            if map.remove("readerLibraries").is_some() {
-                return Err(json_error(
-                    StatusCode::BAD_REQUEST,
-                    "Reader libraries are not available in this build yet.",
-                ));
-            }
-        }
         let outcome = db.write(|conn| {
-            let mut policies = ContentPolicies::new(conn).map_err(Error::Invalid)?;
-            let saved = policies
-                .save(identity, &body)
-                .map_err(Error::Invalid)?;
+            let accounts = soh_core::reader_accounts::ReaderAccounts::new(&config_raw, conn, reader_transport.as_ref())
+                .map_err(|e| Error::Invalid(format!("__RD:{}:{}", e.status(), e.message())))?;
+            let actor = soh_core::reader_accounts::ReaderActor { id: admin.id, is_admin: admin.is_admin };
+            let saved = accounts
+                .update_policy(&actor, identity, &body, grants.as_ref())
+                .map_err(|e| Error::Invalid(format!("__RD:{}:{}", e.status(), e.message())))?;
             soh_core::admin::audit(conn, admin.id, "content-policy-updated", json!({"userId": identity}))?;
             Ok(saved)
         });
@@ -736,6 +731,11 @@ pub async fn save_content_policy(
                 "message": "Content settings saved. They apply to discovery, requests and files."
             }))
             .into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__RD:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Content settings could not be saved."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
             Err(Error::Invalid(m)) => Err(json_error(StatusCode::BAD_REQUEST, &m)),
             Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
         }

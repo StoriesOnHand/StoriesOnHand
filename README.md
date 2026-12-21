@@ -1,7 +1,7 @@
 # Stories on Hand — Rust
 
 Compatibility-preserving Rust implementation of the Stories on Hand media
-suite backend. The existing frontend (`assets/`) is served unchanged, and the
+suite backend. The frontend lives in `assets/`, and the
 server runs directly against the existing SQLite database, encrypted secret
 stores, session cookies and configuration — no data migration is required.
 
@@ -41,12 +41,32 @@ cargo build --release -p soh-server
 bash scripts/smoke.sh       # synthetic DB smoke test on 127.0.0.1:18731
 ```
 
-## Run
+## Quick start (Docker Compose)
+
+A fresh install needs only Docker and this repository:
+
+```sh
+docker compose up -d --build
+docker compose exec storiesonhand cat /data/setup-code.txt
+```
+
+Open <http://localhost:18187>, paste the one-time code, and create the
+administrator account. The server restarts once after the account is created
+and continues into the setup checklist. The screen is also served for `/` and
+`/setup` until the first administrator exists.
+
+Existing installations keep their own configuration and data: point
+`STORIESONHAND_CONFIG` and the `/config`, `/data` mounts at them, and the
+first-run flow is skipped because configuration already exists.
+
+## Run without Docker
 
 ```sh
 SOH_CONFIG=/config/settings.json SOH_ASSETS_DIR=assets SOH_BIND=0.0.0.0:8080 ./target/release/soh-server
 ```
 
-The server refuses to start if the database is missing or has no
-`schema_version` row, so it can never silently create a fresh schema over
-existing data.
+If the configuration file is missing, the server enters first-run mode and
+creates a bootstrap configuration plus `setup-code.txt` in `SOH_DATA_DIR`
+(default `/data`). With an existing configuration it refuses to start if the
+database is missing or has no `schema_version` row, so it never silently
+replaces existing data.

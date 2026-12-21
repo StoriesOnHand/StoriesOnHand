@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use url::Url;
 
+use crate::auth::now_secs;
 use crate::catalog_tags::{tmdb_fields, video_destination};
 
 pub const VIDEO_KINDS: [&str; 3] = ["movie", "tv", "anime"];
@@ -279,6 +280,232 @@ impl Catalog {
             );
         }
         Ok(normalize_video(&row, Some(media)))
+    }
+
+    /// Full TMDB details for a movie or TV/anime title, normalized for the app.
+    pub fn video_detail(&self, media: &str, identity: i64) -> Result<Option<Value>, CatalogError> {
+        if !matches!(media, "movie" | "tv") || identity < 1 {
+            return Err(CatalogError::InvalidKind);
+        }
+        let mut row = self.tmdb(
+            &format!("{media}/{identity}"),
+            &[(
+                "append_to_response",
+                "credits,keywords,videos,release_dates,content_ratings".to_string(),
+            )],
+        )?;
+        if row.get("genre_ids").is_none() {
+            row["genre_ids"] = Value::Array(
+                row.get("genres")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|genre| genre.get("id").cloned())
+                    .collect(),
+            );
+        }
+        let Some(mut item) = normalize_video(&row, Some(media)) else {
+            return Ok(None);
+        };
+        {
+            let map = item.as_object_mut().expect("normalized video object");
+            if let Some(genres) = row.get("genres").and_then(Value::as_array) {
+                map.insert(
+                    "genres".into(),
+                    json!(genres
+                        .iter()
+                        .filter_map(|genre| genre.get("name").and_then(Value::as_str))
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()),
+                );
+            }
+            let cast: Vec<Value> = row
+                .pointer("/credits/cast")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(16)
+                .filter_map(|person| {
+                    let id = person.get("id").and_then(Value::as_i64)?;
+                    let name = person.get("name").and_then(Value::as_str)?;
+                    let character = person
+                        .get("character")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let image = person
+                        .get("profile_path")
+                        .and_then(Value::as_str)
+                        .map(|path| format!("https://image.tmdb.org/t/p/w185{path}"));
+                    Some(json!({"id": id, "name": name, "character": character, "image": image}))
+                })
+                .collect();
+            map.insert("cast".into(), json!(cast));
+            match row.get("belongs_to_collection").filter(|value| value.is_object()) {
+                Some(collection) => {
+                    map.insert(
+                        "movieCollection".into(),
+                        json!({
+                            "id": collection.get("id").cloned().unwrap_or(Value::Null),
+                            "name": collection.get("name").cloned().unwrap_or(Value::Null),
+                            "cover": collection.get("poster_path").and_then(Value::as_str)
+                                .map(|path| format!("https://image.tmdb.org/t/p/w342{path}"))
+                        }),
+                    );
+                }
+                None => {
+                    map.insert("movieCollection".into(), Value::Null);
+                }
+            }
+            if media == "tv" {
+                map.insert(
+                    "seasons".into(),
+                    json!(row.get("number_of_seasons").and_then(Value::as_i64).unwrap_or(0)),
+                );
+                let season_list: Vec<Value> = row
+                    .get("seasons")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|season| {
+                        let number = season.get("season_number").and_then(Value::as_i64)?;
+                        Some(json!({
+                            "number": number,
+                            "name": season.get("name").and_then(Value::as_str).unwrap_or(""),
+                            "episodeCount": season.get("episode_count").and_then(Value::as_i64).unwrap_or(0),
+                            "airDate": season.get("air_date").and_then(Value::as_str).unwrap_or(""),
+                            "description": plain(season.get("overview").and_then(Value::as_str).unwrap_or("")),
+                            "cover": season.get("poster_path").and_then(Value::as_str)
+                                .map(|path| format!("https://image.tmdb.org/t/p/w185{path}"))
+                        }))
+                    })
+                    .collect();
+                map.insert("seasonList".into(), json!(season_list));
+                let runtime = row
+                    .get("episode_run_time")
+                    .and_then(Value::as_array)
+                    .and_then(|values| values.first())
+                    .and_then(Value::as_i64);
+                map.insert("runtime".into(), json!(runtime));
+            } else {
+                map.insert("seasons".into(), Value::Null);
+                map.insert("seasonList".into(), json!([]));
+                map.insert(
+                    "runtime".into(),
+                    json!(row.get("runtime").and_then(Value::as_i64)),
+                );
+            }
+            map.insert("status".into(), row.get("status").cloned().unwrap_or(Value::Null));
+            map.insert(
+                "tagline".into(),
+                json!(plain(row.get("tagline").and_then(Value::as_str).unwrap_or(""))),
+            );
+            let date = row
+                .get("release_date")
+                .or_else(|| row.get("first_air_date"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let year: String = date.chars().take(4).collect();
+            map.insert(
+                "originalYear".into(),
+                if year.is_empty() { Value::Null } else { json!(year) },
+            );
+            map.insert(
+                "releaseYears".into(),
+                if year.is_empty() { json!([]) } else { json!([year]) },
+            );
+            let trailer = row
+                .pointer("/videos/results")
+                .and_then(Value::as_array)
+                .and_then(|videos| {
+                    videos
+                        .iter()
+                        .filter(|video| {
+                            video.get("site").and_then(Value::as_str) == Some("YouTube")
+                                && matches!(
+                                    video.get("type").and_then(Value::as_str),
+                                    Some("Trailer" | "Teaser")
+                                )
+                        })
+                        .min_by_key(|video| {
+                            if video.get("type").and_then(Value::as_str) == Some("Trailer") {
+                                0
+                            } else {
+                                1
+                            }
+                        })
+                        .and_then(|video| video.get("key").and_then(Value::as_str))
+                        .map(|key| format!("https://www.youtube.com/watch?v={key}"))
+                });
+            map.insert(
+                "trailer".into(),
+                trailer.map(Value::String).unwrap_or(Value::Null),
+            );
+            let certification: Option<String> = if media == "tv" {
+                row.pointer("/content_ratings/results")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| {
+                        rows.iter()
+                            .find(|row| row.get("iso_3166_1").and_then(Value::as_str) == Some("US"))
+                            .and_then(|row| row.get("rating").and_then(Value::as_str))
+                            .filter(|rating| !rating.is_empty())
+                    })
+                    .map(str::to_string)
+            } else {
+                row.pointer("/release_dates/results")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| {
+                        rows.iter()
+                            .find(|row| row.get("iso_3166_1").and_then(Value::as_str) == Some("US"))
+                            .and_then(|row| row.get("release_dates").and_then(Value::as_array))
+                            .and_then(|dates| {
+                                dates
+                                    .iter()
+                                    .filter_map(|date| {
+                                        date.get("certification").and_then(Value::as_str)
+                                    })
+                                    .find(|rating| !rating.is_empty())
+                            })
+                    })
+                    .map(str::to_string)
+            };
+            let us_ratings: Vec<String> = certification.iter().cloned().collect();
+            map.insert(
+                "certification".into(),
+                certification.map(Value::String).unwrap_or(Value::Null),
+            );
+            map.insert("usRatings".into(), json!(us_ratings));
+            map.insert("usRatingChecked".into(), json!(true));
+            map.insert("usRatingCheckedAt".into(), json!(now_secs()));
+        }
+        let item = tmdb_fields(&item, &row, true);
+        Ok(Some(item))
+    }
+
+    /// Episodes for one TMDB season, normalized for pickers and request validation.
+    pub fn season_episodes(&self, identity: i64, season: i64) -> Result<Vec<Value>, CatalogError> {
+        if identity < 1 || !(0..=1000).contains(&season) {
+            return Err(CatalogError::InvalidKind);
+        }
+        let row = self.tmdb(&format!("tv/{identity}/season/{season}"), &[])?;
+        Ok(row
+            .get("episodes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|episode| {
+                let number = episode.get("episode_number").and_then(Value::as_i64)?;
+                Some(json!({
+                    "season": season,
+                    "number": number,
+                    "name": episode.get("name").and_then(Value::as_str).unwrap_or(""),
+                    "airDate": episode.get("air_date").and_then(Value::as_str).unwrap_or(""),
+                    "description": plain(episode.get("overview").and_then(Value::as_str).unwrap_or("")),
+                    "runtime": episode.get("runtime").and_then(Value::as_i64),
+                    "still": episode.get("still_path").and_then(Value::as_str)
+                        .map(|path| format!("https://image.tmdb.org/t/p/w300{path}"))
+                }))
+            })
+            .collect())
     }
 
     pub fn person_credits(&self, identity: i64, page: usize) -> Result<Value, CatalogError> {

@@ -52,6 +52,9 @@ async fn run() -> Result<(), String> {
     let config_path = std::env::var("SOH_CONFIG")
         .or_else(|_| std::env::var("STORIESONHAND_CONFIG"))
         .unwrap_or_else(|_| DEFAULT_CONFIG.to_string());
+    if !std::path::Path::new(&config_path).is_file() {
+        bootstrap_first_run(&config_path)?;
+    }
     let config = Config::load(&config_path).map_err(|e| e.to_string())?;
     let assets_dir = std::env::var("SOH_ASSETS_DIR")
         .map(PathBuf::from)
@@ -70,15 +73,28 @@ async fn run() -> Result<(), String> {
         ));
     }
 
+    let setup_required = config
+        .raw
+        .get("setup_required")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
     let db_path = config.database_path();
-    if !db_path.is_file() {
+    if !db_path.is_file() && !setup_required {
         return Err(format!(
             "database {} does not exist; refusing to create a fresh schema (restore or point SOH_DATA_DIR at existing data)",
             db_path.display()
         ));
     }
     let db = Db::open(&db_path).map_err(|e| e.to_string())?;
-    let version = db.schema_version().map_err(|e| e.to_string())?;
+    let mut version = db.schema_version().map_err(|e| e.to_string())?;
+    if version == 0 && setup_required {
+        version = db
+            .write(|conn| {
+                soh_core::schema::initialize_full(conn).map_err(soh_core::Error::from)
+            })
+            .map_err(|e| e.to_string())?;
+        tracing::info!(schema_version = version, "initialized fresh database for first-run setup");
+    }
     if version == 0 {
         return Err(format!(
             "{} has no schema_version row; is it a Stories on Hand database?",
@@ -123,6 +139,77 @@ async fn run() -> Result<(), String> {
     workers.shutdown().await;
     serve_result.map_err(|e| e.to_string())?;
     tracing::info!("shutdown complete");
+    Ok(())
+}
+
+/// Create the pre-configuration settings file and one-time setup code for a
+/// brand-new installation. Existing installations (configuration present) are
+/// never modified here.
+fn bootstrap_first_run(config_path: &str) -> Result<(), String> {
+    let data_dir = std::env::var("SOH_DATA_DIR")
+        .or_else(|_| std::env::var("STORIESONHAND_DATA_DIR"))
+        .unwrap_or_else(|_| "/data".to_string());
+    let data_dir_path = PathBuf::from(&data_dir);
+    if data_dir_path.join("settings.json").is_file() {
+        return Err(format!(
+            "{} contains settings.json but no configuration exists at {config_path}; set SOH_CONFIG to that file instead of starting fresh",
+            data_dir_path.display()
+        ));
+    }
+    soh_core::onboarding_ext::FirstRunState::open(&data_dir_path)
+        .map_err(|e| format!("cannot prepare first-run setup in {}: {e}", data_dir_path.display()))?;
+    let public_url = std::env::var("SOH_PUBLIC_URL")
+        .or_else(|_| std::env::var("STORIESONHAND_PUBLIC_URL"))
+        .unwrap_or_else(|_| "http://localhost:18187".to_string());
+    let public_url = public_url.trim().trim_end_matches('/').to_string();
+    let parsed = url::Url::parse(&public_url)
+        .map_err(|_| "SOH_PUBLIC_URL must be a valid http(s) URL".to_string())?;
+    let local = parsed.scheme() == "http"
+        && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1"));
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || (parsed.scheme() != "https" && !local)
+    {
+        return Err("SOH_PUBLIC_URL must use HTTPS, or HTTP on localhost only".to_string());
+    }
+    let settings = serde_json::json!({
+        "public_url": public_url,
+        "data_dir": data_dir,
+        "session_secret": soh_core::auth::url_token(48),
+        "owner": {"username": "", "password_hash": ""},
+        "setup_required": true,
+        "media_providers": {},
+        "user_directory": {},
+        "services": {},
+        "download_clients": {},
+        "planned_folders": [],
+        "engine": {
+            "configured": true,
+            "test_library": "/testing",
+            "existing_root": "/library",
+            "downloads_root": "/downloads",
+            "library_root": "/library",
+            "import_mode": "isolated"
+        },
+        "library_inventory": {
+            "enabled": true,
+            "path_mappings": {},
+            "reading_roots": [],
+            "interval_seconds": 600
+        }
+    });
+    soh_core::web_core_misc::write_bootstrap_config(std::path::Path::new(config_path), &settings)
+        .map_err(|e| format!("cannot create first-run configuration at {config_path}: {e}"))?;
+    tracing::info!(
+        config = %config_path,
+        data_dir = %data_dir,
+        "first-run setup required; the one-time code is in {}/setup-code.txt",
+        data_dir
+    );
     Ok(())
 }
 

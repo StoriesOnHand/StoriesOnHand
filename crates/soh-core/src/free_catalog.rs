@@ -200,7 +200,7 @@ impl<'a> FreeCatalog<'a> {
             .append_pair("query", query)
             .append_pair("page", &page.to_string());
         let body = self.get(url)?;
-        let doc = roxmltree::Document::parse(&body).map_err(|_| unavailable())?;
+        let doc = parse_standard(&body)?;
         let rows = standard_books(&doc);
         let more = doc.descendants().any(|n| {
             n.is_element() && n.tag_name().name() == "a" && n.attribute("rel") == Some("next")
@@ -334,7 +334,7 @@ impl<'a> FreeCatalog<'a> {
             }
             let path = format!("/ebooks/{slug}");
             let body = self.get(Url::parse(&format!("{STANDARD}{path}")).unwrap())?;
-            let doc = roxmltree::Document::parse(&body).map_err(|_| unavailable())?;
+            let doc = parse_standard(&body)?;
             let rows = standard_books(&doc)
                 .into_iter()
                 .filter(|v| v["id"] == identity)
@@ -641,6 +641,17 @@ fn node_text(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
         .filter_map(|child| child.text().filter(|_| child.is_text()))
         .collect::<String>()
+}
+
+fn parse_standard(body: &str) -> Result<roxmltree::Document<'_>, FreeCatalogError> {
+    roxmltree::Document::parse_with_options(
+        body,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| unavailable())
 }
 
 fn standard_books(doc: &roxmltree::Document<'_>) -> Vec<Value> {

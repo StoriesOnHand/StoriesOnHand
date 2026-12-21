@@ -663,7 +663,7 @@ fn account_id(body: &Value) -> Result<Option<i64>, Response> {
     }
 }
 
-async fn effective_config(state: &Arc<AppState>) -> Value {
+pub(crate) async fn effective_config(state: &Arc<AppState>) -> Value {
     state.connections.lock().await.raw_config()
 }
 async fn run_reader(

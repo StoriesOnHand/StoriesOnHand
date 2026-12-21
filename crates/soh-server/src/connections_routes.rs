@@ -37,8 +37,11 @@ fn error_response(error: Error) -> Response {
 
 async fn administrator(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
     let db = state.db.clone();
+    let config = state.config.clone();
     let data = ctx.data.clone();
-    let result = tokio::task::spawn_blocking(move || auth::load_user(&db, &data))
+    let result = tokio::task::spawn_blocking(move || {
+        auth::load_user_with_config(&db, &data, &config.raw, &config.session_secret)
+    })
         .await
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
     let user = match result {

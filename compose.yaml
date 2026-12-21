@@ -1,0 +1,54 @@
+# Stories on Hand — one-command local installation.
+#
+#   docker compose up -d --build
+#   docker compose exec storiesonhand cat /data/setup-code.txt
+#   open http://localhost:18187
+#
+# The first visit shows the first-run page. Enter the one-time code printed by
+# the command above, choose the administrator username and password, and the
+# app restarts once into the setup checklist.
+#
+# Data lives in named volumes so no host directory ownership setup is needed.
+# To use host paths instead (and for media folders), replace the named volumes
+# with bind mounts and make sure they are writable by uid 1000:
+#   ./config:/config   ./data:/data   ./testing:/testing
+#   /path/to/library:/library   /path/to/downloads:/downloads
+# Access from other devices through HTTPS: set SOH_PUBLIC_URL and bind 8080 to
+# your HTTPS reverse proxy instead of 127.0.0.1.
+
+services:
+  storiesonhand:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: storiesonhand:local
+    container_name: storiesonhand-local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18187:8080"
+    environment:
+      STORIESONHAND_CONFIG: /config/settings.json
+      SOH_SETUP_RESTART: "1"
+      SOH_PUBLIC_URL: ${SOH_PUBLIC_URL:-http://localhost:18187}
+    volumes:
+      - config:/config
+      - data:/data
+      - testing:/testing
+      # - /srv/media/library:/library
+      # - /srv/media/downloads:/downloads
+      # - /srv/media/existing:/existing:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+
+volumes:
+  config:
+  data:
+  testing:
