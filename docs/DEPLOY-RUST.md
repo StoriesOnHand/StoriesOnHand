@@ -25,14 +25,14 @@ Healthcheck uses `soh-server --healthcheck` (raw TCP GET /health).
 | variable | default | note |
 | --- | --- | --- |
 | `STORIESONHAND_CONFIG` / `SOH_CONFIG` | `/config/settings.json` | same file the Python image reads |
-| `SOH_BIND` | `0.0.0.0:8080` | compose maps `192.168.50.96:18187:8080` |
+| `SOH_BIND` | `0.0.0.0:8080` | compose maps `<nas-host>:18187:8080` |
 | `SOH_ASSETS_DIR` | `/app/assets` if present, else `assets` | SPA built from the existing frontend |
 | `STORIESONHAND_VERSION`, `STORIESONHAND_REVISION` | `development`, `unknown` | surfaced in version endpoints |
 
 ## Verification sequence
 
 1. Build the image on the NAS and tag it separately (`storiesonhand-rust:local`).
-2. Start a candidate container on a spare port (`192.168.50.96:18188:8080`)
+2. Start a candidate container on a spare port (`<nas-host>:18188:8080`)
    with the production `/config` read-only and a **temporary copy** of `/data`,
    same library mounts.
 3. Check `/health` 200, `/` serves the SPA, `/api/session` returns the expected
