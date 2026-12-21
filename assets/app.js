@@ -212,19 +212,19 @@ function navLink(view, label, glyph) {
 function renderNavigation() {
   const readerApps=hasReading()?(state.readingLibraries||[]).filter(r=>r.provider!=='audiobookshelf'):[];
   const previousGroup=$('#sidebar .sidebar-group[open]')?.dataset.sidebarGroup;
-  const selectedGroup=['calendar','wanted','issues','lists','backups','library-tools'].includes(state.view)?'tools':['movie','tv','anime'].includes(state.kind)&&['browse','charts'].includes(state.view)?'watch':['book','audiobook','manga','manhwa','comic','webtoon'].includes(state.kind)&&['browse','charts'].includes(state.view)?'read':previousGroup;
+  const selectedGroup=['calendar','wanted','issues','lists','backups','library-tools'].includes(state.view)?'tools':['movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon'].includes(state.kind)&&['browse','charts'].includes(state.view)?'browse':previousGroup;
   const readerLinks=readerApps.length?'<div class="sidebar-reader-links"><small>Reading apps</small>'+readerApps.map(r=>`<a class="nav-link reader-shortcut" aria-label="Open ${escape(r.name)}" title="Open ${escape(r.name)}" href="${escape(r.url)}" target="_blank" rel="noopener noreferrer">${icon('library')}<span>${escape(r.name)}</span><span aria-hidden="true">↗</span></a>`).join('')+'</div>':'';
-  const group=(key,title,glyph,body)=>!body&&key!=='tools'?'':`<details class="sidebar-group" name="sidebar-sections" data-sidebar-group="${key}" ${selectedGroup===key?'open':''}><summary>${icon(glyph)}<span>${title}</span><span class="sidebar-group-chevron" aria-hidden="true">›</span></summary><div class="sidebar-group-links ${key==='read'?'sidebar-reading-grid':''}" ${key==='tools'?'data-sidebar-tools':''}>${body}</div></details>`;
+  const group=(key,title,glyph,body)=>!body&&key!=='tools'?'':`<details class="sidebar-group" name="sidebar-sections" data-sidebar-group="${key}" ${selectedGroup===key?'open':''}><summary>${icon(glyph)}<span>${title}</span><span class="sidebar-group-chevron" aria-hidden="true">›</span></summary><div class="sidebar-group-links ${key==='browse'?'sidebar-browse-grid':''}" ${key==='tools'?'data-sidebar-tools':''}>${body}</div></details>`;
   const watchLinks=['movie','tv','anime'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind==='movie'?'movie':kind==='tv'?'tv':'spark')).join('');
   const readLinks=['book','audiobook','manga','manhwa','comic','webtoon'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind)).join('');
-  $('#sidebar').innerHTML = `<p class="nav-section">Stories</p>`+
+  $('#sidebar').innerHTML =
     navLink('home','Discover','spark')+
-    group('watch','Watch','movie',watchLinks)+
-    group('read','Read & listen','book',readLinks+readerLinks)+
     navLink('requests','Requests','requests')+
     navLink('library','My library','library')+
     navLink('watchlist','Watchlist','book')+
     (hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'')+
+    `<div class="nav-divider"></div>`+
+    group('browse','Browse all','movie',watchLinks+readLinks+readerLinks)+
     `<div class="nav-divider"></div><p class="nav-section">Manage</p>`+
     (state.user?.admin?navLink('activity','Activity','cloud'):'')+
     navLink('issues','Issues','shield')+
