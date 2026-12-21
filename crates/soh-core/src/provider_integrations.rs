@@ -25,6 +25,14 @@ pub enum TypedError {
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("{0}")]
+    Unprocessable(String),
+    #[error("{0}")]
+    RateLimited(String),
+    #[error("{0}")]
     Unavailable(String),
     #[error("{0}")]
     Internal(String),
@@ -34,13 +42,24 @@ impl TypedError {
         match self {
             Self::Invalid(_) => 400,
             Self::Forbidden(_) => 403,
+            Self::NotFound(_) => 404,
+            Self::Conflict(_) => 409,
+            Self::Unprocessable(_) => 422,
+            Self::RateLimited(_) => 429,
             Self::Unavailable(_) => 503,
             Self::Internal(_) => 500,
         }
     }
     pub fn message(&self) -> &str {
         match self {
-            Self::Invalid(v) | Self::Forbidden(v) | Self::Unavailable(v) | Self::Internal(v) => v,
+            Self::Invalid(v)
+            | Self::Forbidden(v)
+            | Self::NotFound(v)
+            | Self::Conflict(v)
+            | Self::Unprocessable(v)
+            | Self::RateLimited(v)
+            | Self::Unavailable(v)
+            | Self::Internal(v) => v,
         }
     }
 }
