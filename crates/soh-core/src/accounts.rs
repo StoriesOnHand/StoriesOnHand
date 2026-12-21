@@ -155,7 +155,7 @@ impl<'a> Accounts<'a> {
             ));
         }
         self.conn
-            .execute_batch("BEGIN IMMEDIATE")
+            .execute_batch("SAVEPOINT soh_accounts")
             .map_err(internal)?;
         let outcome = (|| {
             let linked: Option<i64> = self.conn.query_row(
@@ -194,11 +194,11 @@ impl<'a> Accounts<'a> {
         match outcome {
             Ok(id) => self
                 .conn
-                .execute_batch("COMMIT")
+                .execute_batch("RELEASE soh_accounts")
                 .map_err(internal)
                 .map(|_| id),
             Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
+                let _ = self.conn.execute_batch("ROLLBACK TO soh_accounts; RELEASE soh_accounts");
                 Err(e)
             }
         }
@@ -238,7 +238,7 @@ impl<'a> Accounts<'a> {
             return Err(AccountsError::Invalid("Invalid media account".into()));
         }
         self.conn
-            .execute_batch("BEGIN IMMEDIATE")
+            .execute_batch("SAVEPOINT soh_accounts")
             .map_err(internal)?;
         let result = (|| {
             let linked: Option<i64>=self.conn.query_row("SELECT user_id FROM media_identity WHERE provider=? AND server_id=? AND remote_id=?",params![provider,server,remote],|r|r.get(0)).optional().map_err(internal)?;
@@ -292,11 +292,11 @@ impl<'a> Accounts<'a> {
         match result {
             Ok(v) => self
                 .conn
-                .execute_batch("COMMIT")
+                .execute_batch("RELEASE soh_accounts")
                 .map_err(internal)
                 .map(|_| v),
             Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
+                let _ = self.conn.execute_batch("ROLLBACK TO soh_accounts; RELEASE soh_accounts");
                 Err(e)
             }
         }
@@ -388,7 +388,7 @@ impl<'a> Accounts<'a> {
             return Err(AccountsError::Invalid("Choose different accounts".into()));
         }
         self.conn
-            .execute_batch("BEGIN IMMEDIATE")
+            .execute_batch("SAVEPOINT soh_accounts")
             .map_err(internal)?;
         let result = (|| {
             let actor = self.get(principal.id)?;
@@ -497,11 +497,11 @@ impl<'a> Accounts<'a> {
         match result {
             Ok(v) => self
                 .conn
-                .execute_batch("COMMIT")
+                .execute_batch("RELEASE soh_accounts")
                 .map_err(internal)
                 .map(|_| v),
             Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
+                let _ = self.conn.execute_batch("ROLLBACK TO soh_accounts; RELEASE soh_accounts");
                 Err(e)
             }
         }
@@ -615,6 +615,49 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.status(), 403);
         assert_eq!(e.message(), "This Stories on Hand account is disabled.");
+    }
+    #[test]
+    fn external_provision_and_merge_work_inside_db_write_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(dir.path().join("gather.sqlite3")).unwrap();
+        let owner = json!({"username":"owner"});
+        let user = db
+            .write(|conn| {
+                let accounts = Accounts::new(conn, &owner)
+                    .map_err(|e| crate::Error::Invalid(e.message().into()))?;
+                let user = accounts
+                    .external("plex", "srv", "remote", "Alice", &[])
+                    .map_err(|e| crate::Error::Invalid(e.message().into()))?;
+                Ok(user)
+            })
+            .unwrap();
+        assert_eq!(user["id"], 2);
+        let id = db
+            .write(|conn| {
+                Accounts::new(conn, &owner)
+                    .map_err(|e| crate::Error::Invalid(e.message().into()))?
+                    .provision(
+                        &json!({"provider":"emby","server_id":"s","remote_id":"r","name":"N","email":"n@x"}),
+                        None,
+                    )
+                    .map_err(|e| crate::Error::Invalid(e.message().into()))
+            })
+            .unwrap();
+        assert_eq!(id, 3);
+        let admin = User {
+            id: 1,
+            username: "owner".into(),
+            display_name: "Owner".into(),
+            is_admin: true,
+            can_request: true,
+        };
+        db.write(|conn| {
+            Accounts::new(conn, &owner)
+                .map_err(|e| crate::Error::Invalid(e.message().into()))?
+                .merge(&admin, 2, &[3], "administrator-confirmed")
+                .map_err(|e| crate::Error::Invalid(e.message().into()))
+        })
+        .unwrap();
     }
     #[test]
     fn owner_binding_and_canonical_cycle() {
