@@ -135,7 +135,7 @@
     const match = matches.get(item.catalogId);
     const facts = [match ? `<b>${Number(match.score)}% match</b>` : '', item.rating ? `<span>★ ${Number(item.rating).toFixed(1)}</span>` : '', item.year ? `<span>${escape(item.year)}</span>` : ''].filter(Boolean).join('<i aria-hidden="true">·</i>');
     const action = status?.kind === 'available' ? 'Open' : status ? 'Details' : 'Request';
-    poster.insertAdjacentHTML('beforeend', `<span class="cine-scrim" aria-hidden="true"><span class="cine-scrim-facts">${facts}</span><span class="cine-scrim-cta">${status?.kind === 'available' ? 'Open' : status ? 'Details' : '＋ Request'}</span></span>`);
+    poster.insertAdjacentHTML('beforeend', `<span class="cine-scrim" aria-hidden="true"><span class="cine-scrim-facts">${facts}</span><span class="cine-scrim-cta">${status?.kind === 'available' ? 'Open' : status ? 'Details' : 'Request'}</span></span>`);
     if (match?.genres?.length) button.querySelector('.card-meta')?.insertAdjacentHTML('afterend', `<span class="cine-reason">✦ ${escape(match.genres.join(' · '))}</span>`);
     const anchor = button.querySelector('.cine-reason') || button.querySelector('.card-meta');
     anchor?.insertAdjacentHTML('afterend', `<span class="cine-touch-facts">${match ? `<b>${Number(match.score)}% match</b>` : ''}<span class="cine-touch-action">${escape(action)}</span></span>`);
@@ -152,7 +152,7 @@
         slot.innerHTML = next;
         labelCard(node, item, status);
         const action = node.querySelector('.cine-scrim-cta');
-        if (action) action.textContent = status?.kind === 'available' ? 'Open' : status ? 'Details' : '＋ Request';
+        if (action) action.textContent = status?.kind === 'available' ? 'Open' : status ? 'Details' : 'Request';
         const touch = node.querySelector('.cine-touch-action');
         if (touch) touch.textContent = status?.kind === 'available' ? 'Open' : status ? 'Details' : 'Request';
       }
@@ -279,7 +279,7 @@
         <div class="cine-hero-facts">${facts}</div>
         ${item.description ? `<p class="cine-hero-synopsis">${escape(item.description)}</p>` : ''}
         <div class="cine-hero-actions">
-          <button type="button" class="cine-btn cine-btn-primary" data-title="${Number(item.catalogId)}">${status?.kind === 'available' ? '▶ Open' : status ? 'View status' : '＋ Request'}</button>
+          <button type="button" class="cine-btn cine-btn-primary" data-title="${Number(item.catalogId)}">${status?.kind === 'available' ? 'Open' : status ? 'View status' : 'Request'}</button>
           <button type="button" class="cine-btn cine-btn-glass" data-title="${Number(item.catalogId)}">Details</button>
           <button type="button" class="cine-btn cine-btn-icon" data-cine-save="${Number(item.catalogId)}" aria-pressed="${isSaved}" aria-label="${isSaved ? 'Remove from watchlist' : 'Save to watchlist'}" title="${isSaved ? 'Saved' : 'Save for later'}">${bookmark(isSaved)}</button>
         </div>
@@ -403,7 +403,7 @@
       return `<li role="option" id="cine-option-${index}" data-index="${index}" class="cine-option">
         <span class="cine-option-cover">${cover ? `<img src="${escape(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : icon(item.kind === 'anime' ? 'spark' : item.kind)}</span>
         <span class="cine-option-copy"><strong>${escape(item.title)}</strong><small>${meta}</small></span>
-        <span class="cine-option-side">${pill(status, true)}${canRequest ? `<button type="button" class="cine-mini-request" data-cine-request="${Number(item.catalogId)}" aria-label="Request ${escape(item.title)}">＋ Request</button>` : ''}</span>
+        <span class="cine-option-side">${pill(status, true)}${canRequest ? `<button type="button" class="cine-mini-request" data-cine-request="${Number(item.catalogId)}" aria-label="Request ${escape(item.title)}">+ Request</button>` : ''}</span>
       </li>`;
     }).join('');
     highlight();
@@ -440,7 +440,7 @@
       button.replaceWith(document.createRange().createContextualFragment(pill({kind: result.status === 'pending' ? 'pending' : 'requested'}, true)));
       toast(result.message);
       refreshCardPills();
-    } catch (error) { button.disabled = false; button.textContent = '＋ Request'; toast(error.message); }
+    } catch (error) { button.disabled = false; button.textContent = 'Request'; toast(error.message); }
   }
 
   /* ------------------------------------------------------------------ */

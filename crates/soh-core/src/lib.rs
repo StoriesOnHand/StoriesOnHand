@@ -48,6 +48,7 @@ pub mod seerr_migration;
 pub mod book_annotations;
 pub mod library;
 pub mod catalog;
+pub mod catalog_store;
 pub mod discover;
 pub mod library_setup;
 pub mod migration;

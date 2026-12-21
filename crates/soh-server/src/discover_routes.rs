@@ -124,8 +124,12 @@ pub async fn discover(
     match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let catalog = Catalog::new(api_key);
         let rows = soh_core::discover::discover(&catalog, &kind_owned, false).map_err(catalog_error)?;
-        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-        let rows = visible_items(&conn, user.id, rows)?;
+        let rows = {
+            let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            visible_items(&conn, user.id, rows)?
+        };
+        let rows = soh_core::catalog_store::store_items(&db, rows)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let labels = HashMap::from([("movie","movies"),("tv","shows"),("anime","anime"),("book","books"),("audiobook","audiobooks"),("manga","manga"),("manhwa","manhwa"),("comic","comics"),("webtoon","webtoons")]);
         let title = format!("Popular {}", labels.get(kind_owned.as_str()).unwrap_or(&"titles"));
         if paged {

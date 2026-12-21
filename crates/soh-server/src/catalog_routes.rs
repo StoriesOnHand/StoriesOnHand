@@ -93,6 +93,9 @@ pub async fn search(
                 policies.permits(&policy, item).unwrap_or(false)
             })
             .collect();
+        drop(conn);
+        let items = soh_core::catalog_store::store_items(&db, items)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         Ok(json!({"items": items, "providers": result.providers}))
     })
     .await;
