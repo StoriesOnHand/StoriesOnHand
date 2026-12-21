@@ -130,7 +130,7 @@ impl Config {
         })
     }
 
-    /// Scheme/host of `public_url`, e.g. `("https", "over.lagonsoul.com")`.
+    /// Scheme/host of `public_url`, e.g. `("https", "app.example.com")`.
     pub fn public_origin_parts(&self) -> (String, String) {
         split_origin(&self.public_url)
     }
@@ -225,8 +225,8 @@ mod tests {
 
     fn sample() -> Value {
         json!({
-            "public_url": "https://over.lagonsoul.com/",
-            "public_url_aliases": ["https://gather.lagonsoul.com", "http://192.168.50.96:18187"],
+            "public_url": "https://app.example.com/",
+            "public_url_aliases": ["https://old.example.com", "http://192.0.2.96:18187"],
             "trusted_hosts": ["nas.local:1234"],
             "session_secret": "x".repeat(32),
             "owner": {"username": "eric", "password_hash": "scrypt:32768:8:1$salt$hash"},
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn loads_required_fields() {
         let config = Config::from_value(sample()).unwrap();
-        assert_eq!(config.public_url, "https://over.lagonsoul.com");
+        assert_eq!(config.public_url, "https://app.example.com");
         assert_eq!(config.health_mode(), "shared-library-test");
         assert_eq!(
             config.database_path(),
@@ -252,16 +252,16 @@ mod tests {
         assert_eq!(
             config.public_origins(),
             vec![
-                "https://over.lagonsoul.com",
-                "https://gather.lagonsoul.com",
-                "http://192.168.50.96:18187"
+                "https://app.example.com",
+                "https://old.example.com",
+                "http://192.0.2.96:18187"
             ]
         );
         let hosts = config.trusted_hostnames();
         for h in [
-            "over.lagonsoul.com",
-            "gather.lagonsoul.com",
-            "192.168.50.96",
+            "app.example.com",
+            "old.example.com",
+            "192.0.2.96",
             "localhost",
             "127.0.0.1",
             "nas.local",
@@ -270,7 +270,7 @@ mod tests {
         }
         assert_eq!(
             config.alias_hostnames(),
-            vec!["gather.lagonsoul.com", "192.168.50.96"]
+            vec!["old.example.com", "192.0.2.96"]
         );
     }
 
