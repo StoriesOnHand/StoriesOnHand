@@ -1,5 +1,17 @@
 # Status — 2026-12-20
 
+> **Update 2026-12-21:** the Rust server is now live in production on TrueNAS.
+> Compose service `storiesonhand` runs local image `storiesonhand-rust:local`
+> (built from `Dockerfile.rust`); rollback file is
+> `/mnt/Apps/Deployments/storiesonhand/compose.python.yaml`. Verified:
+> `cargo test --workspace` 474 passed / 0 failed / 1 ignored; route-parity test
+> covers all 408 Python rules with zero missing; container verified against a
+> copy of production data (login, session, 74-route admin GET sweep, SPA);
+> live health/session/UI verified on `https://over.lagonsoul.com`. Background
+> workers (acquisition engine, notifications, release feed, subtitles,
+> inventory, reader accounts, Plex watchlist, list sync, backups, updates) run
+> with DB leases. Sections below are the historical milestone log.
+
 Scope locked by owner: full suite minus music; Rust (see `docs/ARCHITECTURE.md`);
 downloaders connection-only; parity checklist and milestones M1–M11 in
 `docs/PARITY.md`. Python reference: 28.8k lines, 408 routes, 120 tables,
