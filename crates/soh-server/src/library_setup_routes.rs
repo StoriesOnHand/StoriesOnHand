@@ -1,8 +1,7 @@
 //! Read-only library setup/move/import previews and local job controls.
 //!
-//! Filesystem-changing and provider-I/O operations are deliberately exposed as
-//! explicit `501 skipped` responses until a server orchestrator can provide the
-//! same locks and revalidation used by the Python worker.
+//! Interactive release search uses the bounded Prowlarr transport; other
+//! filesystem-changing operations require an explicit reviewed preview.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path as FsPath, PathBuf};
@@ -617,7 +616,7 @@ pub async fn job_control(
     }
 }
 
-/// Provider search is intentionally skipped; it requires external I/O.
+/// Live Prowlarr release search for one request job, stored for review.
 pub async fn job_search(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -647,13 +646,62 @@ pub async fn job_search(
     {
         return json_error(StatusCode::BAD_REQUEST, "Choose an active request job.");
     }
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     drop(conn);
     blocking(move||{
-        let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
-        let mut stmt=match conn.prepare("SELECT id,payload FROM acquisition_release WHERE job_id=? ORDER BY id DESC LIMIT 200"){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
-        let items:Vec<Value>=match stmt.query_map([identity],|r|{let id:i64=r.get(0)?;let raw:String=r.get(1)?;let mut value=serde_json::from_str::<Value>(&raw).unwrap_or(json!({}));value["id"]=json!(id);Ok(value)}).and_then(|rows|rows.collect()){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};
-        Json(json!({"items":items,"providerSearch":false,"message":"Stored release results loaded."})).into_response()
+        let (item, unit) = {
+            let conn = match db.read() { Ok(v) => v, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+            let row: Option<(String, String)> = match conn.query_row(
+                "SELECT j.unit, c.metadata FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.id=? AND j.detached=0",
+                [identity], |r| Ok((r.get(0)?, r.get(1)?)),
+            ).optional() {
+                Ok(v) => v,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let Some((unit_raw, item_raw)) = row else {
+                return json_error(StatusCode::BAD_REQUEST, "Choose an active request job.");
+            };
+            let item: Value = serde_json::from_str(&item_raw).unwrap_or_else(|_| json!({}));
+            let unit: Value = serde_json::from_str(&unit_raw).unwrap_or_else(|_| json!({}));
+            (item, unit)
+        };
+        let (releases, provider_search, warning) = match soh_core::engine_clients::prowlarr_search(&config, &item, &unit) {
+            Ok(rows) => (rows, true, None),
+            Err(error) => (Vec::new(), false, Some(error.to_string())),
+        };
+        if provider_search {
+            let outcome = db.write(|conn: &rusqlite::Connection| -> Result<(), soh_core::Error> {
+                for release in &releases {
+                    let fingerprint = soh_core::release_management::fingerprint(release);
+                    conn.execute(
+                        "INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload",
+                        params![identity, fingerprint, release.to_string()],
+                    )?;
+                }
+                Ok(())
+            });
+            if outcome.is_err() {
+                return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
+            }
+        }
+        let conn = match db.read() { Ok(v) => v, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let mut stmt = match conn.prepare("SELECT id,payload FROM acquisition_release WHERE job_id=? ORDER BY id DESC LIMIT 200") { Ok(v) => v, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let items: Vec<Value> = match stmt.query_map([identity], |r| {
+            let id: i64 = r.get(0)?;
+            let raw: String = r.get(1)?;
+            let mut value = serde_json::from_str::<Value>(&raw).unwrap_or(json!({}));
+            value["id"] = json!(id);
+            Ok(value)
+        }).and_then(|rows| rows.collect()) {
+            Ok(v) => v,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let message = match warning {
+            Some(reason) => format!("Live provider search is unavailable ({reason}). Showing stored results."),
+            None => "Live provider results loaded.".to_string(),
+        };
+        Json(json!({"items": items, "providerSearch": provider_search, "message": message})).into_response()
     }).await
 }
 
@@ -696,7 +744,7 @@ pub async fn job_select(
     }).await
 }
 
-/// Client recovery is intentionally skipped; it requires reliable provider I/O.
+/// Requeue an interrupted or uncertain job for a fresh provider search.
 pub async fn job_recover(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
