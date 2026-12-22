@@ -87,8 +87,16 @@ fn assessable_item(conn: &Connection, mut item: Value, unit: &Value) -> Result<V
     if let Some(definition) = effective_definition(conn, &item, unit)? {
         item["_quality"] = definition;
     }
+    let tags = item
+        .get("catalogId")
+        .and_then(Value::as_i64)
+        .map(|id| crate::user_tags::tags_for_catalog_event(conn, id))
+        .unwrap_or_default();
     item["_releaseDelays"] =
-        crate::release_timing::effective(conn, item.get("_quality"));
+        crate::release_timing::effective_for_tags(conn, item.get("_quality"), &tags);
+    item["_releaseProfiles"] = json!(crate::release_profiles::profiles_for_tags(conn, &tags));
+    item["_releaseGraceHours"] = json!(crate::release_timing::read_grace_hours(conn));
+    item["_qualityDefinitions"] = json!(crate::quality_policy::definitions(conn));
     if let Some(language) = unit.get("_language") {
         item["_language"] = language.clone();
     }

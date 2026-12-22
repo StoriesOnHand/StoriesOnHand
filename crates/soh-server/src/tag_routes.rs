@@ -230,6 +230,7 @@ pub async fn admin_tag_scopes(
             "releaseProfiles": soh_core::tag_scopes::release_profiles(&conn),
             "downloadRoutes": soh_core::tag_scopes::download_routes(&conn),
             "feedTags": soh_core::tag_scopes::feed_tags(&conn),
+            "releaseDelays": soh_core::release_timing::tag_delays(&conn),
         }))
         .into_response())
     })

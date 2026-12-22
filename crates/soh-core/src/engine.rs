@@ -192,6 +192,11 @@ pub fn enqueue(
         .and_then(Value::as_i64)
         .ok_or_else(|| "Choose a catalog item to schedule.".to_string())?;
     let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    if matches!(kind, "book" | "audiobook")
+        && crate::calendar::book_release_date(item).is_none()
+    {
+        return Ok(None);
+    }
     let mut unit = options
         .unit
         .as_object()
@@ -753,6 +758,32 @@ mod tests {
         assert!(release_columns.contains(&"failed_at".to_string()));
         assert!(table_exists(&conn, "saved_request_start").unwrap());
         assert!(table_exists(&conn, "release_selection").unwrap());
+    }
+
+    #[test]
+    fn book_without_release_date_is_not_queued() {
+        let conn = db(true);
+        conn.execute_batch(
+            "INSERT INTO catalog VALUES(3,'Novel','book','{}'); INSERT INTO request VALUES(13,5,3);",
+        )
+        .unwrap();
+        let options = EnqueueOptions::default();
+        assert_eq!(
+            enqueue(&conn, 13, &item(3, "book"), &options).unwrap(),
+            None
+        );
+        let jobs: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM acquisition_job WHERE request_id=13",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(jobs, 0);
+        let dated = json!({
+            "catalogId": 3, "kind": "book", "title": "Novel", "releaseDate": "2026-02-01"
+        });
+        assert!(enqueue(&conn, 13, &dated, &options).unwrap().is_some());
     }
 
     #[test]

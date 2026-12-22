@@ -313,8 +313,127 @@ fn valid_date(value: &str) -> bool {
     d >= 1 && d <= max
 }
 
-/// GET /api/calendar. Dates already normalized in catalog metadata are exposed;
-/// provider episode refresh remains outside this server route.
+fn parse_kinds(query: &HashMap<String, String>) -> Result<Vec<String>, Response> {
+    let raw = query
+        .get("kind")
+        .or_else(|| query.get("kinds"))
+        .cloned()
+        .unwrap_or_default();
+    let mut kinds: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let kind = part.trim();
+        if kind.is_empty() {
+            continue;
+        }
+        if !ALL_KINDS.contains(&kind) {
+            return Err(json_error(StatusCode::BAD_REQUEST, "Choose a media type."));
+        }
+        if !kinds.iter().any(|k| k == kind) {
+            kinds.push(kind.to_string());
+        }
+    }
+    Ok(kinds)
+}
+
+/// Load catalog rows the signed-in user may see, including their tags/context
+/// for the calendar schedule. `everyone` widens the scope to the whole catalog.
+fn calendar_rows(
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    everyone: bool,
+) -> Result<Vec<Value>, Response> {
+    let policies = ContentPolicies::new(conn)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let policy = policies
+        .get(user_id)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let blocked = soh_core::community::Community::new(conn)
+        .blocks()
+        .unwrap_or_default();
+    let (sql, params): (&str, Vec<i64>) = if everyone {
+        (
+            "SELECT c.id,c.kind,c.metadata,COALESCE(MAX(r.owner_id),0) FROM catalog c \
+             LEFT JOIN request r ON r.catalog_id=c.id GROUP BY c.id ORDER BY c.id",
+            Vec::new(),
+        )
+    } else {
+        (
+            "SELECT c.id,c.kind,c.metadata,0 FROM catalog c ORDER BY c.id",
+            Vec::new(),
+        )
+    };
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let mapped = stmt
+        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let mut rows: Vec<Value> = Vec::new();
+    for row in mapped {
+        let (id, kind, raw, owner) =
+            row.map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let Ok(mut metadata) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(object) = metadata.as_object_mut() {
+            object
+                .entry("kind".to_string())
+                .or_insert_with(|| json!(kind));
+            object
+                .entry("title".to_string())
+                .or_insert_with(|| json!(""));
+        }
+        let reference = metadata
+            .get("ref")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if blocked.contains(&reference) || !policies.permits(&policy, &metadata).unwrap_or(false) {
+            continue;
+        }
+        let title = metadata
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut entry = json!({
+            "catalogId": id,
+            "kind": kind,
+            "title": title,
+            "metadata": metadata,
+        });
+        if everyone {
+            entry["ownerId"] = json!(owner);
+        }
+        rows.push(entry);
+    }
+    Ok(rows)
+}
+
+fn calendar_scope(
+    conn: &rusqlite::Connection,
+    user: &soh_core::auth::User,
+    all: bool,
+) -> (bool, i64) {
+    let caps = soh_core::auth::capabilities(conn, user).unwrap_or_default();
+    let everyone = all
+        && (user.is_admin
+            || caps
+                .get("requests.view")
+                .and_then(Value::as_bool)
+                == Some(true));
+    (everyone, user.id)
+}
+
+/// GET /api/calendar. Expands stored air/release metadata for the requested
+/// date range and optional media-type filter.
 pub async fn calendar(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -331,22 +450,98 @@ pub async fn calendar(
     if !valid_date(&start) {
         return json_error(StatusCode::BAD_REQUEST, "Choose a valid start date.");
     }
-    let days = query
-        .get("days")
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(14);
+    let days = if let Some(end) = query.get("end") {
+        if !valid_date(end) {
+            return json_error(StatusCode::BAD_REQUEST, "Choose a valid end date.");
+        }
+        let Some(span) = soh_core::calendar::diff_days(&start, end) else {
+            return json_error(StatusCode::BAD_REQUEST, "Choose a valid end date.");
+        };
+        if !(0..=61).contains(&span) {
+            return json_error(StatusCode::BAD_REQUEST, "Choose between 1 and 62 days.");
+        }
+        span + 1
+    } else {
+        query
+            .get("days")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(14)
+    };
     if !(1..=62).contains(&days) {
         return json_error(StatusCode::BAD_REQUEST, "Choose between 1 and 62 days.");
     }
+    let kinds = match parse_kinds(&query) {
+        Ok(kinds) => kinds,
+        Err(response) => return response,
+    };
     let all = query.get("scope").is_some_and(|v| v == "all");
     let db = state.db.clone();
-    match tokio::task::spawn_blocking(move||->Result<Value,Response>{let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
-        let caps=soh_core::auth::capabilities(&conn,&user).unwrap_or_default();let everyone=all&&(user.is_admin||caps.get("requests.view").and_then(Value::as_bool)==Some(true));
-        let end:String=conn.query_row("SELECT date(?1, '+' || (?2 - 1) || ' days')",rusqlite::params![start,days],|r|r.get(0)).map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
-        let mut stmt=conn.prepare("SELECT DISTINCT c.id,c.metadata,r.owner_id FROM catalog c JOIN request r ON r.catalog_id=c.id WHERE (?1 OR r.owner_id=?2) ORDER BY c.id").map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
-        let rows=stmt.query_map(rusqlite::params![everyone,user.id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))).map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
-        let mut items=Vec::new();for row in rows{let(id,raw,owner)=row.map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;let Ok(mut item)=serde_json::from_str::<Value>(&raw)else{continue};let date=item.get("releaseDate").or_else(||item.get("airDate")).or_else(||item.get("date")).and_then(Value::as_str).unwrap_or("").to_string();if !valid_date(&date)||date<start||date>end{continue} if let Some(o)=item.as_object_mut(){o.insert("catalogId".into(),json!(id));o.insert("date".into(),json!(date));if everyone{o.insert("ownerId".into(),json!(owner));}}items.push(item)}
-        Ok(json!({"start":start,"days":days,"items":items}))}).await{Ok(Ok(v))=>Json(v).into_response(),Ok(Err(v))=>v,Err(_)=>json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
+    match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let (everyone, user_id) = calendar_scope(&conn, &user, all);
+        let end = soh_core::calendar::add_days(&start, days - 1)
+            .ok_or_else(|| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let rows = calendar_rows(&conn, user_id, everyone)?;
+        let today = soh_core::calendar::today_utc();
+        let items = soh_core::calendar::schedule_at(&rows, &start, &end, &kinds, &today);
+        Ok(json!({"start": start, "end": end, "days": days, "items": items}))
+    })
+    .await
+    {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(v)) => v,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// GET /calendar.ics. API-key authenticated iCalendar feed covering the
+/// previous 7 and next 28 days.
+pub async fn calendar_ics(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if ctx.data.get("api_key_id").is_none() {
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "An API key is required for the calendar feed.",
+        );
+    }
+    let user = match principal(&state, &ctx).await {
+        Ok(v) => v,
+        Err(v) => return v,
+    };
+    let kinds = match parse_kinds(&query) {
+        Ok(kinds) => kinds,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    let feed = tokio::task::spawn_blocking(move || -> Result<String, Response> {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let (everyone, user_id) = calendar_scope(&conn, &user, true);
+        let rows = calendar_rows(&conn, user_id, everyone)?;
+        let today = soh_core::calendar::today_utc();
+        Ok(soh_core::calendar::ical_feed(&rows, &today, &kinds))
+    })
+    .await;
+    match feed {
+        Ok(Ok(body)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/calendar; charset=utf-8")
+            .header(header::CACHE_CONTROL, "private, max-age=300")
+            .header(
+                header::CONTENT_DISPOSITION,
+                "inline; filename=\"storiesonhand.ics\"",
+            )
+            .body(Body::from(body))
+            .unwrap(),
+        Ok(Err(response)) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
 }
 
 pub async fn feedback(

@@ -259,7 +259,7 @@ pub fn save(conn: &Connection, body: &Value) -> Result<Value, String> {
         .ok_or_else(|| "Choose tag-scoped behaviour settings.".to_string())?;
     if object
         .keys()
-        .any(|k| !matches!(k.as_str(), "releaseProfiles" | "downloadRoutes" | "feedTags"))
+        .any(|k| !matches!(k.as_str(), "releaseProfiles" | "downloadRoutes" | "feedTags" | "releaseDelays"))
     {
         return Err("Choose tag-scoped behaviour settings.".to_string());
     }
@@ -273,6 +273,12 @@ pub fn save(conn: &Connection, body: &Value) -> Result<Value, String> {
     if let Some(value) = object.get("feedTags") {
         updates.push((FEED_TAGS_KEY, validate_feed_tags(value)?));
     }
+    if let Some(value) = object.get("releaseDelays") {
+        updates.push((
+            crate::release_timing::TAG_DELAYS_KEY,
+            crate::release_timing::validate_tag_delays(value)?,
+        ));
+    }
     for (key, value) in &updates {
         conn.execute(
             "INSERT INTO engine_setting VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -284,6 +290,7 @@ pub fn save(conn: &Connection, body: &Value) -> Result<Value, String> {
         "releaseProfiles": release_profiles(conn),
         "downloadRoutes": download_routes(conn),
         "feedTags": feed_tags(conn),
+        "releaseDelays": crate::release_timing::tag_delays(conn),
     }))
 }
 

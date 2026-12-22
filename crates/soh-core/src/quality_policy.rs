@@ -35,27 +35,15 @@ fn s<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// Python `quality_policy.validate(value)`.
-pub fn validate(value: &Value) -> Result<Value, String> {
-    let obj = value
-        .as_object()
-        .ok_or_else(|| "Check the video policy fields.".to_string())?;
-    for key in obj.keys() {
-        if !["sizes", "upgrades", "seasonPacks", "corrections"].contains(&key.as_str()) {
-            return Err("Check the video policy fields.".to_string());
-        }
-    }
-    let sizes = match obj.get("sizes") {
-        None => Vec::new(),
-        Some(Value::Array(a)) => a.clone(),
-        Some(_) => return Err("Use at most 50 quality size definitions.".to_string()),
-    };
+/// Validate a list of quality size definitions (`quality`, `minimum`,
+/// `preferred`, `maximum` in MB/min).
+pub fn validate_size_rows(sizes: &[Value]) -> Result<Vec<Value>, String> {
     if sizes.len() > 50 {
         return Err("Use at most 50 quality size definitions.".to_string());
     }
     let mut result: Vec<Value> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for row in &sizes {
+    for row in sizes {
         let robj = row
             .as_object()
             .ok_or_else(|| "Each size definition needs a quality and three MB/min values.".to_string())?;
@@ -96,6 +84,25 @@ pub fn validate(value: &Value) -> Result<Value, String> {
         names.push(name.to_string());
         result.push(Value::Object(robj.clone()));
     }
+    Ok(result)
+}
+
+/// Python `quality_policy.validate(value)`.
+pub fn validate(value: &Value) -> Result<Value, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "Check the video policy fields.".to_string())?;
+    for key in obj.keys() {
+        if !["sizes", "upgrades", "seasonPacks", "corrections"].contains(&key.as_str()) {
+            return Err("Check the video policy fields.".to_string());
+        }
+    }
+    let sizes = match obj.get("sizes") {
+        None => Vec::new(),
+        Some(Value::Array(a)) => a.clone(),
+        Some(_) => return Err("Use at most 50 quality size definitions.".to_string()),
+    };
+    let result = validate_size_rows(&sizes)?;
     let upgrades = match obj.get("upgrades") {
         None => Value::Bool(false),
         Some(v @ Value::Bool(_)) => v.clone(),
@@ -128,12 +135,153 @@ pub fn policy(definition: &Value) -> Result<Value, String> {
     validate(&raw)
 }
 
-/// Python `quality_policy.limits(definition, quality, item, unit)`.
-pub fn limits(definition: &Value, quality: &str, item: &Value, unit: &Value) -> Value {
-    let rows = match policy(definition) {
-        Ok(p) => p.get("sizes").and_then(Value::as_array).cloned().unwrap_or_default(),
-        Err(_) => Vec::new(),
+/// Editable global quality definitions store (per-quality MB/min bounds).
+pub const DEFINITIONS_SCHEMA: &str = "\
+CREATE TABLE IF NOT EXISTS quality_definition(\
+ quality TEXT PRIMARY KEY COLLATE NOCASE,\
+ minimum REAL NOT NULL,\
+ preferred REAL NOT NULL,\
+ maximum REAL NOT NULL,\
+ updated REAL NOT NULL);";
+
+fn now_epoch() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn ensure_definitions(conn: &rusqlite::Connection) -> Result<(), String> {
+    conn.execute_batch(DEFINITIONS_SCHEMA)
+        .map_err(|e| e.to_string())
+}
+
+/// Read the stored global quality definitions, ordered by quality name.
+pub fn definitions(conn: &rusqlite::Connection) -> Vec<Value> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='quality_definition')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if !exists {
+        return Vec::new();
+    }
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT quality,minimum,preferred,maximum FROM quality_definition ORDER BY quality COLLATE NOCASE",
+    ) else {
+        return Vec::new();
     };
+    stmt.query_map([], |row| {
+        Ok(json!({
+            "quality": row.get::<_, String>(0)?,
+            "minimum": row.get::<_, f64>(1)?,
+            "preferred": row.get::<_, f64>(2)?,
+            "maximum": row.get::<_, f64>(3)?,
+        }))
+    })
+    .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+    .unwrap_or_default()
+}
+
+/// Validate a quality-definitions payload. Accepts an array of rows, an object
+/// with `definitions` or `sizes`, or a single row with `quality`.
+pub fn validate_definitions(value: &Value) -> Result<Vec<Value>, String> {
+    let rows: Vec<Value> = match value {
+        Value::Array(rows) => rows.clone(),
+        Value::Object(obj) => {
+            if let Some(Value::Array(rows)) = obj.get("definitions") {
+                rows.clone()
+            } else if let Some(Value::Array(rows)) = obj.get("sizes") {
+                rows.clone()
+            } else if obj.contains_key("quality") {
+                vec![value.clone()]
+            } else {
+                return Err("Choose a list of quality definitions.".to_string());
+            }
+        }
+        _ => return Err("Choose a list of quality definitions.".to_string()),
+    };
+    validate_size_rows(&rows)
+}
+
+/// Replace the global quality definitions atomically.
+pub fn save_definitions(
+    conn: &rusqlite::Connection,
+    value: &Value,
+) -> Result<Vec<Value>, String> {
+    let rows = validate_definitions(value)?;
+    ensure_definitions(conn)?;
+    let result: Result<(), String> = (|| {
+        conn.execute_batch("SAVEPOINT quality_definitions")
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM quality_definition", [])
+            .map_err(|e| e.to_string())?;
+        let stamp = now_epoch();
+        for row in &rows {
+            conn.execute(
+                "INSERT INTO quality_definition(quality,minimum,preferred,maximum,updated) VALUES(?,?,?,?,?)",
+                rusqlite::params![
+                    row["quality"].as_str().unwrap_or(""),
+                    row["minimum"].as_f64().unwrap_or(0.0),
+                    row["preferred"].as_f64().unwrap_or(0.0),
+                    row["maximum"].as_f64().unwrap_or(0.0),
+                    stamp
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        conn.execute_batch("RELEASE SAVEPOINT quality_definitions")
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = conn.execute_batch(
+            "ROLLBACK TO SAVEPOINT quality_definitions; RELEASE SAVEPOINT quality_definitions",
+        );
+    }
+    result?;
+    Ok(definitions(conn))
+}
+
+/// Insert or update one quality definition.
+pub fn upsert_definition(
+    conn: &rusqlite::Connection,
+    value: &Value,
+) -> Result<Value, String> {
+    let rows = validate_definitions(value)?;
+    let row = rows
+        .first()
+        .ok_or_else(|| "Choose a quality definition.".to_string())?;
+    ensure_definitions(conn)?;
+    conn.execute(
+        "INSERT INTO quality_definition(quality,minimum,preferred,maximum,updated) VALUES(?,?,?,?,?) \
+         ON CONFLICT(quality) DO UPDATE SET minimum=excluded.minimum,preferred=excluded.preferred,maximum=excluded.maximum,updated=excluded.updated",
+        rusqlite::params![
+            row["quality"].as_str().unwrap_or(""),
+            row["minimum"].as_f64().unwrap_or(0.0),
+            row["preferred"].as_f64().unwrap_or(0.0),
+            row["maximum"].as_f64().unwrap_or(0.0),
+            now_epoch()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(row.clone())
+}
+
+pub fn delete_definition(conn: &rusqlite::Connection, quality: &str) -> Result<(), String> {
+    ensure_definitions(conn)?;
+    let changed = conn
+        .execute("DELETE FROM quality_definition WHERE quality=?", [quality])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("Quality definition not found.".to_string());
+    }
+    Ok(())
+}
+
+fn limits_from_rows(rows: &[Value], quality: &str, item: &Value, unit: &Value) -> Value {
     let row = match rows.iter().find(|r| s(r, "quality") == quality) {
         Some(r) => r,
         None => return Value::Null,
@@ -158,6 +306,43 @@ pub fn limits(definition: &Value, quality: &str, item: &Value, unit: &Value) -> 
         );
     }
     Value::Object(out)
+}
+
+/// Size limits for one quality: the profile's own `videoPolicy.sizes` wins,
+/// otherwise the editable global definition store is consulted.
+pub fn limits_with_global(
+    definition: &Value,
+    global: Option<&Value>,
+    quality: &str,
+    item: &Value,
+    unit: &Value,
+) -> Value {
+    let mut rows = match policy(definition) {
+        Ok(p) => p.get("sizes").and_then(Value::as_array).cloned().unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    if !rows.iter().any(|r| s(r, "quality") == quality) {
+        if let Some(global) = global {
+            let list: Vec<Value> = if let Some(rows) = global.as_array() {
+                rows.clone()
+            } else if let Some(rows) = global.get("sizes").and_then(Value::as_array) {
+                rows.clone()
+            } else if let Some(rows) = global.get("definitions").and_then(Value::as_array) {
+                rows.clone()
+            } else {
+                Vec::new()
+            };
+            if let Some(row) = list.iter().find(|r| s(r, "quality") == quality) {
+                rows.push(row.clone());
+            }
+        }
+    }
+    limits_from_rows(&rows, quality, item, unit)
+}
+
+/// Python `quality_policy.limits(definition, quality, item, unit)`.
+pub fn limits(definition: &Value, quality: &str, item: &Value, unit: &Value) -> Value {
+    limits_with_global(definition, None, quality, item, unit)
 }
 
 fn tiers(profile: &Value) -> Vec<Value> {
@@ -463,5 +648,69 @@ mod tests {
         let base = baseline(&d, &json!({"quality": "UHD-2160p", "qualityRank": 0}));
         assert_eq!(base["qualityRank"], json!(3));
         assert_eq!(base["qualityGroup"], json!("UHD-2160p"));
+    }
+
+    #[test]
+    fn editable_quality_definitions_validate_persist_and_feed_limits() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        assert!(definitions(&conn).is_empty());
+        assert!(validate_definitions(&json!({"nothing": true})).is_err());
+        assert!(validate_definitions(&json!([
+            {"quality": "WEBDL-1080p", "minimum": 1, "preferred": 2, "maximum": 1.5}
+        ]))
+        .is_err());
+        assert!(validate_definitions(&json!([
+            {"quality": "Same", "minimum": 0, "preferred": 1, "maximum": 2},
+            {"quality": "Same", "minimum": 0, "preferred": 1, "maximum": 2}
+        ]))
+        .is_err());
+        let saved = save_definitions(
+            &conn,
+            &json!({"definitions": [
+                {"quality": "WEBDL-1080p", "minimum": 0.5, "preferred": 1, "maximum": 1.5}
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["minimum"], 0.5);
+
+        let global = Value::Array(saved.clone());
+        let item = json!({"runtime": 60});
+        let unit = json!({});
+        let first = limits_with_global(&json!({}), Some(&global), "WEBDL-1080p", &item, &unit);
+        assert_eq!(first["verified"], true);
+        assert_eq!(first["maximum"], json!(1.5 * 60.0 * 1024.0 * 1024.0));
+
+        // Editing the stored maximum changes the enforced limit without code.
+        let updated = upsert_definition(
+            &conn,
+            &json!({"quality": "WEBDL-1080p", "minimum": 1, "preferred": 2, "maximum": 3}),
+        )
+        .unwrap();
+        assert_eq!(updated["maximum"], 3.0);
+        let second = limits_with_global(
+            &json!({}),
+            Some(&Value::Array(definitions(&conn))),
+            "WEBDL-1080p",
+            &item,
+            &unit,
+        );
+        assert_eq!(second["maximum"], json!(3.0 * 60.0 * 1024.0 * 1024.0));
+        // A profile-local size definition still takes precedence.
+        let local = json!({"videoPolicy": {"sizes": [
+            {"quality": "WEBDL-1080p", "minimum": 2, "preferred": 4, "maximum": 5}
+        ]}});
+        let third = limits_with_global(
+            &local,
+            Some(&Value::Array(definitions(&conn))),
+            "WEBDL-1080p",
+            &item,
+            &unit,
+        );
+        assert_eq!(third["maximum"], json!(5.0 * 60.0 * 1024.0 * 1024.0));
+
+        delete_definition(&conn, "WEBDL-1080p").unwrap();
+        assert!(definitions(&conn).is_empty());
+        assert!(delete_definition(&conn, "WEBDL-1080p").is_err());
     }
 }

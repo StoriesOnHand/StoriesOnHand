@@ -36,6 +36,8 @@ pub mod request_add_options;
 pub mod metadata_profiles;
 pub mod external_ids;
 pub mod saved_filters;
+pub mod calendar;
+pub mod release_profiles;
 pub mod chapter_scope;
 pub mod history;
 pub mod activity;

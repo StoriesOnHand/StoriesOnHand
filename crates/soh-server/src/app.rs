@@ -608,6 +608,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::discover_routes::chart_regions),
         )
         .route("/api/calendar", get(crate::discover_routes::calendar))
+        .route("/api/calendar.ics", get(crate::discover_routes::calendar_ics))
+        .route("/calendar.ics", get(crate::discover_routes::calendar_ics))
         .route("/api/updates", get(crate::discover_routes::updates))
         .route(
             "/api/free-catalog",
@@ -908,6 +910,32 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/release-delays",
             axum::routing::post(crate::admin_tools_routes::release_delays),
+        )
+        .route(
+            "/api/admin/release-grace-hours",
+            get(crate::decisioning_routes::release_grace_hours)
+                .post(crate::decisioning_routes::release_grace_hours_save),
+        )
+        .route(
+            "/api/admin/release-profiles",
+            get(crate::decisioning_routes::release_profiles)
+                .post(crate::decisioning_routes::release_profile_create),
+        )
+        .route(
+            "/api/admin/release-profiles/{id}",
+            axum::routing::put(crate::decisioning_routes::release_profile_update)
+                .patch(crate::decisioning_routes::release_profile_update)
+                .delete(crate::decisioning_routes::release_profile_delete),
+        )
+        .route(
+            "/api/admin/quality-definitions",
+            get(crate::decisioning_routes::quality_definitions)
+                .post(crate::decisioning_routes::quality_definitions_save)
+                .put(crate::decisioning_routes::quality_definitions_save),
+        )
+        .route(
+            "/api/admin/quality-definitions/{quality}",
+            axum::routing::delete(crate::decisioning_routes::quality_definition_delete),
         )
         .route(
             "/api/admin/cache/clear",

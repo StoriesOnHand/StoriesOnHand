@@ -9,7 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::arr_identity::{edition_matches, episode_count, episode_matches, pack_identity};
 use crate::custom_formats::{evaluate, media_quality};
 use crate::languages::assess_language;
-use crate::quality_policy::limits;
+use crate::quality_policy::limits_with_global;
 use crate::reading_identity::assess_reading;
 use crate::release_timing;
 use crate::video_revisions::evidence as correction_evidence;
@@ -329,6 +329,21 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
     if is_re(&re(r"\b(?:password|exe)\b"), &name) {
         identity = false;
     }
+    // Tag-bound release profiles: must-not-contain / must-contain reject the
+    // release before selection; preferred words contribute to the score.
+    let mut release_profile_score = 0.0;
+    if let Some(profiles) = item.get("_releaseProfiles").and_then(Value::as_array) {
+        let indexer = release
+            .get("provider")
+            .and_then(Value::as_str)
+            .or_else(|| release.get("indexer").and_then(Value::as_str));
+        let outcome = crate::release_profiles::evaluate(profiles, &title_raw, indexer);
+        release_profile_score = outcome.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        if let Some(reason) = outcome.get("reason").and_then(Value::as_str) {
+            reasons.push(reason.to_string());
+            safe = false;
+        }
+    }
     let size = int_of(release.get("size"));
     let resolution: Option<i64> = [2160i64, 1080, 720, 480]
         .into_iter()
@@ -360,7 +375,8 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
         return json!({
             "eligible": false, "identityMatches": false, "selectable": false,
             "reasons": reasons, "score": 0, "language": {},
-            "resolution": resolution, "size": size
+            "resolution": resolution, "size": size,
+            "releaseProfileScore": release_profile_score
         });
     }
     let protocol = release.get("protocol").and_then(Value::as_str).unwrap_or("");
@@ -611,7 +627,13 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
                 .unwrap_or("")
                 .to_string()
             });
-        let bound = limits(&definition, &quality_name, item, unit);
+        let bound = limits_with_global(
+            &definition,
+            item.get("_qualityDefinitions"),
+            &quality_name,
+            item,
+            unit,
+        );
         let corrections = definition
             .get("videoPolicy")
             .and_then(|v| v.get("corrections"))
@@ -657,9 +679,17 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
     }
     let delays = item.get("_releaseDelays").cloned().unwrap_or(json!({}));
     let (delay, ready) = release_timing::evaluate(release, &delays, None);
+    let grace_hours = item
+        .get("_releaseGraceHours")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if let Some(reason) = release_timing::pre_release_reason(release, item, unit, grace_hours, None) {
+        reasons.push(reason);
+    }
     let (language_reasons, language_score, language_info) = assess_language(release, item, unit);
     reasons.extend(language_reasons.iter().cloned());
     score += language_score as f64;
+    score += release_profile_score;
     let mut timing = Map::new();
     if let Some(delay_text) = delay {
         if reasons.is_empty() {
@@ -688,6 +718,7 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
     );
     result.insert("resolution".into(), json!(resolution));
     result.insert("size".into(), json!(size));
+    result.insert("releaseProfileScore".into(), json!(release_profile_score));
     for (k, v) in quality_details {
         result.insert(k, v);
     }
@@ -808,5 +839,65 @@ mod tests {
         // Other media keeps the profile untouched and gains nothing.
         let other = assess(&json!({"title": "Dune.2021.1080p.WEB-DL.x265-GRP", "size": 100}), &base, &json!({}), None);
         assert!(other.get("customFormatScore").is_none());
+    }
+
+    #[test]
+    fn release_profiles_reject_and_score_releases() {
+        let item = json!({
+            "kind": "book", "title": "Dune", "aliases": [], "authors": ["Frank Herbert"],
+            "_releaseProfiles": [{
+                "name": "Books", "mustContain": ["epub"], "mustNotContain": ["sample"],
+                "preferred": [{"word": "retail", "score": 25}], "indexers": [], "tags": []
+            }]
+        });
+        let rejected = assess(
+            &json!({"title": "Dune - Frank Herbert [EPUB] sample", "size": 1_000_000}),
+            &item,
+            &json!({}),
+            None,
+        );
+        assert!(!rejected["eligible"].as_bool().unwrap(), "{rejected}");
+        assert!(!rejected["selectable"].as_bool().unwrap(), "{rejected}");
+        assert!(rejected["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap_or("").contains("release-profile")));
+        let accepted = assess(
+            &json!({"title": "Dune - Frank Herbert retail [EPUB]", "size": 1_000_000}),
+            &item,
+            &json!({}),
+            None,
+        );
+        assert!(accepted["eligible"].as_bool().unwrap(), "{accepted}");
+        assert_eq!(accepted["releaseProfileScore"], 25.0);
+        assert_eq!(accepted["score"], 85); // 60 reading + 25 preferred word
+    }
+
+    #[test]
+    fn pre_release_grace_controls_rejection() {
+        let air = 1767571200.0_f64; // 2026-01-05T00:00:00Z
+        let release = json!({
+            "title": "Show.S01E01.720p.WEB-DL", "size": 500_000_000,
+            "protocol": "usenet", "published": air - 2.0 * 3600.0
+        });
+        let unit = json!({"season": 1, "episode": 1, "airDate": "2026-01-05"});
+        let strict = json!({
+            "kind": "tv", "title": "Show", "aliases": [], "year": 2026,
+            "_releaseGraceHours": 0.0
+        });
+        let strict_result = assess(&release, &strict, &unit, None);
+        assert!(!strict_result["eligible"].as_bool().unwrap(), "{strict_result}");
+        assert!(strict_result["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "Release was published before its air date"));
+        let lenient = json!({
+            "kind": "tv", "title": "Show", "aliases": [], "year": 2026,
+            "_releaseGraceHours": 6.0
+        });
+        let lenient_result = assess(&release, &lenient, &unit, None);
+        assert!(lenient_result["eligible"].as_bool().unwrap(), "{lenient_result}");
     }
 }

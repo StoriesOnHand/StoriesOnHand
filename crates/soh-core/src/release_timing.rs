@@ -6,6 +6,148 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
+pub const TAG_DELAYS_KEY: &str = "tag-release-delays";
+pub const GRACE_HOURS_KEY: &str = "release-grace-hours";
+
+fn clean_tag(input: &str) -> Result<String, String> {
+    let name: String = input.trim().chars().filter(|c| !c.is_control()).collect();
+    if name.is_empty() || name.chars().count() > 40 || name.contains(',') {
+        return Err("Choose a tag name of 1–40 characters without commas.".to_string());
+    }
+    Ok(name)
+}
+
+fn validate_pair(usenet: Option<&Value>, torrent: Option<&Value>) -> Result<(i64, i64), String> {
+    const ERR_RANGE: &str = "Use whole minutes from 0 to 10080 (one week).";
+    let read = |value: Option<&Value>| -> Result<i64, String> {
+        match value {
+            Some(Value::Number(n)) if n.is_i64() || n.is_u64() => {
+                let v = n.as_i64().unwrap_or(-1);
+                if (0..=10080).contains(&v) {
+                    Ok(v)
+                } else {
+                    Err(ERR_RANGE.to_string())
+                }
+            }
+            _ => Err(ERR_RANGE.to_string()),
+        }
+    };
+    Ok((read(usenet)?, read(torrent)?))
+}
+
+/// Validate tag-scoped waiting-period rules (`tag`, `usenet`, `torrent`).
+pub fn validate_tag_delays(value: &Value) -> Result<Value, String> {
+    let rows = value
+        .as_array()
+        .ok_or_else(|| "Choose a list of tag waiting-period rules.".to_string())?;
+    if rows.len() > 100 {
+        return Err("Use at most 100 tag waiting-period rules.".to_string());
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in rows {
+        let object = row
+            .as_object()
+            .ok_or_else(|| "Choose a valid tag waiting-period rule.".to_string())?;
+        if object
+            .keys()
+            .any(|k| !matches!(k.as_str(), "tag" | "usenet" | "torrent"))
+        {
+            return Err("Choose a valid tag waiting-period rule.".to_string());
+        }
+        let tag = clean_tag(
+            object
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        )?;
+        if !seen.insert(tag.to_ascii_lowercase()) {
+            return Err("Each tag can have one waiting-period rule.".to_string());
+        }
+        let (usenet, torrent) = validate_pair(object.get("usenet"), object.get("torrent"))?;
+        out.push(json!({"tag": tag, "usenet": usenet, "torrent": torrent}));
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn tag_delays(conn: &Connection) -> Value {
+    conn.query_row(
+        "SELECT value FROM engine_setting WHERE key=?",
+        [TAG_DELAYS_KEY],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    .and_then(|value| validate_tag_delays(&value).ok())
+    .unwrap_or_else(|| json!([]))
+}
+
+/// Validate a pre-release grace period in hours (0–168). Accepts a number or
+/// an object with `hours` / `graceHours`.
+pub fn validate_grace_hours(value: &Value) -> Result<f64, String> {
+    const ERR: &str = "Choose a pre-release grace period from 0 to 168 hours.";
+    let hours = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::Object(o) => o
+            .get("hours")
+            .or_else(|| o.get("graceHours"))
+            .and_then(Value::as_f64),
+        _ => None,
+    };
+    match hours {
+        Some(v) if v.is_finite() && (0.0..=168.0).contains(&v) => Ok(v),
+        _ => Err(ERR.to_string()),
+    }
+}
+
+pub fn read_grace_hours(conn: &Connection) -> f64 {
+    conn.query_row(
+        "SELECT value FROM engine_setting WHERE key=?",
+        [GRACE_HOURS_KEY],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|raw| raw.trim().parse::<f64>().ok())
+    .filter(|v| v.is_finite() && *v >= 0.0)
+    .unwrap_or(0.0)
+}
+
+pub fn save_grace_hours(conn: &Connection, value: &Value) -> Result<f64, String> {
+    let hours = validate_grace_hours(value)?;
+    conn.execute(
+        "INSERT INTO engine_setting VALUES(?, ?) \
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![GRACE_HOURS_KEY, hours.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    wake_waiters(conn, Some("age"), None).map_err(|e| e.to_string())?;
+    Ok(hours)
+}
+
+/// Effective waiting periods including any tag-scoped override for the item's
+/// current tags. Untagging drops the override on the next evaluation.
+pub fn effective_for_tags(
+    conn: &Connection,
+    definition: Option<&Value>,
+    tags: &[String],
+) -> Value {
+    let mut base = effective(conn, definition);
+    if let Some(rows) = tag_delays(conn).as_array() {
+        for rule in rows {
+            let tag = rule.get("tag").and_then(Value::as_str).unwrap_or("");
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                continue;
+            }
+            if let Some(object) = base.as_object_mut() {
+                object.insert("usenet".into(), rule["usenet"].clone());
+                object.insert("torrent".into(), rule["torrent"].clone());
+            }
+            break;
+        }
+    }
+    base
+}
+
 pub fn validate(delays: &Value) -> Result<Value, String> {
     const ERR_CHOOSE: &str = "Choose a waiting period for both download routes.";
     const ERR_RANGE: &str = "Use whole minutes from 0 to 10080 (one week).";
@@ -316,6 +458,64 @@ pub fn evaluate(release: &Value, delays: &Value, now: Option<f64>) -> (Option<St
     (None, None)
 }
 
+/// Parse an item/unit date as an epoch: ISO datetime with timezone, or a
+/// calendar date treated as midnight UTC.
+pub fn target_epoch(value: &Value) -> Option<f64> {
+    let text = value.as_str()?;
+    if let Some(epoch) = published_at(value) {
+        return Some(epoch);
+    }
+    let text = text.trim();
+    if text.len() < 10 {
+        return None;
+    }
+    let parts: Vec<&str> = text[..10].split('-').collect();
+    if parts.len() != 3
+        || parts[0].len() != 4
+        || parts[1].len() != 2
+        || parts[2].len() != 2
+    {
+        return None;
+    }
+    let y: i64 = parts[0].parse().ok()?;
+    let m: i64 = parts[1].parse().ok()?;
+    let d: i64 = parts[2].parse().ok()?;
+    if !(1..=12).contains(&m) || d < 1 || d > 31 {
+        return None;
+    }
+    Some((days_from_civil(y, m, d) * 86400) as f64)
+}
+
+/// Reject a release published before its target air/release date, allowing a
+/// configurable grace period in hours. Releases with an unknown publication
+/// date or no target date are not rejected here.
+pub fn pre_release_reason(
+    release: &Value,
+    item: &Value,
+    unit: &Value,
+    grace_hours: f64,
+    _now: Option<f64>,
+) -> Option<String> {
+    let published = release
+        .get("published")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0)?;
+    let raw = unit
+        .get("airDate")
+        .or_else(|| unit.get("air_date"))
+        .or_else(|| item.get("airDate"))
+        .or_else(|| item.get("air_date"))
+        .or_else(|| item.get("releaseDate"))
+        .or_else(|| item.get("release_date"))
+        .or_else(|| item.get("date"))?;
+    let target = target_epoch(raw)?;
+    let grace = grace_hours.max(0.0) * 3600.0;
+    if published + grace < target {
+        return Some("Release was published before its air date".to_string());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +616,59 @@ mod tests {
             "Release age is unknown; automatic selection needs a publication date"
         );
         assert_eq!(due, None);
+    }
+
+    #[test]
+    fn tag_scoped_delays_apply_and_untagging_drops_them() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE engine_setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY, state TEXT, detached INTEGER DEFAULT 0, updated REAL);
+             CREATE TABLE acquisition_timing_wait(job_id INTEGER, reason TEXT, due REAL, job_updated REAL);",
+        )
+        .unwrap();
+        save(&mut conn, &json!({"usenet": 10, "torrent": 20})).unwrap();
+        let rules = validate_tag_delays(&json!([{"tag":"hold","usenet":120,"torrent":60}])).unwrap();
+        conn.execute(
+            "INSERT INTO engine_setting VALUES(?, ?)",
+            params![TAG_DELAYS_KEY, rules.to_string()],
+        )
+        .unwrap();
+        let held = effective_for_tags(&conn, None, &["Hold".to_string()]);
+        assert_eq!(held, json!({"usenet": 120, "torrent": 60}));
+        // Untagged item keeps the global delays.
+        assert_eq!(
+            effective_for_tags(&conn, None, &[]),
+            json!({"usenet": 10, "torrent": 20})
+        );
+        assert!(validate_tag_delays(&json!([{"tag":"x","usenet":0}])).is_err());
+        assert!(validate_tag_delays(&json!([{"tag":"","usenet":0,"torrent":0}])).is_err());
+        assert!(validate_tag_delays(&json!([{"tag":"x","usenet":0,"torrent":0,"extra":1}])).is_err());
+    }
+
+    #[test]
+    fn grace_hours_controls_pre_release_rejection() {
+        let air = 1767571200.0; // 2026-01-05T00:00:00Z
+        let release = json!({"published": air - 2.0 * 3600.0});
+        let item = json!({});
+        let unit = json!({"airDate": "2026-01-05"});
+        assert_eq!(
+            pre_release_reason(&release, &item, &unit, 0.0, None).unwrap(),
+            "Release was published before its air date"
+        );
+        assert_eq!(pre_release_reason(&release, &item, &unit, 6.0, None), None);
+        // No target date or unknown publication date is not rejected.
+        assert_eq!(
+            pre_release_reason(&release, &item, &json!({}), 0.0, None),
+            None
+        );
+        assert_eq!(
+            pre_release_reason(&json!({}), &item, &unit, 0.0, None),
+            None
+        );
+        assert_eq!(validate_grace_hours(&json!(6)).unwrap(), 6.0);
+        assert_eq!(validate_grace_hours(&json!({"hours": 0})).unwrap(), 0.0);
+        assert!(validate_grace_hours(&json!(-1)).is_err());
+        assert!(validate_grace_hours(&json!(169)).is_err());
     }
 }

@@ -10,7 +10,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub const LATEST: i64 = 13;
+pub const LATEST: i64 = 14;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS book_position(
@@ -301,7 +301,28 @@ CREATE TABLE IF NOT EXISTS import_list_exclusion (
 CREATE INDEX IF NOT EXISTS import_list_exclusion_plan ON import_list_exclusion(plan);
 "#;
 
-const MIGRATIONS: [&str; 13] = [
+const MIGRATION_14: &str = r#"
+CREATE TABLE IF NOT EXISTS release_profile(
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  must_contain TEXT NOT NULL DEFAULT '[]',
+  must_not_contain TEXT NOT NULL DEFAULT '[]',
+  preferred TEXT NOT NULL DEFAULT '[]',
+  indexers TEXT NOT NULL DEFAULT '[]',
+  tags TEXT NOT NULL DEFAULT '[]',
+  created REAL NOT NULL,
+  updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quality_definition(
+  quality TEXT PRIMARY KEY COLLATE NOCASE,
+  minimum REAL NOT NULL,
+  preferred REAL NOT NULL,
+  maximum REAL NOT NULL,
+  updated REAL NOT NULL
+);
+"#;
+
+const MIGRATIONS: [&str; 14] = [
     MIGRATION_1,
     MIGRATION_2,
     MIGRATION_3,
@@ -315,6 +336,7 @@ const MIGRATIONS: [&str; 13] = [
     MIGRATION_11,
     MIGRATION_12,
     crate::profiles::SCHEMA,
+    MIGRATION_14,
 ];
 
 /// Return the Python migration version, or zero when it has never been stored.
@@ -425,6 +447,8 @@ pub fn ensure_feature_tables(conn: &Connection) -> rusqlite::Result<()> {
         crate::native_reading::SCHEMA,
         crate::notifications::SCHEMA,
         crate::profiles::SCHEMA,
+        crate::release_profiles::SCHEMA,
+        crate::calendar::SCHEMA,
         crate::reader_accounts::SCHEMA,
         crate::reading_access::SCHEMA,
         crate::reading_bundle::SCHEMA,
