@@ -213,3 +213,122 @@ pub async fn set_request_tags(
     })
     .await
 }
+
+/// `GET /api/admin/tag-scopes` — tag-scoped release rules, download routes and
+/// feed tag allow-list.
+pub async fn admin_tag_scopes(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        Ok(Json(json!({
+            "releaseProfiles": soh_core::tag_scopes::release_profiles(&conn),
+            "downloadRoutes": soh_core::tag_scopes::download_routes(&conn),
+            "feedTags": soh_core::tag_scopes::feed_tags(&conn),
+        }))
+        .into_response())
+    })
+    .await
+}
+
+/// `POST /api/admin/tag-scopes` — save one or more tag-scoped behaviour
+/// collections.
+pub async fn admin_tag_scopes_save(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    blocking(move || {
+        let outcome = db.write(|conn| soh_core::tag_scopes::save(conn, &body).map_err(wrap));
+        match outcome {
+            Ok(saved) => Ok(Json(json!({"scopes": saved, "message": "Tag-scoped behaviour saved."})).into_response()),
+            Err(error) => Err(tag_error(error)),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/titles/{catalog_id}/monitor` — current monitor policy for a
+/// catalog title and whether monitor-new is set.
+pub async fn admin_monitor_get(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(catalog_id): Path<i64>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        soh_core::monitor::ensure(&conn)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let policy = soh_core::monitor::get(&conn, catalog_id)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let (policy, monitor_new) = policy
+            .map(|(p, n)| (Some(p), Some(n)))
+            .unwrap_or((None, None));
+        Ok(Json(json!({"catalogId": catalog_id, "policy": policy, "monitorNew": monitor_new})).into_response())
+    })
+    .await
+}
+
+/// `POST /api/admin/titles/{catalog_id}/monitor` — set monitor policy and the
+/// monitor-new rule for a catalog title.
+pub async fn admin_monitor_set(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(catalog_id): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    blocking(move || {
+        let policy = body.get("policy").and_then(Value::as_str).unwrap_or("");
+        let monitor_new = body.get("monitorNew").and_then(Value::as_str).unwrap_or("none");
+        let request_id = body.get("requestId").and_then(Value::as_i64);
+        let outcome = db.write(|conn| {
+            soh_core::monitor::set(conn, catalog_id, request_id, policy, monitor_new).map_err(wrap)
+        });
+        match outcome {
+            Ok(()) => Ok(Json(json!({"catalogId": catalog_id, "policy": policy, "monitorNew": monitor_new, "message": "Monitor policy saved."})).into_response()),
+            Err(error) => Err(tag_error(error)),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/monitor/refresh` — apply the monitor-new rule across all
+/// monitored titles, scheduling newly discovered units.
+pub async fn admin_monitor_refresh(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let outcome = db.write(|conn| {
+            soh_core::monitor::apply_all_refreshes(conn).map_err(wrap)
+        });
+        match outcome {
+            Ok(count) => Ok(Json(json!({"scheduled": count, "message": "Newly discovered units scheduled."})).into_response()),
+            Err(error) => Err(tag_error(error)),
+        }
+    })
+    .await
+}

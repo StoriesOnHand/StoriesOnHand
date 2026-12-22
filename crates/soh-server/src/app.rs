@@ -1081,6 +1081,20 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::tag_routes::set_request_tags),
         )
         .route(
+            "/api/admin/tag-scopes",
+            get(crate::tag_routes::admin_tag_scopes)
+                .post(crate::tag_routes::admin_tag_scopes_save),
+        )
+        .route(
+            "/api/admin/titles/{catalog_id}/monitor",
+            get(crate::tag_routes::admin_monitor_get)
+                .post(crate::tag_routes::admin_monitor_set),
+        )
+        .route(
+            "/api/admin/monitor/refresh",
+            axum::routing::post(crate::tag_routes::admin_monitor_refresh),
+        )
+        .route(
             "/api/admin/api-keys",
             get(crate::api_key_routes::list).post(crate::api_key_routes::create),
         )
