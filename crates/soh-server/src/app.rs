@@ -10,7 +10,7 @@ use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use percent_encoding::percent_decode_str;
@@ -1136,6 +1136,76 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(crate::admin_service_routes::create_backup),
         )
         .route(
+            "/api/v1/backups/{name}/restore",
+            axum::routing::post(crate::admin_service_routes::restore_backup),
+        )
+        // Profiles, history and organise/rename aliases: same handlers and
+        // payload shapes as the session routes (/api/admin/profiles,
+        // /api/admin/activity, /api/admin/catalog/{id}/organize-*).
+        .route(
+            "/api/v1/profiles",
+            get(crate::policy_routes::admin_profiles),
+        )
+        .route(
+            "/api/v1/profiles/defaults",
+            axum::routing::post(crate::policy_routes::save_profile_default),
+        )
+        .route(
+            "/api/v1/profiles/import",
+            axum::routing::post(crate::misc_routes::import_profile),
+        )
+        .route(
+            "/api/v1/profiles/reading",
+            axum::routing::post(crate::integration_routes::save_reading_profile),
+        )
+        .route(
+            "/api/v1/profiles/{identity}/video-policy",
+            axum::routing::post(crate::policy_routes::save_video_policy),
+        )
+        .route(
+            "/api/v1/profiles/{identity}/delays",
+            axum::routing::post(crate::policy_routes::save_profile_delays),
+        )
+        .route(
+            "/api/v1/profiles/{identity}/formats",
+            axum::routing::post(crate::custom_format_routes::save_profile_formats),
+        )
+        .route(
+            "/api/v1/history",
+            get(crate::policy_routes::admin_activity),
+        )
+        .route(
+            "/api/v1/history/{catalog_id}",
+            get(crate::policy_routes::admin_activity_detail),
+        )
+        .route(
+            "/api/v1/organise/{identity}/preview",
+            axum::routing::post(crate::catalog_actions_routes::organize_preview),
+        )
+        .route(
+            "/api/v1/organise/{identity}/apply",
+            axum::routing::post(crate::catalog_actions_routes::organize_apply),
+        )
+        .route(
+            "/api/v1/rename/{identity}/preview",
+            axum::routing::post(crate::catalog_actions_routes::organize_preview),
+        )
+        .route(
+            "/api/v1/rename/{identity}/apply",
+            axum::routing::post(crate::catalog_actions_routes::organize_apply),
+        )
+        .route(
+            "/api/v1/library/inventory/refresh",
+            axum::routing::post(crate::library_action_routes::inventory_refresh),
+        )
+        .route(
+            "/api/v1/lists/{identity}/sync",
+            axum::routing::post(crate::admin_service_routes::sync_list),
+        )
+        // OpenAPI document. Deliberately readable without a key, like the
+        // repository copy in docs/openapi.json (route names only, no data).
+        .route("/api/v1/openapi.json", get(openapi_document))
+        .route(
             "/api/admin/download-controls",
             get(crate::download_routes::get_controls).post(crate::download_routes::save_controls),
         )
@@ -1244,6 +1314,18 @@ pub fn router(state: Arc<AppState>) -> Router {
 
 async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"ok": true, "mode": state.config.health_mode()}))
+}
+
+/// OpenAPI 3.1 document for every `/api/v1` route, embedded at build time so
+/// the served copy and `docs/openapi.json` can never drift apart.
+const OPENAPI_DOCUMENT: &str = include_str!("../../../docs/openapi.json");
+
+async fn openapi_document() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        OPENAPI_DOCUMENT,
+    )
+        .into_response()
 }
 
 async fn brand_asset(
@@ -1517,7 +1599,18 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         );
     }
 
+    // The versioned API requires an API key (or an existing session); an
+    // anonymous call must be 401 rather than a CSRF 403. The OpenAPI document
+    // is deliberately public.
     let req_path = request.uri().path().to_string();
+    if req_path.starts_with("/api/")
+        && req_path.split('/').nth(2) == Some("v1")
+        && req_path != "/api/v1/openapi.json"
+        && !key_authenticated
+        && ctx.data.get("user_id").is_none()
+    {
+        return json_error(StatusCode::UNAUTHORIZED, "API key required.");
+    }
     let mut response = if is_mutating(request.method()) {
         match enforce_mutation(&state, &ctx, &mut request, key_authenticated).await {
             Ok(()) => {

@@ -1,0 +1,1346 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Stories on Hand API",
+    "version": "1.0.0",
+    "description": "Versioned, key-authenticated JSON API (`/api/v1`). Every operation uses the same handler and returns the same payload shape as its session equivalent; see `docs/API.md` for the session routes and authentication rules. Send the key as `X-Api-Key: soh_\u2026` or `?apikey=soh_\u2026`. A read-scope key is refused on mutating calls with 403; a missing, wrong or revoked key gets 401. An admin-scope key acts as its owning administrator, so admin handlers still check the account's role. Mutating calls need `Content-Type: application/json` with a JSON object body, but no CSRF token or Origin header."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The host serving this document"
+    }
+  ],
+  "security": [
+    {
+      "ApiKeyHeader": []
+    },
+    {
+      "ApiKeyQuery": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Library",
+      "description": "Library index, requests and inventory operations"
+    },
+    {
+      "name": "Wanted",
+      "description": "Missing and cutoff-unmet items, and search triggers"
+    },
+    {
+      "name": "Queue",
+      "description": "Downloads this app owns on configured clients"
+    },
+    {
+      "name": "Jobs",
+      "description": "Per-request acquisition job control"
+    },
+    {
+      "name": "Profiles",
+      "description": "Quality, video, reading and delay profiles"
+    },
+    {
+      "name": "History",
+      "description": "Title-level acquisition activity and recent actions"
+    },
+    {
+      "name": "Organise",
+      "description": "Preview and apply filename organisation (rename) for a title"
+    },
+    {
+      "name": "Lists",
+      "description": "Request-list definitions and sync"
+    },
+    {
+      "name": "Backups",
+      "description": "Application backups"
+    },
+    {
+      "name": "Meta",
+      "description": "Calendar, tags and the API description itself"
+    }
+  ],
+  "paths": {
+    "/api/v1/library": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "listLibrary",
+        "summary": "Library index",
+        "description": "Library items with availability and filters (`kind`, `tab`, `page`, `q`, \u2026). Same shape as `GET /api/library`.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tab",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/library/inventory/refresh": {
+      "post": {
+        "tags": [
+          "Library",
+          "Jobs"
+        ],
+        "operationId": "refreshInventory",
+        "summary": "Trigger a library inventory refresh (rescan)",
+        "description": "Same handler as `POST /api/admin/library/inventory/refresh`. Admin scope required.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/requests": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "listRequests",
+        "summary": "List requests",
+        "description": "Request list with filters (including `kind`, `state`, `tag`). Same shape as `GET /api/requests`.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "createRequest",
+        "summary": "Create a request",
+        "description": "`{\"catalogId\": 1}` or the session payload. Same shape as `POST /api/requests`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "catalogId": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "catalogId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/requests/{identity}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "getRequest",
+        "summary": "Request detail",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "operationId": "cancelRequest",
+        "summary": "Cancel/remove a request",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/wanted/missing": {
+      "get": {
+        "tags": [
+          "Wanted"
+        ],
+        "operationId": "listWantedMissing",
+        "summary": "Missing/wanted list",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/wanted/cutoff": {
+      "get": {
+        "tags": [
+          "Wanted"
+        ],
+        "operationId": "listWantedCutoff",
+        "summary": "Cutoff-unmet (upgrade) list",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/wanted/search": {
+      "post": {
+        "tags": [
+          "Wanted",
+          "Jobs"
+        ],
+        "operationId": "searchWanted",
+        "summary": "Queue search for missing or cutoff-unmet items",
+        "description": "Body accepts `jobIds` (up to 500), `all`, `kind` or `upgrades: true`. Same shape as `POST /api/wanted/search`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "maxItems": 500
+                  },
+                  "all": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "upgrades": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/calendar": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "operationId": "getCalendar",
+        "summary": "Calendar entries",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/tags": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "operationId": "listTags",
+        "summary": "Tags with request counts",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/queue": {
+      "get": {
+        "tags": [
+          "Queue"
+        ],
+        "operationId": "listQueue",
+        "summary": "Queue of downloads this app owns",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/queue/action": {
+      "post": {
+        "tags": [
+          "Queue"
+        ],
+        "operationId": "queueAction",
+        "summary": "Pause, resume or remove an owned download",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client": {
+                    "type": "string",
+                    "examples": [
+                      "sabnzbd",
+                      "qbittorrent"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "pause",
+                      "resume",
+                      "remove"
+                    ]
+                  }
+                },
+                "required": [
+                  "client",
+                  "id",
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{identity}/{operation}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        },
+        {
+          "name": "operation",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "search",
+              "select",
+              "recover",
+              "retry",
+              "cancel",
+              "remove"
+            ]
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "operationId": "controlJob",
+        "summary": "Job control",
+        "description": "Same handler as `POST /api/admin/jobs/{identity}/{operation}`. `select` takes a JSON object body; the others may send an empty object.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles": {
+      "get": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "listProfiles",
+        "summary": "Quality/video/reading profiles, defaults and folders",
+        "description": "Same payload as `GET /api/admin/profiles`: `profiles`, `defaults`, `folders`, `downloadsEnabled`, `reading`. Admin scope required.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/defaults": {
+      "post": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "saveProfileDefault",
+        "summary": "Set a default profile per kind",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "profileId": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/import": {
+      "post": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "importProfile",
+        "summary": "Import a profile definition",
+        "description": "Same handler as `POST /api/admin/profiles/import` (TRaSH guide/profile import).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/reading": {
+      "post": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "saveReadingProfile",
+        "summary": "Save a reading profile",
+        "description": "Same handler as `POST /api/admin/profiles/reading`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/{identity}/video-policy": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "saveProfileVideoPolicy",
+        "summary": "Save a profile's video policy",
+        "description": "Same handler as `POST /api/admin/profiles/{identity}/video-policy`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/{identity}/delays": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "saveProfileDelays",
+        "summary": "Save a profile's release waiting periods",
+        "description": "Same handler as `POST /api/admin/profiles/{identity}/delays`. Send `{\"clear\": true}` to fall back to the global delays.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clear": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/{identity}/formats": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Profiles"
+        ],
+        "operationId": "saveProfileFormats",
+        "summary": "Assign custom-format scores to a profile",
+        "description": "Same handler as `POST /api/admin/profiles/{identity}/formats`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/history": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "operationId": "listHistory",
+        "summary": "Title-level acquisition history and recent actions",
+        "description": "Same payload as `GET /api/admin/activity`: `downloadsEnabled`, `states`, `jobGroups`, `recentActions`. Filters: `status`, `kind`, `q`, `page`. Admin scope required.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "current",
+                "active",
+                "waiting",
+                "attention",
+                "completed",
+                "all"
+              ],
+              "default": "current"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/history/{catalog_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/CatalogId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "operationId": "getHistoryDetail",
+        "summary": "Activity detail for one title",
+        "description": "Same payload as `GET /api/admin/activity/{catalog_id}`. Query: `page`.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/organise/{identity}/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Organise"
+        ],
+        "operationId": "previewOrganise",
+        "summary": "Preview filename organisation (rename) for a title",
+        "description": "Same handler and payload as `POST /api/admin/catalog/{identity}/organize-preview`. Send `{}`. No files are changed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/organise/{identity}/apply": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Organise"
+        ],
+        "operationId": "applyOrganise",
+        "summary": "Apply a reviewed organisation plan",
+        "description": "Same handler as `POST /api/admin/catalog/{identity}/organize-apply`. Requires the `planId` and exact `confirmation` title returned by the preview.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "planId": {
+                    "type": "string"
+                  },
+                  "confirmation": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "planId",
+                  "confirmation"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/rename/{identity}/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Organise"
+        ],
+        "operationId": "previewRename",
+        "summary": "Alias of `/api/v1/organise/{identity}/preview`",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/rename/{identity}/apply": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Organise"
+        ],
+        "operationId": "applyRename",
+        "summary": "Alias of `/api/v1/organise/{identity}/apply`",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "planId": {
+                    "type": "string"
+                  },
+                  "confirmation": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "planId",
+                  "confirmation"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/lists/{identity}/sync": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Identity"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "syncList",
+        "summary": "Sync a request list now",
+        "description": "Same handler as `POST /api/admin/lists/{identity}/sync`. Admin scope required.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/backups": {
+      "get": {
+        "tags": [
+          "Backups"
+        ],
+        "operationId": "listBackups",
+        "summary": "List backups",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Backups"
+        ],
+        "operationId": "createBackup",
+        "summary": "Create a backup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/backups/{name}/restore": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Backup archive name as listed by `GET /api/v1/backups`"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Backups"
+        ],
+        "operationId": "restoreBackup",
+        "summary": "Restore a backup",
+        "description": "Same handler as `POST /api/admin/backups/{name}/restore`. Requires `{\"confirm\": true}`; takes a safety backup first and reports that a restart is required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "operationId": "getOpenApiDocument",
+        "summary": "This OpenAPI document",
+        "description": "Served without a key; it describes routes only and contains no application data.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Api-Key",
+        "description": "Administrator API key (`soh_\u2026`), created in Settings \u2192 API keys."
+      },
+      "ApiKeyQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "apikey",
+        "description": "Administrator API key (`soh_\u2026`) as a query parameter."
+      }
+    },
+    "parameters": {
+      "Identity": {
+        "name": "identity",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer"
+        },
+        "description": "Numeric id of the request, profile, list or catalog title"
+      },
+      "CatalogId": {
+        "name": "catalog_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer"
+        },
+        "description": "Numeric catalog id of the title"
+      }
+    },
+    "responses": {
+      "JsonOk": {
+        "description": "JSON payload (same shape as the session equivalent)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/JsonObject"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Validation error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, wrong or revoked API key: `{\"message\":\"Invalid API key.\"}`",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Read-scope key on a mutating call, or a non-administrator owner: `{\"message\":\"This API key is read-only.\"}`",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Unknown id or resource",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The reviewed plan no longer matches the library",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "JsonObject": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Application JSON payload, identical to the session route's response."
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      }
+    }
+  }
+}

@@ -22,7 +22,13 @@ CREATE TABLE IF NOT EXISTS request_tag(
   request_id INTEGER NOT NULL,
   PRIMARY KEY(tag_id, request_id)
 );
-CREATE INDEX IF NOT EXISTS request_tag_request ON request_tag(request_id);";
+CREATE INDEX IF NOT EXISTS request_tag_request ON request_tag(request_id);
+CREATE TABLE IF NOT EXISTS catalog_tag(
+  tag_id INTEGER NOT NULL,
+  catalog_id INTEGER NOT NULL,
+  PRIMARY KEY(tag_id, catalog_id)
+);
+CREATE INDEX IF NOT EXISTS catalog_tag_catalog ON catalog_tag(catalog_id);";
 
 fn now_epoch() -> f64 {
     std::time::SystemTime::now()
@@ -164,6 +170,141 @@ pub fn request_tags(conn: &Connection, request_id: i64) -> Vec<String> {
     stmt.query_map([request_id], |row| row.get::<_, String>(0))
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
+}
+
+/// Tags bound directly to a catalog title (item), sorted by name.
+pub fn catalog_tags(conn: &Connection, catalog_id: i64) -> Vec<String> {
+    ensure(conn).ok();
+    let sql = "SELECT t.name FROM catalog_tag ct JOIN user_tag t ON t.id=ct.tag_id \
+               WHERE ct.catalog_id=? ORDER BY t.name COLLATE NOCASE,t.id";
+    let Ok(mut stmt) = conn.prepare(sql) else { return Vec::new() };
+    stmt.query_map([catalog_id], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+/// Replace the tags attached directly to a catalog item.
+pub fn set_catalog_tags(
+    conn: &Connection,
+    catalog_id: i64,
+    names: &[String],
+) -> Result<Vec<String>, String> {
+    ensure(conn)?;
+    let exists: Option<i64> = conn
+        .query_row("SELECT id FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Title not found.".to_string());
+    }
+    let mut wanted: Vec<String> = Vec::new();
+    for raw in names {
+        let name = clean_name(raw)?;
+        if !wanted.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            wanted.push(name);
+        }
+    }
+    if wanted.len() > MAX_TAGS_PER_REQUEST {
+        return Err(format!(
+            "Choose up to {MAX_TAGS_PER_REQUEST} tags for one title."
+        ));
+    }
+    let mut ids: Vec<i64> = Vec::new();
+    for name in &wanted {
+        let existing: Option<i64> = conn
+            .query_row("SELECT id FROM user_tag WHERE name=?", [name], |row| row.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO user_tag(name,color,created) VALUES(?,'',?)",
+                    rusqlite::params![name, now_epoch()],
+                )
+                .map_err(|e| e.to_string())?;
+                conn.last_insert_rowid()
+            }
+        };
+        ids.push(id);
+    }
+    conn.execute("DELETE FROM catalog_tag WHERE catalog_id=?", [catalog_id])
+        .map_err(|e| e.to_string())?;
+    for id in ids {
+        conn.execute(
+            "INSERT OR IGNORE INTO catalog_tag(tag_id,catalog_id) VALUES(?,?)",
+            rusqlite::params![id, catalog_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(catalog_tags(conn, catalog_id))
+}
+
+/// Every tag that applies to a request: request tags plus item (catalog) tags.
+pub fn effective_request_tags(conn: &Connection, request_id: i64) -> Vec<String> {
+    let mut tags = request_tags(conn, request_id);
+    if let Ok(catalog_id) = conn.query_row(
+        "SELECT catalog_id FROM request WHERE id=?",
+        [request_id],
+        |row| row.get::<_, i64>(0),
+    ) {
+        for tag in catalog_tags(conn, catalog_id) {
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                tags.push(tag);
+            }
+        }
+    }
+    tags
+}
+
+/// Tags for an acquisition job (request + catalog tags).
+pub fn effective_job_tags(conn: &Connection, job_id: i64) -> Vec<String> {
+    let row: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT COALESCE(request_id,0),catalog_id FROM acquisition_job WHERE id=?",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((request_id, catalog_id)) = row else {
+        return Vec::new();
+    };
+    let mut tags = if request_id > 0 {
+        effective_request_tags(conn, request_id)
+    } else {
+        Vec::new()
+    };
+    for tag in catalog_tags(conn, catalog_id) {
+        if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+            tags.push(tag);
+        }
+    }
+    tags
+}
+
+/// Tags relevant to a catalog-level event (item tags plus tags on any request
+/// for that item, so request tags can scope notification channels).
+pub fn tags_for_catalog_event(conn: &Connection, catalog_id: i64) -> Vec<String> {
+    let mut tags = catalog_tags(conn, catalog_id);
+    let request_ids: Vec<i64> = conn
+        .prepare("SELECT id FROM request WHERE catalog_id=?")
+        .ok()
+        .map(|mut stmt| {
+            stmt.query_map([catalog_id], |row| row.get(0))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    for request_id in request_ids {
+        for tag in request_tags(conn, request_id) {
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                tags.push(tag);
+            }
+        }
+    }
+    tags
 }
 
 /// Tag names for several requests at once.

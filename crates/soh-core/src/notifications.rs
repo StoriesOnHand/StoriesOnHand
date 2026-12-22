@@ -23,6 +23,28 @@ CREATE TABLE IF NOT EXISTS notification_test_rate(owner_id INTEGER PRIMARY KEY,l
 
 pub const CATEGORIES: [&str; 5] = ["request", "approval", "ready", "problem", "issue"];
 
+/// Full automation event vocabulary. The first five are the classic in-app
+/// categories; the rest are *arr-style automation triggers delivered to
+/// notification channels (scripts, webhooks, chat, etc.).
+pub const EVENTS: [&str; 16] = [
+    "request",
+    "approval",
+    "ready",
+    "problem",
+    "issue",
+    "grab",
+    "import",
+    "upgrade",
+    "rename",
+    "download_failure",
+    "import_failure",
+    "delete",
+    "health_issue",
+    "health_restored",
+    "update",
+    "manual_interaction",
+];
+
 /// A principal as far as notification ownership is concerned.
 pub struct Principal {
     pub id: i64,
@@ -61,7 +83,7 @@ pub fn emit(
     catalog_id: Option<i64>,
     key: &str,
 ) -> Result<(), String> {
-    if !CATEGORIES.contains(&category) {
+    if !EVENTS.contains(&category) {
         return Err("Unknown notification category.".to_string());
     }
     if !has_event_table(conn) {
@@ -209,6 +231,48 @@ pub fn mark_read(conn: &Connection, principal: &Principal, identity: Option<i64>
     Ok(())
 }
 
+/// Emit a system-wide event (owner 0, delivered to administrator channels).
+pub fn event(
+    conn: &Connection,
+    category: &str,
+    title: &str,
+    message: &str,
+    catalog_id: Option<i64>,
+    key: &str,
+) -> Result<(), String> {
+    emit(conn, 0, category, title, message, catalog_id, key)
+}
+
+/// Emit an event for one request's owner and an administrator copy.
+pub fn event_for_owner(
+    conn: &Connection,
+    owner_id: i64,
+    category: &str,
+    title: &str,
+    message: &str,
+    catalog_id: Option<i64>,
+    key: &str,
+) -> Result<(), String> {
+    emit(
+        conn,
+        owner_id,
+        category,
+        title,
+        message,
+        catalog_id,
+        &format!("{key}:owner:{owner_id}"),
+    )?;
+    emit(
+        conn,
+        0,
+        category,
+        title,
+        message,
+        catalog_id,
+        &format!("{key}:administrators"),
+    )
+}
+
 /// Python `job_event`.
 pub fn job_event(conn: &Connection, job_id: i64, state: &str) -> Result<(), String> {
     if !matches!(state, "available" | "failed" | "blocked") {
@@ -217,6 +281,17 @@ pub fn job_event(conn: &Connection, job_id: i64, state: &str) -> Result<(), Stri
     if !has_event_table(conn) {
         return Ok(());
     }
+    let row: Option<(i64, String, Option<String>, Option<i64>, String)> = conn
+        .query_row(
+            "SELECT c.id,c.title,j.client_id,j.selected_release,COALESCE(j.unit,'{}') FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.id=?",
+            params![job_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((catalog_id, title, client_id, selected_release, unit_text)) = row else {
+        return Ok(());
+    };
     let unit_key: Option<String> = conn
         .query_row(
             "SELECT unit_key FROM acquisition_job WHERE id=?",
@@ -228,6 +303,50 @@ pub fn job_event(conn: &Connection, job_id: i64, state: &str) -> Result<(), Stri
     let Some(unit_key) = unit_key else {
         return Ok(());
     };
+    let automation_event = match state {
+        "downloading" if selected_release.is_some() => Some("grab"),
+        "available" => {
+            let upgrading = unit_text.contains("\"_upgrade\"")
+                || conn
+                    .query_row(
+                        "SELECT 1 FROM acquisition_upgrade WHERE job_id=? AND previous IS NOT NULL",
+                        params![job_id],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                    .is_some();
+            Some(if upgrading { "upgrade" } else { "import" })
+        }
+        "failed" if client_id.is_some() => Some("download_failure"),
+        "failed" | "blocked" => Some("import_failure"),
+        "manual" => Some("manual_interaction"),
+        _ => None,
+    };
+    if let Some(event_name) = automation_event {
+        let message = match event_name {
+            "grab" => format!("Release selected for {title}."),
+            "import" => format!("{title} was imported into the library."),
+            "upgrade" => format!("{title} was upgraded to a better copy."),
+            "download_failure" => format!("The download for {title} failed."),
+            "import_failure" => format!("Import needs attention for {title}."),
+            "manual_interaction" => format!("{title} needs a manual selection."),
+            _ => format!("{title} changed state."),
+        };
+        let owners: Vec<i64> = {
+            let mut stmt = conn
+                .prepare("SELECT DISTINCT r.owner_id FROM job_subscription s JOIN request r ON r.id=s.request_id WHERE s.job_id=?")
+                .map_err(|e| e.to_string())?;
+            stmt.query_map(params![job_id], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for owner_id in owners {
+            let key = format!("{event_name}:job:{job_id}:{state}");
+            let _ = event_for_owner(conn, owner_id, event_name, &title, &message, Some(catalog_id), &key);
+        }
+    }
     if unit_key.starts_with("season-pack:") {
         return Ok(());
     }
@@ -313,7 +432,8 @@ mod tests {
         conn.execute_batch(
             "CREATE TABLE request(id INTEGER PRIMARY KEY, owner_id INTEGER, catalog_id INTEGER); \
              CREATE TABLE catalog(id INTEGER PRIMARY KEY, title TEXT); \
-             CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY, unit_key TEXT, detached INTEGER DEFAULT 0, state TEXT); \
+             CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY, unit_key TEXT, detached INTEGER DEFAULT 0, state TEXT, catalog_id INTEGER, client_id TEXT, selected_release INTEGER, unit TEXT DEFAULT '{}'); \
+             CREATE TABLE acquisition_upgrade(job_id INTEGER, previous TEXT); \
              CREATE TABLE job_subscription(request_id INTEGER, job_id INTEGER);",
         )
         .unwrap();
@@ -349,7 +469,7 @@ mod tests {
     #[test]
     fn job_events_respect_completion_and_hourly_key() {
         let conn = db();
-        conn.execute("INSERT INTO acquisition_job VALUES(1,'s01e01',0,'available'),(2,'title',0,'monitoring')", []).unwrap();
+        conn.execute("INSERT INTO acquisition_job(id,unit_key,detached,state,catalog_id,unit) VALUES(1,'s01e01',0,'available',1,'{}'),(2,'title',0,'monitoring',1,'{}')", []).unwrap();
         conn.execute("INSERT INTO job_subscription VALUES(10,1),(10,2),(11,1)", []).unwrap();
         job_event(&conn, 1, "available").unwrap();
         let counts: Vec<(i64, i64)> = {
@@ -357,7 +477,7 @@ mod tests {
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
             rows.collect::<Result<_, _>>().unwrap()
         };
-        assert_eq!(counts, vec![(5, 1), (6, 1)]);
+        assert_eq!(counts, vec![(0, 1), (5, 2), (6, 2)]);
         job_event(&conn, 1, "failed").unwrap();
         let problems: i64 = conn
             .query_row("SELECT count(*) FROM notification_event WHERE category='problem' AND owner_id=0", [], |r| r.get(0))

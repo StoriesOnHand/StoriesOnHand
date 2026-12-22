@@ -4,7 +4,7 @@
 
 use crate::{
     crypto::{Store, StoreCipher},
-    notifications::CATEGORIES,
+    notifications::EVENTS,
 };
 use rand::{RngCore, rngs::OsRng};
 use regex::Regex;
@@ -31,6 +31,36 @@ pub struct DeliveryRequest {
 }
 pub trait Transport {
     fn send(&self, request: &DeliveryRequest) -> Result<u16, String>;
+    /// Run a configured executable with JSON event data on stdin and the
+    /// documented SOH_* environment block. Returns the exit code.
+    fn run_script(
+        &self,
+        _path: &str,
+        _timeout_secs: u64,
+        _event: &Value,
+        _base: &str,
+    ) -> Result<i32, String> {
+        Err("Script delivery is unavailable in this transport.".into())
+    }
+}
+
+pub const PAYLOAD_FIELDS: [&str; 11] = [
+    "eventId",
+    "type",
+    "title",
+    "message",
+    "url",
+    "event",
+    "category",
+    "catalogId",
+    "requestId",
+    "timestamp",
+    "size",
+];
+pub const SCRIPT_EVENTS_ENV: &str = "SOH_EVENT";
+
+fn default_payload_fields() -> Vec<&'static str> {
+    vec!["eventId", "type", "title", "message", "url"]
 }
 #[derive(Debug, thiserror::Error)]
 pub enum NotificationSettingsError {
@@ -89,6 +119,19 @@ fn fields(kind: &str) -> Option<&'static [Field]> {
             ("url", "HTTPS webhook URL", true, false),
             ("token", "Bearer token", true, true),
         ],
+        "apprise" => &[
+            ("url", "Apprise API URL", true, false),
+            ("targets", "Apprise target URLs", true, true),
+            ("key", "Apprise config key", true, true),
+        ],
+        "media_refresh" => &[
+            ("url", "Media server URL", true, false),
+            ("token", "Access token", true, true),
+        ],
+        "script" => &[
+            ("path", "Script executable path", false, false),
+            ("timeoutSeconds", "Timeout in seconds", false, true),
+        ],
         _ => return None,
     })
 }
@@ -103,9 +146,13 @@ fn label(k: &str) -> &str {
         "ntfy" => "ntfy",
         "gotify" => "Gotify",
         "webhook" => "Webhook",
+        "apprise" => "Apprise",
+        "media_refresh" => "Media server refresh",
+        "script" => "Custom script",
         _ => "Notification",
     }
 }
+const ADMIN_KINDS: [&str; 4] = ["webhook", "apprise", "media_refresh", "script"];
 fn id() -> String {
     let mut b = [0u8; 16];
     OsRng.fill_bytes(&mut b);
@@ -145,6 +192,61 @@ pub struct NotificationSettings {
     cipher: StoreCipher,
     state: State,
 }
+/// True when a channel's tag selector (if any) accepts an event with these tags.
+pub fn channel_matches_tags(channel: &Value, event_tags: &[String]) -> bool {
+    let Some(selected) = channel.get("tags").and_then(Value::as_array) else {
+        return true;
+    };
+    if selected.is_empty() {
+        return true;
+    }
+    selected.iter().filter_map(Value::as_str).any(|wanted| {
+        event_tags
+            .iter()
+            .any(|tag| tag.eq_ignore_ascii_case(wanted))
+    })
+}
+
+/// Build the selected webhook payload fields from an event.
+pub fn webhook_payload(channel: &Value, event: &Value, base: &str) -> Value {
+    let field_value = |name: &str| -> Value {
+        match name {
+            "eventId" => event.get("id").cloned().unwrap_or(Value::Null),
+            "type" | "event" | "category" => event.get("category").cloned().unwrap_or(Value::Null),
+            "title" => event.get("title").cloned().unwrap_or(Value::Null),
+            "message" => event.get("message").cloned().unwrap_or(Value::Null),
+            "url" => json!(format!("{}/requests", base.trim_end_matches('/'))),
+            "catalogId" => event
+                .get("catalog_id")
+                .or_else(|| event.get("catalogId"))
+                .cloned()
+                .unwrap_or(Value::Null),
+            "requestId" => event
+                .get("request_id")
+                .or_else(|| event.get("requestId"))
+                .cloned()
+                .unwrap_or(Value::Null),
+            "timestamp" => json!(now()),
+            "size" => event.get("size").cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    };
+    let selected: Vec<String> = match channel.get("payloadFields").and_then(Value::as_array) {
+        Some(rows) if !rows.is_empty() => rows
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| PAYLOAD_FIELDS.contains(name))
+            .map(str::to_string)
+            .collect(),
+        _ => default_payload_fields().into_iter().map(str::to_string).collect(),
+    };
+    let mut payload = serde_json::Map::new();
+    for name in selected {
+        payload.insert(name.clone(), field_value(&name));
+    }
+    Value::Object(payload)
+}
+
 impl NotificationSettings {
     pub fn load(dir: &Path, secret: &str) -> Result<Self, NotificationSettingsError> {
         let path = dir.join("notifications.enc");
@@ -201,7 +303,10 @@ impl NotificationSettings {
             }
             let kind = v["kind"].as_str().unwrap();
             let fs=fields(kind).unwrap().iter().map(|(key,label,secret,optional)|json!({"key":key,"label":label,"secret":secret,"optional":optional,"value":if *secret{""}else{v[*key].as_str().unwrap_or("")},"configured":v[*key].as_str().is_some_and(|x|!x.is_empty())})).collect::<Vec<_>>();
-            channels.push(json!({"id":identity,"kind":kind,"name":v["name"],"enabled":v["enabled"],"events":v["events"],"verified":if kind=="email"{v["verified"].clone()}else{json!(true)},"fields":fs}))
+            let mut payload = json!({"id":identity,"kind":kind,"name":v["name"],"enabled":v["enabled"],"events":v["events"],"verified":if kind=="email"{v["verified"].clone()}else{json!(true)},"fields":fs});
+            if let Some(tags)=v.get("tags"){payload["tags"]=tags.clone();}
+            if let Some(selected)=v.get("payloadFields"){payload["payloadFields"]=selected.clone();}
+            channels.push(payload)
         }
         let mut servers = vec![json!({"id":"ntfy-public","kind":"ntfy","name":"ntfy.sh"})];
         for (identity, v) in &self.state.servers {
@@ -222,13 +327,16 @@ impl NotificationSettings {
             "ntfy",
             "gotify",
             "webhook",
+            "apprise",
+            "media_refresh",
+            "script",
         ] {
-            if kind == "webhook" && !p.is_admin {
+            if ADMIN_KINDS.contains(&kind) && !p.is_admin {
                 continue;
             }
             kinds.insert(kind.into(),json!({"name":label(kind),"fields":fields(kind).unwrap().iter().map(|(k,l,s,o)|json!({"key":k,"label":l,"secret":s,"optional":o})).collect::<Vec<_>>() }));
         }
-        let mut result = json!({"channels":channels,"servers":servers,"kinds":kinds,"categories":CATEGORIES,"emailAvailable":self.state.smtp["host"].as_str().is_some_and(|x|!x.is_empty())});
+        let mut result = json!({"channels":channels,"servers":servers,"kinds":kinds,"categories":crate::notifications::CATEGORIES,"events":EVENTS,"payloadFields":PAYLOAD_FIELDS,"emailAvailable":self.state.smtp["host"].as_str().is_some_and(|x|!x.is_empty())});
         if admin {
             let mut smtp = self.state.smtp.clone();
             if let Some(o) = smtp.as_object_mut() {
@@ -260,7 +368,7 @@ impl NotificationSettings {
         if obj.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "id" | "kind" | "name" | "enabled" | "events" | "fields"
+                "id" | "kind" | "name" | "enabled" | "events" | "fields" | "payloadFields" | "tags"
             )
         }) {
             return Err(NotificationSettingsError::Invalid(
@@ -288,9 +396,10 @@ impl NotificationSettings {
         let definitions = fields(kind).ok_or_else(|| {
             NotificationSettingsError::Invalid("Choose a supported notification channel.".into())
         })?;
-        if kind == "webhook" && !p.is_admin {
+        if ADMIN_KINDS.contains(&kind) && !p.is_admin {
             return Err(NotificationSettingsError::Forbidden(
-                "Custom webhooks require administrator access.".into(),
+                "Custom webhooks, Apprise, media refresh and scripts require administrator access."
+                    .into(),
             ));
         }
         let input = obj
@@ -320,11 +429,62 @@ impl NotificationSettings {
             || name.trim().chars().count() > 80
             || events
                 .iter()
-                .any(|e| !CATEGORIES.contains(&e.as_str().unwrap_or("")))
+                .any(|e| !EVENTS.contains(&e.as_str().unwrap_or("")))
         {
             return Err(NotificationSettingsError::Invalid(
                 "Choose a channel name, events and enabled state.".into(),
             ));
+        }
+        // Optional tag selector: when present the channel fires only for
+        // events whose title carries at least one listed tag.
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(raw) = obj.get("tags") {
+            let list = raw.as_array().ok_or_else(|| {
+                NotificationSettingsError::Invalid("Choose valid notification tags.".into())
+            })?;
+            if list.len() > 10 {
+                return Err(NotificationSettingsError::Invalid(
+                    "Use at most ten tags for one channel.".into(),
+                ));
+            }
+            for item in list {
+                let tag = item.as_str().map(str::trim).unwrap_or("");
+                if tag.is_empty()
+                    || tag.chars().count() > 40
+                    || tag.contains(',')
+                    || tag.chars().any(|c| c.is_control())
+                {
+                    return Err(NotificationSettingsError::Invalid(
+                        "Choose valid notification tags.".into(),
+                    ));
+                }
+                if !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                    tags.push(tag.to_string());
+                }
+            }
+        }
+        // Optional webhook/Discord payload field selection.
+        let mut payload_fields: Vec<String> = Vec::new();
+        if let Some(raw) = obj.get("payloadFields") {
+            if !matches!(kind, "webhook" | "discord") {
+                return Err(NotificationSettingsError::Invalid(
+                    "Payload field selection applies to webhooks and Discord.".into(),
+                ));
+            }
+            let list = raw.as_array().ok_or_else(|| {
+                NotificationSettingsError::Invalid("Choose valid webhook payload fields.".into())
+            })?;
+            for item in list {
+                let field = item.as_str().unwrap_or("");
+                if !PAYLOAD_FIELDS.contains(&field) {
+                    return Err(NotificationSettingsError::Invalid(
+                        "Choose valid webhook payload fields.".into(),
+                    ));
+                }
+                if !payload_fields.iter().any(|f| f == field) {
+                    payload_fields.push(field.to_string());
+                }
+            }
         }
         let old = self.state.channels.get(&identity).cloned();
         if let Some(v) = &old {
@@ -367,7 +527,13 @@ impl NotificationSettings {
             }
             value[*key] = json!(text.trim())
         }
-        if matches!(kind, "discord" | "slack" | "webhook") {
+        if !tags.is_empty() {
+            value["tags"] = json!(tags);
+        }
+        if obj.get("payloadFields").is_some() {
+            value["payloadFields"] = json!(payload_fields);
+        }
+        if matches!(kind, "discord" | "slack" | "webhook" | "apprise" | "media_refresh") {
             let clean = https(value["url"].as_str().unwrap())?;
             let u = Url::parse(&clean).unwrap();
             if kind == "discord"
@@ -386,6 +552,35 @@ impl NotificationSettings {
                 ));
             }
             value["url"] = json!(clean)
+        }
+        if kind == "script" {
+            let path = value["path"].as_str().unwrap_or("");
+            if !path.starts_with('/')
+                || path.chars().count() > 500
+                || path.chars().any(|c| c.is_control())
+            {
+                return Err(NotificationSettingsError::Invalid(
+                    "Enter an absolute path to an executable script.".into(),
+                ));
+            }
+            let timeout = value
+                .get("timeoutSeconds")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !timeout.is_empty() {
+                let parsed: u64 = timeout.parse().map_err(|_| {
+                    NotificationSettingsError::Invalid(
+                        "Use a script timeout between 1 and 300 seconds.".into(),
+                    )
+                })?;
+                if !(1..=300).contains(&parsed) {
+                    return Err(NotificationSettingsError::Invalid(
+                        "Use a script timeout between 1 and 300 seconds.".into(),
+                    ));
+                }
+                value["timeoutSeconds"] = json!(parsed.to_string());
+            }
         }
         if kind == "email" {
             let address = value["address"].as_str().unwrap();
@@ -690,13 +885,31 @@ impl NotificationSettings {
         let ch = self.state.channels.get(identity).ok_or_else(|| {
             NotificationSettingsError::Invalid("Choose a notification channel.".into())
         })?;
-        if !force
-            && (ch["enabled"] != true
-                || !ch["events"]
+        if !force {
+            if ch["enabled"] != true {
+                return Ok(None);
+            }
+            if !ch["events"]
+                .as_array()
+                .is_some_and(|a| a.contains(&event["category"]))
+                && !(ch["events"]
                     .as_array()
-                    .is_some_and(|a| a.contains(&event["category"])))
-        {
-            return Ok(None);
+                    .is_some_and(|a| a.contains(&json!("test"))))
+            {
+                return Ok(None);
+            }
+            if let Some(tags) = event.get("tags").and_then(Value::as_array) {
+                let event_tags: Vec<String> = tags
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                if !channel_matches_tags(ch, &event_tags) {
+                    return Ok(None);
+                }
+            } else if ch.get("tags").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+                return Ok(None);
+            }
         }
         let title = format!(
             "Stories on Hand · {}",
@@ -710,6 +923,21 @@ impl NotificationSettings {
         let kind = ch["kind"].as_str().unwrap();
         if kind == "email" {
             return Err(NotificationSettingsError::Rejected { retry: false });
+        }
+        if kind == "script" {
+            let path = ch["path"].as_str().unwrap_or("");
+            let timeout = ch
+                .get("timeoutSeconds")
+                .and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64()))
+                .unwrap_or(30);
+            let code = transport
+                .run_script(path, timeout, event, base)
+                .map_err(NotificationSettingsError::Uncertain)?;
+            return if code == 0 {
+                Ok(Some(0))
+            } else {
+                Err(NotificationSettingsError::Rejected { retry: false })
+            };
         }
         let mut headers = BTreeMap::new();
         #[allow(unused_assignments)]
@@ -729,12 +957,35 @@ impl NotificationSettings {
             }
             "webhook" => {
                 url = ch["url"].as_str().unwrap().into();
-                payload = Some(
-                    json!({"eventId":event["id"],"type":event["category"],"title":event["title"],"message":event["message"],"url":format!("{}/requests",base.trim_end_matches('/'))}),
-                );
+                payload = Some(webhook_payload(ch, event, base));
                 if let Some(t) = ch["token"].as_str().filter(|x| !x.is_empty()) {
                     headers.insert("Authorization".into(), format!("Bearer {t}"));
                 }
+            }
+            "apprise" => {
+                let base_url = ch["url"].as_str().unwrap().trim_end_matches('/');
+                let key = ch["key"].as_str().unwrap_or("");
+                url = if key.is_empty() {
+                    format!("{base_url}/notify")
+                } else {
+                    format!("{base_url}/notify/{key}")
+                };
+                let targets = ch["targets"].as_str().unwrap_or("");
+                let mut body = json!({"title": title, "body": text, "type": "info"});
+                if !targets.is_empty() {
+                    body["urls"] = json!(targets);
+                }
+                payload = Some(body);
+            }
+            "media_refresh" => {
+                url = format!(
+                    "{}/library/refresh",
+                    ch["url"].as_str().unwrap().trim_end_matches('/')
+                );
+                if let Some(t) = ch["token"].as_str().filter(|x| !x.is_empty()) {
+                    headers.insert("X-Plex-Token".into(), t.to_string());
+                }
+                payload = Some(json!({}));
             }
             "ntfy" => {
                 url = format!("{}/", self.server(ch)?["url"].as_str().unwrap());
@@ -803,6 +1054,215 @@ mod tests {
             Ok(202)
         }
     }
+    #[derive(Default)]
+    struct ScriptedTransport(Mutex<Vec<(String, u64, Value)>>, i32);
+    impl ScriptedTransport {
+        fn fail() -> Self {
+            Self(Mutex::new(Vec::new()), 1)
+        }
+    }
+    impl Transport for ScriptedTransport {
+        fn send(&self, _r: &DeliveryRequest) -> Result<u16, String> {
+            Ok(202)
+        }
+        fn run_script(&self, path: &str, timeout: u64, event: &Value, _base: &str) -> Result<i32, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((path.to_string(), timeout, event.clone()));
+            Ok(self.1)
+        }
+    }
+    fn script_channel_runs_with_events_and_failure_is_recorded() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = NotificationSettings::load(d.path(), "secret").unwrap();
+        let admin = Principal {
+            id: 1,
+            is_admin: true,
+        };
+        let id = s
+            .save_channel(
+                &admin,
+                &json!({
+                    "kind": "script",
+                    "name": "hook",
+                    "enabled": true,
+                    "events": ["import", "grab", "download_failure"],
+                    "fields": {"path": "/usr/local/bin/soh-hook.sh", "timeoutSeconds": "15"}
+                }),
+                true,
+            )
+            .unwrap();
+        let described = s.describe(&admin, true).unwrap();
+        assert!(described["kinds"]["script"].is_object());
+        assert!(described["events"].as_array().unwrap().contains(&json!("import")));
+        let f = ScriptedTransport::default();
+        let status = s
+            .deliver(
+                &id,
+                &json!({"id":7,"category":"import","title":"Dune","message":"Imported.","catalog_id":3}),
+                "https://x",
+                &f,
+            )
+            .unwrap();
+        assert_eq!(status, Some(0));
+        let calls = f.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "/usr/local/bin/soh-hook.sh");
+        assert_eq!(calls[0].1, 15);
+        assert_eq!(calls[0].2["category"], "import");
+        drop(calls);
+        // New event vocabulary is accepted, unknown events are not.
+        assert!(s
+            .save_channel(
+                &admin,
+                &json!({"kind":"script","name":"x","enabled":false,"events":["delete"],"fields":{"path":"/bin/true"}}),
+                true
+            )
+            .is_ok());
+        assert!(s
+            .save_channel(
+                &admin,
+                &json!({"kind":"script","name":"y","enabled":false,"events":["bogus"],"fields":{"path":"/bin/true"}}),
+                true
+            )
+            .is_err());
+        // Non-admin cannot configure scripts.
+        assert!(s
+            .save_channel(
+                &Principal { id: 2, is_admin: false },
+                &json!({"kind":"script","name":"z","enabled":false,"events":["import"],"fields":{"path":"/bin/true"}}),
+                false
+            )
+            .is_err());
+        // Non-zero exit is a permanent failure, not an uncertain retry loop.
+        let failing = ScriptedTransport::fail();
+        match s.deliver(&id, &json!({"id":8,"category":"import","title":"X","message":"Y"}), "https://x", &failing) {
+            Err(NotificationSettingsError::Rejected { retry: false }) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn webhook_field_selection_and_channel_breadth() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = NotificationSettings::load(d.path(), "secret").unwrap();
+        let admin = Principal { id: 1, is_admin: true };
+        let id = s
+            .save_channel(
+                &admin,
+                &json!({
+                    "kind": "webhook",
+                    "name": "fields",
+                    "enabled": true,
+                    "events": ["import"],
+                    "payloadFields": ["title", "size"],
+                    "fields": {"url": "https://hooks.example.test/events"}
+                }),
+                true,
+            )
+            .unwrap();
+        let f = F::default();
+        s.deliver(
+            &id,
+            &json!({"id": 9, "category": "import", "title": "Dune", "message": "Imported.", "size": 1234}),
+            "https://x",
+            &f,
+        )
+        .unwrap();
+        let payload = f.0.lock().unwrap()[0].json.clone().unwrap();
+        let keys: Vec<&String> = payload.as_object().unwrap().keys().collect();
+        assert_eq!(keys, vec![&"title".to_string(), &"size".to_string()]);
+        assert_eq!(payload["size"], 1234);
+        // Invalid payload fields are rejected.
+        assert!(s
+            .save_channel(
+                &admin,
+                &json!({"kind":"webhook","name":"bad","enabled":false,"events":["import"],"payloadFields":["password"],"fields":{"url":"https://hooks.example.test/e"}}),
+                true
+            )
+            .is_err());
+
+        // Apprise and media-server refresh deliver real HTTP requests.
+        let apprise = s
+            .save_channel(
+                &admin,
+                &json!({
+                    "kind": "apprise",
+                    "name": "apprise",
+                    "enabled": true,
+                    "events": ["import"],
+                    "fields": {"url": "https://apprise.example.test", "targets": "discord://x", "key": "cfg"}
+                }),
+                true,
+            )
+            .unwrap();
+        s.deliver(&apprise, &json!({"id":10,"category":"import","title":"A","message":"B"}), "https://x", &f)
+            .unwrap();
+        let req = f.0.lock().unwrap().last().unwrap().clone();
+        assert_eq!(req.url, "https://apprise.example.test/notify/cfg");
+        assert_eq!(req.json.unwrap()["urls"], "discord://x");
+
+        let refresh = s
+            .save_channel(
+                &admin,
+                &json!({
+                    "kind": "media_refresh",
+                    "name": "plex",
+                    "enabled": true,
+                    "events": ["import"],
+                    "fields": {"url": "https://plex.example.test", "token": "tok"}
+                }),
+                true,
+            )
+            .unwrap();
+        s.deliver(&refresh, &json!({"id":11,"category":"import","title":"A","message":"B"}), "https://x", &f)
+            .unwrap();
+        let req = f.0.lock().unwrap().last().unwrap().clone();
+        assert_eq!(req.url, "https://plex.example.test/library/refresh");
+        assert_eq!(req.headers.get("X-Plex-Token").map(String::as_str), Some("tok"));
+    }
+
+    #[test]
+    fn tag_scoped_channel_only_fires_for_matching_tags() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = NotificationSettings::load(d.path(), "secret").unwrap();
+        let admin = Principal { id: 1, is_admin: true };
+        let id = s
+            .save_channel(
+                &admin,
+                &json!({
+                    "kind": "webhook",
+                    "name": "vip",
+                    "enabled": true,
+                    "events": ["import"],
+                    "tags": ["vip"],
+                    "fields": {"url": "https://hooks.example.test/vip"}
+                }),
+                true,
+            )
+            .unwrap();
+        let f = F::default();
+        // No tags on the event -> scoped channel does not fire.
+        assert_eq!(
+            s.deliver(&id, &json!({"id":1,"category":"import","title":"A","message":"B"}), "https://x", &f)
+                .unwrap(),
+            None
+        );
+        // A different tag does not fire.
+        assert_eq!(
+            s.deliver(&id, &json!({"id":2,"category":"import","title":"A","message":"B","tags":["other"]}), "https://x", &f)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            s.deliver(&id, &json!({"id":3,"category":"import","title":"A","message":"B","tags":["VIP"]}), "https://x", &f)
+                .unwrap(),
+            Some(202)
+        );
+        assert_eq!(f.0.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn secret_is_redacted_and_delivery_filtered() {
         let d = tempfile::tempdir().unwrap();
