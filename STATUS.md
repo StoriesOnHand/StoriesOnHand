@@ -225,4 +225,4 @@ UI and live verification.
   (Radarr / Sonarr / Seerr / Bazarr / downloaders / ops) with evidence and the
   remaining blocked items; Prowlarr recorded as external by decision.
 - Still open: live subtitle provider verification (needs key), season-pack live
-  proof, subtitle wanted UI, legacy bad Sweetpea import replacement.
+  proof, TVDB change feed, legacy bad Sweetpea import replacement.

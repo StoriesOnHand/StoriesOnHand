@@ -81,7 +81,7 @@ on an external key/credential · **N** not applicable by the scope decision.
 | Language profiles / preferences | **I** | `subtitles.rs`, `/api/admin/subtitles/settings`, per-title preferences; `subtitles_http` |
 | Provider configuration | **I** | encrypted `POST /api/admin/subtitles/providers/{key}` (OpenSubtitles, SubDL) in Subtitles settings; Connections cards remain exactly 6; `subtitle_provider_keys_stay_encrypted_and_off_the_connections_cards` |
 | Manual subtitle search / download | **B** | scan/search/choose/preview/confirm in `subtitle_routes.rs` + `subtitles.rs`, fixture-tested (`subtitles_http` 7 tests); **live provider verification blocked — no OpenSubtitles/SubDL key configured in production** |
-| Wanted / missing lists | **P** | subtitle jobs + worker + routes; worker reports 0 due in production; no dedicated wanted UI |
+| Wanted / missing lists | **I** | subtitle jobs + worker + routes, and the Subtitle activity list in `subtitles-ui.js` (status filter including `missing`, "Search again", release comparison, skip release); worker reports 0 due in production because no provider key is configured |
 | Embedded vs external subtitles | **I** (fixture) | embedded probe/extract/local routes; `audio_subtitle_web` |
 | Timing / offset adjustment | **P** | manual offset/FPS/caption-layout adjust + tests; no automatic audio/video sync detection |
 | Auto-translate | **P** | `/api/admin/subtitles/translation` (LibreTranslate); live provider unverified |
@@ -115,8 +115,9 @@ on an external key/credential · **N** not applicable by the scope decision.
    confirm against real providers.
 2. **Season-pack live proof (P)** — assessment is tested; needs a real pack
    download → import in production to confirm.
-3. **Subtitle wanted UI + auto-sync/translate live proof (P)** — routes exist;
-   no dedicated wanted page, providers unverified.
+3. **Subtitle auto-sync/translate live proof (P)** — manual offset/FPS/anchors
+   and LibreTranslate routes are tested; provider-dependent paths unverified
+   until a key exists.
 4. **TVDB change feed (P)** — no dedicated poller; metadata refresh is on demand.
 5. **Legacy bad *Sweetpea* import** — one wrong file remains from before the
    matching fix; removal/replacement awaits owner approval.
