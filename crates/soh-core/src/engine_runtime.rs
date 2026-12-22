@@ -735,6 +735,27 @@ fn stage_import_file(input: &Path, temp: &Path, hardlink: bool) -> Result<Option
     Ok(hardlink.then(|| "Hardlink unavailable; copied the file instead.".to_string()))
 }
 
+/// Apply configured imported-file ownership. Failures are returned for the
+/// caller to record as import notices rather than failing the import.
+#[cfg(unix)]
+fn apply_import_ownership(path: &Path, uid: Option<u32>, gid: Option<u32>) -> Result<(), String> {
+    if uid.is_none() && gid.is_none() {
+        return Ok(());
+    }
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| "The import path contains an unsupported character.".to_string())?;
+    let uid = uid.unwrap_or(u32::MAX) as libc::uid_t;
+    let gid = gid.unwrap_or(u32::MAX) as libc::gid_t;
+    // SAFETY: `c_path` is a valid NUL-terminated path and no pointers escape.
+    let result = unsafe { libc::chown(c_path.as_ptr(), uid, gid) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().to_string())
+    }
+}
+
 fn publish(
     conn: &Connection,
     config: &Value,
@@ -771,6 +792,7 @@ fn publish(
     let import_settings = crate::import_metadata::load(conn);
     let hardlink = import_settings.get("linkMode").and_then(Value::as_str) == Some("hardlink");
     let permission_bits = crate::import_metadata::permission_mode(&import_settings);
+    let (owner_uid, owner_gid) = crate::import_metadata::ownership(&import_settings);
     let naming_settings = crate::naming::Naming::new(conn)
         .ok()
         .and_then(|naming| naming.get().ok())
@@ -868,6 +890,19 @@ fn publish(
                         output.display()
                     )
                 })?;
+            }
+        }
+        // Ownership/group changes are best-effort: a permission refusal is
+        // recorded on the import job, never treated as a failed import.
+        #[cfg(unix)]
+        if owner_uid.is_some() || owner_gid.is_some() {
+            for output in &outputs {
+                if let Err(error) = apply_import_ownership(output, owner_uid, owner_gid) {
+                    metadata_notices.push(json!(format!(
+                        "Could not change ownership on {}: {error}",
+                        output.display()
+                    )));
+                }
             }
         }
         let metadata = crate::import_metadata::apply_after_import(

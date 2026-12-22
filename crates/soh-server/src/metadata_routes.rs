@@ -349,7 +349,7 @@ pub async fn import_metadata_settings(
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
         };
         Json(json!({
-            "settings": soh_core::import_metadata::load(&conn),
+            "settings": soh_core::import_metadata::described(&conn),
             "defaults": soh_core::import_metadata::defaults(),
             "players": soh_core::import_metadata::PLAYERS,
             "sidecarKinds": soh_core::import_metadata::SIDECAR_KINDS,
@@ -374,33 +374,49 @@ pub async fn save_import_metadata_settings(
         return response;
     }
     let body = parse_body(&body);
-    let candidate = body.get("settings").unwrap_or(&body);
-    let settings = match soh_core::import_metadata::validate(candidate) {
-        Ok(settings) => settings,
-        Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
-    };
+    let candidate = body.get("settings").unwrap_or(&body).clone();
     let db = state.db.clone();
-    match tokio::task::spawn_blocking(move || -> Response {
-        match db.write(|conn| {
+    match tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let old = {
+            let conn = db.read().map_err(|_| "storage".to_string())?;
+            soh_core::import_metadata::load(&conn)
+        };
+        let settings = soh_core::import_metadata::prepare_save(&old, &candidate)?;
+        db.write(|conn| {
             conn.execute(
                 "INSERT INTO engine_setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 rusqlite::params![soh_core::import_metadata::SETTING_KEY, settings.to_string()],
             )?;
             Ok(())
-        }) {
-            Ok(()) => Json(json!({
-                "settings": settings,
-                "message": "Automatic import metadata settings saved. Existing files are not changed."
-            }))
-            .into_response(),
-            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
-        }
+        })
+        .map_err(|_| "storage".to_string())?;
+        Ok(settings)
     })
     .await
     {
-        Ok(response) => response,
-        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        Ok(Ok(settings)) => Json(json!({
+            "settings": described_from_saved(&settings),
+            "message": "Automatic import metadata settings saved. Existing files are not changed."
+        }))
+        .into_response(),
+        Ok(Err(message)) if message != "storage" => {
+            json_error(StatusCode::BAD_REQUEST, &message)
+        }
+        _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     }
+}
+
+fn described_from_saved(settings: &Value) -> Value {
+    let mut value = settings.clone();
+    let configured = value
+        .get("calibreToken")
+        .and_then(Value::as_str)
+        .is_some_and(|token| !token.is_empty());
+    if let Some(object) = value.as_object_mut() {
+        object.insert("calibreTokenConfigured".into(), json!(configured));
+        object.insert("calibreToken".into(), json!(""));
+    }
+    value
 }
 
 /// `GET /api/admin/metadata-refresh`: recent upstream metadata changes.

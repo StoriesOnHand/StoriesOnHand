@@ -448,6 +448,49 @@ async fn import_metadata_settings_round_trip_and_reject_invalid() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["message"].as_str().unwrap().contains("media players"));
+    // Calibre retag settings accept a server and token; stored tokens are
+    // never echoed back and survive a save that leaves the token blank.
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/import-metadata",
+        Some(json!({"settings": {
+            "calibreRetag": true,
+            "calibreServerUrl": "http://calibre.local:8080/",
+            "calibreToken": "secret-token",
+            "fileUid": 1000,
+            "fileGid": "1000"
+        }})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["settings"]["calibreRetag"], true);
+    assert_eq!(body["settings"]["calibreServerUrl"], json!("http://calibre.local:8080"));
+    assert_eq!(body["settings"]["calibreToken"], json!(""));
+    assert_eq!(body["settings"]["calibreTokenConfigured"], true);
+    assert_eq!(body["settings"]["fileUid"], json!("1000"));
+    assert!(!body.to_string().contains("secret-token"));
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/import-metadata",
+        Some(json!({"settings": {
+            "calibreRetag": true,
+            "calibreServerUrl": "http://calibre.local:8080",
+            "calibreToken": ""
+        }})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["settings"]["calibreTokenConfigured"], true);
+    let (status, _) = send(
+        &h,
+        "POST",
+        "/api/admin/import-metadata",
+        Some(json!({"settings": {"calibreServerUrl": "ftp://calibre.local"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

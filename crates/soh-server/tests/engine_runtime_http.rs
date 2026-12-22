@@ -486,3 +486,71 @@ fn completed_import_hardlinks_source_and_applies_permission_bits() {
     );
     assert_eq!(std::fs::read(&source).unwrap(), vec![9u8; 256]);
 }
+
+#[cfg(unix)]
+#[test]
+fn completed_import_applies_ownership_and_records_failure_notices() {
+    use std::os::unix::fs::MetadataExt;
+    let _guard = test_lock();
+    let run = |settings: serde_json::Value| -> (String, serde_json::Value, tempfile::TempDir) {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("downloads");
+        std::fs::create_dir_all(&staging).unwrap();
+        let source = staging.join("fixture.mkv");
+        std::fs::write(&source, vec![8u8; 256]).unwrap();
+        let stage = Arc::new(AtomicUsize::new(0));
+        let base = fixture(stage, source.to_string_lossy().into_owned(), false);
+        let library = temp.path().join("library");
+        std::fs::create_dir_all(library.join("movies")).unwrap();
+        let config = json!({"engine":{"configured":true,"import_mode":"shared-library","library_root":library,"library_write_roots":[library]},"indexer_connector":{"url":base,"api_key":"secret"},"download_clients":{"qbittorrent":{"url":base,"username":"user","password":"secret","save_path":"/downloads","remote_download_root":staging,"local_download_root":staging}}});
+        let db = database();
+        db.execute_batch("CREATE TABLE library_folder(id INTEGER PRIMARY KEY,name TEXT,path TEXT,kind TEXT);").unwrap();
+        db.execute(
+            "INSERT INTO library_folder(name,path,kind) VALUES('Movies',?,'movie')",
+            [library.join("movies").to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO engine_setting(key,value) VALUES('import-metadata-settings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [settings.to_string()],
+        )
+        .unwrap();
+        for _ in 0..3 {
+            soh_core::engine_runtime::tick(&db, &config).unwrap();
+        }
+        let (state, imported): (String, String) = db
+            .query_row(
+                "SELECT state,imported FROM acquisition_job WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "available");
+        let imported: serde_json::Value = serde_json::from_str(&imported).unwrap();
+        (state, imported, temp)
+    };
+
+    // Setting ownership to the current uid/gid succeeds without notices.
+    let probe = tempfile::tempdir().unwrap();
+    let uid = std::fs::metadata(probe.path()).unwrap().uid();
+    let gid = std::fs::metadata(probe.path()).unwrap().gid();
+    let (_, imported, temp) = run(json!({"fileUid": uid, "fileGid": gid}));
+    assert_eq!(imported["metadata"]["notices"], json!([]), "{imported}");
+    assert_eq!(imported["metadata"]["applied"], json!([]));
+    let target = temp.path().join("library/movies/Example Movie (2020)/Example Movie (2020).mkv");
+    assert_eq!(std::fs::metadata(&target).unwrap().uid(), uid);
+    assert_eq!(std::fs::metadata(&target).unwrap().gid(), gid);
+
+    // A refused ownership change is recorded as a notice, not a failed import.
+    if uid != 0 {
+        let (state, imported, _temp) = run(json!({"fileUid": 0, "fileGid": 0}));
+        assert_eq!(state, "available");
+        let notices = imported["metadata"]["notices"].as_array().unwrap();
+        assert!(
+            notices.iter().any(|notice| notice
+                .as_str()
+                .is_some_and(|text| text.contains("Could not change ownership"))),
+            "{imported}"
+        );
+    }
+}

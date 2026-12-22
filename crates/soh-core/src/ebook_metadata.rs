@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -475,6 +475,136 @@ pub fn write_epub_metadata(
     }))
 }
 
+/// Locate the optional Calibre `ebook-meta` executable without invoking a
+/// shell or installing any dependency. Returns `None` when it is unavailable.
+pub fn find_ebook_meta_tool() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "ebook-meta.exe" } else { "ebook-meta" };
+    let path = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path) {
+        if directory.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = directory.join(name);
+        let Ok(metadata) = fs::metadata(&candidate) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+        }
+        return Some(candidate);
+    }
+    None
+}
+
+fn mobi_extension(path: &Path) -> Option<String> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)?;
+    (extension == "mobi" || extension == "azw3" || extension == "azw").then_some(extension)
+}
+
+/// Update MOBI/AZW3 metadata when the optional `ebook-meta` tool is already
+/// installed. The tool is run directly (no shell); a `.bak` copy preserves the
+/// original bytes whenever the file changes.
+pub fn write_mobi_metadata(path: &Path, item: &Value) -> Result<Value, String> {
+    let tool = find_ebook_meta_tool();
+    write_mobi_metadata_with_tool(path, item, tool.as_deref())
+}
+
+/// Same as [`write_mobi_metadata`] but with an explicit optional tool path,
+/// which keeps the unavailable/available behavior testable offline.
+pub fn write_mobi_metadata_with_tool(
+    path: &Path,
+    item: &Value,
+    tool: Option<&Path>,
+) -> Result<Value, String> {
+    let metadata = fs::metadata(path).map_err(|_| "The selected book file is not available.".to_string())?;
+    if !metadata.is_file() {
+        return Err("The selected book file is not available.".into());
+    }
+    let extension = mobi_extension(path)
+        .ok_or_else(|| "Choose a MOBI or AZW3 file for embedded metadata write-back.".to_string())?;
+    let Some(tool) = tool else {
+        return Err(
+            "MOBI/AZW3 metadata write-back needs the optional ebook-meta tool, which is not installed."
+                .to_string(),
+        );
+    };
+    if !tool.is_file() {
+        return Err("The configured ebook-meta tool is not available.".into());
+    }
+    let mut args: Vec<String> = Vec::new();
+    let mut flag = |name: &str, value: String| {
+        if !value.trim().is_empty() {
+            args.push(name.to_string());
+            args.push(value.trim().to_string());
+        }
+    };
+    flag("--title", first_text(item, &["title", "name"]));
+    flag(
+        "--authors",
+        text_items(item, &["authors", "author", "creators"]).join(" & "),
+    );
+    flag("--publisher", first_text(item, &["publisher", "publishers"]));
+    flag(
+        "--comments",
+        first_text(item, &["description", "overview", "summary"]),
+    );
+    flag(
+        "--tags",
+        text_items(item, &["subjects", "genres", "tags"]).join(" & "),
+    );
+    flag("--languages", first_text(item, &["language"]));
+    flag("--isbn", first_text(item, &["isbn"]));
+    if args.is_empty() {
+        return Err("This reading item has no metadata to write into the book.".into());
+    }
+    let original = fs::read(path).map_err(|_| "The selected book file could not be read.".to_string())?;
+    let output = std::process::Command::new(tool)
+        .arg(path)
+        .args(&args)
+        .output()
+        .map_err(|error| format!("Could not run the ebook-meta tool: {error}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let detail = detail.trim();
+        let detail: String = detail.chars().take(200).collect();
+        return Err(if detail.is_empty() {
+            format!("The ebook-meta tool could not update the book (status {}).", output.status)
+        } else {
+            format!("The ebook-meta tool could not update the book: {detail}")
+        });
+    }
+    let updated = fs::read(path).map_err(|_| "The updated book file could not be read.".to_string())?;
+    let changed = updated != original;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("book.mobi");
+    let backup_path = path.with_file_name(format!("{file_name}.bak"));
+    if changed && !backup_path.exists() {
+        fs::write(&backup_path, &original)
+            .map_err(|error| format!("Could not back up the book before editing: {error}"))?;
+    }
+    Ok(json!({
+        "path": path,
+        "backup": backup_path,
+        "changed": changed,
+        "format": extension,
+        "title": first_text(item, &["title", "name"]),
+        "tool": tool,
+        "sidecar": Value::Null
+    }))
+}
+
 #[cfg(test)]
 pub(crate) fn test_epub_bytes() -> Vec<u8> {
     let entries = vec![
@@ -563,6 +693,53 @@ mod tests {
         let again = write_epub_metadata(&path, &item, Some(cover), true).unwrap();
         assert_eq!(again["changed"], json!(false));
         assert_eq!(fs::read(backup).unwrap(), original);
+    }
+
+    #[test]
+    fn mobi_write_back_refuses_non_mobi_and_reports_missing_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Book.mobi");
+        fs::write(&path, b"original-mobi").unwrap();
+        let item = json!({"kind":"book","title":"Book","authors":["Author"]});
+        let error = write_mobi_metadata_with_tool(&path, &item, None).unwrap_err();
+        assert!(error.contains("ebook-meta"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"original-mobi");
+        let wrong = dir.path().join("Book.txt");
+        fs::write(&wrong, b"text").unwrap();
+        assert!(write_mobi_metadata_with_tool(&wrong, &item, Some(&path)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mobi_metadata_uses_available_tool_and_preserves_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Book.azw3");
+        fs::write(&path, b"original-azw3").unwrap();
+        let tool = dir.path().join("ebook-meta");
+        fs::write(
+            &tool,
+            "#!/bin/sh\nfile=\"$1\"\nshift\nprintf '%s\\n' \"$@\" > \"$file.args\"\nprintf 'updated' >> \"$file\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let item = json!({
+            "kind":"book","title":"New Title","authors":["Author One","Author Two"],
+            "subjects":["Fantasy"],"isbn":"9780441013593"
+        });
+        let result = write_mobi_metadata_with_tool(&path, &item, Some(&tool)).unwrap();
+        assert_eq!(result["changed"], json!(true), "{result}");
+        let backup = Path::new(result["backup"].as_str().unwrap());
+        assert_eq!(fs::read(backup).unwrap(), b"original-azw3");
+        assert_eq!(fs::read(&path).unwrap(), b"original-azw3updated");
+        let args = fs::read_to_string(dir.path().join("Book.azw3.args")).unwrap();
+        assert!(args.contains("--title\nNew Title"), "{args}");
+        assert!(args.contains("--authors\nAuthor One & Author Two"), "{args}");
+        assert!(args.contains("--tags\nFantasy"), "{args}");
+        // A second identical tool run keeps the original backup.
+        let again = write_mobi_metadata_with_tool(&path, &item, Some(&tool)).unwrap();
+        assert_eq!(again["changed"], json!(true));
+        assert_eq!(fs::read(backup).unwrap(), b"original-azw3");
     }
 
     #[test]

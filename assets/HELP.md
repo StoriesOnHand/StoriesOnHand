@@ -883,10 +883,15 @@ under `/config/settings.json`, or with `updates.allowRestart` /
 
 Automatic import metadata is off by default. When enabled through the
 administrator settings API (`/api/admin/import-metadata`), acquired EPUB files
-can receive embedded metadata plus a generated OPF sidecar, and acquired files
+can receive embedded metadata plus a generated OPF sidecar, acquired files
 can receive player sidecars (NFO and Plexmatch; artwork requires supplied image
-bytes). Hand-edited sidecars are never overwritten; skipped steps are recorded
-on the import job instead of failing the download.
+bytes), and imported files can receive configured permission bits plus optional
+uid/gid ownership. Acquired reading items with a Calibre book id can be retagged
+on import when a Calibre server address and token are configured; stored tokens
+are never returned by the settings API. MOBI/AZW3 files are only updated when
+the optional `ebook-meta` tool is already installed. Hand-edited sidecars are
+never overwritten; skipped or refused steps are recorded on the import job
+instead of failing the download.
 
 ## Subtitles
 

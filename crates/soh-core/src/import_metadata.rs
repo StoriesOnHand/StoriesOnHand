@@ -30,6 +30,11 @@ pub fn defaults() -> Value {
         "sidecarKinds": ["nfo", "plexmatch"],
         "linkMode": "copy",
         "filePermissions": "",
+        "fileUid": "",
+        "fileGid": "",
+        "calibreRetag": false,
+        "calibreServerUrl": "",
+        "calibreToken": "",
         "artworkDownload": false
     })
 }
@@ -53,12 +58,93 @@ pub fn parse_permission_mode(raw: &str) -> Result<Option<u32>, String> {
     Ok(Some(bits))
 }
 
+/// Parse an administratively configured numeric uid or gid. Empty input means
+/// "leave that ownership component unchanged".
+pub fn parse_owner_id(raw: &str, label: &str) -> Result<Option<u32>, String> {
+    let raw = raw.trim();
+    let message = format!("Choose a numeric {label} between 0 and 4294967295, or leave blank.");
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if !raw.chars().all(|c| c.is_ascii_digit()) {
+        return Err(message);
+    }
+    let value = raw.parse::<u32>().map_err(|_| message.clone())?;
+    Ok(Some(value))
+}
+
 /// Effective permission bits from stored settings, if configured.
 pub fn permission_mode(settings: &Value) -> Option<u32> {
     settings
         .get("filePermissions")
         .and_then(Value::as_str)
         .and_then(|raw| parse_permission_mode(raw).ok().flatten())
+}
+
+/// Effective uid/gid from stored settings, if configured.
+pub fn ownership(settings: &Value) -> (Option<u32>, Option<u32>) {
+    let uid = settings
+        .get("fileUid")
+        .and_then(Value::as_str)
+        .and_then(|raw| parse_owner_id(raw, "uid").ok().flatten());
+    let gid = settings
+        .get("fileGid")
+        .and_then(Value::as_str)
+        .and_then(|raw| parse_owner_id(raw, "gid").ok().flatten());
+    (uid, gid)
+}
+
+fn normalized_owner_id(value: Option<&Value>, label: &str) -> Result<String, String> {
+    let message = format!("Choose a numeric {label} between 0 and 4294967295, or leave blank.");
+    match value {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(raw)) => match parse_owner_id(raw, label)? {
+            Some(id) => Ok(id.to_string()),
+            None => Ok(String::new()),
+        },
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|id| *id <= u32::MAX as u64)
+            .map(|id| id.to_string())
+            .ok_or(message),
+        Some(_) => Err(message),
+    }
+}
+
+fn normalized_calibre_url(value: Option<&Value>) -> Result<String, String> {
+    let raw = match value {
+        None | Some(Value::Null) => return Ok(String::new()),
+        Some(Value::String(text)) => text.trim(),
+        Some(_) => return Err("Enter a valid http or https Calibre server address.".into()),
+    };
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    if raw.len() > 2000 || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Enter a valid http or https Calibre server address.".into());
+    }
+    let parsed = url::Url::parse(raw)
+        .map_err(|_| "Enter a valid http or https Calibre server address.".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("Enter a valid http or https Calibre server address.".into());
+    }
+    Ok(raw.trim_end_matches('/').to_string())
+}
+
+fn normalized_calibre_token(value: Option<&Value>) -> Result<String, String> {
+    let raw = match value {
+        None | Some(Value::Null) => return Ok(String::new()),
+        Some(Value::String(text)) => text.trim(),
+        Some(_) => return Err("The Calibre token is invalid.".into()),
+    };
+    if raw.len() > 4000 || raw.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | b'\0')) {
+        return Err("The Calibre token is invalid.".into());
+    }
+    Ok(raw.to_string())
 }
 
 fn truthy(value: &Value, key: &str, default: bool) -> Result<bool, String> {
@@ -109,6 +195,12 @@ pub fn validate(value: &Value) -> Result<Value, String> {
         "sidecarKinds",
         "linkMode",
         "filePermissions",
+        "fileUid",
+        "fileGid",
+        "calibreRetag",
+        "calibreServerUrl",
+        "calibreToken",
+        "calibreTokenConfigured",
         "artworkDownload",
     ];
     if object.keys().any(|key| !allowed_keys.contains(&key.as_str())) {
@@ -118,6 +210,7 @@ pub fn validate(value: &Value) -> Result<Value, String> {
     let ebook_sidecar = truthy(value, "ebookSidecar", true)?;
     let media_sidecars = truthy(value, "mediaSidecars", false)?;
     let artwork_download = truthy(value, "artworkDownload", false)?;
+    let calibre_retag = truthy(value, "calibreRetag", false)?;
     let link_mode = match value.get("linkMode") {
         None | Some(Value::Null) => "copy".to_string(),
         Some(Value::String(raw)) => {
@@ -137,6 +230,10 @@ pub fn validate(value: &Value) -> Result<Value, String> {
         },
         Some(_) => return Err("Choose file permissions between 0000 and 0777, or leave blank.".into()),
     };
+    let file_uid = normalized_owner_id(value.get("fileUid"), "uid")?;
+    let file_gid = normalized_owner_id(value.get("fileGid"), "gid")?;
+    let calibre_url = normalized_calibre_url(value.get("calibreServerUrl"))?;
+    let calibre_token = normalized_calibre_token(value.get("calibreToken"))?;
     let players = name_list(value.get("players"), &PLAYERS, "media players")?;
     let mut kinds = name_list(
         value.get("sidecarKinds"),
@@ -160,6 +257,11 @@ pub fn validate(value: &Value) -> Result<Value, String> {
         "sidecarKinds": kinds,
         "linkMode": link_mode,
         "filePermissions": permissions,
+        "fileUid": file_uid,
+        "fileGid": file_gid,
+        "calibreRetag": calibre_retag,
+        "calibreServerUrl": calibre_url,
+        "calibreToken": calibre_token,
         "artworkDownload": artwork_download
     }))
 }
@@ -179,10 +281,152 @@ pub fn load(conn: &Connection) -> Value {
         .unwrap_or_else(defaults)
 }
 
+/// Settings safe to return to the administration UI: the Calibre token is
+/// never echoed back, only whether one is stored.
+pub fn described(conn: &Connection) -> Value {
+    let mut settings = load(conn);
+    let configured = settings
+        .get("calibreToken")
+        .and_then(Value::as_str)
+        .is_some_and(|token| !token.is_empty());
+    if let Some(object) = settings.as_object_mut() {
+        object.insert("calibreTokenConfigured".into(), json!(configured));
+        object.insert("calibreToken".into(), json!(""));
+    }
+    settings
+}
+
+/// Validate a save candidate while preserving an already stored Calibre token
+/// when the same server address is kept and the submitted token is blank.
+pub fn prepare_save(stored: &Value, candidate: &Value) -> Result<Value, String> {
+    let mut candidate = candidate.clone();
+    let Some(object) = candidate.as_object_mut() else {
+        return validate(&candidate);
+    };
+    object.remove("calibreTokenConfigured");
+    let old_token = stored
+        .get("calibreToken")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let old_url = stored
+        .get("calibreServerUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    let submitted_empty = match object.get("calibreToken") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(raw)) => raw.trim().is_empty(),
+        Some(_) => false,
+    };
+    if submitted_empty && !old_token.is_empty() {
+        let submitted_url = match object.get("calibreServerUrl") {
+            None | Some(Value::Null) => old_url.clone(),
+            Some(Value::String(raw)) => raw
+                .trim()
+                .trim_end_matches('/')
+                .to_string(),
+            Some(_) => String::new(),
+        };
+        if submitted_url == old_url {
+            object.insert("calibreToken".into(), json!(old_token));
+        }
+    }
+    validate(&candidate)
+}
+
 fn is_epub(path: &Path) -> bool {
     path.extension()
         .and_then(|value| value.to_str())
         .is_some_and(|value| value.eq_ignore_ascii_case("epub"))
+}
+
+fn is_mobi(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case("mobi")
+                || value.eq_ignore_ascii_case("azw3")
+                || value.eq_ignore_ascii_case("azw")
+        })
+}
+
+fn is_reading_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "book" | "audiobook" | "manga" | "manhwa" | "comic" | "webtoon"
+    )
+}
+
+fn positive_id(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(number) => number.as_i64().filter(|id| *id > 0),
+        Value::String(raw) => raw.trim().parse::<i64>().ok().filter(|id| *id > 0),
+        _ => None,
+    }
+}
+
+/// Calibre book id carried by a catalog/inventory reading item.
+pub fn calibre_book_id(item: &Value) -> Option<i64> {
+    for key in ["calibreId", "calibre_id"] {
+        if let Some(id) = item.get(key).and_then(positive_id) {
+            return Some(id);
+        }
+    }
+    for container in ["calibre", "metadata"] {
+        if let Some(object) = item.get(container) {
+            for key in ["id", "bookId", "calibreId"] {
+                if let Some(id) = object.get(key).and_then(positive_id) {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Retag a reading item in its Calibre Content Server record. Guarded: only
+/// reading items with a Calibre book id and a configured server are sent.
+pub fn retag_calibre(
+    settings: &Value,
+    item: &Value,
+    transport: &dyn crate::provider_integrations::CalibreWriteTransport,
+) -> Result<Value, String> {
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !is_reading_kind(kind) {
+        return Err("Calibre retag is only available for reading items.".into());
+    }
+    let book_id = calibre_book_id(item)
+        .ok_or_else(|| "This reading item has no Calibre book id.".to_string())?;
+    let server_url = settings
+        .get("calibreServerUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if server_url.is_empty() {
+        return Err("Calibre server address is not configured.".into());
+    }
+    let token = settings
+        .get("calibreToken")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let result = crate::provider_integrations::push_calibre_metadata(
+        transport,
+        server_url,
+        token,
+        book_id,
+        item,
+    )
+    .map_err(|error| error.message().to_string())?;
+    Ok(json!({
+        "kind": "calibre",
+        "calibreId": book_id,
+        "status": result.get("status").cloned().unwrap_or(Value::Null),
+        "message": result.get("message").cloned().unwrap_or(Value::Null)
+    }))
 }
 
 fn sidecar_is_generated(path: &Path) -> bool {
@@ -315,6 +559,23 @@ pub fn apply_after_import_with(
     paths: &[std::path::PathBuf],
     artwork: Option<ImportArtwork>,
 ) -> Value {
+    apply_after_import_parts(
+        conn,
+        item,
+        paths,
+        artwork,
+        &crate::provider_integrations::HttpCalibreWriteTransport,
+    )
+}
+
+/// Testable core hook with explicit artwork bytes and Calibre transport.
+pub fn apply_after_import_parts(
+    conn: &Connection,
+    item: &Value,
+    paths: &[std::path::PathBuf],
+    artwork: Option<ImportArtwork>,
+    calibre_transport: &dyn crate::provider_integrations::CalibreWriteTransport,
+) -> Value {
     let settings = load(conn);
     let mut applied = Vec::new();
     let mut notices = Vec::new();
@@ -330,16 +591,29 @@ pub fn apply_after_import_with(
         .get("mediaSidecars")
         .and_then(Value::as_bool)
         == Some(true);
+    let calibre_retag = settings
+        .get("calibreRetag")
+        .and_then(Value::as_bool)
+        == Some(true);
     let kinds: Vec<String> = settings
         .get("sidecarKinds")
         .and_then(Value::as_array)
         .map(|rows| rows.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    if !ebook_tagging && !media_sidecars {
+    if !ebook_tagging && !media_sidecars && !calibre_retag {
         return json!({"applied": [], "notices": [], "skipped": "disabled"});
     }
     if let Some(artwork) = &artwork {
         notices.extend(artwork.notices.iter().cloned());
+    }
+    if calibre_retag {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        if is_reading_kind(kind) {
+            match retag_calibre(&settings, item, calibre_transport) {
+                Ok(result) => applied.push(result),
+                Err(message) => notices.push(format!("Skipped Calibre retag: {message}")),
+            }
+        }
     }
     for path in paths {
         let name = path
@@ -361,6 +635,22 @@ pub fn apply_after_import_with(
                     "path": path,
                     "changed": result.get("changed").cloned().unwrap_or(json!(false)),
                     "sidecar": result.get("sidecar").cloned().unwrap_or(Value::Null)
+                })),
+                Err(message) => notices.push(format!(
+                    "Skipped embedded metadata for {name}: {message}"
+                )),
+            }
+        } else if ebook_tagging && is_mobi(path) {
+            match crate::ebook_metadata::write_mobi_metadata(path, item) {
+                Ok(result) => applied.push(json!({
+                    "kind": "ebook",
+                    "format": path
+                        .extension()
+                        .and_then(|value| value.to_str())
+                        .map(str::to_ascii_lowercase),
+                    "path": path,
+                    "changed": result.get("changed").cloned().unwrap_or(json!(false)),
+                    "backup": result.get("backup").cloned().unwrap_or(Value::Null)
                 })),
                 Err(message) => notices.push(format!(
                     "Skipped embedded metadata for {name}: {message}"
@@ -423,6 +713,11 @@ mod tests {
                 "sidecarKinds": ["nfo", "plexmatch"],
                 "linkMode": "copy",
                 "filePermissions": "",
+                "fileUid": "",
+                "fileGid": "",
+                "calibreRetag": false,
+                "calibreServerUrl": "",
+                "calibreToken": "",
                 "artworkDownload": false
             })
         );
@@ -448,6 +743,11 @@ mod tests {
                 "sidecarKinds": [],
                 "linkMode": "hardlink",
                 "filePermissions": "0640",
+                "fileUid": "",
+                "fileGid": "",
+                "calibreRetag": false,
+                "calibreServerUrl": "",
+                "calibreToken": "",
                 "artworkDownload": true
             })
         );
@@ -459,6 +759,192 @@ mod tests {
         assert_eq!(parse_permission_mode("0640").unwrap(), Some(0o640));
         assert_eq!(parse_permission_mode("777").unwrap(), Some(0o777));
         assert!(parse_permission_mode("1000").is_err());
+        // Ownership/group and Calibre fields validate and normalize.
+        let configured = validate(&json!({
+            "fileUid": 1000,
+            "fileGid": " 1001 ",
+            "calibreRetag": true,
+            "calibreServerUrl": "http://calibre.local:8080/",
+            "calibreToken": " token-123 "
+        }))
+        .unwrap();
+        assert_eq!(configured["fileUid"], json!("1000"));
+        assert_eq!(configured["fileGid"], json!("1001"));
+        assert_eq!(configured["calibreRetag"], json!(true));
+        assert_eq!(configured["calibreServerUrl"], json!("http://calibre.local:8080"));
+        assert_eq!(configured["calibreToken"], json!("token-123"));
+        assert_eq!(ownership(&configured), (Some(1000), Some(1001)));
+        assert_eq!(parse_owner_id("", "uid").unwrap(), None);
+        assert_eq!(parse_owner_id("65534", "uid").unwrap(), Some(65534));
+        assert!(parse_owner_id("-1", "uid").is_err());
+        assert!(parse_owner_id("abc", "gid").is_err());
+        assert!(validate(&json!({"fileUid": -1})).is_err());
+        assert!(validate(&json!({"fileGid": "7000000000"})).is_err());
+        assert!(validate(&json!({"fileUid": "1000x"})).is_err());
+        assert!(validate(&json!({"calibreServerUrl": "ftp://calibre.local"})).is_err());
+        assert!(validate(&json!({"calibreServerUrl": "http://user:pass@calibre.local"})).is_err());
+        assert!(validate(&json!({"calibreToken": "bad\ntoken"})).is_err());
+        assert!(validate(&json!({"calibreRetag": "yes"})).is_err());
+
+        // Stored tokens are preserved for the same server and redacted in the
+        // administration description; changing the server clears a blank token.
+        let old = json!({"calibreServerUrl":"http://calibre.local","calibreToken":"stored-secret"});
+        let same = prepare_save(&old, &json!({"calibreServerUrl":"http://calibre.local/","calibreToken":""})).unwrap();
+        assert_eq!(same["calibreToken"], json!("stored-secret"));
+        let moved = prepare_save(&old, &json!({"calibreServerUrl":"http://other.local","calibreToken":""})).unwrap();
+        assert_eq!(moved["calibreToken"], json!(""));
+        let exhausted = prepare_save(
+            &old,
+            &json!({"calibreServerUrl":"http://calibre.local","calibreToken":""}),
+        )
+        .unwrap();
+        let conn = conn();
+        conn.execute(
+            "INSERT INTO engine_setting VALUES(?,?)",
+            rusqlite::params![SETTING_KEY, exhausted.to_string()],
+        )
+        .unwrap();
+        let described = described(&conn);
+        assert_eq!(described["calibreToken"], json!(""));
+        assert_eq!(described["calibreTokenConfigured"], json!(true));
+    }
+
+    struct FakeCalibre {
+        calls: std::sync::Mutex<Vec<crate::provider_integrations::CalibreWriteCall>>,
+        status: u16,
+    }
+
+    impl crate::provider_integrations::CalibreWriteTransport for FakeCalibre {
+        fn send(
+            &self,
+            call: &crate::provider_integrations::CalibreWriteCall,
+        ) -> Result<u16, crate::provider_integrations::TypedError> {
+            self.calls.lock().unwrap().push(call.clone());
+            Ok(self.status)
+        }
+    }
+
+    #[test]
+    fn calibre_retag_is_guarded_recorded_and_never_fails_import() {
+        let conn = conn();
+        let stored = json!({
+            "calibreRetag": true,
+            "ebookTagging": true,
+            "calibreServerUrl": "http://calibre.local:8080/",
+            "calibreToken": "secret-token"
+        })
+        .to_string();
+        conn.execute(
+            "INSERT INTO engine_setting VALUES(?,?)",
+            rusqlite::params![SETTING_KEY, stored],
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Book.epub");
+        std::fs::write(&path, crate::ebook_metadata::test_epub_bytes()).unwrap();
+        let item = json!({
+            "kind":"book","title":"New Title","authors":["Author"],
+            "calibreId": 7, "externalIds":{"isbn":"9780441013593"}
+        });
+        let fake = FakeCalibre {
+            calls: std::sync::Mutex::new(Vec::new()),
+            status: 200,
+        };
+        let summary = apply_after_import_parts(
+            &conn,
+            &item,
+            std::slice::from_ref(&path),
+            None,
+            &fake,
+        );
+        assert_eq!(summary["notices"], json!([]), "{summary}");
+        assert_eq!(summary["applied"][0]["kind"], "calibre");
+        assert_eq!(summary["applied"][0]["calibreId"], json!(7));
+        assert_eq!(summary["applied"][1]["kind"], "ebook");
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].method, "PUT");
+        assert_eq!(calls[0].url, "http://calibre.local:8080/ajax/books/7");
+        assert!(
+            calls[0]
+                .headers
+                .iter()
+                .any(|(name, value)| name == "X-Calibre-Token" && value == "secret-token")
+        );
+        assert_eq!(calls[0].body["title"], json!("New Title"));
+
+        // A non-reading item is not sent to Calibre.
+        let movie = json!({"kind":"movie","title":"Film","calibreId":7});
+        let ignored = FakeCalibre { calls: std::sync::Mutex::new(Vec::new()), status: 200 };
+        let summary = apply_after_import_parts(
+            &conn,
+            &movie,
+            &[dir.path().join("Film.mkv")],
+            None,
+            &ignored,
+        );
+        assert_eq!(summary["applied"], json!([]), "{summary}");
+        assert_eq!(summary["notices"], json!([]));
+        assert!(ignored.calls.lock().unwrap().is_empty());
+
+        // Missing Calibre id and rejected server responses are notices only.
+        let missing = json!({"kind":"book","title":"No Calibre Id"});
+        let summary = apply_after_import_parts(
+            &conn,
+            &missing,
+            &[path.clone()],
+            None,
+            &ignored,
+        );
+        assert_eq!(
+            summary["notices"][0].as_str().unwrap().contains("Calibre book id"),
+            true,
+            "{summary}"
+        );
+        let failing = FakeCalibre { calls: std::sync::Mutex::new(Vec::new()), status: 500 };
+        let summary = apply_after_import_parts(
+            &conn,
+            &item,
+            std::slice::from_ref(&path),
+            None,
+            &failing,
+        );
+        assert_eq!(
+            summary["notices"][0].as_str().unwrap().contains("Calibre rejected"),
+            true,
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn mobi_and_azw3_without_tool_are_omitted_with_notice() {
+        let conn = conn();
+        conn.execute(
+            "INSERT INTO engine_setting VALUES(?,?)",
+            rusqlite::params![SETTING_KEY, json!({"ebookTagging": true, "ebookSidecar": false}).to_string()],
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Book.azw3");
+        std::fs::write(&path, b"fake-mobi-bytes").unwrap();
+        let item = json!({"kind":"book","title":"Book","authors":["Author"]});
+        let fake = FakeCalibre { calls: std::sync::Mutex::new(Vec::new()), status: 200 };
+        let summary = apply_after_import_parts(
+            &conn,
+            &item,
+            std::slice::from_ref(&path),
+            None,
+            &fake,
+        );
+        if crate::ebook_metadata::find_ebook_meta_tool().is_none() {
+            assert_eq!(summary["applied"], json!([]), "{summary}");
+            let notice = summary["notices"][0].as_str().unwrap();
+            assert!(notice.contains("ebook-meta"), "{notice}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"fake-mobi-bytes");
+        }
+        assert_eq!(calibre_book_id(&json!({"calibre":{"id":3}})), Some(3));
+        assert_eq!(calibre_book_id(&json!({"calibreId":"9"})), Some(9));
+        assert_eq!(calibre_book_id(&json!({"calibreId":0})), None);
     }
 
     #[test]

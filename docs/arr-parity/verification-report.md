@@ -128,7 +128,7 @@ Parsed the refreshed `parity-matrix.md` Feature matrix independently:
 | weighted parity | 94% | yes |
 | full-only parity | 90% | yes |
 
-Remaining open rows: Calibre integration, metadata consumers (auto artwork), embedded metadata tags (EPUB only), client priority, hardlinks on import, import permissions, subtitle translation breadth, incoming webhooks, updates (no channel selector/helper), PostgreSQL (out of scope). Owner/environment blockers are listed in `parity-matrix.md` → "Remaining gaps and owner blockers".
+Remaining open rows: PostgreSQL (out of scope). Calibre integration, embedded metadata tags (EPUB plus optional MOBI/AZW3), and import permissions/ownership are now closed.
 
 **No production change, no deploy, no sudo.** This pass used read-only HTTP requests and local tests only.
 
@@ -151,4 +151,4 @@ No deployment followed this pass. Matrix calls refreshed against the code:
 
 Closed in this pass: incoming webhooks (secret-hashed, rotatable, audited, admin routes + inbound route test), automatic artwork download on acquisition import (bounded, best-effort notices), hardlink + permission bits on acquisition import (copy fallback notice; same-inode test), same-protocol client priority order (`usenetClientOrder`/`torrentClientOrder`), Calibre cover push (`coverBase64` → `/cdb/set-cover/{id}`), native Gemini + Google Cloud Translation v2 providers, and update channel validation/filtering (`stable`/`prerelease`).
 
-Still open: Calibre automatic retag-on-import, embedded tags outside EPUB (MOBI/AZW3), import ownership/group (mode bits are applied), PostgreSQL (out of scope). Live external services remain fixture-only/unconfigured: Deluge/rTorrent, translation and subtitle providers, update install helper.
+Still open: PostgreSQL (out of scope). Calibre automatic retag-on-import, optional MOBI/AZW3 metadata via an installed `ebook-meta` tool, and import uid/gid ownership options are now implemented; live external services remain fixture-only/unconfigured: Deluge/rTorrent, translation and subtitle providers, update install helper.
