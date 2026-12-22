@@ -98,7 +98,7 @@ pub async fn mappings_save(
     let db = state.db.clone();
     let roots = soh_core::library_setup::LibrarySetup::new((*state.config).clone()).approved();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -137,7 +137,7 @@ async fn folder_profiles(
     let body = parse_body(&body);
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };

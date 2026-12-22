@@ -142,12 +142,95 @@ fn qb_login(cfg: &Value) -> ServiceResult<(ureq::Agent, String, String)> {
 }
 
 pub fn submit(config: &Value, release: &Value, job_id: i64) -> ServiceResult<String> {
+    submit_with_controls(config, release, job_id, &default_controls())
+}
+
+/// Normalized download-routing controls saved by the administrator.
+pub fn default_controls() -> Value {
+    json!({"sabCategory": "gather", "sabPriority": -100, "qbCategory": "gather"})
+}
+
+pub fn validate_controls(value: &Value) -> Result<Value, String> {
+    let defaults = default_controls();
+    let mut out = defaults.clone();
+    let category = |key: &str| -> Result<String, String> {
+        let raw = value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(defaults[key].as_str().unwrap_or("gather"))
+            .trim();
+        if raw.is_empty() || raw.chars().count() > 64 {
+            return Err("Use a download category of 1–64 characters.".to_string());
+        }
+        if !raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.'))
+        {
+            return Err("Download categories can use letters, numbers, spaces, dots, dashes and underscores.".to_string());
+        }
+        Ok(raw.to_string())
+    };
+    out["sabCategory"] = json!(category("sabCategory")?);
+    out["qbCategory"] = json!(category("qbCategory")?);
+    let priority = value
+        .get("sabPriority")
+        .and_then(Value::as_i64)
+        .unwrap_or(-100);
+    if ![-100, 0, 1, 2].contains(&priority) {
+        return Err("Choose a Usenet priority: Default, Normal, High or Force.".to_string());
+    }
+    out["sabPriority"] = json!(priority);
+    Ok(out)
+}
+
+pub fn download_controls(conn: &rusqlite::Connection) -> Value {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key='download-controls'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    raw.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| validate_controls(&value).ok())
+        .unwrap_or_else(default_controls)
+}
+
+pub fn submit_with_controls(
+    config: &Value,
+    release: &Value,
+    job_id: i64,
+    controls: &Value,
+) -> ServiceResult<String> {
+    let qb_category = controls
+        .get("qbCategory")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or("gather");
+    let sab_category = controls
+        .get("sabCategory")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or("gather");
+    let sab_priority = controls
+        .get("sabPriority")
+        .and_then(Value::as_i64)
+        .unwrap_or(-100);
     let protocol = release
         .get("protocol")
         .and_then(Value::as_str)
         .unwrap_or("");
     if protocol == "torrent" {
         let cfg = &config["download_clients"]["qbittorrent"];
+        if !cfg
+            .get("url")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty())
+        {
+            return Err(ServiceError::DownloadClientUnavailable(
+                "qBittorrent is not connected. The selected release will be retried.".into(),
+            ));
+        }
         let (a, base, cookie) = qb_login(cfg)?;
         let tag = format!("gather-{job_id}");
         let url = release.get("url").and_then(Value::as_str).unwrap_or("");
@@ -162,7 +245,7 @@ pub fn submit(config: &Value, release: &Value, job_id: i64) -> ServiceResult<Str
             .set("Cookie", &cookie)
             .send_form(&[
                 ("urls", url),
-                ("category", "gather"),
+                ("category", qb_category),
                 ("tags", &tag),
                 ("savepath", save),
                 ("autoTMM", "false"),
@@ -186,7 +269,16 @@ pub fn submit(config: &Value, release: &Value, job_id: i64) -> ServiceResult<Str
     }
     if protocol == "usenet" {
         let cfg = &config["download_clients"]["sabnzbd"];
-        let url = base(cfg)?;
+        let url = cfg
+            .get("url")
+            .and_then(Value::as_str)
+            .map(|v| v.trim_end_matches('/'))
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable(
+                    "SABnzbd is not connected. The selected release will be retried.".into(),
+                )
+            })?;
         let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
         let name = format!("Stories on Hand-{job_id}");
         let release_url = release.get("url").and_then(Value::as_str).unwrap_or("");
@@ -196,10 +288,31 @@ pub fn submit(config: &Value, release: &Value, job_id: i64) -> ServiceResult<Str
             .query("output", "json")
             .query("mode", "addurl")
             .query("name", release_url)
-            .query("cat", "gather")
+            .query("cat", sab_category)
+            .query("priority", &sab_priority.to_string())
             .query("nzbname", &name)
             .call();
-        let data = response_json(request, "SABnzbd did not confirm submission.")?;
+        let response = request.map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "SABnzbd could not be reached. The selected release will be retried.".into(),
+            )
+        })?;
+        if response.status() != 200 {
+            return Err(ServiceError::DownloadClientUnavailable(format!(
+                "SABnzbd returned HTTP {}. The selected release will be retried.",
+                response.status()
+            )));
+        }
+        let text = response.into_string().map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "SABnzbd did not return a readable response. The selected release will be retried.".into(),
+            )
+        })?;
+        let data: Value = serde_json::from_str(&text).map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "SABnzbd returned an unexpected response. The selected release will be retried.".into(),
+            )
+        })?;
         if data.get("status").and_then(Value::as_bool) != Some(true) {
             return Err(ServiceError::Rejected(
                 "SABnzbd did not accept this release.".into(),
@@ -371,4 +484,279 @@ pub fn progress(config: &Value, identity: &str) -> ServiceResult<Value> {
         return services::qb_progress(client, id, &rows);
     }
     Err(ServiceError::Rejected("Unknown download client.".into()))
+}
+
+fn sab_identity_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn client_configured(cfg: Option<&Value>) -> bool {
+    cfg.and_then(|c| c.get("url"))
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
+}
+
+fn sab_owned_queue(cfg: &Value, account: &[&str]) -> ServiceResult<Vec<Value>> {
+    let url = base(cfg)?;
+    let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
+    let data = response_json(
+        agent(10)
+            .get(&format!("{url}/api"))
+            .query("apikey", key)
+            .query("output", "json")
+            .query("mode", "queue")
+            .query("limit", "200")
+            .call(),
+        "SABnzbd queue could not be read.",
+    )?;
+    let slots = data
+        .pointer("/queue/slots")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for slot in slots {
+        let name = slot.get("filename").and_then(Value::as_str).unwrap_or("");
+        let id = slot.get("nzo_id").and_then(Value::as_str).unwrap_or("");
+        // Only the jobs this app submitted (names are prefixed at submission).
+        if !account.iter().any(|prefix| name.starts_with(prefix)) || !sab_identity_ok(id) {
+            continue;
+        }
+        let number = |key: &str| -> f64 {
+            slot.get(key)
+                .and_then(Value::as_str)
+                .and_then(|v| v.parse::<f64>().ok())
+                .or_else(|| slot.get(key).and_then(Value::as_f64))
+                .unwrap_or(0.0)
+        };
+        out.push(json!({
+            "client": "sabnzbd",
+            "id": id,
+            "name": name,
+            "status": slot.get("status").cloned().unwrap_or(Value::Null),
+            "progress": number("percentage"),
+            "sizeBytes": (number("mb").max(0.0) * 1_048_576.0).round() as i64,
+            "remainingBytes": (number("mbleft").max(0.0) * 1_048_576.0).round() as i64,
+            "eta": slot.get("timeleft").cloned().unwrap_or(Value::Null),
+            "category": slot.get("category").cloned().unwrap_or(Value::Null),
+            "priority": slot.get("priority").cloned().unwrap_or(Value::Null)
+        }));
+    }
+    Ok(out)
+}
+
+fn qb_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
+    let (agent, base, cookie) = qb_login(cfg)?;
+    let rows = response_json(
+        agent
+            .get(&format!("{base}/api/v2/torrents/info"))
+            .set("Cookie", &cookie)
+            .call(),
+        "qBittorrent queue could not be read.",
+    )?;
+    let mut out = Vec::new();
+    for row in rows.as_array().cloned().unwrap_or_default() {
+        let hash = row.get("hash").and_then(Value::as_str).unwrap_or("");
+        let tags = row.get("tags").and_then(Value::as_str).unwrap_or("");
+        let owned = hash.len() == 40
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && tags.split(',').any(|tag| {
+                tag.trim()
+                    .strip_prefix("gather-")
+                    .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            });
+        if !owned {
+            continue;
+        }
+        out.push(json!({
+            "client": "qbittorrent",
+            "id": hash.to_ascii_lowercase(),
+            "name": row.get("name").cloned().unwrap_or(Value::Null),
+            "status": row.get("state").cloned().unwrap_or(Value::Null),
+            "progress": (row.get("progress").and_then(Value::as_f64).unwrap_or(0.0) * 100.0).round(),
+            "sizeBytes": row.get("size").cloned().unwrap_or(json!(0)),
+            "remainingBytes": row.get("amount_left").cloned().unwrap_or(json!(0)),
+            "eta": row.get("eta").cloned().unwrap_or(Value::Null),
+            "category": row.get("category").cloned().unwrap_or(Value::Null),
+            "tags": row.get("tags").cloned().unwrap_or(Value::Null)
+        }));
+    }
+    Ok(out)
+}
+
+/// List the jobs this app owns in the connected download clients. Each client
+/// reports its own availability so one outage does not hide the other queue.
+pub fn queue(config: &Value) -> Value {
+    let mut items: Vec<Value> = Vec::new();
+    let mut clients = serde_json::Map::new();
+    let sab = config.pointer("/download_clients/sabnzbd");
+    if client_configured(sab) {
+        match sab_owned_queue(sab.unwrap(), &["Stories on Hand-"]) {
+            Ok(rows) => {
+                items.extend(rows);
+                clients.insert("sabnzbd".into(), json!({"ok": true}));
+            }
+            Err(error) => {
+                clients.insert("sabnzbd".into(), json!({"ok": false, "message": error.to_string()}));
+            }
+        }
+    } else {
+        clients.insert("sabnzbd".into(), json!({"ok": false, "message": "SABnzbd is not connected."}));
+    }
+    let qb = config.pointer("/download_clients/qbittorrent");
+    if client_configured(qb) {
+        match qb_owned_queue(qb.unwrap()) {
+            Ok(rows) => {
+                items.extend(rows);
+                clients.insert("qbittorrent".into(), json!({"ok": true}));
+            }
+            Err(error) => {
+                clients.insert("qbittorrent".into(), json!({"ok": false, "message": error.to_string()}));
+            }
+        }
+    } else {
+        clients.insert("qbittorrent".into(), json!({"ok": false, "message": "qBittorrent is not connected."}));
+    }
+    json!({"items": items, "clients": clients})
+}
+
+/// Pause, resume or remove one owned queue item in its download client.
+pub fn queue_action(
+    config: &Value,
+    client: &str,
+    id: &str,
+    action: &str,
+) -> ServiceResult<()> {
+    if !["pause", "resume", "remove"].contains(&action) {
+        return Err(ServiceError::Rejected("Unknown queue action.".into()));
+    }
+    if client == "sabnzbd" {
+        let cfg = config
+            .pointer("/download_clients/sabnzbd")
+            .filter(|_| client_configured(config.pointer("/download_clients/sabnzbd")))
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable("SABnzbd is not connected.".into())
+            })?;
+        if !sab_identity_ok(id) {
+            return Err(ServiceError::Rejected("Unknown download job.".into()));
+        }
+        let url = base(cfg)?;
+        let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
+        let mode = match action {
+            "pause" => "pause",
+            "resume" => "resume",
+            _ => "delete",
+        };
+        let mut request = agent(10)
+            .get(&format!("{url}/api"))
+            .query("apikey", key)
+            .query("output", "json")
+            .query("mode", "queue")
+            .query("name", mode)
+            .query("value", id);
+        if action == "remove" {
+            request = request.query("del_files", "1");
+        }
+        let data = response_json(
+            request.call(),
+            "SABnzbd did not accept the queue change.",
+        )?;
+        if data.get("status").and_then(Value::as_bool) != Some(true) {
+            return Err(ServiceError::Rejected(
+                "SABnzbd did not accept the queue change.".into(),
+            ));
+        }
+        return Ok(());
+    }
+    if client == "qbittorrent" {
+        let cfg = config
+            .pointer("/download_clients/qbittorrent")
+            .filter(|_| client_configured(config.pointer("/download_clients/qbittorrent")))
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable("qBittorrent is not connected.".into())
+            })?;
+        let hash = id.to_ascii_lowercase();
+        if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ServiceError::Rejected("Unknown download job.".into()));
+        }
+        let (agent, base, cookie) = qb_login(cfg)?;
+        let post = |path: &str, form: &[(&str, &str)]| -> bool {
+            agent
+                .post(&format!("{base}/api/v2/torrents/{path}"))
+                .set("Cookie", &cookie)
+                .send_form(form)
+                .map(|response| response.status() == 200)
+                .unwrap_or(false)
+        };
+        let ok = match action {
+            "pause" => {
+                post("stop", &[("hashes", &hash)]) || post("pause", &[("hashes", &hash)])
+            }
+            "resume" => {
+                post("start", &[("hashes", &hash)]) || post("resume", &[("hashes", &hash)])
+            }
+            _ => post("delete", &[("hashes", &hash), ("deleteFiles", "true")]),
+        };
+        if !ok {
+            return Err(ServiceError::Rejected(
+                "qBittorrent did not accept the queue change.".into(),
+            ));
+        }
+        return Ok(());
+    }
+    Err(ServiceError::Rejected("Unknown download client.".into()))
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn download_controls_validate_and_default() {
+        assert_eq!(
+            validate_controls(&json!({"sabCategory": "Movies", "sabPriority": 1, "qbCategory": "torrents-4k"})).unwrap(),
+            json!({"sabCategory": "Movies", "sabPriority": 1, "qbCategory": "torrents-4k"})
+        );
+        assert_eq!(validate_controls(&json!({})).unwrap(), default_controls());
+        assert!(validate_controls(&json!({"sabCategory": ""})).is_err());
+        assert!(validate_controls(&json!({"qbCategory": "a/b"})).is_err());
+        assert!(validate_controls(&json!({"sabPriority": -1})).is_err());
+        assert!(validate_controls(&json!({"sabPriority": 5})).is_err());
+    }
+
+    #[test]
+    fn download_controls_read_from_settings_with_fallback() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        assert_eq!(download_controls(&conn), default_controls());
+        conn.execute(
+            "INSERT INTO engine_setting VALUES('download-controls', ?)",
+            [json!({"sabCategory": "shows", "sabPriority": 0, "qbCategory": "shows"}).to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            download_controls(&conn),
+            json!({"sabCategory": "shows", "sabPriority": 0, "qbCategory": "shows"})
+        );
+        conn.execute("UPDATE engine_setting SET value='{\"sabCategory\":\"bad/cat\"}' WHERE key='download-controls'", []).unwrap();
+        // Corrupt or invalid stored settings fall back to safe defaults.
+        assert_eq!(download_controls(&conn), default_controls());
+    }
+
+    #[test]
+    fn queue_reports_unconfigured_clients_without_network() {
+        let result = queue(&json!({}));
+        assert_eq!(result["items"], json!([]));
+        assert_eq!(result["clients"]["sabnzbd"]["ok"], json!(false));
+        assert_eq!(result["clients"]["qbittorrent"]["ok"], json!(false));
+        assert!(queue_action(&json!({}), "sabnzbd", "abc", "pause").is_err());
+        let config = json!({"download_clients": {"sabnzbd": {"url": "http://127.0.0.1:9", "api_key": "k"}}});
+        assert!(queue_action(&config, "sabnzbd", "bad id/with space", "pause").is_err());
+        assert!(queue_action(&config, "sabnzbd", "abc", "explode").is_err());
+        assert!(queue_action(&config, "nope", "abc", "pause").is_err());
+    }
 }

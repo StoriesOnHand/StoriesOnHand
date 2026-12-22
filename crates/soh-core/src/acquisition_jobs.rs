@@ -372,105 +372,7 @@ impl Jobs {
 
     /// Python `Jobs.summary`.
     pub fn summary(&self, request_id: i64) -> Result<Value, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j \
-                 JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 \
-                 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows: Vec<(String, f64, String, String)> = stmt
-            .query_map(params![request_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })
-            .map_err(|e| e.to_string())?
-            .collect::<Result<_, _>>()
-            .map_err(|e| e.to_string())?;
-        if rows.is_empty() {
-            return Ok(json!({"state":"saved","progress":0,"message":"Saved before downloads were enabled. Use Start request to begin.","total":0,"ready":0}));
-        }
-        let mut states: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-        let units: Vec<&(String, f64, String, String)> = {
-            let filtered: Vec<_> = rows.iter().filter(|r| r.3 != "title").collect();
-            if filtered.is_empty() {
-                rows.iter().collect()
-            } else {
-                filtered
-            }
-        };
-        let pack: Option<(String, f64)> = self
-            .conn
-            .query_row(
-                "SELECT j.state,j.progress FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id \
-                 WHERE s.request_id=? AND j.detached=0 AND j.unit_key LIKE 'season-pack:%' \
-                 AND j.state IN ('downloading','importing','submitting','uncertain') ORDER BY j.id LIMIT 1",
-                params![request_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if let Some((state, _)) = &pack {
-            states.push(state.clone());
-        }
-        let total = units.len();
-        if states.iter().all(|s| s == "removed") {
-            return Ok(json!({"state":"removed","progress":0,"message":"Removed from library. Automatic acquisition is off; history and recommendations are kept.","total":total,"ready":0}));
-        }
-        let ready = units.iter().filter(|r| r.0 == "available").count();
-        let mut state = if ready == states.len() {
-            "available".to_string()
-        } else {
-            [
-                "downloading",
-                "importing",
-                "retrying",
-                "queued",
-                "searching",
-                "expanding",
-                "manual",
-                "waiting",
-                "blocked",
-                "failed",
-                "uncertain",
-                "submitting",
-                "monitoring",
-                "paused",
-                "removed",
-            ]
-            .iter()
-            .find(|s| states.iter().any(|x| x == *s))
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "waiting".to_string())
-        };
-        if ready > 0 && state != "available" {
-            state = "partial".to_string();
-        }
-        let label = if units[0].3.starts_with("chapter:") {
-            "chapters"
-        } else {
-            "episodes"
-        };
-        let progress = py_round_1(match &pack {
-            Some((_, p)) => *p,
-            None => units.iter().map(|r| r.1).sum::<f64>() / units.len() as f64,
-        });
-        let mut message = if rows.len() == 1 {
-            rows[0].2.clone()
-        } else {
-            format!(
-                "{ready} of {total} {label} ready{}",
-                if states.iter().any(|s| s == "monitoring") {
-                    " · series is still monitored"
-                } else {
-                    ""
-                }
-            )
-        };
-        if pack.is_some() {
-            message.push_str(" · season pack in progress");
-        }
-        Ok(json!({"state": state, "progress": progress, "message": message, "total": total, "ready": ready}))
+        summary(&self.conn, request_id).map_err(|e| e.to_string())
     }
 
     /// Python `Jobs.transfers`.
@@ -676,6 +578,113 @@ fn json_to_sql(v: &Value) -> rusqlite::types::Value {
         Value::String(s) => Sql::Text(s.clone()),
         other => Sql::Text(other.to_string()),
     }
+}
+
+/// Aggregate the attached acquisition jobs for one request into the summary
+/// consumed by both the Library and Requests pages. Title rows are parent
+/// metadata when real unit rows exist (including retrying title rows next to
+/// expanded children); season packs report active transfers without inflating
+/// episode/chapter counts.
+pub fn summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value> {
+    let mut stmt = conn.prepare(
+        "SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j \
+         JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 \
+         ORDER BY j.id",
+    )?;
+    let rows: Vec<(String, f64, String, String)> = stmt
+        .query_map(params![request_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Ok(json!({"state":"saved","progress":0,"message":"Saved before downloads were enabled. Use Start request to begin.","total":0,"ready":0}));
+    }
+    let is_pack = |key: &str| key.starts_with("season-pack:");
+    let unit_rows: Vec<&(String, f64, String, String)> = rows
+        .iter()
+        .filter(|row| row.3 != "title" && !is_pack(&row.3))
+        .collect();
+    let pack_rows: Vec<&(String, f64, String, String)> = rows
+        .iter()
+        .filter(|row| is_pack(&row.3))
+        .collect();
+    let title_rows: Vec<&(String, f64, String, String)> =
+        rows.iter().filter(|row| row.3 == "title").collect();
+    let active_pack = pack_rows.iter().copied().find(|row| {
+        matches!(
+            row.0.as_str(),
+            "downloading" | "importing" | "submitting" | "uncertain"
+        )
+    });
+    let has_unit_rows = !unit_rows.is_empty();
+    let (units, pack_active) = if has_unit_rows {
+        (unit_rows, active_pack)
+    } else if !pack_rows.is_empty() {
+        (pack_rows, None)
+    } else {
+        (title_rows, None)
+    };
+    let total = units.len();
+    let ready = units.iter().filter(|row| row.0 == "available").count();
+    let monitoring = rows.iter().any(|row| row.0 == "monitoring");
+    let mut decision_states: Vec<&str> = units.iter().map(|row| row.0.as_str()).collect();
+    if let Some(pack) = pack_active {
+        decision_states.push(pack.0.as_str());
+    }
+    if monitoring {
+        decision_states.push("monitoring");
+    }
+    if decision_states.iter().all(|state| *state == "removed") {
+        return Ok(json!({"state":"removed","progress":0,"message":"Removed from library. Automatic acquisition is off; history and recommendations are kept.","total":total,"ready":0}));
+    }
+    let state = if total > 0 && ready == total && pack_active.is_none() {
+        "available"
+    } else if ready > 0 {
+        "partial"
+    } else {
+        [
+            "downloading",
+            "importing",
+            "retrying",
+            "searching",
+            "expanding",
+            "submitting",
+            "blocked",
+            "failed",
+            "uncertain",
+            "manual",
+            "queued",
+            "waiting",
+            "expanded",
+            "paused",
+            "monitoring",
+            "removed",
+        ]
+        .into_iter()
+        .find(|candidate| decision_states.contains(candidate))
+        .unwrap_or("waiting")
+    };
+    let progress = py_round_1(match pack_active {
+        Some(pack) => pack.1,
+        None => units.iter().map(|row| row.1).sum::<f64>() / total.max(1) as f64,
+    });
+    let label = if units[0].3.starts_with("chapter:") {
+        "chapters"
+    } else {
+        "episodes"
+    };
+    let mut message = if units.len() == 1 {
+        units[0].2.clone()
+    } else {
+        format!("{ready} of {total} {label} ready")
+    };
+    if monitoring {
+        message.push_str(" · series is still monitored");
+    }
+    if pack_active.is_some() && has_unit_rows {
+        message.push_str(" · season pack in progress");
+    }
+    Ok(json!({"state": state, "progress": progress, "message": message, "total": total, "ready": ready}))
 }
 
 #[cfg(test)]

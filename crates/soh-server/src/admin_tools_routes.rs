@@ -50,7 +50,7 @@ pub async fn arr_history(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -113,7 +113,7 @@ pub async fn seerr_history(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -163,7 +163,7 @@ pub async fn seerr_status(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };

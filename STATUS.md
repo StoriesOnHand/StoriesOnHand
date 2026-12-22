@@ -183,3 +183,27 @@ Next: `season_packs.py`/`request_options.py`/`request_policy.py` then
 `Jobs.enqueue` + notification job events, Prowlarr/Newznab/Torznab feed
 adapter (`release_feed.py`), discovery/search/catalog, requests, migration,
 UI and live verification.
+
+
+## *arr parity close-out — 2026-12-22 05:50 CST
+
+- Release waiting periods are now enforced during assessment and can be
+  overridden per video profile (`definition.releaseDelays`,
+  `POST /api/admin/profiles/{id}/delays`, profile dialog form). Previously the
+  global setting was saved but never consulted by `acquisition::assess`.
+- Custom formats: user-created formats with CRUD (`/api/admin/custom-formats`),
+  validated rule conditions, per-profile score assignment
+  (`/api/admin/profiles/{id}/formats`), and scoring on both guide and native
+  video profiles. Settings > Quality profiles gains the Custom formats panel
+  and score editor.
+- Downloader controls: categories and Usenet priority saved via
+  `/api/admin/download-controls` and applied at submission for SABnzbd and
+  qBittorrent; owned queue listing (`/api/admin/downloads/queue`) with
+  pause/resume/remove (`/api/admin/downloads/queue/action`) restricted to jobs
+  this app submitted. Connections page shows routing fields and the queue.
+- Tests: full `cargo test --workspace` green (exit 0, 42 binaries), including
+  new release-timing, custom-format store/evaluation, SAB queue fixture and
+  HTTP round-trip tests.
+- Still open: user-facing tags (request tagging CRUD/filtering), live subtitle
+  provider verification (no OpenSubtitles/SubDL key configured), legacy bad
+  Sweetpea import replacement, Prowlarr stays external.

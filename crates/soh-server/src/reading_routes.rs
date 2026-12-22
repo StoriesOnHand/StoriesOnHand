@@ -444,7 +444,7 @@ async fn shelf_read(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };

@@ -20,7 +20,7 @@ async function mountSubtitles(main,id){
     }
     if(!current())return;
     root.innerHTML=`${demo?'<p class="settings-note">Fictional, read-only demo. Provider access and file changes are disabled.</p>':''}${titleEndpoint?`<h3>${escape(settings.title||'Title preferences')}</h3><p class="subtle">Applies to this title only. Automatic searches also require the server setting.</p>`: ''}<form id="subtitle-preferences" class="setup-panel subtitle-preferences"><div class="panel-body subtitle-preference-body"><label class="subtitle-option"><input type="checkbox" name="enabled" ${settings.enabled?'checked':''} ${disabled}><span><strong>Find missing subtitles automatically</strong><small>Only exact file or release matches download automatically. Other results wait for your review.</small></span></label><fieldset class="subtitle-language-picker"><legend>Subtitle languages</legend><div class="subtitle-language-heading"><p id="subtitle-language-count" role="status"></p><button type="button" class="text-button" id="subtitle-language-refresh" ${disabled}>Refresh list</button></div><div id="subtitle-selected-languages" class="subtitle-language-chips" aria-label="Selected subtitle languages"></div><label class="subtitle-language-search"><span class="sr-only">Search subtitle languages</span><input type="search" id="subtitle-language-search" placeholder="Search languages…" autocomplete="off" aria-controls="subtitle-language-options"></label><div id="subtitle-language-options" class="subtitle-language-options" role="group" aria-label="Available subtitle languages"></div><p id="subtitle-language-note" class="subtle">Choose up to five. The full OpenSubtitles list is included; other providers may support fewer languages.</p></fieldset><div class="subtitle-preference-fields"><label>Caption preference<select name="hearing" ${disabled}><option value="any">Either</option><option value="prefer">Prefer hearing-impaired captions</option><option value="exclude">Exclude hearing-impaired captions</option></select></label><label class="subtitle-option"><input type="checkbox" name="forced" ${settings.forced?'checked':''} ${disabled}><span><strong>Forced subtitles only</strong><small>Translate foreign-language dialogue only.</small></span></label></div><label class="subtitle-option"><input type="checkbox" name="skipMatchingAudio" ${settings.skipMatchingAudio?'checked':''} ${disabled}><span>Skip ordinary subtitles when matching audio is available</span></label>${titleEndpoint?'':`<label>Look back for verified subtitle upgrades (days)<input type="number" name="upgradeDays" min="0" max="30" step="1" required value="${Number(settings.upgradeDays||0)}" ${disabled}><small>0 turns this off. A stronger video-file hash match saves a separate subtitle. Original files are kept.</small></label>`}<details class="subtitle-provider-info"><summary>Providers & download limits</summary><div>${settings.providers.map(provider=>`<p><strong>${escape(provider.name)}</strong> · ${provider.configured?'Connected':'Not connected'}<br><span class="subtle">${escape(provider.scope)}</span></p>`).join('')}<a href="/settings/server" data-nav="server">Manage subtitle connections ↗</a><p class="subtle">Searches send title identifiers, release names and video hashes to providers. Provider download allowances apply. Pausing acquisition also pauses subtitle downloads. Existing video and subtitle files are kept.</p></div></details><div class="subtitle-save-row"><button type="submit" class="primary" ${disabled}>Save preferences</button>${titleEndpoint?'<button id="subtitle-inherit" type="button" class="secondary">Use folder or server defaults</button>':''}<p id="subtitle-save-status" role="status"></p></div></div></form><div class="section-heading"><h3>Subtitle activity</h3><button type="button" class="text-button" id="subtitle-refresh">Refresh</button></div><div class="subtitle-toolbar"><label>Status<select id="subtitle-status"><option value="all">All statuses</option>${Object.entries(names).map(([value,title])=>`<option value="${value}">${title}</option>`).join('')}</select></label><a href="/help#subtitles" target="_blank" rel="noopener">Subtitle help ↗</a></div><div id="subtitle-jobs" aria-live="polite"></div><nav class="pagination" aria-label="Subtitle activity pages" id="subtitle-pages"></nav>`;
-    if(!demo&&!titleEndpoint)mountSubtitleTranslation(root,current);
+    if(!demo&&!titleEndpoint){mountSubtitleProviders(root,current,settings.providers||[]);mountSubtitleTranslation(root,current);}
     const selectedLanguages=new Set(settings.languages),languageSearch=root.querySelector('#subtitle-language-search'),languageOptions=root.querySelector('#subtitle-language-options'),selectedChips=root.querySelector('#subtitle-selected-languages');
     const form=root.querySelector('#subtitle-preferences'),folderProfiles=settings.folderProfiles||[];
     let serverLanguages=[...selectedLanguages];
@@ -367,6 +367,39 @@ function subtitleTranslationBatches(parsed){
   }
   if(batch.length)batches.push(batch);
   return batches;
+}
+
+function mountSubtitleProviders(root,current,providers){
+  const prefs=root.querySelector('#subtitle-preferences');
+  const rows=providers.length?providers:[{id:'opensubtitles',name:'OpenSubtitles',configured:false},{id:'subdl',name:'SubDL',configured:false}];
+  prefs.insertAdjacentHTML('afterend',`<details class="setup-panel" data-subtitle-providers><summary>Subtitle provider keys</summary><div class="panel-body"><p class="subtle">Keys are stored encrypted and never shown again. OpenSubtitles and SubDL are external metadata services; no Connections card is needed.</p>${rows.map(row=>`<div class="subtitle-provider-row" data-subtitle-provider="${escape(row.id)}"><div><strong>${escape(row.name)}</strong><span class="status ${row.configured?'ready':''}" data-provider-status>${row.configured?'Configured':'Not configured'}</span></div><form class="folder-form" data-provider-form="${escape(row.id)}"><label>${escape(row.name)} API key<input type="password" name="api_key" autocomplete="off" placeholder="${row.configured?'Leave blank to keep the saved key':'Paste API key'}" ${state.demo?'disabled':''}></label><button class="secondary" type="submit" ${state.demo?'disabled':''}>Save key</button>${row.configured?`<button class="text-button" type="button" data-clear-provider="${escape(row.id)}" ${state.demo?'disabled':''}>Remove saved key</button>`:''}</form></div>`).join('')}<p role="status" data-provider-status-message></p></div></details>`);
+  const section=root.querySelector('[data-subtitle-providers]'),notice=section.querySelector('[data-provider-status-message]');
+  async function save(id,body){
+    if(state.demo||!current())return;
+    section.querySelectorAll('button,input').forEach(control=>control.disabled=true);
+    try{
+      const result=await api('/api/admin/subtitles/providers/'+encodeURIComponent(id),{method:'POST',body});
+      if(!current())return;
+      notice.textContent=result.message||'Subtitle provider saved.';
+      for(const row of result.providers||[]){
+        const block=section.querySelector('[data-subtitle-provider="'+row.id+'"]');if(!block)continue;
+        const status=block.querySelector('[data-provider-status]');if(status){status.textContent=row.configured?'Configured':'Not configured';status.classList.toggle('ready',!!row.configured);}
+        const input=block.querySelector('input[name="api_key"]');if(input)input.value='';
+      }
+    }catch(error){if(current())notice.textContent=error.message;}
+    finally{if(current())section.querySelectorAll('button,input').forEach(control=>control.disabled=state.demo);}
+  }
+  section.addEventListener('submit',event=>{
+    event.preventDefault();const form=event.target.closest('[data-provider-form]');if(!form)return;
+    const input=form.querySelector('input[name="api_key"]'),value=input.value.trim();
+    const configured=section.querySelector('[data-subtitle-provider="'+form.dataset.providerForm+'"] [data-provider-status]')?.textContent==='Configured';
+    if(!value&&!configured){notice.textContent='Enter an API key first.';return;}
+    save(form.dataset.providerForm,value?{api_key:value}:{});
+  });
+  section.addEventListener('click',event=>{
+    const button=event.target.closest('[data-clear-provider]');if(!button)return;
+    save(button.dataset.clearProvider,{clear:true});
+  });
 }
 
 function mountSubtitleTranslation(root,current){

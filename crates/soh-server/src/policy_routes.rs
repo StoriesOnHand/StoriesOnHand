@@ -328,6 +328,55 @@ pub async fn save_video_policy(
     .await
 }
 
+/// `POST /api/admin/profiles/<identity>/delays`.
+///
+/// Sets or clears the waiting periods (minutes) that apply to releases assessed
+/// with this profile. Sending `{"clear":true}` removes the override so the
+/// global release waiting periods apply again.
+pub async fn save_profile_delays(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let outcome = db.write(|conn| {
+            let delays = if body.get("clear").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                Some(
+                    soh_core::release_timing::validate(&body)
+                        .map_err(|m| Error::Invalid(format!("__PD:400:{m}")))?,
+                )
+            };
+            let definition =
+                soh_core::release_timing::set_profile_delays(conn, identity, delays.as_ref())
+                    .map_err(|m| Error::Invalid(format!("__PD:400:{m}")))?;
+            Ok(definition)
+        });
+        match outcome {
+            Ok(definition) => Ok(Json(json!({
+                "definition": definition,
+                "releaseDelays": definition.get("releaseDelays").cloned().unwrap_or(Value::Null),
+                "message": "Profile waiting periods saved."
+            }))
+            .into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__PD:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid waiting periods."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
 /// `POST /api/admin/requests/<identity>/decision`.
 pub async fn decide_request(
     State(state): State<Arc<AppState>>,
@@ -530,7 +579,7 @@ pub async fn admin_naming(
     }
     let db = state.db.clone();
     wait(&state, move || {
-        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let conn = db.lock_writer().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let naming = match soh_core::naming::Naming::new(&conn) {
             Ok(n) => n,
             Err(m) => return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, &m)),
@@ -624,12 +673,15 @@ pub async fn admin_profiles(
                 .folders()
                 .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
             let downloads = soh_core::auth::jobs_enabled(conn).unwrap_or(false);
+            let reading = soh_core::reading_identity::ReadingProfiles::new(conn)
+                .and_then(|profiles| profiles.all())
+                .map_err(|e| Error::Invalid(format!("__PF:400:{e}")))?;
             Ok(json!({
                 "profiles": items,
                 "defaults": defaults,
                 "folders": folders,
                 "downloadsEnabled": downloads,
-                "reading": []
+                "reading": reading
             }))
         });
         match outcome {

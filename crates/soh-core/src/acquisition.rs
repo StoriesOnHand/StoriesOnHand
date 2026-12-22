@@ -104,6 +104,17 @@ pub fn normalize(value: &str) -> String {
     out
 }
 
+/// Title comparison folds apostrophes away so `Journey's End` matches the
+/// release spelling `Journeys End` (and `Frieren's` matches `Frierens`).
+/// Other punctuation keeps the normal word-splitting behaviour.
+fn normalize_title(value: &str) -> String {
+    let stripped: String = value
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '\u{2019}' | '\u{2018}' | '`'))
+        .collect();
+    normalize(&stripped)
+}
+
 fn escape_regex(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
@@ -183,36 +194,54 @@ fn round_half_even(value: f64) -> f64 {
 /// Python `acquisition.assess`.
 pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: Option<(i64, i64, i64)>) -> Value {
     let title_raw = text_of(release.get("title").unwrap_or(&Value::Null));
-    let name = normalize(&title_raw);
+    let name = normalize_title(&title_raw);
     let mut titles: Vec<String> = Vec::new();
     if let Some(t) = item.get("title").and_then(Value::as_str) {
-        titles.push(normalize(t));
+        titles.push(normalize_title(t));
     }
     if let Some(Value::Array(aliases)) = item.get("aliases") {
         for a in aliases {
             if let Some(s) = a.as_str() {
-                titles.push(normalize(s));
+                titles.push(normalize_title(s));
             }
         }
     }
+    let title_name = normalize_title(&title_raw);
     let mut reasons: Vec<String> = Vec::new();
     let mut identity = true;
     let mut reading_evidence: Option<Value> = None;
     let mut quality_details = Map::new();
 
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    let video = matches!(kind, "movie" | "tv" | "anime");
     let title_matches = titles.iter().any(|title| {
-        !title.is_empty()
-            && is_re(
+        if title.is_empty() {
+            return false;
+        }
+        if video {
+            // Video releases start with the title (optionally after a short
+            // release-group prefix). A substring match deep inside another
+            // show's release name (e.g. an episode title) is not a match.
+            let wanted: Vec<&str> = title.split_whitespace().collect();
+            let candidate: Vec<&str> = title_name.split_whitespace().collect();
+            if wanted.is_empty() || candidate.len() < wanted.len() {
+                return false;
+            }
+            candidate
+                .windows(wanted.len())
+                .enumerate()
+                .any(|(index, window)| index <= 3 && window == wanted.as_slice())
+        } else {
+            is_re(
                 &re(&format!(r"(?<!\w){}(?!\w)", escape_regex(title))),
                 &name,
             )
+        }
     });
     if !title_matches {
         reasons.push("Title does not match".into());
         identity = false;
     }
-    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-    let video = matches!(kind, "movie" | "tv" | "anime");
     if unit.get("_pack").map(truthy).unwrap_or(false) {
         if !matches!(kind, "tv" | "anime") || !pack_identity(&title_raw, unit) {
             reasons.push("Season pack does not match the requested season".into());
@@ -485,6 +514,32 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
             if is_re(&re(r"\b(?:x265|h265|hevc)\b"), &name) {
                 score += 5.0;
             }
+            // User-created custom formats score native profiles too.
+            if profile
+                .get("formats")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+            {
+                let mut eval_def = profile.clone();
+                if eval_def.get("application").and_then(Value::as_str).is_none() {
+                    eval_def["application"] = json!(if kind == "movie" { "radarr" } else { "sonarr" });
+                }
+                match evaluate(&eval_def, release, item, 0.08) {
+                    Ok(details) => {
+                        if let Some(value) = details.get("customFormatScore") {
+                            quality_details.insert("customFormatScore".into(), value.clone());
+                            score += value.as_f64().unwrap_or(0.0);
+                        }
+                        if let Some(value) = details.get("customFormats") {
+                            quality_details.insert("customFormats".into(), value.clone());
+                        }
+                    }
+                    Err(_) => {
+                        reasons.push("The custom-format rules could not be verified".into());
+                        safe = false;
+                    }
+                }
+            }
         }
     } else if matches!(kind, "book" | "audiobook") {
         let reading = assess_reading(release, item);
@@ -687,6 +742,34 @@ mod tests {
     }
 
     #[test]
+    fn video_title_must_appear_at_release_start() {
+        let item = json!({"kind":"tv","title":"Sweetpea","aliases":[],"year":2024});
+        let unit = json!({"season":1,"episode":1});
+        let wrong = assess(
+            &json!({"title":"Pajanimals.S01E05.Happy.Birthday.Sweetpea.Sue.720p.WEB-DL","size":100}),
+            &item,
+            &unit,
+            None,
+        );
+        assert!(!wrong["identityMatches"].as_bool().unwrap(), "{wrong}");
+        assert!(wrong["reasons"].as_array().unwrap().iter().any(|r| r == "Title does not match"));
+        let right = assess(
+            &json!({"title":"Sweetpea.2024.S01E01.1080p.WEB-DL","size":100}),
+            &item,
+            &unit,
+            None,
+        );
+        assert!(right["identityMatches"].as_bool().unwrap(), "{right}");
+        let prefixed = assess(
+            &json!({"title":"[SubsPlease] Sweetpea S01E01 (1080p)","size":100}),
+            &item,
+            &unit,
+            None,
+        );
+        assert!(prefixed["identityMatches"].as_bool().unwrap(), "{prefixed}");
+    }
+
+    #[test]
     fn book_assessment() {
         let item = json!({"kind": "book", "title": "Dune", "aliases": [], "authors": ["Frank Herbert"], "isbn": ["9780441013593"]});
         let result = assess(&json!({"title": "Dune - Frank Herbert [EPUB]", "size": 1_000_000}), &item, &json!({}), None);
@@ -697,5 +780,33 @@ mod tests {
         let mobi = assess(&json!({"title": "Dune - Frank Herbert [MOBI]", "size": 1_000_000}), &item, &json!({}), None);
         assert!(!mobi["selectable"].as_bool().unwrap());
         assert!(mobi["reasons"].as_array().unwrap().contains(&json!("This reading format is not supported yet")));
+    }
+
+    #[test]
+    fn native_profile_custom_formats_score_and_do_not_reject() {
+        let base = json!({
+            "kind": "movie", "title": "Dune", "aliases": [], "year": 2021,
+            "_quality": {"preferredResolution": 1080, "allowedResolutions": [1080, 720],
+                          "targetSizeGB": [18, 20], "fallbackTargetSizeGB": [6, 14]}
+        });
+        let release = json!({"title": "Dune.2021.1080p.WEB-DL.x265-GRP", "size": 8 * 1024 * 1024 * 1024u64});
+        let plain = assess(&release, &base, &json!({}), None);
+        assert!(plain["eligible"].as_bool().unwrap(), "{plain}");
+        let mut scored_item = base.clone();
+        scored_item["_quality"]["formats"] = json!([{
+            "id": "custom:1", "name": "x265", "score": 40,
+            "specifications": [{"implementation": "ReleaseTitleSpecification", "negate": false,
+                                 "required": false, "fields": {"value": "(?i)\\bx265\\b"}}]
+        }]);
+        let scored = assess(&release, &scored_item, &json!({}), None);
+        assert_eq!(scored["customFormatScore"], json!(40), "{scored}");
+        assert_eq!(scored["customFormats"][0]["name"], json!("x265"));
+        assert_eq!(
+            scored["score"].as_i64().unwrap(),
+            plain["score"].as_i64().unwrap() + 40
+        );
+        // Other media keeps the profile untouched and gains nothing.
+        let other = assess(&json!({"title": "Dune.2021.1080p.WEB-DL.x265-GRP", "size": 100}), &base, &json!({}), None);
+        assert!(other.get("customFormatScore").is_none());
     }
 }

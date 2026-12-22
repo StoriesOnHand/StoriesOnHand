@@ -259,6 +259,8 @@ impl<'a> Operations<'a> {
                 item["kind"] = json!(row_kind);
                 item["catalogId"] = json!(catalog_id);
                 item["_quality"] = definition.clone();
+                item["_releaseDelays"] =
+                    crate::release_timing::effective(self.conn, Some(&definition));
                 if let Some(language) = unit.get("_language") {
                     item["_language"] = language.clone();
                 }

@@ -146,7 +146,7 @@ pub async fn save_request_options(
     let options = parse_body(&body);
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return internal(),
         };
@@ -283,7 +283,7 @@ pub async fn start(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return internal() };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return internal() };
         let catalog_id = match request_access(&conn, &user, identity, true) { Ok(v) => v, Err(r) => return r };
         if !soh_core::engine::downloads_enabled(&conn).unwrap_or(false) {
             return json_error(StatusCode::BAD_REQUEST, "Requests are paused. Ask an administrator to resume them.");
@@ -291,16 +291,28 @@ pub async fn start(
         let metadata: String = match conn.query_row("SELECT metadata FROM catalog WHERE id=?", [catalog_id], |row| row.get(0)) { Ok(v) => v, Err(_) => return internal() };
         let mut item: Value = match serde_json::from_str(&metadata) { Ok(v) => v, Err(_) => return internal() };
         item["catalogId"] = json!(catalog_id);
-        let _ = soh_core::engine::enqueue(&conn, identity, &item, &soh_core::engine::EnqueueOptions::default());
-        let mut statement = match conn.prepare("SELECT j.id,j.unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state IN ('waiting','blocked','failed','paused','manual') AND j.detached=0") { Ok(v) => v, Err(_) => return internal() };
-        let rows = match statement.query_map([identity], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))) { Ok(v) => v, Err(_) => return internal() };
+        if soh_core::engine::enqueue(&conn, identity, &item, &soh_core::engine::EnqueueOptions::default()).is_err() { return internal() }
+        let mut statement = match conn.prepare("SELECT j.id,j.unit,j.state,j.client_id,j.selected_release FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state IN ('waiting','blocked','failed','paused','manual') AND j.detached=0") { Ok(v) => v, Err(_) => return internal() };
+        let rows = match statement.query_map([identity], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?,row.get::<_,Option<i64>>(4)?))) { Ok(v) => v, Err(_) => return internal() };
         for row in rows {
-            let Ok((job_id, text)) = row else { return internal() };
+            let Ok((job_id, text, state, client_id, selected_release)) = row else { return internal() };
             let mut unit: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
             if let Some(object) = unit.as_object_mut() {
-                object.remove("_pickedManually"); object.remove("_submissionReviewHold"); object.insert("manual".into(), json!(false));
+                object.remove("_pickedManually"); object.remove("_submissionReviewHold"); object.remove("_retryAfter"); object.remove("_retryCount"); object.insert("manual".into(), json!(false));
             }
-            if conn.execute("UPDATE acquisition_job SET state='queued',unit=? WHERE id=?", params![unit.to_string(),job_id]).is_err() { return internal() }
+            // A blocked import with a client the worker can still poll resumes
+            // the existing download so files are not fetched twice. Legacy or
+            // otherwise unsupported identities are cleared for a fresh search;
+            // imported files stay recorded and no library file is touched.
+            let resumable = state == "blocked"
+                && selected_release.is_some()
+                && client_id.as_deref().is_some_and(soh_core::engine::is_supported_transfer_client);
+            let changed = if resumable {
+                conn.execute("UPDATE acquisition_job SET state='importing',message='Import retry requested.',updated=? WHERE id=?", params![soh_core::acquisition::now(), job_id])
+            } else {
+                conn.execute("UPDATE acquisition_job SET state='queued',message='Request queued for a fresh search.',client_id=NULL,selected_release=NULL,progress=0,unit=?,updated=? WHERE id=?", params![unit.to_string(), soh_core::acquisition::now(), job_id])
+            };
+            if changed.is_err() { return internal() }
         }
         Json(json!({"ok":true,"message":"Request queued for a fresh search."})).into_response()
     })

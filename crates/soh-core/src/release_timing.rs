@@ -63,6 +63,61 @@ pub fn save(conn: &mut Connection, delays: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Waiting periods that apply to one video profile.
+///
+/// A profile definition may carry its own `releaseDelays` object; when it is
+/// absent or invalid the administrator's global waiting periods apply. This is
+/// evaluated at assessment time so changing either setting takes effect on the
+/// next search without rewriting queued jobs.
+pub fn effective(conn: &Connection, definition: Option<&Value>) -> Value {
+    if let Some(value) = definition.and_then(|d| d.get("releaseDelays")) {
+        if let Ok(valid) = validate(value) {
+            return valid;
+        }
+    }
+    read(conn).unwrap_or_else(|_| json!({"usenet": 0, "torrent": 0}))
+}
+
+/// Set or clear the per-profile waiting periods inside the stored profile
+/// definition. `None` removes the override so the global setting applies.
+pub fn set_profile_delays(
+    conn: &Connection,
+    profile_id: i64,
+    delays: Option<&Value>,
+) -> Result<Value, String> {
+    let validated = match delays {
+        Some(value) => Some(validate(value)?),
+        None => None,
+    };
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT definition FROM quality_profile WHERE id=?",
+            params![profile_id],
+            |row| row.get(0),
+        )
+        .ok();
+    let raw = raw.ok_or_else(|| "Choose a video profile.".to_string())?;
+    let mut definition: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let object = definition
+        .as_object_mut()
+        .ok_or_else(|| "The selected video profile is unavailable.".to_string())?;
+    match &validated {
+        Some(value) => {
+            object.insert("releaseDelays".into(), value.clone());
+        }
+        None => {
+            object.remove("releaseDelays");
+        }
+    }
+    conn.execute(
+        "UPDATE quality_profile SET definition=? WHERE id=?",
+        params![definition.to_string(), profile_id],
+    )
+    .map_err(|e| e.to_string())?;
+    wake_waiters(conn, Some("age"), None).map_err(|e| e.to_string())?;
+    Ok(definition)
+}
+
 /// Call in the worker's transaction after verifying the policy is current.
 pub fn hold(
     conn: &Connection,
@@ -99,14 +154,29 @@ pub fn wake_waiters(conn: &Connection, reason: Option<&str>, now: Option<f64>) -
           ON j.id=t.job_id AND j.updated=t.job_updated WHERE t.{clause})"
     );
     let delete_sql = format!("DELETE FROM acquisition_timing_wait WHERE {clause}");
+    let ignore_missing = |text: String| -> Result<(), String> {
+        if text.contains("no such table") {
+            Ok(())
+        } else {
+            Err(text)
+        }
+    };
     match (value_str, value_num) {
         (Some(s), _) => {
-            conn.execute(&sql, params![s]).map_err(|e| e.to_string())?;
-            conn.execute(&delete_sql, params![s]).map_err(|e| e.to_string())?;
+            if let Err(e) = conn.execute(&sql, params![s]) {
+                ignore_missing(e.to_string())?;
+            }
+            if let Err(e) = conn.execute(&delete_sql, params![s]) {
+                ignore_missing(e.to_string())?;
+            }
         }
         (_, Some(n)) => {
-            conn.execute(&sql, params![n]).map_err(|e| e.to_string())?;
-            conn.execute(&delete_sql, params![n]).map_err(|e| e.to_string())?;
+            if let Err(e) = conn.execute(&sql, params![n]) {
+                ignore_missing(e.to_string())?;
+            }
+            if let Err(e) = conn.execute(&delete_sql, params![n]) {
+                ignore_missing(e.to_string())?;
+            }
         }
         _ => {}
     }
@@ -284,6 +354,46 @@ mod tests {
         assert_eq!(published_at(&json!("2020-13-01T00:00:00Z")), None);
         assert_eq!(published_at(&json!(123)), None);
         assert_eq!(format_utc(1577836800.0), "2020-01-01 00:00 UTC");
+    }
+
+    #[test]
+    fn profile_delays_override_global_and_can_be_cleared() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE engine_setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE quality_profile(id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE,
+               name TEXT NOT NULL, description TEXT NOT NULL, media_types TEXT NOT NULL,
+               definition TEXT NOT NULL);
+             CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY, state TEXT, detached INTEGER DEFAULT 0, updated REAL);
+             CREATE TABLE acquisition_timing_wait(job_id INTEGER, reason TEXT, due REAL, job_updated REAL);
+             INSERT INTO quality_profile VALUES(1,'gather:movie-balanced','4K Balanced','', '[\"movie\"]', '{\"preferredResolution\":2160}');",
+        )
+        .unwrap();
+        // With no profile override, the global waiting periods apply.
+        let (_, due) = evaluate(&json!({"protocol":"usenet","published":1000.0}), &effective(&conn, None), Some(1100.0));
+        assert_eq!(due, None);
+
+        save(&mut conn, &json!({"usenet": 10, "torrent": 0})).unwrap();
+        let global = effective(&conn, None);
+        assert_eq!(global, json!({"usenet": 10, "torrent": 0}));
+        let profile_without_override = json!({"preferredResolution": 2160});
+        assert_eq!(effective(&conn, Some(&profile_without_override)), global);
+
+        let definition = set_profile_delays(&conn, 1, Some(&json!({"usenet": 0, "torrent": 30}))).unwrap();
+        assert_eq!(definition["releaseDelays"], json!({"usenet": 0, "torrent": 30}));
+        assert_eq!(effective(&conn, Some(&definition)), json!({"usenet": 0, "torrent": 30}));
+        // Global setting is untouched by the profile override.
+        assert_eq!(read(&conn).unwrap(), json!({"usenet": 10, "torrent": 0}));
+
+        // An invalid stored object falls back to the global setting.
+        let broken = json!({"releaseDelays": {"usenet": -5, "torrent": 0}});
+        assert_eq!(effective(&conn, Some(&broken)), json!({"usenet": 10, "torrent": 0}));
+
+        let cleared = set_profile_delays(&conn, 1, None).unwrap();
+        assert!(cleared.get("releaseDelays").is_none());
+        assert_eq!(effective(&conn, Some(&cleared)), json!({"usenet": 10, "torrent": 0}));
+        assert!(set_profile_delays(&conn, 1, Some(&json!({"usenet": 0}))).is_err());
+        assert!(set_profile_delays(&conn, 99, Some(&json!({"usenet": 0, "torrent": 0}))).is_err());
     }
 
     #[test]

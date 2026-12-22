@@ -8,6 +8,8 @@ use soh_core::config::Config;
 use soh_core::session::{COOKIE_NAME, SessionCodec};
 use soh_core::subtitles::{Candidate, Hearing, NewSubtitleJob, SubtitlePolicy, SubtitlePreview};
 use soh_server::app::{AppState, now_unix, router};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use tower::ServiceExt;
 
 const SECRET: &str = "subtitles-test-session-secret-0123456789";
@@ -22,6 +24,10 @@ struct Harness {
 }
 
 fn harness() -> Harness {
+    harness_with(json!({}))
+}
+
+fn harness_with(extra: Value) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     std::fs::create_dir_all(&assets).unwrap();
@@ -50,13 +56,18 @@ fn harness() -> Harness {
         )?;
         Ok(())
     }).unwrap();
-    let config = Config::from_value(json!({
+    let mut config_value = json!({
         "public_url": PUBLIC_URL,
         "session_secret": SECRET,
         "owner": {"username": "owner", "password_hash": "scrypt:32768:8:1$salt$abcd"},
         "data_dir": dir.path(),
-    }))
-    .unwrap();
+    });
+    if let (Some(target), Some(source)) = (config_value.as_object_mut(), extra.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    let config = Config::from_value(config_value).unwrap();
     Harness {
         app: router(AppState::new(config, db, assets)),
         codec: SessionCodec::new(SECRET),
@@ -64,6 +75,113 @@ fn harness() -> Harness {
         _dir: dir,
     }
 }
+
+impl Harness {
+    fn root(&self) -> &std::path::Path {
+        self._dir.path()
+    }
+}
+
+fn read_request(stream: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    loop {
+        let n = match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        buf.extend_from_slice(&tmp[..n]);
+        let text = String::from_utf8_lossy(&buf);
+        if let Some(pos) = text.find("\r\n\r\n") {
+            let head = &text[..pos];
+            if let Some(length) = head.lines().find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+            }) {
+                if buf.len() >= pos + 4 + length {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn serve(
+    expected: usize,
+    handler: impl Fn(&str, usize) -> (String, String) + Send + 'static,
+) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        for index in 0..expected {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            let (content_type, body) = handler(&request, index);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.as_bytes().len()
+            )
+            .unwrap();
+        }
+    });
+    (address, handle)
+}
+
+fn insert_candidate_job(h: &Harness, id: &str, media: &std::path::Path, candidate: Candidate) {
+    h.db()
+        .write(|conn| {
+            soh_core::subtitles::upsert_job(
+                conn,
+                &NewSubtitleJob {
+                    id: id.into(),
+                    actor_id: 1,
+                    catalog_id: 10,
+                    media: media.to_string_lossy().into_owned(),
+                    identity: json!({"tmdbId":10}),
+                    policy: SubtitlePolicy {
+                        language: "en".into(),
+                        hearing: Hearing::Any,
+                        forced: false,
+                        upgrade: false,
+                        automatic_upgrade: false,
+                    },
+                    signature: "sig".into(),
+                    due: 1.0,
+                    updated: 2.0,
+                },
+            )
+            .map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
+            soh_core::subtitles::save_candidates(conn, id, &[candidate], 2.0)
+                .map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
+            soh_core::subtitles::update_job_state(conn, id, "review", "Choose a release.", 2.0, 2.0)
+                .map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn opensubtitles_candidate() -> Candidate {
+    Candidate {
+        provider: "opensubtitles".into(),
+        file_id: json!(9),
+        release: "Example.Film.Release".into(),
+        language: "en".into(),
+        hearing_impaired: false,
+        forced: false,
+        exact: true,
+        hash_match: false,
+        downloads: 4,
+        extra: json!({}),
+    }
+}
+
+const SRT: &str = "1\n00:00:01,000 --> 00:00:02,000\n<i>Hello</i>\n";
 
 impl Harness {
     fn cookie(&self) -> String {
@@ -280,18 +398,282 @@ async fn jobs_list_candidates_preview_and_support_db_actions() {
 }
 
 #[tokio::test]
-async fn provider_dependent_scan_returns_service_unavailable() {
+async fn provider_scan_and_title_search_return_service_unavailable_without_providers() {
     let h = harness();
-    let (status, body) = send(
+    for (uri, body) in [
+        ("/api/admin/catalog/10/subtitles/scan", Some(json!({}))),
+        ("/api/admin/subtitles/10/search", Some(json!({}))),
+    ] {
+        let (status, response) = send(&h, "POST", uri, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert_eq!(
+            response["message"],
+            "Connect OpenSubtitles or SubDL in Connections before searching for subtitles."
+        );
+    }
+}
+
+#[tokio::test]
+async fn scan_and_title_search_return_real_opensubtitles_and_subdl_candidates() {
+    let opensubtitles = json!({
+        "data": [{
+            "attributes": {
+                "language": "en",
+                "foreign_parts_only": false,
+                "feature_details": {"tmdb_id": 10},
+                "files": [{"file_id": 9, "file_name": "Example.Film.Release.en.srt"}],
+                "release": "Example.Film.Release",
+                "hearing_impaired": false,
+                "download_count": 4
+            }
+        }]
+    })
+    .to_string();
+    let subdl = json!({
+        "status": true,
+        "results": [{"type": "movie", "tmdb_id": 10}],
+        "subtitles": [{
+            "n_id": "p",
+            "unpack_files": [{
+                "format": "srt",
+                "language": "en",
+                "url": "/subtitle/p/f",
+                "file_n_id": "f",
+                "size": 50,
+                "hi": false,
+                "name": "Example.Film.Release"
+            }]
+        }]
+    })
+    .to_string();
+    let (address, server) = serve(4, move |request, _| {
+        if request.contains("/api/v2/subtitles/search") {
+            ("application/json".into(), subdl.clone())
+        } else {
+            assert!(request.starts_with("GET /subtitles"), "{request}");
+            ("application/json".into(), opensubtitles.clone())
+        }
+    });
+    let h = harness_with(json!({
+        "services": {
+            "opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")},
+            "subdl": {"api_key": "fixture-subdl", "url": format!("http://{address}")}
+        }
+    }));
+
+    let (status, scan) = send(
         &h,
         "POST",
         "/api/admin/catalog/10/subtitles/scan",
         Some(json!({})),
     )
     .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        body["message"],
-        "Subtitle provider searches are unavailable in this server build."
-    );
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(scan["total"], 2);
+    let ids = scan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert!(ids.contains(&"9".to_string()), "{ids:?}");
+    assert!(ids.contains(&"f".to_string()), "{ids:?}");
+    assert_eq!(scan["hasMore"], false);
+
+    let (status, search) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/10/search",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(search["total"], 2);
+    assert_eq!(search["title"], "Example Film");
+
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn choose_downloads_candidate_and_writes_cleaned_srt_beside_video() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (address, server) = {
+        let listener = listener;
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                let (content_type, body) = if request.starts_with("POST /download") {
+                    (
+                        "application/json",
+                        json!({"link": format!("http://{address}/fixture.srt")}).to_string(),
+                    )
+                } else {
+                    assert!(request.starts_with("GET /fixture.srt"), "{request}");
+                    ("text/plain", SRT.to_string())
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.as_bytes().len()
+                )
+                .unwrap();
+            }
+        });
+        (address, handle)
+    };
+    let h = harness_with(json!({
+        "services": {"opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")}}
+    }));
+    let media = h.root().join("Film.mkv");
+    std::fs::write(&media, b"video").unwrap();
+    let id = "0123456789abcdef0123456789abcdef";
+    insert_candidate_job(&h, id, &media, opensubtitles_candidate());
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/choose"),
+        Some(json!({"candidateId": "9"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["message"], "Subtitle saved.");
+    assert_eq!(body["filename"], "Film.en.srt");
+    let saved = std::fs::read_to_string(h.root().join("Film.en.srt")).unwrap();
+    assert!(saved.contains("Hello"));
+    assert!(!saved.contains("<i>"));
+    let conn = h.db();
+    let conn = conn.read().unwrap();
+    let job = soh_core::subtitles::load_job(&conn, id).unwrap().unwrap();
+    assert_eq!(job.state, "available");
+    assert_eq!(job.selected.as_deref(), Some("9"));
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn preview_and_confirm_persist_adjusted_srt_beside_video() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            let (content_type, body) = if request.starts_with("POST /download") {
+                (
+                    "application/json",
+                    json!({"link": format!("http://{address}/fixture.srt")}).to_string(),
+                )
+            } else {
+                assert!(request.starts_with("GET /fixture.srt"), "{request}");
+                ("text/plain", SRT.to_string())
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.as_bytes().len()
+            )
+            .unwrap();
+        }
+    });
+    let h = harness_with(json!({
+        "services": {"opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")}}
+    }));
+    let media = h.root().join("Film2.mkv");
+    std::fs::write(&media, b"video").unwrap();
+    let id = "fedcba9876543210fedcba9876543210";
+    insert_candidate_job(&h, id, &media, opensubtitles_candidate());
+
+    let (status, preview) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/preview"),
+        Some(json!({
+            "candidateId": "9",
+            "timing": {"offsetMs": 1000, "fromFps": "same", "toFps": "same"}
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["message"], "Subtitle preview ready.");
+    assert_eq!(preview["timingPreview"]["before"][0]["timing"], "00:00:01,000 --> 00:00:02,000");
+    assert_eq!(preview["timingPreview"]["after"][0]["timing"], "00:00:02,000 --> 00:00:03,000");
+    let (_, listed) = send(&h, "GET", "/api/admin/subtitles?status=preview", None).await;
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["items"][0]["timingPreview"]["after"][0]["timing"], "00:00:02,000 --> 00:00:03,000");
+
+    let (status, confirmed) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/confirm"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{confirmed}");
+    assert_eq!(confirmed["message"], "Subtitle saved.");
+    assert_eq!(confirmed["filename"], "Film2.en.srt");
+    let saved = std::fs::read_to_string(h.root().join("Film2.en.srt")).unwrap();
+    assert!(saved.contains("00:00:02,000 --> 00:00:03,000"), "{saved}");
+    assert!(saved.contains("Hello"));
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn subtitle_provider_keys_save_without_a_connections_card_or_echo() {
+    let h = harness();
+    let secret = "test-provider-key-placeholder-0123";
+    let (status, saved) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/providers/opensubtitles",
+        Some(json!({"api_key": secret})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!saved.to_string().contains(secret));
+    let opensubtitles = saved["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "opensubtitles")
+        .unwrap();
+    assert_eq!(opensubtitles["configured"], true);
+    assert!(opensubtitles.get("api_key").is_none());
+
+    let (_, settings) = send(&h, "GET", "/api/admin/subtitles/settings", None).await;
+    assert!(!settings.to_string().contains(secret));
+    let opensubtitles = settings["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "opensubtitles")
+        .unwrap();
+    assert_eq!(opensubtitles["configured"], true);
+
+    let (_, connections) = send(&h, "GET", "/api/admin/connections", None).await;
+    let connection_ids: Vec<&str> = connections["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert!(!connection_ids.contains(&"opensubtitles"));
+    assert!(!connection_ids.contains(&"subdl"));
+
+    let (status, cleared) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/providers/opensubtitles",
+        Some(json!({"clear": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    let opensubtitles = cleared["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "opensubtitles")
+        .unwrap();
+    assert_eq!(opensubtitles["configured"], false);
 }

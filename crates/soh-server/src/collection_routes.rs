@@ -288,7 +288,7 @@ pub async fn delete_request(
     };
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Response, Response> {
-        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let conn = db.lock_writer().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         if !Library::new(&conn).delete_group(&actor, identity).map_err(library_response)? {
             return Err(json_error(StatusCode::NOT_FOUND, "Collection request not found."));
         }

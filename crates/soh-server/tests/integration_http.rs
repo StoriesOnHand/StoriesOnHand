@@ -163,4 +163,159 @@ async fn reading_profile_can_be_saved() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["reading"]["book"]["formats"], json!(["pdf", "epub"]));
     assert_eq!(body["reading"]["book"]["maximumGB"], 1.5);
+    let (status, body) = send(&h, "GET", "/api/admin/profiles", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reading"]["book"]["formats"], json!(["pdf", "epub"]));
+    assert_eq!(body["reading"]["audiobook"]["production"], "standard");
+}
+
+#[tokio::test]
+async fn profile_waiting_periods_round_trip_and_clear() {
+    let h = harness();
+    let (status, profiles) = send(&h, "GET", "/api/admin/profiles", None).await;
+    assert_eq!(status, StatusCode::OK, "{profiles}");
+    let profile = profiles["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["mediaTypes"].as_array().unwrap().iter().any(|k| k == "movie"))
+        .cloned()
+        .unwrap();
+    let id = profile["id"].as_i64().unwrap();
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/profiles/{id}/delays"),
+        Some(json!({"usenet": 30, "torrent": 5})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["releaseDelays"], json!({"usenet": 30, "torrent": 5}));
+    let (_, profiles) = send(&h, "GET", "/api/admin/profiles", None).await;
+    let saved = profiles["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap();
+    assert_eq!(
+        saved["definition"]["releaseDelays"],
+        json!({"usenet": 30, "torrent": 5})
+    );
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/profiles/{id}/delays"),
+        Some(json!({"usenet": 10})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["message"],
+        "Choose a waiting period for both download routes."
+    );
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/profiles/{id}/delays"),
+        Some(json!({"clear": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["releaseDelays"], Value::Null);
+    let (_, profiles) = send(&h, "GET", "/api/admin/profiles", None).await;
+    let cleared = profiles["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap();
+    assert!(cleared["definition"].get("releaseDelays").is_none());
+}
+
+#[tokio::test]
+async fn custom_formats_crud_and_profile_score_assignment() {
+    let h = harness();
+    let rule = json!({
+        "implementation": "ReleaseTitleSpecification", "negate": false, "required": false,
+        "fields": {"value": "(?i)\\bx265\\b"}
+    });
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/custom-formats",
+        Some(json!({"name": "x265", "application": "radarr", "specifications": [rule]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let format_id = body["format"]["id"].as_i64().unwrap();
+    assert_eq!(body["format"]["specifications"][0]["fields"]["value"], json!("(?i)\\bx265\\b"));
+
+    let (status, listed) = send(&h, "GET", "/api/admin/custom-formats", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["formats"].as_array().unwrap().len(), 1);
+
+    let (status, body) = send(
+        &h,
+        "PUT",
+        &format!("/api/admin/custom-formats/{format_id}"),
+        Some(json!({"name": "HEVC encode", "specifications": [rule]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["format"]["name"], json!("HEVC encode"));
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/custom-formats",
+        Some(json!({"name": "bad", "application": "radarr", "specifications": [
+            {"implementation": "ReleaseTitleSpecification", "negate": false, "required": false, "fields": {"value": "("}}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (_, profiles) = send(&h, "GET", "/api/admin/profiles", None).await;
+    let profile_id = profiles["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["mediaTypes"].as_array().unwrap().iter().any(|k| k == "movie"))
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/profiles/{profile_id}/formats"),
+        Some(json!({"formats": [{"id": format_id, "score": 30}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["customFormatScores"][0]["name"], json!("HEVC encode"));
+    assert_eq!(body["definition"]["formats"][0]["score"], json!(30));
+
+    let (status, body) = send(
+        &h,
+        "DELETE",
+        &format!("/api/admin/custom-formats/{format_id}"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, listed) = send(&h, "GET", "/api/admin/custom-formats", None).await;
+    assert_eq!(listed["formats"], json!([]));
+    let (_, profiles) = send(&h, "GET", "/api/admin/profiles", None).await;
+    let profile = profiles["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == profile_id)
+        .unwrap();
+    assert!(profile["definition"]["formats"].as_array().unwrap().is_empty());
+    assert!(profile["definition"]["customFormatScores"].as_array().unwrap().is_empty());
 }

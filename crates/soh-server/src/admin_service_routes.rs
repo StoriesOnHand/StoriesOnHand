@@ -64,12 +64,13 @@ fn valid_backup_name(name: &str) -> bool {
     else {
         return false;
     };
-    stamp.len() == 15
+    (stamp.len() == 15 || stamp.len() == 25)
         && stamp.as_bytes()[8] == b'-'
+        && (stamp.len() == 15 || stamp.as_bytes()[15] == b'-')
         && stamp
             .bytes()
             .enumerate()
-            .all(|(index, byte)| index == 8 || byte.is_ascii_digit())
+            .all(|(index, byte)| index == 8 || index == 15 || byte.is_ascii_digit())
 }
 
 fn backup_settings_value(conn: &rusqlite::Connection) -> Result<Value, rusqlite::Error> {
@@ -225,6 +226,49 @@ pub async fn create_backup(
                 "The backup could not be created.",
             ),
         }
+    })
+    .await
+}
+
+pub async fn restore_backup(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(name): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    if payload.get("confirm").and_then(Value::as_bool) != Some(true) {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Confirm that the current database should be replaced by this backup.",
+        );
+    }
+    if !valid_backup_name(&name) {
+        return json_error(StatusCode::BAD_REQUEST, "Choose an existing backup.");
+    }
+    let data_dir = state.config.data_dir.clone();
+    blocking(move || match soh_core::backup::restore(&data_dir, &name) {
+        Ok(result) => Json(json!({
+            "ok": true,
+            "message": "Backup restored. A safety backup was created first. Restart Stories on Hand to reload restored encrypted settings.",
+            "result": result,
+        }))
+        .into_response(),
+        Err(message)
+            if message.contains("backup")
+                || message.contains("database")
+                || message.contains("restore")
+                || message.contains("archive") =>
+        {
+            json_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The backup could not be restored.",
+        ),
     })
     .await
 }

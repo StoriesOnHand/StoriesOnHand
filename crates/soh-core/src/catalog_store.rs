@@ -52,6 +52,74 @@ pub fn store_item(conn: &Connection, item: &mut Value) -> Result<i64, rusqlite::
     Ok(id)
 }
 
+/// Load illustrated-reading catalog rows (manga, manhwa, webtoon) that were
+/// already imported from AniList or Suwayomi. These kinds have no live TMDB
+/// discovery adapter, so Discover and Search are served from the local catalog.
+pub fn local_reading_items(
+    conn: &Connection,
+    kinds: &[&str],
+    query: Option<&str>,
+    limit: usize,
+) -> Result<Vec<Value>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id,kind,provider,provider_id,title,metadata FROM catalog \
+         WHERE kind IN ('manga','manhwa','webtoon') \
+         ORDER BY COALESCE(CAST(json_extract(metadata,'$.rating') AS REAL),0) DESC, id DESC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+        ))
+    })?;
+    let needle = query.map(|value| value.trim().to_lowercase());
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, kind, provider, provider_id, title, raw) = row?;
+        if !kinds.is_empty() && !kinds.contains(&kind.as_str()) {
+            continue;
+        }
+        let Ok(mut meta) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(needle) = needle.as_deref().filter(|value| !value.is_empty()) {
+            let mut haystack = title.to_lowercase();
+            if let Some(aliases) = meta.get("aliases").and_then(Value::as_array) {
+                for alias in aliases.iter().filter_map(Value::as_str) {
+                    haystack.push('\n');
+                    haystack.push_str(&alias.to_lowercase());
+                }
+            }
+            if !needle
+                .split_whitespace()
+                .all(|term| haystack.contains(term))
+            {
+                continue;
+            }
+        }
+        let Some(object) = meta.as_object_mut() else {
+            continue;
+        };
+        object.insert("catalogId".into(), json!(id));
+        object.insert("kind".into(), json!(kind));
+        object.insert("provider".into(), json!(provider));
+        object.insert("providerId".into(), json!(provider_id));
+        object.insert("title".into(), json!(title));
+        object
+            .entry("ref")
+            .or_insert_with(|| json!(format!("{provider}:{kind}:{provider_id}")));
+        items.push(meta);
+        if items.len() >= limit {
+            break;
+        }
+    }
+    Ok(items)
+}
+
 /// Upsert many items in one transaction.
 pub fn store_items(db: &crate::db::Db, mut items: Vec<Value>) -> Result<Vec<Value>, crate::Error> {
     db.write(|conn| {

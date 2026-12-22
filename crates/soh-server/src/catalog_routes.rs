@@ -53,7 +53,7 @@ pub async fn search(
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let enabled: Vec<&str> = visible.iter().map(String::as_str).collect();
         let catalog = Catalog::new(tmdb_key);
-        let result = catalog
+        let mut result = catalog
             .search(&q, &kind_for_blocking, false, Some(&enabled))
             .map_err(|error| {
                 let message = match error.reason() {
@@ -65,6 +65,28 @@ pub async fn search(
                 };
                 json_error(StatusCode::SERVICE_UNAVAILABLE, message)
             })?;
+        let local_kinds: Vec<&str> = if matches!(kind_for_blocking.as_str(), "manga" | "manhwa" | "webtoon") {
+            vec![kind_for_blocking.as_str()]
+        } else if kind_for_blocking == "all" {
+            enabled
+                .iter()
+                .copied()
+                .filter(|value| matches!(*value, "manga" | "manhwa" | "webtoon"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !local_kinds.is_empty() {
+            let local = soh_core::catalog_store::local_reading_items(&conn, &local_kinds, Some(&q), 200)
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+            if !local.is_empty() {
+                result.items.extend(local);
+                result.providers.push(soh_core::catalog::ProviderStatus {
+                    name: "Illustrated reading".to_string(),
+                    available: true,
+                });
+            }
+        }
         let policies = ContentPolicies::new(&conn)
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let policy = policies

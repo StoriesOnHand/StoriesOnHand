@@ -1,8 +1,10 @@
-//! Administrator subtitle preferences and database-backed job controls.
+//! Administrator subtitle preferences, provider search, downloads and job controls.
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::Path as FilePath;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -10,16 +12,26 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rusqlite::{OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use soh_core::error::Error;
-use soh_core::subtitles::{self, Candidate, SubtitleError, SubtitleJob, SubtitlePreferences};
+use soh_core::provider_integrations::{
+    TypedError, clean_srt, opensubtitles_request, parse_opensubtitles, parse_subdl,
+    subdl_download_url, subdl_request,
+};
+use soh_core::subtitles::{
+    self, Candidate, Hearing, SubtitleError, SubtitleJob, SubtitlePolicy, SubtitlePreferences,
+    SubtitlePreview,
+};
 
 use crate::admin_routes::{administrator, json_error, parse_body};
 use crate::app::{AppState, SessionCtx};
 
 const GENERIC: &str = "The requested page or operation is unavailable.";
-const PROVIDERS_UNAVAILABLE: &str =
-    "Subtitle provider searches are unavailable in this server build.";
+const NO_PROVIDERS: &str =
+    "Connect OpenSubtitles or SubDL in Connections before searching for subtitles.";
+const PROVIDER_UNREACHABLE: &str =
+    "The subtitle provider could not be reached. Check its connection and try again.";
+const INVALID_PROVIDER_RESPONSE: &str = "The subtitle provider returned an invalid response.";
 const STATES: &[&str] = &[
     "all",
     "queued",
@@ -60,6 +72,15 @@ fn map_subtitle(error: SubtitleError) -> Error {
         SubtitleError::Invalid(message) => Error::Invalid(message),
         SubtitleError::Database(error) => Error::Database(error),
         SubtitleError::Json(error) => Error::Json(error),
+    }
+}
+
+fn typed_error(error: TypedError) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if status == StatusCode::INTERNAL_SERVER_ERROR {
+        json_error(status, GENERIC)
+    } else {
+        json_error(status, error.message())
     }
 }
 
@@ -119,6 +140,10 @@ pub async fn settings(
     if let Err(response) = administrator(&state, &ctx).await {
         return response;
     }
+    let provider_rows = {
+        let settings = state.connections.lock().await;
+        settings.subtitle_providers().unwrap_or_default()
+    };
     let db = state.db.clone();
     blocking(move || {
         let conn = match db.read() {
@@ -139,7 +164,7 @@ pub async fn settings(
             object.insert("languagesAvailable".into(), json!({}));
             object.insert("languageCatalogSource".into(), Value::Null);
             object.insert("languageCatalogRefreshed".into(), json!(false));
-            object.insert("providers".into(), json!([]));
+            object.insert("providers".into(), json!(provider_rows));
             object.insert(
                 "acquisitionPaused".into(),
                 json!(!soh_core::engine::downloads_enabled(&conn).unwrap_or(false)),
@@ -148,6 +173,50 @@ pub async fn settings(
         Json(value).into_response()
     })
     .await
+}
+
+/// `POST /api/admin/subtitles/providers/{key}` — save an OpenSubtitles or
+/// SubDL key in the encrypted connection store without adding a Connections
+/// card. The response never echoes the credential.
+pub async fn save_provider(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(key): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let mut settings = state.connections.lock().await;
+    let cloned = settings.clone_for_blocking();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut working = cloned;
+        working
+            .save_subtitle_provider(&key, &payload)
+            .map(|_| working)
+    })
+    .await;
+    match result {
+        Ok(Ok(updated)) => {
+            let providers = updated.subtitle_providers().unwrap_or_default();
+            *settings = updated;
+            Json(json!({
+                "ok": true,
+                "message": "Subtitle provider saved.",
+                "providers": providers,
+            }))
+            .into_response()
+        }
+        Ok(Err(soh_core::error::Error::Invalid(message))) => {
+            json_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Ok(Err(soh_core::error::Error::Service(message))) => {
+            json_error(StatusCode::UNPROCESSABLE_ENTITY, &message)
+        }
+        Ok(Err(_)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
 }
 
 /// `POST /api/admin/subtitles/settings`.
@@ -369,6 +438,14 @@ fn candidate_key(candidate: &Candidate) -> String {
         .unwrap_or_else(|| candidate.file_id.to_string())
 }
 
+fn candidate_file_id(candidate: &Candidate) -> String {
+    candidate
+        .file_id
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| candidate.file_id.to_string())
+}
+
 fn public_job(
     conn: &rusqlite::Connection,
     job: SubtitleJob,
@@ -477,7 +554,599 @@ pub async fn jobs(
     }).await
 }
 
-/// Provider-dependent title scan is explicit rather than silently doing nothing.
+// --- Provider search and downloads -----------------------------------------
+
+#[derive(Debug, Clone)]
+struct ProviderService {
+    api_key: String,
+    base: String,
+    download_base: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ProviderCredentials {
+    opensubtitles: Option<ProviderService>,
+    subdl: Option<ProviderService>,
+}
+
+impl ProviderCredentials {
+    fn load_raw(raw: &Value) -> Self {
+        fn service(raw: &Value, key: &str, default_base: &str) -> Option<ProviderService> {
+            let raw = raw.pointer(&format!("/services/{key}"))?;
+            let api_key = raw
+                .get("api_key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?
+                .to_string();
+            // Never echo or log the credential; only keep it for provider headers.
+            let base = raw
+                .get("url")
+                .or_else(|| raw.get("base"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(default_base)
+                .to_string();
+            let download_base = raw
+                .get("download_url")
+                .or_else(|| raw.get("download_base"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            Some(ProviderService {
+                api_key,
+                base,
+                download_base,
+            })
+        }
+        Self {
+            opensubtitles: service(
+                raw,
+                "opensubtitles",
+                "https://api.opensubtitles.com/api/v1",
+            ),
+            subdl: service(raw, "subdl", "https://api.subdl.com"),
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.opensubtitles.is_some() || self.subdl.is_some()
+    }
+}
+
+fn http_error(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(code, _) if code == 401 || code == 403 => {
+            "The subtitle provider rejected its saved credential. Check Connections.".into()
+        }
+        ureq::Error::Status(429, _) => {
+            "The subtitle provider rate-limited this request. Try again later.".into()
+        }
+        ureq::Error::Status(code, _) if code >= 500 => {
+            "The subtitle provider is temporarily unavailable.".into()
+        }
+        ureq::Error::Status(code, _) => format!("The subtitle provider returned HTTP {code}."),
+        ureq::Error::Transport(_) => PROVIDER_UNREACHABLE.into(),
+    }
+}
+
+fn read_json(response: ureq::Response, limit: usize) -> Result<Value, String> {
+    let mut raw = Vec::new();
+    response
+        .into_reader()
+        .take((limit + 1) as u64)
+        .read_to_end(&mut raw)
+        .map_err(|_| INVALID_PROVIDER_RESPONSE.to_string())?;
+    if raw.len() > limit {
+        return Err("The subtitle provider returned too much data.".into());
+    }
+    serde_json::from_slice(&raw).map_err(|_| INVALID_PROVIDER_RESPONSE.to_string())
+}
+
+fn read_limited(response: ureq::Response, limit: usize) -> Result<Vec<u8>, (StatusCode, String)> {
+    let mut content = Vec::new();
+    response
+        .into_reader()
+        .take((limit + 1) as u64)
+        .read_to_end(&mut content)
+        .map_err(|_| {
+            (
+                StatusCode::BAD_GATEWAY,
+                "The subtitle download could not be read.".to_string(),
+            )
+        })?;
+    if content.len() > limit {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "The downloaded subtitle is too large.".to_string(),
+        ));
+    }
+    Ok(content)
+}
+
+fn append_params<F>(mut req: ureq::Request, params: &Value, mut apply: F) -> ureq::Request
+where
+    F: FnMut(ureq::Request, &str, &str) -> ureq::Request,
+{
+    if let Some(object) = params.as_object() {
+        for (key, value) in object {
+            let text = match value {
+                Value::String(v) => v.clone(),
+                Value::Number(v) => v.to_string(),
+                Value::Bool(v) => v.to_string(),
+                _ => continue,
+            };
+            req = apply(req, key, &text);
+        }
+    }
+    req
+}
+
+fn opensubtitles_search_url(base: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    if base.ends_with("/subtitles") {
+        base.to_string()
+    } else {
+        format!("{base}/subtitles")
+    }
+}
+
+fn opensubtitles_download_url(base: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    if base.ends_with("/download") {
+        base.to_string()
+    } else {
+        format!("{base}/download")
+    }
+}
+
+fn subdl_search_url(base: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    if base.ends_with("/subtitles/search") {
+        base.to_string()
+    } else if base.ends_with("/api/v2") {
+        format!("{base}/subtitles/search")
+    } else {
+        format!("{base}/api/v2/subtitles/search")
+    }
+}
+
+fn search_opensubtitles(
+    service: &ProviderService,
+    identity: &Value,
+    language: &str,
+    hearing: &str,
+    forced: bool,
+) -> Result<Vec<Value>, TypedError> {
+    let request = opensubtitles_request(identity, language, hearing, forced)?;
+    let url = opensubtitles_search_url(&service.base);
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout(Duration::from_secs(15))
+        .build();
+    let req = agent
+        .get(&url)
+        .set("Api-Key", &service.api_key)
+        .set("User-Agent", "StoriesOnHand/0.3")
+        .set("Accept", "application/json");
+    let req = append_params(req, &request.params, |r, key, value| r.query(key, value));
+    let response = req
+        .call()
+        .map_err(|error| TypedError::Unavailable(http_error(error)))?;
+    let data = read_json(response, 8_000_000).map_err(TypedError::Unavailable)?;
+    parse_opensubtitles(identity, language, hearing, forced, &data)
+}
+
+fn search_subdl(
+    service: &ProviderService,
+    identity: &Value,
+    language: &str,
+    hearing: &str,
+    forced: bool,
+) -> Result<Vec<Value>, TypedError> {
+    let request = subdl_request(identity, language, hearing, forced)?;
+    let url = subdl_search_url(&service.base);
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout(Duration::from_secs(15))
+        .build();
+    let req = agent
+        .get(&url)
+        .set("Authorization", &format!("Bearer {}", service.api_key))
+        .set("X-API-Key", &service.api_key)
+        .set("Accept", "application/json");
+    let req = append_params(req, &request.params, |r, key, value| r.query(key, value));
+    let response = req
+        .call()
+        .map_err(|error| TypedError::Unavailable(http_error(error)))?;
+    let data = read_json(response, 8_000_000).map_err(TypedError::Unavailable)?;
+    parse_subdl(identity, language, hearing, &data)
+}
+
+struct SearchOutcome {
+    candidates: Vec<Candidate>,
+    partial: bool,
+    errors: Vec<String>,
+}
+
+fn hearing_value(hearing: Hearing) -> &'static str {
+    if hearing == Hearing::Exclude {
+        "exclude"
+    } else {
+        "any"
+    }
+}
+
+fn search_providers(
+    credentials: &ProviderCredentials,
+    identity: &Value,
+    languages: &[String],
+    policy: &SubtitlePolicy,
+) -> Result<SearchOutcome, (StatusCode, String)> {
+    if !credentials.any() {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, NO_PROVIDERS.into()));
+    }
+    let hearing = hearing_value(policy.hearing);
+    let mut rows: Vec<Value> = Vec::new();
+    let mut responded = false;
+    let mut errors: Vec<String> = Vec::new();
+    for language in languages {
+        if subtitles::subtitle_language(language).as_deref() != Some(language.as_str()) {
+            continue;
+        }
+        if let Some(service) = &credentials.opensubtitles {
+            match search_opensubtitles(service, identity, language, hearing, policy.forced) {
+                Ok(found) => {
+                    responded = true;
+                    rows.extend(found);
+                }
+                Err(error) => errors.push(error.message().to_string()),
+            }
+        }
+        if let Some(service) = &credentials.subdl {
+            if policy.forced {
+                // SubDL does not identify forced-only releases; skip rather than failing the search.
+            } else {
+                match search_subdl(service, identity, language, hearing, policy.forced) {
+                    Ok(found) => {
+                        responded = true;
+                        rows.extend(found);
+                    }
+                    Err(error) => errors.push(error.message().to_string()),
+                }
+            }
+        }
+    }
+    if !responded {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            errors
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| PROVIDER_UNREACHABLE.to_string()),
+        ));
+    }
+    let mut candidates = subtitles::candidates_from_rows(&rows);
+    let ranking_policy = SubtitlePolicy {
+        language: languages
+            .first()
+            .cloned()
+            .unwrap_or_else(|| policy.language.clone()),
+        ..policy.clone()
+    };
+    candidates = subtitles::rank_candidates(candidates, &ranking_policy).map_err(|error| {
+        (
+            StatusCode::BAD_REQUEST,
+            match error {
+                SubtitleError::Invalid(message) => message,
+                _ => GENERIC.into(),
+            },
+        )
+    })?;
+    let partial = !errors.is_empty();
+    Ok(SearchOutcome {
+        candidates,
+        partial,
+        errors,
+    })
+}
+
+fn download_opensubtitles(
+    service: &ProviderService,
+    candidate: &Candidate,
+) -> Result<Vec<u8>, (StatusCode, String)> {
+    let file_id = candidate
+        .file_id
+        .as_i64()
+        .or_else(|| candidate.file_id.as_str().and_then(|v| v.parse().ok()))
+        .filter(|value| *value > 0)
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Choose an existing subtitle candidate.".to_string(),
+            )
+        })?;
+    let url = opensubtitles_download_url(&service.base);
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout(Duration::from_secs(20))
+        .build();
+    let response = agent
+        .post(&url)
+        .set("Api-Key", &service.api_key)
+        .set("User-Agent", "StoriesOnHand/0.3")
+        .set("Accept", "application/json")
+        .send_json(json!({"file_id": file_id, "sub_format": "srt"}))
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, http_error(error)))?;
+    let data = read_json(response, 1_000_000)
+        .map_err(|message| (StatusCode::BAD_GATEWAY, message))?;
+    let link = data
+        .get("link")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                "The subtitle provider omitted the download link.".to_string(),
+            )
+        })?;
+    let parsed = url::Url::parse(link)
+        .map_err(|_| (StatusCode::BAD_GATEWAY, "The subtitle download address is invalid.".to_string()))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "The subtitle download address is invalid.".to_string(),
+        ));
+    }
+    let agent = ureq::AgentBuilder::new()
+        .redirects(5)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout(Duration::from_secs(30))
+        .build();
+    let response = agent
+        .get(link)
+        .set("User-Agent", "StoriesOnHand/0.3")
+        .call()
+        .map_err(|error| (StatusCode::BAD_GATEWAY, http_error(error)))?;
+    read_limited(response, 4_000_000)
+}
+
+fn download_subdl(
+    service: &ProviderService,
+    candidate: &Candidate,
+) -> Result<Vec<u8>, (StatusCode, String)> {
+    let uri = candidate
+        .extra
+        .get("uri")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "These subtitle choices expired. Search again.".to_string(),
+            )
+        })?;
+    let base = service
+        .download_base
+        .as_deref()
+        .unwrap_or("https://dl.subdl.com");
+    let link = subdl_download_url(base, uri)
+        .map_err(|error| (StatusCode::from_u16(error.status()).unwrap_or(StatusCode::BAD_REQUEST), error.message().to_string()))?;
+    let agent = ureq::AgentBuilder::new()
+        .redirects(5)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout(Duration::from_secs(30))
+        .build();
+    let response = agent
+        .get(&link)
+        .set("Authorization", &format!("Bearer {}", service.api_key))
+        .set("X-API-Key", &service.api_key)
+        .set("User-Agent", "StoriesOnHand/0.3")
+        .call()
+        .map_err(|error| (StatusCode::BAD_GATEWAY, http_error(error)))?;
+    read_limited(response, 4_000_000)
+}
+
+fn download_candidate(
+    credentials: &ProviderCredentials,
+    candidate: &Candidate,
+) -> Result<Vec<u8>, (StatusCode, String)> {
+    match candidate.provider.as_str() {
+        "opensubtitles" => match &credentials.opensubtitles {
+            Some(service) => download_opensubtitles(service, candidate),
+            None => Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Connect OpenSubtitles in Connections before downloading this subtitle.".into(),
+            )),
+        },
+        "subdl" => match &credentials.subdl {
+            Some(service) => download_subdl(service, candidate),
+            None => Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Connect SubDL in Connections before downloading this subtitle.".into(),
+            )),
+        },
+        _ => Err((
+            StatusCode::BAD_REQUEST,
+            "This subtitle provider is not supported.".into(),
+        )),
+    }
+}
+
+fn title_identity(metadata: &Value) -> Value {
+    let mut identity = Map::new();
+    let tmdb = metadata
+        .get("tmdbId")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
+        .or_else(|| {
+            metadata
+                .get("tmdb_id")
+                .and_then(Value::as_i64)
+                .filter(|value| *value > 0)
+        })
+        .or_else(|| {
+            metadata
+                .get("ref")
+                .and_then(Value::as_str)
+                .and_then(|reference| {
+                    let parts = reference.split(':').collect::<Vec<_>>();
+                    if parts.first() == Some(&"tmdb") {
+                        parts.last().and_then(|value| value.parse::<i64>().ok())
+                    } else {
+                        None
+                    }
+                })
+                .filter(|value| *value > 0)
+        });
+    if let Some(value) = tmdb {
+        identity.insert("tmdbId".into(), json!(value));
+    }
+    let imdb = metadata
+        .get("imdbId")
+        .or_else(|| metadata.get("imdb_id"))
+        .and_then(Value::as_str)
+        .filter(|value| {
+            regex_imdb(value)
+        })
+        .or_else(|| {
+            metadata
+                .get("ref")
+                .and_then(Value::as_str)
+                .and_then(|reference| {
+                    let parts = reference.split(':').collect::<Vec<_>>();
+                    (parts.first() == Some(&"imdb"))
+                        .then(|| parts.last().copied())
+                        .flatten()
+                })
+                .filter(|value| regex_imdb(value))
+        });
+    if let Some(value) = imdb {
+        identity.insert("imdbId".into(), json!(value));
+    }
+    if let Some(release) = metadata.get("release").and_then(Value::as_str) {
+        identity.insert("release".into(), json!(release));
+    }
+    Value::Object(identity)
+}
+
+fn regex_imdb(value: &str) -> bool {
+    value.len() >= 7
+        && value.len() <= 14
+        && value.starts_with("tt")
+        && value[2..].bytes().all(|b| b.is_ascii_digit())
+}
+
+struct CatalogTitle {
+    title: String,
+    kind: String,
+    identity: Value,
+}
+
+fn catalog_title(
+    conn: &rusqlite::Connection,
+    catalog_id: i64,
+) -> Result<Option<CatalogTitle>, rusqlite::Error> {
+    let row = conn
+        .query_row(
+            "SELECT title,kind,metadata FROM catalog WHERE id=?",
+            [catalog_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.map(|(title, kind, raw)| {
+        let metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        CatalogTitle {
+            title,
+            kind,
+            identity: title_identity(&metadata),
+        }
+    }))
+}
+
+fn policy_from_preferences(preferences: &SubtitlePreferences) -> SubtitlePolicy {
+    SubtitlePolicy {
+        language: preferences
+            .languages
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "en".into()),
+        hearing: preferences.hearing,
+        forced: preferences.forced,
+        upgrade: false,
+        automatic_upgrade: false,
+    }
+}
+
+fn search_response(outcome: SearchOutcome, title: Option<&str>, upgrade: bool) -> Value {
+    let total = outcome.candidates.len();
+    let candidates = outcome
+        .candidates
+        .iter()
+        .map(candidate_value)
+        .collect::<Vec<_>>();
+    let message = if total == 0 {
+        "No matching subtitles were found.".to_string()
+    } else if upgrade {
+        format!("Found {total} alternate subtitle candidate(s). Review them under Subtitle activity.")
+    } else {
+        format!("Found {total} subtitle candidate(s).")
+    };
+    let mut value = json!({
+        "ok": true,
+        "message": message,
+        "candidates": candidates,
+        "items": candidates,
+        "total": total,
+        "hasMore": false,
+        "nextOffset": 0,
+        "partial": outcome.partial,
+    });
+    if let Some(title) = title {
+        value["title"] = json!(title);
+    }
+    if outcome.partial {
+        if let Some(first) = outcome.errors.first() {
+            value["warning"] = json!(first);
+        }
+    }
+    value
+}
+
+fn resolve_scan_languages(
+    conn: &rusqlite::Connection,
+    catalog_id: i64,
+    override_language: Option<&str>,
+) -> Result<(SubtitlePreferences, Vec<String>), Response> {
+    let preferences = subtitles::settings(conn, Some(catalog_id)).map_err(subtitle_error)?;
+    if let Some(language) = override_language {
+        if subtitles::subtitle_language(language).as_deref() != Some(language) {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Choose a supported subtitle language.",
+            ));
+        }
+        return Ok((preferences, vec![language.to_string()]));
+    }
+    let languages = if preferences.languages.is_empty() {
+        vec!["en".to_string()]
+    } else {
+        preferences.languages.clone()
+    };
+    Ok((preferences, languages))
+}
+
+/// `POST /api/admin/catalog/{identity}/subtitles/scan`.
 pub async fn scan(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -498,25 +1167,368 @@ pub async fn scan(
     }) {
         return json_error(StatusCode::BAD_REQUEST, "Check the subtitle scan page.");
     }
+    let upgrade = body.get("upgrade").and_then(Value::as_bool).unwrap_or(false);
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     blocking(move || {
         let conn = match db.read() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
-        match title_row(&conn, identity) {
-            Ok(Some((_, kind))) if valid_video_kind(&kind) => {
-                json_error(StatusCode::SERVICE_UNAVAILABLE, PROVIDERS_UNAVAILABLE)
+        let Some(catalog) = (match catalog_title(&conn, identity) {
+            Ok(value) => value,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }) else {
+            return json_error(StatusCode::NOT_FOUND, "Choose an existing title.");
+        };
+        if !valid_video_kind(&catalog.kind) {
+            return json_error(StatusCode::BAD_REQUEST, "Choose a movie or show.");
+        }
+        let (preferences, languages) = match resolve_scan_languages(&conn, identity, None) {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+        drop(conn);
+        let credentials = ProviderCredentials::load_raw(&config);
+        let policy = policy_from_preferences(&preferences);
+        match search_providers(&credentials, &catalog.identity, &languages, &policy) {
+            Ok(outcome) => {
+                Json(search_response(outcome, Some(&catalog.title), upgrade)).into_response()
             }
-            Ok(Some(_)) => json_error(StatusCode::BAD_REQUEST, "Choose a movie or show."),
-            Ok(None) => json_error(StatusCode::NOT_FOUND, "Choose an existing title."),
-            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            Err((status, message)) => json_error(status, &message),
         }
     })
     .await
 }
 
-/// `POST /api/admin/subtitles/{identity}/{action}` for DB-only controls.
+// --- Safe subtitle publishing ----------------------------------------------
+
+fn write_subtitle_beside_video(
+    media: &str,
+    policy: &SubtitlePolicy,
+    candidate: &Candidate,
+    content: &[u8],
+) -> Result<String, Response> {
+    let video = FilePath::new(media);
+    let metadata = std::fs::symlink_metadata(video).map_err(|_| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "The video file is unavailable. Search again after restoring it.",
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "The video file is unavailable. Search again after restoring it.",
+        ));
+    }
+    let canonical = std::fs::canonicalize(video).map_err(|_| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "The video file is unavailable. Search again after restoring it.",
+        )
+    })?;
+    let parent = canonical.parent().ok_or_else(|| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "The video folder is unavailable.",
+        )
+    })?;
+    let video_name = canonical
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "The video filename is invalid."))?;
+    let name = subtitles::target_filename(video_name, policy, candidate.hearing_impaired);
+    if name.contains('/') || name.contains('\\') || name.contains('\0') || name.starts_with('.') {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "The subtitle filename is invalid.",
+        ));
+    }
+    let target = parent.join(&name);
+    if target.parent() != Some(parent) {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "The subtitle filename is invalid.",
+        ));
+    }
+    if target.exists() {
+        return Err(json_error(
+            StatusCode::CONFLICT,
+            "A matching subtitle already exists. Existing subtitles are kept.",
+        ));
+    }
+    let pending = parent.join(format!(
+        ".{}.{}.pending",
+        name,
+        rand::random::<u64>()
+    ));
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&pending)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&pending);
+        return Err(json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The subtitle could not be saved beside the video.",
+        ));
+    }
+    let published = match std::fs::hard_link(&pending, &target) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(json_error(
+            StatusCode::CONFLICT,
+            "A matching subtitle already exists. Existing subtitles are kept.",
+        )),
+        Err(_) => {
+            if target.exists() {
+                Err(json_error(
+                    StatusCode::CONFLICT,
+                    "A matching subtitle already exists. Existing subtitles are kept.",
+                ))
+            } else {
+                std::fs::rename(&pending, &target).map_err(|_| {
+                    json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "The subtitle could not be saved beside the video.",
+                    )
+                })
+            }
+        }
+    };
+    let _ = std::fs::remove_file(&pending);
+    published?;
+    Ok(name)
+}
+
+fn cleaned_download(
+    credentials: &ProviderCredentials,
+    candidate: &Candidate,
+) -> Result<Vec<u8>, Response> {
+    let raw = download_candidate(credentials, candidate)
+        .map_err(|(status, message)| json_error(status, &message))?;
+    clean_srt(&raw).map_err(typed_error)
+}
+
+fn subtitle_timing_error(
+    error: soh_core::audio_subtitle_web::AudioSubtitleError,
+) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if status == StatusCode::INTERNAL_SERVER_ERROR {
+        json_error(status, GENERIC)
+    } else {
+        json_error(status, &error.to_string())
+    }
+}
+
+// --- Job actions -----------------------------------------------------------
+
+fn require_candidate<'a>(job: &'a SubtitleJob, candidate_id: &str) -> Result<&'a Candidate, Response> {
+    job.candidates
+        .iter()
+        .find(|candidate| candidate_key(candidate) == candidate_id)
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::BAD_REQUEST,
+                "These subtitle choices expired. Search again.",
+            )
+        })
+}
+
+fn choose_subtitle(
+    config: &Value,
+    db: &soh_core::Db,
+    identity: &str,
+    candidate_id: &str,
+) -> Result<Response, Response> {
+    let (job, candidate) = {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let Some(job) = subtitles::load_job(&conn, identity).map_err(subtitle_error)? else {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "This subtitle job is unavailable.",
+            ));
+        };
+        let candidate = require_candidate(&job, candidate_id)?.clone();
+        (job, candidate)
+    };
+    let credentials = ProviderCredentials::load_raw(config);
+    let content = cleaned_download(&credentials, &candidate)?;
+    let filename = write_subtitle_beside_video(&job.media, &job.policy, &candidate, &content)?;
+    let now = crate::app::now_unix() as f64;
+    let file_id = candidate_file_id(&candidate);
+    db.write(|conn| {
+        conn.execute("DELETE FROM subtitle_preview WHERE job_id=?", [identity])?;
+        conn.execute(
+            "UPDATE subtitle_job SET state='available',message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?",
+            params!["Subtitle saved.", file_id, now, now, identity],
+        )?;
+        Ok(())
+    })
+    .map_err(write_error)?;
+    Ok(Json(json!({
+        "ok": true,
+        "message": "Subtitle saved.",
+        "filename": filename,
+        "provider": candidate.provider,
+    }))
+    .into_response())
+}
+
+fn preview_subtitle(
+    state_config: &Value,
+    db: &soh_core::Db,
+    actor_id: i64,
+    identity: &str,
+    candidate_id: &str,
+    timing: Option<&Value>,
+) -> Result<Response, Response> {
+    let (job, candidate) = {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let Some(job) = subtitles::load_job(&conn, identity).map_err(subtitle_error)? else {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "This subtitle job is unavailable.",
+            ));
+        };
+        let candidate = require_candidate(&job, candidate_id)?.clone();
+        (job, candidate)
+    };
+    let credentials = ProviderCredentials::load_raw(state_config);
+    let clean = cleaned_download(&credentials, &candidate)?;
+    let adjusted = match timing.filter(|value| !value.is_null()) {
+        Some(value) => soh_core::audio_subtitle_web::adjust_subtitle_timing(&clean, value)
+            .map_err(subtitle_timing_error)?,
+        None => clean.clone(),
+    };
+    let samples = soh_core::audio_subtitle_web::review_samples(&clean, &adjusted)
+        .map_err(subtitle_timing_error)?;
+    let now = crate::app::now_unix() as f64;
+    let before = serde_json::to_string(&samples.before)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let after = serde_json::to_string(&samples.after)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let selected_key = candidate_key(&candidate);
+    db.write(|conn| {
+        subtitles::save_preview(
+            conn,
+            &SubtitlePreview {
+                job_id: identity.to_string(),
+                identity: job.identity.to_string(),
+                signature: job.signature.clone(),
+                content: adjusted.clone(),
+                before_sample: before,
+                after_sample: after,
+                expires: now + 900.0,
+            },
+        )
+        .map_err(map_subtitle)?;
+        conn.execute(
+            "UPDATE subtitle_job SET actor_id=?,state='preview',message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?",
+            params![
+                actor_id,
+                "Review the subtitle timing before saving.",
+                selected_key,
+                now,
+                now,
+                identity
+            ],
+        )?;
+        Ok(())
+    })
+    .map_err(write_error)?;
+    Ok(Json(json!({
+        "ok": true,
+        "message": "Subtitle preview ready.",
+        "timingPreview": {
+            "before": samples.before,
+            "after": samples.after,
+            "expired": false,
+        }
+    }))
+    .into_response())
+}
+
+fn confirm_subtitle(
+    _state_config: &Value,
+    db: &soh_core::Db,
+    identity: &str,
+) -> Result<Response, Response> {
+    let now = crate::app::now_unix() as f64;
+    let (job, candidate, preview) = {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let Some(job) = subtitles::load_job(&conn, identity).map_err(subtitle_error)? else {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "This subtitle job is unavailable.",
+            ));
+        };
+        if job.state != "preview" {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Preview the subtitle before saving it.",
+            ));
+        }
+        let Some(preview) = subtitles::load_preview(&conn, identity).map_err(subtitle_error)? else {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Preview the subtitle again before saving it.",
+            ));
+        };
+        if preview.identity != job.identity.to_string()
+            || preview.signature != job.signature
+            || preview.expires < now
+        {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "This subtitle preview expired. Preview it again.",
+            ));
+        }
+        let selected = job.selected.clone().unwrap_or_default();
+        let Some(candidate) = job
+            .candidates
+            .iter()
+            .find(|candidate| candidate_key(candidate) == selected || candidate_file_id(candidate) == selected)
+            .cloned()
+        else {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "These subtitle choices expired. Search again.",
+            ));
+        };
+        (job, candidate, preview)
+    };
+    let filename = write_subtitle_beside_video(&job.media, &job.policy, &candidate, &preview.content)?;
+    let file_id = candidate_file_id(&candidate);
+    db.write(|conn| {
+        conn.execute("DELETE FROM subtitle_preview WHERE job_id=?", [identity])?;
+        conn.execute(
+            "UPDATE subtitle_job SET state='available',message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?",
+            params!["Subtitle saved.", file_id, now, now, identity],
+        )?;
+        Ok(())
+    })
+    .map_err(write_error)?;
+    Ok(Json(json!({
+        "ok": true,
+        "message": "Subtitle saved.",
+        "filename": filename,
+    }))
+    .into_response())
+}
+
+/// `POST /api/admin/subtitles/{identity}/{action}`.
 pub async fn action(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -527,6 +1539,9 @@ pub async fn action(
         Ok(user) => user,
         Err(response) => return response,
     };
+    if action == "search" {
+        return search_action(state, user, identity, body).await;
+    }
     if identity.len() != 32
         || !identity
             .bytes()
@@ -535,10 +1550,71 @@ pub async fn action(
         return json_error(StatusCode::BAD_REQUEST, "Choose an existing subtitle job.");
     }
     if matches!(action.as_str(), "choose" | "preview" | "confirm") {
-        return json_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Subtitle provider downloads and file publishing are unavailable in this server build.",
-        );
+        let body = parse_body(&body);
+        let (candidate_id, timing) = match action.as_str() {
+            "choose" => {
+                let Some(candidate_id) = body
+                    .as_object()
+                    .filter(|object| object.len() == 1)
+                    .and_then(|object| object.get("candidateId"))
+                    .and_then(Value::as_str)
+                else {
+                    return json_error(StatusCode::BAD_REQUEST, "Check the subtitle action.");
+                };
+                (candidate_id.to_string(), None)
+            }
+            "preview" => {
+                let Some(object) = body.as_object() else {
+                    return json_error(StatusCode::BAD_REQUEST, "Check the subtitle action.");
+                };
+                if object
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "candidateId" | "timing"))
+                {
+                    return json_error(StatusCode::BAD_REQUEST, "Check the subtitle action.");
+                }
+                let Some(candidate_id) = object.get("candidateId").and_then(Value::as_str) else {
+                    return json_error(StatusCode::BAD_REQUEST, "Check the subtitle action.");
+                };
+                if object
+                    .get("timing")
+                    .is_some_and(|value| !value.is_object() && !value.is_null())
+                {
+                    return json_error(StatusCode::BAD_REQUEST, "Check the subtitle timing.");
+                }
+                (
+                    candidate_id.to_string(),
+                    object.get("timing").cloned(),
+                )
+            }
+            _ => {
+                if body.is_null() || body.as_object().is_some_and(|object| object.is_empty()) {
+                    (String::new(), None)
+                } else {
+                    return json_error(StatusCode::BAD_REQUEST, "Check the subtitle action.");
+                }
+            }
+        };
+        let config = state.connections.lock().await.raw_config();
+        let db = state.db.clone();
+        let action_name = action.clone();
+        let actor_id = user.id;
+        return blocking(move || {
+            let result = match action_name.as_str() {
+                "choose" => choose_subtitle(&config, &db, &identity, &candidate_id),
+                "preview" => preview_subtitle(
+                    &config,
+                    &db,
+                    actor_id,
+                    &identity,
+                    &candidate_id,
+                    timing.as_ref(),
+                ),
+                _ => confirm_subtitle(&config, &db, &identity),
+            };
+            result.unwrap_or_else(|response| response)
+        })
+        .await;
     }
     if !matches!(
         action.as_str(),
@@ -598,4 +1674,191 @@ pub async fn action(
             Err(error) => write_error(error),
         }
     }).await
+}
+
+async fn search_action(
+    state: Arc<AppState>,
+    user: soh_core::auth::User,
+    identity: String,
+    body: Bytes,
+) -> Response {
+    let body = parse_body(&body);
+    let mut override_language: Option<String> = None;
+    let mut override_languages: Option<Vec<String>> = None;
+    let mut upgrade = false;
+    if !body.is_null() {
+        let Some(object) = body.as_object() else {
+            return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search.");
+        };
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "language" | "languages" | "upgrade" | "offset"))
+        {
+            return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search.");
+        }
+        if let Some(language) = object.get("language").and_then(Value::as_str) {
+            if subtitles::subtitle_language(language).as_deref() != Some(language) {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Choose a supported subtitle language.",
+                );
+            }
+            override_language = Some(language.to_string());
+        }
+        if let Some(languages) = object.get("languages") {
+            let Some(rows) = languages.as_array() else {
+                return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search.");
+            };
+            let Some(rows) = rows
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+            else {
+                return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search.");
+            };
+            if rows.is_empty()
+                || rows.len() > 5
+                || rows
+                    .iter()
+                    .any(|language| subtitles::subtitle_language(language).as_deref() != Some(*language))
+            {
+                return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search.");
+            }
+            override_languages = Some(rows.into_iter().map(str::to_string).collect());
+        }
+        upgrade = object
+            .get("upgrade")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    }
+    let is_job = identity.len() == 32
+        && identity
+            .bytes()
+            .all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase());
+    let catalog_id = if is_job {
+        None
+    } else {
+        match identity.parse::<i64>() {
+            Ok(value) if value > 0 => Some(value),
+            _ => {
+                return json_error(StatusCode::BAD_REQUEST, "Choose an existing title or job.");
+            }
+        }
+    };
+    let config = state.connections.lock().await.raw_config();
+    let db = state.db.clone();
+    blocking(move || {
+        let (title, identity_value, languages, policy, job_id, excluded) = if let Some(catalog_id) = catalog_id {
+            let conn = match db.read() {
+                Ok(conn) => conn,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let Some(catalog) = (match catalog_title(&conn, catalog_id) {
+                Ok(value) => value,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            }) else {
+                return json_error(StatusCode::NOT_FOUND, "Choose an existing title.");
+            };
+            if !valid_video_kind(&catalog.kind) {
+                return json_error(StatusCode::BAD_REQUEST, "Choose a movie or show.");
+            }
+            let (mut preferences, mut languages) = match resolve_scan_languages(
+                &conn,
+                catalog_id,
+                override_language.as_deref(),
+            ) {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
+            if let Some(rows) = override_languages {
+                languages = rows;
+            }
+            if upgrade {
+                preferences.enabled = true;
+            }
+            let mut policy = policy_from_preferences(&preferences);
+            policy.language = languages
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "en".into());
+            policy.upgrade = upgrade;
+            (
+                Some(catalog.title),
+                catalog.identity,
+                languages,
+                policy,
+                None,
+                std::collections::BTreeSet::new(),
+            )
+        } else {
+            let conn = match db.read() {
+                Ok(conn) => conn,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let Some(job) = (match subtitles::load_job(&conn, &identity) {
+                Ok(value) => value,
+                Err(error) => return subtitle_error(error),
+            }) else {
+                return json_error(StatusCode::BAD_REQUEST, "This subtitle job is unavailable.");
+            };
+            let excluded = match subtitles::exclusions(&conn, &identity) {
+                Ok(value) => value,
+                Err(error) => return subtitle_error(error),
+            };
+            let languages = if let Some(rows) = override_languages {
+                rows
+            } else if let Some(language) = override_language {
+                vec![language]
+            } else {
+                vec![job.policy.language.clone()]
+            };
+            let mut policy = job.policy.clone();
+            policy.language = languages
+                .first()
+                .cloned()
+                .unwrap_or_else(|| policy.language.clone());
+            policy.upgrade = upgrade || policy.upgrade;
+            (None, job.identity, languages, policy, Some(job.id), excluded)
+        };
+        let credentials = ProviderCredentials::load_raw(&config);
+        let mut outcome = match search_providers(&credentials, &identity_value, &languages, &policy) {
+            Ok(value) => value,
+            Err((status, message)) => return json_error(status, &message),
+        };
+        if !excluded.is_empty() {
+            outcome.candidates.retain(|candidate| {
+                !excluded.contains(&(candidate.provider.clone(), candidate_file_id(candidate)))
+            });
+        }
+        if let Some(job_id) = job_id {
+            let now = crate::app::now_unix() as f64;
+            let state_name = if outcome.candidates.is_empty() {
+                "missing"
+            } else {
+                "review"
+            };
+            let message = if outcome.candidates.is_empty() {
+                "No matching subtitles were found."
+            } else {
+                "Choose a subtitle release."
+            };
+            let update = db.write(|conn| {
+                subtitles::save_candidates(conn, &job_id, &outcome.candidates, now)
+                    .map_err(map_subtitle)?;
+                subtitles::update_job_state(conn, &job_id, state_name, message, now, now)
+                    .map_err(map_subtitle)?;
+                conn.execute(
+                    "UPDATE subtitle_job SET actor_id=?,attempts=0,selected=NULL WHERE id=?",
+                    params![user.id, job_id],
+                )?;
+                conn.execute("DELETE FROM subtitle_preview WHERE job_id=?", [&job_id])?;
+                Ok(())
+            });
+            if let Err(error) = update {
+                return write_error(error);
+            }
+        }
+        Json(search_response(outcome, title.as_deref(), upgrade)).into_response()
+    })
+    .await
 }

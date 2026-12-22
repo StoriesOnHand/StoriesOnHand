@@ -108,8 +108,8 @@
           <p class="subtle">Backups include the database and encrypted connection and notification settings, saved in the <code>backups</code> folder inside your data folder. Sign-in and encryption-key configuration is deliberately separate: preserve <code>/config/settings.json</code> for CLI/older installs, or <code>/data/settings.json</code> for browser-guided installs. This archive alone cannot recover encrypted settings without that private file. Copy backups off this server to protect against disk loss.</p>
         </section>
         <section class="automation-settings cine-panel"><div class="cine-panel-head"><h3>Saved backups</h3><button type="button" class="primary" id="backup-now">Back up now</button></div>
-          ${data.items.length ? `<ul class="cine-backup-list">${data.items.map((row) => `<li><span><strong>${escape(new Date(row.created * 1000).toLocaleString())}</strong><small>${escape(row.name)} · ${(row.size / 1048576).toFixed(1)} MB</small></span><a class="secondary" href="/api/admin/backups/${encodeURIComponent(row.name)}" download>Download</a></li>`).join('')}</ul>` : '<p class="subtle">No backups yet. Automatic backups stay off until an administrator enables a schedule.</p>'}
-          <details class="cine-restore"><summary>How to restore</summary><ol><li>Stop the container: <code>docker compose stop storiesonhand</code>.</li><li>Move the current data folder aside (keep it until the restore is checked).</li><li>Extract the backup into an empty data folder: <code>tar -xzf storiesonhand-….tar.gz -C /path/to/data</code>.</li><li>Keep the same <code>/config</code> folder for older/CLI installs. For a browser-guided install, copy its original private <code>settings.json</code> into the restored data folder before starting. Never run first-time setup over a restored database.</li></ol></details>
+          ${data.items.length ? `<ul class="cine-backup-list">${data.items.map((row) => `<li><span><strong>${escape(new Date(row.created * 1000).toLocaleString())}</strong><small>${escape(row.name)} · ${(row.size / 1048576).toFixed(1)} MB</small></span><span class="cine-backup-actions"><a class="secondary" href="/api/admin/backups/${encodeURIComponent(row.name)}" download>Download</a><button type="button" class="secondary" data-backup-restore="${escape(row.name)}" ${data.readOnly || state.demo ? 'disabled' : ''}>Restore</button></span></li>`).join('')}</ul>` : '<p class="subtle">No backups yet. Automatic backups stay off until an administrator enables a schedule.</p>'}
+          <details class="cine-restore"><summary>How to restore</summary><p class="subtle">Restore replaces the live database and encrypted connection/notification settings after creating a safety backup. Restart Stories on Hand afterwards so restored encrypted settings are reloaded.</p><ol><li>Choose <strong>Restore</strong> beside a saved backup and confirm.</li><li>Wait for the success message, then restart the container: <code>docker compose restart storiesonhand</code>.</li><li>Manual fallback: stop the container, move the data folder aside, extract the archive with <code>tar -xzf storiesonhand-….tar.gz -C /path/to/data</code>, keep the matching private <code>settings.json</code>, and start again.</li></ol></details>
         </section>`;
     if (data.readOnly || state.demo) markReadOnly($('#backups-content'));
     } catch (error) { if (id === state.renderId) sectionError($('#backups-content'), error); }
@@ -246,6 +246,16 @@
         const result = await api(sync ? `/api/admin/lists/${sync.dataset.listSync}/sync` : `/api/admin/lists/${remove.dataset.listRemove}`, {method: sync ? 'POST' : 'DELETE', body: {}});
         toast(result.message); render();
       } catch (error) { toast(error.message); render(); }
+      return;
+    }
+    const restore = event.target.closest('[data-backup-restore]');
+    if (restore) {
+      if (!window.confirm('Replace the live database and encrypted settings with this backup? A safety backup is created first, and a restart is required afterwards.')) return;
+      restore.disabled = true;
+      try {
+        const result = await api(`/api/admin/backups/${encodeURIComponent(restore.dataset.backupRestore)}/restore`, {method: 'POST', body: {confirm: true}});
+        toast(result.message); render();
+      } catch (error) { toast(error.message); restore.disabled = false; }
       return;
     }
     if (event.target.id === 'backup-now') {

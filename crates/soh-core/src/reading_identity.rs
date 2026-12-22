@@ -404,11 +404,11 @@ fn truthy(v: &Value) -> bool {
 }
 
 pub struct ReadingProfiles<'a> {
-    conn: &'a mut Connection,
+    conn: &'a Connection,
 }
 
 impl<'a> ReadingProfiles<'a> {
-    pub fn new(conn: &'a mut Connection) -> Result<Self, String> {
+    pub fn new(conn: &'a Connection) -> Result<Self, String> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS reading_profile(kind TEXT PRIMARY KEY,definition TEXT NOT NULL)",
             [],
@@ -504,13 +504,12 @@ impl<'a> ReadingProfiles<'a> {
                 return Err("Choose M4B as the preferred format before enabling conversion.".to_string());
             }
         }
-        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
-        tx.execute(
-            "INSERT INTO reading_profile VALUES(?,?) ON CONFLICT(kind) DO UPDATE SET definition=excluded.definition",
-            params![kind, serde_json::to_string(&Value::Object(def)).unwrap()],
-        )
-        .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
+        self.conn
+            .execute(
+                "INSERT INTO reading_profile VALUES(?,?) ON CONFLICT(kind) DO UPDATE SET definition=excluded.definition",
+                params![kind, serde_json::to_string(&Value::Object(def)).unwrap()],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 }

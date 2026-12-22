@@ -12,25 +12,16 @@ use crate::crypto::{Store, StoreCipher};
 use crate::error::{Error, Result};
 use crate::paths::{self, valid_url};
 
-/// `(key, name, group, credential field)` in Python insertion order.
-pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 17] = [
+/// External services that Stories on Hand connects to. Everything else
+/// (metadata providers, subtitles, reading, playback and notifications) is
+/// handled internally by the application.
+pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 6] = [
     ("prowlarr", "Prowlarr", "Search", Some("api_key")),
     ("sabnzbd", "SABnzbd", "Downloads", Some("api_key")),
     ("qbittorrent", "qBittorrent", "Downloads", Some("password")),
-    ("tmdb", "TMDB", "Catalogs", Some("api_key")),
-    ("hardcover", "Hardcover", "Catalogs", Some("api_key")),
-    ("opensubtitles", "OpenSubtitles", "Subtitles", Some("api_key")),
-    ("subdl", "SubDL", "Subtitles", Some("api_key")),
-    ("libretranslate", "LibreTranslate", "Subtitles", Some("api_key")),
-    ("speech", "Speech transcription", "Subtitles", Some("api_key")),
     ("plex", "Plex", "Accounts & libraries", Some("api_key")),
     ("emby", "Emby", "Accounts & libraries", Some("api_key")),
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
-    ("suwayomi", "Suwayomi", "Reading sources", None),
-    ("grimmory", "Grimmory", "Library apps", Some("password")),
-    ("kavita", "Kavita", "Library apps", Some("api_key")),
-    ("audiobookshelf", "Audiobookshelf", "Library apps", Some("api_key")),
-    ("bazarr", "Bazarr", "Library apps", None),
 ];
 
 pub const OVERRIDE_KEYS: [&str; 8] = [
@@ -119,7 +110,9 @@ impl ConnectionSettings {
     }
 
     pub fn current(&self, key: &str) -> Result<Map<String, Value>> {
-        if !CONNECTIONS.iter().any(|c| c.0 == key) {
+        if !CONNECTIONS.iter().any(|c| c.0 == key)
+            && !matches!(key, "opensubtitles" | "subdl")
+        {
             return Err(invalid("Choose a supported connection."));
         }
         let clone_map = |value: Option<&Value>| value.and_then(Value::as_object).cloned().unwrap_or_default();
@@ -461,6 +454,85 @@ impl ConnectionSettings {
             ensure_qbittorrent_category(&candidate)?;
         }
         self.store(key, candidate, verified)
+    }
+
+    /// Sanitized subtitle-provider configuration for the Subtitles settings
+    /// screen. Credentials are never returned; only whether one is saved.
+    pub fn subtitle_providers(&self) -> Result<Vec<Value>> {
+        let mut rows = Vec::new();
+        for (key, name, default_url) in [
+            ("opensubtitles", "OpenSubtitles", "https://api.opensubtitles.com"),
+            ("subdl", "SubDL", "https://api.subdl.com"),
+        ] {
+            let current = self.current(key)?;
+            let configured = current
+                .get("api_key")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty());
+            rows.push(json!({
+                "id": key,
+                "name": name,
+                "configured": configured,
+                "url": current.get("url").and_then(Value::as_str).unwrap_or(default_url),
+            }));
+        }
+        Ok(rows)
+    }
+
+    /// Save an OpenSubtitles or SubDL API key in the encrypted connection
+    /// store without adding either provider as a Connections card. Blank input
+    /// keeps the saved key; `clear: true` removes it.
+    pub fn save_subtitle_provider(&mut self, key: &str, body: &Value) -> Result<()> {
+        if !matches!(key, "opensubtitles" | "subdl") {
+            return Err(invalid("Choose OpenSubtitles or SubDL."));
+        }
+        let object = body
+            .as_object()
+            .ok_or_else(|| invalid("Check the subtitle provider fields."))?;
+        if object
+            .keys()
+            .any(|name| !matches!(name.as_str(), "api_key" | "credential" | "url" | "clear"))
+        {
+            return Err(invalid("Check the subtitle provider fields."));
+        }
+        let mut candidate = self.current(key)?;
+        let cleared = object.get("clear").and_then(Value::as_bool) == Some(true);
+        if cleared {
+            candidate.remove("api_key");
+        }
+        if let Some(secret) = object
+            .get("api_key")
+            .or_else(|| object.get("credential"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if secret.chars().count() > 500 || secret.chars().any(char::is_control) {
+                return Err(invalid("Check the subtitle provider API key."));
+            }
+            candidate.insert("api_key".into(), json!(secret));
+        }
+        if let Some(url) = object
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            candidate.insert("url".into(), json!(valid_url(url)?));
+        }
+        if !cleared
+            && !candidate
+                .get("api_key")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+        {
+            return Err(invalid("Enter a subtitle provider API key."));
+        }
+        candidate.insert(
+            "name".into(),
+            json!(if key == "opensubtitles" { "OpenSubtitles" } else { "SubDL" }),
+        );
+        self.store(key, candidate, json!({}))
     }
 
     fn store(&mut self, key: &str, candidate: Map<String, Value>, verified: Value) -> Result<()> {
@@ -1357,8 +1429,10 @@ mod tests {
         assert_eq!(settings.config["tmdb_key"], json!("py-key"));
         assert_eq!(settings.config["services"]["kavita"]["url"], json!("http://k.local"));
         let describe = settings.describe().unwrap();
-        let tmdb = describe.iter().find(|row| row["id"] == "tmdb").unwrap();
-        assert_eq!(tmdb["fields"]["url"], "https://api.themoviedb.org");
+        assert!(describe.iter().all(|row| row["id"] != "tmdb"));
+        assert!(describe.iter().all(|row| row["id"] != "kavita"));
+        let ids: Vec<&str> = describe.iter().filter_map(|row| row["id"].as_str()).collect();
+        assert_eq!(ids, ["prowlarr", "sabnzbd", "qbittorrent", "plex", "emby", "jellyfin"]);
     }
 
     #[test]
@@ -1378,6 +1452,55 @@ mod tests {
         assert_eq!(prowlarr["credentialField"], "api_key");
         assert_eq!(prowlarr["credentialConfigured"], true);
         assert_eq!(prowlarr["configured"], true);
+    }
+
+    #[test]
+    fn subtitle_provider_keys_stay_encrypted_and_off_the_connections_cards() {
+        let config = json!({
+            "session_secret": "s",
+            "public_url": "https://example.test"
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ConnectionSettings::load(&config, dir.path()).unwrap();
+        settings
+            .save_subtitle_provider("opensubtitles", &json!({"api_key": "test-sub-key-placeholder"}))
+            .unwrap();
+        let stored = fs::read_to_string(dir.path().join("connections.enc")).unwrap();
+        assert!(!stored.contains("test-sub-key-placeholder"));
+        assert!(stored.starts_with("gAAAA"));
+        let rows = settings.subtitle_providers().unwrap();
+        let opensubtitles = rows.iter().find(|row| row["id"] == "opensubtitles").unwrap();
+        assert_eq!(opensubtitles["configured"], true);
+        assert!(opensubtitles.get("api_key").is_none());
+        let ids: Vec<String> = settings
+            .describe()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .map(str::to_owned)
+            .collect();
+        assert!(!ids.iter().any(|id| id == "opensubtitles"));
+        assert!(!ids.iter().any(|id| id == "subdl"));
+
+        settings
+            .save_subtitle_provider("opensubtitles", &json!({}))
+            .unwrap();
+        let reloaded = ConnectionSettings::load(&config, dir.path()).unwrap();
+        let rows = reloaded.subtitle_providers().unwrap();
+        assert_eq!(
+            rows.iter().find(|row| row["id"] == "opensubtitles").unwrap()["configured"],
+            true
+        );
+
+        let mut reloaded = reloaded;
+        reloaded
+            .save_subtitle_provider("opensubtitles", &json!({"clear": true}))
+            .unwrap();
+        let cleared = ConnectionSettings::load(&config, dir.path()).unwrap();
+        assert_eq!(
+            cleared.subtitle_providers().unwrap().iter().find(|row| row["id"] == "opensubtitles").unwrap()["configured"],
+            false
+        );
     }
 }
 

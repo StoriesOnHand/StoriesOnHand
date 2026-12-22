@@ -12,6 +12,13 @@ const DEFAULT_BIND: &str = "0.0.0.0:8080";
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().skip(1).any(|arg| arg == "--verify-connections") {
+        if let Err(message) = verify_connections().await {
+            eprintln!("connection verification failed: {message}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().skip(1).any(|arg| arg == "--healthcheck") {
         let address = std::env::var("SOH_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_string());
         let target = address
@@ -46,6 +53,64 @@ async fn main() {
         tracing::error!(error = %message, "startup failed");
         std::process::exit(1);
     }
+}
+
+async fn verify_connections() -> Result<(), String> {
+    let config_path = std::env::var("SOH_CONFIG")
+        .or_else(|_| std::env::var("STORIESONHAND_CONFIG"))
+        .unwrap_or_else(|_| DEFAULT_CONFIG.to_string());
+    let config = Config::load(&config_path).map_err(|e| e.to_string())?;
+    let settings = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
+        .map_err(|e| e.to_string())?;
+    let described = settings.describe().map_err(|e| e.to_string())?;
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for item in &described {
+        let id = item["id"].as_str().unwrap_or("");
+        let configured = item["configured"].as_bool().unwrap_or(false);
+        if !configured {
+            missing.push(id.to_string());
+            continue;
+        }
+        rows.push(serde_json::json!({
+            "id": id,
+            "name": item["name"],
+            "configured": true,
+            "status": "checking",
+        }));
+    }
+    let raw = settings.raw_config();
+    let health = tokio::task::spawn_blocking(move || soh_core::services::health(&raw))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut all_ok = true;
+    for row in &mut rows {
+        let id = row["id"].as_str().unwrap_or("");
+        if let Some(probe) = health.iter().find(|p| p["id"].as_str() == Some(id)) {
+            row["status"] = probe["status"].clone();
+            row["message"] = probe["message"].clone();
+            if probe["status"].as_str() != Some("connected") {
+                all_ok = false;
+            }
+        } else {
+            row["status"] = serde_json::json!("missing");
+            row["message"] = serde_json::json!("Connection was not probed.");
+            all_ok = false;
+        }
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "connections": rows,
+            "notConfigured": missing,
+            "allConfiguredConnected": all_ok,
+        }))
+        .map_err(|e| e.to_string())?
+    );
+    if !all_ok {
+        std::process::exit(2);
+    }
+    Ok(())
 }
 
 async fn run() -> Result<(), String> {

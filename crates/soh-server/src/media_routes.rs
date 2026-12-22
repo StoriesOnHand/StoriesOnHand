@@ -856,7 +856,7 @@ pub async fn shelf_source_matches(
     };
     let urls = urls.clone();
     let db = state.db.clone();
-    blocking(move||{let c=match db.read(){Ok(v)=>v,Err(_)=>return internal()};if let Err(e)=soh_core::reading_shelves::ReadingShelves::new(&c).and_then(|s|s.items(user.id,shelf).map(|_|())){return shelf_error(e)}let mut items=vec![];for url in urls{let found=url.as_str().and_then(|u|soh_core::native_reading::series_url(u).ok()).and_then(|(source,canonical)|{let key=soh_core::native_reading::series_key(source,&canonical);c.query_row("SELECT id,title,kind FROM catalog WHERE provider='native-reading' AND provider_id=?",[&key],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"ref":format!("native-reading:{}:{}",source.kind(),key)}))).optional().ok().flatten()});items.push(found.unwrap_or(Value::Null))}Json(json!({"items":items})).into_response()}).await
+    blocking(move||{let c=match db.lock_writer(){Ok(v)=>v,Err(_)=>return internal()};if let Err(e)=soh_core::reading_shelves::ReadingShelves::new(&c).and_then(|s|s.items(user.id,shelf).map(|_|())){return shelf_error(e)}let mut items=vec![];for url in urls{let found=url.as_str().and_then(|u|soh_core::native_reading::series_url(u).ok()).and_then(|(source,canonical)|{let key=soh_core::native_reading::series_key(source,&canonical);c.query_row("SELECT id,title,kind FROM catalog WHERE provider='native-reading' AND provider_id=?",[&key],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"ref":format!("native-reading:{}:{}",source.kind(),key)}))).optional().ok().flatten()});items.push(found.unwrap_or(Value::Null))}Json(json!({"items":items})).into_response()}).await
 }
 
 pub async fn shelf_cbl(
@@ -882,7 +882,7 @@ pub async fn shelf_cbl(
         Err(e) => return format_error(e),
     };
     let db = state.db.clone();
-    blocking(move||{let c=match db.read(){Ok(v)=>v,Err(_)=>return internal()};if let Err(e)=soh_core::reading_shelves::ReadingShelves::new(&c).and_then(|s|s.items(user.id,shelf).map(|_|())){return shelf_error(e)}let mut entries=Vec::new();for row in parsed.entries{let found:Option<(i64,String,String)>=c.query_row("SELECT id,title,kind FROM catalog WHERE lower(title)=lower(?) AND kind IN ('comic','manga','manhwa','webtoon') ORDER BY id LIMIT 1",[&row.series],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().unwrap_or(None);entries.push(json!({"series":row.series,"number":row.issue,"startYear":row.start_year,"match":found.map(|x|json!({"id":x.0,"title":x.1,"kind":x.2}))}))}Json(json!({"name":parsed.name,"entries":entries})).into_response()}).await
+    blocking(move||{let c=match db.lock_writer(){Ok(v)=>v,Err(_)=>return internal()};if let Err(e)=soh_core::reading_shelves::ReadingShelves::new(&c).and_then(|s|s.items(user.id,shelf).map(|_|())){return shelf_error(e)}let mut entries=Vec::new();for row in parsed.entries{let found:Option<(i64,String,String)>=c.query_row("SELECT id,title,kind FROM catalog WHERE lower(title)=lower(?) AND kind IN ('comic','manga','manhwa','webtoon') ORDER BY id LIMIT 1",[&row.series],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().unwrap_or(None);entries.push(json!({"series":row.series,"number":row.issue,"startYear":row.start_year,"match":found.map(|x|json!({"id":x.0,"title":x.1,"kind":x.2}))}))}Json(json!({"name":parsed.name,"entries":entries})).into_response()}).await
 }
 
 pub async fn reading_source_resolve(
@@ -1022,7 +1022,7 @@ pub async fn audiobook_progress(
     };
     let db = state.db.clone();
     blocking(move || {
-        let c = match db.read() {
+        let c = match db.lock_writer() {
             Ok(v) => v,
             Err(_) => return internal(),
         };

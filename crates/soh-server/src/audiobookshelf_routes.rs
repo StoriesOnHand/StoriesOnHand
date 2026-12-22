@@ -170,7 +170,7 @@ pub async fn action(
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || {
         let conn = db
-            .read()
+            .lock_writer()
             .map_err(|_| AudiobookshelfError::Internal(GENERIC.into()))?;
         let remote = transport(&conn)?;
         soh_core::audiobookshelf::action(&conn, &actor, payload, &remote)

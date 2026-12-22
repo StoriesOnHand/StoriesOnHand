@@ -771,10 +771,6 @@ fn targets(config: &Value) -> Vec<Target> {
         ("plex", "Plex"),
         ("emby", "Emby"),
         ("jellyfin", "Jellyfin"),
-        ("grimmory", "Grimmory"),
-        ("audiobookshelf", "Audiobookshelf"),
-        ("suwayomi", "Suwayomi"),
-        ("bazarr", "Bazarr"),
     ] {
         let Some(services) = config.get("services").and_then(Value::as_object) else {
             break;
@@ -854,6 +850,8 @@ mod tests {
             "indexer_connector": {"url": "http://p"},
             "services": {
                 "plex": {"url": "http://x"},
+                "emby": {"url": "http://e"},
+                "jellyfin": {"url": "http://j"},
                 "bazarr": {"url": "http://b", "description": "Subtitles"}
             }
         });
@@ -861,10 +859,9 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|t| t.id).collect();
         assert_eq!(
             ids,
-            vec!["sabnzbd", "qbittorrent", "prowlarr", "plex", "bazarr"]
+            vec!["sabnzbd", "qbittorrent", "prowlarr", "plex", "emby", "jellyfin"]
         );
         assert_eq!(rows[3].description, "Your existing library service.");
-        assert_eq!(rows[4].description, "Subtitles");
     }
 
     #[test]

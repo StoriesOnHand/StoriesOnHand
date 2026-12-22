@@ -445,6 +445,20 @@ pub fn parse_subdl(
     Ok(out)
 }
 
+/// Builds a validated direct SubDL file URL from a candidate `uri`.
+/// The base defaults to SubDL's download host; callers may override it in tests.
+pub fn subdl_download_url(base: &str, uri: &str) -> Result<String, TypedError> {
+    let path = Regex::new(r"^/subtitle/[A-Za-z0-9_-]{1,100}/[A-Za-z0-9_-]{1,100}$").unwrap();
+    if !path.is_match(uri) {
+        return Err(invalid("The subtitle download address is invalid."));
+    }
+    let base = base.trim().trim_end_matches('/');
+    if !(base.starts_with("https://") || base.starts_with("http://")) || base.len() > 200 {
+        return Err(invalid("Configure a valid SubDL download address."));
+    }
+    Ok(format!("{base}{uri}"))
+}
+
 pub fn parse_gestdown(
     identity: &Value,
     language: &str,

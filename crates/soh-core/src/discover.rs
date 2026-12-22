@@ -51,6 +51,36 @@ pub fn discover(
         .collect())
 }
 
+pub fn discover_with_plan(
+    catalog: &Catalog,
+    kind: &str,
+    endpoint: &str,
+    params: &serde_json::Map<String, Value>,
+) -> Result<Vec<Value>, CatalogError> {
+    if !matches!(kind, "movie" | "tv" | "anime") {
+        return Err(CatalogError::InvalidKind);
+    }
+    let pairs: Vec<(&str, String)> = params
+        .iter()
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            (key.as_str(), text)
+        })
+        .collect();
+    let result = catalog.tmdb(endpoint, &pairs)?;
+    Ok(result
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| normalize_video(row, Some(if kind == "movie" { "movie" } else { "tv" })))
+        .filter(|item| kind != "anime" || item.get("kind").and_then(Value::as_str) == Some("anime"))
+        .collect())
+}
+
 /// Rank already-fetched candidates against history without I/O or shared state.
 ///
 /// Rejected history entries are always removed. When supplied, `hide_requested`

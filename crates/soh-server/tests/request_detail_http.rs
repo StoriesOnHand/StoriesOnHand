@@ -200,3 +200,66 @@ async fn files_releases_and_start_routes_match_request_state() {
         "queued"
     );
 }
+
+#[tokio::test]
+async fn legacy_blocked_job_retry_refuses_dead_client_and_request_start_requeues_safely() {
+    let h = harness();
+    let h_db = h.db();
+    h_db
+        .write(|conn| {
+            conn.execute(
+                "INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,selected_release,client_id,progress,imported,updated) VALUES(31,1,1,'title','{}','blocked','The download is ready, but its location, space or import needs attention. Existing files were kept.',41,'suwayomi:1221',100.0,?,'old')",
+                [json!({"files":["Example Film/movie.mkv"],"root":"library"}).to_string()],
+            )?;
+            conn.execute("INSERT INTO job_subscription(request_id,job_id) VALUES(1,31)", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Job-level retry must not send a retired client back to `importing`.
+    let (status, refused) = send(&h, "POST", "/api/admin/jobs/31/retry", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("legacy Suwayomi"),
+        "{refused}"
+    );
+    let after_refusal: (String, Option<String>, Option<i64>, String) = h_db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT state,client_id,selected_release,imported FROM acquisition_job WHERE id=31",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(after_refusal.0, "blocked");
+    assert_eq!(after_refusal.1.as_deref(), Some("suwayomi:1221"));
+    assert_eq!(after_refusal.2, Some(41));
+    assert!(after_refusal.3.contains("Example Film/movie.mkv"));
+
+    // The request-level retry is the safe manual path: clear the dead identity
+    // for a fresh search while keeping recorded library files.
+    let (status, started) = send(&h, "POST", "/api/requests/1/start", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(
+        started,
+        json!({"ok":true,"message":"Request queued for a fresh search."})
+    );
+    let after_start: (String, String, Option<String>, Option<i64>, String) = h_db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT state,message,client_id,selected_release,imported FROM acquisition_job WHERE id=31",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(after_start.0, "queued");
+    assert_eq!(after_start.1, "Request queued for a fresh search.");
+    assert_eq!(after_start.2, None);
+    assert_eq!(after_start.3, None);
+    assert!(after_start.4.contains("Example Film/movie.mkv"));
+}

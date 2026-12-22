@@ -260,6 +260,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(crate::admin_service_routes::save_backup_settings),
         )
         .route(
+            "/api/admin/backups/{name}/restore",
+            axum::routing::post(crate::admin_service_routes::restore_backup),
+        )
+        .route(
             "/api/admin/backups/{name}",
             get(crate::admin_service_routes::download_backup),
         )
@@ -897,6 +901,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::subtitle_routes::settings).post(crate::subtitle_routes::save_settings),
         )
         .route(
+            "/api/admin/subtitles/providers/{key}",
+            axum::routing::post(crate::subtitle_routes::save_provider),
+        )
+        .route(
             "/api/admin/catalog/{identity}/subtitles/preferences",
             get(crate::subtitle_routes::title_preferences)
                 .post(crate::subtitle_routes::save_title_preferences),
@@ -1037,6 +1045,35 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/profiles/{identity}/video-policy",
             axum::routing::post(crate::policy_routes::save_video_policy),
+        )
+        .route(
+            "/api/admin/profiles/{identity}/delays",
+            axum::routing::post(crate::policy_routes::save_profile_delays),
+        )
+        .route(
+            "/api/admin/custom-formats",
+            get(crate::custom_format_routes::list).post(crate::custom_format_routes::create),
+        )
+        .route(
+            "/api/admin/custom-formats/{identity}",
+            axum::routing::put(crate::custom_format_routes::update)
+                .delete(crate::custom_format_routes::delete),
+        )
+        .route(
+            "/api/admin/profiles/{identity}/formats",
+            axum::routing::post(crate::custom_format_routes::save_profile_formats),
+        )
+        .route(
+            "/api/admin/download-controls",
+            get(crate::download_routes::get_controls).post(crate::download_routes::save_controls),
+        )
+        .route(
+            "/api/admin/downloads/queue",
+            get(crate::download_routes::queue),
+        )
+        .route(
+            "/api/admin/downloads/queue/action",
+            axum::routing::post(crate::download_routes::queue_action),
         )
         .route(
             "/api/admin/requests/{identity}/decision",

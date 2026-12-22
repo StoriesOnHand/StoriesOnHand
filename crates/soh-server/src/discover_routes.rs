@@ -122,9 +122,15 @@ pub async fn discover(
     let db = state.db.clone();
     let paged = query.contains_key("page");
     match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
-        let catalog = Catalog::new(api_key);
-        let rows = soh_core::discover::discover(&catalog, &kind_owned, false).map_err(catalog_error)?;
-        let rows = {
+        let illustrated = matches!(kind_owned.as_str(), "manga" | "manhwa" | "webtoon");
+        let rows = if illustrated {
+            let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let items = soh_core::catalog_store::local_reading_items(&conn, &[kind_owned.as_str()], None, 1000)
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            visible_items(&conn, user.id, items)?
+        } else {
+            let catalog = Catalog::new(api_key);
+            let rows = soh_core::discover::discover(&catalog, &kind_owned, false).map_err(catalog_error)?;
             let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             visible_items(&conn, user.id, rows)?
         };
@@ -160,7 +166,35 @@ pub async fn explore_options(
     if region.len() != 2 || !region.bytes().all(|v| v.is_ascii_uppercase()) {
         return json_error(StatusCode::BAD_REQUEST, "Choose a two-letter country code.");
     }
-    Json(json!({"genres":[],"providers":[],"sorts":["popular","rating","newest","oldest"],"region":region})).into_response()
+    let movie_genres = json!([
+        {"id":28,"name":"Action"},{"id":12,"name":"Adventure"},{"id":16,"name":"Animation"},
+        {"id":35,"name":"Comedy"},{"id":80,"name":"Crime"},{"id":99,"name":"Documentary"},
+        {"id":18,"name":"Drama"},{"id":10751,"name":"Family"},{"id":14,"name":"Fantasy"},
+        {"id":36,"name":"History"},{"id":27,"name":"Horror"},{"id":10402,"name":"Music"},
+        {"id":9648,"name":"Mystery"},{"id":10749,"name":"Romance"},{"id":878,"name":"Science Fiction"},
+        {"id":10770,"name":"TV Movie"},{"id":53,"name":"Thriller"},{"id":10752,"name":"War"},
+        {"id":37,"name":"Western"}
+    ]);
+    let tv_genres = json!([
+        {"id":10759,"name":"Action & Adventure"},{"id":16,"name":"Animation"},{"id":35,"name":"Comedy"},
+        {"id":80,"name":"Crime"},{"id":99,"name":"Documentary"},{"id":18,"name":"Drama"},
+        {"id":10751,"name":"Family"},{"id":10762,"name":"Kids"},{"id":9648,"name":"Mystery"},
+        {"id":10763,"name":"News"},{"id":10764,"name":"Reality"},{"id":10765,"name":"Sci-Fi & Fantasy"},
+        {"id":10766,"name":"Soap"},{"id":10767,"name":"Talk"},{"id":10768,"name":"War & Politics"},
+        {"id":37,"name":"Western"}
+    ]);
+    let genres = if kind == "movie" { movie_genres } else { tv_genres };
+    // Common TMDB watch-provider IDs; availability still depends on the chosen
+    // country and is verified by TMDB when the filter is sent.
+    let providers = json!([
+        {"id":8,"name":"Netflix"},{"id":9,"name":"Amazon Prime Video"},
+        {"id":337,"name":"Disney Plus"},{"id":15,"name":"Hulu"},{"id":1899,"name":"Max"},
+        {"id":350,"name":"Apple TV"},{"id":531,"name":"Paramount Plus"},
+        {"id":386,"name":"Peacock"},{"id":283,"name":"Crunchyroll"},
+        {"id":2,"name":"Apple TV Store"},{"id":3,"name":"Google Play Movies"},
+        {"id":192,"name":"YouTube"}
+    ]);
+    Json(json!({"genres":genres,"providers":providers,"sorts":["popular","rating","newest","oldest"],"region":region})).into_response()
 }
 
 /// GET /api/explore. Uses the ported discovery provider and applies the filters
@@ -187,7 +221,7 @@ pub async fn explore(
     let api_key = key(&state).await;
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value,Response> {
-        let rows=soh_core::discover::discover(&Catalog::new(api_key),&plan.kind,false).map_err(catalog_error)?;
+        let rows=soh_core::discover::discover_with_plan(&Catalog::new(api_key),&plan.kind,&plan.endpoint,&plan.params).map_err(catalog_error)?;
         let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
         let mut rows=visible_items(&conn,user.id,rows)?;
         if let Some(language)=query.get("language").filter(|v|!v.is_empty()) { rows.retain(|r|r.get("language").and_then(Value::as_str)==Some(language)); }
@@ -234,9 +268,16 @@ pub async fn charts(
         let enabled=soh_core::auth::visible_media_kinds(&conn).map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
         if hidden(&kind,&enabled){return Ok(json!({"items":[],"hidden":true,"limit":50,"message":"This media type is hidden by the administrator."}));}
         drop(conn);
-        let rows=soh_core::discover::discover(&Catalog::new(api_key),&kind,false).map_err(catalog_error)?;
-        let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
-        let items=visible_items(&conn,user.id,rows)?.into_iter().take(50).enumerate().map(|(i,mut v)|{if let Some(o)=v.as_object_mut(){o.insert("chartRank".into(),json!(i+1));}v}).collect::<Vec<_>>();
+        let rows = if matches!(kind.as_str(), "manga" | "manhwa" | "webtoon") {
+            let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
+            let local=soh_core::catalog_store::local_reading_items(&conn,&[kind.as_str()],None,1000).map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
+            visible_items(&conn,user.id,local)?
+        } else {
+            let rows=soh_core::discover::discover(&Catalog::new(api_key),&kind,false).map_err(catalog_error)?;
+            let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
+            visible_items(&conn,user.id,rows)?
+        };
+        let items=rows.into_iter().take(50).enumerate().map(|(i,mut v)|{if let Some(o)=v.as_object_mut(){o.insert("chartRank".into(),json!(i+1));}v}).collect::<Vec<_>>();
         Ok(json!({"items":items,"kind":kind,"region":region,"title":"Popular titles","limit":50}))
     }).await{Ok(Ok(v))=>Json(v).into_response(),Ok(Err(v))=>v,Err(_)=>json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
 }

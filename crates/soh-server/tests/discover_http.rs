@@ -39,8 +39,11 @@ fn harness() -> Harness {
           CREATE TABLE taste_feedback(user_id INTEGER,catalog_id INTEGER,value INTEGER,PRIMARY KEY(user_id,catalog_id));
           CREATE TABLE blocked_title(ref TEXT PRIMARY KEY,catalog_id INTEGER,created_at TEXT);
           INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);
-          INSERT INTO engine_setting VALUES('visible-media-types','[\"movie\"]');
+          INSERT INTO engine_setting VALUES('visible-media-types','[\"movie\",\"manga\",\"manhwa\",\"webtoon\"]');
           INSERT INTO catalog VALUES(10,'movie','tmdb','10','Future Film','{\"kind\":\"movie\",\"provider\":\"tmdb\",\"providerId\":\"10\",\"ref\":\"tmdb:movie:10\",\"title\":\"Future Film\",\"releaseDate\":\"2026-01-05\"}');
+          INSERT INTO catalog VALUES(11,'manga','anilist','11','Solanin','{\"kind\":\"manga\",\"provider\":\"anilist\",\"providerId\":\"11\",\"ref\":\"anilist:manga:11\",\"title\":\"Solanin\",\"rating\":8.4}');
+          INSERT INTO catalog VALUES(12,'manhwa','anilist','12','Solo Leveling','{\"kind\":\"manhwa\",\"provider\":\"anilist\",\"providerId\":\"12\",\"ref\":\"anilist:manhwa:12\",\"title\":\"Solo Leveling\",\"aliases\":[\"Na Honjaman Level Up\"],\"rating\":8.7}');
+          INSERT INTO catalog VALUES(13,'webtoon','suwayomi','13','Tower of God','{\"kind\":\"webtoon\",\"provider\":\"suwayomi\",\"providerId\":\"13\",\"ref\":\"suwayomi:webtoon:13\",\"title\":\"Tower of God\"}');
           INSERT INTO request VALUES(20,1,10,'2026-01-01T00:00:00Z','standard','any');")?;
         conn.execute("INSERT INTO owner_session VALUES(?,?,?)", rusqlite::params![owner_token_hash(TOKEN), now_secs(), now_secs()])?;
         Ok(())
@@ -144,4 +147,43 @@ async fn hidden_discover_and_chart_regions_have_python_shapes() {
             .iter()
             .any(|r| r["code"] == "US")
     );
+}
+
+#[tokio::test]
+async fn illustrated_reading_discover_and_search_load_local_catalog() {
+    let h = harness();
+    for (kind, title) in [
+        ("manga", "Solanin"),
+        ("manhwa", "Solo Leveling"),
+        ("webtoon", "Tower of God"),
+    ] {
+        let (status, body) = h
+            .request("GET", &format!("/api/discover?kind={kind}"), Body::empty())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{kind}: {body}");
+        assert_eq!(body["items"][0]["title"], title, "{kind}: {body}");
+        assert!(body["items"][0]["catalogId"].is_i64(), "{kind}: {body}");
+    }
+    let (status, body) = h
+        .request("GET", "/api/charts?kind=manga&region=world", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["title"], "Solanin", "{body}");
+
+    let (status, body) = h
+        .request("GET", "/api/explore/options?kind=movie&region=US", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body["genres"].as_array().unwrap().is_empty(), "{body}");
+    assert!(!body["providers"].as_array().unwrap().is_empty(), "{body}");
+
+    let (status, body) = h
+        .request(
+            "GET",
+            "/api/search?q=honjaman&kind=manhwa",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["title"], "Solo Leveling", "{body}");
 }

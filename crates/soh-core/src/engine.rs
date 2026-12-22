@@ -390,13 +390,118 @@ pub fn transition(conn: &Connection, job_id: i64, change: JobChange<'_>) -> Resu
     Ok(changed > 0)
 }
 
+/// Prefix of a stored download-client identity, e.g. `sabnzbd` for
+/// `sabnzbd:abc123`.
+pub fn client_kind(identity: &str) -> &str {
+    identity.split_once(':').map(|(kind, _)| kind).unwrap_or("")
+}
+
+/// Download clients the worker can poll for progress and completion.
+pub fn is_supported_transfer_client(identity: &str) -> bool {
+    matches!(
+        client_kind(identity),
+        "sabnzbd" | "qbittorrent" | "qbittorrent-shared"
+    )
+}
+
+fn client_label(kind: &str) -> String {
+    match kind {
+        "suwayomi" => "Suwayomi".to_string(),
+        "" => "unknown".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// A job holding an identity from a retired download client cannot be polled
+/// or resumed. The message keeps existing files and explains the manual path.
+pub fn legacy_client_message(identity: &str) -> String {
+    format!(
+        "This job uses the legacy {} download client, which Stories on Hand no longer polls. Existing files were kept. Start the request again to search for another copy.",
+        client_label(client_kind(identity))
+    )
+}
+
 pub fn retry(conn: &Connection, job_id: i64) -> Result<bool, String> {
+    let row: Option<(String, Option<String>, Option<i64>, i64, String)> = conn
+        .query_row(
+            "SELECT state,client_id,selected_release,detached,unit FROM acquisition_job WHERE id=?",
+            [job_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((state, client_id, selected_release, detached, unit_text)) = row else {
+        return Ok(false);
+    };
+    if detached != 0 || matches!(state.as_str(), "available" | "removed") {
+        return Ok(false);
+    }
+    // Never send a retired client back to `importing`: the worker cannot poll
+    // it, so the job would spin forever and starve active slots. Keep every
+    // file and identity intact and explain the manual recovery path instead.
+    if state == "blocked" {
+        if let Some(identity) = client_id.as_deref() {
+            let kind = client_kind(identity);
+            if !kind.is_empty()
+                && !is_supported_transfer_client(identity)
+                && !matches!(kind, "public" | "native-chapter")
+            {
+                let message = legacy_client_message(identity);
+                conn.execute(
+                    "UPDATE acquisition_job SET message=?,updated=? WHERE id=? AND detached=0 AND state='blocked'",
+                    params![message, crate::acquisition::now(), job_id],
+                )
+                .map_err(|e| e.to_string())?;
+                return Err(message);
+            }
+        }
+    }
+    // A completed download blocked at import must resume importing from the
+    // same client job instead of clearing its identity and downloading again.
+    // This is only safe when the worker can still poll that client.
+    if state == "blocked"
+        && client_id
+            .as_deref()
+            .is_some_and(is_supported_transfer_client)
+        && selected_release.is_some()
+    {
+        let changed = conn
+            .execute(
+                "UPDATE acquisition_job SET state='importing',message='Import retry requested.',updated=? WHERE id=? AND detached=0
+             AND state='blocked'",
+                params![crate::acquisition::now(), job_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed > 0 {
+            crate::notifications::job_event(conn, job_id, "importing")?;
+        }
+        return Ok(changed > 0);
+    }
+    // Fresh search: clear the stale transfer identity but keep `imported` and
+    // every library file. Drop a parked `_retryAfter` so a manual retry runs
+    // on the next worker tick instead of waiting for the old backoff window.
+    let mut unit: Value = serde_json::from_str(&unit_text).unwrap_or_else(|_| json!({}));
+    let unit_text = if let Some(object) = unit.as_object_mut() {
+        object.remove("_retryAfter");
+        object.remove("_retryCount");
+        Value::Object(object.clone()).to_string()
+    } else {
+        unit_text
+    };
     let changed = conn
         .execute(
             "UPDATE acquisition_job SET state='retrying',message='Retry requested.',client_id=NULL,
-         selected_release=NULL,progress=0,updated=? WHERE id=? AND detached=0
+         selected_release=NULL,progress=0,unit=?,updated=? WHERE id=? AND detached=0
          AND state IN ('waiting','blocked','failed','paused','manual')",
-            params![crate::acquisition::now(), job_id],
+            params![unit_text, crate::acquisition::now(), job_id],
         )
         .map_err(|e| e.to_string())?;
     if changed > 0 {
@@ -504,6 +609,20 @@ pub fn next_job(conn: &Connection, held_catalogs: &[i64]) -> Result<Option<Job>,
         .map_err(|e| e.to_string())?;
     let mut jobs: Vec<Job> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     jobs.retain(|job| !held.contains(&job.catalog_id));
+    // Jobs with no eligible release are parked with `_retryAfter` so an
+    // unreleased or unmatched title cannot starve every other retrying job.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    jobs.retain(|job| {
+        job.state != "retrying"
+            || job
+                .unit
+                .get("_retryAfter")
+                .and_then(Value::as_f64)
+                .is_none_or(|due| due <= now)
+    });
 
     let packs: Vec<(i64, String, String, Value)> = {
         let mut statement = conn.prepare(
@@ -577,6 +696,7 @@ pub fn next_job(conn: &Connection, held_catalogs: &[i64]) -> Result<Option<Job>,
                 };
                 size(right).cmp(&size(left))
             })
+            .then_with(|| (left.state == "retrying").cmp(&(right.state == "retrying")))
             .then_with(|| active_count(left).cmp(&active_count(right)))
             .then_with(|| left.id.cmp(&right.id))
             .then(Ordering::Equal)
@@ -966,5 +1086,146 @@ mod tests {
         .unwrap();
         assert_eq!(next_job(&conn, &[]).unwrap().unwrap().id, episode);
         assert!(next_job(&conn, &[1]).unwrap().is_none());
+    }
+
+    #[test]
+    fn next_job_skips_retrying_jobs_until_retry_after() {
+        let conn = db(true);
+        conn.execute(
+            "INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,state,updated) VALUES(10,1,'title','{\"_retryAfter\":9999999999}','retrying','now')",
+            [],
+        )
+        .unwrap();
+        let parked = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,state,updated) VALUES(11,1,'title','{}','retrying','now')",
+            [],
+        )
+        .unwrap();
+        let due = conn.last_insert_rowid();
+        assert_eq!(next_job(&conn, &[]).unwrap().unwrap().id, due);
+        let past: f64 = 1.0;
+        conn.execute(
+            "UPDATE acquisition_job SET unit=? WHERE id=?",
+            rusqlite::params![json!({"_retryAfter": past}).to_string(), parked],
+        )
+        .unwrap();
+        assert_eq!(next_job(&conn, &[]).unwrap().unwrap().id, parked);
+    }
+
+    fn insert_blocked_job(
+        conn: &Connection,
+        id: i64,
+        state: &str,
+        client_id: Option<&str>,
+        selected_release: Option<i64>,
+        unit: &str,
+        imported: &str,
+    ) {
+        conn.execute(
+            "INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,selected_release,client_id,progress,imported,updated) VALUES(?,10,1,'title',?,?,?,?,?,100.0,?,'old')",
+            rusqlite::params![
+                id,
+                unit,
+                state,
+                "The download is ready, but its location, space or import needs attention. Existing files were kept.",
+                selected_release,
+                client_id,
+                imported
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn retry_resumes_supported_blocked_import_without_reclearing_identity() {
+        let conn = db(true);
+        insert_blocked_job(
+            &conn,
+            20,
+            "blocked",
+            Some("sabnzbd:abc"),
+            Some(7),
+            "{}",
+            r#"{"files":["Film/Film.mkv"]}"#,
+        );
+        assert!(retry(&conn, 20).unwrap());
+        let row: (String, String, Option<String>, Option<i64>, String) = conn
+            .query_row(
+                "SELECT state,message,client_id,selected_release,imported FROM acquisition_job WHERE id=20",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "importing");
+        assert_eq!(row.1, "Import retry requested.");
+        assert_eq!(row.2.as_deref(), Some("sabnzbd:abc"));
+        assert_eq!(row.3, Some(7));
+        assert!(row.4.contains("Film/Film.mkv"), "imported kept: {}", row.4);
+    }
+
+    #[test]
+    fn retry_refuses_retired_client_blocked_job_with_clear_diagnostic() {
+        let conn = db(true);
+        insert_blocked_job(
+            &conn,
+            21,
+            "blocked",
+            Some("suwayomi:1221"),
+            Some(9),
+            r#"{"number":1221}"#,
+            r#"{"files":["Manga/Chapter 1.cbz"]}"#,
+        );
+        let error = retry(&conn, 21).unwrap_err();
+        assert!(error.contains("legacy Suwayomi"), "{error}");
+        assert!(error.contains("Existing files were kept"), "{error}");
+        let row: (String, String, Option<String>, Option<i64>, String) = conn
+            .query_row(
+                "SELECT state,message,client_id,selected_release,imported FROM acquisition_job WHERE id=21",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "blocked");
+        assert_eq!(row.1, error);
+        assert_eq!(row.2.as_deref(), Some("suwayomi:1221"));
+        assert_eq!(row.3, Some(9));
+        assert!(row.4.contains("Manga/Chapter 1.cbz"), "{}", row.4);
+    }
+
+    #[test]
+    fn retry_requeues_blocked_job_near_immediately_and_keeps_imported_files() {
+        let conn = db(true);
+        insert_blocked_job(
+            &conn,
+            22,
+            "blocked",
+            None,
+            Some(5),
+            r#"{"season":1,"_retryAfter":9999999999}"#,
+            r#"{"files":["Show/Existing.mkv"]}"#,
+        );
+        assert!(retry(&conn, 22).unwrap());
+        let row: (String, String, Option<String>, Option<i64>, f64, String, String) = conn
+            .query_row(
+                "SELECT state,message,client_id,selected_release,progress,unit,imported FROM acquisition_job WHERE id=22",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "retrying");
+        assert_eq!(row.1, "Retry requested.");
+        assert_eq!(row.2, None);
+        assert_eq!(row.3, None);
+        assert_eq!(row.4, 0.0);
+        let unit: serde_json::Value = serde_json::from_str(&row.5).unwrap();
+        assert!(unit.get("_retryAfter").is_none(), "{unit}");
+        assert_eq!(unit["season"], json!(1));
+        assert!(row.6.contains("Show/Existing.mkv"), "{}", row.6);
+        assert_eq!(
+            next_job(&conn, &[]).unwrap().unwrap().id,
+            22,
+            "manual retry must run without waiting for the stale backoff"
+        );
     }
 }

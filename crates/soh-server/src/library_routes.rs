@@ -41,7 +41,7 @@ fn downloads_enabled(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(value.as_deref() == Some("true"))
 }
 
-fn request_summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value> {
+pub(crate) fn request_summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value> {
     if table_exists(conn, "request_approval")? {
         let approval: Option<String> = conn
             .query_row(
@@ -62,75 +62,8 @@ fn request_summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value
     if !table_exists(conn, "acquisition_job")? || !table_exists(conn, "job_subscription")? {
         return Ok(saved_summary());
     }
-    let mut stmt = conn.prepare(
-        "SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j
-         JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0
-         AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",
-    )?;
-    let rows: Vec<(String, f64, String, String)> = stmt
-        .query_map([request_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    if rows.is_empty() {
-        return Ok(saved_summary());
-    }
-    let units: Vec<_> = {
-        let without_title: Vec<_> = rows.iter().filter(|row| row.3 != "title").collect();
-        if without_title.is_empty() {
-            rows.iter().collect()
-        } else {
-            without_title
-        }
-    };
-    let total = units.len();
-    let ready = units.iter().filter(|row| row.0 == "available").count();
-    let states: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
-    let state = if ready == units.len() {
-        "available"
-    } else if ready > 0 {
-        "partial"
-    } else {
-        [
-            "downloading",
-            "importing",
-            "retrying",
-            "queued",
-            "searching",
-            "expanding",
-            "manual",
-            "waiting",
-            "blocked",
-            "failed",
-            "uncertain",
-            "submitting",
-            "monitoring",
-            "paused",
-            "removed",
-        ]
-        .into_iter()
-        .find(|candidate| states.contains(candidate))
-        .unwrap_or("waiting")
-    };
-    let progress = units.iter().map(|row| row.1).sum::<f64>() / total as f64;
-    let message = if rows.len() == 1 {
-        rows[0].2.clone()
-    } else {
-        let label = if units[0].3.starts_with("chapter:") {
-            "chapters"
-        } else {
-            "episodes"
-        };
-        format!(
-            "{ready} of {total} {label} ready{}",
-            if states.contains(&"monitoring") {
-                " · series is still monitored"
-            } else {
-                ""
-            }
-        )
-    };
-    Ok(json!({"state":state,"progress":progress,"message":message,"total":total,"ready":ready}))
+    let summary = soh_core::acquisition_jobs::summary(conn, request_id)?;
+    Ok(summary)
 }
 
 fn saved_summary() -> Value {

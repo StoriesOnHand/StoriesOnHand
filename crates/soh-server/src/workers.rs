@@ -447,10 +447,12 @@ fn tick_acquisition(config: &Config, db: &Db) -> Result<String, String> {
     let effective = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
         .map(|settings| settings.raw_config())
         .unwrap_or_else(|_| config.raw.clone());
-    db.write(|conn| {
-        soh_core::engine_runtime::tick(conn, &effective).map_err(soh_core::Error::Invalid)
-    })
-    .map_err(|error| error.to_string())
+    // Do not hold the global SQLite writer mutex across Prowlarr and downloader
+    // HTTP calls or filesystem imports. That blocked every interactive write
+    // for the whole tick. Database statements contend briefly via SQLite's
+    // busy timeout instead; the worker retries on the next tick if needed.
+    let conn = db.read().map_err(|error| error.to_string())?;
+    soh_core::engine_runtime::tick(&conn, &effective)
 }
 
 
@@ -566,12 +568,21 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
         let mut matched=0usize;
         for (job,title) in jobs {
             let wanted=soh_core::acquisition::normalize(&title);
+            let mut touched=false;
             for release in releases.iter().filter(|row|{let name=soh_core::acquisition::normalize(row["title"].as_str().unwrap_or(""));!wanted.is_empty()&&format!(" {name} ").contains(&format!(" {wanted} "))}).take(20) {
                 let fingerprint=Sha256::digest(format!("{}\0{}",release["provider"].as_str().unwrap_or(""),release["guid"].as_str().unwrap_or("")).as_bytes()).iter().map(|b|format!("{b:02x}")).collect::<String>();
-                let inserted=conn.execute("INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload",params![job,fingerprint,release.to_string()])?;
-                if inserted>0 {matched+=1;}
+                let payload=release.to_string();
+                let existing:Option<String>=conn.query_row("SELECT payload FROM acquisition_release WHERE job_id=? AND fingerprint=?",params![job,fingerprint],|r|r.get(0)).optional()?;
+                match existing.as_deref() {
+                    None=>{conn.execute("INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?)",params![job,fingerprint,payload])?;matched+=1;touched=true;}
+                    Some(old) if old!=payload=>{conn.execute("UPDATE acquisition_release SET payload=? WHERE job_id=? AND fingerprint=?",params![payload,job,fingerprint])?;matched+=1;touched=true;}
+                    _=>{}
+                }
             }
-            if conn.query_row("SELECT EXISTS(SELECT 1 FROM acquisition_release WHERE job_id=? AND rejected=0)",[job],|r|r.get::<_,bool>(0)).unwrap_or(false) {
+            // Only wake a waiting job when this feed actually delivered a new or
+            // changed release. Reopening it for an already-assessed, ineligible
+            // release makes the acquisition worker retry the same job forever.
+            if touched {
                 conn.execute("UPDATE acquisition_job SET state='retrying',message='A new release may match. Checking permissions and your library before downloading.',updated=? WHERE id=? AND state='waiting'",params![now().to_string(),job])?;
             }
         }
@@ -583,7 +594,8 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
 
 fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
     db.write(|conn|soh_core::subtitles::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))).map_err(|e|e.to_string())?;
-    let provider=config.raw.pointer("/services/opensubtitles").cloned().unwrap_or(Value::Null);
+    let effective=soh_core::connections::ConnectionSettings::load(&config.raw,&config.data_dir).map(|settings|settings.raw_config()).unwrap_or_else(|_|config.raw.clone());
+    let provider=effective.pointer("/services/opensubtitles").cloned().unwrap_or(Value::Null);
     let Some(api_key)=provider.get("api_key").and_then(Value::as_str).filter(|v|!v.is_empty()) else{return Ok("skipped: no subtitle provider configured".into())};
     let base=provider.get("url").or_else(||provider.get("base")).and_then(Value::as_str).unwrap_or("https://api.opensubtitles.com/api/v1").trim_end_matches('/');
     let due:Option<String>=db.write(|conn|Ok(conn.query_row("SELECT id FROM subtitle_job WHERE state IN ('queued','retrying') AND due<=? ORDER BY due,id LIMIT 1",[now()],|r|r.get(0)).optional()?)).map_err(|e|e.to_string())?;

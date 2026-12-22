@@ -258,7 +258,7 @@ pub async fn removal_preview(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -350,7 +350,7 @@ pub async fn remove_library(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -435,7 +435,7 @@ pub async fn organize_preview(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(v) => v,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -532,7 +532,7 @@ pub async fn organize_apply(
     };
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(v) => v,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -624,7 +624,7 @@ pub async fn adoption_preview(
         Err(r) => return r,
     };
     let db = state.db.clone();
-    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};if conn.query_row("SELECT 1 FROM request WHERE id=? AND catalog_id=?",rusqlite::params![request_id,identity],|_|Ok(())).optional().ok().flatten().is_none(){return json_error(StatusCode::BAD_REQUEST,"Choose an approved request for these existing files.")}let item=match catalog_item(&conn,identity){Ok(Some(v))=>v,_=>return json_error(StatusCode::NOT_FOUND,"Choose an existing title.")};let title=item["title"].as_str().unwrap_or("");let paths=match verified_media_paths(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let mut entries=Vec::new();for(relative,path)in paths{let fp=match soh_core::recycle_bin::fingerprint(&path){Ok(v)=>v,Err(e)=>return typed_error(e.status(),&e.to_string())};let sha=match digest_file(&path){Ok(v)=>v,Err(r)=>return r};entries.push(soh_core::video_library_actions::PlanEntry::new(relative,None::<String>,fp,sha));}match soh_core::video_library_actions::create_plan(&conn,&actor,identity,title,soh_core::video_library_actions::Operation::Adopt,entries,soh_core::auth::now_secs()){Ok(p)=>Json(json!({"planId":p.id,"requestId":request_id,"files":p.entries,"confirmation":title,"message":"Review each file quality before adoption."})).into_response(),Err(e)=>action_error(e)}}).await
+    blocking(move||{let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};if conn.query_row("SELECT 1 FROM request WHERE id=? AND catalog_id=?",rusqlite::params![request_id,identity],|_|Ok(())).optional().ok().flatten().is_none(){return json_error(StatusCode::BAD_REQUEST,"Choose an approved request for these existing files.")}let item=match catalog_item(&conn,identity){Ok(Some(v))=>v,_=>return json_error(StatusCode::NOT_FOUND,"Choose an existing title.")};let title=item["title"].as_str().unwrap_or("");let paths=match verified_media_paths(&conn,identity,&root){Ok(v)=>v,Err(r)=>return r};let mut entries=Vec::new();for(relative,path)in paths{let fp=match soh_core::recycle_bin::fingerprint(&path){Ok(v)=>v,Err(e)=>return typed_error(e.status(),&e.to_string())};let sha=match digest_file(&path){Ok(v)=>v,Err(r)=>return r};entries.push(soh_core::video_library_actions::PlanEntry::new(relative,None::<String>,fp,sha));}match soh_core::video_library_actions::create_plan(&conn,&actor,identity,title,soh_core::video_library_actions::Operation::Adopt,entries,soh_core::auth::now_secs()){Ok(p)=>Json(json!({"planId":p.id,"requestId":request_id,"files":p.entries,"confirmation":title,"message":"Review each file quality before adoption."})).into_response(),Err(e)=>action_error(e)}}).await
 }
 pub async fn adoption_apply(
     State(state): State<Arc<AppState>>,
@@ -1442,7 +1442,7 @@ pub async fn numbering_save(
         return json_error(StatusCode::BAD_REQUEST, "Check the numbering preview.");
     };
     let db = state.db.clone();
-    blocking(move||{let conn=match db.read(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let item=match numbering_item(&conn,identity){Ok(v)=>v,Err(r)=>return r};let rows=canonical_episodes(&item,season);let canonical=rows.iter().map(|(k,v)|(*k,v.0.clone())).collect();let dates=rows.iter().filter_map(|(k,v)|v.2.clone().map(|d|(*k,d))).collect();match soh_core::episode_numbering::save(&conn,identity,season,&mappings,&canonical,&expected,Some(&dates)){Ok(revision)=>Json(json!({"ok":true,"revision":revision,"message":"Episode numbering saved. Canonical files were kept."})).into_response(),Err(e)=>json_error(StatusCode::BAD_REQUEST,&e)}}).await
+    blocking(move||{let conn=match db.lock_writer(){Ok(v)=>v,Err(_)=>return json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)};let item=match numbering_item(&conn,identity){Ok(v)=>v,Err(r)=>return r};let rows=canonical_episodes(&item,season);let canonical=rows.iter().map(|(k,v)|(*k,v.0.clone())).collect();let dates=rows.iter().filter_map(|(k,v)|v.2.clone().map(|d|(*k,d))).collect();match soh_core::episode_numbering::save(&conn,identity,season,&mappings,&canonical,&expected,Some(&dates)){Ok(revision)=>Json(json!({"ok":true,"revision":revision,"message":"Episode numbering saved. Canonical files were kept."})).into_response(),Err(e)=>json_error(StatusCode::BAD_REQUEST,&e)}}).await
 }
 pub async fn numbering_groups(
     State(state): State<Arc<AppState>>,

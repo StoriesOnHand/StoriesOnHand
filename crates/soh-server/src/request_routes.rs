@@ -133,6 +133,47 @@ fn request_item(
     } else {
         approval.clone()
     };
+    let summary = crate::library_routes::request_summary(conn, request_id)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let summary_state = summary
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("saved");
+    // The request list must reflect the live acquisition state, not a generic
+    // "Saved" label. Pending/declined approvals win; otherwise use the
+    // aggregated job summary shared with the Library page.
+    let state = if matches!(approval.as_str(), "pending" | "declined") {
+        approval.clone()
+    } else if summary_state == "saved" {
+        state
+    } else {
+        summary_state.to_string()
+    };
+    let destination = metadata
+        .get("destination")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(match kind.as_str() {
+            "movie" => "Movies",
+            "tv" => "TV Shows",
+            "anime" => "Anime",
+            "audiobook" => "Audiobooks",
+            "book" => "Books",
+            "manga" => "Manga",
+            "manhwa" => "Manhwa",
+            "webtoon" => "Webtoons",
+            _ => "Library",
+        });
+    let retry_import: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id \
+             WHERE s.request_id=? AND j.detached=0 AND j.state='blocked' \
+             AND j.selected_release IS NOT NULL AND (j.client_id LIKE 'sabnzbd:%' \
+             OR j.client_id LIKE 'qbittorrent:%' OR j.client_id LIKE 'qbittorrent-shared:%'))",
+            [request_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
     let own = owner_id == user.id;
     let caps = soh_core::auth::capabilities(conn, user)
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
@@ -153,6 +194,9 @@ fn request_item(
     item.insert("title".into(), json!(title));
     item.insert("provider".into(), json!(provider));
     item.insert("provider_id".into(), json!(provider_id));
+    item.insert("destination".into(), json!(destination));
+    item.insert("approval".into(), json!(approval));
+    item.insert("retryImport".into(), json!(retry_import));
     item.insert(
         "cover".into(),
         metadata.get("cover").cloned().unwrap_or(Value::Null),
@@ -165,16 +209,24 @@ fn request_item(
             .unwrap_or_else(|| json!([])),
     );
     item.insert("state".into(), json!(state));
-    item.insert("ready".into(), json!(0));
-    item.insert("total".into(), json!(0));
-    item.insert("progress".into(), json!(0));
+    item.insert(
+        "ready".into(),
+        summary.get("ready").cloned().unwrap_or(json!(0)),
+    );
+    item.insert(
+        "total".into(),
+        summary.get("total").cloned().unwrap_or(json!(0)),
+    );
+    item.insert(
+        "progress".into(),
+        summary.get("progress").cloned().unwrap_or(json!(0)),
+    );
     item.insert(
         "message".into(),
-        json!(match approval.as_str() {
-            "pending" => "Waiting for administrator approval.",
-            "declined" => "This request was declined by an administrator.",
-            _ => "Saved to Stories on Hand.",
-        }),
+        summary
+            .get("message")
+            .cloned()
+            .unwrap_or_else(|| json!("Saved to Stories on Hand.")),
     );
     item.insert("canManage".into(), json!(can_manage));
     item.insert("canOpenFiles".into(), json!(user.is_admin || own));
@@ -415,6 +467,16 @@ pub async fn list(
         }
     };
     let all = query.get("scope").is_some_and(|value| value == "all") || owner.is_some();
+    let page = query
+        .get("page")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(1);
+    let per_page = query
+        .get("per_page")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| (1..=100).contains(value))
+        .unwrap_or(20);
     let db = state.db.clone();
     wait(move || {
         let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
@@ -423,12 +485,22 @@ pub async fn list(
                 .and_then(|caps| caps.get("requests.view").and_then(Value::as_bool)).unwrap_or(false)
         } else { false };
         let owner_filter = if all && can_view_all { owner } else { Some(user.id) };
-        let mut stmt = conn.prepare(
+        let where_clause = "WHERE (? IS NULL OR r.owner_id=?) AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?))";
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT count(*) FROM request r JOIN catalog c ON c.id=r.catalog_id {where_clause}"),
+                params![owner_filter, owner_filter, kind, kind, kind],
+                |row| row.get(0),
+            )
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let total_pages = if total > 0 { (total + per_page - 1) / per_page } else { 0 };
+        let offset = (page - 1) * per_page;
+        let mut stmt = conn.prepare(&format!(
             "SELECT r.id FROM request r JOIN catalog c ON c.id=r.catalog_id \
-             WHERE (? IS NULL OR r.owner_id=?) AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) \
-             ORDER BY r.created_at DESC,r.id DESC"
-        ).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-        let ids = stmt.query_map(params![owner_filter, owner_filter, kind, kind, kind], |row| row.get::<_, i64>(0))
+             {where_clause} \
+             ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?"
+        )).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let ids = stmt.query_map(params![owner_filter, owner_filter, kind, kind, kind, per_page, offset], |row| row.get::<_, i64>(0))
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let mut items = Vec::new();
         for id in ids {
@@ -436,7 +508,16 @@ pub async fn list(
                 items.push(item);
             }
         }
-        let mut response = json!({"items": items, "collections": [], "downloadsEnabled": downloads_enabled(&conn)});
+        let mut response = json!({
+            "items": items,
+            "collections": [],
+            "downloadsEnabled": downloads_enabled(&conn),
+            "page": page,
+            "perPage": per_page,
+            "total": total,
+            "totalPages": total_pages,
+            "hasMore": page * per_page < total
+        });
         if user.is_admin {
             let mut requesters = conn.prepare("SELECT DISTINCT u.id,u.display_name FROM gather_user u JOIN request r ON r.owner_id=u.id ORDER BY u.display_name COLLATE NOCASE")
                 .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;

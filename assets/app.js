@@ -581,7 +581,7 @@ async function refreshRequests(id) {
     const opened=new Set([...document.querySelectorAll('#request-results .request-menu[open]')].map(menu=>menu.dataset.requestMenu));
     const activeItems=result.items.filter(item=>item.transfers?.length);
     const orderedItems=activeItems.length ? [...activeItems,...result.items.filter(item=>!item.transfers?.length)] : result.items;
-    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3><p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?.length?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
+    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3><p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?.length?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${Number(item.progress)>0&&!['available','saved','pending','declined'].includes(item.state)?`<div class="request-transfer"><small>${Math.round(Number(item.progress))}% complete</small><progress max="100" value="${Math.round(Number(item.progress))}" aria-label="Request progress"></progress></div>`:''}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
     if(state.requestCollections.length){if(!result.items.length)$('#request-results').innerHTML='';$('#request-results').insertAdjacentHTML('afterbegin','<div class="request-list collection-request-list">'+state.requestCollections.map(group=>`<article class="request-row">${group.cover?`<img class="request-cover" src="${escape(group.cover)}" alt="">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(group.title)}</h3><p>${labels[group.kind]} · Collection${state.user.admin&&group.owner?' · Requested by '+escape(group.owner):''}</p><small>${escape(group.message)}</small>${requestTimestamp(group.created_at)}</div><div class="request-actions"><span class="status ${group.state==='available'?'ready':''}">${requestStates[group.state]||group.state}</span><div>${canManage('requests.approve')&&group.state==='pending'?`<button class="secondary" data-group-decision="${group.id}" data-decision="approved">Approve pending</button><button class="text-button" data-group-decision="${group.id}" data-decision="declined">Decline pending</button>`:''}<button class="text-button" data-view-collection="${group.id}">View titles</button>${group.canDelete!==false?`<button class="remove-request" data-delete-collection="${group.id}">${icon('close')}Delete</button>`:''}</div></div></article>`).join('')+'</div>');}
     if(focusPrimary){
       [...document.querySelectorAll('#request-results .request-primary-actions button')].find(node=>JSON.stringify(node.dataset)===focusPrimary)?.focus({preventScroll:true});
@@ -721,9 +721,11 @@ async function previewMigration(form){
   finally{form.elements.apiKey.value='';button.disabled=false;}
 }
 async function connectionSettings(main,id){
-  main.innerHTML=settingsPage('Connections','Connect search, download clients and your libraries.','<div id="settings-content"><p class="subtle">Loading connections…</p></div>');
+  main.innerHTML=settingsPage('Connections','Connect Prowlarr, download clients and your media servers. Metadata, subtitles, playback, reading and requests are built in.','<div id="settings-content"><p class="subtle">Loading connections…</p></div>');
   try{
-    const result=await api('/api/admin/settings');if(id!==state.renderId)return;
+    const [result,controlsData]=await Promise.all([api('/api/admin/settings'),api('/api/admin/download-controls').catch(()=>({controls:{}}))]);
+    if(id!==state.renderId)return;
+    const dc=controlsData.controls||{};
     state.downloadsEnabled=result.downloadsEnabled;state.sharedLibrary=!!result.sharedLibrary;
     $('#settings-content').innerHTML=`<section class="automation-settings"><div class="automation-heading"><div><h2>Automatic requests</h2><p>${result.downloadsEnabled?'Finds a matching copy and downloads it automatically.':'New searches and downloads are paused.'}</p></div><button class="secondary" data-engine-enabled="${!result.downloadsEnabled}" ${result.engineConfigured?'':'disabled'}>${result.downloadsEnabled?'Pause':'Resume'}</button></div><label class="download-preference">Preferred download route<select id="download-preference"><option value="usenet-first" ${result.downloadPreference!=='torrent-first'?'selected':''}>Usenet first · torrents as fallback</option><option value="torrent-first" ${result.downloadPreference==='torrent-first'?'selected':''}>Torrents first · Usenet as fallback</option></select></label><details><summary>Release waiting periods</summary>
       <form id="release-delay-form"><p>Set how old a release must be before it downloads automatically. Zero means download as soon as it qualifies.</p>
@@ -732,7 +734,7 @@ async function connectionSettings(main,id){
       <form id="movie-window-form"><label>Start automatic movie downloads<select name="window">
         ${[['announced','As soon as a copy qualifies'],['cinema','After theatrical or home release'],['home','After digital or physical release']].map(([k,v])=>`<option value="${k}" ${result.movieWindow?.window===k?'selected':''}>${v}</option>`).join('')}</select></label>
       <label>Release country<input name="country" required pattern="[A-Za-z]{2}" maxlength="2" value="${escape(result.movieWindow?.country||'US')}"></label>
-      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
+      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><section class="automation-settings" id="download-controls-section"><h3>Download routing &amp; queue</h3><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label></div><p class="subtle">New downloads use these categories and Usenet priority. Jobs already in the queue keep their own settings.</p><button type="submit" class="secondary">Save download routing</button></form><div class="automation-heading"><div><h3>Download queue</h3><p class="subtle">Jobs Stories on Hand started in SABnzbd and qBittorrent. Only its own jobs are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
     for(const [selector,endpoint] of [['#movie-window-form','movie-window'],['#release-delay-form','release-delays']]){
       const form=$(selector);
       form.onsubmit=async event=>{
@@ -750,7 +752,16 @@ async function connectionSettings(main,id){
     }
     $('#settings-content').insertAdjacentHTML('beforeend','<section id="reader-account-defaults" class="setup-panel" hidden></section>');
     $('#settings-content').insertAdjacentHTML('beforeend','<section id="native-source-settings" class="setup-panel"></section>');
-    await Promise.all([loadConnections(id),readerSettings.defaults($('#reader-account-defaults'),id),nativeReadingSettings($('#native-source-settings'),id)]);
+    $('#download-controls-form').onsubmit=async event=>{
+      event.preventDefault();const form=event.target,button=form.querySelector('button[type="submit"]');button.disabled=true;
+      try{
+        const body={sabCategory:form.elements.sabCategory.value,qbCategory:form.elements.qbCategory.value,sabPriority:Number(form.elements.sabPriority.value)};
+        const saved=await api('/api/admin/download-controls',{method:'POST',body});
+        if(id===state.renderId)toast(saved.message);
+      }catch(error){if(id===state.renderId)toast(error.message);}finally{button.disabled=false;}
+    };
+    $('#refresh-download-queue').onclick=()=>loadDownloadQueue(id);
+    await Promise.all([loadConnections(id),readerSettings.defaults($('#reader-account-defaults'),id),nativeReadingSettings($('#native-source-settings'),id),loadDownloadQueue(id)]);
   }catch(error){if(id===state.renderId)sectionError($('#settings-content'),error);}
 }
 async function loadConnections(id){
@@ -1146,13 +1157,13 @@ function profileSummary(kind){
 async function qualityProfiles(main,id) {
   main.innerHTML=settingsPage('Quality profiles','Choose quality, formats and size preferences for watching and reading.',notice()+'<div id="profile-content"><p class="subtle">Loading profiles…</p></div>');
   try {
-    const data=await api('/api/admin/profiles');
-    if(id!==state.renderId)return;state.profileData=data;
+    const [data,formatsData]=await Promise.all([api('/api/admin/profiles'),api('/api/admin/custom-formats')]);
+    if(id!==state.renderId)return;state.profileData=data;state.customFormats=formatsData.formats||[];
     $('#profile-content').innerHTML=`<section class="setup-panel"><div class="panel-heading"><div><h2>Your defaults</h2><p>These apply to new searches. Changes save automatically. Existing files are kept.</p></div></div><div class="panel-body default-grid">${['movie','tv','anime'].map(kind=>`<label>${labels[kind]}<span class="profile-help">${escape(profileSummary(kind))}</span><select data-default-profile="${kind}" aria-label="${labels[kind]} default profile">${profileOptions(kind,data.defaults[kind])}</select></label>`).join('')}</div></section>
       <section class="setup-panel"><div class="panel-heading"><div><h2>Books & audiobooks</h2><p>Match the work and language first, then prefer your chosen format. Existing files are kept. Series catalogs are checked every six hours while requests are enabled.</p></div></div><div class="panel-body default-grid">${Object.entries(data.reading||{}).map(([kind,p])=>`<form data-reading-profile="${kind}"><h3>${labels[kind]}</h3><label>Preferred format<select name="format">${(kind==='book'?['epub','pdf']:['m4b','mp3','flac']).map(f=>`<option value="${f}" ${p.formats[0]===f?'selected':''}>${f.toUpperCase()}</option>`).join('')}</select></label><label>Maximum size (GB)<input name="maximumGB" type="number" min="0.01" max="32" step="0.01" value="${Number(p.maximumGB)}" required></label>${kind==='audiobook'?`<label>Recording<select name="production">${[['standard','Standard narration'],['dramatized','Dramatized / full cast'],['any','Either recording type']].map(([v,t])=>`<option value="${v}" ${p.production===v?'selected':''}>${t}</option>`).join('')}</select></label><label class="reading-check"><input name="abridged" type="checkbox" ${p.allowAbridged?'checked':''}> Allow abridged recordings</label><label class="reading-check"><input name="convertM4b" type="checkbox" ${p.convertM4b?'checked':''}> Combine verified MP3 or FLAC parts into M4B when that is the preferred format</label><p class="profile-help">Off by default. Conversion keeps the source and uses one encoder thread. Multiple parts need clear track numbers.</p>`:'<p class="profile-help">EPUB preferred by default; PDF remains a fallback.</p>'}<button class="secondary" type="submit">Save ${kind==='book'?'books':'audiobooks'}</button></form>`).join('')}</div></section>
       <section class="setup-panel video-profile-section"><div class="panel-heading"><h2>Your video profiles</h2><button class="secondary" id="browse-guides">Browse TRaSH Guides</button></div>
       <div class="profile-grid">${data.profiles.map(profile=>`<article class="profile-card"><div class="eyebrow">${profile.mediaTypes.map(kind=>labels[kind]).join(' · ')}</div><h3>${escape(profile.name)}</h3><p>${escape(profile.description)}</p><div class="profile-card-footer"><span class="subtle">${profile.definition.arrMigration?(profile.definition.acquisitionReady?'Imported profile · available':'Imported profile · review only'):profile.definition.source?(profile.definition.acquisitionReady?'Imported guide · active':'Imported guide · draft'):'Stories on Hand preference'}</span><button class="text-button" data-own-profile="${profile.id}">View profile</button></div></article>`).join('')}</div>
-      </section><section id="guide-catalog" class="guide-catalog setup-panel" hidden><div class="section-heading"><h2>TRaSH Guides catalog</h2></div><p class="subtle">Official profiles, available offline. Review quality, scores and file limits before activating.</p><div id="guide-catalog-content"></div></section>
+      </section>${customFormatsPanel()}<section id="guide-catalog" class="guide-catalog setup-panel" hidden><div class="section-heading"><h2>TRaSH Guides catalog</h2></div><p class="subtle">Official profiles, available offline. Review quality, scores and file limits before activating.</p><div id="guide-catalog-content"></div></section>
       <p class="subtle">Want a different profile for one folder? Set an override under <a href="/settings/libraries" data-nav="libraries">Libraries</a>. Folders without an override follow your defaults above.</p>`;
   } catch(error) {if(id===state.renderId)sectionError($('#profile-content'),error);}
 }
@@ -1933,7 +1944,7 @@ document.addEventListener('click',async event=>{
       if(!definition.acquisitionReady)panel.lastElementChild.textContent='Review-only draft. Unsupported rules are not used to download.';
       panel.insertAdjacentHTML('beforeend',`<details class="arr-quality-preview"><summary>Imported quality order and scores</summary>${arrProfileRules({tiers:definition.profile.items,scores:definition.arrFormatScores,issues:definition.arrIssues,cutoff:definition.profile.cutoff,minimumScore:definition.profile.minFormatScore})}</details>`);
     }
-    if(!definition.arrMigration||definition.acquisitionReady)panel.insertAdjacentHTML('beforeend',videoPolicyForm(profile));
+    if(!definition.arrMigration||definition.acquisitionReady)panel.insertAdjacentHTML('beforeend',videoPolicyForm(profile)+profileDelaysForm(profile)+profileFormatsForm(profile));
     $('#detail-dialog').showModal();return;
   }
   const guideFilter=event.target.closest('[data-guide-filter]');
@@ -2138,6 +2149,36 @@ function videoPolicyForm(profile){
   return `<form data-video-policy="${profile.id}"><h3>Video policy</h3><label class="inline-check"><input type="checkbox" name="upgrades" ${p.upgrades?'checked':''} ${d.acquisitionReady&&d.profile?.upgradeAllowed?'':'disabled'}>Monitor better copies</label><p class="subtle">Checks copies downloaded by this app every six hours, stopping at your guide’s quality and score targets. Previous files are kept. Copies with unknown quality are skipped.</p>${profile.mediaTypes.some(k=>['tv','anime'].includes(k))?`<label class="inline-check"><input type="checkbox" name="seasonPacks" ${p.seasonPacks?'checked':''}>Try complete season packs before individual episodes</label><p class="subtle">For closed, fully aired seasons. Every file must match a requested episode. Failed or incomplete packs fall back to individual searches.</p>`:''}<label>Corrected releases<select name="corrections">${[['ignore','Use normal scoring'],['prefer','Prefer for new downloads'],['upgrade','Prefer and monitor for corrections']].map(([key,label])=>`<option value="${key}" ${(p.corrections||'ignore')===key?'selected':''}>${label}</option>`).join('')}</select></label><p class="subtle">A PROPER or REPACK can win a tie. Monitoring also requires upgrades to be enabled and a verified earlier release of the same quality.</p><details><summary>Size limits by runtime</summary><p class="subtle">MB per minute. Empty rows keep the profile’s file limit. A configured row requires a verified catalog runtime.</p>${qualities.map(q=>{const r=rows.find(r=>r.quality===q);return `<fieldset class="quality-size-row" data-quality="${escape(q)}"><legend>${escape(q)}</legend>${['minimum','preferred','maximum'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)}<input type="number" name="${k}" min="0" max="5000" step="0.1" value="${r?Number(r[k]):''}"></label>`).join('')}</fieldset>`;}).join('')}</details><button type="submit" class="secondary">Save video policy</button></form>`;
 }
 
+const CF_TYPES=[['ReleaseTitleSpecification','Release title matches pattern'],['ReleaseGroupSpecification','Release group matches pattern'],['EditionSpecification','Edition matches pattern'],['ResolutionSpecification','Resolution (480, 576, 720, 1080, 2160)'],['SourceSpecification','Source (0–9 movies, 0–7 TV)'],['QualityModifierSpecification','Quality modifier (movies only, 0–5)'],['IndexerFlagSpecification','Indexer flag (power of two)'],['LanguageSpecification','Language id (1–25, or 0 / -2)'],['SizeSpecification','Size in GB between'],['ReleaseTypeSpecification','Release type (TV only, 0–4)']];
+const CF_REGEX=new Set(['ReleaseTitleSpecification','ReleaseGroupSpecification','EditionSpecification']);
+
+function customRuleRow(rule){
+  const r=rule||{implementation:'ReleaseTitleSpecification',negate:false,required:false,fields:{value:''}};
+  const f=r.fields||{},isSize=r.implementation==='SizeSpecification';
+  return `<div class="cf-rule"><label>Condition<select name="implementation">${CF_TYPES.map(([value,label])=>`<option value="${value}" ${value===r.implementation?'selected':''}>${label}</option>`).join('')}</select></label>${isSize?`<label>Minimum GB<input name="min" type="number" min="0" max="10000" step="0.01" value="${f.min??''}"></label><label>Maximum GB<input name="max" type="number" min="0" max="10000" step="0.01" value="${f.max??''}"></label>`:`<label>${CF_REGEX.has(r.implementation)?'Pattern':'Value'}<input name="value" value="${escape(f.value??'')}" ${CF_REGEX.has(r.implementation)?'placeholder="Regular expression"':'type="number" step="1"'} required></label>`}<label class="inline-check"><input name="negate" type="checkbox" ${r.negate?'checked':''}>Negate</label><label class="inline-check"><input name="required" type="checkbox" ${r.required?'checked':''}>Required</label><button type="button" class="text-button" data-remove-cf-rule>Remove</button></div>`;
+}
+
+function customFormatsPanel(){
+  const formats=state.customFormats||[];
+  return `<section class="setup-panel" id="custom-formats-section"><div class="panel-heading"><div><h2>Custom formats</h2><p>Score releases by their names, groups, sizes or languages. Give each format a score on a video profile to make it count.</p></div></div><div class="panel-body"><div id="custom-formats-list">${formats.length?formats.map(f=>`<article class="cf-item" data-format-id="${f.id}"><div><strong>${escape(f.name)}</strong> <span class="subtle">${f.application==='radarr'?'Movies':'TV & anime'} · ${f.specifications.length} condition${f.specifications.length===1?'':'s'}</span><ul class="cf-specs">${f.specifications.map(s=>`<li>${escape((CF_TYPES.find(([v])=>v===s.implementation)||[s.implementation,s.implementation])[1])}${s.negate?' (negated)':''}${s.required?' · required':''}${s.fields?.value!=null?' · '+escape(String(s.fields.value)):''}${s.fields?.min!=null?' · '+escape(String(s.fields.min))+'–'+escape(String(s.fields.max))+' GB':''}</li>`).join('')}</ul></div><div class="cf-actions"><button type="button" class="text-button" data-edit-cf="${f.id}">Edit</button><button type="button" class="text-button" data-delete-cf="${f.id}">Delete</button></div></article>`).join(''):'<p class="subtle">No custom formats yet. Create one below, then score it on a video profile.</p>'}</div>
+  <form id="custom-format-form" data-custom-format=""><h3 id="cf-form-title">New custom format</h3><input type="hidden" name="id" value=""><label>Name<input name="name" maxlength="100" required></label><label>Applies to<select name="application"><option value="radarr">Movies</option><option value="sonarr">TV & anime</option></select></label><div id="cf-rules">${customRuleRow()}</div><div class="dialog-actions"><button type="button" class="secondary" data-add-cf-rule>Add condition</button><button type="button" class="secondary" data-cancel-cf-edit hidden>Cancel edit</button><button type="submit" class="primary">Save custom format</button></div></form></div></section>`;
+}
+
+function profileFormatsForm(profile){
+  const d=profile.definition||{};
+  const app=d.application||(profile.mediaTypes.every(k=>k==='movie')?'radarr':(profile.mediaTypes.some(k=>['tv','anime'].includes(k))?'sonarr':''));
+  if(!app)return '';
+  const formats=(state.customFormats||[]).filter(f=>f.application===app);
+  if(!formats.length)return '';
+  const scores=d.customFormatScores||[];
+  return `<form data-profile-formats="${profile.id}"><h3>Custom format scores</h3><p class="subtle">Scores add to a release’s match score when its conditions match. Leave a format empty to give it no score on this profile.</p>${formats.map(f=>{const row=scores.find(s=>s.id===f.id);return `<label><span>${escape(f.name)}</span><input aria-label="Score for ${escape(f.name)}" type="number" name="format-${f.id}" min="-1000000" max="1000000" step="1" value="${row?Number(row.score):''}" placeholder="No score"></label>`;}).join('')}<button type="submit" class="secondary">Save custom format scores</button></form>`;
+}
+
+function profileDelaysForm(profile){
+  const d=profile.definition?.releaseDelays;
+  return `<form data-profile-delays="${profile.id}"><h3>Release waiting periods</h3><p class="subtle">Minutes a new release waits before automatic selection on this route. This profile’s values override the global waiting periods. Leave both empty to follow the global setting.</p><label>Usenet age in minutes<input type="number" name="usenet" min="0" max="10080" step="1" value="${d?Number(d.usenet):''}" placeholder="Global"></label><label>Torrent age in minutes<input type="number" name="torrent" min="0" max="10080" step="1" value="${d?Number(d.torrent):''}" placeholder="Global"></label><button type="submit" class="secondary">Save waiting periods</button></form>`;
+}
+
 async function requestPolicySettings(main,id){
   main.innerHTML=settingsPage('Request policies','Set approval requirements and rolling request limits by category.','<div id="policy-settings">Loading policies…</div>');
   try{
@@ -2189,13 +2230,18 @@ async function requestPolicySettings(main,id){
 
 document.addEventListener('submit',async event=>{
   const form=event.target;
-  if(!form.matches('[data-video-policy],#request-policy-form'))return;
+  if(!form.matches('[data-video-policy],[data-profile-delays],#request-policy-form'))return;
   event.preventDefault();const button=form.querySelector('button[type="submit"]');
   if(button.disabled)return;
   button.disabled=true;
   try{
     let result;
-    if(form.matches('[data-video-policy]')){
+    if(form.matches('[data-profile-delays]')){
+      const usenet=form.elements.usenet.value,torrent=form.elements.torrent.value;
+      const body=(usenet===''&&torrent==='')?{clear:true}:{usenet:Number(usenet||0),torrent:Number(torrent||0)};
+      result=await api('/api/admin/profiles/'+form.dataset.profileDelays+'/delays',{method:'POST',body});
+      state.profileData.profiles.find(p=>p.id===Number(form.dataset.profileDelays)).definition=result.definition;
+    }else if(form.matches('[data-video-policy]')){
       const sizes=[...form.querySelectorAll('[data-quality]')].map(row=>({quality:row.dataset.quality,...Object.fromEntries([...row.querySelectorAll('input')].map(i=>[i.name,i.value===''?null:Number(i.value)]))})).filter(r=>['minimum','preferred','maximum'].some(k=>r[k]!==null));
       if(sizes.some(r=>['minimum','preferred','maximum'].some(k=>r[k]===null)))throw new Error('Fill all three limits for each enabled quality.');
       const policy={corrections:form.elements.corrections.value,upgrades:form.elements.upgrades.checked,seasonPacks:!!form.elements.seasonPacks?.checked,sizes};
@@ -2247,3 +2293,105 @@ document.addEventListener('click',async event=>{
 });
 
 setInterval(notificationBadge,60000);
+
+// Custom formats: shared rule editor for the Settings > Quality profiles page.
+function cfForm(){return document.getElementById('custom-format-form');}
+function cfResetForm(){
+  const form=cfForm();if(!form)return;
+  form.reset();form.elements.id.value='';form.querySelector('#cf-form-title').textContent='New custom format';
+  form.querySelector('[data-cancel-cf-edit]').hidden=true;
+  const rules=form.querySelector('#cf-rules');rules.innerHTML=customRuleRow();
+}
+function cfSpecsFromForm(form){
+  return [...form.querySelectorAll('#cf-rules .cf-rule')].map(row=>{
+    const impl=row.querySelector('[name="implementation"]').value;
+    let fields;
+    if(impl==='SizeSpecification'){
+      fields={min:Number(row.querySelector('[name="min"]').value),max:Number(row.querySelector('[name="max"]').value)};
+    }else{
+      const raw=row.querySelector('[name="value"]').value;
+      fields={value:CF_REGEX.has(impl)?raw:Number(raw)};
+    }
+    return {implementation:impl,negate:row.querySelector('[name="negate"]').checked,required:row.querySelector('[name="required"]').checked,fields};
+  });
+}
+async function cfRefresh(){
+  const data=await api('/api/admin/custom-formats');state.customFormats=data.formats||[];
+  const section=document.getElementById('custom-formats-section');
+  if(section)section.outerHTML=customFormatsPanel();
+}
+document.addEventListener('change',event=>{
+  const select=event.target.closest('#cf-rules [name="implementation"]');if(!select)return;
+  const row=select.closest('.cf-rule');
+  row.outerHTML=customRuleRow({implementation:select.value,negate:row.querySelector('[name="negate"]').checked,required:row.querySelector('[name="required"]').checked,fields:{}});
+});
+document.addEventListener('click',async event=>{
+  if(event.target.closest('[data-add-cf-rule]')){event.preventDefault();const rules=document.getElementById('cf-rules');if(rules)rules.insertAdjacentHTML('beforeend',customRuleRow());return;}
+  const removeBtn=event.target.closest('[data-remove-cf-rule]');
+  if(removeBtn){const rules=document.getElementById('cf-rules');if(rules&&rules.querySelectorAll('.cf-rule').length>1)removeBtn.closest('.cf-rule').remove();else toast('A custom format needs at least one condition.');return;}
+  const cancel=event.target.closest('[data-cancel-cf-edit]');
+  if(cancel){event.preventDefault();cfResetForm();return;}
+  const edit=event.target.closest('[data-edit-cf]');
+  if(edit){
+    const format=(state.customFormats||[]).find(f=>f.id===Number(edit.dataset.editCf));const form=cfForm();
+    if(!format||!form)return;
+    form.elements.id.value=String(format.id);form.elements.name.value=format.name;form.elements.application.value=format.application;
+    form.querySelector('#cf-form-title').textContent='Edit custom format';
+    form.querySelector('[data-cancel-cf-edit]').hidden=false;
+    form.querySelector('#cf-rules').innerHTML=format.specifications.map(customRuleRow).join('');
+    form.scrollIntoView({block:'nearest'});return;
+  }
+  const del=event.target.closest('[data-delete-cf]');
+  if(del){
+    const id=Number(del.dataset.deleteCf);
+    if(!window.confirm('Delete this custom format? It is removed from every profile that scores it.'))return;
+    del.disabled=true;
+    try{const result=await api('/api/admin/custom-formats/'+id,{method:'DELETE',body:{}});toast(result.message);await cfRefresh();}
+    catch(error){toast(error.message);del.disabled=false;}
+  }
+});
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.matches('#custom-format-form')){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const id=form.elements.id.value;
+      const body={name:form.elements.name.value,application:form.elements.application.value,specifications:cfSpecsFromForm(form)};
+      const result=id?await api('/api/admin/custom-formats/'+id,{method:'PUT',body}):await api('/api/admin/custom-formats',{method:'POST',body});
+      toast(result.message);await cfRefresh();cfResetForm();
+    }catch(error){toast(error.message);}finally{button.disabled=false;}
+    return;
+  }
+  if(form.matches('[data-profile-formats]')){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const formats=[...form.querySelectorAll('input[name^="format-"]')].filter(input=>input.value!=='').map(input=>({id:Number(input.name.slice(7)),score:Number(input.value)}));
+      const id=form.dataset.profileFormats;
+      const result=await api('/api/admin/profiles/'+id+'/formats',{method:'POST',body:{formats}});
+      const profile=state.profileData.profiles.find(p=>p.id===Number(id));if(profile&&result.definition)profile.definition=result.definition;
+      toast(result.message);
+    }catch(error){toast(error.message);}finally{button.disabled=false;}
+  }
+});
+
+async function loadDownloadQueue(id){
+  const target=$('#download-queue');if(!target)return;
+  try{
+    const data=await api('/api/admin/downloads/queue');
+    if(id!==state.renderId||!$('#download-queue'))return;
+    const items=data.items||[],clients=data.clients||{};
+    const problems=Object.entries(clients).filter(([,v])=>!v.ok).map(([k,v])=>`${k==='sabnzbd'?'SABnzbd':'qBittorrent'}: ${escape(v.message||'unavailable')}`);
+    target.innerHTML=`${items.length?`<div class="download-queue-list">${items.map(item=>`<article class="download-queue-item" data-client="${escape(item.client)}" data-queue-id="${escape(String(item.id))}"><div><strong>${escape(item.name||'Download')}</strong><small>${item.client==='sabnzbd'?'Usenet':'Torrent'}${item.status?' · '+escape(String(item.status)):''} · ${Math.round(Number(item.progress||0))}%${item.category?' · '+escape(String(item.category)):''}${item.eta?` · ${escape(String(item.eta))}`:''}</small></div><div class="queue-actions"><button type="button" class="text-button" data-queue-action="pause">Pause</button><button type="button" class="text-button" data-queue-action="resume">Resume</button><button type="button" class="text-button" data-queue-action="remove">Remove</button></div></article>`).join('')}</div>`:'<p class="subtle">No jobs from Stories on Hand are in the download queue.</p>'}${problems.length?`<p class="source-notice">${problems.join(' · ')}</p>`:''}`;
+  }catch(error){if(id===state.renderId&&$('#download-queue'))$('#download-queue').innerHTML=`<p class="subtle">${escape(error.message)}</p>`;}
+}
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-queue-action]');if(!button)return;
+  const item=button.closest('.download-queue-item');if(!item)return;
+  if(button.dataset.queueAction==='remove'&&!window.confirm('Remove this download from the client? Downloaded files for it are deleted.'))return;
+  const buttons=item.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
+  try{
+    const result=await api('/api/admin/downloads/queue/action',{method:'POST',body:{client:item.dataset.client,id:item.dataset.queueId,action:button.dataset.queueAction}});
+    toast(result.message);
+    if($('#download-queue'))await loadDownloadQueue(state.renderId);
+  }catch(error){toast(error.message);buttons.forEach(b=>b.disabled=false);}
+});

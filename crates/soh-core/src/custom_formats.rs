@@ -24,6 +24,341 @@ pub const SUPPORTED: &[&str] = &[
     "ReleaseTypeSpecification",
 ];
 
+/// Table for user-created custom formats. Built on first use so existing
+/// databases upgrade without a migration step.
+pub const STORE_SCHEMA: &str = "\
+CREATE TABLE IF NOT EXISTS custom_format(
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL COLLATE NOCASE,
+  application TEXT NOT NULL,
+  specifications TEXT NOT NULL,
+  created REAL NOT NULL,
+  updated REAL NOT NULL,
+  UNIQUE(name, application));";
+
+fn now_epoch() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Validate and normalize a user-supplied custom format definition.
+pub fn validate_store_item(input: &Value) -> Result<Value, String> {
+    let name = input
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|n| (1..=100).contains(&n.chars().count()))
+        .filter(|n| !n.contains(['\r', '\n', '\0']))
+        .ok_or_else(|| "Enter a custom format name of up to 100 characters.".to_string())?;
+    let application = input
+        .get("application")
+        .and_then(Value::as_str)
+        .filter(|a| ["radarr", "sonarr"].contains(a))
+        .ok_or_else(|| "Choose movies or TV & anime for this custom format.".to_string())?;
+    let specifications = input
+        .get("specifications")
+        .and_then(Value::as_array)
+        .filter(|items| (1..=256).contains(&items.len()))
+        .ok_or_else(|| "A custom format needs 1–256 conditions.".to_string())?
+        .clone();
+    let normalized_rules: Vec<Value> = specifications
+        .iter()
+        .map(|rule| {
+            let object = rule
+                .as_object()
+                .ok_or_else(|| "This custom format condition is not supported.".to_string())?;
+            let implementation = object
+                .get("implementation")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "This custom format condition is not supported.".to_string())?;
+            if !SUPPORTED.contains(&implementation) {
+                return Err("This custom format condition is not supported.".to_string());
+            }
+            let negate = object
+                .get("negate")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let required = object
+                .get("required")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let fields = object
+                .get("fields")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "This custom format condition has unsupported fields.".to_string())?
+                .clone();
+            Ok(json!({
+                "implementation": implementation,
+                "negate": negate,
+                "required": required,
+                "fields": Value::Object(fields)
+            }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    // Reuse the evaluator's strict rule validation, including regex limits.
+    validate_formats(
+        &json!([{"name": name, "score": 0, "specifications": normalized_rules}]),
+        application,
+    )?;
+    Ok(json!({
+        "name": name,
+        "application": application,
+        "specifications": normalized_rules
+    }))
+}
+
+fn store_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let specs: String = row.get(3)?;
+    Ok(json!({
+        "id": row.get::<_, i64>(0)?,
+        "name": row.get::<_, String>(1)?,
+        "application": row.get::<_, String>(2)?,
+        "specifications": serde_json::from_str::<Value>(&specs).unwrap_or_else(|_| json!([])),
+        "created": row.get::<_, f64>(4)?,
+        "updated": row.get::<_, f64>(5)?
+    }))
+}
+
+pub fn store_list(conn: &rusqlite::Connection) -> Result<Vec<Value>, String> {
+    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id,name,application,specifications,created,updated FROM custom_format ORDER BY name COLLATE NOCASE,id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], store_row)
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+pub fn store_get(conn: &rusqlite::Connection, id: i64) -> Result<Value, String> {
+    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT id,name,application,specifications,created,updated FROM custom_format WHERE id=?",
+        [id],
+        store_row,
+    )
+    .map_err(|_| "Custom format not found.".to_string())
+}
+
+pub fn store_create(conn: &rusqlite::Connection, input: &Value) -> Result<Value, String> {
+    let item = validate_store_item(input)?;
+    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM custom_format WHERE name=? COLLATE NOCASE AND application=?",
+            rusqlite::params![item["name"].as_str(), item["application"].as_str()],
+            |row| row.get(0),
+        )
+        .ok();
+    if duplicate.is_some() {
+        return Err("A custom format with this name already exists for that application.".to_string());
+    }
+    let now = now_epoch();
+    conn.execute(
+        "INSERT INTO custom_format(name,application,specifications,created,updated) VALUES(?,?,?,?,?)",
+        rusqlite::params![
+            item["name"].as_str(),
+            item["application"].as_str(),
+            item["specifications"].to_string(),
+            now,
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    store_get(conn, conn.last_insert_rowid())
+}
+
+pub fn store_update(conn: &rusqlite::Connection, id: i64, input: &Value) -> Result<Value, String> {
+    let existing = store_get(conn, id)?;
+    let mut merged = input.clone();
+    if merged.get("application").is_none() {
+        merged["application"] = existing["application"].clone();
+    }
+    let item = validate_store_item(&merged)?;
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM custom_format WHERE name=? COLLATE NOCASE AND application=? AND id<>?",
+            rusqlite::params![item["name"].as_str(), item["application"].as_str(), id],
+            |row| row.get(0),
+        )
+        .ok();
+    if duplicate.is_some() {
+        return Err("A custom format with this name already exists for that application.".to_string());
+    }
+    conn.execute(
+        "UPDATE custom_format SET name=?,application=?,specifications=?,updated=? WHERE id=?",
+        rusqlite::params![
+            item["name"].as_str(),
+            item["application"].as_str(),
+            item["specifications"].to_string(),
+            now_epoch(),
+            id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    store_get(conn, id)
+}
+
+pub fn store_delete(conn: &rusqlite::Connection, id: i64) -> Result<(), String> {
+    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    let changed = conn
+        .execute("DELETE FROM custom_format WHERE id=?", [id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("Custom format not found.".to_string());
+    }
+    // Remove the stored evaluator entry from every profile that referenced it.
+    let pattern = format!("%\"custom:{id}\"%");
+    let mut stmt = conn
+        .prepare("SELECT id,definition FROM quality_profile WHERE definition LIKE ?")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([pattern], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| e.to_string())?;
+    let prefix = format!("custom:{id}");
+    for (profile_id, text) in rows {
+        let mut definition: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        if let Some(formats) = definition.get_mut("formats").and_then(Value::as_array_mut) {
+            formats.retain(|f| f.get("id").and_then(Value::as_str) != Some(prefix.as_str()));
+        }
+        if let Some(scores) = definition
+            .get_mut("customFormatScores")
+            .and_then(Value::as_array_mut)
+        {
+            scores.retain(|s| s.get("id").and_then(Value::as_i64) != Some(id));
+        }
+        conn.execute(
+            "UPDATE quality_profile SET definition=? WHERE id=?",
+            rusqlite::params![definition.to_string(), profile_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Application a quality profile's custom formats apply to.
+pub fn profile_application(definition: &Value) -> Option<&'static str> {
+    if let Some(app) = definition.get("application").and_then(Value::as_str) {
+        return match app {
+            "radarr" => Some("radarr"),
+            "sonarr" => Some("sonarr"),
+            _ => None,
+        };
+    }
+    let media = definition
+        .get("mediaTypes")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+    if let Some(media) = media {
+        if !media.is_empty() && media.iter().all(|kind| *kind == "movie") {
+            return Some("radarr");
+        }
+        if media.iter().any(|kind| matches!(*kind, "tv" | "anime")) {
+            return Some("sonarr");
+        }
+        return None;
+    }
+    // Definitions stored without media types are judged by their quality tiers.
+    if definition.get("profile").is_some() {
+        return Some("radarr");
+    }
+    None
+}
+
+/// Replace the custom-format scores stored on a profile. `assignments` is a
+/// list of `{id, score}` rows referencing user-created custom formats. Formats
+/// imported from guides keep their own entries.
+pub fn set_profile_formats(
+    conn: &rusqlite::Connection,
+    profile_id: i64,
+    media_types: &Value,
+    assignments: &Value,
+) -> Result<Value, String> {
+    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    let raw: String = conn
+        .query_row(
+            "SELECT definition FROM quality_profile WHERE id=?",
+            [profile_id],
+            |row| row.get(0),
+        )
+        .map_err(|_| "Choose a video profile.".to_string())?;
+    let mut definition: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let derived = profile_application(&json!({
+        "application": definition.get("application").cloned().unwrap_or(Value::Null),
+        "mediaTypes": media_types
+    }))
+    .ok_or_else(|| "Custom format scores apply to video profiles only.".to_string())?;
+    let list = assignments
+        .as_array()
+        .filter(|items| items.len() <= 128)
+        .ok_or_else(|| "Choose custom format scores for this profile.".to_string())?;
+    let mut kept: Vec<Value> = definition
+        .get("formats")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|f| {
+                    !f.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| id.starts_with("custom:"))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut scores = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in list {
+        let id = row
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+            .ok_or_else(|| "Choose a custom format.".to_string())?;
+        if !seen.insert(id) {
+            return Err("A custom format has more than one score on this profile.".to_string());
+        }
+        let score = row
+            .get("score")
+            .and_then(Value::as_i64)
+            .filter(|s| (-1_000_000..=1_000_000).contains(s))
+            .ok_or_else(|| "A custom format needs a bounded explicit score.".to_string())?;
+        let format = store_get(conn, id)?;
+        if format["application"].as_str() != Some(derived) {
+            return Err("This custom format applies to a different media type.".to_string());
+        }
+        kept.push(json!({
+            "id": format!("custom:{id}"),
+            "name": format["name"],
+            "score": score,
+            "specifications": format["specifications"]
+        }));
+        scores.push(json!({"id": id, "name": format["name"], "score": score}));
+    }
+    validate_formats(&Value::Array(kept.clone()), derived)?;
+    let object = definition
+        .as_object_mut()
+        .ok_or_else(|| "The selected video profile is unavailable.".to_string())?;
+    object.insert("formats".into(), Value::Array(kept));
+    object.insert("customFormatScores".into(), Value::Array(scores));
+    if object.get("application").is_none() {
+        object.insert("application".into(), json!(derived));
+    }
+    conn.execute(
+        "UPDATE quality_profile SET definition=? WHERE id=?",
+        rusqlite::params![definition.to_string(), profile_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(definition)
+}
+
 pub const REGEX_TYPES: &[&str] = &[
     "ReleaseTitleSpecification",
     "ReleaseGroupSpecification",
@@ -616,5 +951,54 @@ mod tests {
         // Missing language tags never silently score: evaluation is unavailable.
         let err = evaluate(&definition(), &json!({"title": "Movie.2020.1080p.BluRay.x264-GRP"}), &item, 0.08).unwrap_err();
         assert_eq!(err, "Language tags required by this guide profile are not confirmed.");
+    }
+
+    #[test]
+    fn custom_format_store_crud_and_profile_scoring() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE quality_profile(id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE,
+               name TEXT NOT NULL, description TEXT NOT NULL, media_types TEXT NOT NULL,
+               definition TEXT NOT NULL);
+             INSERT INTO quality_profile VALUES(1,'gather:movie-balanced','4K Balanced','', '[\"movie\"]', '{\"preferredResolution\":2160}');",
+        )
+        .unwrap();
+        let rule = json!({
+            "implementation": "ReleaseTitleSpecification", "negate": false, "required": false,
+            "fields": {"value": "(?i)\\bx265\\b"}
+        });
+        let created = store_create(&conn, &json!({"name": "x265", "application": "radarr", "specifications": [rule]})).unwrap();
+        let id = created["id"].as_i64().unwrap();
+        assert_eq!(created["specifications"][0]["implementation"], "ReleaseTitleSpecification");
+        // Duplicate names for the same application are refused.
+        assert!(store_create(&conn, &json!({"name": "x265", "application": "radarr", "specifications": [rule]})).is_err());
+        // Unsupported rules are refused by the shared validator.
+        assert!(store_create(&conn, &json!({"name": "bad", "application": "radarr",
+            "specifications": [{"implementation": "NopeSpecification", "negate": false, "required": false, "fields": {"value": 1}}]})).is_err());
+
+        // Assign to the native movie profile; the stored evaluator entry is materialized.
+        let definition = set_profile_formats(&conn, 1, &json!(["movie"]), &json!([{"id": id, "score": 25}])).unwrap();
+        assert_eq!(definition["formats"][0]["id"], json!(format!("custom:{id}")));
+        assert_eq!(definition["formats"][0]["score"], json!(25));
+        assert_eq!(definition["application"], json!("radarr"));
+        assert_eq!(definition["customFormatScores"][0]["name"], json!("x265"));
+        // A TV format cannot be scored on a movie profile.
+        let tv = store_create(&conn, &json!({"name": "x265 tv", "application": "sonarr", "specifications": [rule]})).unwrap();
+        assert!(set_profile_formats(&conn, 1, &json!(["movie"]), &json!([{"id": tv["id"], "score": 5}])).is_err());
+
+        // Update keeps the id and changes the stored rules.
+        let renamed = store_update(&conn, id, &json!({"name": "x265 encode", "specifications": [{
+            "implementation": "ReleaseTitleSpecification", "negate": false, "required": false,
+            "fields": {"value": "(?i)\\bhevc\\b"}}]})).unwrap();
+        assert_eq!(renamed["name"], json!("x265 encode"));
+        assert_eq!(store_list(&conn).unwrap().len(), 2);
+
+        // Deleting removes profile references too.
+        store_delete(&conn, id).unwrap();
+        let raw: String = conn.query_row("SELECT definition FROM quality_profile WHERE id=1", [], |r| r.get(0)).unwrap();
+        let after: Value = serde_json::from_str(&raw).unwrap();
+        assert!(after["formats"].as_array().unwrap().is_empty());
+        assert!(after["customFormatScores"].as_array().unwrap().is_empty());
+        assert!(store_delete(&conn, id).is_err());
     }
 }

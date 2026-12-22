@@ -204,6 +204,30 @@ fn candidate_cmp(a: &Candidate, b: &Candidate, hearing: Hearing) -> Ordering {
         ))
 }
 
+/// Converts provider-shaped JSON rows into typed candidates.
+/// Rows missing required provider fields are ignored rather than failing the search.
+pub fn candidates_from_rows(rows: &[Value]) -> Vec<Candidate> {
+    rows.iter()
+        .take(MAX_CANDIDATES)
+        .filter_map(|row| serde_json::from_value::<Candidate>(row.clone()).ok())
+        .collect()
+}
+
+/// Applies the same deterministic ordering, de-duplication and cap used by
+/// provider searches to candidates gathered outside the provider trait.
+pub fn rank_candidates(
+    candidates: Vec<Candidate>,
+    policy: &SubtitlePolicy,
+) -> Result<Vec<Candidate>, SubtitleError> {
+    validate_policy(policy)?;
+    let mut rows = candidates;
+    rows.sort_by(|a, b| candidate_cmp(a, b, policy.hearing));
+    let mut seen = HashSet::new();
+    rows.retain(|row| seen.insert(release_key(row)));
+    rows.truncate(MAX_CANDIDATES);
+    Ok(rows)
+}
+
 pub fn select_automatic(candidates: &[Candidate]) -> Option<&Candidate> {
     candidates.iter().find(|candidate| candidate.exact)
 }

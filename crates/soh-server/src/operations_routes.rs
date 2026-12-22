@@ -221,7 +221,7 @@ pub async fn inventory_status(
     }
     let db = state.db.clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -255,7 +255,7 @@ pub async fn recycle_list(
     let db = state.db.clone();
     let config = (*state.config).clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };
@@ -281,7 +281,7 @@ pub async fn recycle_policy(
     let db = state.db.clone();
     let config = (*state.config).clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         match recycle_bin(&conn, &config).and_then(|bin| bin.set_policy(&user, &body)) {
             Ok(policy) => Json(json!({
                 "retentionDays": policy.retention_days,
@@ -331,7 +331,7 @@ pub async fn recycle_operation(
     let db = state.db.clone();
     let config = (*state.config).clone();
     blocking(move || {
-        let conn = match db.read() {
+        let conn = match db.lock_writer() {
             Ok(conn) => conn,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         };

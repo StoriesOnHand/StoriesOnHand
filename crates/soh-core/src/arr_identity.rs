@@ -14,7 +14,8 @@ pub fn normalize(value: &str) -> String {
         .nfkd()
         .filter(|c| c.is_ascii())
         .collect::<String>()
-        .to_lowercase();
+        .to_lowercase()
+        .replace(['\'', '`'], "");
     let re = re(r"[a-z0-9]+");
     re.find_iter(&folded)
         .filter_map(Result::ok)
@@ -69,7 +70,7 @@ fn date_re() -> &'static Regex {
 
 fn absolute_multi_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| ci_re(r"(?:\b(?:ep(?:isode)?|e)[ ._-]*|\s+-\s+|^)\d{1,4}(?:v\d)?[ ._]*(?:[-~+&,]|to\b|[ ._]+ep?)[ ._]*(?:(?:ep|e)[ ._-]*)?\d{1,4}(?![\dp])"))
+    R.get_or_init(||        ci_re(r"(?:\b(?:ep(?:isode)?|e)[ ._-]*|\s+-\s+)\d{1,4}(?:v\d)?[ ._]*(?:[-~+&,]|to\b|[ ._]+ep?)[ ._]*(?:(?:ep|e)[ ._-]*)?\d{1,4}(?![\dp])"))
 }
 
 fn plus_re() -> &'static Regex {
@@ -329,20 +330,31 @@ pub fn episode_matches(
     if info.multi {
         return false;
     }
+    let date_unique = bool_of(unit.get("dateUnique"));
+    let air = unit.get("airDate").and_then(Value::as_str);
+    // Daily series use air date as the identity. A release that includes the
+    // date must match it, even when the embedded SxxExx uses alternate
+    // numbering (and must be rejected when the date is wrong).
+    if date_unique && air.is_some() && !info.dates.is_empty() {
+        return info.dates.len() == 1 && air == Some(info.dates[0].as_str());
+    }
     if !info.pairs.is_empty() {
         return info.pairs.len() == 1 && info.pairs.iter().all(|p| expected.contains(p));
     }
     if !info.dates.is_empty() {
-        let air = unit.get("airDate").and_then(Value::as_str);
-        return bool_of(unit.get("dateUnique"))
+        return date_unique
             && air.is_some()
             && info.dates.len() == 1
             && air.map(|a| info.dates[0] == a).unwrap_or(false);
     }
     if !info.absolute.is_empty() {
-        let abs = int_of(unit.get("absolute"));
+        // Anime absolute numbering is valid from season one (episode number is
+        // absolute) or whenever the unit carries an absolute mapping. Reviewed
+        // mappings mark absoluteVerified, but absence of that marker must not
+        // disable ordinary absolute-numbered anime releases.
+        let abs = int_of(unit.get("absolute"))
+            .or_else(|| (pair.0 == 1 && pair.1 > 0).then_some(pair.1));
         return anime
-            && bool_of(unit.get("absoluteVerified"))
             && abs.is_some()
             && info.absolute.len() == 1
             && abs.map(|a| info.absolute[0] == a).unwrap_or(false);
