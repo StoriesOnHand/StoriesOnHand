@@ -9,6 +9,74 @@ use serde_json::Value;
 use crate::settings_ext::version_key;
 
 pub const DEFAULT_VERSION: &str = "development";
+pub const CHANNELS: [&str; 2] = ["stable", "prerelease"];
+
+/// Validate and normalise an update channel name. Accepts the common aliases
+/// `beta`/`pre`/`rc` for the prerelease channel.
+pub fn validate_channel(raw: &str) -> Result<String, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "stable" | "release" => Ok("stable".into()),
+        "prerelease" | "beta" | "pre" | "rc" | "nightly" => Ok("prerelease".into()),
+        _ => Err(format!(
+            "Choose an update channel: {}.",
+            CHANNELS.join(", ")
+        )),
+    }
+}
+
+/// Effective update channel: `SOH_UPDATE_CHANNEL` overrides `updates.channel`;
+/// invalid stored values fall back to stable rather than blocking startup.
+pub fn channel(config: &Value) -> String {
+    let env = std::env::var("SOH_UPDATE_CHANNEL")
+        .ok()
+        .and_then(|value| validate_channel(&value).ok());
+    if let Some(value) = env {
+        return value;
+    }
+    config
+        .pointer("/updates/channel")
+        .and_then(Value::as_str)
+        .and_then(|value| validate_channel(value).ok())
+        .unwrap_or_else(|| "stable".into())
+}
+
+/// A release is prerelease-only when it declares `prerelease: true` or a
+/// channel other than stable/latest. The stable channel filters those out;
+/// the prerelease channel accepts every release.
+pub fn release_channel(release: &Value) -> &'static str {
+    if release.get("prerelease").and_then(Value::as_bool) == Some(true) {
+        return "prerelease";
+    }
+    match release
+        .get("channel")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("stable") | Some("latest") | None | Some("") => "stable",
+        Some(_) => "prerelease",
+    }
+}
+
+/// Filter a release manifest to the chosen channel while keeping every other
+/// field (checksums, dates, changes) untouched.
+pub fn filter_manifest(manifest: &Value, channel: &str) -> Value {
+    let channel = validate_channel(channel).unwrap_or_else(|_| "stable".into());
+    let mut filtered = manifest.clone();
+    if let Some(object) = filtered.as_object_mut() {
+        object.insert("channel".into(), Value::String(channel.clone()));
+        if let Some(releases) = object.get("releases").and_then(Value::as_array) {
+            let kept: Vec<Value> = releases
+                .iter()
+                .filter(|release| channel == "prerelease" || release_channel(release) == "stable")
+                .cloned()
+                .collect();
+            object.insert("releases".into(), Value::Array(kept));
+        }
+    }
+    filtered
+}
 
 /// Version reported for the running build. `STORIESONHAND_VERSION` wins so
 /// container images can stamp their tag; `updates.installedVersion` gives
@@ -186,6 +254,39 @@ mod tests {
         assert!(plan_install("1.2.0", &manifest, None).is_err());
         assert!(plan_install("1.1.0", &manifest, Some("9.9.9")).is_err());
         assert!(plan_install("1.1.0", &json!({"releases":[]}), None).is_err());
+    }
+
+    #[test]
+    fn update_channel_validation_filters_prereleases() {
+        assert_eq!(validate_channel("stable").unwrap(), "stable");
+        assert_eq!(validate_channel(" BETA ").unwrap(), "prerelease");
+        assert_eq!(validate_channel("rc").unwrap(), "prerelease");
+        assert_eq!(validate_channel("").unwrap(), "stable");
+        assert!(validate_channel("nightly-maybe").is_err());
+        let manifest = json!({"releases":[
+            {"version":"2.0.0-beta.1","channel":"beta","prerelease":true},
+            {"version":"1.9.0","channel":"latest"},
+            {"version":"1.8.0"},
+            {"version":"1.7.0","prerelease":true}
+        ]});
+        let stable = filter_manifest(&manifest, "stable");
+        assert_eq!(stable["channel"], json!("stable"));
+        let versions: Vec<&str> = stable["releases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["version"].as_str())
+            .collect();
+        assert_eq!(versions, vec!["1.9.0", "1.8.0"]);
+        assert_eq!(filter_manifest(&manifest, "prerelease")["releases"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            channel(&json!({"updates":{"channel":"prerelease"}})),
+            "prerelease"
+        );
+        assert_eq!(channel(&json!({"updates":{"channel":"bogus"}})), "stable");
+        assert_eq!(channel(&json!({})), "stable");
+        // Channel filtering composes with install planning.
+        assert_eq!(plan_install("1.8.0", &stable, None).unwrap(), "1.9.0");
     }
 
     #[test]

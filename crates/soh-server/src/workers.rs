@@ -980,10 +980,12 @@ fn tick_updates(config: &Config, db: &Db) -> Result<String, String> {
     let manifest =
         soh_core::settings_ext::parse_update_response(status, encoding.as_deref(), &bytes)
             .map_err(|e| e.to_string())?;
+    let channel = soh_core::updates::channel(&config.raw);
+    let manifest = soh_core::updates::filter_manifest(&manifest, &channel);
     let installed = soh_core::updates::installed_version(&config.raw);
     let mut state = soh_core::settings_ext::UpdateState::new(
         installed,
-        json!({"channel":"latest","releases":[]}),
+        json!({"channel": channel, "releases": []}),
     );
     let manifest_text = manifest.to_string();
     state.record_success(manifest, now().to_string());

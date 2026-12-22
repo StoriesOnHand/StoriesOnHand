@@ -1124,7 +1124,7 @@ pub fn fetch_calibre_inventory(
                 }
             }
         }
-        details.insert(book.id,json!({"title":book.title.trim(),"authors":book.authors.into_iter().take(100).map(|v|v.replace('|',",")).collect::<Vec<_>>(),"isbn":codes,"kind":"book","refs":[],"source":"calibre"}));
+        details.insert(book.id,json!({"title":book.title.trim(),"authors":book.authors.into_iter().take(100).map(|v|v.replace('|',",")).collect::<Vec<_>>(),"isbn":codes,"kind":"book","refs":[],"source":"calibre","calibreId":book.id}));
     }
     let mut out = vec![];
     for (path, owner) in owners {
@@ -1144,6 +1144,8 @@ pub struct CalibreWriteCall {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Value,
+    /// When present the request carries raw cover image bytes instead of JSON.
+    pub cover: Option<Vec<u8>>,
 }
 
 pub trait CalibreWriteTransport {
@@ -1168,11 +1170,15 @@ impl CalibreWriteTransport for HttpCalibreWriteTransport {
         for (name, value) in &call.headers {
             request = request.set(name, value);
         }
-        let body = call.body.to_string();
-        match request
-            .set("Content-Type", "application/json")
-            .send_string(&body)
-        {
+        let response = match &call.cover {
+            Some(bytes) => request
+                .set("Content-Type", "image/jpeg")
+                .send_bytes(bytes),
+            None => request
+                .set("Content-Type", "application/json")
+                .send_string(&call.body.to_string()),
+        };
+        match response {
             Ok(response) => Ok(response.status()),
             Err(ureq::Error::Status(status, _)) => Ok(status),
             Err(_) => Err(unavailable("Calibre could not be reached.")),
@@ -1297,6 +1303,7 @@ pub fn push_calibre_metadata(
         url: format!("{base}/ajax/books/{book_id}"),
         headers,
         body: payload,
+        cover: None,
     };
     let status = transport.send(&call)?;
     if !(200..300).contains(&status) {
@@ -1309,6 +1316,66 @@ pub fn push_calibre_metadata(
         "calibreId": book_id,
         "status": status,
         "message": "Metadata sent to Calibre."
+    }))
+}
+
+/// Push cover image bytes to a Calibre Content Server book record using the
+/// modern `/cdb/set-cover/{id}` endpoint. The image must be JPEG or PNG and at
+/// most 5 MB; the caller supplies bytes so automatic fetches stay bounded.
+pub fn push_calibre_cover(
+    transport: &dyn CalibreWriteTransport,
+    base: &str,
+    token: &str,
+    book_id: i64,
+    bytes: &[u8],
+) -> Result<Value, TypedError> {
+    if book_id < 1 {
+        return Err(invalid("Enter a positive Calibre book id."));
+    }
+    let base = base.trim().trim_end_matches('/');
+    let parsed = url::Url::parse(base).map_err(|_| invalid("Enter a valid Calibre server URL."))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(invalid("Enter a valid Calibre server URL."));
+    }
+    let token = token.trim();
+    if token.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | b'\0')) {
+        return Err(invalid("The Calibre token is invalid."));
+    }
+    if bytes.is_empty() {
+        return Err(invalid("The cover image is empty."));
+    }
+    if bytes.len() > 5 * 1024 * 1024 {
+        return Err(invalid("The cover image is larger than 5 MB."));
+    }
+    let is_jpeg = bytes.starts_with(&[0xFF, 0xD8]);
+    let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G']);
+    if !is_jpeg && !is_png {
+        return Err(invalid("Covers must be JPEG or PNG images."));
+    }
+    let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
+    if !token.is_empty() {
+        headers.push(("X-Calibre-Token".to_string(), token.to_string()));
+        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+    }
+    let call = CalibreWriteCall {
+        method: "POST",
+        url: format!("{base}/cdb/set-cover/{book_id}"),
+        headers,
+        body: Value::Null,
+        cover: Some(bytes.to_vec()),
+    };
+    let status = transport.send(&call)?;
+    if !(200..300).contains(&status) {
+        return Err(unavailable(&format!(
+            "Calibre rejected the cover update (HTTP {status})."
+        )));
+    }
+    Ok(json!({
+        "ok": true,
+        "calibreId": book_id,
+        "status": status,
+        "coverBytes": bytes.len(),
+        "message": "Cover sent to Calibre."
     }))
 }
 
@@ -1879,6 +1946,27 @@ mod tests {
             status: 500,
         };
         assert!(push_calibre_metadata(&failing, "http://calibre.local", "t", 7, &item).is_err());
+
+        // Cover sync posts raw JPEG bytes to the modern set-cover endpoint.
+        let cover_fixture = CalibreWriteFixture {
+            calls: Mutex::new(vec![]),
+            status: 200,
+        };
+        let jpeg = b"\xFF\xD8\xFF\xE0cover-bytes";
+        let result = push_calibre_cover(&cover_fixture, "http://calibre.local:8080/", "secret-token", 7, jpeg).unwrap();
+        assert_eq!(result["coverBytes"], json!(jpeg.len()));
+        let calls = cover_fixture.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let call = &calls[0];
+        assert_eq!(call.method, "POST");
+        assert_eq!(call.url, "http://calibre.local:8080/cdb/set-cover/7");
+        assert_eq!(call.cover.as_deref(), Some(jpeg.as_slice()));
+        assert!(call.headers.iter().any(|(name, value)| name == "X-Calibre-Token" && value == "secret-token"));
+        drop(calls);
+        assert!(push_calibre_cover(&cover_fixture, "http://calibre.local", "t", 0, jpeg).is_err());
+        assert!(push_calibre_cover(&cover_fixture, "http://calibre.local", "t", 7, b"").is_err());
+        assert!(push_calibre_cover(&cover_fixture, "http://calibre.local", "t", 7, b"not-an-image").is_err());
+        assert!(push_calibre_cover(&failing, "http://calibre.local", "t", 7, jpeg).is_err());
     }
     #[test]
     fn reading_route_handlers_validate_shape_and_delegate() {

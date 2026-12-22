@@ -240,7 +240,9 @@ pub fn default_controls() -> Value {
         "seedRatio": 0.0,
         "preferredProtocol": "",
         "usenetClient": "",
-        "torrentClient": ""
+        "torrentClient": "",
+        "usenetClientOrder": ["sabnzbd", "nzbget"],
+        "torrentClientOrder": ["qbittorrent", "transmission", "deluge", "rtorrent"]
     })
 }
 
@@ -322,6 +324,38 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
         &["", "qbittorrent", "transmission", "deluge", "rtorrent"],
         "Choose qBittorrent, Transmission, Deluge, rTorrent or automatic for torrent downloads."
     )?);
+    let order = |key: &str, allowed: &[&str], message: &str| -> Result<Value, String> {
+        let Some(value) = value.get(key) else {
+            return Ok(defaults[key].clone());
+        };
+        if value.is_null() {
+            return Ok(defaults[key].clone());
+        }
+        let rows = value
+            .as_array()
+            .ok_or_else(|| message.to_string())?;
+        let mut out: Vec<String> = Vec::new();
+        for row in rows {
+            let Some(raw) = row.as_str() else {
+                return Err(message.to_string());
+            };
+            if !allowed.contains(&raw) || out.iter().any(|existing| existing == raw) {
+                return Err(message.to_string());
+            }
+            out.push(raw.to_string());
+        }
+        Ok(json!(out))
+    };
+    out["usenetClientOrder"] = order(
+        "usenetClientOrder",
+        &["sabnzbd", "nzbget"],
+        "Order the Usenet clients using SABnzbd and NZBGet once each.",
+    )?;
+    out["torrentClientOrder"] = order(
+        "torrentClientOrder",
+        &["qbittorrent", "transmission", "deluge", "rtorrent"],
+        "Order the torrent clients using qBittorrent, Transmission, Deluge and rTorrent once each.",
+    )?;
     Ok(out)
 }
 
@@ -333,54 +367,71 @@ pub fn client_configured_key(config: &Value, key: &str) -> bool {
         .is_some_and(|value| !value.trim().is_empty())
 }
 
-/// Choose the Usenet client for a submission, honouring an explicit control
-/// when that client is connected and otherwise preferring SABnzbd then NZBGet.
-pub fn usenet_client(config: &Value, controls: &Value) -> Option<&'static str> {
-    let preferred = controls
-        .get("usenetClient")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if matches!(preferred, "sabnzbd" | "nzbget") && client_configured_key(config, preferred) {
-        return Some(if preferred == "nzbget" { "nzbget" } else { "sabnzbd" });
-    }
-    if client_configured_key(config, "sabnzbd") {
-        Some("sabnzbd")
-    } else if client_configured_key(config, "nzbget") {
-        Some("nzbget")
-    } else {
-        None
+fn add_client(out: &mut Vec<&'static str>, config: &Value, name: &str) {
+    let client = match name {
+        "sabnzbd" => "sabnzbd",
+        "nzbget" => "nzbget",
+        "qbittorrent" => "qbittorrent",
+        "transmission" => "transmission",
+        "deluge" => "deluge",
+        "rtorrent" => "rtorrent",
+        _ => return,
+    };
+    if !out.contains(&client) && client_configured_key(config, client) {
+        out.push(client);
     }
 }
 
+/// Connected Usenet clients in priority order: the explicit client first,
+/// then the administrator's `usenetClientOrder`, then the built-in defaults.
+pub fn usenet_clients(config: &Value, controls: &Value) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if let Some(explicit) = controls.get("usenetClient").and_then(Value::as_str) {
+        add_client(&mut out, config, explicit);
+    }
+    if let Some(rows) = controls.get("usenetClientOrder").and_then(Value::as_array) {
+        for row in rows {
+            if let Some(name) = row.as_str() {
+                add_client(&mut out, config, name);
+            }
+        }
+    }
+    for name in ["sabnzbd", "nzbget"] {
+        add_client(&mut out, config, name);
+    }
+    out
+}
+
+/// Choose the Usenet client for a submission, honouring an explicit control
+/// and the configured same-protocol priority order.
+pub fn usenet_client(config: &Value, controls: &Value) -> Option<&'static str> {
+    usenet_clients(config, controls).into_iter().next()
+}
+
+/// Connected torrent clients in priority order: the explicit client first,
+/// then the administrator's `torrentClientOrder`, then built-in defaults.
+pub fn torrent_clients(config: &Value, controls: &Value) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if let Some(explicit) = controls.get("torrentClient").and_then(Value::as_str) {
+        add_client(&mut out, config, explicit);
+    }
+    if let Some(rows) = controls.get("torrentClientOrder").and_then(Value::as_array) {
+        for row in rows {
+            if let Some(name) = row.as_str() {
+                add_client(&mut out, config, name);
+            }
+        }
+    }
+    for name in ["qbittorrent", "transmission", "deluge", "rtorrent"] {
+        add_client(&mut out, config, name);
+    }
+    out
+}
+
 /// Choose the torrent client for a submission, honouring an explicit control
-/// when that client is connected and otherwise preferring qBittorrent then
-/// Transmission.
+/// and the configured same-protocol priority order.
 pub fn torrent_client(config: &Value, controls: &Value) -> Option<&'static str> {
-    let preferred = controls
-        .get("torrentClient")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if matches!(preferred, "qbittorrent" | "transmission" | "deluge" | "rtorrent")
-        && client_configured_key(config, preferred)
-    {
-        return Some(match preferred {
-            "transmission" => "transmission",
-            "deluge" => "deluge",
-            "rtorrent" => "rtorrent",
-            _ => "qbittorrent",
-        });
-    }
-    if client_configured_key(config, "qbittorrent") {
-        Some("qbittorrent")
-    } else if client_configured_key(config, "transmission") {
-        Some("transmission")
-    } else if client_configured_key(config, "deluge") {
-        Some("deluge")
-    } else if client_configured_key(config, "rtorrent") {
-        Some("rtorrent")
-    } else {
-        None
-    }
+    torrent_clients(config, controls).into_iter().next()
 }
 
 fn basic_auth(cfg: &Value) -> Option<String> {
@@ -2344,12 +2395,22 @@ mod control_tests {
                 "seedRatio": 0.0,
                 "preferredProtocol": "",
                 "usenetClient": "",
-                "torrentClient": ""
+                "torrentClient": "",
+                "usenetClientOrder": ["sabnzbd", "nzbget"],
+                "torrentClientOrder": ["qbittorrent", "transmission", "deluge", "rtorrent"]
             })
         );
         assert_eq!(validate_controls(&json!({})).unwrap(), default_controls());
         assert!(validate_controls(&json!({"usenetClient": "transmission"})).is_err());
         assert!(validate_controls(&json!({"torrentClient": "nzbget"})).is_err());
+        assert!(validate_controls(&json!({"torrentClientOrder": ["qbit"]})).is_err());
+        assert!(validate_controls(&json!({"torrentClientOrder": ["deluge", "deluge"]})).is_err());
+        assert!(validate_controls(&json!({"usenetClientOrder": "nzbget"})).is_err());
+        assert_eq!(
+            validate_controls(&json!({"usenetClientOrder": ["nzbget", "sabnzbd"]})).unwrap()
+                ["usenetClientOrder"],
+            json!(["nzbget", "sabnzbd"])
+        );
         assert_eq!(
             validate_controls(&json!({"usenetClient": "nzbget", "torrentClient": "transmission"})).unwrap()
                 ["torrentClient"],
@@ -2397,12 +2458,65 @@ mod control_tests {
                 "seedRatio": 0.0,
                 "preferredProtocol": "",
                 "usenetClient": "",
-                "torrentClient": ""
+                "torrentClient": "",
+                "usenetClientOrder": ["sabnzbd", "nzbget"],
+                "torrentClientOrder": ["qbittorrent", "transmission", "deluge", "rtorrent"]
             })
         );
         conn.execute("UPDATE engine_setting SET value='{\"sabCategory\":\"bad/cat\"}' WHERE key='download-controls'", []).unwrap();
         // Corrupt or invalid stored settings fall back to safe defaults.
         assert_eq!(download_controls(&conn), default_controls());
+    }
+
+    #[test]
+    fn same_protocol_client_priority_order_is_honoured() {
+        let config = json!({
+            "download_clients": {
+                "sabnzbd": {"url": "http://sab.test"},
+                "nzbget": {"url": "http://nzbget.test"},
+                "qbittorrent": {"url": "http://qb.test"},
+                "transmission": {"url": "http://tr.test"},
+                "deluge": {"url": "http://deluge.test"}
+            }
+        });
+        // Built-in order wins when no explicit client/order is configured.
+        assert_eq!(
+            usenet_clients(&config, &default_controls()),
+            vec!["sabnzbd", "nzbget"]
+        );
+        assert_eq!(
+            torrent_clients(&config, &default_controls()),
+            vec!["qbittorrent", "transmission", "deluge"]
+        );
+        let ordered = validate_controls(&json!({
+            "usenetClientOrder": ["nzbget", "sabnzbd"],
+            "torrentClientOrder": ["deluge", "transmission", "qbittorrent"]
+        }))
+        .unwrap();
+        assert_eq!(usenet_client(&config, &ordered), Some("nzbget"));
+        assert_eq!(usenet_clients(&config, &ordered), vec!["nzbget", "sabnzbd"]);
+        assert_eq!(torrent_client(&config, &ordered), Some("deluge"));
+        assert_eq!(
+            torrent_clients(&config, &ordered),
+            vec!["deluge", "transmission", "qbittorrent"]
+        );
+        // An explicit single-client selection still outranks the order list,
+        // and disconnected clients are skipped rather than chosen.
+        let explicit = validate_controls(&json!({
+            "torrentClient": "transmission",
+            "torrentClientOrder": ["deluge", "qbittorrent"]
+        }))
+        .unwrap();
+        assert_eq!(torrent_client(&config, &explicit), Some("transmission"));
+        let missing = json!({"download_clients": {"deluge": {"url": "http://deluge.test"}}});
+        assert_eq!(
+            torrent_client(&missing, &ordered),
+            Some("deluge")
+        );
+        assert_eq!(torrent_client(&missing, &explicit), Some("deluge"));
+        let none = json!({"download_clients": {}});
+        assert_eq!(usenet_client(&none, &ordered), None);
+        assert_eq!(torrent_clients(&none, &ordered), Vec::<&str>::new());
     }
 
     #[test]

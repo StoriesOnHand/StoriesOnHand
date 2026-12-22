@@ -131,3 +131,24 @@ Parsed the refreshed `parity-matrix.md` Feature matrix independently:
 Remaining open rows: Calibre integration, metadata consumers (auto artwork), embedded metadata tags (EPUB only), client priority, hardlinks on import, import permissions, subtitle translation breadth, incoming webhooks, updates (no channel selector/helper), PostgreSQL (out of scope). Owner/environment blockers are listed in `parity-matrix.md` → "Remaining gaps and owner blockers".
 
 **No production change, no deploy, no sudo.** This pass used read-only HTTP requests and local tests only.
+
+## Final gap-closure pass (code + tests, 2026-12-22)
+
+No deployment followed this pass. Matrix calls refreshed against the code:
+
+| metric | value |
+|---|---|
+| rows | 127 |
+| full | 99 |
+| partial | 3 |
+| none | 1 |
+| N-A | 24 |
+| scored rows | 103 |
+| weighted parity | 98% |
+| full-only parity | 96% |
+
+`cargo test --workspace` → **exit 0**, 50 test binaries + 2 doc-test groups, **653 passed, 0 failed, 1 ignored**. A first parallel-load run saw `rtorrent_call_parses_xml_values` time out; it passed standalone and the clean full rerun was green.
+
+Closed in this pass: incoming webhooks (secret-hashed, rotatable, audited, admin routes + inbound route test), automatic artwork download on acquisition import (bounded, best-effort notices), hardlink + permission bits on acquisition import (copy fallback notice; same-inode test), same-protocol client priority order (`usenetClientOrder`/`torrentClientOrder`), Calibre cover push (`coverBase64` → `/cdb/set-cover/{id}`), native Gemini + Google Cloud Translation v2 providers, and update channel validation/filtering (`stable`/`prerelease`).
+
+Still open: Calibre automatic retag-on-import, embedded tags outside EPUB (MOBI/AZW3), import ownership/group (mode bits are applied), PostgreSQL (out of scope). Live external services remain fixture-only/unconfigured: Deluge/rTorrent, translation and subtitle providers, update install helper.

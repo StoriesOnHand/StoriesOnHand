@@ -352,7 +352,8 @@ pub async fn import_metadata_settings(
             "settings": soh_core::import_metadata::load(&conn),
             "defaults": soh_core::import_metadata::defaults(),
             "players": soh_core::import_metadata::PLAYERS,
-            "sidecarKinds": soh_core::import_metadata::SIDECAR_KINDS
+            "sidecarKinds": soh_core::import_metadata::SIDECAR_KINDS,
+            "linkModes": soh_core::import_metadata::LINK_MODES
         }))
         .into_response()
     })
@@ -475,6 +476,10 @@ pub async fn calibre_write_back(
             "Choose a reading item, a positive Calibre book id and the Calibre server URL.",
         );
     }
+    let cover = match decode_image(&body, "coverBase64") {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Response {
         let item = {
@@ -510,7 +515,28 @@ pub async fn calibre_write_back(
             calibre_id,
             &item,
         ) {
-            Ok(result) => (StatusCode::OK, Json(result)).into_response(),
+            Ok(result) => {
+                let mut response = result;
+                if let Some(bytes) = cover.as_deref() {
+                    match soh_core::provider_integrations::push_calibre_cover(
+                        &HttpCalibreWriteTransport,
+                        &server_url,
+                        &token,
+                        calibre_id,
+                        bytes,
+                    ) {
+                        Ok(cover_result) => {
+                            response["cover"] = cover_result;
+                        }
+                        Err(error) => {
+                            let status = StatusCode::from_u16(error.status())
+                                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                            return json_error(status, error.message());
+                        }
+                    }
+                }
+                (StatusCode::OK, Json(response)).into_response()
+            }
             Err(error) => {
                 let status = StatusCode::from_u16(error.status())
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

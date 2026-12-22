@@ -1522,14 +1522,14 @@ pub async fn translation_languages(
         Err(response) => return response,
     };
     let requested = query.get("provider").map(String::as_str).unwrap_or("");
-    if requested == "openai" {
-        let Some(settings) = translation_settings(&state, "openai").await else {
+    if matches!(requested, "openai" | "gemini" | "google") {
+        let Some(settings) = translation_settings(&state, requested).await else {
             return Json(json!({"configured":false,"connection":Value::Null,"languages":[]})).into_response();
         };
         let secret = state.config.session_secret.clone();
         return Json(json!({
             "configured": true,
-            "provider": "openai",
+            "provider": requested,
             "connection": translator_proof(&secret, actor.id, &settings),
             "languages": static_translation_languages()
         }))
@@ -1537,15 +1537,17 @@ pub async fn translation_languages(
     }
     let Some(settings) = translation_settings(&state, "libretranslate").await else {
         if requested.is_empty() {
-            if let Some(settings) = translation_settings(&state, "openai").await {
-                let secret = state.config.session_secret.clone();
-                return Json(json!({
-                    "configured": true,
-                    "provider": "openai",
-                    "connection": translator_proof(&secret, actor.id, &settings),
-                    "languages": static_translation_languages()
-                }))
-                .into_response();
+            for provider in ["openai", "gemini", "google"] {
+                if let Some(settings) = translation_settings(&state, provider).await {
+                    let secret = state.config.session_secret.clone();
+                    return Json(json!({
+                        "configured": true,
+                        "provider": provider,
+                        "connection": translator_proof(&secret, actor.id, &settings),
+                        "languages": static_translation_languages()
+                    }))
+                    .into_response();
+                }
             }
         }
         return Json(json!({"configured":false,"connection":Value::Null,"languages":[]})).into_response();
@@ -1633,10 +1635,10 @@ pub async fn translate_subtitles(
         .map(str::trim)
         .unwrap_or("");
     let provider = if !requested.is_empty() {
-        if !matches!(requested, "libretranslate" | "openai") {
+        if !matches!(requested, "libretranslate" | "openai" | "gemini" | "google") {
             return json_error(
                 StatusCode::BAD_REQUEST,
-                "Choose LibreTranslate or an OpenAI-compatible translator.",
+                "Choose LibreTranslate, an OpenAI-compatible translator, Gemini or Google Translate.",
             );
         }
         requested.to_string()
@@ -1644,6 +1646,10 @@ pub async fn translate_subtitles(
         "libretranslate".to_string()
     } else if translation_settings(&state, "openai").await.is_some() {
         "openai".to_string()
+    } else if translation_settings(&state, "gemini").await.is_some() {
+        "gemini".to_string()
+    } else if translation_settings(&state, "google").await.is_some() {
+        "google".to_string()
     } else {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1693,15 +1699,29 @@ pub async fn translate_subtitles(
         .map(str::to_string);
     let expected = batch.cues.len();
     blocking(move || {
-        let shaped = if provider == "openai" {
-            soh_core::audio_subtitle_web::shape_openai_translation_request(
+        let shaped = match provider.as_str() {
+            "openai" => soh_core::audio_subtitle_web::shape_openai_translation_request(
                 &url,
                 key.as_deref(),
                 model.as_deref(),
                 &batch,
-            )
-        } else {
-            soh_core::audio_subtitle_web::shape_translation_request(&url, key.as_deref(), &batch)
+            ),
+            "gemini" => soh_core::audio_subtitle_web::shape_gemini_translation_request(
+                &url,
+                key.as_deref(),
+                model.as_deref(),
+                &batch,
+            ),
+            "google" => soh_core::audio_subtitle_web::shape_google_translation_request(
+                &url,
+                key.as_deref(),
+                &batch,
+            ),
+            _ => soh_core::audio_subtitle_web::shape_translation_request(
+                &url,
+                key.as_deref(),
+                &batch,
+            ),
         };
         let request = match shaped {
             Ok(request) => request,

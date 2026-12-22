@@ -117,7 +117,7 @@ impl ConnectionSettings {
         if !CONNECTIONS.iter().any(|c| c.0 == key)
             && !matches!(
                 key,
-                "opensubtitles" | "subdl" | "libretranslate" | "openai"
+                "opensubtitles" | "subdl" | "libretranslate" | "openai" | "gemini" | "google"
             )
         {
             return Err(invalid("Choose a supported connection."));
@@ -499,12 +499,21 @@ impl ConnectionSettings {
         Ok(rows)
     }
 
-    /// Save a LibreTranslate or OpenAI-compatible translation provider. A
-    /// blank credential keeps the saved key; `clear: true` removes it.
+    /// Save a LibreTranslate, OpenAI-compatible, Gemini or Google Cloud
+    /// translation provider. A blank credential keeps the saved key;
+    /// `clear: true` removes it.
     pub fn save_translation_provider(&mut self, key: &str, body: &Value) -> Result<()> {
-        if !matches!(key, "libretranslate" | "openai") {
-            return Err(invalid("Choose LibreTranslate or an OpenAI-compatible translator."));
+        if !matches!(key, "libretranslate" | "openai" | "gemini" | "google") {
+            return Err(invalid(
+                "Choose LibreTranslate, an OpenAI-compatible translator, Gemini or Google Translate.",
+            ));
         }
+        let label = match key {
+            "openai" => "OpenAI-compatible",
+            "gemini" => "Gemini",
+            "google" => "Google Translate",
+            _ => "LibreTranslate",
+        };
         let object = body
             .as_object()
             .ok_or_else(|| invalid("Check the translation provider fields."))?;
@@ -529,10 +538,7 @@ impl ConnectionSettings {
             candidate.remove("api_key");
             candidate.remove("model");
             candidate.remove("url");
-            candidate.insert(
-                "name".into(),
-                json!(if key == "openai" { "OpenAI-compatible" } else { "LibreTranslate" }),
-            );
+            candidate.insert("name".into(), json!(label));
             return self.store(key, candidate, json!({}));
         }
         let raw_url = text("url")
@@ -554,7 +560,12 @@ impl ConnectionSettings {
         } else if let Some(existing) = text("credential") {
             candidate.insert("api_key".into(), json!(existing));
         }
-        if key == "openai" {
+        if matches!(key, "openai" | "gemini") {
+            let default_model = if key == "gemini" {
+                "gemini-2.5-flash"
+            } else {
+                "gpt-4o-mini"
+            };
             let model = text("model")
                 .map(str::to_string)
                 .or_else(|| {
@@ -563,7 +574,7 @@ impl ConnectionSettings {
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 })
-                .unwrap_or_else(|| "gpt-4o-mini".to_string());
+                .unwrap_or_else(|| default_model.to_string());
             if model.len() > 120
                 || !model.bytes().all(|b| {
                     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/')
@@ -577,15 +588,27 @@ impl ConnectionSettings {
                 .and_then(Value::as_str)
                 .is_none_or(|value| value.trim().is_empty())
             {
-                return Err(invalid("Enter the OpenAI-compatible API key."));
+                return Err(invalid(if key == "gemini" {
+                    "Enter the Gemini API key."
+                } else {
+                    "Enter the OpenAI-compatible API key."
+                }));
+            }
+        } else if key == "google" {
+            if candidate
+                .get("api_key")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty())
+            {
+                return Err(invalid("Enter the Google Translate API key."));
+            }
+            if let Some(model) = text("model") {
+                candidate.insert("model".into(), json!(model));
             }
         } else if let Some(model) = text("model") {
             candidate.insert("model".into(), json!(model));
         }
-        candidate.insert(
-            "name".into(),
-            json!(if key == "openai" { "OpenAI-compatible" } else { "LibreTranslate" }),
-        );
+        candidate.insert("name".into(), json!(label));
         let verified = probe(key, &candidate, &self.config)?;
         self.store(key, candidate, verified)
     }
@@ -675,7 +698,7 @@ impl ConnectionSettings {
         } else {
             let keep_key = matches!(
                 key,
-                "kavita" | "opensubtitles" | "subdl" | "audiobookshelf" | "libretranslate" | "openai" | "speech"
+                "kavita" | "opensubtitles" | "subdl" | "audiobookshelf" | "libretranslate" | "openai" | "gemini" | "google" | "speech"
             );
             let mut public = Map::new();
             for (field, value) in &candidate {
@@ -1583,6 +1606,63 @@ fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value>
                 return Err(invalid(
                     "The selected translation model is not installed on this server.",
                 ));
+            }
+            Ok(json!({}))
+        }
+        "gemini" => {
+            let base = url.trim_end_matches('/');
+            let reply = Request::new("GET", &format!("{base}/models"))
+                .header("x-goog-api-key", text("api_key"))
+                .header("Accept", "application/json")
+                .send()
+                .map_err(|_| invalid("Gemini did not list its models."))?;
+            if reply.status != 200 {
+                return Err(invalid("Gemini did not list its models."));
+            }
+            let data = reply
+                .json()
+                .map_err(|_| invalid("Gemini did not list its models."))?;
+            let rows = data
+                .get("data")
+                .and_then(Value::as_array)
+                .ok_or_else(|| invalid("Gemini did not list its models."))?;
+            let model = text("model");
+            let prefixed = format!("models/{model}");
+            if !rows.is_empty()
+                && !rows.iter().any(|row| {
+                    row.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| id == model || id == prefixed)
+                })
+            {
+                return Err(invalid(
+                    "The selected Gemini model is not available for this API key.",
+                ));
+            }
+            Ok(json!({}))
+        }
+        "google" => {
+            let base = url.trim_end_matches('/');
+            let endpoint = if base.ends_with("/language/translate/v2/languages") {
+                base.to_string()
+            } else {
+                format!("{base}/language/translate/v2/languages")
+            };
+            let reply = Request::new("GET", &endpoint)
+                .header("x-goog-api-key", text("api_key"))
+                .header("Accept", "application/json")
+                .send()
+                .map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            let rows = data
+                .pointer("/data/languages")
+                .and_then(Value::as_array)
+                .ok_or_else(|| invalid("The translator language list is invalid."))?;
+            if rows.is_empty() {
+                return Err(invalid("No supported translation languages were returned."));
             }
             Ok(json!({}))
         }

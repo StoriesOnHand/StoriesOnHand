@@ -9,6 +9,7 @@ pub mod policy_routes;
 pub mod custom_format_routes;
 pub mod tag_routes;
 pub mod api_key_routes;
+pub mod webhook_routes;
 pub mod download_routes;
 pub mod catalog_routes;
 pub mod community_routes;

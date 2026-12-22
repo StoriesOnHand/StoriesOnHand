@@ -12,6 +12,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 fn item(conn: &Connection, catalog_id: i64) -> Result<Value, String> {
     let (kind, title, text): (String, String, String) = conn
@@ -716,6 +718,23 @@ fn target_name(
         ))
     }
 }
+/// Stage an imported file at `temp`. In hardlink mode the source inode is
+/// linked directly (falling back to a copy when the filesystem refuses, for
+/// example across mount points) and the fallback is reported as a notice.
+fn stage_import_file(input: &Path, temp: &Path, hardlink: bool) -> Result<Option<String>, String> {
+    let _ = fs::remove_file(temp);
+    if hardlink {
+        match fs::hard_link(input, temp) {
+            Ok(()) => return Ok(None),
+            Err(_) => {
+                let _ = fs::remove_file(temp);
+            }
+        }
+    }
+    fs::copy(input, temp).map_err(|e| e.to_string())?;
+    Ok(hardlink.then(|| "Hardlink unavailable; copied the file instead.".to_string()))
+}
+
 fn publish(
     conn: &Connection,
     config: &Value,
@@ -749,6 +768,9 @@ fn publish(
     let folder = target_folder(conn, config, &item, &base_unit)?;
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let root = import_root(config)?.0;
+    let import_settings = crate::import_metadata::load(conn);
+    let hardlink = import_settings.get("linkMode").and_then(Value::as_str) == Some("hardlink");
+    let permission_bits = crate::import_metadata::permission_mode(&import_settings);
     let naming_settings = crate::naming::Naming::new(conn)
         .ok()
         .and_then(|naming| naming.get().ok())
@@ -807,9 +829,11 @@ fn publish(
         if target.exists() {
             if upgrade_replaces_target {
                 // The job owns this previous library file; replace it only after
-                // the new download is fully copied to a temporary sibling.
+                // the new download is fully staged in a temporary sibling.
                 let temp = folder.join(format!(".stories-import-{job_id}"));
-                fs::copy(&input, &temp).map_err(|e| e.to_string())?;
+                if let Some(notice) = stage_import_file(&input, &temp, hardlink)? {
+                    metadata_notices.push(json!(notice));
+                }
                 fs::rename(&temp, &target).map_err(|e| {
                     let _ = fs::remove_file(&temp);
                     e.to_string()
@@ -821,13 +845,30 @@ fn publish(
             }
         } else {
             let temp = folder.join(format!(".stories-import-{job_id}"));
-            fs::copy(&input, &temp).map_err(|e| e.to_string())?;
-            fs::hard_link(&temp, &target).map_err(|e| e.to_string())?;
-            let _ = fs::remove_file(temp);
+            if let Some(notice) = stage_import_file(&input, &temp, hardlink)? {
+                metadata_notices.push(json!(notice));
+            }
+            fs::rename(&temp, &target).map_err(|e| {
+                let _ = fs::remove_file(&temp);
+                e.to_string()
+            })?;
         }
         let mut outputs = vec![target.clone()];
         if !extra_extensions.is_empty() {
             outputs.extend(import_sidecars(&input, &outputs[0].clone(), &extra_extensions)?);
+        }
+        // Configured permission bits apply to every imported file: the main
+        // file and any sidecars copied beside it.
+        #[cfg(unix)]
+        if let Some(bits) = permission_bits {
+            for output in &outputs {
+                fs::set_permissions(output, fs::Permissions::from_mode(bits)).map_err(|error| {
+                    format!(
+                        "Could not set permissions on {}: {error}",
+                        output.display()
+                    )
+                })?;
+            }
         }
         let metadata = crate::import_metadata::apply_after_import(
             conn,
@@ -1284,7 +1325,9 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
     let has_sab = engine_clients::client_configured_key(config, "sabnzbd")
         || engine_clients::client_configured_key(config, "nzbget");
     let has_qb = engine_clients::client_configured_key(config, "qbittorrent")
-        || engine_clients::client_configured_key(config, "transmission");
+        || engine_clients::client_configured_key(config, "transmission")
+        || engine_clients::client_configured_key(config, "deluge")
+        || engine_clients::client_configured_key(config, "rtorrent");
     let preference: String = conn
         .query_row(
             "SELECT value FROM engine_setting WHERE key='download-preference'",

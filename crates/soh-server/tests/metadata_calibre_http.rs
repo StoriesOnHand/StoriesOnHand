@@ -243,6 +243,108 @@ async fn calibre_write_back_pushes_metadata_for_reading_items_only() {
 }
 
 #[tokio::test]
+async fn calibre_write_back_also_pushes_supplied_cover_bytes() {
+    let h = harness();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = captured.clone();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut header_end = None;
+            let mut length = 0usize;
+            let mut tmp = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut tmp).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        let head = String::from_utf8_lossy(&buf[..pos]);
+                        length = head
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                    }
+                }
+                if let Some(end) = header_end {
+                    if buf.len() >= end + length {
+                        break;
+                    }
+                }
+            }
+            sink.lock().unwrap().push(String::from_utf8_lossy(&buf).to_string());
+            let body = r#"{"ok":true}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        }
+    });
+    let cover = base64::engine::general_purpose::STANDARD.encode(b"\xFF\xD8\xFF\xE0cover");
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/admin/calibre/write-back",
+            Body::from(
+                json!({
+                    "catalogId": 50,
+                    "calibreId": 7,
+                    "serverUrl": format!("http://{address}"),
+                    "token": "calibre-token",
+                    "coverBase64": cover
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], json!(true));
+    assert_eq!(body["cover"]["ok"], json!(true));
+    assert_eq!(body["cover"]["coverBytes"], json!(9));
+    server.join().unwrap();
+    let requests = captured.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests[0].starts_with("PUT /ajax/books/7 "), "{}", requests[0]);
+    assert!(requests[1].contains("POST /cdb/set-cover/7 "), "{}", requests[1]);
+    let lower = requests[1].to_ascii_lowercase();
+    assert!(lower.contains("x-calibre-token: calibre-token"), "{}", requests[1]);
+    assert!(lower.contains("content-type: image/jpeg"), "{}", requests[1]);
+    assert!(requests[1].contains("cover"), "{}", requests[1]);
+
+    // A malformed cover is rejected before any Calibre call.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/admin/calibre/write-back",
+            Body::from(
+                json!({
+                    "catalogId": 50,
+                    "calibreId": 7,
+                    "serverUrl": "http://127.0.0.1:9",
+                    "token": "t",
+                    "coverBase64": "not base64!!"
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn metadata_refresh_status_lists_detected_changes() {
     let h = harness();
     let (status, body) = h

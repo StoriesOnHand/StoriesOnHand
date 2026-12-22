@@ -1261,6 +1261,26 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/api-keys/{identity}",
             axum::routing::delete(crate::api_key_routes::revoke),
         )
+        .route(
+            "/api/admin/webhooks",
+            get(crate::webhook_routes::list).post(crate::webhook_routes::create),
+        )
+        .route(
+            "/api/admin/webhooks/{identity}",
+            axum::routing::delete(crate::webhook_routes::delete),
+        )
+        .route(
+            "/api/admin/webhooks/{identity}/rotate",
+            axum::routing::post(crate::webhook_routes::rotate),
+        )
+        .route(
+            "/api/admin/webhooks/{identity}/events",
+            get(crate::webhook_routes::events),
+        )
+        .route(
+            "/api/webhooks/inbound/{identity}",
+            axum::routing::post(crate::webhook_routes::inbound),
+        )
         // Versioned, key-authenticated API (X-Api-Key header or ?apikey=).
         // Each route reuses the session handler; the guard turns a valid key
         // into the owning administrator's identity.
@@ -1993,6 +2013,9 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
     // anonymous call must be 401 rather than a CSRF 403. The OpenAPI document
     // is deliberately public.
     let req_path = request.uri().path().to_string();
+    // External inbound webhooks authenticate with a per-webhook secret inside
+    // the handler instead of a session cookie, API key or CSRF token.
+    let inbound_webhook = req_path.starts_with("/api/webhooks/inbound/");
     if req_path.starts_with("/api/")
         && req_path.split('/').nth(2) == Some("v1")
         && req_path != "/api/v1/openapi.json"
@@ -2001,7 +2024,7 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
     {
         return json_error(StatusCode::UNAUTHORIZED, "API key required.");
     }
-    let mut response = if is_mutating(request.method()) {
+    let mut response = if is_mutating(request.method()) && !inbound_webhook {
         match enforce_mutation(&state, &ctx, &mut request, key_authenticated, local_bypass).await {
             Ok(()) => {
                 request.extensions_mut().insert(ctx.clone());

@@ -59,7 +59,9 @@ pub fn capabilities(config: &Config) -> Value {
     json!({
         "container": container,
         "installSupported": helper_available(config),
-        "restartSupported": restart_allowed(config)
+        "restartSupported": restart_allowed(config),
+        "channel": soh_core::updates::channel(&config.raw),
+        "availableChannels": soh_core::updates::CHANNELS
     })
 }
 
@@ -275,6 +277,8 @@ pub async fn restart(
 pub fn update_settings(db: &Db, config: &Config) -> Value {
     json!({
         "capabilities": capabilities(config),
+        "channel": soh_core::updates::channel(&config.raw),
+        "availableChannels": soh_core::updates::CHANNELS,
         "installState": stored(db, "update-install-state"),
         "restartRequested": stored(db, "update-restart-requested")
     })

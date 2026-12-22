@@ -97,6 +97,7 @@ pub mod acquisition_jobs;
 pub mod custom_formats;
 pub mod user_tags;
 pub mod api_keys;
+pub mod inbound_webhooks;
 pub mod monitor;
 pub mod tag_scopes;
 pub mod services;

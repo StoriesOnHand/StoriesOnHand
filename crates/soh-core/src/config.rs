@@ -74,6 +74,10 @@ pub fn apply_config_env_with(raw: &mut Value, get: impl Fn(&str) -> Option<Strin
     if let Some(value) = env_text(&get, &["SOH_DATA_DIR", "STORIESONHAND_DATA_DIR"]) {
         root.insert("data_dir".into(), json!(value));
     }
+    if let Some(value) = env_text(&get, &["SOH_UPDATE_CHANNEL"]) {
+        let updates = object_entry(root, "updates");
+        updates.insert("channel".into(), json!(value));
+    }
     if let Some(value) = env_text(&get, &["SOH_TMDB_KEY"]) {
         root.insert("tmdb_key".into(), json!(value));
     }
@@ -162,6 +166,8 @@ pub fn apply_config_env_with(raw: &mut Value, get: impl Fn(&str) -> Option<Strin
         "qbittorrent",
         "libretranslate",
         "openai",
+        "gemini",
+        "google",
         "speech",
         "kavita",
         "audiobookshelf",
@@ -437,6 +443,18 @@ impl Config {
             return Err(Error::Config("settings must be a JSON object".into()));
         }
         apply_config_env_with(&mut raw, |key| std::env::var(key).ok());
+        if let Some(value) = raw.pointer("/updates/channel").cloned() {
+            if !value.is_null() {
+                let raw_channel = value.as_str().ok_or_else(|| {
+                    Error::Config("updates.channel must be stable or prerelease".into())
+                })?;
+                let normalized = crate::updates::validate_channel(raw_channel)
+                    .map_err(|message| Error::Config(message))?;
+                if let Some(root) = raw.as_object_mut() {
+                    object_entry(root, "updates").insert("channel".into(), json!(normalized));
+                }
+            }
+        }
         let public_url = raw
             .get("public_url")
             .and_then(Value::as_str)
@@ -688,6 +706,8 @@ mod tests {
             ("SOH_OPENAI_URL", "https://llm.example.com/v1"),
             ("SOH_OPENAI_API_KEY", "sk-env"),
             ("SOH_OPENAI_MODEL", "gpt-4o-mini"),
+            ("SOH_GEMINI_API_KEY", "gem-env"),
+            ("SOH_GOOGLE_API_KEY", "google-env"),
             ("SOH_TMDB_KEY", "tmdb-env"),
         ];
         apply_config_env_with(&mut raw, |key| {
@@ -705,6 +725,8 @@ mod tests {
         assert_eq!(raw["download_clients"]["sabnzbd"]["api_key"], json!("old"));
         assert_eq!(raw["download_clients"]["transmission"]["save_path"], json!("/downloads/gather"));
         assert_eq!(raw["services"]["openai"]["model"], json!("gpt-4o-mini"));
+        assert_eq!(raw["services"]["gemini"]["api_key"], json!("gem-env"));
+        assert_eq!(raw["services"]["google"]["api_key"], json!("google-env"));
         let config = Config::from_value(raw).unwrap();
         assert_eq!(config.public_url, "https://env.example.com");
     }

@@ -1277,6 +1277,88 @@ pub fn shape_openai_translation_request(
     })
 }
 
+fn gemini_instruction(body: &TranslationBatch) -> String {
+    format!(
+        "You translate subtitle cues from {} to {}. Return only JSON: {{\"translations\": [\"...\"]}} with exactly one string per cue, in order. Do not add commentary.",
+        body.source, body.target
+    )
+}
+
+/// Shape a Google Gemini (`generativelanguage.googleapis.com`) generateContent
+/// request for subtitle cue translation.
+pub fn shape_gemini_translation_request(
+    base: &str,
+    key: Option<&str>,
+    model: Option<&str>,
+    body: &TranslationBatch,
+) -> Result<TranslationRequest, AudioSubtitleError> {
+    validate_batch(body)?;
+    let model = model
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("gemini-2.5-flash");
+    if model.len() > 120
+        || !model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(invalid("Choose a supported Gemini translation model."));
+    }
+    let base = base.trim().trim_end_matches('/');
+    let url = if base.ends_with(":generateContent") {
+        base.to_string()
+    } else {
+        format!("{base}/models/{model}:generateContent")
+    };
+    let user = serde_json::to_string(&body.cues).unwrap_or_else(|_| "[]".into());
+    let payload = json!({
+        "systemInstruction": {"parts": [{"text": gemini_instruction(body)}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}
+    });
+    let mut headers = BTreeMap::from([("Accept".into(), "application/json".into())]);
+    if let Some(key) = key.filter(|value| !value.trim().is_empty()) {
+        headers.insert("x-goog-api-key".into(), key.trim().to_string());
+    }
+    Ok(TranslationRequest {
+        method: "POST".into(),
+        url,
+        headers,
+        payload,
+    })
+}
+
+/// Shape a Google Cloud Translation v2 request with an API key header.
+pub fn shape_google_translation_request(
+    base: &str,
+    key: Option<&str>,
+    body: &TranslationBatch,
+) -> Result<TranslationRequest, AudioSubtitleError> {
+    validate_batch(body)?;
+    let base = base.trim().trim_end_matches('/');
+    let url = if base.ends_with("/language/translate/v2") {
+        base.to_string()
+    } else {
+        endpoint(base, "/language/translate/v2")?
+    };
+    let payload = json!({
+        "q": body.cues,
+        "source": body.source,
+        "target": body.target,
+        "format": "text"
+    });
+    let mut headers = BTreeMap::from([("Accept".into(), "application/json".into())]);
+    if let Some(key) = key.filter(|value| !value.trim().is_empty()) {
+        headers.insert("x-goog-api-key".into(), key.trim().to_string());
+    }
+    Ok(TranslationRequest {
+        method: "POST".into(),
+        url,
+        headers,
+        payload,
+    })
+}
+
 fn validate_batch(body: &TranslationBatch) -> Result<(), AudioSubtitleError> {
     if !language_code(&body.source)
         || !language_code(&body.target)
@@ -1322,13 +1404,33 @@ pub fn translate_with(
     let value = transport.send(&request)?;
     let rows = if let Some(rows) = value.get("translatedText").and_then(Value::as_array) {
         rows.clone()
-    } else if let Some(choices) = value.get("choices").and_then(Value::as_array) {
-        let content = choices
-            .first()
-            .and_then(|choice| choice.get("message"))
-            .and_then(|message| message.get("content"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| bad_media("The translator did not return one caption per cue."))?;
+    } else if let Some(rows) = value
+        .pointer("/data/translations")
+        .and_then(Value::as_array)
+    {
+        rows.iter()
+            .map(|row| {
+                row.get("translatedText")
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            })
+            .collect()
+    } else if let Some(content) = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| {
+            choices
+                .first()
+                .and_then(|choice| choice.get("message"))
+                .and_then(|message| message.get("content"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            value
+                .pointer("/candidates/0/content/parts/0/text")
+                .and_then(Value::as_str)
+        })
+    {
         let content = content.trim();
         let content = if content.starts_with("```") {
             content
@@ -1660,5 +1762,66 @@ mod tests {
             translate_with(&OpenAiFixture, openai, 2).unwrap(),
             vec!["Bonjour", "Monde"]
         );
+
+        // Gemini uses generateContent with the API key header and returns its
+        // answer in candidates[].content.parts[].text.
+        let gemini = shape_gemini_translation_request(
+            "https://generativelanguage.googleapis.com/v1beta",
+            Some("gem-key"),
+            Some("gemini-2.5-flash"),
+            &body,
+        )
+        .unwrap();
+        assert_eq!(
+            gemini.url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        );
+        assert_eq!(gemini.headers.get("x-goog-api-key").map(String::as_str), Some("gem-key"));
+        assert_eq!(gemini.payload["generationConfig"]["responseMimeType"], json!("application/json"));
+        struct GeminiFixture;
+        impl TranslationTransport for GeminiFixture {
+            fn send(&self, request: &TranslationRequest) -> Result<serde_json::Value, AudioSubtitleError> {
+                assert!(request.url.contains(":generateContent"));
+                Ok(json!({
+                    "candidates": [{"content": {"parts": [{"text": "{\"translations\":[\"Bonjour\",\"Monde\"]}"}]}}]
+                }))
+            }
+        }
+        assert_eq!(
+            translate_with(&GeminiFixture, gemini, 2).unwrap(),
+            vec!["Bonjour", "Monde"]
+        );
+
+        // Google Cloud Translation v2 returns data.translations[].translatedText.
+        let google = shape_google_translation_request(
+            "https://translation.googleapis.com",
+            Some("google-key"),
+            &body,
+        )
+        .unwrap();
+        assert_eq!(google.url, "https://translation.googleapis.com/language/translate/v2");
+        assert_eq!(google.payload["q"], json!(["Hello", "World"]));
+        assert_eq!(google.payload["source"], json!("en"));
+        assert_eq!(google.payload["target"], json!("fr"));
+        struct GoogleFixture;
+        impl TranslationTransport for GoogleFixture {
+            fn send(&self, request: &TranslationRequest) -> Result<serde_json::Value, AudioSubtitleError> {
+                assert_eq!(request.url, "https://translation.googleapis.com/language/translate/v2");
+                Ok(json!({
+                    "data": {"translations": [{"translatedText": " Bonjour "}, {"translatedText": "Monde"}]}
+                }))
+            }
+        }
+        assert_eq!(
+            translate_with(&GoogleFixture, google, 2).unwrap(),
+            vec!["Bonjour", "Monde"]
+        );
+        assert!(shape_gemini_translation_request(
+            "https://generativelanguage.googleapis.com/v1beta",
+            Some("key"),
+            Some("bad model!"),
+            &body
+        )
+        .is_err());
     }
 }
