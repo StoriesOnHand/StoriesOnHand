@@ -51,6 +51,61 @@ pub fn is_blocked(conn: &Connection, key: &str) -> bool {
             .is_some()
 }
 
+/// Automatically blocklist a release owned by a job after a client-reported
+/// failure. Returns true when a new block row was inserted.
+pub fn auto_block(conn: &Connection, job_id: i64, release_id: i64) -> Result<bool, String> {
+    if !installed(conn) {
+        return Ok(false);
+    }
+    let row: Option<(String, i64, String)> = conn
+        .query_row(
+            "SELECT r.fingerprint,j.catalog_id,r.payload FROM acquisition_release r \
+             JOIN acquisition_job j ON j.id=r.job_id WHERE r.job_id=? AND r.id=?",
+            params![job_id, release_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((fingerprint, catalog_id, payload)) = row else {
+        return Ok(false);
+    };
+    let release: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    if release.get("baselineOnly").map(truthy).unwrap_or(false) {
+        return Ok(false);
+    }
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT fingerprint FROM release_block WHERE fingerprint=?",
+            params![fingerprint],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if existing.is_some() {
+        return Ok(false);
+    }
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM release_block", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if count >= BLOCK_LIMIT {
+        return Ok(false);
+    }
+    let title_raw = display(release.get("title"), 240);
+    let title = if title_raw.is_empty() {
+        "Unnamed release".to_string()
+    } else {
+        title_raw
+    };
+    let provider = display(release.get("provider"), 100);
+    let protocol = display(release.get("protocol"), 20);
+    conn.execute(
+        "INSERT OR IGNORE INTO release_block VALUES(?,?,?,?,?,?)",
+        params![fingerprint, catalog_id, title, provider, protocol, now_secs()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn.changes() > 0)
+}
+
 /// For dispatch and manual replacement checks, not title-level blocking.
 pub fn blocked_release(conn: &Connection, job_id: i64, release_id: i64) -> bool {
     if !installed(conn) {
@@ -311,5 +366,29 @@ mod tests {
         let fp = fingerprint(&json!({"provider": "indexer", "guid": "abc"}));
         assert_eq!(fp, "28be74b88d134371aba9c25e2b0b6c6f4e6e00212d418ecf9c1d72f680e84959");
         assert_ne!(fp, fingerprint(&json!({"provider": "indexer", "guid": "abd"})));
+    }
+
+    #[test]
+    fn auto_block_inserts_once_and_skips_baseline() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id INTEGER);
+             CREATE TABLE acquisition_release(id INTEGER PRIMARY KEY,job_id INTEGER,fingerprint TEXT,payload TEXT);
+             CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);
+             INSERT INTO acquisition_job VALUES(1,42);
+             INSERT INTO acquisition_release VALUES(5,1,'fp1','{\"title\":\"Bad.Release\",\"provider\":\"idx\",\"protocol\":\"torrent\"}');
+             INSERT INTO acquisition_release VALUES(6,1,'fp2','{\"title\":\"Noise\",\"provider\":\"idx\",\"baselineOnly\":true}');",
+        )
+        .unwrap();
+        assert!(auto_block(&conn, 1, 5).unwrap());
+        assert!(!auto_block(&conn, 1, 5).unwrap());
+        assert!(is_blocked(&conn, "fp1"));
+        assert!(!auto_block(&conn, 1, 6).unwrap());
+        assert!(!is_blocked(&conn, "fp2"));
+        let title: String = conn
+            .query_row("SELECT title FROM release_block WHERE fingerprint='fp1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "Bad.Release");
+        assert!(!auto_block(&conn, 1, 999).unwrap());
     }
 }

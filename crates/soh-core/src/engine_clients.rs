@@ -147,7 +147,15 @@ pub fn submit(config: &Value, release: &Value, job_id: i64) -> ServiceResult<Str
 
 /// Normalized download-routing controls saved by the administrator.
 pub fn default_controls() -> Value {
-    json!({"sabCategory": "gather", "sabPriority": -100, "qbCategory": "gather"})
+    json!({
+        "sabCategory": "gather",
+        "sabPriority": -100,
+        "qbCategory": "gather",
+        "startPaused": false,
+        "removeCompleted": false,
+        "seedRatio": 0.0,
+        "preferredProtocol": ""
+    })
 }
 
 pub fn validate_controls(value: &Value) -> Result<Value, String> {
@@ -180,6 +188,33 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
         return Err("Choose a Usenet priority: Default, Normal, High or Force.".to_string());
     }
     out["sabPriority"] = json!(priority);
+    let boolean = |key: &str| -> bool {
+        value
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(defaults[key].as_bool().unwrap_or(false))
+    };
+    out["startPaused"] = json!(boolean("startPaused"));
+    out["removeCompleted"] = json!(boolean("removeCompleted"));
+    let seed_ratio = match value.get("seedRatio") {
+        None | Some(Value::Null) => 0.0,
+        Some(Value::Number(number)) => number.as_f64().unwrap_or(-1.0),
+        Some(_) => return Err("Use a seed ratio between 0 and 100, or 0 for the client default.".into()),
+    };
+    if !seed_ratio.is_finite() || !(0.0..=100.0).contains(&seed_ratio) {
+        return Err("Use a seed ratio between 0 and 100, or 0 for the client default.".to_string());
+    }
+    // Stored with one decimal so repeated validation is byte-stable.
+    out["seedRatio"] = json!((seed_ratio * 10.0).round() / 10.0);
+    let protocol = value
+        .get("preferredProtocol")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !["", "usenet", "torrent"].contains(&protocol) {
+        return Err("Choose Usenet-first, Torrent-first or no protocol preference.".to_string());
+    }
+    out["preferredProtocol"] = json!(protocol);
     Ok(out)
 }
 
@@ -216,6 +251,14 @@ pub fn submit_with_controls(
         .get("sabPriority")
         .and_then(Value::as_i64)
         .unwrap_or(-100);
+    let start_paused = controls
+        .get("startPaused")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let seed_ratio = controls
+        .get("seedRatio")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     let protocol = release
         .get("protocol")
         .and_then(Value::as_str)
@@ -240,16 +283,29 @@ pub fn submit_with_controls(
             ));
         }
         let save = cfg.get("save_path").and_then(Value::as_str).unwrap_or("");
+        // qBittorrent 4.x reads `paused`, 5.x reads `stopped`; sending both
+        // keeps paused-start behaviour consistent across versions.
+        let paused = if start_paused { "true" } else { "false" };
+        let mut form: Vec<(String, String)> = vec![
+            ("urls".into(), url.to_string()),
+            ("category".into(), qb_category.to_string()),
+            ("tags".into(), tag.clone()),
+            ("savepath".into(), save.to_string()),
+            ("autoTMM".into(), "false".to_string()),
+            ("paused".into(), paused.to_string()),
+            ("stopped".into(), paused.to_string()),
+        ];
+        if seed_ratio > 0.0 {
+            form.push(("ratioLimit".into(), format!("{seed_ratio:.1}")));
+        }
+        let pairs: Vec<(&str, &str)> = form
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
         let response = a
             .post(&format!("{base}/api/v2/torrents/add"))
             .set("Cookie", &cookie)
-            .send_form(&[
-                ("urls", url),
-                ("category", qb_category),
-                ("tags", &tag),
-                ("savepath", save),
-                ("autoTMM", "false"),
-            ])
+            .send_form(&pairs)
             .map_err(|_| {
                 ServiceError::SubmissionUncertain("qBittorrent did not confirm submission.".into())
             })?;
@@ -342,6 +398,26 @@ pub fn submit_with_controls(
                 "SABnzbd returned an invalid job identity.".into(),
             ));
         }
+        if start_paused {
+            // SABnzbd has no per-add paused flag; pause the queued job right
+            // after the identity is confirmed.
+            let pause = agent(10)
+                .get(&format!("{url}/api"))
+                .query("apikey", key)
+                .query("output", "json")
+                .query("mode", "queue")
+                .query("name", "pause")
+                .query("value", id)
+                .call();
+            match response_json(pause, "SABnzbd did not confirm the paused start.") {
+                Ok(data) if data.get("status").and_then(Value::as_bool) == Some(true) => {}
+                _ => {
+                    return Err(ServiceError::SubmissionUncertain(
+                        "SABnzbd accepted the job but did not confirm the paused start.".into(),
+                    ));
+                }
+            }
+        }
         return Ok(format!("sabnzbd:{id}"));
     }
     Err(ServiceError::Rejected(
@@ -374,16 +450,34 @@ pub fn cleanup(config: &Value, identity: &str) -> ServiceResult<()> {
         let cfg = &config["download_clients"]["sabnzbd"];
         let url = base(cfg)?;
         let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
-        let response = agent(10)
-            .get(&format!("{url}/api"))
-            .query("apikey", key)
-            .query("output", "json")
-            .query("mode", "queue")
-            .query("name", "delete")
-            .query("value", id)
-            .query("del_files", "1")
-            .call();
-        let _ = response_json(response, "SABnzbd could not remove the failed job.")?;
+        // Completed jobs move from queue to history; try both so post-import
+        // cleanup and failed-download cleanup remove the entry wherever it is.
+        let mut last_error = None;
+        for mode in ["queue", "history"] {
+            let response = agent(10)
+                .get(&format!("{url}/api"))
+                .query("apikey", key)
+                .query("output", "json")
+                .query("mode", mode)
+                .query("name", "delete")
+                .query("value", id)
+                .query("del_files", "1")
+                .call();
+            match response_json(response, "SABnzbd could not remove the failed job.") {
+                Ok(value) if value.get("status").and_then(Value::as_bool) != Some(false) => {
+                    return Ok(());
+                }
+                Ok(_) => {
+                    last_error = Some(ServiceError::Rejected(
+                        "SABnzbd did not remove the job.".into(),
+                    ));
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if let Some(error) = last_error {
+            return Err(error);
+        }
         return Ok(());
     }
     if client == "qbittorrent" {
@@ -719,13 +813,36 @@ mod control_tests {
     fn download_controls_validate_and_default() {
         assert_eq!(
             validate_controls(&json!({"sabCategory": "Movies", "sabPriority": 1, "qbCategory": "torrents-4k"})).unwrap(),
-            json!({"sabCategory": "Movies", "sabPriority": 1, "qbCategory": "torrents-4k"})
+            json!({
+                "sabCategory": "Movies",
+                "sabPriority": 1,
+                "qbCategory": "torrents-4k",
+                "startPaused": false,
+                "removeCompleted": false,
+                "seedRatio": 0.0,
+                "preferredProtocol": ""
+            })
         );
         assert_eq!(validate_controls(&json!({})).unwrap(), default_controls());
         assert!(validate_controls(&json!({"sabCategory": ""})).is_err());
         assert!(validate_controls(&json!({"qbCategory": "a/b"})).is_err());
         assert!(validate_controls(&json!({"sabPriority": -1})).is_err());
         assert!(validate_controls(&json!({"sabPriority": 5})).is_err());
+        assert!(validate_controls(&json!({"preferredProtocol": "ftp"})).is_err());
+        assert!(validate_controls(&json!({"seedRatio": -1})).is_err());
+        assert!(validate_controls(&json!({"seedRatio": 101})).is_err());
+        assert!(validate_controls(&json!({"seedRatio": "x"})).is_err());
+        let custom = validate_controls(&json!({
+            "startPaused": true,
+            "removeCompleted": true,
+            "seedRatio": 1.56,
+            "preferredProtocol": "torrent"
+        }))
+        .unwrap();
+        assert_eq!(custom["startPaused"], json!(true));
+        assert_eq!(custom["removeCompleted"], json!(true));
+        assert_eq!(custom["seedRatio"], json!(1.6));
+        assert_eq!(custom["preferredProtocol"], json!("torrent"));
     }
 
     #[test]
@@ -740,11 +857,119 @@ mod control_tests {
         .unwrap();
         assert_eq!(
             download_controls(&conn),
-            json!({"sabCategory": "shows", "sabPriority": 0, "qbCategory": "shows"})
+            json!({
+                "sabCategory": "shows",
+                "sabPriority": 0,
+                "qbCategory": "shows",
+                "startPaused": false,
+                "removeCompleted": false,
+                "seedRatio": 0.0,
+                "preferredProtocol": ""
+            })
         );
         conn.execute("UPDATE engine_setting SET value='{\"sabCategory\":\"bad/cat\"}' WHERE key='download-controls'", []).unwrap();
         // Corrupt or invalid stored settings fall back to safe defaults.
         assert_eq!(download_controls(&conn), default_controls());
+    }
+
+    #[test]
+    fn qbittorrent_submission_honours_paused_and_seed_ratio() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut captured = String::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(pos) = text.find("\r\n\r\n") {
+                        let head = &text[..pos];
+                        let length = head
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= pos + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if text.contains("/api/v2/auth/login") {
+                    write!(stream, "HTTP/1.1 200 OK\r\nSet-Cookie: SID=abc; Path=/\r\nContent-Length: 3\r\nConnection: close\r\n\r\nOk.").unwrap();
+                } else {
+                    captured = text;
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nOk.").unwrap();
+                }
+            }
+            captured
+        });
+        let config = json!({"download_clients":{"qbittorrent":{"url":format!("http://{address}"),"username":"u","password":"p"}}});
+        let release = json!({"protocol":"torrent","url":"magnet:?xt=urn:btih:abcdef","title":"Book"});
+        let controls = validate_controls(&json!({"startPaused":true,"seedRatio":2.5})).unwrap();
+        let identity = submit_with_controls(&config, &release, 9, &controls).unwrap();
+        assert_eq!(identity, "qbittorrent:gather-9");
+        let captured = server.join().unwrap();
+        assert!(captured.contains("paused=true"), "{captured}");
+        assert!(captured.contains("stopped=true"), "{captured}");
+        assert!(captured.contains("ratioLimit=2.5"), "{captured}");
+        assert!(captured.contains("category=gather"), "{captured}");
+    }
+
+    #[test]
+    fn sabnzbd_submission_pauses_queued_job_when_requested() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if String::from_utf8_lossy(&buf).contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&buf).to_string();
+                requests.push(text.clone());
+                let body = if text.contains("mode=addurl") {
+                    r#"{"status":true,"nzo_ids":["SAB123"]}"#
+                } else {
+                    r#"{"status":true}"#
+                };
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            }
+            requests
+        });
+        let config = json!({"download_clients":{"sabnzbd":{"url":format!("http://{address}"),"api_key":"k"}}});
+        let release = json!({"protocol":"usenet","url":"https://example.test/file.nzb","title":"Book"});
+        let controls = validate_controls(&json!({"startPaused":true})).unwrap();
+        let identity = submit_with_controls(&config, &release, 9, &controls).unwrap();
+        assert_eq!(identity, "sabnzbd:SAB123");
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("mode=addurl"));
+        assert!(requests[1].contains("mode=queue"));
+        assert!(requests[1].contains("name=pause"));
+        assert!(requests[1].contains("value=SAB123"));
     }
 
     #[test]

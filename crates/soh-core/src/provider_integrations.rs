@@ -1138,6 +1138,180 @@ pub fn fetch_calibre_inventory(
     Ok(out)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibreWriteCall {
+    pub method: &'static str,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Value,
+}
+
+pub trait CalibreWriteTransport {
+    fn send(&self, call: &CalibreWriteCall) -> Result<u16, TypedError>;
+}
+
+/// Blocking HTTP transport for pushing metadata to a Calibre Content Server.
+pub struct HttpCalibreWriteTransport;
+
+impl CalibreWriteTransport for HttpCalibreWriteTransport {
+    fn send(&self, call: &CalibreWriteCall) -> Result<u16, TypedError> {
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout_connect(std::time::Duration::from_secs(3))
+            .timeout(std::time::Duration::from_secs(10))
+            .build();
+        let mut request = match call.method {
+            "PUT" => agent.put(&call.url),
+            "POST" => agent.post(&call.url),
+            _ => return Err(invalid("Unsupported Calibre write method.")),
+        };
+        for (name, value) in &call.headers {
+            request = request.set(name, value);
+        }
+        let body = call.body.to_string();
+        match request
+            .set("Content-Type", "application/json")
+            .send_string(&body)
+        {
+            Ok(response) => Ok(response.status()),
+            Err(ureq::Error::Status(status, _)) => Ok(status),
+            Err(_) => Err(unavailable("Calibre could not be reached.")),
+        }
+    }
+}
+
+fn reading_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "book" | "audiobook" | "manga" | "manhwa" | "comic" | "webtoon"
+    )
+}
+
+fn text_list(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(rows)) => rows
+            .iter()
+            .filter_map(|row| match row {
+                Value::String(text) => Some(text.trim().to_string()),
+                Value::Object(object) => object
+                    .get("name")
+                    .or_else(|| object.get("author"))
+                    .and_then(Value::as_str)
+                    .map(|text| text.trim().to_string()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+            .take(100)
+            .collect(),
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            vec![text.trim().to_string()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Build the metadata payload a Calibre Content Server accepts for a book.
+pub fn calibre_metadata_payload(item: &Value) -> Result<Value, TypedError> {
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !reading_kind(kind) {
+        return Err(invalid("Calibre write-back is only available for reading items."));
+    }
+    let title = item
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && text.chars().count() <= 500)
+        .ok_or_else(|| invalid("This reading item has no usable title."))?;
+    let authors = text_list(item.get("authors").or_else(|| item.get("author")));
+    let tags = text_list(item.get("subjects").or_else(|| item.get("tags")));
+    let identifiers = item.get("identifiers").cloned().unwrap_or_else(|| json!({}));
+    let isbn = item
+        .get("isbn")
+        .cloned()
+        .or_else(|| item.get("isbn13").cloned())
+        .or_else(|| identifiers.get("isbn").cloned());
+    let mut payload = json!({
+        "title": title,
+        "authors": authors,
+        "tags": tags,
+    });
+    if let Some(isbn) = isbn.filter(|value| !value.is_null()) {
+        payload["identifiers"] = json!({ "isbn": isbn });
+    }
+    if let Some(value) = item
+        .get("description")
+        .or_else(|| item.get("overview"))
+        .or_else(|| item.get("summary"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        payload["comments"] = json!(value);
+    }
+    for (target, keys) in [
+        ("publisher", &["publisher"][..]),
+        ("series", &["series", "seriesName"][..]),
+        ("pubdate", &["releaseDate", "publishedDate", "pubdate"][..]),
+        ("language", &["language"][..]),
+    ] {
+        if let Some(value) = keys
+            .iter()
+            .find_map(|key| item.get(*key).and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            payload[target] = json!(value);
+        }
+    }
+    Ok(payload)
+}
+
+/// Push verified reading metadata to a Calibre Content Server book record.
+pub fn push_calibre_metadata(
+    transport: &dyn CalibreWriteTransport,
+    base: &str,
+    token: &str,
+    book_id: i64,
+    item: &Value,
+) -> Result<Value, TypedError> {
+    if book_id < 1 {
+        return Err(invalid("Enter a positive Calibre book id."));
+    }
+    let base = base.trim().trim_end_matches('/');
+    let parsed = url::Url::parse(base).map_err(|_| invalid("Enter a valid Calibre server URL."))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(invalid("Enter a valid Calibre server URL."));
+    }
+    let token = token.trim();
+    if token.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | b'\0')) {
+        return Err(invalid("The Calibre token is invalid."));
+    }
+    let payload = calibre_metadata_payload(item)?;
+    let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
+    if !token.is_empty() {
+        headers.push(("X-Calibre-Token".to_string(), token.to_string()));
+        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+    }
+    let call = CalibreWriteCall {
+        method: "PUT",
+        url: format!("{base}/ajax/books/{book_id}"),
+        headers,
+        body: payload,
+    };
+    let status = transport.send(&call)?;
+    if !(200..300).contains(&status) {
+        return Err(unavailable(&format!(
+            "Calibre rejected the metadata update (HTTP {status})."
+        )));
+    }
+    Ok(json!({
+        "ok": true,
+        "calibreId": book_id,
+        "status": status,
+        "message": "Metadata sent to Calibre."
+    }))
+}
+
 pub const MOVIE_RATINGS: [(&str, i64); 5] =
     [("G", 0), ("PG", 1), ("PG-13", 2), ("R", 3), ("NC-17", 4)];
 pub const TV_RATINGS: [(&str, i64); 7] = [
@@ -1644,6 +1818,67 @@ mod tests {
         assert_eq!(plan["ceiling"], 3);
         assert_eq!(plan["blockUnrated"], json!(["Movie"]));
         assert_eq!(digest(&json!({"b":2,"a":1})), digest(&json!({"a":1,"b":2})));
+    }
+    struct CalibreWriteFixture {
+        calls: Mutex<Vec<CalibreWriteCall>>,
+        status: u16,
+    }
+    impl CalibreWriteTransport for CalibreWriteFixture {
+        fn send(&self, call: &CalibreWriteCall) -> Result<u16, TypedError> {
+            self.calls.lock().unwrap().push(call.clone());
+            Ok(self.status)
+        }
+    }
+    #[test]
+    fn calibre_write_back_builds_put_and_checks_scope() {
+        let fixture = CalibreWriteFixture {
+            calls: Mutex::new(vec![]),
+            status: 200,
+        };
+        let item = json!({
+            "kind": "book",
+            "title": "  Dune  ",
+            "authors": ["Frank Herbert"],
+            "subjects": ["Science Fiction"],
+            "isbn": "9780441013593",
+            "description": "Desert planet",
+            "publisher": "Ace",
+            "series": "Dune",
+            "releaseDate": "1965-08-01"
+        });
+        let result =
+            push_calibre_metadata(&fixture, "http://calibre.local:8080/", "secret-token", 7, &item)
+                .unwrap();
+        assert_eq!(result["calibreId"], json!(7));
+        let calls = fixture.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let call = &calls[0];
+        assert_eq!(call.method, "PUT");
+        assert_eq!(call.url, "http://calibre.local:8080/ajax/books/7");
+        assert!(call
+            .headers
+            .iter()
+            .any(|(name, value)| name == "X-Calibre-Token" && value == "secret-token"));
+        assert_eq!(call.body["title"], json!("Dune"));
+        assert_eq!(call.body["authors"], json!(["Frank Herbert"]));
+        assert_eq!(call.body["tags"], json!(["Science Fiction"]));
+        assert_eq!(call.body["identifiers"]["isbn"], json!("9780441013593"));
+        assert_eq!(call.body["comments"], json!("Desert planet"));
+        assert_eq!(call.body["series"], json!("Dune"));
+        drop(calls);
+
+        // Non-reading items and invalid inputs are rejected before any call.
+        let movie = json!({"kind": "movie", "title": "Film"});
+        assert!(push_calibre_metadata(&fixture, "http://calibre.local", "t", 7, &movie).is_err());
+        assert!(push_calibre_metadata(&fixture, "ftp://calibre.local", "t", 7, &item).is_err());
+        assert!(push_calibre_metadata(&fixture, "http://calibre.local", "t", 0, &item).is_err());
+        let missing_title = json!({"kind": "book", "title": " "});
+        assert!(calibre_metadata_payload(&missing_title).is_err());
+        let failing = CalibreWriteFixture {
+            calls: Mutex::new(vec![]),
+            status: 500,
+        };
+        assert!(push_calibre_metadata(&failing, "http://calibre.local", "t", 7, &item).is_err());
     }
     #[test]
     fn reading_route_handlers_validate_shape_and_delegate() {

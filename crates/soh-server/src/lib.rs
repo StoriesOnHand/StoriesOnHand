@@ -30,6 +30,7 @@ pub mod catalog_actions_routes;
 pub mod library_setup_routes;
 pub mod media_routes;
 pub mod metadata_profile_routes;
+pub mod metadata_routes;
 pub mod decisioning_routes;
 pub mod library_filter_routes;
 pub mod misc_routes;

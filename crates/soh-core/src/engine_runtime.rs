@@ -899,6 +899,7 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
                 params![crate::acquisition::now(), release_id, id],
             )
             .map_err(|e| e.to_string())?;
+            let blocked = release_management::auto_block(conn, id, release_id).unwrap_or(false);
             release_management::record(conn, id, Some(release_id), "failed");
             defer_retry(conn, id, 900)?;
             set_job(
@@ -909,7 +910,10 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
                 "The download client reported a failed copy. Searching for another release.",
             )?;
             transitioned = true;
-            notes.push(format!("job {id} failed; retrying"));
+            notes.push(format!(
+                "job {id} failed; {}retrying",
+                if blocked { "release blocklisted; " } else { "" }
+            ));
             continue;
         }
         if state == "importing" {
@@ -962,6 +966,18 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
                         }
                         transitioned = true;
                         notes.push(format!("imported job {id}"));
+                        let remove_completed = engine_clients::download_controls(conn)
+                            .get("removeCompleted")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        if remove_completed {
+                            match engine_clients::cleanup(config, &client_id) {
+                                Ok(()) => notes.push(format!("removed completed job {id} from client")),
+                                Err(_) => notes.push(format!(
+                                    "imported job {id}; completed client entry could not be removed"
+                                )),
+                            }
+                        }
                     }
                     Err(error) => {
                         let upgrading = unit.get("_upgrade").and_then(Value::as_bool) == Some(true);
@@ -1130,7 +1146,14 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         .optional()
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "usenet-first".into());
-    let preferred_protocol = if preference == "torrent-first" {
+    let controls_protocol = engine_clients::download_controls(conn)
+        .get("preferredProtocol")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let preferred_protocol = if matches!(controls_protocol.as_str(), "torrent" | "usenet") {
+        controls_protocol.as_str()
+    } else if preference == "torrent-first" {
         "torrent"
     } else {
         "usenet"

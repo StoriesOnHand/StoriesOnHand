@@ -235,6 +235,14 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .delete(crate::metadata_profile_routes::delete),
         )
         .route(
+            "/api/admin/metadata-refresh",
+            get(crate::metadata_routes::refresh_status),
+        )
+        .route(
+            "/api/admin/calibre/write-back",
+            axum::routing::post(crate::metadata_routes::calibre_write_back),
+        )
+        .route(
             "/api/admin/readers",
             get(crate::reader_routes::admin_readers),
         )

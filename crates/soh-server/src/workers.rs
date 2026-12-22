@@ -50,7 +50,7 @@ impl soh_core::notification_settings::Transport for WorkerNotificationHttp {
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-pub const WORKER_NAMES: [&str; 10] = [
+pub const WORKER_NAMES: [&str; 11] = [
     "acquisition",
     "notifications",
     "release-feed",
@@ -58,6 +58,7 @@ pub const WORKER_NAMES: [&str; 10] = [
     "list-sync",
     "backups",
     "inventory",
+    "metadata-refresh",
     "reader-accounts",
     "plex-watchlist",
     "updates",
@@ -426,6 +427,7 @@ fn tick(
         "list-sync" => tick_list_sync(config, db),
         "backups" => tick_backups(config, db),
         "inventory" => tick_inventory(config, db),
+        "metadata-refresh" => tick_metadata_refresh(config, db),
         "reader-accounts" => tick_reader_accounts(config, db, reader_transport),
         "plex-watchlist" => tick_plex_watchlist(config, db),
         "updates" => tick_updates(config, db),
@@ -824,6 +826,97 @@ fn tick_plex_watchlist(config: &Config, db: &Db) -> Result<String, String> {
         db.write(|conn|{conn.execute("UPDATE plex_watchlist_sync SET offset=?,checked=?,next_check=?,message=? WHERE owner_id=?",params![next,now(),now()+900.0,message,owner])?;Ok(())}).map_err(|e|e.to_string())?;checked+=1;
     }
     Ok(format!("checked {checked} Plex watchlists"))
+}
+
+fn tick_metadata_refresh(config: &Config, db: &Db) -> Result<String, String> {
+    db.write(|conn| {
+        soh_core::metadata_refresh::initialize(conn).map_err(soh_core::Error::Invalid)
+    })
+    .map_err(|error| error.to_string())?;
+    let connections = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
+        .map_err(|error| error.to_string())?;
+    let tmdb_key = connections
+        .current("tmdb")
+        .ok()
+        .and_then(|map| map.get("api_key").and_then(Value::as_str).map(String::from))
+        .unwrap_or_default();
+    if tmdb_key.trim().is_empty() {
+        return Ok("skipped: no metadata provider configured".into());
+    }
+    let rows: Vec<(i64, String, String)> = db
+        .read()
+        .ok()
+        .and_then(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT id,kind,provider_id FROM catalog \
+                     WHERE provider='tmdb' AND kind IN ('movie','tv','anime') \
+                     ORDER BY id LIMIT 5",
+                )
+                .ok()?;
+            let mapped = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .ok()?;
+            mapped.collect::<Result<Vec<_>, _>>().ok()
+        })
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return Ok("metadata refresh: 0 titles checked".into());
+    }
+    let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+    let mut items = Vec::new();
+    let mut failed = 0usize;
+    for (_id, kind, provider_id) in &rows {
+        let media = if kind == "movie" { "movie" } else { "tv" };
+        let Ok(identity) = provider_id.parse::<i64>() else {
+            continue;
+        };
+        match catalog.video_detail(media, identity) {
+            Ok(Some(mut item)) => {
+                if let Some(object) = item.as_object_mut() {
+                    object.insert("kind".into(), json!(kind));
+                    object.insert("provider".into(), json!("tmdb"));
+                    object.insert("providerId".into(), json!(provider_id));
+                    object
+                        .entry("ref")
+                        .or_insert_with(|| json!(format!("tmdb:{kind}:{provider_id}")));
+                }
+                items.push(item);
+            }
+            Ok(None) => {}
+            Err(_) => failed += 1,
+        }
+    }
+    let checked = items.len();
+    let changed = db
+        .write(|conn| {
+            let outcomes = soh_core::metadata_refresh::reconcile(conn, &items)
+                .map_err(soh_core::Error::Invalid)?;
+            let changed = outcomes.iter().filter(|row| row.changed).count();
+            let status = json!({
+                "checkedAt": now(),
+                "checked": checked,
+                "changed": changed,
+                "failed": failed,
+                "message": format!("Checked {checked} titles; {changed} changed upstream.")
+            });
+            let _ = conn.execute(
+                "INSERT INTO engine_setting(key,value) VALUES('metadata-refresh-status',?) \
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [status.to_string()],
+            );
+            Ok(changed)
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "metadata refresh: {checked} titles checked, {changed} changed"
+    ))
 }
 
 fn tick_updates(config: &Config, db: &Db) -> Result<String, String> {
