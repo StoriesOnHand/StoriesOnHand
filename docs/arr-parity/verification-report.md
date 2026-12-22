@@ -56,7 +56,7 @@ Claim: `X-Api-Key` header and `?apikey=` accepted for `/api/v1/*` and the rest o
 
 Note for API consumers: `rotate` and `revoke` require `Content-Type: application/json` with a JSON object body even when empty (`{}`); a body-less POST/DELETE gets `415 A JSON request is required.` This matches the documented write contract and the UI (`api(..., {method:'POST', body:{}})`), and is not a defect — recorded here because it is the one non-obvious repro detail.
 
-## Matrix verification
+## Matrix verification (as of the 06:22 CST pass, `b9622a1`)
 
 Parsed the final `parity-matrix.md` Feature matrix (127 data rows) independently:
 
@@ -71,7 +71,7 @@ Parsed the final `parity-matrix.md` Feature matrix (127 data rows) independently
 | weighted parity (`full`=1, `partial`=0.5) | 58% (60/103) | yes |
 | full-only parity | 38% (39/103) | yes |
 
-Category totals are unchanged from the implementation handoff; `Users, auth and security` is 4 rows / 1 full / 3 partial (62.5% weighted, 25% full-only) and `API and automation` is 4 rows / 1 full / 3 partial. Rows 110 and 112 were confirmed still **partial**, not closed:
+These are the counts at the time of the `b9622a1` verification. The matrix was refreshed after the remaining gap-plan items shipped; current totals (93 full / 8 partial / 2 none / 24 N-A, 94% / 90%) are in the final pass section below. At `b9622a1`, category totals were unchanged from the implementation handoff; `Users, auth and security` is 4 rows / 1 full / 3 partial (62.5% weighted, 25% full-only) and `API and automation` is 4 rows / 1 full / 3 partial. Rows 110 and 112 were confirmed still **partial**, not closed:
 
 - With the admin key, `GET /api/v1/profiles`, `/api/v1/history`, `/api/v1/organise`, `/api/v1/rename`, `/api/v1/quality-profiles`, `/api/v1/openapi.json` all returned **404** (`The requested page or operation is unavailable.`).
 - No OpenAPI document exists in the repo (`docs/openapi*` absent; only `docs/API.md` mentions OpenAPI as future work).
@@ -85,3 +85,49 @@ Category totals are unchanged from the implementation handoff; `Users, auth and 
 ## Cleanup
 
 Temporary rows for ids 1–3 were deleted from `api_key`; `SELECT count(*) FROM api_key` returned **0** afterwards (matches pre-verification state). Helper `sqlite3` binary and library directory were removed from `/data`.
+
+## Final parity verification pass — 2026-12-22 16:09 CST (commit `9901a5e`)
+
+Scope: verify the current build against the refreshed matrix and deployed production, without modifying production, deploying, or using sudo.
+
+### Test suite
+
+`cargo test --workspace` → **exit 0**, 51 suites, **646 passed, 0 failed, 1 ignored** (the known `m2_invitations` timing flake did not reproduce under full load this run).
+
+### Live production checks — `https://over.lagonsoul.com`
+
+| check | expected | observed |
+|---|---|---|
+| `GET /health` | 200 ok | **200** `{"ok":true,"mode":"shared-library-test"}` |
+| `GET /api/session` | 200 anonymous shape | **200** (382 bytes, `user:null`) |
+| `GET /api/v1/openapi.json` | 200 OpenAPI document | **200**, 55,875 bytes; SHA-256 `042c65d0…7e55f` **byte-identical** to repo `docs/openapi.json` |
+| `GET /api/v1/library` no key | 401 | **401** `API key required.` |
+| 20 further `/api/v1/*` paths (filters, view, profiles, history, organise, rename, search/id, releases/bulk-grab, indexers/health, lists/exclusions, collections/auto-add, catalog/lookup, backups, queue, requests, calendar, tags, wanted/missing, wanted/cutoff, wanted/search) no key | 401 each | **401** `API key required.` on every path |
+| `GET /api/v1/library` + `GET /api/v1/profiles` with bogus `X-Api-Key` | 401 | **401** `Invalid API key.` both |
+| `GET /calendar.ics` no key | 401 | **401** `An API key is required for the calendar feed.` |
+| `GET /api/admin/metadata-refresh`, `/import-metadata`, `/logs`, `/library/unmapped` no session | 401 | **401** `Please sign in to Stories on Hand.` |
+| `POST /api/admin/updates/install`, `/updates/restart`, `/library/rename/preview`, `/library/unmapped/match`, `/ebooks/metadata`, `/media/sidecars`, `/api-keys` with `{}` and no CSRF | 403 | **403** `Please refresh Stories on Hand and try again.` (CSRF gate; no state changed) |
+| `POST /api/v1/collections/auto-add` no key | 401 | **401** `API key required.` |
+
+### OpenAPI vs registered routes
+
+Extracted every `/api/v1…` string literal in `crates/soh-server/src/app.rs` and every `paths` key in `docs/openapi.json`: **40 registered routes, 40 documented paths, zero in either direction only** (sets equal). The live `/api/v1/openapi.json` response is byte-identical to the committed document.
+
+### Matrix reconciliation
+
+Parsed the refreshed `parity-matrix.md` Feature matrix independently:
+
+| metric | value | matches matrix |
+|---|---|---|
+| rows | 127 | yes |
+| full | 93 | yes |
+| partial | 8 | yes |
+| none | 2 | yes |
+| N-A | 24 | yes |
+| scored rows | 103 | yes |
+| weighted parity | 94% | yes |
+| full-only parity | 90% | yes |
+
+Remaining open rows: Calibre integration, metadata consumers (auto artwork), embedded metadata tags (EPUB only), client priority, hardlinks on import, import permissions, subtitle translation breadth, incoming webhooks, updates (no channel selector/helper), PostgreSQL (out of scope). Owner/environment blockers are listed in `parity-matrix.md` → "Remaining gaps and owner blockers".
+
+**No production change, no deploy, no sudo.** This pass used read-only HTTP requests and local tests only.
