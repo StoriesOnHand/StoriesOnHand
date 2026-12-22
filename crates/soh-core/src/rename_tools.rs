@@ -375,6 +375,229 @@ pub fn match_unmapped(
     Ok(())
 }
 
+fn column_exists(db: &Connection, table: &str, column: &str) -> bool {
+    db.prepare(&format!("PRAGMA table_info({table})"))
+        .ok()
+        .and_then(|mut stmt| {
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .ok()?;
+            Some(rows.filter_map(Result::ok).any(|name| name == column))
+        })
+        .unwrap_or(false)
+}
+
+fn infer_missing_kind(extension: &str) -> Option<&'static str> {
+    match extension.to_ascii_lowercase().as_str() {
+        "mkv" | "mp4" | "m4v" | "avi" | "mov" | "webm" => Some("movie"),
+        "mp3" | "m4b" | "flac" | "ogg" => Some("audiobook"),
+        "epub" | "pdf" | "mobi" | "azw3" => Some("book"),
+        "cbz" | "cbr" => Some("comic"),
+        _ => None,
+    }
+}
+
+fn title_from_filename(path: &str) -> String {
+    let stem = Path::new(path)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Untitled");
+    let year = regex::Regex::new(r"(?i)[ ._\-\[]+(?:19|20)\d{2}(?:[ ._\-\]].*)?$").unwrap();
+    let without_year = year.replace(stem, "").to_string();
+    let noise = regex::Regex::new(
+        r"(?i)[ ._\-]+(?:s\d{1,2}(?:e\d{1,3})?|\d{3,4}p|bluray|blu-ray|webrip|web-dl|hdtv|x264|x265|hevc).*$",
+    )
+    .unwrap();
+    let cleaned = noise.replace(&without_year, "").to_string();
+    let text = cleaned
+        .replace(['.', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed: String = text.chars().take(200).collect();
+    if trimmed.is_empty() {
+        "Untitled".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// "Add Missing": create (or reuse) a local catalog title and library request
+/// for an unmapped library file, then record it as matched. The file itself is
+/// never moved or modified.
+pub fn add_missing_unmapped(
+    db: &Connection,
+    path: &str,
+    actor_id: i64,
+    now: f64,
+) -> Result<Value, String> {
+    db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    let path = normalize_path(path.trim());
+    if path.is_empty() || !Path::new(&path).is_file() {
+        return Err("Choose an existing unmapped file.".into());
+    }
+    let known = known_paths(db)?;
+    if known.contains(&path) {
+        return Err("This file is already tracked in the library.".into());
+    }
+    let extension = Path::new(&path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let Some(kind) = infer_missing_kind(&extension) else {
+        return Err("This file type needs manual matching to a title.".into());
+    };
+    if !db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    {
+        return Err("The catalog is unavailable.".into());
+    }
+    let has_provider = column_exists(db, "catalog", "provider");
+    let mut catalog_id: Option<i64> = None;
+    if has_provider {
+        catalog_id = db
+            .query_row(
+                "SELECT id FROM catalog WHERE provider='unmapped' AND provider_id=?",
+                [&path],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+    }
+    let title = title_from_filename(&path);
+    if catalog_id.is_none() && !has_provider {
+        catalog_id = db
+            .query_row(
+                "SELECT id FROM catalog WHERE kind=? AND title=?",
+                params![kind, title],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+    }
+    let metadata = serde_json::json!({
+        "kind": kind,
+        "title": title,
+        "provider": "unmapped",
+        "providerId": path,
+        "localPath": path,
+        "source": "unmapped",
+        "extension": extension,
+    })
+    .to_string();
+    let catalog_id = match catalog_id {
+        Some(id) => id,
+        None => {
+            if has_provider {
+                db.execute(
+                    "INSERT INTO catalog(kind,provider,provider_id,title,metadata) VALUES(?,?,?,?,?)",
+                    params![kind, "unmapped", path, title, metadata],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                db.execute(
+                    "INSERT INTO catalog(kind,title,metadata) VALUES(?,?,?)",
+                    params![kind, title, metadata],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            db.last_insert_rowid()
+        }
+    };
+    let existing_request: Option<i64> = db
+        .query_row(
+            "SELECT id FROM request WHERE owner_id=? AND catalog_id=? ORDER BY id LIMIT 1",
+            params![actor_id, catalog_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let request_id = match existing_request {
+        Some(id) => id,
+        None => {
+            let has_variant = column_exists(db, "request", "variant");
+            let has_edition = column_exists(db, "request", "edition");
+            let has_created_text = column_exists(db, "request", "created_at");
+            let has_created_real = column_exists(db, "request", "created");
+            let stamp_text = crate::acquisition::now();
+            match (has_variant, has_edition, has_created_text, has_created_real) {
+                (true, true, true, _) => {
+                    db.execute(
+                        "INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(?,?,?,'standard','any')",
+                        params![actor_id, catalog_id, stamp_text],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                (true, true, false, true) => {
+                    db.execute(
+                        "INSERT INTO request(owner_id,catalog_id,created,variant,edition) VALUES(?,?,?,'standard','any')",
+                        params![actor_id, catalog_id, now],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                (true, true, false, false) => {
+                    db.execute(
+                        "INSERT INTO request(owner_id,catalog_id,variant,edition) VALUES(?,?,'standard','any')",
+                        params![actor_id, catalog_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                (_, _, true, _) => {
+                    db.execute(
+                        "INSERT INTO request(owner_id,catalog_id,created_at) VALUES(?,?,?)",
+                        params![actor_id, catalog_id, stamp_text],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                (_, _, false, true) => {
+                    db.execute(
+                        "INSERT INTO request(owner_id,catalog_id,created) VALUES(?,?,?)",
+                        params![actor_id, catalog_id, now],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                _ => {
+                    db.execute(
+                        "INSERT INTO request(owner_id,catalog_id) VALUES(?,?)",
+                        params![actor_id, catalog_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            db.last_insert_rowid()
+        }
+    };
+    db.execute(
+        "INSERT INTO unmapped_file_match(path,catalog_id,created) VALUES(?,?,?)
+         ON CONFLICT(path) DO UPDATE SET catalog_id=excluded.catalog_id,created=excluded.created",
+        params![path, catalog_id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = crate::ops_log::write(
+        db,
+        "info",
+        "library",
+        &format!("Added missing library file as {kind}: {title}."),
+        serde_json::json!({"path": path, "catalogId": catalog_id, "requestId": request_id, "actorId": actor_id}),
+        now,
+    );
+    Ok(serde_json::json!({
+        "ok": true,
+        "catalogId": catalog_id,
+        "requestId": request_id,
+        "title": title,
+        "kind": kind,
+        "path": path,
+        "message": format!("Added missing file as {kind}: {title}."),
+    }))
+}
+
 /// Removes an unmapped file that an administrator explicitly selected.
 pub fn delete_unmapped(db: &Connection, path: &str) -> Result<(), String> {
     let path = normalize_path(path.trim());

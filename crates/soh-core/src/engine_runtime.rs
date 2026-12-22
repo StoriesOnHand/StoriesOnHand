@@ -745,6 +745,15 @@ fn publish(
     let folder = target_folder(conn, config, &item, &base_unit)?;
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let root = import_root(config)?.0;
+    let naming_settings = crate::naming::Naming::new(conn)
+        .ok()
+        .and_then(|naming| naming.get().ok())
+        .unwrap_or_else(crate::naming::defaults);
+    let extra_extensions: Vec<String> = naming_settings
+        .get("extraFileExtensions")
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
     let mut imported = Vec::new();
     for input in inputs {
         if fs::metadata(&input).map_err(|e| e.to_string())?.len() < 100 {
@@ -810,16 +819,120 @@ fn publish(
             fs::hard_link(&temp, &target).map_err(|e| e.to_string())?;
             let _ = fs::remove_file(temp);
         }
-        imported.push(
-            target
-                .strip_prefix(&root)
-                .map_err(|_| "The import target left the library root.")?
-                .to_string_lossy()
-                .replace('\\', "/"),
-        );
+        let mut outputs = vec![target];
+        if !extra_extensions.is_empty() {
+            outputs.extend(import_sidecars(&input, &outputs[0].clone(), &extra_extensions)?);
+        }
+        for output in outputs {
+            imported.push(
+                output
+                    .strip_prefix(&root)
+                    .map_err(|_| "The import target left the library root.")?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
     }
     release_management::record(conn, job_id, Some(release_id), "imported");
     Ok(imported)
+}
+
+/// Copy configured extra-file sidecars (subtitles, nfo, artwork metadata) that
+/// share the imported file's stem and live beside it in the download folder.
+/// Existing destination files are never overwritten.
+pub fn import_sidecars(
+    source: &Path,
+    target: &Path,
+    extensions: &[String],
+) -> Result<Vec<PathBuf>, String> {
+    if extensions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(parent) = source.parent() else {
+        return Ok(Vec::new());
+    };
+    let Some(stem) = source.file_stem() else {
+        return Ok(Vec::new());
+    };
+    let stem_text = stem.to_string_lossy();
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Ok(Vec::new());
+    };
+    let wanted: Vec<String> = extensions
+        .iter()
+        .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|ext| !ext.is_empty())
+        .collect();
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == source {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else { continue };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        let Some(candidate_stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if candidate_stem != stem_text.as_ref()
+            && !candidate_stem.starts_with(&format!("{stem_text}."))
+        {
+            continue;
+        }
+        let Some(ext) = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+        else {
+            continue;
+        };
+        if wanted.contains(&ext) {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    let mut copied = Vec::new();
+    for candidate in candidates {
+        let Some(ext) = candidate
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+        else {
+            continue;
+        };
+        let candidate_stem = candidate
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        let suffix = candidate_stem
+            .strip_prefix(stem_text.as_ref())
+            .unwrap_or("");
+        let destination = if suffix.is_empty() {
+            target.with_extension(&ext)
+        } else {
+            let target_stem = target
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or("file");
+            target.with_file_name(format!("{target_stem}{suffix}.{ext}"))
+        };
+        if destination.exists() {
+            continue;
+        }
+        let temp = destination.with_file_name(format!(
+            ".stories-sidecar-{}-{ext}",
+            std::process::id()
+        ));
+        fs::copy(&candidate, &temp).map_err(|e| e.to_string())?;
+        if let Err(error) = fs::rename(&temp, &destination) {
+            let _ = fs::remove_file(&temp);
+            return Err(error.to_string());
+        }
+        copied.push(destination);
+    }
+    Ok(copied)
 }
 
 fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), String> {
@@ -1660,6 +1773,35 @@ mod tests {
         let unit: Value = serde_json::from_str(&unit).unwrap();
         assert_eq!(unit["season"], json!(2));
         assert_eq!(unit["episode"], json!(1));
+    }
+
+    #[test]
+    fn import_sidecars_copies_only_configured_matching_files() {
+        let dir = std::env::temp_dir().join(format!("soh-sidecar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let source_dir = dir.join("download");
+        let target_dir = dir.join("library");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&target_dir).unwrap();
+        let source = source_dir.join("Movie.2020.mkv");
+        let target = target_dir.join("Movie (2020).mkv");
+        fs::write(&source, b"video-bytes").unwrap();
+        fs::write(&target, b"video-bytes").unwrap();
+        fs::write(source_dir.join("Movie.2020.srt"), b"subs").unwrap();
+        fs::write(source_dir.join("Movie.2020.en.ass"), b"styled").unwrap();
+        fs::write(source_dir.join("Movie.2020.nfo"), b"nfo").unwrap();
+        fs::write(source_dir.join("Other.srt"), b"other").unwrap();
+        let copied = import_sidecars(&source, &target, &["srt".into(), "ass".into()]).unwrap();
+        assert_eq!(copied.len(), 2);
+        assert!(target_dir.join("Movie (2020).srt").is_file());
+        assert!(target_dir.join("Movie (2020).en.ass").is_file());
+        assert!(!target_dir.join("Movie (2020).nfo").exists());
+        // Existing destination sidecars are kept untouched.
+        fs::write(target_dir.join("Movie (2020).srt"), b"existing-subs").unwrap();
+        let again = import_sidecars(&source, &target, &["srt".into()]).unwrap();
+        assert!(again.is_empty());
+        assert_eq!(fs::read(target_dir.join("Movie (2020).srt")).unwrap(), b"existing-subs");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -148,6 +148,190 @@ pub fn validate_query(value: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+fn text_matches(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(&needle.to_lowercase())
+}
+
+fn searchable_text(item: &Value) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for key in ["title", "originalTitle", "sortTitle", "description", "isbn"] {
+        if let Some(text) = item.get(key).and_then(Value::as_str) {
+            parts.push(text.to_string());
+        }
+    }
+    for key in ["authors", "aliases", "tags"] {
+        if let Some(values) = item.get(key).and_then(Value::as_array) {
+            for value in values {
+                if let Some(text) = value.as_str() {
+                    parts.push(text.to_string());
+                }
+            }
+        } else if let Some(text) = item.get(key).and_then(Value::as_str) {
+            parts.push(text.to_string());
+        }
+    }
+    if let Some(author) = item.get("author").and_then(Value::as_str) {
+        parts.push(author.to_string());
+    }
+    if let Some(series) = item.get("series") {
+        if let Some(name) = series.get("name").and_then(Value::as_str) {
+            parts.push(name.to_string());
+        } else if let Some(name) = series.as_str() {
+            parts.push(name.to_string());
+        }
+    }
+    parts.join(" ")
+}
+
+/// Evaluate a validated filter query against a library item. The library
+/// route decorates items with `tags`, `profileId`, `folderId`, `monitored`,
+/// `size`, `addedAt`, `wanted` and `cutoffUnmet` so saved filters, presets and
+/// URL filters all share one implementation.
+pub fn matches(query: &Value, item: &Value) -> bool {
+    let Some(filter) = query.as_object() else {
+        return true;
+    };
+    for (key, value) in filter {
+        if value.is_null() {
+            continue;
+        }
+        match key.as_str() {
+            "kind" => {
+                let wanted = value.as_str().unwrap_or("");
+                if !wanted.is_empty()
+                    && wanted != "all"
+                    && item.get("kind").and_then(Value::as_str) != Some(wanted)
+                {
+                    return false;
+                }
+            }
+            "availability" => {
+                let wanted = value.as_str().unwrap_or("");
+                if !wanted.is_empty()
+                    && item.get("availability").and_then(Value::as_str) != Some(wanted)
+                {
+                    return false;
+                }
+            }
+            "state" => {
+                let states: Vec<&str> = match value {
+                    Value::String(text) => vec![text.as_str()],
+                    Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+                    _ => Vec::new(),
+                };
+                if !states.is_empty() {
+                    let matched = states.iter().any(|state| match state.to_ascii_lowercase().as_str() {
+                        "wanted" => item.get("wanted").and_then(Value::as_bool).unwrap_or(false),
+                        "cutoff-unmet" | "cutoff" => item.get("cutoffUnmet").and_then(Value::as_bool).unwrap_or(false),
+                        other => {
+                            item.get("state").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(other))
+                                || item.get("availability").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(other))
+                        }
+                    });
+                    if !matched {
+                        return false;
+                    }
+                }
+            }
+            "monitored" => {
+                if let Some(wanted) = value.as_bool() {
+                    let current = item.get("monitored").and_then(Value::as_bool).unwrap_or(true);
+                    if current != wanted {
+                        return false;
+                    }
+                }
+            }
+            "tags" => {
+                let wanted: Vec<&str> = value
+                    .as_array()
+                    .map(|items| items.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                if !wanted.is_empty() {
+                    let current: Vec<String> = item
+                        .get("tags")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(|t| t.to_lowercase())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !wanted
+                        .iter()
+                        .all(|tag| current.iter().any(|have| have == &tag.to_lowercase()))
+                    {
+                        return false;
+                    }
+                }
+            }
+            "profile" | "folder" => {
+                let field = if key == "profile" { "profileId" } else { "folderId" };
+                if let Some(wanted) = value.as_i64() {
+                    if item.get(field).and_then(Value::as_i64) != Some(wanted) {
+                        return false;
+                    }
+                }
+            }
+            "minSize" => {
+                if let Some(min) = value.as_f64() {
+                    let size = item.get("size").and_then(Value::as_f64).unwrap_or(0.0);
+                    if size < min {
+                        return false;
+                    }
+                }
+            }
+            "maxSize" => {
+                if let Some(max) = value.as_f64() {
+                    let size = item.get("size").and_then(Value::as_f64).unwrap_or(0.0);
+                    if size > max {
+                        return false;
+                    }
+                }
+            }
+            "addedFrom" => {
+                let wanted: String = value.as_str().unwrap_or("").chars().take(10).collect();
+                if !wanted.is_empty() {
+                    let added: String = item
+                        .get("addedAt")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .chars()
+                        .take(10)
+                        .collect();
+                    if added.is_empty() || added.as_str() < wanted.as_str() {
+                        return false;
+                    }
+                }
+            }
+            "addedTo" => {
+                let wanted: String = value.as_str().unwrap_or("").chars().take(10).collect();
+                if !wanted.is_empty() {
+                    let added: String = item
+                        .get("addedAt")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .chars()
+                        .take(10)
+                        .collect();
+                    if added.is_empty() || added.as_str() > wanted.as_str() {
+                        return false;
+                    }
+                }
+            }
+            "q" => {
+                let needle = value.as_str().unwrap_or("").trim();
+                if !needle.is_empty() && !text_matches(&searchable_text(item), needle) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let raw: String = row.get(3)?;
     let query: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
@@ -335,6 +519,29 @@ mod tests {
         delete(&conn, 1, id).unwrap();
         assert!(list(&conn, 1).unwrap().is_empty());
         assert_eq!(presets().len(), 5);
+    }
+
+    #[test]
+    fn matches_applies_every_filter_field() {
+        let item = json!({
+            "kind": "movie", "title": "Arrival", "availability": "partial", "state": "searching",
+            "monitored": true, "tags": ["Vip", "spanish"], "profileId": 3, "folderId": 7,
+            "size": 2048, "addedAt": "2026-02-03T10:00:00Z", "wanted": false, "cutoffUnmet": true
+        });
+        assert!(matches(&json!({}), &item));
+        assert!(matches(&json!({"kind":"movie","monitored":true,"tags":["vip"],"profile":3,"folder":7}), &item));
+        assert!(!matches(&json!({"kind":"book"}), &item));
+        assert!(!matches(&json!({"monitored":false}), &item));
+        assert!(!matches(&json!({"tags":["missing"]}), &item));
+        assert!(matches(&json!({"availability":"partial","state":["searching","wanted"]}), &item));
+        assert!(matches(&json!({"state":"cutoff-unmet"}), &item));
+        assert!(!matches(&json!({"state":"wanted"}), &item));
+        assert!(matches(&json!({"minSize":1000,"maxSize":3000}), &item));
+        assert!(!matches(&json!({"maxSize":1000}), &item));
+        assert!(matches(&json!({"addedFrom":"2026-02-01","addedTo":"2026-02-28"}), &item));
+        assert!(!matches(&json!({"addedFrom":"2026-03-01"}), &item));
+        assert!(matches(&json!({"q":"arriv"}), &item));
+        assert!(!matches(&json!({"q":"blade runner"}), &item));
     }
 
     #[test]

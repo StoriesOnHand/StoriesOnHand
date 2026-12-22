@@ -92,7 +92,8 @@ pub fn defaults() -> Value {
         "dailyFile": "{Series TitleYear} - {Air-Date} - S{season:00}E{episode:00} - {Episode Title}",
         "animeFile": "{Series TitleYear} - S{season:00}E{episode:00} - {Episode Title}",
         "bookFolder": "{Author} - {Book Series}",
-        "bookFile": "{Author} - {Book Title} ({Release Year})"
+        "bookFile": "{Author} - {Book Title} ({Release Year})",
+        "extraFileExtensions": []
     })
 }
 
@@ -308,7 +309,7 @@ pub fn validate(body: &Value) -> Result<Value, String> {
     for (k, v) in map {
         settings.insert(k.clone(), v.clone());
     }
-    let settings = Value::Object(settings);
+    let mut settings = Value::Object(settings);
     for name in ["renameMovies", "renameEpisodes", "renameBooks", "replaceIllegalCharacters", "createMissingFolders"] {
         if !matches!(settings.get(name), Some(Value::Bool(_))) {
             return Err(format!("Choose on or off for {name}."));
@@ -364,7 +365,53 @@ pub fn validate(body: &Value) -> Result<Value, String> {
             return Err("Book names need an author or book-title token.".to_string());
         }
     }
+    let extra = validate_extra_extensions(settings.get("extraFileExtensions"))?;
+    settings
+        .as_object_mut()
+        .ok_or_else(|| "Check the naming settings fields.".to_string())?
+        .insert("extraFileExtensions".into(), extra);
     Ok(settings)
+}
+
+/// Sidecar extensions copied beside an imported media file. Accepts an array
+/// of extensions or a comma/space separated string, with or without the dot.
+pub fn validate_extra_extensions(value: Option<&Value>) -> Result<Value, String> {
+    let raw: Vec<String> = match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::new();
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    return Err("Extra file extensions must be text.".to_string());
+                };
+                out.push(text.to_string());
+            }
+            out
+        }
+        Some(Value::String(text)) => text
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .filter(|part| !part.trim().is_empty())
+            .map(str::to_string)
+            .collect(),
+        Some(_) => return Err("Choose extra file extensions as a list or comma-separated text.".to_string()),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in raw {
+        let ext = item.trim().trim_start_matches('.').to_ascii_lowercase();
+        if ext.is_empty() {
+            continue;
+        }
+        if ext.len() > 10 || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("Extra file extensions must be letters or numbers, for example srt, nfo or ass.".to_string());
+        }
+        if !out.contains(&ext) {
+            out.push(ext);
+        }
+        if out.len() > 20 {
+            return Err("Choose at most 20 extra file extensions.".to_string());
+        }
+    }
+    Ok(json!(out))
 }
 
 fn text_value(value: Option<&Value>) -> String {
@@ -743,6 +790,16 @@ mod tests {
         let (text, _) = render("{Publisher}", &data, &options).unwrap();
         assert_eq!(text, "Example Press");
         assert_eq!(settings["bookFile"], "{Author} - {Book Title} ({Release Year})");
+        assert_eq!(settings["extraFileExtensions"], json!([]));
+        assert_eq!(
+            validate(&json!({"extraFileExtensions": [".SRT", "nfo", "srt"]})).unwrap()["extraFileExtensions"],
+            json!(["srt", "nfo"])
+        );
+        assert_eq!(
+            validate(&json!({"extraFileExtensions": "srt, .ASS"})).unwrap()["extraFileExtensions"],
+            json!(["srt", "ass"])
+        );
+        assert!(validate(&json!({"extraFileExtensions": "../evil"})).is_err());
         assert!(validate(&json!({"bookFile": "{Release Year}"})).is_err());
         let preview = preview(None).unwrap();
         assert_eq!(preview["paths"]["book"], "Example Author - Example Series/Example Author - Example Book (2010).epub");

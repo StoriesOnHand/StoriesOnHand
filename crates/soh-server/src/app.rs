@@ -987,6 +987,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::library_routes::detail),
         )
         .route(
+            "/api/catalog/{identity}/breakdown",
+            get(crate::library_routes::catalog_breakdown),
+        )
+        .route(
             "/api/admin/subtitles/settings",
             get(crate::subtitle_routes::settings).post(crate::subtitle_routes::save_settings),
         )
@@ -1415,6 +1419,22 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/library/unmapped/delete",
             axum::routing::post(crate::admin_routes::library_unmapped_delete),
+        )
+        .route(
+            "/api/admin/library/unmapped/add-missing",
+            axum::routing::post(crate::library_parity_routes::unmapped_add_missing),
+        )
+        .route(
+            "/api/admin/library/mass-edit/preview",
+            axum::routing::post(crate::library_parity_routes::mass_edit_preview),
+        )
+        .route(
+            "/api/admin/library/mass-edit/apply",
+            axum::routing::post(crate::library_parity_routes::mass_edit_apply),
+        )
+        .route(
+            "/api/admin/library/mass-edit/journal",
+            get(crate::library_parity_routes::mass_edit_journal),
         )
         .route(
             "/api/admin/lists/exclusions",

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::auth::User;
 use crate::content_policy::ContentPolicies;
+use crate::profiles::{ProfileError, Profiles};
 use crate::request_options::{RequestOptions, RequestOptionsError};
 use crate::video_library_actions::{self, ActionError};
 
@@ -155,6 +156,59 @@ fn request_row(conn: &Connection, actor: &User, request_id: i64) -> Result<(i64,
     Ok((owner, catalog_id))
 }
 
+fn profile_kind_choices(conn: &Connection, kind: &str) -> Result<Value, VideoWebRouteError> {
+    let profiles = Profiles::new(conn).map_err(|error| match error {
+        ProfileError::Forbidden(message) => VideoWebRouteError::Forbidden(message),
+        ProfileError::Invalid(message) => VideoWebRouteError::Invalid(message),
+        ProfileError::Internal(message) => VideoWebRouteError::Internal(message),
+    })?;
+    let profile_values: Vec<Value> = profiles
+        .all()
+        .map_err(|error| match error {
+            ProfileError::Forbidden(message) => VideoWebRouteError::Forbidden(message),
+            ProfileError::Invalid(message) => VideoWebRouteError::Invalid(message),
+            ProfileError::Internal(message) => VideoWebRouteError::Internal(message),
+        })?
+        .into_iter()
+        .filter(|profile| {
+            profile["mediaTypes"].as_array().is_some_and(|types| {
+                types
+                    .iter()
+                    .any(|value| value.as_str() == Some(kind))
+            })
+        })
+        .map(|profile| json!({"id":profile["id"],"name":profile["name"]}))
+        .collect();
+    let folder_values: Vec<Value> = profiles
+        .folders()
+        .map_err(|error| match error {
+            ProfileError::Forbidden(message) => VideoWebRouteError::Forbidden(message),
+            ProfileError::Invalid(message) => VideoWebRouteError::Invalid(message),
+            ProfileError::Internal(message) => VideoWebRouteError::Internal(message),
+        })?
+        .into_iter()
+        .filter(|folder| {
+            folder.get("kind").and_then(Value::as_str) == Some(kind)
+                && folder.get("scanOnly") != Some(&Value::Bool(true))
+        })
+        .map(|folder| json!({"id":folder["id"],"name":folder["name"]}))
+        .collect();
+    Ok(json!({
+        "variants":[{"id":"standard","name":"Standard"}],
+        "editions":[],
+        "profiles":profile_values,
+        "folders":folder_values
+    }))
+}
+
+fn capitalized(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn visible_options(
     conn: &Connection,
     actor: &User,
@@ -163,10 +217,53 @@ fn visible_options(
 ) -> Result<Value, VideoWebRouteError> {
     let admin = require_active(conn, actor)?;
     let options = RequestOptions::new(conn).map_err(map_options)?;
-    let choices = options.choices(catalog_id).map_err(map_options)?;
+    let kind: String = conn
+        .query_row("SELECT kind FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+        .optional()
+        .map_err(internal)?
+        .unwrap_or_default();
+    let choices = match options.choices(catalog_id) {
+        Ok(value) => value,
+        Err(RequestOptionsError::Invalid(message)) if message == "Choose a video title." => {
+            profile_kind_choices(conn, &kind)?
+        }
+        Err(error) => return Err(map_options(error)),
+    };
     let mut choices = choices.as_object().cloned().unwrap_or_default();
+    choices.insert("kind".into(), json!(kind));
+    choices.insert(
+        "monitorPolicies".into(),
+        json!(crate::monitor::POLICIES
+            .iter()
+            .map(|policy| json!({"id": policy, "name": capitalized(policy)}))
+            .collect::<Vec<_>>()),
+    );
+    choices.insert(
+        "monitorNew".into(),
+        json!(crate::monitor::MONITOR_NEW
+            .iter()
+            .map(|policy| json!({"id": policy, "name": capitalized(policy)}))
+            .collect::<Vec<_>>()),
+    );
+    let tags: Vec<Value> = crate::user_tags::list(conn)
+        .map_err(VideoWebRouteError::Internal)?
+        .into_iter()
+        .map(|tag| json!({"id": tag["id"], "name": tag["name"]}))
+        .collect();
+    choices.insert("tags".into(), json!(tags));
+    let metadata_profiles: Vec<Value> = crate::metadata_profiles::list(conn)
+        .map_err(VideoWebRouteError::Internal)?
+        .into_iter()
+        .map(|profile| json!({"id": profile["id"], "name": profile["name"]}))
+        .collect();
+    choices.insert("metadataProfiles".into(), json!(metadata_profiles));
     if !admin {
-        choices.retain(|key, _| key == "variants");
+        choices.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "variants" | "monitorPolicies" | "monitorNew" | "tags" | "kind"
+            )
+        });
     }
     if let Some(request_id) = request_id {
         let saved = options.get(request_id).map_err(map_options)?;

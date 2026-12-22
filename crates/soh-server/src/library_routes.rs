@@ -1,5 +1,5 @@
 //! Read-only library browsing and stored catalog detail routes.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -91,6 +91,59 @@ fn permitted(conn: &Connection, user_id: i64, item: &Value) -> Result<bool, ()> 
     policies.permits(&policy, item).map_err(|_| ())
 }
 
+fn inventory_size(conn: &Connection, item: &Value) -> u64 {
+    if !table_exists(conn, "inventory_item").unwrap_or(false) {
+        return 0;
+    }
+    let Ok(inventory) = soh_core::inventory::Inventory::new(conn) else {
+        return 0;
+    };
+    let entries = inventory.entries(item, None).unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut total = 0u64;
+    for entry in entries {
+        if let Some(paths) = entry.get("paths").and_then(Value::as_array) {
+            for path in paths.iter().filter_map(Value::as_str) {
+                if path.replace('\\', "/").split('/').any(|part| part == ".storiesonhand-recycle") {
+                    continue;
+                }
+                if !seen.insert(path.to_string()) {
+                    continue;
+                }
+                if let Ok(metadata) = std::fs::metadata(path) {
+                    if metadata.is_file() {
+                        total = total.saturating_add(metadata.len());
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+fn wanted_flag(conn: &Connection, catalog_id: i64) -> bool {
+    if !table_exists(conn, "acquisition_job").unwrap_or(false) {
+        return false;
+    }
+    let marks = std::iter::repeat_n("?", soh_core::operations::MISSING.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut values: Vec<rusqlite::types::Value> = vec![catalog_id.into()];
+    values.extend(
+        soh_core::operations::MISSING
+            .iter()
+            .map(|state| (*state).to_string().into()),
+    );
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM acquisition_job WHERE catalog_id=? AND detached=0 AND state IN ({marks}) AND unit_key NOT LIKE 'season-pack:%')"
+        ),
+        rusqlite::params_from_iter(values),
+        |row| row.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
+}
+
 fn library_item(
     conn: &Connection,
     user_id: i64,
@@ -104,6 +157,39 @@ fn library_item(
     }
     let summary = request_summary(conn, request_id).map_err(|_| ())?;
     let (status, in_library) = availability(&summary);
+    let tags = soh_core::user_tags::effective_request_tags(conn, request_id);
+    let mut profile = None;
+    let mut folder = None;
+    if let Some(saved) = soh_core::request_add_options::get(conn, request_id) {
+        profile = saved.get("qualityProfileId").and_then(Value::as_i64);
+        folder = saved.get("folderId").and_then(Value::as_i64);
+    }
+    if let Ok(options) = soh_core::request_options::RequestOptions::new(conn) {
+        if let Ok(saved) = options.get(request_id) {
+            if profile.is_none() {
+                profile = saved.get("profileId").and_then(Value::as_i64);
+            }
+            if folder.is_none() {
+                folder = saved.get("folderId").and_then(Value::as_i64);
+            }
+        }
+    }
+    let monitored = soh_core::monitor::get(conn, catalog_id)
+        .ok()
+        .flatten()
+        .map(|(policy, _)| policy != "none")
+        .unwrap_or(true);
+    let added_at = conn
+        .query_row("SELECT created_at FROM request WHERE id=?", [request_id], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()
+        .ok()
+        .flatten()
+        .flatten()
+        .unwrap_or_default();
+    let size = inventory_size(conn, &item);
+    let wanted = wanted_flag(conn, catalog_id);
     let object = item.as_object_mut().ok_or(())?;
     object.insert("catalogId".into(), json!(catalog_id));
     object.insert("requestId".into(), json!(request_id));
@@ -114,7 +200,225 @@ fn library_item(
     object.insert("inLibrary".into(), json!(in_library));
     object.insert("availability".into(), json!(status));
     object.insert("requestedGlobally".into(), json!(true));
+    object.insert("tags".into(), json!(tags));
+    object.insert("profileId".into(), json!(profile));
+    object.insert("folderId".into(), json!(folder));
+    object.insert("monitored".into(), json!(monitored));
+    object.insert("addedAt".into(), json!(added_at));
+    object.insert("size".into(), json!(size));
+    object.insert("wanted".into(), json!(wanted));
+    object.insert("cutoffUnmet".into(), json!(false));
     Ok(Some(item))
+}
+
+fn filter_mentions_state(filter: &Value, state: &str) -> bool {
+    match filter.get("state") {
+        Some(Value::String(text)) => text.eq_ignore_ascii_case(state),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|text| text.eq_ignore_ascii_case(state)),
+        _ => false,
+    }
+}
+
+/// Resolve `filterId`, `preset`, a JSON `filter` parameter or direct filter
+/// query fields into one validated query object.
+pub(crate) fn resolve_filter(
+    conn: &Connection,
+    user_id: i64,
+    query: &HashMap<String, String>,
+) -> Result<Value, String> {
+    if let Some(raw) = query.get("filterId").filter(|value| !value.is_empty()) {
+        let id: i64 = raw
+            .trim()
+            .parse()
+            .map_err(|_| "Choose a saved filter.".to_string())?;
+        let saved = soh_core::saved_filters::get(conn, user_id, id)?;
+        return soh_core::saved_filters::validate_query(saved.get("query").unwrap_or(&json!({})));
+    }
+    if let Some(raw) = query.get("preset").filter(|value| !value.is_empty()) {
+        let presets = soh_core::saved_filters::presets();
+        let Some(preset) = presets
+            .iter()
+            .find(|preset| preset.get("id").and_then(Value::as_str) == Some(raw.as_str()))
+        else {
+            return Err("Choose a library preset.".to_string());
+        };
+        return soh_core::saved_filters::validate_query(preset.get("query").unwrap_or(&json!({})));
+    }
+    if let Some(raw) = query.get("filter").filter(|value| !value.is_empty()) {
+        let parsed: Value =
+            serde_json::from_str(raw).map_err(|_| "Choose valid filter fields.".to_string())?;
+        return soh_core::saved_filters::validate_query(&parsed);
+    }
+    let mut direct = Map::new();
+    for key in [
+        "kind",
+        "state",
+        "profile",
+        "folder",
+        "addedFrom",
+        "addedTo",
+        "minSize",
+        "maxSize",
+        "monitored",
+        "q",
+        "availability",
+    ] {
+        if let Some(raw) = query.get(key) {
+            if raw.is_empty() {
+                continue;
+            }
+            let value = match key {
+                "profile" | "folder" => {
+                    let id: i64 = raw
+                        .parse()
+                        .map_err(|_| "Choose valid filter fields.".to_string())?;
+                    json!(id)
+                }
+                "minSize" | "maxSize" => {
+                    let number: f64 = raw
+                        .parse()
+                        .map_err(|_| "Filter sizes must be non-negative numbers.".to_string())?;
+                    json!(number)
+                }
+                "monitored" => match raw.as_str() {
+                    "true" | "1" | "yes" => json!(true),
+                    "false" | "0" | "no" => json!(false),
+                    _ => return Err("Filter monitored must be yes or no.".to_string()),
+                },
+                "state" if raw.contains(',') => json!(raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()),
+                _ => json!(raw),
+            };
+            if key == "kind" && raw == "all" {
+                continue;
+            }
+            direct.insert(key.into(), value);
+        }
+    }
+    if let Some(raw) = query.get("tags").filter(|value| !value.is_empty()) {
+        let tags: Vec<&str> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .collect();
+        direct.insert("tags".into(), json!(tags));
+    }
+    soh_core::saved_filters::validate_query(&Value::Object(direct))
+}
+
+fn collect_library_items(
+    conn: &Connection,
+    user_id: i64,
+    kind: Option<&str>,
+    tab: &str,
+    filter: &Value,
+) -> Result<Vec<Value>, String> {
+    let has_watchlist = table_exists(conn, "watchlist").unwrap_or(false);
+    let mut stmt = conn
+        .prepare(
+            "SELECT r.id,c.id,c.kind,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id
+             WHERE r.owner_id=? AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?))
+             ORDER BY r.created_at DESC,r.id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![user_id, kind, kind, kind], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let cutoff_ids: HashSet<i64> = if filter_mentions_state(filter, "cutoff-unmet")
+        || filter_mentions_state(filter, "cutoff")
+    {
+        let user = soh_core::auth::User {
+            id: user_id,
+            username: String::new(),
+            display_name: String::new(),
+            is_admin: false,
+            can_request: true,
+        };
+        soh_core::operations::Operations::new(conn)
+            .cutoff(&user, 1, 2000, kind)
+            .ok()
+            .and_then(|value| {
+                value.get("items").and_then(Value::as_array).map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.get("catalogId").and_then(Value::as_i64))
+                        .collect::<HashSet<_>>()
+                })
+            })
+            .unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
+    let mut items = Vec::new();
+    for row in rows {
+        let (request_id, catalog_id, row_kind, raw) = row.map_err(|e| e.to_string())?;
+        let Some(mut item) = library_item(conn, user_id, request_id, catalog_id, &raw)
+            .map_err(|_| "The requested page or operation is unavailable.".to_string())?
+        else {
+            continue;
+        };
+        if item.get("kind").is_none_or(Value::is_null) {
+            item["kind"] = json!(row_kind);
+        }
+        item["cutoffUnmet"] = json!(cutoff_ids.contains(&catalog_id));
+        let status = item
+            .get("availability")
+            .and_then(Value::as_str)
+            .unwrap_or("missing");
+        let selected = match tab {
+            "all" => true,
+            "watchlist" if has_watchlist => conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?)",
+                    params![user_id, catalog_id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?,
+            "watchlist" => false,
+            other => status == other,
+        };
+        if selected && soh_core::saved_filters::matches(filter, &item) {
+            items.push(item);
+        }
+    }
+    Ok(items)
+}
+
+/// Catalog ids in this user's library that match a validated filter query.
+/// Used by scoped rescans so filter and browse semantics stay identical.
+pub(crate) fn matching_catalog_ids(
+    conn: &Connection,
+    user_id: i64,
+    filter: &Value,
+) -> Result<Vec<i64>, String> {
+    let kind = filter
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && *value != "all");
+    let items = collect_library_items(conn, user_id, kind, "all", filter)?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if let Some(id) = item.get("catalogId").and_then(Value::as_i64) {
+            if seen.insert(id) {
+                out.push(id);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `GET /api/library`.
@@ -163,44 +467,89 @@ pub async fn browse(
         _ => return json_error(StatusCode::BAD_REQUEST, "Choose a valid request page."),
     };
     let db = state.db.clone();
-    match tokio::task::spawn_blocking(move || -> Result<Value, ()> {
-        let conn = db.read().map_err(|_| ())?;
-        let has_watchlist = table_exists(&conn, "watchlist").map_err(|_| ())?;
-        let mut stmt = conn.prepare(
-            "SELECT r.id,c.id,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id
-             WHERE r.owner_id=? AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?))
-             ORDER BY r.created_at DESC,r.id DESC",
-        ).map_err(|_| ())?;
-        let rows = stmt.query_map(params![user.id, kind, kind, kind], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
-        }).map_err(|_| ())?;
-        let mut items = Vec::new();
-        for row in rows {
-            let (request_id, catalog_id, raw) = row.map_err(|_| ())?;
-            let Some(item) = library_item(&conn, user.id, request_id, catalog_id, &raw)? else { continue };
-            let status = item.get("availability").and_then(Value::as_str).unwrap_or("missing");
-            let selected = match tab.as_str() {
-                "all" => true,
-                "watchlist" if has_watchlist => conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM watchlist WHERE user_id=? AND catalog_id=?)",
-                    params![user.id, catalog_id], |row| row.get::<_, bool>(0),
-                ).map_err(|_| ())?,
-                "watchlist" => false,
-                other => status == other,
-            };
-            if selected { items.push(item); }
-        }
+    let lookup = query.clone();
+    match tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        let conn = db
+            .read()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?;
+        let filter = resolve_filter(&conn, user.id, &lookup)
+            .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
+        let items = collect_library_items(&conn, user.id, kind.as_deref(), &tab, &filter)
+            .map_err(|message| {
+                if message == GENERIC {
+                    (StatusCode::INTERNAL_SERVER_ERROR, message)
+                } else {
+                    (StatusCode::BAD_REQUEST, message)
+                }
+            })?;
         let total = items.len();
         let total_pages = std::cmp::max(1, total.div_ceil(per_page));
         let page = page.min(total_pages);
         let offset = (page - 1) * per_page;
         let page_items: Vec<Value> = items.into_iter().skip(offset).take(per_page).collect();
         Ok(json!({
-            "items":page_items,"collections":[],"downloadsEnabled":downloads_enabled(&conn).map_err(|_| ())?,
-            "page":page,"perPage":per_page,"hasMore":offset + per_page < total,"total":total,"totalPages":total_pages
+            "items":page_items,"collections":[],"downloadsEnabled":downloads_enabled(&conn).unwrap_or(false),
+            "page":page,"perPage":per_page,"hasMore":offset + per_page < total,"total":total,"totalPages":total_pages,
+            "filter": filter
         }))
-    }).await {
+    })
+    .await
+    {
         Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err((status, message))) => json_error(status, &message),
+        _ => internal(),
+    }
+}
+
+/// `GET /api/catalog/{identity}/breakdown` — per-season or per-volume status.
+pub async fn catalog_breakdown(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        let conn = db
+            .read()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?;
+        let raw: Option<String> = conn
+            .query_row("SELECT metadata FROM catalog WHERE id=?", [identity], |row| row.get(0))
+            .optional()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?;
+        let Some(raw) = raw else {
+            return Err((StatusCode::NOT_FOUND, "Search for this title again.".to_string()));
+        };
+        let item: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        if !permitted(&conn, user.id, &item).unwrap_or(false) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Content is unavailable for this account".to_string(),
+            ));
+        }
+        soh_core::library_breakdown::breakdown(&conn, identity).map_err(|message| {
+            let status = if message == "Title not found." {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (
+                status,
+                if status == StatusCode::INTERNAL_SERVER_ERROR {
+                    GENERIC.to_string()
+                } else {
+                    message
+                },
+            )
+        })
+    })
+    .await
+    {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err((status, message))) => json_error(status, &message),
         _ => internal(),
     }
 }
@@ -275,11 +624,13 @@ pub async fn detail(
             conn.query_row("SELECT policy FROM request_tv_scope WHERE request_id=?", [rid], |row| row.get::<_, String>(0))
                 .optional().ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok())
         }).unwrap_or(Value::Null);
+        let breakdown = soh_core::library_breakdown::breakdown(&conn, identity).ok();
         Ok(Some(json!({
             "item":item,"audience":audience,"acquisitionPaused":false,"readers":[],"nativeBook":false,
             "metadataUnavailable":false,"watchlisted":watchlisted,"requested":existing.is_some(),"requestId":existing,
             "requestSummary":summary,"requestLanguage":request_language,"languageNames":language_names,
-            "seasonSelection":season_selection,"collectionAvailable":collection_available
+            "seasonSelection":season_selection,"collectionAvailable":collection_available,
+            "breakdown":breakdown
         })))
     }).await {
         Ok(Ok(Some(value))) if value.get("__forbidden") == Some(&Value::Bool(true)) => {

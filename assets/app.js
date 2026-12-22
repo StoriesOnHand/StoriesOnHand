@@ -26,7 +26,7 @@ const paths = {
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.book}</svg>`;
 const labels = {all:'Everything',movie:'Movies',tv:'TV Shows',anime:'Anime',book:'Books',audiobook:'Audiobooks',manga:'Manga',manhwa:'Manhwa',comic:'Comics',webtoon:'Webtoons'};
 const singular = {movie:'Movie',tv:'TV',anime:'Anime',book:'Book',audiobook:'Audio',manga:'Manga',manhwa:'Manhwa',comic:'Comic',webtoon:'Webtoon'};
-const state = {authEpoch:0,sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,csrf:null,user:null,providers:[],loginProvider:'local',view:'home',kind:'all',query:'',cards:new Map(),renderId:0,guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null};
+const state = {authEpoch:0,sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,csrf:null,user:null,providers:[],loginProvider:'local',view:'home',kind:'all',query:'',cards:new Map(),renderId:0,guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null,libraryViewMode:'poster',libraryFilter:null,librarySelection:new Set()};
 
 const availableKinds=()=>(state.contentPolicy?.visibleKinds??state.contentPolicy?.allowedKinds??Object.keys(labels).filter(kind=>kind!=='all')).filter(kind=>!state.visibleMediaKinds||state.visibleMediaKinds.includes(kind));
 const hasReading=()=>availableKinds().some(kind=>['book','manga','manhwa','comic','webtoon'].includes(kind));
@@ -298,10 +298,146 @@ document.addEventListener('error',event=>{
   setTimeout(retry,65000*(retries+1));
 },true);
 
+
+function libraryFilterQuery(){
+  const params=new URLSearchParams({page:String(state.requestPage||1)});
+  if(state.kind!=='all')params.set('kind',state.kind);
+  const f=state.libraryFilter;
+  if(f?.type==='saved')params.set('filterId',String(f.value));
+  else if(f?.type==='preset')params.set('preset',String(f.value));
+  return params;
+}
+function updateLibrarySelectionBar(){
+  const bar=$('#library-selection-bar');if(!bar)return;
+  const count=state.librarySelection?.size||0;
+  bar.hidden=!count;
+  if(!count)return;
+  bar.innerHTML=`<strong>${count} selected</strong><button type="button" class="secondary" data-library-mass-preview>Preview changes</button><button type="button" class="secondary" data-library-rescan-selected>Rescan selected</button><button type="button" class="text-button" data-library-clear-selection>Clear selection</button>`;
+}
+async function renderLibrary(main,id){
+  main.innerHTML=intro('My library','')+chips(state.kind)+`
+    <div class="library-toolbar" role="group" aria-label="Library view and filters">
+      <label>View<select id="library-view-mode" data-library-view-mode><option value="table">Table</option><option value="poster">Poster</option><option value="banner">Banner</option></select></label>
+      <label>Preset<select data-library-preset><option value="">All library items</option></select></label>
+      <label>Saved filter<select data-library-filter-saved><option value="">No saved filter</option></select></label>
+      ${state.user?.admin?'<button type="button" class="secondary" data-library-rescan-filter>Rescan filtered</button>':''}
+    </div>
+    <div id="library-selection-bar" class="library-selection-bar" hidden></div>
+    <div id="library-content"><p class="subtle">Loading your library…</p></div>`;
+  const viewSelect=$('#library-view-mode');
+  viewSelect.value=state.libraryViewMode||'poster';
+  try{
+    const [viewData,filterData]=await Promise.all([api('/api/library/view'),api('/api/library/filters')]);
+    if(id!==state.renderId)return;
+    state.libraryViewMode=viewData.viewMode||'poster';viewSelect.value=state.libraryViewMode;
+    state.libraryPresets=filterData.presets||[];state.librarySavedFilters=filterData.filters||[];
+    const presetSelect=$('[data-library-preset]'),savedSelect=$('[data-library-filter-saved]');
+    presetSelect.innerHTML='<option value="">All library items</option>'+state.libraryPresets.map(p=>`<option value="${escape(p.id)}">${escape(p.name)}</option>`).join('');
+    savedSelect.innerHTML='<option value="">No saved filter</option>'+state.librarySavedFilters.map(f=>`<option value="${Number(f.id)}">${escape(f.name)}</option>`).join('');
+    if(state.libraryFilter?.type==='preset')presetSelect.value=state.libraryFilter.value||'';
+    if(state.libraryFilter?.type==='saved')savedSelect.value=String(state.libraryFilter.value||'');
+  }catch(error){if(id===state.renderId)toast(error.message);}
+  try{
+    const data=await api('/api/library?'+libraryFilterQuery().toString());if(id!==state.renderId)return;
+    state.requestCollections=data.collections||[];
+    $('#library-content').innerHTML=(Number.isInteger(data.total)?`<p class="library-count">${data.total.toLocaleString()} ${data.total===1?'entry':'entries'} · ${data.totalPages} ${data.totalPages===1?'page':'pages'}</p>`:'')+libraryContents(data);
+    $('#library-content').insertAdjacentHTML('beforeend',requestPagination(data));
+    updateLibrarySelectionBar();
+  }catch(error){if(id===state.renderId)sectionError($('#library-content'),error);}
+}
+function massEditDialog(){
+  let dialog=$('#library-mass-dialog');
+  if(dialog)return dialog;
+  dialog=document.createElement('dialog');dialog.id='library-mass-dialog';dialog.className='mass-edit-dialog';
+  dialog.innerHTML=`<section class="confirm-dialog"><button class="close-dialog" type="button" data-mass-close aria-label="Close mass editor">${icon('close')}</button><h2>Mass edit library</h2><p class="subtle">Preview changes before applying. Every preview and apply is recorded in the audit journal.</p><form id="library-mass-form">
+    <label>Monitor policy<select name="monitorPolicy"><option value="">Keep current</option><option value="all">All</option><option value="future">Future</option><option value="missing">Missing</option><option value="existing">Existing</option><option value="recent">Recent</option><option value="pilot">Pilot</option><option value="first">First</option><option value="last">Last</option><option value="none">None</option></select></label>
+    <label>New episodes / seasons<select name="monitorNew"><option value="">Keep current</option><option value="all">All</option><option value="new">New</option><option value="none">None</option></select></label>
+    <label>Root folder<select name="rootFolderId"><option value="">Keep current</option></select></label>
+    <label>Quality profile<select name="qualityProfileId"><option value="">Keep current</option></select></label>
+    <label>Tags (comma separated, use +/- to add/remove)<input name="tags" placeholder="vip, anime" autocomplete="off"></label>
+    <label class="inline-check"><input type="checkbox" name="delete"> Remove selected titles from the library</label>
+    <div class="dialog-actions"><button type="button" class="secondary" data-mass-close>Cancel</button><button type="button" class="secondary" data-mass-preview>Preview</button><button type="button" class="danger" data-mass-apply>Apply changes</button></div>
+    <p class="subtle" role="status" id="mass-edit-status"></p><div id="mass-edit-result"></div></form></section>`;
+  document.body.append(dialog);
+  dialog.addEventListener('click',event=>{if(event.target.closest('[data-mass-close]'))dialog.close();});
+  (async()=>{
+    try{
+      const data=await api('/api/admin/profiles');
+      const folders=data.folders||[],profiles=data.profiles||[];
+      dialog.querySelector('[name=rootFolderId]').innerHTML='<option value="">Keep current</option>'+folders.map(f=>`<option value="${Number(f.id)}">${escape(f.name)} · ${escape(labels[f.kind]||f.kind)}</option>`).join('');
+      dialog.querySelector('[name=qualityProfileId]').innerHTML='<option value="">Keep current</option>'+profiles.map(p=>`<option value="${Number(p.id)}">${escape(p.name)}${p.mediaTypes?.length?' · '+escape(p.mediaTypes.map(k=>labels[k]||k).join(', ')):''}</option>`).join('');
+    }catch(error){const status=dialog.querySelector('#mass-edit-status');if(status)status.textContent=error.message;}
+  })();
+  return dialog;
+}
+function massEditChanges(dialog){
+  const form=dialog.querySelector('#library-mass-form'),changes={};
+  const monitorPolicy=form.elements.monitorPolicy.value;if(monitorPolicy)changes.monitorPolicy=monitorPolicy;
+  const monitorNew=form.elements.monitorNew.value;if(monitorNew)changes.monitorNew=monitorNew;
+  if(form.elements.rootFolderId?.value)changes.rootFolderId=Number(form.elements.rootFolderId.value);
+  if(form.elements.qualityProfileId?.value)changes.qualityProfileId=Number(form.elements.qualityProfileId.value);
+  const tags=form.elements.tags.value.split(',').map(v=>v.trim()).filter(Boolean);if(tags.length)changes.tags=tags;
+  if(form.elements.delete.checked)changes.delete=true;
+  return changes;
+}
+async function runMassEdit(action){
+  const dialog=massEditDialog(),status=dialog.querySelector('#mass-edit-status'),result=dialog.querySelector('#mass-edit-result');
+  const ids=[...(state.librarySelection||[])];if(!ids.length){toast('Select at least one library title.');return;}
+  const changes=massEditChanges(dialog);if(!Object.keys(changes).length){toast('Choose at least one change.');return;}
+  status.textContent=action==='apply'?'Applying changes…':'Previewing changes…';
+  try{
+    const data=await api('/api/admin/library/mass-edit/'+action,{method:'POST',body:{catalogIds:ids,changes}});
+    if(action==='apply'){toast(data.message||`Updated ${data.affected||ids.length} titles.`);dialog.close();state.librarySelection=new Set();render();return;}
+    status.textContent=`${Number(data.affected||0)} ${Number(data.affected||0)===1?'title':'titles'} will change.`;
+    result.innerHTML=`<pre class="mass-edit-preview">${escape(JSON.stringify(data.items||[],null,2))}</pre>`;
+  }catch(error){status.textContent=error.message;}
+}
+async function rescanLibrary(scope,body){
+  try{const data=await api('/api/admin/library/inventory/refresh?scope='+scope,{method:'POST',body:body||{}});toast(data.message||'Rescan complete.');return data;}catch(error){toast(error.message);throw error;}
+}
+document.addEventListener('change',event=>{
+  if(event.target.matches('[data-library-view-mode]')){
+    const mode=event.target.value;state.libraryViewMode=mode;
+    document.querySelectorAll('.library-grid').forEach(grid=>{grid.classList.remove('library-view-table','library-view-poster','library-view-banner');grid.classList.add('library-view-'+mode);});
+    api('/api/library/view',{method:'POST',body:{viewMode:mode}}).catch(error=>toast(error.message));return;
+  }
+  if(event.target.matches('[data-library-select]')){
+    const id=Number(event.target.dataset.librarySelect);
+    if(!state.librarySelection)state.librarySelection=new Set();
+    if(event.target.checked)state.librarySelection.add(id);else state.librarySelection.delete(id);
+    updateLibrarySelectionBar();return;
+  }
+  if(event.target.matches('[data-library-preset]')){
+    const value=event.target.value;state.libraryFilter=value?{type:'preset',value}:null;
+    const saved=document.querySelector('[data-library-filter-saved]');if(saved)saved.value='';
+    navigate('library',{kind:state.kind,page:1});return;
+  }
+  if(event.target.matches('[data-library-filter-saved]')){
+    const value=event.target.value;state.libraryFilter=value?{type:'saved',value:Number(value)}:null;
+    const preset=document.querySelector('[data-library-preset]');if(preset)preset.value='';
+    navigate('library',{kind:state.kind,page:1});return;
+  }
+});
+document.addEventListener('click',async event=>{
+  if(event.target.closest('[data-library-mass-preview]')){runMassEdit('preview');return;}
+  if(event.target.closest('[data-mass-preview]')){runMassEdit('preview');return;}
+  if(event.target.closest('[data-mass-apply]')){if(window.confirm('Apply these mass edit changes to the selected library titles?'))runMassEdit('apply');return;}
+  if(event.target.closest('[data-library-clear-selection]')){state.librarySelection=new Set();document.querySelectorAll('[data-library-select]').forEach(input=>{input.checked=false;});updateLibrarySelectionBar();return;}
+  if(event.target.closest('[data-library-rescan-selected]')){
+    const ids=[...(state.librarySelection||[])];if(!ids.length)return;
+    let scanned=0;
+    for(const catalogId of ids){try{await rescanLibrary('item',{catalogId});scanned++;}catch(error){break;}}
+    if(scanned)toast(`Rescanned ${scanned} selected ${scanned===1?'item':'items'}.`);return;
+  }
+  if(event.target.closest('[data-library-rescan-filter]')){
+    const f=state.libraryFilter,body=f?.type==='saved'?{filterId:Number(f.value)}:f?.type==='preset'?{preset:f.value}:{kind:state.kind};
+    rescanLibrary('filter',body).catch(()=>{});return;
+  }
+});
 function libraryContents(data) {
   const groups=data.collections||[];
   const collections=groups.length?`<section class="library-section" aria-label="Collections"><h2>Collections</h2><div class="library-collections">${groups.map(group=>`<button class="library-collection" data-view-collection="${Number(group.id)}"><span class="library-collection-icon">${icon(group.kind==='movie'?'movie':group.kind==='tv'?'tv':'book')}</span><span class="library-collection-copy"><strong>${escape(group.title)}</strong><small>${escape(group.message)}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`:'';
-  const titles=data.items.length?`<section class="library-section" aria-label="Individual titles">${groups.length?'<h2>Titles</h2>':''}<div class="grid library-grid">${data.items.map(item=>`<div class="library-entry">${card(item)}${item.ready?`<span class="library-progress">${escape(item.ready+' of '+item.total+' ready')}</span>`:''}</div>`).join('')}</div></section>`:!groups.length?'<div class="empty"><h2>Your library starts here</h2><p>Choose a title in Search or Discover and add it. Series stay together as their chapters arrive.</p><button class="primary" data-nav="search">Find a title</button></div>':'';
+  const titles=data.items.length?`<section class="library-section" aria-label="Individual titles">${groups.length?'<h2>Titles</h2>':''}<div class="grid library-grid library-view-${escape(state.libraryViewMode||'poster')}">${data.items.map(item=>`<div class="library-entry">${state.user?.admin?`<label class="library-select"><input type="checkbox" data-library-select="${Number(item.catalogId)}" ${state.librarySelection?.has(Number(item.catalogId))?'checked':''} aria-label="Select ${escape(item.title)}"></label>`:''}${card(item)}${item.ready?`<span class="library-progress">${escape(item.ready+' of '+item.total+' ready')}</span>`:''}</div>`).join('')}</div></section>`:!groups.length?'<div class="empty"><h2>Your library starts here</h2><p>Choose a title in Search or Discover and add it. Series stay together as their chapters arrive.</p><button class="primary" data-nav="search">Find a title</button></div>':'';
   return collections+titles;
 }
 
@@ -437,13 +573,7 @@ async function render() {
   } else if(['watchlist','issues','activity','blocklist'].includes(state.view)){
     await communityPage(main,id);
   } else if (state.view==='library') {
-    main.innerHTML=intro('My library','')+chips(state.kind)+'<div id="library-content"><p class="subtle">Loading your library…</p></div>';
-    try{
-      const data=await api('/api/library?page='+(state.requestPage||1)+(state.kind==='all'?'':'&kind='+state.kind));if(id!==state.renderId)return;
-      state.requestCollections=data.collections||[];
-      $('#library-content').innerHTML=(Number.isInteger(data.total)?`<p class="library-count">${data.total.toLocaleString()} ${data.total===1?'entry':'entries'} · ${data.totalPages} ${data.totalPages===1?'page':'pages'}</p>`:'')+libraryContents(data);
-      $('#library-content').insertAdjacentHTML('beforeend',requestPagination(data));
-    }catch(error){if(id===state.renderId)sectionError($('#library-content'),error);}
+    await renderLibrary(main,id);
   } else if (state.view==='requests') {
     main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+(!state.user.admin?'<label class="request-owner-filter">Show<select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter">Requested by<select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<label class="request-owner-filter">Tag<select id="request-tag" aria-label="Filter by tag"><option value="">All tags</option></select></label>'+'<div id="request-results"><p class="subtle">Loading requests…</p></div>';
     await refreshRequests(id);
@@ -1845,10 +1975,14 @@ async function showDetails(identity,nested=false) {
       <div class="detail-heading"><div class="eyebrow">${escape(labels[item.kind])}${item.requestedGlobally?'<span class="detail-requested">Requested</span>':''}</div><h2>${escape(item.title)}</h2><div class="detail-facts">${[item.year,item.certification,item.runtime?item.runtime+' min':'',item.seasons?item.seasons+' seasons':'',item.rating?'★ '+Number(item.rating).toFixed(1):''].filter(Boolean).map(v=>`<span>${escape(v)}</span>`).join('')}</div><div class="detail-meta">${escape((item.genres || item.subjects || []).slice(0,4).join(' · '))}${(item.authors||[]).length?'<br>'+escape(item.authors.join(', ')):''}</div>${item.tagline?`<p class="detail-tagline">${escape(item.tagline)}</p>`:''}</div>
       <div class="detail-description" tabindex="0" aria-label="Description"><p>${escape(item.description || 'Further details are not available from this catalog yet.')}</p>${item.trailer?`<a class="secondary detail-trailer" href="${escape(item.trailer)}" target="_blank" rel="noopener noreferrer">▶ Watch trailer</a>`:''}${item.cast?.length?`<div class="detail-cast"><h3>Cast</h3><div>${item.cast.map(person=>`<button class="cast-person" type="button" ${Number.isInteger(person.id)?`data-person="${person.id}"`:'disabled'}>${person.image?`<img src="${escape(person.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<span class="cast-placeholder"></span>'}<strong>${escape(person.name)}</strong><small>${escape(person.character)}</small></button>`).join('')}</div></div>`:''}</div>
       <footer class="detail-footer"><div class="detail-sources">${(item.sourceBindings||[]).map(source=>`<span>${escape(source.name)}${source.familyOnly&&!state.contentPolicy?.matureSources?' · Family mode':''}</span>`).join('')}</div><div class="detail-destination"><strong>${escape(item.destination)}</strong>${languageName?`<span class="detail-language">${escape(languageName)}${video&&item.language&&item.language!==requestLanguage?.language?' · Original + preferred audio/subtitles':''}</span>`:''}</div>
-      <div class="detail-primary-actions">${(result.nativeBook||result.readers?.length)?`<button class="primary" data-reading-title="${identity}">${['manga','manhwa','webtoon'].includes(item.kind)?'Read chapters':item.kind==='audiobook'?'Listen now':'Read now'}</button>`:['tv','anime'].includes(item.kind)?`<button class="primary" data-seasons="${identity}">${result.requested?'Manage seasons':'Choose seasons'}</button>`:result.requestId&&(result.requestSummary?.ready||result.requestSummary?.state==='available')?`<button class="primary" data-request-files="${result.requestId}">${['manga','manhwa','webtoon'].includes(item.kind)?'View chapters':'Open files'}</button>`:`<button class="primary" data-request="${identity}" ${result.requested||result.acquisitionPaused?'disabled':''}>${result.acquisitionPaused?'Acquisition paused':result.requested?'Requested':item.requestedGlobally&&!item.inLibrary?'Follow request':['manga','manhwa','webtoon'].includes(item.kind)?'Add series to library':'Add to library'}</button>`}${['manga','manhwa','webtoon'].includes(item.kind)?`<button class="secondary" data-chapters="${identity}">Browse chapters</button>`:''}${video?`<button class="secondary" data-request-options="${identity}">${item.kind==='movie'&&state.user.admin?'Request quality or cut':'Request HD / 4K'}</button>`:''}${result.collectionAvailable?`<button class="secondary" data-collections="${identity}">${item.kind==='movie'?'Collection':'Series & author'}</button>`:''}<div class="detail-more-wrap"><button class="secondary detail-more-button" id="detail-more-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="detail-more-menu" aria-label="More title actions">•••</button><div id="detail-more-menu" class="detail-more-menu" role="menu" hidden>${result.requestId&&(result.requestSummary?.ready||result.requestSummary?.state==='available')?`<button role="menuitem" data-request-files="${result.requestId}">Download / open files</button>`:''}${video&&(item.provider==='tmdb'||state.demo)?`<button role="menuitem" data-watch-providers="${identity}">Where to watch</button>`:''}<button role="menuitem" data-help-topic="title-details">Help with this title</button><button role="menuitem" data-report-title="${identity}">Report an issue</button><button role="menuitem" data-feedback="1" data-feedback-title="${identity}">Recommend more like this</button><button role="menuitem" data-feedback="-1" data-feedback-title="${identity}">Show fewer like this</button>${state.user.admin?`<div class="detail-menu-label">Administration</div>${video?`<button role="menuitem" data-organize-library="${item.catalogId}">Organize existing video files…</button><button role="menuitem" data-move-library="${item.catalogId}" data-media-kind="${escape(item.kind)}">Move video files…</button><button role="menuitem" data-subtitles-title="${item.catalogId}">Find subtitles</button><button role="menuitem" data-subtitles-title="${item.catalogId}" data-subtitles-upgrade>Find alternate subtitles…</button><button role="menuitem" data-adjust-local-subtitle="${item.catalogId}">Adjust or export subtitles…</button><a role="menuitem" href="/settings/subtitles?title=${item.catalogId}">Subtitle preferences</a>`:''}<button role="menuitem" data-request-for="${identity}">Request for a member…</button>${item.provider==='suwayomi'&&!item.nativeMigration?`<button role="menuitem" data-native-migration="${identity}">Review built-in source…</button>`:''}<button role="menuitem" data-manual-request="${identity}" ${result.requestId?'data-existing-request="'+result.requestId+'"':''}>Choose a different version</button><button role="menuitem" data-audience-title="${identity}">Audience rating</button>${item.inLibrary?`<button role="menuitem" class="danger-text" data-remove-library="${identity}">Delete from library…</button>`:''}${result.acquisitionPaused?`<button role="menuitem" data-resume-title="${identity}" data-resume-title-name="${escape(item.title)}">Resume acquisition…</button>`:''}<button role="menuitem" data-block-title="${identity}">Block title</button>`:''}</div></div></div>${!state.downloadsEnabled?'<small class="detail-paused">New requests are paused.</small>':''}</footer></article>`;
+      <div class="detail-primary-actions">${(result.nativeBook||result.readers?.length)?`<button class="primary" data-reading-title="${identity}">${['manga','manhwa','webtoon'].includes(item.kind)?'Read chapters':item.kind==='audiobook'?'Listen now':'Read now'}</button>`:['tv','anime'].includes(item.kind)?`<button class="primary" data-seasons="${identity}">${result.requested?'Manage seasons':'Choose seasons'}</button>`:result.requestId&&(result.requestSummary?.ready||result.requestSummary?.state==='available')?`<button class="primary" data-request-files="${result.requestId}">${['manga','manhwa','webtoon'].includes(item.kind)?'View chapters':'Open files'}</button>`:`<button class="primary" data-request="${identity}" ${result.requested||result.acquisitionPaused?'disabled':''}>${result.acquisitionPaused?'Acquisition paused':result.requested?'Requested':item.requestedGlobally&&!item.inLibrary?'Follow request':['manga','manhwa','webtoon'].includes(item.kind)?'Add series to library':'Add to library'}</button>`}${['manga','manhwa','webtoon'].includes(item.kind)?`<button class="secondary" data-chapters="${identity}">Browse chapters</button>`:''}<button class="secondary" data-request-options="${identity}">${video?(item.kind==='movie'&&state.user.admin?'Request quality or cut':'Request HD / 4K'):'Request options'}</button>${result.collectionAvailable?`<button class="secondary" data-collections="${identity}">${item.kind==='movie'?'Collection':'Series & author'}</button>`:''}<div class="detail-more-wrap"><button class="secondary detail-more-button" id="detail-more-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="detail-more-menu" aria-label="More title actions">•••</button><div id="detail-more-menu" class="detail-more-menu" role="menu" hidden>${result.requestId&&(result.requestSummary?.ready||result.requestSummary?.state==='available')?`<button role="menuitem" data-request-files="${result.requestId}">Download / open files</button>`:''}${video&&(item.provider==='tmdb'||state.demo)?`<button role="menuitem" data-watch-providers="${identity}">Where to watch</button>`:''}<button role="menuitem" data-help-topic="title-details">Help with this title</button><button role="menuitem" data-report-title="${identity}">Report an issue</button><button role="menuitem" data-feedback="1" data-feedback-title="${identity}">Recommend more like this</button><button role="menuitem" data-feedback="-1" data-feedback-title="${identity}">Show fewer like this</button>${state.user.admin?`<div class="detail-menu-label">Administration</div>${video?`<button role="menuitem" data-organize-library="${item.catalogId}">Organize existing video files…</button><button role="menuitem" data-move-library="${item.catalogId}" data-media-kind="${escape(item.kind)}">Move video files…</button><button role="menuitem" data-subtitles-title="${item.catalogId}">Find subtitles</button><button role="menuitem" data-subtitles-title="${item.catalogId}" data-subtitles-upgrade>Find alternate subtitles…</button><button role="menuitem" data-adjust-local-subtitle="${item.catalogId}">Adjust or export subtitles…</button><a role="menuitem" href="/settings/subtitles?title=${item.catalogId}">Subtitle preferences</a>`:''}<button role="menuitem" data-request-for="${identity}">Request for a member…</button>${item.provider==='suwayomi'&&!item.nativeMigration?`<button role="menuitem" data-native-migration="${identity}">Review built-in source…</button>`:''}<button role="menuitem" data-manual-request="${identity}" ${result.requestId?'data-existing-request="'+result.requestId+'"':''}>Choose a different version</button><button role="menuitem" data-audience-title="${identity}">Audience rating</button>${item.inLibrary?`<button role="menuitem" class="danger-text" data-remove-library="${identity}">Delete from library…</button>`:''}${result.acquisitionPaused?`<button role="menuitem" data-resume-title="${identity}" data-resume-title-name="${escape(item.title)}">Resume acquisition…</button>`:''}<button role="menuitem" data-block-title="${identity}">Block title</button>`:''}</div></div></div>${!state.downloadsEnabled?'<small class="detail-paused">New requests are paused.</small>':''}</footer></article>`;
     if(!state.demo&&['book','audiobook','manga','manhwa','comic','webtoon'].includes(item.kind))$('#detail-more-menu').insertAdjacentHTML('afterbegin',`<button role="menuitem" data-reading-shelves="${identity}">Save to reading shelf</button>`);
     if(result.audience)$('#detail-content .detail-description')?.insertAdjacentHTML('afterbegin',`<p class="subtle item-audience"><strong>Audience</strong> · ${escape(audienceText(result.audience))}</p>`);
     if(video)$('#detail-content .detail-primary-actions')?.closest('footer')?.insertAdjacentHTML('beforebegin',catalogTagDetails(item));
+    if(result.breakdown?.items?.length){
+      const b=result.breakdown,unit=b.breakdownType==='volumes'?'Volume':'Season';
+      $('#detail-content .detail-primary-actions')?.closest('footer')?.insertAdjacentHTML('beforebegin',`<section class="detail-breakdown"><h3>${unit} status</h3><p class="subtle">${Number(b.summary?.available||0)} of ${Number(b.summary?.total||0)} ${b.breakdownType==='volumes'?'chapters':'episodes'} ready</p><ul>${b.items.map(row=>{const total=Number(row.episodeCount??row.chapterCount??0),ready=Number(row.availableEpisodes??row.availableChapters??0);return `<li><span>${escape(row.name||(unit+' '+(row.season??row.volume)))}</span><span class="cine-pill cine-pill-${row.status==='complete'?'available':row.status==='partial'?'requested':'failed'}">${ready}/${total||'?'}</span></li>`}).join('')}</ul></section>`);
+    }
     if(state.user.admin&&['tv','anime'].includes(item.kind))$('#detail-more-menu').insertAdjacentHTML('beforeend',`<button role="menuitem" data-episode-numbering="${item.catalogId}">Episode numbering…</button>`);
   } catch(error) {if(version!==dialogVersion||!$('#detail-dialog').open)return;
     $('#detail-content').innerHTML = `<div class="detail"><button class="close-dialog" data-close aria-label="Close details">${icon('close')}</button><p class="subtle">${escape(error.message)}</p></div>`;
