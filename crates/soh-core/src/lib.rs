@@ -85,6 +85,7 @@ pub mod reading_identity;
 pub mod acquisition;
 pub mod acquisition_jobs;
 pub mod custom_formats;
+pub mod user_tags;
 pub mod services;
 pub mod session;
 pub mod web_settings;

@@ -1,120 +1,131 @@
-# Parity matrix — definition of "100%"
+# *arr parity matrix — Stories on Hand
 
-Scope: the full media suite the owner runs, **minus music** (no Lidarr).
-Downloaders are integrations only: Stories on Hand never downloads, seeds, or
-manages torrent/usenet clients; it submits and observes.
+Snapshot: **2026-12-22** (CST), after the release-matching, upgrade-worker,
+subtitle-provider-config, backup-restore, per-profile-delay, custom-format and
+downloader-control passes, plus user-facing tags.
 
-Live inventory (2026-12-20, TrueNAS): Radarr + Sonarr + Seerr + Shelfmark
-stopped (kept for rollback), Bazarr + Prowlarr + SABnzbd + qBittorrent still
-running, readers Kavita + Grimmory + Audiobookshelf running, Plex/Jellyfin/Emby
-running. Python app = 28.8k lines, 408 routes, 120 tables, 143 test files.
+Scope (owner decision): **Radarr (movies), Sonarr (TV/anime), Seerr
+(requests/discovery), Bazarr (subtitles)**, run from one Rust server
+(`crates/soh-core` + `crates/soh-server`) with the existing SQLite data.
+**Prowlarr stays external** — Stories on Hand integrates with it and does not
+rebuild indexer management (native Prowlarr rebuild closed). Music (Lidarr) is
+out of scope. Downloaders are integrations only: the app submits and observes,
+it never downloads or seeds.
 
-Legend: [x] verified in Rust now · [ ] not yet ported · (P) exists in Python and
-must be carried over, not reinvented.
+Legend: **I** implemented and covered by tests · **P** partial · **B** blocked
+on an external key/credential · **N** not applicable by the scope decision.
 
-## Movies — Radarr-equivalent
+## Radarr — movies
 
-- [ ] (P) Movie catalog, TMDB metadata, collection/editions, quality & custom
-      profiles, TRaSH import
-- [ ] (P) Folder/file naming tokens, previews, standard/daily/anime/specials
-- [ ] (P) Indexer search via Prowlarr/Newznab/Torznab, release scoring,
-      retention/upgrade rules, exact season/collection packs
-- [ ] (P) Queue, import, hardlinks/rename, recycle bin, blocklist, history
-- [ ] (P) Wanted/missing, calendar, upgrades (opt-in), per-minute quality defs
-- [ ] (P) Plex watchlist sync, availability, admin delete with history/taste
-      retention and reacquisition suppression
+| Feature | State | Evidence |
+|---|---|---|
+| Library + availability | **I** | `library_routes`, `library_action_routes`, `inventory` worker; `library_http`, `library_action_http` |
+| Requests + per-title watch/auto acquisition | **I** | request routes/service; `requests_http`, `storybuilder_regressions`; monitored titles follow the acquisition engine |
+| Quality profiles | **I** | `profiles.rs`, `quality_policy.rs`; `/api/admin/profiles*`; `integration_http` |
+| Custom formats + scoring | **I** | `custom_formats.rs` store CRUD (`/api/admin/custom-formats`), per-profile scores (`/api/admin/profiles/{id}/formats`), 10 condition types incl. SizeSpecification; `custom_formats::tests`, `acquisition::tests`, `integration_http` |
+| Automatic + manual search | **I** | `/api/wanted/search`, `/api/admin/jobs/{id}/{op}`, `/api/requests/{id}/releases`; `engine_runtime_http`, `requests_http`; smart backoff/cool-down |
+| Upgrade-until-score | **I** | scheduled worker: `scheduled_upgrade_finds_better_copy_replaces_owned_file_and_settles`, `scheduled_upgrade_respects_profile_cutoff` (`engine_runtime_http`); `quality_policy::better/can_improve`; `/api/wanted/cutoff` |
+| Per-quality size caps | **I** | `quality_policy::validate/limits`; used in `acquisition.rs`; unit tests |
+| Release waiting periods / delays | **I** | global (`/api/admin/release-delays`) + per-profile override (`POST /api/admin/profiles/{id}/delays`, `{clear:true}` reverts); consulted by `acquisition::assess`; `release_timing::tests`, `integration_http` |
+| Rename / organise + templates | **I** | `naming.rs`, `/api/admin/naming`, `/preview`, `/api/admin/library/move`; naming tests |
+| Import existing files | **I** | `/api/admin/manual-import`, bulk preview/execute/match; `manual_import.rs` |
+| RSS / release feed | **I** | `release_feed.rs`, `/api/admin/release-feed`, release-feed worker |
+| Release matching (title/year/edition/quality/language) | **I** | `arr_identity.rs`, `acquisition.rs`; `release_matching_regressions` (7 tests: anime absolute numbering, season packs, daily air-date, multi-episode ranges, apostrophes/numeric titles `Bob's Burgers` / `The 100` / `9-1-1`, wrong-episode rejection) |
+| Release rejection reasons / blocklist / history | **I** | `acquisition::assess` reasons, release history/blocklist routes; tests + UI |
+| Collections | **I** | `collections.rs`, `collection_routes`; `collections_http` |
+| Calendar | **I** | `/api/calendar`, UI; `discover_http` |
+| Notifications | **I** | `notifications.rs`, `notification_settings.rs`; `notifications_http` |
+| Tags (user-facing labels) | **I** | `user_tags.rs` (tables `user_tag`, `request_tag`), `/api/tags`, `/api/admin/tags` CRUD, `POST /api/requests/{id}/tags`, `GET /api/requests?tag=` filter; Settings → Tags panel, request Tags dialog, chip display; `user_tags::tests`, `requests_http::tags_crud_assignment_and_request_filter_round_trip` |
+| Indexer management | **N** | Prowlarr stays the external indexer service (scope decision) |
+| Backups / restore | **I** | `backup::restore` (safety backup, archive validation, SQLite integrity/identity check, online Backup API replace, atomic `.enc` swap, restart-required); `POST /api/admin/backups/{name}/restore`; `admin_service_http` (9 tests) |
 
-## TV — Sonarr-equivalent
+## Sonarr — TV & anime
 
-- [ ] (P) Series/season/episode identity, specials, daily/anime numbering
-- [ ] (P) Episode search, season packs, per-episode import and naming
-- [ ] (P) Missing/wanted, calendar, monitoring, episode-level requests
-- [ ] (P) Series refresh, TVDB metadata, finale/airing logic
+| Feature | State | Evidence |
+|---|---|---|
+| Series + season/episode monitoring | **I** | episode expansion, `/api/catalog/{id}/seasons`, `/episodes/unmonitor`; `storybuilder_regressions`, `requests_http`; monitoring worker |
+| Per-episode requests and jobs | **I** | `requests_http`, `engine_runtime_http` |
+| Season packs | **P** | `season_packs.rs` assessment/summary; matching unit + regression tests; no live pack download/import proof in production yet |
+| Anime absolute numbering | **I** | `episode_numbering.rs`, `series_identity.rs`; `release_matching_regressions` (with and without reviewed mapping) |
+| Daily / air-date handling | **I** | `release_timing.rs`, daily naming templates; `release_matching_regressions` daily air-date case |
+| Quality / language profiles | **I** | `profiles.rs`, `languages.rs`; tests |
+| Custom formats + scoring | **I** | same store as movies (`application: sonarr`) |
+| Rename / organise | **I** | `naming.rs` standard/daily/anime/special templates + preview |
+| Upgrade-until-score | **I** | same scheduled upgrade worker (per-profile cutoff) |
+| Import | **I** | same import pipeline |
+| RSS / release feed | **I** | `release_feed` worker |
+| Manual + automatic search | **I** | same engine routes |
+| Calendar | **I** | `/api/calendar` + UI |
+| Tags | **I** | same tag store and filter |
+| Delays | **I** | global + per-profile waiting periods |
+| TVDB metadata refresh | **P** | imported metadata + series refresh jobs exist; no dedicated TVDB change-feed poller |
 
-## Subtitles — Bazarr-equivalent
+## Seerr — requests & discovery
 
-- [ ] (P) Wanted subtitles, per-title and per-folder language policy, provider
-      adapters, subtitle search/score/transfer
-- [ ] (P) Embedded subtitle detection, OCR fallback (pgsub/pgs_ocr), preview,
-      exclusions, sync/upgrade
-- [ ] Retire `bazarr-main` after subtitle parity is verified on the real library
+| Feature | State | Evidence |
+|---|---|---|
+| User requests | **I** | request routes/service; `requests_http`, `storybuilder_regressions` |
+| Approval workflow | **I** | `request_policy.rs`; tests |
+| Quotas / budgets / limits | **I** | `request_policy.rs` weekly/pending limits, `imported_video_policy.rs`; tests |
+| Per-user permissions & content policy | **I** | roles/permissions/content policy/reading access; `account_http`, `auth_extra_http` |
+| Discovery via TMDB | **I** | `discover.rs`, `discover_routes`, Explore; `discover_http` |
+| Request notifications | **I** | notification channels + worker; tests |
+| Availability status | **I** | unified `acquisition_jobs::summary`; `storybuilder_regressions` |
+| Seerr migration importer | **I** | `seerr_migration.rs`, `/settings/migration`; migration tests |
+| Tags | **I** | per-request tags + filter |
 
-## Discovery & requests — Seerr-equivalent
+## Bazarr — subtitles
 
-- [ ] (P) Browse/search (TMDB/TVDB/books), trending, charts, discover
-- [ ] (P) Request submission, approvals, quotas/budgets (7-day title budgets),
-      request states, languages/editions/options, collections, TV scopes
-- [ ] (P) Request policy, per-account privileges, content policies/age limits
-- [ ] (P) Seerr migration importer, notifications per event
-- [ ] (P) Free & legal catalog (Standard Ebooks / Gutenberg / Blender films)
-      with rights confirmation and verified publisher imports
+| Feature | State | Evidence |
+|---|---|---|
+| Language profiles / preferences | **I** | `subtitles.rs`, `/api/admin/subtitles/settings`, per-title preferences; `subtitles_http` |
+| Provider configuration | **I** | encrypted `POST /api/admin/subtitles/providers/{key}` (OpenSubtitles, SubDL) in Subtitles settings; Connections cards remain exactly 6; `subtitle_provider_keys_stay_encrypted_and_off_the_connections_cards` |
+| Manual subtitle search / download | **B** | scan/search/choose/preview/confirm in `subtitle_routes.rs` + `subtitles.rs`, fixture-tested (`subtitles_http` 7 tests); **live provider verification blocked — no OpenSubtitles/SubDL key configured in production** |
+| Wanted / missing lists | **P** | subtitle jobs + worker + routes; worker reports 0 due in production; no dedicated wanted UI |
+| Embedded vs external subtitles | **I** (fixture) | embedded probe/extract/local routes; `audio_subtitle_web` |
+| Timing / offset adjustment | **P** | manual offset/FPS/caption-layout adjust + tests; no automatic audio/video sync detection |
+| Auto-translate | **P** | `/api/admin/subtitles/translation` (LibreTranslate); live provider unverified |
 
-## Books & audiobooks — Readarr / book-app equivalent
+## Downloaders (SABnzbd, qBittorrent)
 
-- [ ] (P) Catalog, bibliographies, metadata providers, series/works,
-      editions, shelves, collections, annotations
-- [ ] (P) Acquisition via book indexers/reading sources, preferred formats
-      (epub/cbz/pdf/m4b), import and delivery
-- [ ] (P) Native reading: EPUB/PDF/CBZ readers, progress/positions, bundles,
-      offline transfer, OPDS feed, audiobook player + offline audio
-- [ ] (P) Readers as connections: Kavita, Grimmory, Audiobookshelf — inventory,
-      account provisioning, grants, permission sync (least privilege)
-- [ ] Native replacement for Suwayomi chapter acquisition if still required
-
-## Indexers, metadata, integrations
-
-- [ ] (P) Prowlarr sync + standalone Newznab/Torznab indexer config
-- [ ] (P) TMDB/TVDB/Hardcover/OpenLibrary providers, metadata cache
-- [ ] (P) Notifications: webhooks, Discord/email/webpush, events, test,
-      per-user reads
-- [ ] (P) Media servers: Plex/Jellyfin/Emby library scan triggers, watch
-      history, inventory
-
-## Downloaders — connection only (no replacement, no download code)
-
-- [ ] (P) SABnzbd, qBittorrent — connection, queue status, add/pause/remove
-- [ ] (P) NZBGet, Transmission, Deluge, rTorrent — connection adapters
-- [ ] Explicitly out: any built-in torrent/usenet client, seeding, or direct
-      downloading from Stories on Hand
+| Feature | State | Evidence |
+|---|---|---|
+| Submit with routing controls | **I** | `/api/admin/download-controls` (SAB category, SAB priority −100/0/1/2, qB category) applied at submit; `engine_clients::control_tests` |
+| Queue listing + pause/resume/remove | **I** | `/api/admin/downloads/queue`, `/api/admin/downloads/queue/action`, owned jobs only (`Stories on Hand-` prefix / `gather-<n>` tag); `engine_runtime_http::sab_queue_lists_owned_jobs_and_actions_reach_client` |
+| Post-processing / import hooks | **I** | `engine_runtime` poll/import/publish, path validation; `engine_runtime_http` |
+| Retry / failure surfacing | **I** | failed copy → retrying with backoff; blocked missing-client diagnostics; tests |
+| Repair / unpack | **N** | delegated to the downloader (scope: integration only) |
 
 ## Ops, data, security
 
-- [ ] (P) SQLite schema compatibility + forward-only migrations; existing
-      `gather.sqlite3`, users, requests, prefs, sessions preserved
-- [ ] (P) Owner + local accounts + invited members + media-server login
-      (Plex PIN flow), rate limits, csrf rotation, admin/delegated privileges
-- [ ] (P) Encrypted stores (connections, notifications, webpush, instance
-      settings) readable from Python-encrypted data
-- [ ] (P) Backups, restore, recycle bin, diagnostics, activity, blocklist,
-      import lists, library tools, bulk move, scanner
-- [ ] (P) Scheduler: missing-request RSS, upgrades, cleanup, backup jobs
-- [ ] [x] Guard/security headers/JSON 404/health/static/SPA (M0, tested)
-- [x] `soh-core`: config, DB pool, Fernet, session codec, password hashes (M0)
+| Feature | State | Evidence |
+|---|---|---|
+| Guard / security headers / JSON 404 / health / static / SPA | **I** | `misc_http`, `smoke.sh` |
+| Auth: owner, local accounts, invitations, media-server login, rate limits, CSRF, admin guards | **I** | `m1_auth`, `m2_invitations`, `auth_extra_http`, `account_http` |
+| Encrypted stores (connections, notifications, webpush, instance, subtitle providers) | **I** | Python-compatible Fernet; round-trip tests |
+| Backups / restore / recycle bin / diagnostics / activity / blocklist / import lists / bulk move / scanner | **I** | `backup::restore`, recycle bin routes + tests, diagnostics/admin tools suites |
+| Scheduler | **I** | DB-leased workers: acquisition, notifications, release feed, subtitles, inventory, upgrades, backups, updates, reader accounts, list sync |
+| Route parity vs Python reference (408 rules) | **I** | `parity_surface` — `missing=0`, allowlist 3 documented dynamic dispatches |
+| Frontend | **I** | `assets/app.js` + `redesign.css`; Settings → Tags, Requests tag filter/dialog/chips |
 
-## Out of scope
+## Remaining gaps / blocked
 
-- Music (Lidarr) — no music management, no music indexers.
-- Any DRM circumvention, paid-source scraping, or automatic commercial
-  downloads.
-- Replacing Jellyfin/Plex/Emby streamers; they remain media servers.
+1. **Live subtitle provider verification (B)** — enter an OpenSubtitles or SubDL
+   key in Settings → Subtitles, then run a live scan → search → preview →
+   confirm against real providers.
+2. **Season-pack live proof (P)** — assessment is tested; needs a real pack
+   download → import in production to confirm.
+3. **Subtitle wanted UI + auto-sync/translate live proof (P)** — routes exist;
+   no dedicated wanted page, providers unverified.
+4. **TVDB change feed (P)** — no dedicated poller; metadata refresh is on demand.
+5. **Legacy bad *Sweetpea* import** — one wrong file remains from before the
+   matching fix; removal/replacement awaits owner approval.
+6. **Prowlarr** — external by decision; native indexer management is closed.
 
-## Milestones (each ends in a deployed-to-scratch, tested increment)
+## Verification snapshot (2026-12-22)
 
-- M1 Auth & session lifecycle: `/api/session`, `/api/login` (owner), rate
-  limits, `/api/logout`, `owner_session` table read/write, authenticated and
-  admin guards, 401/403/429 messages byte-identical.
-- M2 Local accounts, invitations, privileges, content policies, preferences.
-- M3 Settings, instance settings, connections CRUD + Fernet round-trip against
-  Python-encrypted fixtures; connection test endpoints.
-- M4 Client adapters (Prowlarr/Newznab/Torznab, TMDB/TVDB, SABnzbd, qBittorrent,
-  Bazarr providers) with recorded-HTTP tests.
-- M5 Catalog + movies/TV discovery, metadata refresh, library inventory.
-- M6 Requests & approvals/quota workflows; Seerr import.
-- M7 Acquisition engine: search → decision → submit → observe → import →
-  rename/hardlink → recycle bin → history; scheduler.
-- M8 Subtitles: wanted, providers, transfer, embedded, OCR, policy.
-- M9 Books/audiobooks native reading + OPDS + reader connections
-  (Kavita/Grimmory/Audiobookshelf) + audiobook player/offline.
-- M10 Notifications, backups, diagnostics, activity, migration tools.
-- M11 Parity diff vs Python route-by-route, browser e2e, load/security review,
-  staged cutover behind the existing container with rollback.
+- `cargo test --workspace`: green (see STATUS.md for the latest counts).
+- Production: `https://over.lagonsoul.com` `/` 200, `/health` 200 `ok:true`,
+  container `storiesonhand` healthy on the image built in this pass.
+- `--verify-connections`: Prowlarr, SABnzbd, qBittorrent, Plex, Emby, Jellyfin
+  configured and connected.

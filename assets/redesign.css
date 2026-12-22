@@ -2223,3 +2223,10 @@ body.cine #detail-dialog::before { display: none; box-shadow: none; }
 @media (min-width: 901px) {
   body.cine:has(.demo-banner) .sidebar { padding-bottom: 60px; }
 }
+
+/* Request tags (user-facing labels) */
+/* Chips are rendered with escaped text via escape() in app.js; this is markup only. */
+.request-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 7px; }
+.tag-chip { display: inline-flex; align-items: center; font-size: 11px; letter-spacing: .3px; padding: 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tag-color, #8b73f2) 55%, transparent); background: color-mix(in srgb, var(--tag-color, #8b73f2) 16%, transparent); color: #d5ccff; white-space: nowrap; }
+body.cine .request-tags { margin: 2px 0 6px; }
+body.cine .tag-chip { color: #e7ddc8; border-color: #6a5c46; background: #2e2820; }

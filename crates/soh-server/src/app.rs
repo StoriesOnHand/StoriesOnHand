@@ -1064,6 +1064,23 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::custom_format_routes::save_profile_formats),
         )
         .route(
+            "/api/tags",
+            get(crate::tag_routes::list_tags),
+        )
+        .route(
+            "/api/admin/tags",
+            get(crate::tag_routes::admin_list).post(crate::tag_routes::admin_create),
+        )
+        .route(
+            "/api/admin/tags/{identity}",
+            axum::routing::put(crate::tag_routes::admin_update)
+                .delete(crate::tag_routes::admin_delete),
+        )
+        .route(
+            "/api/requests/{identity}/tags",
+            axum::routing::post(crate::tag_routes::set_request_tags),
+        )
+        .route(
             "/api/admin/download-controls",
             get(crate::download_routes::get_controls).post(crate::download_routes::save_controls),
         )

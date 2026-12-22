@@ -248,6 +248,10 @@ fn request_item(
             .and_then(|policy| policy.get("ranges").cloned()).unwrap_or_else(|| json!([]))
     } else { json!([]) };
     item.insert("chapterRanges".into(), chapter_ranges);
+    item.insert(
+        "tags".into(),
+        json!(soh_core::user_tags::request_tags(conn, request_id)),
+    );
     Ok(Some(Value::Object(item)))
 }
 
@@ -485,22 +489,48 @@ pub async fn list(
                 .and_then(|caps| caps.get("requests.view").and_then(Value::as_bool)).unwrap_or(false)
         } else { false };
         let owner_filter = if all && can_view_all { owner } else { Some(user.id) };
+        let tag_filter = query
+            .get("tag")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if tag_filter.is_some() {
+            let _ = soh_core::user_tags::ensure(&conn);
+        }
+        let tag_clause = if tag_filter.is_some() {
+            " AND EXISTS(SELECT 1 FROM request_tag rt JOIN user_tag t ON t.id=rt.tag_id \
+             WHERE rt.request_id=r.id AND t.name=? COLLATE NOCASE)"
+        } else {
+            ""
+        };
         let where_clause = "WHERE (? IS NULL OR r.owner_id=?) AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?))";
+        let mut filter_values: Vec<rusqlite::types::Value> = vec![
+            owner_filter.map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Integer),
+            owner_filter.map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Integer),
+            kind.clone().map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+            kind.clone().map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+            kind.clone().map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+        ];
+        if let Some(tag) = &tag_filter {
+            filter_values.push(rusqlite::types::Value::Text(tag.clone()));
+        }
         let total: i64 = conn
             .query_row(
-                &format!("SELECT count(*) FROM request r JOIN catalog c ON c.id=r.catalog_id {where_clause}"),
-                params![owner_filter, owner_filter, kind, kind, kind],
+                &format!("SELECT count(*) FROM request r JOIN catalog c ON c.id=r.catalog_id {where_clause}{tag_clause}"),
+                rusqlite::params_from_iter(filter_values.iter()),
                 |row| row.get(0),
             )
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let total_pages = if total > 0 { (total + per_page - 1) / per_page } else { 0 };
         let offset = (page - 1) * per_page;
+        let mut page_values = filter_values.clone();
+        page_values.push(rusqlite::types::Value::Integer(per_page));
+        page_values.push(rusqlite::types::Value::Integer(offset));
         let mut stmt = conn.prepare(&format!(
             "SELECT r.id FROM request r JOIN catalog c ON c.id=r.catalog_id \
-             {where_clause} \
+             {where_clause}{tag_clause} \
              ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?"
         )).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-        let ids = stmt.query_map(params![owner_filter, owner_filter, kind, kind, kind, per_page, offset], |row| row.get::<_, i64>(0))
+        let ids = stmt.query_map(rusqlite::params_from_iter(page_values.iter()), |row| row.get::<_, i64>(0))
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let mut items = Vec::new();
         for id in ids {

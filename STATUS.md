@@ -204,6 +204,25 @@ UI and live verification.
 - Tests: full `cargo test --workspace` green (exit 0, 42 binaries), including
   new release-timing, custom-format store/evaluation, SAB queue fixture and
   HTTP round-trip tests.
-- Still open: user-facing tags (request tagging CRUD/filtering), live subtitle
-  provider verification (no OpenSubtitles/SubDL key configured), legacy bad
-  Sweetpea import replacement, Prowlarr stays external.
+- Still open: live subtitle provider verification (no OpenSubtitles/SubDL key
+  configured), legacy bad Sweetpea import replacement, Prowlarr stays external.
+
+## User-facing tags + parity matrix refresh — 2026-12-22 06:00 CST
+
+- Tags: new `soh_core::user_tags` module (`user_tag`, `request_tag` tables,
+  created on first use) with CRUD and per-request assignment. Routes:
+  `GET /api/tags` (any signed-in account, with request counts),
+  `GET/POST /api/admin/tags`, `PUT/DELETE /api/admin/tags/{id}`,
+  `POST /api/requests/{id}/tags` (admin or request owner; `{"tags":[...]}`,
+  unknown names are created, up to 10 per request, empty list clears).
+  `GET /api/requests?tag=<name>` filters case-insensitively; request list and
+  detail payloads now carry `tags`. UI: Settings → Tags panel (create, rename,
+  optional colour, delete), Requests toolbar "Tag" filter, per-request
+  More → Tags dialog, tag chips on request rows.
+- Tests: `user_tags::tests::tag_crud_and_request_assignment` (core) and
+  `requests_http::tags_crud_assignment_and_request_filter_round_trip` (HTTP).
+- `docs/PARITY.md` rewritten as the real 2026-12-22 *arr parity matrix
+  (Radarr / Sonarr / Seerr / Bazarr / downloaders / ops) with evidence and the
+  remaining blocked items; Prowlarr recorded as external by decision.
+- Still open: live subtitle provider verification (needs key), season-pack live
+  proof, subtitle wanted UI, legacy bad Sweetpea import replacement.

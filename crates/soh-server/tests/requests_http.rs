@@ -281,3 +281,68 @@ async fn advanced_request_accepts_seasons_episodes_and_chapter_ranges() {
     assert_eq!(chapters["chapterRanges"], json!([[1, 5]]));
     assert_eq!(chapters["wholeSeries"], false);
 }
+
+#[tokio::test]
+async fn tags_crud_assignment_and_request_filter_round_trip() {
+    let h = harness();
+    let (status, _) = send(&h, "POST", "/api/requests", Some(json!({"catalogId": 1}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = send(&h, "POST", "/api/requests", Some(json!({"catalogId": 2}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Admin tag CRUD.
+    let (status, body) = send(&h, "POST", "/api/admin/tags", Some(json!({"name": "Keepers", "color": "#336699"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tag_id = body["tag"]["id"].as_i64().unwrap();
+    assert_eq!(body["tag"]["name"], "Keepers");
+    let (status, body) = send(&h, "POST", "/api/admin/tags", Some(json!({"name": "keepers"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = send(&h, "PUT", &format!("/api/admin/tags/{tag_id}"), Some(json!({"name": "Favourites"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tag"]["name"], "Favourites");
+    assert_eq!(body["tag"]["color"], "#336699");
+
+    // Assign tags to request 1 (creates "4K"), unassigned request 2.
+    let (status, body) = send(&h, "POST", "/api/requests/1/tags", Some(json!({"tags": ["Favourites", "4K"]}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tags"], json!(["4K", "Favourites"]));
+
+    // Detail and list reflect the tags; filter narrows to the tagged request.
+    let (status, body) = send(&h, "GET", "/api/requests/1", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["item"]["tags"], json!(["4K", "Favourites"]));
+    let (status, body) = send(&h, "GET", "/api/requests", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 2);
+    let (status, body) = send(&h, "GET", "/api/requests?tag=Favourites", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["id"], 1);
+    let (status, body) = send(&h, "GET", "/api/requests?tag=favourites", None).await;
+    assert_eq!(body["total"], 1, "tag filter is case-insensitive: {body}");
+
+    // Any signed-in account can read the tag list; counts match.
+    let (status, body) = send(&h, "GET", "/api/tags", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tags = body["tags"].as_array().unwrap();
+    assert_eq!(tags.len(), 2);
+    let fav = tags.iter().find(|t| t["name"] == "Favourites").unwrap();
+    assert_eq!(fav["count"], 1);
+
+    // Removing a tag from a request and deleting a tag.
+    let (status, body) = send(&h, "POST", "/api/requests/1/tags", Some(json!({"tags": []}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tags"], json!([]));
+    let (status, body) = send(&h, "DELETE", &format!("/api/admin/tags/{tag_id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(&h, "DELETE", &format!("/api/admin/tags/{tag_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Unknown request and bad payloads.
+    let (status, _) = send(&h, "POST", "/api/requests/999/tags", Some(json!({"tags": ["x"]}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&h, "POST", "/api/requests/2/tags", Some(json!({"tags": "x"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(&h, "POST", "/api/admin/tags", Some(json!({"name": ""}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

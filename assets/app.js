@@ -202,7 +202,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
+  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','blocklist','policies','tags','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
   const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
   const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
@@ -234,7 +234,7 @@ function renderNavigation() {
     `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
   const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
   const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
@@ -445,8 +445,9 @@ async function render() {
       $('#library-content').insertAdjacentHTML('beforeend',requestPagination(data));
     }catch(error){if(id===state.renderId)sectionError($('#library-content'),error);}
   } else if (state.view==='requests') {
-    main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+(!state.user.admin?'<label class="request-owner-filter">Show<select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter">Requested by<select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<div id="request-results"><p class="subtle">Loading requests…</p></div>';
+    main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+(!state.user.admin?'<label class="request-owner-filter">Show<select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter">Requested by<select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<label class="request-owner-filter">Tag<select id="request-tag" aria-label="Filter by tag"><option value="">All tags</option></select></label>'+'<div id="request-results"><p class="subtle">Loading requests…</p></div>';
     await refreshRequests(id);
+    await loadRequestTags(id);
   } else if (state.view==='updates') {
     updatesPage(main);
   } else if (state.view==='settings') {
@@ -464,6 +465,8 @@ async function render() {
     await instanceSettings(main,id);
   } else if (state.view==='policies') {
     await requestPolicySettings(main,id);
+  } else if (state.view==='tags') {
+    await tagSettings(main,id);
   } else if (state.view==='profiles') {
     await qualityProfiles(main,id);
   } else if (state.view==='setup') {
@@ -545,6 +548,7 @@ function requestRowActions(item, opened) {
     item.canOpenFiles!==false&&item.canManage!==false&&['available','partial'].includes(item.state)?`<button class="text-button" data-request-files="${item.id}">Open files</button>`:'',
     canManage('requests.manage')?`<button class="text-button" data-releases="${item.id}">Choose version</button>`:'',
     item.canManage!==false&&['movie','tv','anime'].includes(item.kind)?`<button class="text-button" data-request-options="${item.catalogId||item.catalog_id||''}" data-request-identity="${item.id}">Request options</button>`:'',
+    item.canManage!==false?`<button class="text-button" data-edit-request-tags="${item.id}">Tags</button>`:'',
     !(item.canDelete!==false&&item.canManage!==false)?`<button class="text-button" data-title="${item.catalogId}">View title</button>`:''
   ].join('');
   const menu=secondary?`<details class="request-menu" data-request-menu="${key}" ${opened.has(key)?'open':''}><summary>More</summary><div>${secondary}</div></details>`:'';
@@ -563,12 +567,13 @@ function renderTransferBar(transfer) {
 }
 async function refreshRequests(id) {
   try{
-    const query=new URLSearchParams({page:String(state.requestPage||1)});if(state.kind!=='all')query.set('kind',state.kind);if(canManage('requests.view')&&state.requestScope!=='mine'){query.set('scope','all');if(state.requestOwner)query.set('owner',state.requestOwner);}
+    const query=new URLSearchParams({page:String(state.requestPage||1)});if(state.kind!=='all')query.set('kind',state.kind);if(canManage('requests.view')&&state.requestScope!=='mine'){query.set('scope','all');if(state.requestOwner)query.set('owner',state.requestOwner);}if(state.requestTag)query.set('tag',state.requestTag);
     const shared=!canManage('requests.view')&&state.requestScope!=='mine';
     const result=await api((shared?'/api/requests/shared?':'/api/requests?')+query);
     if(id!==state.renderId||state.view!=='requests')return;
     state.downloadsEnabled=result.downloadsEnabled;state.sharedLibrary=!!result.sharedLibrary;
     state.requestCollections=result.collections||[];
+    state.requestItems=result.items||[];
     for(const item of result.items||[])if(item.catalogId)state.cards.set(item.catalogId,item);
     if($('#request-scope'))$('#request-scope').value=state.requestScope||'shared';
     if(state.user.admin&&$('#request-owner')){const control=$('#request-owner');const options='<option value="">All users</option>'+(result.requesters||[]).map(user=>`<option value="${Number(user.id)}" ${String(user.id)===state.requestOwner?'selected':''}>${escape(user.name)}</option>`).join('');if(control.innerHTML!==options)control.innerHTML=options;}
@@ -581,7 +586,7 @@ async function refreshRequests(id) {
     const opened=new Set([...document.querySelectorAll('#request-results .request-menu[open]')].map(menu=>menu.dataset.requestMenu));
     const activeItems=result.items.filter(item=>item.transfers?.length);
     const orderedItems=activeItems.length ? [...activeItems,...result.items.filter(item=>!item.transfers?.length)] : result.items;
-    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3><p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?.length?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${Number(item.progress)>0&&!['available','saved','pending','declined'].includes(item.state)?`<div class="request-transfer"><small>${Math.round(Number(item.progress))}% complete</small><progress max="100" value="${Math.round(Number(item.progress))}" aria-label="Request progress"></progress></div>`:''}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
+    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3>${(item.tags||[]).length?`<span class="request-tags">${item.tags.map(tag=>`<span class="tag-chip">${escape(tag)}</span>`).join('')}</span>`:''}<p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?.length?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${Number(item.progress)>0&&!['available','saved','pending','declined'].includes(item.state)?`<div class="request-transfer"><small>${Math.round(Number(item.progress))}% complete</small><progress max="100" value="${Math.round(Number(item.progress))}" aria-label="Request progress"></progress></div>`:''}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
     if(state.requestCollections.length){if(!result.items.length)$('#request-results').innerHTML='';$('#request-results').insertAdjacentHTML('afterbegin','<div class="request-list collection-request-list">'+state.requestCollections.map(group=>`<article class="request-row">${group.cover?`<img class="request-cover" src="${escape(group.cover)}" alt="">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(group.title)}</h3><p>${labels[group.kind]} · Collection${state.user.admin&&group.owner?' · Requested by '+escape(group.owner):''}</p><small>${escape(group.message)}</small>${requestTimestamp(group.created_at)}</div><div class="request-actions"><span class="status ${group.state==='available'?'ready':''}">${requestStates[group.state]||group.state}</span><div>${canManage('requests.approve')&&group.state==='pending'?`<button class="secondary" data-group-decision="${group.id}" data-decision="approved">Approve pending</button><button class="text-button" data-group-decision="${group.id}" data-decision="declined">Decline pending</button>`:''}<button class="text-button" data-view-collection="${group.id}">View titles</button>${group.canDelete!==false?`<button class="remove-request" data-delete-collection="${group.id}">${icon('close')}Delete</button>`:''}</div></div></article>`).join('')+'</div>');}
     if(focusPrimary){
       [...document.querySelectorAll('#request-results .request-primary-actions button')].find(node=>JSON.stringify(node.dataset)===focusPrimary)?.focus({preventScroll:true});
@@ -594,6 +599,79 @@ async function refreshRequests(id) {
     $('#request-results').insertAdjacentHTML('beforeend',requestPagination(result));
   }catch(error){if(id===state.renderId)sectionError($('#request-results'),error);}
 }
+
+async function loadRequestTags(id){
+  const control=$('#request-tag');if(!control)return;
+  try{
+    const data=await api('/api/tags');
+    if(id!==state.renderId||state.view!=='requests')return;
+    const options='<option value="">All tags</option>'+(data.tags||[]).map(tag=>`<option value="${escape(tag.name)}" ${state.requestTag===tag.name?'selected':''}>${escape(tag.name)} (${Number(tag.count)})</option>`).join('');
+    if(control.innerHTML!==options)control.innerHTML=options;
+    control.value=state.requestTag||'';
+  }catch{}
+}
+async function tagSettings(main,id){
+  main.innerHTML=settingsPage('Tags','Label requests so you and other administrators can filter them.','<div id="tag-settings-content" aria-live="polite"><p class="subtle">Loading tags…</p></div>');
+  await refreshTagSettings(id);
+}
+let tagRefresh=0;
+async function refreshTagSettings(id){
+  const generation=++tagRefresh;
+  try{
+    const data=await api('/api/admin/tags');
+    if(generation!==tagRefresh||id!==state.renderId||state.view!=='tags')return;
+    const tags=data.tags||[];
+    $('#tag-settings-content').innerHTML=`<section class="setup-panel"><div class="panel-heading"><div><h2>Tags</h2><p>Attach tags to a request from the Requests page (More → Tags). Deleting a tag removes it from every request.</p></div></div><div class="panel-body"><div id="tag-list">${tags.length?tags.map(tag=>`<article class="cf-item" data-tag-id="${tag.id}"><div><strong>${escape(tag.name)}</strong> <span class="subtle">${Number(tag.count)} request${Number(tag.count)===1?'':'s'}${tag.color?` · <span class="tag-chip" style="--tag-color:${escape(tag.color)}">${escape(tag.color)}</span>`:''}</span></div><div class="cf-actions"><button type="button" class="text-button" data-edit-tag="${tag.id}" data-tag-name="${escape(tag.name)}" data-tag-color="${escape(tag.color||'')}">Edit</button><button type="button" class="text-button" data-delete-tag="${tag.id}">Delete</button></div></article>`).join(''):'<p class="subtle">No tags yet. Create one below.</p>'}</div>
+    <form id="tag-form" data-tag-id=""><h3 id="tag-form-title">New tag</h3><input type="hidden" name="id" value=""><label>Name<input name="name" maxlength="40" required></label><label>Colour (optional)<input name="color" placeholder="#336699" maxlength="7" pattern="#[0-9A-Fa-f]{6}"></label><div class="dialog-actions"><button type="button" class="secondary" data-cancel-tag-edit hidden>Cancel edit</button><button type="submit" class="primary">Save tag</button></div></form></div></section>`;
+  }catch(error){if(id===state.renderId&&state.view==='tags')sectionError($('#tag-settings-content'),error);}
+}
+document.addEventListener('click',event=>{
+  const editTag=event.target.closest('[data-edit-tag]');
+  if(editTag){
+    const form=$('#tag-form');if(!form)return;
+    form.elements.id.value=editTag.dataset.editTag;form.elements.name.value=editTag.dataset.tagName||'';form.elements.color.value=editTag.dataset.tagColor||'';
+    $('#tag-form-title').textContent='Edit tag';form.querySelector('[data-cancel-tag-edit]').hidden=false;form.scrollIntoView({block:'nearest'});return;
+  }
+  if(event.target.closest('[data-cancel-tag-edit]')){const form=$('#tag-form');if(form){form.reset();form.elements.id.value='';$('#tag-form-title').textContent='New tag';form.querySelector('[data-cancel-tag-edit]').hidden=true;}return;}
+  const delTag=event.target.closest('[data-delete-tag]');
+  if(delTag){
+    if(!window.confirm('Delete this tag? It is removed from every request that carries it.'))return;
+    delTag.disabled=true;
+    const id=state.renderId;
+    api('/api/admin/tags/'+Number(delTag.dataset.deleteTag),{method:'DELETE',body:{}}).then(async result=>{toast(result.message);await refreshTagSettings(id);}).catch(error=>{toast(error.message);delTag.disabled=false;});
+    return;
+  }
+  const editRequestTags=event.target.closest('[data-edit-request-tags]');
+  if(editRequestTags){
+    const item=(state.requestItems||[]).find(row=>String(row.id)===editRequestTags.dataset.editRequestTags);
+    if(!item)return;
+    beginDialog({push:true});
+    $('#detail-content').innerHTML=`<section class="confirm-dialog"><button class="close-dialog" data-close aria-label="Close tags">${icon('close')}</button><h2>Tags for ${escape(item.title)}</h2><p class="subtle">Separate tag names with commas. A new name creates a new tag. Up to 10 tags per request.</p><form id="request-tags-form" data-identity="${Number(item.id)}"><label>Tags<input name="tags" autocomplete="off" maxlength="400" value="${escape((item.tags||[]).join(', '))}"></label><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancel</button><button type="submit" class="primary">Save tags</button></div></form></section>`;
+    return;
+  }
+});
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.matches('#tag-form')){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const id=form.elements.id.value;
+      const body={name:form.elements.name.value,color:form.elements.color.value};
+      const result=id?await api('/api/admin/tags/'+id,{method:'PUT',body}):await api('/api/admin/tags',{method:'POST',body});
+      toast(result.message);await refreshTagSettings(state.renderId);
+    }catch(error){toast(error.message);}finally{button.disabled=false;}
+    return;
+  }
+  if(form.matches('#request-tags-form')){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const tags=form.elements.tags.value.split(',').map(value=>value.trim()).filter(Boolean);
+      const result=await api('/api/requests/'+Number(form.dataset.identity)+'/tags',{method:'POST',body:{tags}});
+      $('#detail-dialog').close();toast(result.message);
+      const id=state.renderId;await refreshRequests(id);await loadRequestTags(id);
+    }catch(error){toast(error.message);}finally{button.disabled=false;}
+  }
+});
 
 async function arrMigrationSettings(main){
   main.innerHTML=settingsPage('Import Sonarr or Radarr settings','Review naming, list exclusions and quality profiles without replacing your defaults.',`
@@ -1003,6 +1081,7 @@ function settingsSections(){
     ['People & requests',[
       ['users','Users & access','shield','Members, linked accounts and permissions.'],
       ['policies','Request policies','shield','Approvals and request limits.'],
+      ['tags','Tags','requests','Label requests and filter your lists.'],
       ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.']]],
     ['System',[
       ['instance','Instance & diagnostics','settings','Media types, general settings and recent errors.'],
@@ -1986,6 +2065,7 @@ document.addEventListener('change',async event=>{
   if(event.target.matches('[name=season]')){updateSeasonChoice();return;}
   if(event.target.id==='request-scope'){state.requestScope=event.target.value;state.requestPage=1;clearTimeout(state.requestTimer);refreshRequests(state.renderId);return;}
   if(event.target.id==='request-owner'){state.requestOwner=event.target.value;state.requestPage=1;clearTimeout(state.requestTimer);refreshRequests(state.renderId);return;}
+  if(event.target.id==='request-tag'){state.requestTag=event.target.value;state.requestPage=1;clearTimeout(state.requestTimer);refreshRequests(state.renderId);return;}
   if(event.target.id==='chart-region'){navigate('charts',{kind:state.kind,region:event.target.value});return;}
   if(event.target.closest('#content-policy-form')&&event.target.name==='age'){const form=event.target.form;form.elements.movieRating.value='';form.elements.tvRating.value='';return;}
   if(event.target.id==='release-filter'){state.releaseFilter=event.target.value;renderReleases(state.releaseItems||[]);return;}
