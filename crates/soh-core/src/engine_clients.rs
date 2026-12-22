@@ -32,31 +32,114 @@ fn response_json(
     serde_json::from_str(&text).map_err(|_| ServiceError::Rejected(message.into()))
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ProwlarrSearchOptions {
+    /// Explicit Prowlarr category IDs (top-level includes children).
+    pub categories: Vec<i64>,
+    /// Typed ID parameters, e.g. `tmdbid=603`.
+    pub typed: Vec<(String, String)>,
+    /// Optional explicit query override (bounded to 200 chars).
+    pub query: Option<String>,
+}
+
+/// Validate and normalize a typed ID query for Prowlarr. Returns `(param, value)`.
+pub fn typed_query_param(provider: &str, id: &str) -> Result<Option<(String, String)>, String> {
+    let Some(provider) = crate::external_ids::normalize_provider(provider) else {
+        return Err("Choose a supported ID type: isbn, asin, goodreads, tmdb, imdb, tvdb, anilist or musicbrainz.".into());
+    };
+    let normalized = crate::external_ids::normalize_id(provider, id)?;
+    let key = match provider {
+        "tmdb" => "tmdbid",
+        "imdb" => "imdbid",
+        "tvdb" => "tvdbid",
+        "isbn" => "isbn",
+        "asin" => "asin",
+        "anilist" => "anilistid",
+        "goodreads" => "goodreadsid",
+        "musicbrainz" => "musicbrainzid",
+        _ => return Ok(None),
+    };
+    Ok(Some((key.to_string(), normalized)))
+}
+
+/// Parse a comma/space separated category list into bounded Prowlarr IDs.
+pub fn parse_categories(raw: &str) -> Result<Vec<i64>, String> {
+    let mut categories = Vec::new();
+    for part in raw.split(|c: char| c == ',' || c.is_whitespace()) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let value = part
+            .parse::<i64>()
+            .ok()
+            .filter(|v| (1..=10_000_000).contains(v))
+            .ok_or_else(|| "Choose valid Prowlarr category IDs such as 2000 or 5000.".to_string())?;
+        if !categories.contains(&value) {
+            categories.push(value);
+        }
+        if categories.len() > 20 {
+            return Err("Choose up to twenty Prowlarr categories.".into());
+        }
+    }
+    Ok(categories)
+}
+
 pub fn prowlarr_search(config: &Value, item: &Value, unit: &Value) -> ServiceResult<Vec<Value>> {
+    prowlarr_search_with(config, item, unit, &ProwlarrSearchOptions::default())
+}
+
+pub fn prowlarr_search_with(
+    config: &Value,
+    item: &Value,
+    unit: &Value,
+    options: &ProwlarrSearchOptions,
+) -> ServiceResult<Vec<Value>> {
     let cfg = config.get("indexer_connector").ok_or_else(|| {
         ServiceError::Rejected("Connect Prowlarr in your server configuration first.".into())
     })?;
     let url = base(cfg)?;
     let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
     let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-    let category = match kind {
+    let default_category = match kind {
         "movie" => 2000,
         "tv" | "anime" => 5000,
         "audiobook" => 3030,
         "book" => 7020,
         _ => 7030,
     };
-    let queries = services::search_queries(item, unit)?;
+    let category = if options.categories.is_empty() {
+        default_category.to_string()
+    } else {
+        options
+            .categories
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut queries = services::search_queries(item, unit)?;
+    if let Some(query) = options
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.chars().count() <= 200)
+    {
+        queries = vec![query.to_string()];
+    }
     let mut all = Vec::new();
     let mut responded = false;
     for query in queries {
-        let result = agent(12)
+        let mut request = agent(12)
             .get(&format!("{url}/api/v1/search"))
             .set("X-Api-Key", key)
             .query("query", &query)
             .query("type", "search")
-            .query("categories", &category.to_string())
-            .call();
+            .query("categories", &category);
+        for (name, value) in &options.typed {
+            request = request.query(name, value);
+        }
+        let result = request.call();
         let Ok(response) = result else { continue };
         if response.status() != 200 {
             continue;
@@ -970,6 +1053,31 @@ mod control_tests {
         assert!(requests[1].contains("mode=queue"));
         assert!(requests[1].contains("name=pause"));
         assert!(requests[1].contains("value=SAB123"));
+    }
+
+    #[test]
+    fn typed_id_and_category_parameters_are_validated() {
+        assert_eq!(
+            typed_query_param("tmdbId", "603").unwrap(),
+            Some(("tmdbid".into(), "603".into()))
+        );
+        assert_eq!(
+            typed_query_param("imdb", "tt0133093").unwrap(),
+            Some(("imdbid".into(), "tt0133093".into()))
+        );
+        assert_eq!(
+            typed_query_param("isbn", "978-0-441-01359-3").unwrap(),
+            Some(("isbn".into(), "9780441013593".into()))
+        );
+        assert_eq!(
+            typed_query_param("goodreads", "123").unwrap(),
+            Some(("goodreadsid".into(), "123".into()))
+        );
+        assert!(typed_query_param("bogus", "1").is_err());
+        assert!(typed_query_param("tmdb", "abc").is_err());
+        assert_eq!(parse_categories("2000, 5030 2000").unwrap(), vec![2000, 5030]);
+        assert!(parse_categories("0").is_err());
+        assert!(parse_categories("abc").is_err());
     }
 
     #[test]

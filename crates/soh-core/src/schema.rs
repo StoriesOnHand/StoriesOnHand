@@ -425,6 +425,7 @@ pub fn seed_owner(conn: &Connection, owner: &serde_json::Value) -> rusqlite::Res
 /// the same complete database Python's lazily-created tables provided.
 pub fn ensure_feature_tables(conn: &Connection) -> rusqlite::Result<()> {
     let schemas: &[&str] = &[
+        crate::import_lists::SCHEMA,
         crate::library::SCHEMA,
         crate::accounts::SCHEMA,
         crate::acquisition_jobs::SCHEMA,

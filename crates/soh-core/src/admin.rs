@@ -9,6 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
+use crate::config::hostname_only;
 
 use crate::auth::{self, KINDS, User, has_table, now_secs};
 use crate::config::Config;
@@ -574,6 +575,9 @@ fn defaults() -> Map<String, Value> {
     map.insert("readTimeout".into(), json!(8));
     map.insert("proxyHops".into(), json!(0));
     map.insert("trustedProxyCidrs".into(), json!([]));
+    map.insert("urlBase".into(), json!(""));
+    map.insert("allowedHosts".into(), json!([]));
+    map.insert("localAddressAuth".into(), json!(false));
     map.insert(
         "outboundProxy".into(),
         json!({"url": "", "username": "", "password": ""}),
@@ -660,6 +664,73 @@ pub fn validate_instance(body: &Value) -> Result<Value> {
         ));
     }
     value.insert("trustedProxyCidrs".into(), Value::Array(networks));
+
+    // URL base must be an absolute path prefix such as `/soh` (or empty).
+    let Some(url_base) = value.get("urlBase").and_then(Value::as_str) else {
+        return Err(invalid_instance("Use a URL base path such as /soh, or leave it empty."));
+    };
+    let url_base = url_base.trim();
+    let url_base = url_base.trim_end_matches('/');
+    if url_base.chars().count() > 64
+        || !url_base.is_empty()
+        && (!url_base.starts_with('/')
+            || url_base.contains("//")
+            || url_base
+                .strip_prefix('/')
+                .unwrap_or("")
+                .split('/')
+                .any(|segment| {
+                    segment.is_empty()
+                        || segment == "."
+                        || segment == ".."
+                        || !segment
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                }))
+    {
+        return Err(invalid_instance("Use a URL base path such as /soh, or leave it empty."));
+    }
+    value.insert("urlBase".into(), json!(url_base));
+
+    let Some(allowed_hosts) = value.get("allowedHosts").and_then(Value::as_array) else {
+        return Err(invalid_instance("List allowed hostnames, one per entry."));
+    };
+    if allowed_hosts.len() > 20 {
+        return Err(invalid_instance("List up to twenty allowed hostnames."));
+    }
+    let mut hosts = Vec::new();
+    for entry in allowed_hosts {
+        let Some(text) = entry.as_str() else {
+            return Err(invalid_instance("List allowed hostnames, one per entry."));
+        };
+        let host = hostname_only(text.trim());
+        if host.is_empty()
+            || host.len() > 253
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+            || host.starts_with('.')
+            || host.ends_with('.')
+        {
+            return Err(invalid_instance(&format!("Use a valid hostname: {text}")));
+        }
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    value.insert(
+        "allowedHosts".into(),
+        Value::Array(hosts.into_iter().map(Value::String).collect()),
+    );
+
+    match value.get("localAddressAuth") {
+        Some(Value::Bool(_)) => {}
+        _ => {
+            return Err(invalid_instance(
+                "Choose whether local addresses skip sign-in.",
+            ));
+        }
+    }
 
     let Some(proxy) = value.get("outboundProxy").and_then(Value::as_object) else {
         return Err(invalid_instance("Check the catalog proxy fields."));
@@ -777,6 +848,50 @@ fn valid_proxy_url(url: &str) -> bool {
         }
     }
     true
+}
+
+/// Effective guard-facing policy from decrypted instance settings.
+/// Missing or invalid stored settings fall back to safe defaults:
+/// no URL base, no extra allowed hosts, local-address sign-in skip disabled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessPolicy {
+    pub url_base: String,
+    pub allowed_hosts: Vec<String>,
+    pub local_address_auth: bool,
+}
+
+pub fn access_policy(config: &Config) -> AccessPolicy {
+    let doc = auth::instance_document(config);
+    let mut value = defaults();
+    if let Some(object) = doc.as_object() {
+        for (key, item) in object {
+            if value.contains_key(key) {
+                value.insert(key.clone(), item.clone());
+            }
+        }
+    }
+    let validated = validate_instance(&Value::Object(value)).unwrap_or_else(|_| Value::Object(defaults()));
+    AccessPolicy {
+        url_base: validated
+            .get("urlBase")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        allowed_hosts: validated
+            .get("allowedHosts")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        local_address_auth: validated
+            .get("localAddressAuth")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
 }
 
 /// `InstanceSettings.describe()`: decrypted settings with proxy password

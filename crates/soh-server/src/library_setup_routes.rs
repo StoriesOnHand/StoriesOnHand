@@ -598,10 +598,11 @@ pub async fn job_control(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path((identity, operation)): Path<(i64, String)>,
+    Query(query): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
     match operation.as_str() {
-        "search" => job_search(State(state), Extension(ctx), Path(identity)).await,
+        "search" => job_search(State(state), Extension(ctx), Path(identity), Query(query)).await,
         "select" => job_select(State(state), Extension(ctx), Path(identity), body).await,
         "recover" => job_recover(State(state), Extension(ctx), Path(identity)).await,
         "retry" | "cancel" | "remove" => {
@@ -616,14 +617,70 @@ pub async fn job_control(
     }
 }
 
+fn search_options(
+    query: &HashMap<String, String>,
+) -> Result<soh_core::engine_clients::ProwlarrSearchOptions, Response> {
+    let mut options = soh_core::engine_clients::ProwlarrSearchOptions::default();
+    if let Some(raw) = query.get("categories") {
+        options.categories = soh_core::engine_clients::parse_categories(raw)
+            .map_err(|message| json_error(StatusCode::BAD_REQUEST, &message))?;
+    }
+    if let Some(query_text) = query
+        .get("query")
+        .or_else(|| query.get("q"))
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        if query_text.chars().count() > 200 {
+            return Err(json_error(
+                StatusCode::BAD_REQUEST,
+                "Use a search query of up to 200 characters.",
+            ));
+        }
+        options.query = Some(query_text.to_string());
+    }
+    let mut typed: Option<(String, String)> = None;
+    if let Some(id_type) = query.get("idType").or_else(|| query.get("type")) {
+        if let Some(id) = query.get("id").or_else(|| query.get("externalId")) {
+            typed = Some((id_type.clone(), id.clone()));
+        }
+    }
+    if typed.is_none() {
+        for (key, value) in query {
+            if matches!(key.as_str(), "categories" | "query" | "q" | "type" | "idType" | "id" | "externalId") {
+                continue;
+            }
+            let Some(provider) = soh_core::external_ids::normalize_provider(key) else {
+                continue;
+            };
+            if !value.trim().is_empty() {
+                typed = Some((provider.to_string(), value.clone()));
+                break;
+            }
+        }
+    }
+    if let Some((provider, id)) = typed {
+        let param = soh_core::engine_clients::typed_query_param(&provider, &id)
+            .map_err(|message| json_error(StatusCode::BAD_REQUEST, &message))?
+            .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "Choose a supported external ID type."))?;
+        options.typed.push(param);
+    }
+    Ok(options)
+}
+
 /// Live Prowlarr release search for one request job, stored for review.
 pub async fn job_search(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
     Path(identity): Path<i64>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let user = match principal(&state, &ctx).await {
         Ok(user) => user,
+        Err(response) => return response,
+    };
+    let options = match search_options(&query) {
+        Ok(options) => options,
         Err(response) => return response,
     };
     let conn = match state.db.read() {
@@ -666,7 +723,7 @@ pub async fn job_search(
             let unit: Value = serde_json::from_str(&unit_raw).unwrap_or_else(|_| json!({}));
             (item, unit)
         };
-        let (releases, provider_search, warning) = match soh_core::engine_clients::prowlarr_search(&config, &item, &unit) {
+        let (releases, provider_search, warning) = match soh_core::engine_clients::prowlarr_search_with(&config, &item, &unit, &options) {
             Ok(rows) => (rows, true, None),
             Err(error) => (Vec::new(), false, Some(error.to_string())),
         };
@@ -742,6 +799,177 @@ pub async fn job_select(
         if conn.execute("INSERT INTO release_selection(job_id,release_id,replace_active) VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET release_id=excluded.release_id,replace_active=excluded.replace_active", params![identity,release,replace as i64]).is_err() { return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC); }
         Json(json!({"ok":true,"message":"Release selection saved. Check the request for its download status."})).into_response()
     }).await
+}
+
+/// `POST /api/admin/releases/bulk-grab` — save selections for several search
+/// results in one action. Accepts `{selections:[{jobId,releaseId}],replace}`,
+/// `{items:[...]}` or `{releaseIds:[...]}`.
+pub async fn bulk_grab(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some(object) = body.as_object() else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+    };
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "selections" | "items" | "releaseIds" | "replace"))
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+    }
+    let replace = match object.get("replace") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "Confirm whether to replace active downloads.",
+            )
+        }
+    };
+    let mut pairs: Vec<(i64, i64)> = Vec::new();
+    if let Some(rows) = object.get("selections").or_else(|| object.get("items")) {
+        let Some(rows) = rows.as_array().filter(|rows| !rows.is_empty() && rows.len() <= 200) else {
+            return json_error(StatusCode::BAD_REQUEST, "Choose 1 to 200 search results to grab.");
+        };
+        for row in rows {
+            let Some(entry) = row.as_object() else {
+                return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+            };
+            if entry.keys().any(|key| !matches!(key.as_str(), "jobId" | "releaseId")) {
+                return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+            }
+            let (Some(job), Some(release)) = (
+                entry.get("jobId").and_then(Value::as_i64).filter(|v| *v > 0),
+                entry.get("releaseId").and_then(Value::as_i64).filter(|v| *v > 0),
+            ) else {
+                return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+            };
+            if pairs.iter().any(|(existing, _)| *existing == job) {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Choose at most one release for each item.",
+                );
+            }
+            pairs.push((job, release));
+        }
+    } else if let Some(rows) = object.get("releaseIds") {
+        let Some(ids) = rows.as_array().filter(|rows| !rows.is_empty() && rows.len() <= 200) else {
+            return json_error(StatusCode::BAD_REQUEST, "Choose 1 to 200 search results to grab.");
+        };
+        let release_ids: Vec<i64> = ids
+            .iter()
+            .map(|value| value.as_i64().filter(|v| *v > 0))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_else(|| {
+                pairs.push((0, 0));
+                Vec::new()
+            });
+        if pairs.first() == Some(&(0, 0)) {
+            return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+        }
+        if release_ids.iter().collect::<std::collections::HashSet<_>>().len() != release_ids.len() {
+            return json_error(StatusCode::BAD_REQUEST, "Choose each release only once.");
+        }
+        let db = state.db.clone();
+        let lookup = tokio::task::spawn_blocking(move || -> Result<Vec<(i64, i64)>, Response> {
+            let conn = db
+                .read()
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let mut found = Vec::new();
+            for id in release_ids {
+                let row: Option<(i64, i64)> = conn
+                    .query_row(
+                        "SELECT r.id,r.job_id FROM acquisition_release r JOIN acquisition_job j ON j.id=r.job_id WHERE r.id=? AND j.detached=0",
+                        [id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+                let Some((release, job)) = row else {
+                    return Err(json_error(
+                        StatusCode::BAD_REQUEST,
+                        "Choose a release from these search results.",
+                    ));
+                };
+                found.push((job, release));
+            }
+            Ok(found)
+        })
+        .await;
+        match lookup {
+            Ok(Ok(found)) => pairs = found,
+            Ok(Err(response)) => return response,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    } else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose search results to grab.");
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.lock_writer() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        if let Err(response) = capability(&conn, &user, "requests.manage") {
+            return response;
+        }
+        if let Err(error) = conn.execute_batch("BEGIN IMMEDIATE") {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("{GENERIC} {error}"),
+            );
+        }
+        let result = (|| -> Result<usize, Response> {
+            for (job, release) in &pairs {
+                let valid = conn
+                    .query_row(
+                        "SELECT 1 FROM acquisition_release r JOIN acquisition_job j ON j.id=r.job_id WHERE r.id=? AND r.job_id=? AND j.detached=0",
+                        params![release, job],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?
+                    .is_some();
+                if !valid {
+                    return Err(json_error(
+                        StatusCode::BAD_REQUEST,
+                        "Choose a release from these search results.",
+                    ));
+                }
+                conn.execute(
+                    "INSERT INTO release_selection(job_id,release_id,replace_active) VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET release_id=excluded.release_id,replace_active=excluded.replace_active",
+                    params![job, release, replace as i64],
+                )
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            }
+            Ok(pairs.len())
+        })();
+        match result {
+            Ok(count) => {
+                if conn.execute_batch("COMMIT").is_err() {
+                    return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
+                }
+                Json(json!({
+                    "ok": true,
+                    "count": count,
+                    "message": format!("{count} release(s) queued for download."),
+                }))
+                .into_response()
+            }
+            Err(response) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                response
+            }
+        }
+    })
+    .await
 }
 
 /// Requeue an interrupted or uncertain job for a fresh provider search.

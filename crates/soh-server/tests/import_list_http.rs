@@ -229,6 +229,69 @@ async fn imdb_csv_sync_resolves_tmdb_and_creates_request() {
 }
 
 #[tokio::test]
+async fn list_exclusions_are_skipped_during_sync_and_removable() {
+    let (base, server) = fixture_server(2);
+    let h = harness_with(
+        json!({"tmdb_key":"fixture","tmdb_base":format!("{base}/tmdb"),"imdb_base":format!("{base}/imdb")}),
+    );
+    let (_, created) = send(
+        &h,
+        "POST",
+        "/api/admin/lists",
+        Some(json!({"source":"imdb","identifier":"ls123456","name":"IMDb fixture","kind":"movie"})),
+    )
+    .await;
+    let list_id = created["id"].as_i64().unwrap();
+    let (status, added) = send(
+        &h,
+        "POST",
+        "/api/admin/lists/exclusions",
+        Some(json!({
+            "source":"imdb","identifier":"ls123456","media":"movie",
+            "externalId":"101","title":"Fixture Film"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let exclusion_id = added["exclusion"]["id"].as_i64().unwrap();
+    let (_, listed) = send(&h, "GET", "/api/admin/lists/exclusions", None).await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    let (_, listed_v1) = send(&h, "GET", "/api/v1/lists/exclusions", None).await;
+    assert_eq!(listed_v1["items"][0]["externalId"], "101");
+
+    let (status, queued) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/lists/{list_id}/sync"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
+    let detail = wait_for_result(&h, list_id).await;
+    assert_eq!(detail["last_result"]["ok"], true, "{detail}");
+    assert_eq!(detail["last_result"]["added"], 0, "{detail}");
+    assert_eq!(detail["last_result"]["excluded"], 1, "{detail}");
+    let count: i64 = rusqlite::Connection::open(h.dir.path().join("gather.sqlite3"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM request", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2, "only the list fetch and IMDb lookup should hit the provider");
+
+    let (status, _) = send(
+        &h,
+        "DELETE",
+        &format!("/api/admin/lists/exclusions/{exclusion_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = send(&h, "GET", "/api/admin/lists/exclusions", None).await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
 async fn hardcover_graphql_sync_fetches_metadata_and_creates_reading_request() {
     let (base, server) = fixture_server(2);
     let h = harness_with(

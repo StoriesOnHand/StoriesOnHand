@@ -301,6 +301,8 @@ pub async fn download_backup(
 
 fn initialize_lists(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
     conn.execute(LIST_SCHEMA, [])?;
+    soh_core::import_lists::initialize(conn)
+        .map_err(|message| rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(message))))?;
     Ok(())
 }
 
@@ -570,6 +572,206 @@ pub async fn delete_list(
     .await
 }
 
+/// `GET /api/admin/lists/exclusions`.
+pub async fn list_exclusions(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match soh_core::import_lists::list_exclusions(&conn) {
+            Ok(items) => Json(json!({"items": items})).into_response(),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+fn exclusion_body(body: &Value) -> Result<(String, String, String, String, String), Response> {
+    let Some(object) = body.as_object() else {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a list item to exclude.",
+        ));
+    };
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "source" | "identifier" | "media" | "externalId" | "title"))
+    {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a list item to exclude.",
+        ));
+    }
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(|value| match value {
+                Value::String(text) => Some(text.trim().to_string()),
+                Value::Number(number) => Some(number.to_string()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let source = text("source");
+    let identifier = text("identifier");
+    let media = text("media");
+    let external_id = text("externalId");
+    let title = text("title");
+    if source.is_empty() || identifier.is_empty() || media.is_empty() || external_id.is_empty() {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a list source, identifier, media type and item ID.",
+        ));
+    }
+    Ok((source, identifier, media, external_id, title))
+}
+
+/// `POST /api/admin/lists/exclusions` — add one exclusion rule for a list.
+pub async fn add_list_exclusion(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let (source, identifier, media, external_id, title) = match exclusion_body(&body) {
+        Ok(parts) => parts,
+        Err(response) => return response,
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        match db.write(|conn| {
+            initialize_lists(conn)?;
+            soh_core::import_lists::add_exclusion(
+                conn,
+                &source,
+                &identifier,
+                &media,
+                &external_id,
+                &title,
+            )
+            .map_err(|message| soh_core::Error::Invalid(message))
+        }) {
+            Ok(rule) => Json(json!({"ok": true, "exclusion": rule, "message": "List item excluded. Future syncs will skip it."})).into_response(),
+            Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/lists/{identity}/exclusions` — add an exclusion using the
+/// list's source/identifier, accepting `{media, externalId, title?}`.
+pub async fn add_scoped_list_exclusion(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let Some(object) = body.as_object() else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a list item to exclude.");
+    };
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "media" | "externalId" | "title"))
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a list item to exclude.");
+    }
+    let media = object
+        .get("media")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let external_id = object
+        .get("externalId")
+        .and_then(|value| match value {
+            Value::String(text) => Some(text.trim().to_string()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if media.is_empty() || external_id.is_empty() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a list item to exclude.",
+        );
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        match db.write(|conn| {
+            initialize_lists(conn)?;
+            let list = list_json(conn, Some(identity))?
+                .pop()
+                .ok_or_else(|| soh_core::Error::Invalid("Choose an import list.".into()))?;
+            let source = list["source"].as_str().unwrap_or("").to_string();
+            let identifier = list["identifier"].as_str().unwrap_or("").to_string();
+            soh_core::import_lists::add_exclusion(
+                conn,
+                &source,
+                &identifier,
+                &media,
+                &external_id,
+                &title,
+            )
+            .map_err(|message| soh_core::Error::Invalid(message))
+        }) {
+            Ok(rule) => Json(json!({"ok": true, "exclusion": rule, "message": "List item excluded. Future syncs will skip it."})).into_response(),
+            Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `DELETE /api/admin/lists/exclusions/{identity}`.
+pub async fn delete_list_exclusion(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            initialize_lists(conn)?;
+            let removed = soh_core::import_lists::remove_exclusion(conn, identity)
+                .map_err(soh_core::Error::Invalid)?;
+            if !removed {
+                return Err(soh_core::Error::Invalid("Choose an existing list exclusion.".into()));
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => Json(json!({"ok": true, "message": "List exclusion removed."})).into_response(),
+            Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
 pub async fn list_settings(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
@@ -658,7 +860,7 @@ pub(crate) fn run_list_sync(
     hardcover_key: String,
     hardcover_base: String,
 ) {
-    let result = (|| -> Result<(i64, i64, i64), String> {
+    let result = (|| -> Result<(i64, i64, i64, i64), String> {
         let conn = db.read().map_err(|e| e.to_string())?;
         initialize_lists(&conn).map_err(|e| e.to_string())?;
         let row: (String, String, String, i64, bool) = conn
@@ -708,8 +910,13 @@ pub(crate) fn run_list_sync(
         let mut added = 0;
         let mut existing = 0;
         let mut skipped = 0;
+        let mut excluded = 0;
         for (media, id) in entries {
             if row.2 != "both" && row.2 != media {
+                continue;
+            }
+            if soh_core::import_lists::is_excluded(&conn, &row.0, &row.1, &media, &id.to_string()) {
+                excluded += 1;
                 continue;
             }
             let item = if media == "book" {
@@ -741,13 +948,13 @@ pub(crate) fn run_list_sync(
                 Err(_) => skipped += 1,
             }
         }
-        Ok((added, existing, skipped))
+        Ok((added, existing, skipped, excluded))
     })();
     let outcome = match result {
-        Ok((added, existing, skipped)) => {
-            json!({"ok":true,"added":added,"existing":existing,"skipped":skipped,"message":format!("{added} added, {existing} already requested, {skipped} skipped")})
+        Ok((added, existing, skipped, excluded)) => {
+            json!({"ok":true,"added":added,"existing":existing,"skipped":skipped,"excluded":excluded,"message":format!("{added} added, {existing} already requested, {skipped} skipped, {excluded} excluded")})
         }
-        Err(message) => json!({"ok":false,"added":0,"existing":0,"skipped":0,"message":message}),
+        Err(message) => json!({"ok":false,"added":0,"existing":0,"skipped":0,"excluded":0,"message":message}),
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

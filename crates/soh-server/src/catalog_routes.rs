@@ -30,6 +30,11 @@ pub async fn search(
         Err(r) => return r,
     };
     let q = query.get("q").cloned().unwrap_or_default().trim().to_string();
+    // Typed ID search alias: `/api/search?tmdbId=603` or `?isbn=...` uses the
+    // same external-ID resolver as `/api/catalog/lookup`.
+    if let Some((provider, id)) = lookup_params(&Value::Null, &query) {
+        return typed_lookup(&state, user.id, &provider, &id).await;
+    }
     let length = q.chars().count();
     if !(2..=150).contains(&length) {
         return bad_request("Enter at least two characters to search.");
@@ -129,6 +134,8 @@ pub async fn search(
     }
 }
 
+/// Extract a provider + ID from explicit `type`/`provider` + `id` keys or from
+/// any provider-named key such as `{"isbn": "..."}` / `?imdbId=...`.
 fn lookup_params(body: &Value, query: &HashMap<String, String>) -> Option<(String, String)> {
     let body_get = |key: &str| {
         body.get(key)
@@ -156,38 +163,44 @@ fn lookup_params(body: &Value, query: &HashMap<String, String>) -> Option<(Strin
     if let (Some(provider), Some(id)) = (provider, id) {
         return Some((provider, id));
     }
-    // Also accept a provider-named key such as {"isbn":"..."} or ?imdb=...
-    for provider in soh_core::external_ids::PROVIDERS {
-        if let Some(id) = body_get(provider) {
-            return Some((provider.to_string(), id));
+    // Provider-named keys, case/separator insensitive: imdb, imdbId, tmdb_id...
+    for (key, value) in query {
+        let Some(provider) = soh_core::external_ids::normalize_provider(key) else {
+            continue;
+        };
+        let id = value.trim();
+        if !id.is_empty() {
+            return Some((provider.to_string(), id.to_string()));
         }
-        if let Some(id) = query_get(provider) {
-            return Some((provider.to_string(), id));
+    }
+    if let Some(object) = body.as_object() {
+        for (key, value) in object {
+            let Some(provider) = soh_core::external_ids::normalize_provider(key) else {
+                continue;
+            };
+            let id = match value {
+                Value::String(text) => text.trim().to_string(),
+                Value::Number(number) => number.to_string(),
+                _ => String::new(),
+            };
+            if !id.is_empty() {
+                return Some((provider.to_string(), id));
+            }
         }
     }
     None
 }
 
-/// `GET|POST /api/catalog/lookup` — resolve an external ID to local catalog
-/// rows. Accepts `type`/`provider` + `id` (or a provider-named key).
-pub async fn lookup(
-    State(state): State<Arc<AppState>>,
-    Extension(ctx): Extension<SessionCtx>,
-    Query(query): Query<HashMap<String, String>>,
-    body: Bytes,
+async fn typed_lookup(
+    state: &Arc<AppState>,
+    user_id: i64,
+    provider: &str,
+    id: &str,
 ) -> Response {
-    let user = match principal(&state, &ctx).await {
-        Ok(user) => user,
-        Err(response) => return response,
-    };
-    let body = parse_body(&body);
-    let Some((provider, id)) = lookup_params(&body, &query) else {
-        return bad_request(
-            "Provide an external ID type (isbn, asin, goodreads, tmdb, imdb, tvdb, anilist or musicbrainz) and an ID.",
-        );
-    };
     let db = state.db.clone();
-    let outcome = tokio::task::spawn_blocking(move || -> Result<Response, Response> {
+    let provider = provider.to_string();
+    let id = id.to_string();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let rows = soh_core::external_ids::lookup(&conn, &provider, &id)
             .map_err(|message| json_error(StatusCode::BAD_REQUEST, &message))?;
@@ -197,7 +210,7 @@ pub async fn lookup(
         let policies = ContentPolicies::new(&conn)
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let policy = policies
-            .get(user.id)
+            .get(user_id)
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let blocked = soh_core::community::Community::new(&conn)
             .blocks()
@@ -230,16 +243,60 @@ pub async fn lookup(
                 &format!("No local title matches this {normalized_provider} ID."),
             ));
         }
-        Ok(Json(json!({
+        Ok(json!({
             "provider": normalized_provider,
             "id": normalized_id,
             "items": items,
+            "providers": [{"name": "External ID lookup", "available": true}],
         }))
-        .into_response())
     })
     .await;
     match outcome {
-        Ok(Ok(response)) | Ok(Err(response)) => response,
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(response)) => response,
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."),
     }
+}
+
+/// `GET|POST /api/search/id` — typed external-ID search alias. Accepts
+/// `type`/`provider` + `id`, a provider-named key (`isbn`, `imdbId`, ...) or
+/// path-style query `?tmdb=603`.
+pub async fn typed_search(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some((provider, id)) = lookup_params(&body, &query) else {
+        return bad_request(
+            "Provide an external ID type (isbn, asin, goodreads, tmdb, imdb, tvdb, anilist or musicbrainz) and an ID.",
+        );
+    };
+    typed_lookup(&state, user.id, &provider, &id).await
+}
+
+/// `GET|POST /api/catalog/lookup` — resolve an external ID to local catalog
+/// rows. Accepts `type`/`provider` + `id` (or a provider-named key).
+pub async fn lookup(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some((provider, id)) = lookup_params(&body, &query) else {
+        return bad_request(
+            "Provide an external ID type (isbn, asin, goodreads, tmdb, imdb, tvdb, anilist or musicbrainz) and an ID.",
+        );
+    };
+    typed_lookup(&state, user.id, &provider, &id).await
 }

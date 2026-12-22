@@ -14,7 +14,7 @@ use soh_core::collections::{Collections, CollectionsError, expand_request};
 use soh_core::content_policy::ContentPolicies;
 use soh_core::library::{Library, LibraryError, Principal};
 
-use crate::admin_routes::{json_error, parse_body, principal};
+use crate::admin_routes::{administrator, json_error, parse_body, principal};
 use crate::app::{AppState, SessionCtx};
 
 const GENERIC: &str = "The requested page or operation is unavailable.";
@@ -295,6 +295,68 @@ pub async fn delete_request(
         Ok(Json(json!({"ok":true,"message":"Collection removed. Existing individual requests, files and client downloads were kept."})).into_response())
     }).await {
         Ok(Ok(response)) | Ok(Err(response)) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `GET /api/admin/collections/auto-add` — whether monitored collections add
+/// newly discovered members as requests automatically (off by default).
+pub async fn auto_add_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || {
+        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        soh_core::collection_auto_add::settings(&conn)
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))
+    })
+    .await
+    {
+        Ok(Ok(settings)) => Json(settings).into_response(),
+        Ok(Err(response)) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `POST /api/admin/collections/auto-add` — enable/disable automatic requests
+/// for newly discovered members of monitored collections.
+pub async fn save_auto_add_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || {
+        db.write(|conn| {
+            soh_core::collection_auto_add::save_settings(conn, &body)
+                .map_err(soh_core::Error::Invalid)
+        })
+        .map_err(|error| match error {
+            soh_core::Error::Invalid(message) => json_error(StatusCode::BAD_REQUEST, &message),
+            _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        })
+    })
+    .await
+    {
+        Ok(Ok(settings)) => Json(json!({
+            "ok": true,
+            "enabled": settings["enabled"],
+            "message": if settings["enabled"].as_bool() == Some(true) {
+                "New members of monitored collections will be requested automatically."
+            } else {
+                "Automatic collection requests are off."
+            }
+        }))
+        .into_response(),
+        Ok(Err(response)) => response,
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     }
 }

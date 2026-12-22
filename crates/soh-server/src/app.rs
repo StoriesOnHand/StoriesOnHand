@@ -1,12 +1,13 @@
 //! HTTP layer: routing, session handling, CSRF/Origin enforcement, trusted-host
 //! checks and security headers, mirroring `storiesonhand_web/app.py`.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -151,7 +152,7 @@ pub fn now_unix() -> i64 {
 /// Build the complete application router.
 pub fn router(state: Arc<AppState>) -> Router {
     let assets = ServeDir::new(state.assets_dir.clone());
-    Router::new()
+    let inner = Router::new()
         .route("/health", get(health))
         .route("/robots.txt", get(crate::site_extra_routes::robots))
         .route("/compose.yaml", get(crate::site_extra_routes::compose))
@@ -212,6 +213,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
         .route("/api/search", get(crate::catalog_routes::search))
+        .route(
+            "/api/search/id",
+            get(crate::catalog_routes::typed_search)
+                .post(crate::catalog_routes::typed_search),
+        )
         .route(
             "/api/catalog/lookup",
             get(crate::catalog_routes::lookup).post(crate::catalog_routes::lookup),
@@ -1051,6 +1057,16 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::collection_routes::request),
         )
         .route(
+            "/api/admin/collections/auto-add",
+            get(crate::collection_routes::auto_add_settings)
+                .post(crate::collection_routes::save_auto_add_settings),
+        )
+        .route(
+            "/api/v1/collections/auto-add",
+            get(crate::collection_routes::auto_add_settings)
+                .post(crate::collection_routes::save_auto_add_settings),
+        )
+        .route(
             "/api/collection-requests/{identity}",
             axum::routing::delete(crate::collection_routes::delete_request),
         )
@@ -1214,6 +1230,23 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/v1/wanted/search",
             axum::routing::post(crate::operations_routes::wanted_search),
         )
+        .route("/api/v1/search/id", get(crate::catalog_routes::typed_search).post(crate::catalog_routes::typed_search))
+        .route(
+            "/api/admin/releases/bulk-grab",
+            axum::routing::post(crate::library_setup_routes::bulk_grab),
+        )
+        .route(
+            "/api/v1/releases/bulk-grab",
+            axum::routing::post(crate::library_setup_routes::bulk_grab),
+        )
+        .route(
+            "/api/admin/indexers/health",
+            get(crate::indexer_routes::health),
+        )
+        .route(
+            "/api/v1/indexers/health",
+            get(crate::indexer_routes::health),
+        )
         .route("/api/v1/calendar", get(crate::discover_routes::calendar))
         .route("/api/v1/tags", get(crate::tag_routes::list_tags))
         .route(
@@ -1348,6 +1381,32 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/diagnostics",
             get(crate::admin_routes::get_diagnostics),
         )
+        .route(
+            "/api/admin/lists/exclusions",
+            get(crate::admin_service_routes::list_exclusions)
+                .post(crate::admin_service_routes::add_list_exclusion),
+        )
+        .route(
+            "/api/admin/lists/exclusions/{identity}",
+            axum::routing::delete(crate::admin_service_routes::delete_list_exclusion),
+        )
+        .route(
+            "/api/admin/lists/{identity}/exclusions",
+            axum::routing::post(crate::admin_service_routes::add_scoped_list_exclusion),
+        )
+        .route(
+            "/api/v1/lists/exclusions",
+            get(crate::admin_service_routes::list_exclusions)
+                .post(crate::admin_service_routes::add_list_exclusion),
+        )
+        .route(
+            "/api/v1/lists/exclusions/{identity}",
+            axum::routing::delete(crate::admin_service_routes::delete_list_exclusion),
+        )
+        .route(
+            "/api/v1/lists/{identity}/exclusions",
+            axum::routing::post(crate::admin_service_routes::add_scoped_list_exclusion),
+        )
         .route("/api/admin/users", get(crate::admin_routes::admin_users))
         .route(
             "/api/admin/users/{identity}/access",
@@ -1401,7 +1460,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/brand-assets/{name}", get(brand_asset))
         .route("/service-worker.js", get(service_worker))
         .fallback(fallback)
+        .with_state(state.clone());
+    // Guard runs before routing so URL-base prefixes can be stripped before
+    // the router sees the request. Wrapping the inner router in a fallback
+    // service keeps `axum::Router`'s public type while moving the middleware
+    // ahead of route matching.
+    let guarded = tower::ServiceBuilder::new()
         .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .service(inner);
+    Router::new()
+        .fallback_service(guarded)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_headers,
@@ -1598,7 +1666,47 @@ pub fn json_error(status: StatusCode, message: &str) -> Response {
 /// Request guard: trusted host, alias redirect, session parse, Origin + CSRF
 /// + JSON body enforcement for mutating requests.
 async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: Next) -> Response {
-    // Trusted host check (Flask TRUSTED_HOSTS).
+    let access = soh_core::admin::access_policy(&state.config);
+    // URL base: mount the whole application under a path prefix (for example
+    // `/soh`). Requests under the prefix are rewritten for the router; browser
+    // requests outside it redirect to it, and API calls outside it are 404.
+    if !access.url_base.is_empty() {
+        let original_path = request.uri().path().to_string();
+        let prefix = access.url_base.as_str();
+        let under = original_path == prefix || original_path.starts_with(&format!("{prefix}/"));
+        let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+        if !under {
+            if matches!(*request.method(), Method::GET | Method::HEAD)
+                && !original_path.starts_with("/api")
+                && original_path != "/health"
+            {
+                let target = format!(
+                    "{}{prefix}{}{}",
+                    state.config.public_url.trim_end_matches('/'),
+                    original_path,
+                    query
+                );
+                return Response::builder()
+                    .status(StatusCode::PERMANENT_REDIRECT)
+                    .header(header::LOCATION, target)
+                    .body(Body::empty())
+                    .unwrap();
+            }
+            return json_error(StatusCode::NOT_FOUND, "Not found.");
+        }
+        let stripped = if original_path == prefix {
+            "/".to_string()
+        } else {
+            original_path[prefix.len()..].to_string()
+        };
+        let target = format!("{stripped}{query}");
+        if let Ok(uri) = target.parse() {
+            *request.uri_mut() = uri;
+        }
+    }
+
+    // Trusted host check (Flask TRUSTED_HOSTS plus allowed hosts from instance
+    // settings).
     let host_header = request
         .headers()
         .get(header::HOST)
@@ -1609,7 +1717,9 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         .as_deref()
         .map(hostname_only)
         .unwrap_or_default();
-    if !state.config.trusted_hostnames().contains(&host) {
+    let mut allowed_hosts = state.config.trusted_hostnames();
+    allowed_hosts.extend(access.allowed_hosts.iter().cloned());
+    if !allowed_hosts.contains(&host) {
         return json_error(StatusCode::BAD_REQUEST, GENERIC_ERROR);
     }
 
@@ -1625,7 +1735,13 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
                 .query()
                 .map(|q| format!("?{q}"))
                 .unwrap_or_default();
-            let target = format!("{}{}{}", state.config.public_url, path, query);
+            let target = format!(
+                "{}{}{}{}",
+                state.config.public_url.trim_end_matches('/'),
+                access.url_base,
+                path,
+                query
+            );
             return Response::builder()
                 .status(StatusCode::PERMANENT_REDIRECT)
                 .header(header::LOCATION, target)
@@ -1697,6 +1813,50 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         );
     }
 
+    // Optional local-address authentication bypass (off by default). Only
+    // direct/trusted-proxy private or loopback clients qualify and the first
+    // active administrator is assumed.
+    let mut local_bypass = false;
+    if access.local_address_auth
+        && !key_authenticated
+        && ctx.data.get("user_id").is_none()
+    {
+        let peer = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip());
+        let address = crate::auth_routes::client_address(&state, request.headers(), peer);
+        let local = address
+            .parse::<IpAddr>()
+            .map(|ip| match ip {
+                IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+                IpAddr::V6(v6) => {
+                    v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+                }
+            })
+            .unwrap_or(false);
+        if local {
+            let db = state.db.clone();
+            let admin = tokio::task::spawn_blocking(move || -> Option<i64> {
+                let conn = db.read().ok()?;
+                conn.query_row(
+                    "SELECT id FROM gather_user WHERE disabled=0 AND merged_into IS NULL AND is_admin=1 ORDER BY id LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok()
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(admin) = admin {
+                ctx.data.insert("user_id".into(), json!(admin));
+                ctx.data.insert("local_bypass".into(), json!(true));
+                local_bypass = true;
+            }
+        }
+    }
+
     // The versioned API requires an API key (or an existing session); an
     // anonymous call must be 401 rather than a CSRF 403. The OpenAPI document
     // is deliberately public.
@@ -1710,7 +1870,7 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         return json_error(StatusCode::UNAUTHORIZED, "API key required.");
     }
     let mut response = if is_mutating(request.method()) {
-        match enforce_mutation(&state, &ctx, &mut request, key_authenticated).await {
+        match enforce_mutation(&state, &ctx, &mut request, key_authenticated, local_bypass).await {
             Ok(()) => {
                 request.extensions_mut().insert(ctx.clone());
                 next.run(request).await
@@ -1744,6 +1904,7 @@ async fn enforce_mutation(
     ctx: &SessionCtx,
     request: &mut Request,
     via_api_key: bool,
+    local_bypass: bool,
 ) -> std::result::Result<(), Response> {
     // API-key callers have no browser Origin and no CSRF token; the key itself
     // is the credential, and the JSON content-type/body checks below still run.
@@ -1775,7 +1936,7 @@ async fn enforce_mutation(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let expected = ctx.str_value("csrf").unwrap_or("");
-    if expected.is_empty() || !constant_time_eq(expected, provided) {
+    if !local_bypass && (expected.is_empty() || !constant_time_eq(expected, provided)) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
             "Please refresh Stories on Hand and try again.",
@@ -1848,7 +2009,9 @@ pub fn clear_cookie_header(state: &AppState) -> HeaderValue {
 }
 
 fn build_session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
-    let mut cookie = format!("{COOKIE_NAME}={value}; HttpOnly; SameSite=Lax; Path=/");
+    let base = soh_core::admin::access_policy(&state.config).url_base;
+    let path = if base.is_empty() { "/" } else { base.as_str() };
+    let mut cookie = format!("{COOKIE_NAME}={value}; HttpOnly; SameSite=Lax; Path={path}");
     if state.config.cookie_secure() {
         cookie.push_str("; Secure");
     }

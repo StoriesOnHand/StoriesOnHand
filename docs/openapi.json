@@ -1491,6 +1491,463 @@
           }
         }
       }
+    },
+    "/api/v1/search/id": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "operationId": "lookupExternalIdSearch",
+        "summary": "Search by external ID",
+        "description": "Resolve a typed external ID (`isbn`, `asin`, `goodreads`, `tmdb`, `imdb`, `tvdb`, `anilist`, `musicbrainz`) to local catalog rows. Same resolver as `/api/catalog/lookup` and `/api/search?tmdbId=...`.",
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "isbn",
+                "asin",
+                "goodreads",
+                "tmdb",
+                "imdb",
+                "tvdb",
+                "anilist",
+                "musicbrainz"
+              ]
+            },
+            "description": "External ID type (or use `provider`)."
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "External ID value. Provider-named keys such as `tmdbId`, `imdbId` or `isbn` are also accepted."
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "operationId": "lookupExternalIdSearchPost",
+        "summary": "Search by external ID (JSON body)",
+        "description": "JSON body accepts `type`/`provider` + `id`, or a provider-named key such as `isbn` or `tmdbId`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "isbn": {
+                    "type": "string"
+                  },
+                  "asin": {
+                    "type": "string"
+                  },
+                  "goodreads": {
+                    "type": "string"
+                  },
+                  "tmdbId": {
+                    "type": "string"
+                  },
+                  "imdbId": {
+                    "type": "string"
+                  },
+                  "tvdbId": {
+                    "type": "string"
+                  },
+                  "anilistId": {
+                    "type": "string"
+                  },
+                  "musicbrainzId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/releases/bulk-grab": {
+      "post": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "bulkGrabReleases",
+        "summary": "Select several search results at once",
+        "description": "Saves release selections for up to 200 results. Body accepts `{selections:[{jobId,releaseId}],replace}`, `{items:[...]}` or `{releaseIds:[...]}`. Same handler as `POST /api/admin/releases/bulk-grab`. Admin scope required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selections": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "jobId": {
+                          "type": "integer"
+                        },
+                        "releaseId": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "items": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "releaseIds": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "replace": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/indexers/health": {
+      "get": {
+        "tags": [
+          "Releases",
+          "Administration"
+        ],
+        "operationId": "indexerHealth",
+        "summary": "Per-indexer health and recent history",
+        "description": "Reads enabled/disabled state, failure status and bounded search history from the configured Prowlarr connection. Same handler as `GET /api/admin/indexers/health`. Admin scope required.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/lists/exclusions": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "listImportListExclusions",
+        "summary": "List import-list exclusion rules",
+        "description": "Admin scope required. Same handler as `GET /api/admin/lists/exclusions`.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "addImportListExclusion",
+        "summary": "Exclude a list item from future syncs",
+        "description": "Admin scope required. Same handler as `POST /api/admin/lists/exclusions`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "identifier",
+                  "media",
+                  "externalId"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "tmdb",
+                      "trakt",
+                      "imdb",
+                      "hardcover"
+                    ]
+                  },
+                  "identifier": {
+                    "type": "string"
+                  },
+                  "media": {
+                    "type": "string",
+                    "enum": [
+                      "movie",
+                      "tv",
+                      "book",
+                      "anime"
+                    ]
+                  },
+                  "externalId": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/lists/exclusions/{identity}": {
+      "delete": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "deleteImportListExclusion",
+        "summary": "Remove an import-list exclusion",
+        "description": "Admin scope required. Same handler as `DELETE /api/admin/lists/exclusions/{identity}`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Identity"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/lists/{identity}/exclusions": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "addScopedImportListExclusion",
+        "summary": "Exclude an item from a specific list",
+        "description": "Uses the list's source and identifier with `{media, externalId, title?}`. Admin scope required. Same handler as `POST /api/admin/lists/{identity}/exclusions`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Identity"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "media",
+                  "externalId"
+                ],
+                "properties": {
+                  "media": {
+                    "type": "string",
+                    "enum": [
+                      "movie",
+                      "tv",
+                      "book",
+                      "anime"
+                    ]
+                  },
+                  "externalId": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/collections/auto-add": {
+      "get": {
+        "tags": [
+          "Collections"
+        ],
+        "operationId": "getCollectionAutoAdd",
+        "summary": "Read collection auto-add setting",
+        "description": "Whether monitored collections request newly discovered members automatically. Off by default. Admin scope required.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Collections"
+        ],
+        "operationId": "saveCollectionAutoAdd",
+        "summary": "Set collection auto-add",
+        "description": "Body `{enabled: boolean}`. Admin scope required. Same handler as `POST /api/admin/collections/auto-add`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JsonOk"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
     }
   },
   "components": {

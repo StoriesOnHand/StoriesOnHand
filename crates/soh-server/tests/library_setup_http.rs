@@ -224,6 +224,92 @@ async fn job_search_lists_local_releases_and_recovery_requeues_job() {
 }
 
 #[tokio::test]
+async fn bulk_grab_selects_multiple_releases_and_search_options_validate() {
+    let h = harness();
+    let db = Db::open(&h.db_path).unwrap();
+    db.write(|conn| {
+        conn.execute("INSERT INTO request(id,owner_id,catalog_id,created) VALUES(21,1,10,0)", [])?;
+        conn.execute("INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,updated) VALUES(31,21,10,'title','{}','waiting','No release','now')", [])?;
+        conn.execute("INSERT INTO acquisition_release(id,job_id,fingerprint,payload) VALUES(41,31,'fp2','{\"title\":\"Second.Release\"}')", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let (status, bad) = send(
+        &h,
+        Method::POST,
+        "/api/admin/releases/bulk-grab",
+        Some(json!({"selections":[{"jobId":30,"releaseId":40},{"jobId":30,"releaseId":41}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+
+    let (status, grabbed) = send(
+        &h,
+        Method::POST,
+        "/api/admin/releases/bulk-grab",
+        Some(json!({"selections":[{"jobId":30,"releaseId":40},{"jobId":31,"releaseId":41}],"replace":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{grabbed}");
+    assert_eq!(grabbed["count"], 2);
+    let conn = db.read().unwrap();
+    let rows: Vec<(i64, i64, i64)> = conn
+        .prepare("SELECT job_id,release_id,replace_active FROM release_selection ORDER BY job_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows, vec![(30, 40, 1), (31, 41, 1)]);
+    drop(conn);
+
+    // `releaseIds` form resolves each release to its owning job.
+    let (status, by_ids) = send(
+        &h,
+        Method::POST,
+        "/api/v1/releases/bulk-grab",
+        Some(json!({"releaseIds":[40,41]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{by_ids}");
+    assert_eq!(by_ids["count"], 2);
+    let (status, _) = send(
+        &h,
+        Method::POST,
+        "/api/admin/releases/bulk-grab",
+        Some(json!({"selections":[{"jobId":30,"releaseId":999}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = send(
+        &h,
+        Method::POST,
+        "/api/admin/jobs/30/search?categories=bad",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &h,
+        Method::POST,
+        "/api/admin/jobs/30/search?tmdbId=not-a-number",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, searched) = send(
+        &h,
+        Method::POST,
+        "/api/admin/jobs/30/search?categories=2000,5030&tmdbId=603",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{searched}");
+    assert_eq!(searched["items"][0]["id"], 40);
+}
+
+#[tokio::test]
 async fn manual_import_post_validates_and_copies_to_named_library_path() {
     let h = harness();
     std::fs::write(h.downloads.join("Example.Film.mkv"), b"video").unwrap();

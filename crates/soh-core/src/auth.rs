@@ -299,6 +299,12 @@ fn load_user_inner(
         return Ok(Some(user));
     }
 
+    // Local-address bypass is only ever inserted by the HTTP guard after the
+    // client address and the local-address policy were verified.
+    if session.get("local_bypass").and_then(Value::as_bool) == Some(true) {
+        return Ok(Some(user));
+    }
+
     if let Some(proof) = session.get("media_session").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         let conn = db.read()?;
         if !has_table(&conn, "media_auth_session")? {

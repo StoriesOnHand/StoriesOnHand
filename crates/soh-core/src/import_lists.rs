@@ -5,9 +5,164 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use url::Url;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::catalog::{Catalog, CatalogError};
 use crate::collections::book_item;
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS import_list_item_exclusion (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  identifier TEXT NOT NULL,
+  media TEXT NOT NULL CHECK(media IN ('movie','tv','book','anime')),
+  external_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  created REAL NOT NULL,
+  UNIQUE(source, identifier, media, external_id)
+);
+CREATE INDEX IF NOT EXISTS import_list_item_exclusion_list ON import_list_item_exclusion(source, identifier);
+"#;
+
+pub fn initialize(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(SCHEMA).map_err(|e| e.to_string())
+}
+
+fn valid_source(source: &str) -> bool {
+    matches!(source, "tmdb" | "trakt" | "imdb" | "hardcover")
+}
+fn valid_media(media: &str) -> bool {
+    matches!(media, "movie" | "tv" | "book" | "anime")
+}
+
+/// Validate one exclusion rule. External IDs are kept as trimmed strings so
+/// numeric TMDb/Trakt IDs and IMDb/Hardcover IDs share one table.
+pub fn validate_exclusion(
+    source: &str,
+    identifier: &str,
+    media: &str,
+    external_id: &str,
+    title: &str,
+) -> Result<(String, String, String, String, String), String> {
+    let source = source.trim().to_ascii_lowercase();
+    let identifier = identifier.trim().to_string();
+    let media = media.trim().to_ascii_lowercase();
+    let external_id = external_id.trim().to_string();
+    let title = title.trim().chars().take(120).collect::<String>();
+    if !valid_source(&source) {
+        return Err("Choose a supported list source.".into());
+    }
+    if identifier.is_empty()
+        || identifier.chars().count() > 150
+        || identifier.chars().any(|c| c.is_control())
+    {
+        return Err("Choose a valid list identifier.".into());
+    }
+    if !valid_media(&media) {
+        return Err("Choose movies, shows or books for this exclusion.".into());
+    }
+    if external_id.is_empty()
+        || external_id.chars().count() > 120
+        || external_id.chars().any(|c| c.is_control())
+    {
+        return Err("Enter the item ID to exclude from this list.".into());
+    }
+    if title.chars().any(|c| (c as u32) < 32) {
+        return Err("Use a short plain-text title for this exclusion.".into());
+    }
+    Ok((source, identifier, media, external_id, title))
+}
+
+pub fn list_exclusions(conn: &Connection) -> Result<Vec<Value>, String> {
+    initialize(conn)?;
+    let mut stmt = conn
+        .prepare("SELECT id,source,identifier,media,external_id,title,created FROM import_list_item_exclusion ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(json!({
+                "id": row.get::<_, i64>(0)?,
+                "source": row.get::<_, String>(1)?,
+                "identifier": row.get::<_, String>(2)?,
+                "media": row.get::<_, String>(3)?,
+                "externalId": row.get::<_, String>(4)?,
+                "title": row.get::<_, String>(5)?,
+                "created": row.get::<_, f64>(6)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+pub fn add_exclusion(
+    conn: &Connection,
+    source: &str,
+    identifier: &str,
+    media: &str,
+    external_id: &str,
+    title: &str,
+) -> Result<Value, String> {
+    initialize(conn)?;
+    let (source, identifier, media, external_id, title) =
+        validate_exclusion(source, identifier, media, external_id, title)?;
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64();
+    conn.execute(
+        "INSERT INTO import_list_item_exclusion(source,identifier,media,external_id,title,created) VALUES(?,?,?,?,?,?) ON CONFLICT(source,identifier,media,external_id) DO UPDATE SET title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE import_list_item_exclusion.title END",
+        params![source, identifier, media, external_id, title, created],
+    )
+    .map_err(|e| e.to_string())?;
+    let id: i64 = conn
+        .query_row(
+            "SELECT id FROM import_list_item_exclusion WHERE source=? AND identifier=? AND media=? AND external_id=?",
+            params![source, identifier, media, external_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "id": id,
+        "source": source,
+        "identifier": identifier,
+        "media": media,
+        "externalId": external_id,
+        "title": title,
+        "created": created,
+    }))
+}
+
+pub fn remove_exclusion(conn: &Connection, identity: i64) -> Result<bool, String> {
+    initialize(conn)?;
+    let changed = conn
+        .execute("DELETE FROM import_list_item_exclusion WHERE id=?", [identity])
+        .map_err(|e| e.to_string())?;
+    Ok(changed > 0)
+}
+
+pub fn is_excluded(
+    conn: &Connection,
+    source: &str,
+    identifier: &str,
+    media: &str,
+    external_id: &str,
+) -> bool {
+    if conn
+        .execute_batch(SCHEMA)
+        .is_err()
+    {
+        return false;
+    }
+    conn.query_row(
+        "SELECT 1 FROM import_list_item_exclusion WHERE source=? AND identifier=? AND media=? AND external_id=?",
+        params![source, identifier, media, external_id.trim()],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
+}
 
 const HARDCOVER_LIST_QUERY: &str = "query ImportList($id:Int!,$offset:Int!){lists(where:{id:{_eq:$id}}){id list_books(limit:50,offset:$offset,order_by:{id:asc}){book_id}}}";
 const HARDCOVER_BOOKS_QUERY: &str = "query ImportBooks($where:books_bool_exp!,$limit:Int!){books(where:$where,limit:$limit){id title alternative_titles release_date rating description cached_image editions(limit:24){title isbn_10 isbn_13 compilation language{code2 code3}} contributions(where:{contribution:{_eq:\"Author\"}}){author{id name}}}}";

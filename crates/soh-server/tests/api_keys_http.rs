@@ -393,7 +393,7 @@ async fn openapi_document_lists_every_v1_route_and_is_served_without_a_key() {
     operation_ids.sort();
     operation_ids.dedup();
     assert_eq!(operation_ids.len(), total, "operationId values must be unique");
-    assert_eq!(total, 40, "every /api/v1 operation is documented");
+    assert_eq!(total, 50, "every /api/v1 operation is documented");
 
     // The document is route metadata only: no credential-shaped fields.
     let text = served.to_string();

@@ -914,8 +914,38 @@ fn tick_metadata_refresh(config: &Config, db: &Db) -> Result<String, String> {
             Ok(changed)
         })
         .map_err(|error| error.to_string())?;
+    let collections = soh_core::collections::Collections::new(
+        soh_core::catalog::Catalog::new(
+            config.raw.get("tmdb_key").and_then(Value::as_str).unwrap_or("").to_string(),
+        ),
+        config.raw.get("hardcover_key").and_then(Value::as_str).unwrap_or("").to_string(),
+    );
+    let auto_add = db
+        .write(|conn| {
+            let outcome = soh_core::collection_auto_add::process_due(
+                conn,
+                &collections,
+                now(),
+                &now().to_string(),
+            );
+            let (status, count) = match outcome {
+                Ok(Some(value)) => {
+                    let added = value.get("added").and_then(Value::as_i64).unwrap_or(0);
+                    (format!("{} collection title(s) added", added), added)
+                }
+                Ok(None) => ("disabled or idle".to_string(), 0),
+                Err(message) => (format!("failed: {message}"), 0),
+            };
+            let _ = conn.execute(
+                "INSERT INTO engine_setting(key,value) VALUES('collection-auto-add-status',?) \
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [json!({"checkedAt": now(), "added": count, "message": status}).to_string()],
+            );
+            Ok(count)
+        })
+        .unwrap_or(0);
     Ok(format!(
-        "metadata refresh: {checked} titles checked, {changed} changed"
+        "metadata refresh: {checked} titles checked, {changed} changed, {auto_add} collection title(s) auto-added"
     ))
 }
 
