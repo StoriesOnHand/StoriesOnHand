@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
@@ -37,6 +38,8 @@ fn harness() -> Harness {
     let assets = dir.path().join("assets");
     std::fs::create_dir_all(&assets).unwrap();
     std::fs::write(assets.join("index.html"), "ok").unwrap();
+    let library = dir.path().join("library");
+    std::fs::create_dir_all(&library).unwrap();
     let db = Db::open(dir.path().join("gather.sqlite3")).unwrap();
     db.write(|conn| {
         conn.execute_batch(
@@ -77,7 +80,8 @@ fn harness() -> Harness {
         "public_url": "https://stories.example.test",
         "session_secret": SECRET,
         "owner": {"username": "owner", "password_hash": "scrypt:32768:8:1$salt$abcd"},
-        "data_dir": dir.path()
+        "data_dir": dir.path(),
+        "engine": {"library_root": library}
     }))
     .unwrap();
     Harness {
@@ -288,8 +292,10 @@ async fn download_controls_route_round_trips_new_options() {
                     "startPaused": true,
                     "removeCompleted": true,
                     "seedRatio": 1.5,
-                    "preferredProtocol": "torrent"
-                })
+                    "preferredProtocol": "torrent",
+                    "usenetClient": "nzbget",
+                    "torrentClient": "transmission"
+                    })
                 .to_string(),
             ),
         )
@@ -312,4 +318,174 @@ async fn download_controls_route_round_trips_new_options() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let name = name.as_bytes();
+        out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(data);
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name);
+    }
+    let directory_offset = out.len() as u32;
+    let directory_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&directory_size.to_le_bytes());
+    out.extend_from_slice(&directory_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[tokio::test]
+async fn ebook_metadata_write_back_route_requires_approved_path_and_creates_backup() {
+    let h = harness();
+    let library = h._dir.path().join("library");
+    let book = library.join("Dune.epub");
+    let original = stored_zip(&[
+        ("mimetype", b"application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            br#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        ),
+        (
+            "OEBPS/content.opf",
+            br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Old</dc:title></metadata><manifest><item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+        ),
+        ("OEBPS/chapter1.xhtml", b"<html><body>Hello</body></html>"),
+    ]);
+    std::fs::write(&book, &original).unwrap();
+    let cover = base64::engine::general_purpose::STANDARD.encode(b"\xFF\xD8\xFF\xE0cover");
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/admin/ebooks/metadata",
+            Body::from(
+                json!({
+                    "catalogId": 50,
+                    "path": book,
+                    "coverBase64": cover,
+                    "writeSidecar": true
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], json!(true));
+    let backup = h._dir.path().join("library/Dune.epub.bak");
+    assert!(backup.exists());
+    assert_eq!(std::fs::read(&backup).unwrap(), original);
+    assert_ne!(std::fs::read(&book).unwrap(), original);
+    let sidecar = h._dir.path().join("library/Dune.opf");
+    let opf = std::fs::read_to_string(&sidecar).unwrap();
+    assert!(opf.contains("<dc:title>Dune</dc:title>"), "{opf}");
+    // A path outside the approved library root is rejected.
+    let outside = h._dir.path().join("outside.epub");
+    std::fs::copy(&book, &outside).unwrap();
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/admin/ebooks/metadata",
+            Body::from(json!({"catalogId": 50, "path": outside}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn media_sidecar_route_writes_nfo_plexmatch_artwork_and_refuses_overwrite() {
+    let h = harness();
+    let library = h._dir.path().join("library");
+    let media = library.join("Film.mkv");
+    std::fs::write(&media, b"video").unwrap();
+    let poster = base64::engine::general_purpose::STANDARD.encode(b"poster-bytes");
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/admin/media/sidecars",
+            Body::from(
+                json!({
+                    "catalogId": 51,
+                    "path": media,
+                    "posterBase64": poster,
+                    "kinds": ["nfo", "plexmatch", "artwork"]
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], json!(3));
+    assert!(library.join("Film.nfo").exists());
+    assert!(library.join("Film.plexmatch").exists());
+    assert_eq!(std::fs::read(library.join("Film-poster.jpg")).unwrap(), b"poster-bytes");
+    // A hand-edited sidecar is preserved and reported as a conflict.
+    std::fs::write(library.join("Film.nfo"), "<movie>hand edited</movie>").unwrap();
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/admin/media/sidecars",
+            Body::from(json!({"catalogId": 51, "path": media}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(library.join("Film.nfo")).unwrap(),
+        "<movie>hand edited</movie>"
+    );
+    // Invalid sidecar kinds and malformed artwork are rejected.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/admin/media/sidecars",
+            Body::from(json!({"catalogId": 51, "path": media, "kinds": ["subtitle"]}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/admin/media/sidecars",
+            Body::from(
+                json!({"catalogId": 51, "path": media, "posterBase64": "not base64!!"}).to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

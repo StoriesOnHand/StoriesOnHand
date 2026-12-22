@@ -2,6 +2,7 @@
 //! API calls use bounded timeouts and never follow redirects.
 
 use crate::services::{self, ServiceError, ServiceResult};
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -237,7 +238,9 @@ pub fn default_controls() -> Value {
         "startPaused": false,
         "removeCompleted": false,
         "seedRatio": 0.0,
-        "preferredProtocol": ""
+        "preferredProtocol": "",
+        "usenetClient": "",
+        "torrentClient": ""
     })
 }
 
@@ -298,7 +301,216 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
         return Err("Choose Usenet-first, Torrent-first or no protocol preference.".to_string());
     }
     out["preferredProtocol"] = json!(protocol);
+    let client = |key: &str, allowed: &[&str], message: &str| -> Result<String, String> {
+        let raw = value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if !allowed.contains(&raw) {
+            return Err(message.to_string());
+        }
+        Ok(raw.to_string())
+    };
+    out["usenetClient"] = json!(client(
+        "usenetClient",
+        &["", "sabnzbd", "nzbget"],
+        "Choose SABnzbd, NZBGet or automatic for Usenet downloads."
+    )?);
+    out["torrentClient"] = json!(client(
+        "torrentClient",
+        &["", "qbittorrent", "transmission"],
+        "Choose qBittorrent, Transmission or automatic for torrent downloads."
+    )?);
     Ok(out)
+}
+
+/// True when a download client section has a usable server URL.
+pub fn client_configured_key(config: &Value, key: &str) -> bool {
+    config
+        .pointer(&format!("/download_clients/{key}/url"))
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
+/// Choose the Usenet client for a submission, honouring an explicit control
+/// when that client is connected and otherwise preferring SABnzbd then NZBGet.
+pub fn usenet_client(config: &Value, controls: &Value) -> Option<&'static str> {
+    let preferred = controls
+        .get("usenetClient")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if matches!(preferred, "sabnzbd" | "nzbget") && client_configured_key(config, preferred) {
+        return Some(if preferred == "nzbget" { "nzbget" } else { "sabnzbd" });
+    }
+    if client_configured_key(config, "sabnzbd") {
+        Some("sabnzbd")
+    } else if client_configured_key(config, "nzbget") {
+        Some("nzbget")
+    } else {
+        None
+    }
+}
+
+/// Choose the torrent client for a submission, honouring an explicit control
+/// when that client is connected and otherwise preferring qBittorrent then
+/// Transmission.
+pub fn torrent_client(config: &Value, controls: &Value) -> Option<&'static str> {
+    let preferred = controls
+        .get("torrentClient")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if matches!(preferred, "qbittorrent" | "transmission")
+        && client_configured_key(config, preferred)
+    {
+        return Some(if preferred == "transmission" {
+            "transmission"
+        } else {
+            "qbittorrent"
+        });
+    }
+    if client_configured_key(config, "qbittorrent") {
+        Some("qbittorrent")
+    } else if client_configured_key(config, "transmission") {
+        Some("transmission")
+    } else {
+        None
+    }
+}
+
+fn basic_auth(cfg: &Value) -> Option<String> {
+    let username = cfg.get("username").and_then(Value::as_str).unwrap_or("");
+    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
+    if username.is_empty() && password.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
+    ))
+}
+
+fn nzbget_rpc(cfg: &Value, method: &str, params: Value) -> ServiceResult<Value> {
+    let base = base(cfg)?.to_string();
+    let mut request = agent(15)
+        .post(&format!("{base}/jsonrpc"))
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json");
+    if let Some(auth) = basic_auth(cfg) {
+        request = request.set("Authorization", &auth);
+    }
+    let payload = json!({"version": "1.1", "method": method, "params": params});
+    let response = request
+        .send_string(&payload.to_string())
+        .map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "NZBGet could not be reached. The selected release will be retried.".into(),
+            )
+        })?;
+    if response.status() != 200 {
+        return Err(ServiceError::DownloadClientUnavailable(format!(
+            "NZBGet returned HTTP {}. The selected release will be retried.",
+            response.status()
+        )));
+    }
+    let text = response.into_string().map_err(|_| {
+        ServiceError::DownloadClientUnavailable(
+            "NZBGet did not return a readable response. The selected release will be retried."
+                .into(),
+        )
+    })?;
+    let data: Value = serde_json::from_str(&text).map_err(|_| {
+        ServiceError::DownloadClientUnavailable(
+            "NZBGet returned an unexpected response. The selected release will be retried.".into(),
+        )
+    })?;
+    if data
+        .get("error")
+        .is_some_and(|error| !error.is_null() && error != &json!(""))
+    {
+        return Err(ServiceError::Rejected(
+            "NZBGet did not accept this request.".into(),
+        ));
+    }
+    Ok(data.get("result").cloned().unwrap_or(Value::Null))
+}
+
+fn nzbget_editqueue(cfg: &Value, command: &str, ids: &[i64]) -> ServiceResult<Value> {
+    nzbget_rpc(
+        cfg,
+        "editqueue",
+        json!([command, 0, ids.iter().map(|id| id.to_string()).collect::<Vec<_>>()]),
+    )
+}
+
+fn transmission_call(cfg: &Value, method: &str, arguments: Value) -> ServiceResult<Value> {
+    let base = base(cfg)?.to_string();
+    let auth = basic_auth(cfg);
+    let mut session_id: Option<String> = None;
+    for attempt in 0..2 {
+        let mut request = agent(15)
+            .post(&format!("{base}/transmission/rpc"))
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json");
+        if let Some(auth) = &auth {
+            request = request.set("Authorization", auth);
+        }
+        if let Some(session) = &session_id {
+            request = request.set("X-Transmission-Session-Id", session);
+        }
+        let payload = json!({"method": method, "arguments": arguments});
+        let result = request.send_string(&payload.to_string());
+        let response = match result {
+            Ok(response) => response,
+            Err(ureq::Error::Status(409, response)) if attempt == 0 => {
+                session_id = response
+                    .header("X-Transmission-Session-Id")
+                    .map(str::to_string);
+                if session_id.is_none() {
+                    return Err(ServiceError::DownloadClientUnavailable(
+                        "Transmission did not provide its session id.".into(),
+                    ));
+                }
+                continue;
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                return Err(ServiceError::DownloadClientUnavailable(format!(
+                    "Transmission returned HTTP {code}."
+                )));
+            }
+            Err(_) => {
+                return Err(ServiceError::DownloadClientUnavailable(
+                    "Transmission could not be reached. The selected release will be retried."
+                        .into(),
+                ));
+            }
+        };
+        if response.status() != 200 {
+            return Err(ServiceError::DownloadClientUnavailable(format!(
+                "Transmission returned HTTP {}.",
+                response.status()
+            )));
+        }
+        let text = response.into_string().map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "Transmission did not return a readable response.".into(),
+            )
+        })?;
+        let data: Value = serde_json::from_str(&text).map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "Transmission returned an unexpected response.".into(),
+            )
+        })?;
+        if data.get("result").and_then(Value::as_str) != Some("success") {
+            return Err(ServiceError::Rejected(
+                "Transmission did not accept this request.".into(),
+            ));
+        }
+        return Ok(data.get("arguments").cloned().unwrap_or_else(|| json!({})));
+    }
+    Err(ServiceError::DownloadClientUnavailable(
+        "Transmission did not accept its session handshake.".into(),
+    ))
 }
 
 pub fn download_controls(conn: &rusqlite::Connection) -> Value {
@@ -347,6 +559,52 @@ pub fn submit_with_controls(
         .and_then(Value::as_str)
         .unwrap_or("");
     if protocol == "torrent" {
+        let Some(client) = torrent_client(config, controls) else {
+            return Err(ServiceError::DownloadClientUnavailable(
+                "qBittorrent and Transmission are not connected. The selected release will be retried.".into(),
+            ));
+        };
+        let url = release.get("url").and_then(Value::as_str).unwrap_or("");
+        if !url.starts_with("magnet:") {
+            return Err(ServiceError::Rejected(
+                "Provider did not return a supported torrent link.".into(),
+            ));
+        }
+        if client == "transmission" {
+            let cfg = &config["download_clients"]["transmission"];
+            let mut arguments = json!({
+                "filename": url,
+                "paused": start_paused,
+            });
+            let save = cfg.get("save_path").and_then(Value::as_str).unwrap_or("");
+            if !save.is_empty() {
+                arguments["download-dir"] = json!(save);
+            }
+            arguments["labels"] = json!(["stories-on-hand", format!("gather-{job_id}")]);
+            let result = match transmission_call(cfg, "torrent-add", arguments.clone()) {
+                Ok(value) => value,
+                // Older Transmission builds reject unknown arguments such as
+                // labels; retry once without cosmetic labels.
+                Err(ServiceError::Rejected(_)) => {
+                    arguments.as_object_mut().map(|map| map.remove("labels"));
+                    transmission_call(cfg, "torrent-add", arguments)?
+                }
+                Err(error) => return Err(error),
+            };
+            let added = result
+                .get("torrent-added")
+                .or_else(|| result.get("torrent-duplicate"));
+            let id = added
+                .and_then(|row| row.get("id"))
+                .and_then(Value::as_i64)
+                .filter(|id| *id >= 0);
+            let Some(id) = id else {
+                return Err(ServiceError::SubmissionUncertain(
+                    "Transmission did not confirm one job identity.".into(),
+                ));
+            };
+            return Ok(format!("transmission:{id}"));
+        }
         let cfg = &config["download_clients"]["qbittorrent"];
         if !cfg
             .get("url")
@@ -359,12 +617,6 @@ pub fn submit_with_controls(
         }
         let (a, base, cookie) = qb_login(cfg)?;
         let tag = format!("gather-{job_id}");
-        let url = release.get("url").and_then(Value::as_str).unwrap_or("");
-        if !url.starts_with("magnet:") {
-            return Err(ServiceError::Rejected(
-                "Provider did not return a supported torrent link.".into(),
-            ));
-        }
         let save = cfg.get("save_path").and_then(Value::as_str).unwrap_or("");
         // qBittorrent 4.x reads `paused`, 5.x reads `stopped`; sending both
         // keeps paused-start behaviour consistent across versions.
@@ -407,6 +659,49 @@ pub fn submit_with_controls(
         return Ok(format!("qbittorrent:{tag}"));
     }
     if protocol == "usenet" {
+        let Some(client) = usenet_client(config, controls) else {
+            return Err(ServiceError::DownloadClientUnavailable(
+                "SABnzbd and NZBGet are not connected. The selected release will be retried.".into(),
+            ));
+        };
+        if client == "nzbget" {
+            let cfg = &config["download_clients"]["nzbget"];
+            let name = format!("Stories on Hand-{job_id}");
+            let release_url = release.get("url").and_then(Value::as_str).unwrap_or("");
+            let priority = match sab_priority {
+                -100 => -100,
+                0 => 0,
+                1 => 50,
+                2 => 900,
+                _ => 0,
+            };
+            let result = nzbget_rpc(
+                cfg,
+                "append",
+                json!([
+                    name,
+                    release_url,
+                    sab_category,
+                    priority,
+                    false,
+                    false,
+                    start_paused,
+                    "",
+                    0,
+                    "SCORE"
+                ]),
+            )?;
+            let id = result
+                .as_i64()
+                .or_else(|| result.as_str().and_then(|text| text.parse::<i64>().ok()))
+                .filter(|id| *id > 0);
+            let Some(id) = id else {
+                return Err(ServiceError::SubmissionUncertain(
+                    "NZBGet did not confirm one job identity.".into(),
+                ));
+            };
+            return Ok(format!("nzbget:{id}"));
+        }
         let cfg = &config["download_clients"]["sabnzbd"];
         let url = cfg
             .get("url")
@@ -529,6 +824,32 @@ pub fn cleanup(config: &Value, identity: &str) -> ServiceResult<()> {
     let (client, id) = identity
         .split_once(':')
         .ok_or_else(|| ServiceError::Rejected("Unknown download client.".into()))?;
+    if client == "nzbget" {
+        let cfg = &config["download_clients"]["nzbget"];
+        let id = id.parse::<i64>().map_err(|_| {
+            ServiceError::Rejected("NZBGet returned an invalid job identity.".into())
+        })?;
+        // Active groups and completed history entries are separate stores in
+        // NZBGet; try the active queue first, then history.
+        for command in ["GroupDelete", "HistoryDelete"] {
+            if nzbget_editqueue(cfg, command, &[id]).is_ok() {
+                return Ok(());
+            }
+        }
+        return Ok(());
+    }
+    if client == "transmission" {
+        let cfg = &config["download_clients"]["transmission"];
+        let id = id.parse::<i64>().map_err(|_| {
+            ServiceError::Rejected("Transmission returned an invalid job identity.".into())
+        })?;
+        transmission_call(
+            cfg,
+            "torrent-remove",
+            json!({"ids": [id], "delete-local-data": true}),
+        )?;
+        return Ok(());
+    }
     if client == "sabnzbd" {
         let cfg = &config["download_clients"]["sabnzbd"];
         let url = base(cfg)?;
@@ -607,6 +928,154 @@ pub fn progress(config: &Value, identity: &str) -> ServiceResult<Value> {
     let (client, id) = identity
         .split_once(':')
         .ok_or_else(|| ServiceError::Rejected("Unknown download client.".into()))?;
+    if client == "nzbget" {
+        let cfg = &config["download_clients"]["nzbget"];
+        let id_num = id.parse::<i64>().map_err(|_| {
+            ServiceError::Rejected("NZBGet returned an invalid job identity.".into())
+        })?;
+        let groups = nzbget_rpc(cfg, "listgroups", json!([]))?;
+        let group = groups
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("NZBID").and_then(Value::as_i64) == Some(id_num))
+            })
+            .cloned();
+        if let Some(slot) = group {
+            let remaining = slot
+                .get("RemainingSizeMB")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                .max(0.0);
+            let total = slot
+                .get("FileSizeMB")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                .max(remaining);
+            let percent = if total > 0.0 {
+                ((total - remaining) / total * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let status = slot
+                .get("Status")
+                .and_then(Value::as_str)
+                .unwrap_or("DOWNLOADING");
+            let paused = status.eq_ignore_ascii_case("PAUSED");
+            return Ok(json!({
+                "state": if paused { "downloading" } else { "downloading" },
+                "progress": percent,
+                "paused": paused,
+                "message": if paused { "Paused in NZBGet" } else { "Downloading in NZBGet" }
+            }));
+        }
+        let history = nzbget_rpc(cfg, "history", json!([]))?;
+        let slot = history
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("NZBID").and_then(Value::as_i64) == Some(id_num))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                ServiceError::DownloadNotPresent(
+                    "NZBGet returned neither a queued nor historical job.".into(),
+                )
+            })?;
+        let status = slot
+            .get("Status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        return Ok(match status.as_str() {
+            "SUCCESS" | "SUCCESS/ALL" => json!({
+                "state": "importing",
+                "progress": 100,
+                "path": slot.get("DestDir").or_else(|| slot.get("FinalDir")).cloned().unwrap_or(Value::Null),
+                "message": "Checking downloaded files"
+            }),
+            "FAILURE" | "FAILURE/PAR" | "DELETED" => json!({
+                "state": "failed",
+                "progress": 0,
+                "message": "Download failed. An admin can choose another release."
+            }),
+            _ => json!({
+                "state": "downloading",
+                "progress": 100,
+                "message": "NZBGet is still processing the download."
+            }),
+        });
+    }
+    if client == "transmission" {
+        let cfg = &config["download_clients"]["transmission"];
+        let id_num = id.parse::<i64>().map_err(|_| {
+            ServiceError::Rejected("Transmission returned an invalid job identity.".into())
+        })?;
+        let result = transmission_call(
+            cfg,
+            "torrent-get",
+            json!({
+                "ids": [id_num],
+                "fields": ["id","name","status","percentDone","totalSize","leftUntilDone","eta","error","errorString","downloadDir","labels"]
+            }),
+        )?;
+        let rows = result
+            .get("torrents")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let slot = rows
+            .iter()
+            .find(|row| row.get("id").and_then(Value::as_i64) == Some(id_num))
+            .cloned()
+            .ok_or_else(|| {
+                ServiceError::DownloadNotPresent(
+                    "Transmission did not return the tracked torrent.".into(),
+                )
+            })?;
+        let error = slot.get("error").and_then(Value::as_i64).unwrap_or(0);
+        if error != 0 {
+            return Ok(json!({
+                "state": "blocked",
+                "progress": (slot.get("percentDone").and_then(Value::as_f64).unwrap_or(0.0) * 100.0).round(),
+                "message": "Transmission reports an error. Fix it in the client, then retry import."
+            }));
+        }
+        let progress = slot
+            .get("percentDone")
+            .and_then(Value::as_f64)
+            .filter(|value| (0.0..=1.0).contains(value))
+            .ok_or_else(|| {
+                ServiceError::Rejected("Transmission returned an invalid progress value.".into())
+            })?;
+        let status = slot.get("status").and_then(Value::as_i64).unwrap_or(0);
+        let done = progress >= 1.0 && matches!(status, 0 | 5 | 6);
+        if done {
+            let dir = slot
+                .get("downloadDir")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim_end_matches('/');
+            let name = slot.get("name").and_then(Value::as_str).unwrap_or("");
+            let path = if dir.is_empty() || name.is_empty() {
+                Value::Null
+            } else {
+                json!(format!("{dir}/{name}"))
+            };
+            return Ok(json!({
+                "state": "importing",
+                "progress": 100,
+                "path": path,
+                "message": "Checking downloaded files"
+            }));
+        }
+        return Ok(json!({
+            "state": "downloading",
+            "progress": (progress * 100.0).round(),
+            "eta_seconds": slot.get("eta").and_then(Value::as_i64).filter(|v| *v > 0 && *v < 8_640_000).map(Value::from).unwrap_or(Value::Null),
+            "message": "Downloading in Transmission"
+        }));
+    }
     if client == "sabnzbd" {
         let cfg = &config["download_clients"]["sabnzbd"];
         let queue = sab_call(cfg, "queue", id)?;
@@ -765,6 +1234,112 @@ fn qb_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
     Ok(out)
 }
 
+fn nzbget_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
+    let groups = nzbget_rpc(cfg, "listgroups", json!([]))?;
+    let rows = groups
+        .as_array()
+        .cloned()
+        .ok_or_else(|| ServiceError::Rejected("NZBGet queue could not be read.".into()))?;
+    let mut out = Vec::new();
+    for slot in rows {
+        let name = slot.get("NZBName").and_then(Value::as_str).unwrap_or("");
+        let id = slot
+            .get("NZBID")
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0);
+        if !name.starts_with("Stories on Hand-") {
+            continue;
+        }
+        let Some(id) = id else { continue };
+        let remaining = slot
+            .get("RemainingSizeMB")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let total = slot
+            .get("FileSizeMB")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .max(remaining);
+        let progress = if total > 0.0 {
+            ((total - remaining) / total * 100.0).clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        out.push(json!({
+            "client": "nzbget",
+            "id": id.to_string(),
+            "name": name,
+            "status": slot.get("Status").cloned().unwrap_or(Value::Null),
+            "progress": progress.round(),
+            "sizeBytes": (total * 1_048_576.0).round() as i64,
+            "remainingBytes": (remaining * 1_048_576.0).round() as i64,
+            "eta": slot.get("RemainingTimeSec").or_else(|| slot.get("TimeLeftSec")).cloned().unwrap_or(Value::Null),
+            "category": slot.get("Category").cloned().unwrap_or(Value::Null),
+            "priority": slot.get("Priority").cloned().unwrap_or(Value::Null)
+        }));
+    }
+    Ok(out)
+}
+
+fn transmission_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
+    let save = cfg.get("save_path").and_then(Value::as_str).unwrap_or("").trim_end_matches('/');
+    let result = transmission_call(
+        cfg,
+        "torrent-get",
+        json!({
+            "fields": ["id","hashString","name","status","percentDone","totalSize","leftUntilDone","eta","downloadDir","labels"]
+        }),
+    )?;
+    let rows = result
+        .get("torrents")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| ServiceError::Rejected("Transmission queue could not be read.".into()))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let labels = row
+            .get("labels")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let labeled = labels.iter().filter_map(Value::as_str).any(|label| {
+            label
+                .strip_prefix("gather-")
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        });
+        let dir = row.get("downloadDir").and_then(Value::as_str).unwrap_or("").trim_end_matches('/');
+        let owned = labeled || (!save.is_empty() && dir == save);
+        if !owned {
+            continue;
+        }
+        let Some(id) = row.get("id").and_then(Value::as_i64).filter(|id| *id >= 0) else {
+            continue;
+        };
+        let status = match row.get("status").and_then(Value::as_i64).unwrap_or(0) {
+            0 => "stopped",
+            1 | 2 => "checking",
+            3 | 4 => "downloading",
+            5 | 6 => "seeding",
+            _ => "unknown",
+        };
+        out.push(json!({
+            "client": "transmission",
+            "id": id.to_string(),
+            "hash": row.get("hashString").cloned().unwrap_or(Value::Null),
+            "name": row.get("name").cloned().unwrap_or(Value::Null),
+            "status": status,
+            "progress": ((row.get("percentDone").and_then(Value::as_f64).unwrap_or(0.0)) * 100.0).round(),
+            "sizeBytes": row.get("totalSize").cloned().unwrap_or(json!(0)),
+            "remainingBytes": row.get("leftUntilDone").cloned().unwrap_or(json!(0)),
+            "eta": row.get("eta").cloned().unwrap_or(Value::Null),
+            "category": row.get("downloadDir").cloned().unwrap_or(Value::Null),
+            "labels": json!(labels)
+        }));
+    }
+    Ok(out)
+}
+
 /// List the jobs this app owns in the connected download clients. Each client
 /// reports its own availability so one outage does not hide the other queue.
 pub fn queue(config: &Value) -> Value {
@@ -798,6 +1373,34 @@ pub fn queue(config: &Value) -> Value {
     } else {
         clients.insert("qbittorrent".into(), json!({"ok": false, "message": "qBittorrent is not connected."}));
     }
+    let nzbget = config.pointer("/download_clients/nzbget");
+    if client_configured(nzbget) {
+        match nzbget_owned_queue(nzbget.unwrap()) {
+            Ok(rows) => {
+                items.extend(rows);
+                clients.insert("nzbget".into(), json!({"ok": true}));
+            }
+            Err(error) => {
+                clients.insert("nzbget".into(), json!({"ok": false, "message": error.to_string()}));
+            }
+        }
+    } else {
+        clients.insert("nzbget".into(), json!({"ok": false, "message": "NZBGet is not connected."}));
+    }
+    let transmission = config.pointer("/download_clients/transmission");
+    if client_configured(transmission) {
+        match transmission_owned_queue(transmission.unwrap()) {
+            Ok(rows) => {
+                items.extend(rows);
+                clients.insert("transmission".into(), json!({"ok": true}));
+            }
+            Err(error) => {
+                clients.insert("transmission".into(), json!({"ok": false, "message": error.to_string()}));
+            }
+        }
+    } else {
+        clients.insert("transmission".into(), json!({"ok": false, "message": "Transmission is not connected."}));
+    }
     json!({"items": items, "clients": clients})
 }
 
@@ -810,6 +1413,57 @@ pub fn queue_action(
 ) -> ServiceResult<()> {
     if !["pause", "resume", "remove"].contains(&action) {
         return Err(ServiceError::Rejected("Unknown queue action.".into()));
+    }
+    if client == "nzbget" {
+        let cfg = config
+            .pointer("/download_clients/nzbget")
+            .filter(|_| client_configured_key(config, "nzbget"))
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable("NZBGet is not connected.".into())
+            })?;
+        let id_num = id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| ServiceError::Rejected("Unknown download job.".into()))?;
+        let command = match action {
+            "pause" => "GroupPause",
+            "resume" => "GroupResume",
+            _ => "GroupDelete",
+        };
+        if nzbget_editqueue(cfg, command, &[id_num]).is_ok() {
+            return Ok(());
+        }
+        if action == "remove" {
+            nzbget_editqueue(cfg, "HistoryDelete", &[id_num])?;
+            return Ok(());
+        }
+        return Err(ServiceError::Rejected(
+            "NZBGet did not accept the queue change.".into(),
+        ));
+    }
+    if client == "transmission" {
+        let cfg = config
+            .pointer("/download_clients/transmission")
+            .filter(|_| client_configured_key(config, "transmission"))
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable("Transmission is not connected.".into())
+            })?;
+        let id_num = id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id >= 0)
+            .ok_or_else(|| ServiceError::Rejected("Unknown download job.".into()))?;
+        let (method, arguments) = match action {
+            "pause" => ("torrent-stop", json!({"ids": [id_num]})),
+            "resume" => ("torrent-start", json!({"ids": [id_num]})),
+            _ => (
+                "torrent-remove",
+                json!({"ids": [id_num], "delete-local-data": true}),
+            ),
+        };
+        transmission_call(cfg, method, arguments)?;
+        return Ok(());
     }
     if client == "sabnzbd" {
         let cfg = config
@@ -903,10 +1557,19 @@ mod control_tests {
                 "startPaused": false,
                 "removeCompleted": false,
                 "seedRatio": 0.0,
-                "preferredProtocol": ""
+                "preferredProtocol": "",
+                "usenetClient": "",
+                "torrentClient": ""
             })
         );
         assert_eq!(validate_controls(&json!({})).unwrap(), default_controls());
+        assert!(validate_controls(&json!({"usenetClient": "transmission"})).is_err());
+        assert!(validate_controls(&json!({"torrentClient": "nzbget"})).is_err());
+        assert_eq!(
+            validate_controls(&json!({"usenetClient": "nzbget", "torrentClient": "transmission"})).unwrap()
+                ["torrentClient"],
+            json!("transmission")
+        );
         assert!(validate_controls(&json!({"sabCategory": ""})).is_err());
         assert!(validate_controls(&json!({"qbCategory": "a/b"})).is_err());
         assert!(validate_controls(&json!({"sabPriority": -1})).is_err());
@@ -947,7 +1610,9 @@ mod control_tests {
                 "startPaused": false,
                 "removeCompleted": false,
                 "seedRatio": 0.0,
-                "preferredProtocol": ""
+                "preferredProtocol": "",
+                "usenetClient": "",
+                "torrentClient": ""
             })
         );
         conn.execute("UPDATE engine_setting SET value='{\"sabCategory\":\"bad/cat\"}' WHERE key='download-controls'", []).unwrap();
@@ -1081,11 +1746,133 @@ mod control_tests {
     }
 
     #[test]
+    fn nzbget_submission_uses_selected_client_and_priority() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 2048];
+            loop {
+                let n = stream.read(&mut tmp).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if let Some(pos) = text.find("\r\n\r\n") {
+                    let length = text[..pos]
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= pos + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&buf).to_string();
+            let body = r#"{"jsonrpc":"2.0","id":1,"result":42}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            text
+        });
+        let config = json!({"download_clients":{
+            "sabnzbd":{"url":"http://127.0.0.1:9","api_key":"k"},
+            "nzbget":{"url":format!("http://{address}"),"username":"nzb","password":"pw","save_path":"/data/downloads/gather"}
+        }});
+        let release = json!({"protocol":"usenet","url":"https://example.test/file.nzb","title":"Book"});
+        let controls = validate_controls(&json!({
+            "sabCategory":"books","sabPriority":2,"startPaused":true,"usenetClient":"nzbget"
+        })).unwrap();
+        let identity = submit_with_controls(&config, &release, 7, &controls).unwrap();
+        assert_eq!(identity, "nzbget:42");
+        let captured = server.join().unwrap();
+        assert!(captured.contains("\"method\":\"append\""), "{captured}");
+        assert!(captured.contains("Stories on Hand-7"), "{captured}");
+        assert!(captured.contains("\"books\""), "{captured}");
+        assert!(captured.contains("900"), "{captured}");
+        assert!(captured.contains("true"), "{captured}");
+        assert!(captured.contains("Authorization: Basic"), "{captured}");
+        assert_eq!(usenet_client(&config, &controls), Some("nzbget"));
+        assert_eq!(usenet_client(&config, &validate_controls(&json!({})).unwrap()), Some("sabnzbd"));
+    }
+
+    #[test]
+    fn transmission_submission_handles_session_handshake_and_labels() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut captured = Vec::new();
+            for index in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(pos) = text.find("\r\n\r\n") {
+                        let length = text[..pos]
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= pos + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&buf).to_string();
+                captured.push(text);
+                if index == 0 {
+                    write!(stream, "HTTP/1.1 409 Conflict\r\nX-Transmission-Session-Id: sess-1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                } else {
+                    let body = r#"{"result":"success","arguments":{"torrent-added":{"id":5,"hashString":"abc","name":"Book"}}}"#;
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+                }
+            }
+            captured
+        });
+        let config = json!({"download_clients":{
+            "qbittorrent":{"url":"http://127.0.0.1:9","username":"u","password":"p"},
+            "transmission":{"url":format!("http://{address}"),"username":"u","password":"p","save_path":"/data/downloads/gather"}
+        }});
+        let release = json!({"protocol":"torrent","url":"magnet:?xt=urn:btih:abcdef","title":"Book"});
+        let controls = validate_controls(&json!({
+            "startPaused":true,"seedRatio":1.0,"torrentClient":"transmission"
+        })).unwrap();
+        let identity = submit_with_controls(&config, &release, 7, &controls).unwrap();
+        assert_eq!(identity, "transmission:5");
+        let captured = server.join().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert!(captured[0].contains("\"method\":\"torrent-add\""), "{}", captured[0]);
+        assert!(captured[1].contains("X-Transmission-Session-Id: sess-1"), "{}", captured[1]);
+        assert!(captured[1].contains("\"paused\":true"), "{}", captured[1]);
+        assert!(captured[1].contains("gather-7"), "{}", captured[1]);
+        assert!(captured[1].contains("/data/downloads/gather"), "{}", captured[1]);
+        assert_eq!(torrent_client(&config, &controls), Some("transmission"));
+        assert_eq!(torrent_client(&config, &validate_controls(&json!({})).unwrap()), Some("qbittorrent"));
+    }
+
+    #[test]
     fn queue_reports_unconfigured_clients_without_network() {
         let result = queue(&json!({}));
         assert_eq!(result["items"], json!([]));
         assert_eq!(result["clients"]["sabnzbd"]["ok"], json!(false));
+        assert_eq!(result["clients"]["nzbget"]["ok"], json!(false));
         assert_eq!(result["clients"]["qbittorrent"]["ok"], json!(false));
+        assert_eq!(result["clients"]["transmission"]["ok"], json!(false));
         assert!(queue_action(&json!({}), "sabnzbd", "abc", "pause").is_err());
         let config = json!({"download_clients": {"sabnzbd": {"url": "http://127.0.0.1:9", "api_key": "k"}}});
         assert!(queue_action(&config, "sabnzbd", "bad id/with space", "pause").is_err());

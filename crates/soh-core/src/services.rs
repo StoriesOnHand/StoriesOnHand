@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
 use regex::Regex;
 use serde_json::{Value, json};
 use url::Url;
@@ -631,6 +632,96 @@ fn sab_version(config: &Value) -> Result<(), ()> {
         .ok_or(())
 }
 
+fn basic_auth(username: &str, password: &str) -> Option<String> {
+    if username.is_empty() && password.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
+    ))
+}
+
+fn nzbget_version(config: &Value) -> Result<(), ()> {
+    let cfg = config
+        .get("download_clients")
+        .and_then(|c| c.get("nzbget"))
+        .ok_or(())?;
+    let url = cfg.get("url").and_then(Value::as_str).ok_or(())?;
+    let username = cfg.get("username").and_then(Value::as_str).unwrap_or("");
+    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
+    let mut request = client()
+        .post(&format!("{}/jsonrpc", trim_end(url)))
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json");
+    if let Some(auth) = basic_auth(username, password) {
+        request = request.set("Authorization", &auth);
+    }
+    let response = request
+        .send_string(&json!({"version":"1.1","method":"version","params":[]}).to_string())
+        .map_err(|_| ())?;
+    if response.status() != 200 {
+        return Err(());
+    }
+    let text = response.into_string().map_err(|_| ())?;
+    let data: Value = serde_json::from_str(&text).map_err(|_| ())?;
+    data.get("result")
+        .filter(|value| !value.is_null())
+        .map(|_| ())
+        .ok_or(())
+}
+
+fn transmission_version(config: &Value) -> Result<(), ()> {
+    let cfg = config
+        .get("download_clients")
+        .and_then(|c| c.get("transmission"))
+        .ok_or(())?;
+    let url = cfg.get("url").and_then(Value::as_str).ok_or(())?;
+    let username = cfg.get("username").and_then(Value::as_str).unwrap_or("");
+    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
+    let auth = basic_auth(username, password);
+    let agent = client();
+    let payload = json!({"method":"session-get","arguments":{}}).to_string();
+    let mut session: Option<String> = None;
+    for attempt in 0..2 {
+        let mut request = agent
+            .post(&format!("{}/transmission/rpc", trim_end(url)))
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json");
+        if let Some(auth) = &auth {
+            request = request.set("Authorization", auth);
+        }
+        if let Some(session) = &session {
+            request = request.set("X-Transmission-Session-Id", session);
+        }
+        let response = match request.send_string(&payload) {
+            Ok(response) => response,
+            Err(ureq::Error::Status(409, response)) if attempt == 0 => {
+                session = response
+                    .header("x-transmission-session-id")
+                    .map(str::to_string);
+                if session.is_none() {
+                    return Err(());
+                }
+                continue;
+            }
+            Err(_) => return Err(()),
+        };
+        let status = response.status();
+        if status != 200 {
+            return Err(());
+        }
+        let text = response.into_string().map_err(|_| ())?;
+        let data: Value = serde_json::from_str(&text).map_err(|_| ())?;
+        return if data.get("result").and_then(Value::as_str) == Some("success") {
+            Ok(())
+        } else {
+            Err(())
+        };
+    }
+    Err(())
+}
+
 fn qb_version(config: &Value) -> Result<(), ()> {
     let cfg = config
         .get("download_clients")
@@ -746,12 +837,28 @@ fn targets(config: &Value) -> Vec<Target> {
                 description: "Preferred downloads over Usenet.".into(),
             });
         }
+        if clients.contains_key("nzbget") {
+            rows.push(Target {
+                id: "nzbget",
+                name: "NZBGet",
+                group: "Downloads",
+                description: "Alternative Usenet downloads.".into(),
+            });
+        }
         if clients.contains_key("qbittorrent") {
             rows.push(Target {
                 id: "qbittorrent",
                 name: "qBittorrent",
                 group: "Downloads",
                 description: "Torrent fallback; existing seeding is preserved.".into(),
+            });
+        }
+        if clients.contains_key("transmission") {
+            rows.push(Target {
+                id: "transmission",
+                name: "Transmission",
+                group: "Downloads",
+                description: "Alternative torrent downloads; existing seeding is preserved.".into(),
             });
         }
     }
@@ -795,7 +902,9 @@ fn targets(config: &Value) -> Vec<Target> {
 fn check(config: &Value, target: &Target) -> Value {
     let probe = match target.id {
         "sabnzbd" => sab_version(config).map(|_| "Connection verified.".to_string()),
+        "nzbget" => nzbget_version(config).map(|_| "Connection verified.".to_string()),
         "qbittorrent" => qb_version(config).map(|_| "Connection verified.".to_string()),
+        "transmission" => transmission_version(config).map(|_| "Connection verified.".to_string()),
         "prowlarr" => prowlarr_status(config).map(|_| "Connection verified.".to_string()),
         key => service_reachable(config, key),
     };

@@ -1227,11 +1227,57 @@ fn language_code(v: &str) -> bool {
         .unwrap()
         .is_match(v)
 }
-pub fn shape_translation_request(
+pub fn shape_openai_translation_request(
     base: &str,
     key: Option<&str>,
+    model: Option<&str>,
     body: &TranslationBatch,
 ) -> Result<TranslationRequest, AudioSubtitleError> {
+    validate_batch(body)?;
+    let base = base.trim().trim_end_matches('/');
+    let url = if base.ends_with("/chat/completions") {
+        base.to_string()
+    } else {
+        endpoint(base, "/chat/completions")?
+    };
+    let model = model
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("gpt-4o-mini");
+    if model.len() > 120
+        || !model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
+    {
+        return Err(invalid("Choose a supported translation model."));
+    }
+    let system = format!(
+        "You translate subtitle cues from {} to {}. Keep each cue on one line and return only JSON: {{\"translations\": [\"...\"]}} with exactly one string per cue, in order. Do not add commentary.",
+        body.source, body.target
+    );
+    let user = serde_json::to_string(&body.cues).unwrap_or_else(|_| "[]".into());
+    let payload = json!({
+        "model": model,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user}
+        ],
+        "response_format": {"type": "json_object"}
+    });
+    let mut headers = BTreeMap::from([("Accept".into(), "application/json".into())]);
+    if let Some(key) = key.filter(|value| !value.trim().is_empty()) {
+        headers.insert("Authorization".into(), format!("Bearer {}", key.trim()));
+    }
+    Ok(TranslationRequest {
+        method: "POST".into(),
+        url,
+        headers,
+        payload,
+    })
+}
+
+fn validate_batch(body: &TranslationBatch) -> Result<(), AudioSubtitleError> {
     if !language_code(&body.source)
         || !language_code(&body.target)
         || body.source == body.target
@@ -1247,6 +1293,15 @@ pub fn shape_translation_request(
             "Choose different languages and a supported caption batch.",
         ));
     }
+    Ok(())
+}
+
+pub fn shape_translation_request(
+    base: &str,
+    key: Option<&str>,
+    body: &TranslationBatch,
+) -> Result<TranslationRequest, AudioSubtitleError> {
+    validate_batch(body)?;
     let mut payload =
         json!({"source":body.source,"target":body.target,"q":body.cues,"format":"text"});
     if let Some(k) = key.filter(|v| !v.is_empty()) {
@@ -1265,11 +1320,40 @@ pub fn translate_with(
     expected: usize,
 ) -> Result<Vec<String>, AudioSubtitleError> {
     let value = transport.send(&request)?;
-    let rows = value
-        .get("translatedText")
-        .and_then(Value::as_array)
-        .filter(|v| v.len() == expected)
-        .ok_or_else(|| bad_media("The translator did not return one caption per cue."))?;
+    let rows = if let Some(rows) = value.get("translatedText").and_then(Value::as_array) {
+        rows.clone()
+    } else if let Some(choices) = value.get("choices").and_then(Value::as_array) {
+        let content = choices
+            .first()
+            .and_then(|choice| choice.get("message"))
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad_media("The translator did not return one caption per cue."))?;
+        let content = content.trim();
+        let content = if content.starts_with("```") {
+            content
+                .trim_start_matches("```json")
+                .trim_start_matches("```")
+                .trim_end_matches("```")
+                .trim()
+        } else {
+            content
+        };
+        let parsed: Value = serde_json::from_str(content)
+            .map_err(|_| bad_media("The translator did not return one caption per cue."))?;
+        parsed
+            .get("translations")
+            .or_else(|| parsed.get("cues"))
+            .or_else(|| parsed.get("translatedText"))
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| bad_media("The translator did not return one caption per cue."))?
+    } else {
+        return Err(bad_media("The translator did not return one caption per cue."));
+    };
+    if rows.len() != expected {
+        return Err(bad_media("The translator did not return one caption per cue."));
+    }
     let tags = Regex::new(r"<[^<>]*>").unwrap();
     let mut out = Vec::new();
     for v in rows {
@@ -1539,14 +1623,42 @@ mod tests {
             vec!["Bonjour", "Monde"]
         );
         let invalid = TranslationBatch {
+            source: body.source.clone(),
             target: "en".into(),
-            ..body
+            cues: body.cues.clone(),
         };
         assert_eq!(
             shape_translation_request("https://translate.test", None, &invalid)
                 .unwrap_err()
                 .status(),
             400
+        );
+        let openai = shape_openai_translation_request(
+            "https://api.openai.test/v1/",
+            Some("sk-test"),
+            Some("gpt-4o-mini"),
+            &body,
+        )
+        .unwrap();
+        assert_eq!(openai.url, "https://api.openai.test/v1/chat/completions");
+        assert_eq!(openai.headers.get("Authorization").map(String::as_str), Some("Bearer sk-test"));
+        assert_eq!(openai.payload["model"], json!("gpt-4o-mini"));
+        assert!(openai.payload["messages"].as_array().unwrap().len() == 2);
+        struct OpenAiFixture;
+        impl TranslationTransport for OpenAiFixture {
+            fn send(
+                &self,
+                request: &TranslationRequest,
+            ) -> Result<serde_json::Value, AudioSubtitleError> {
+                assert_eq!(request.url, "https://api.openai.test/v1/chat/completions");
+                Ok(json!({
+                    "choices": [{"message": {"content": "{\"translations\":[\" Bonjour \",\"Monde\"]}"}}]
+                }))
+            }
+        }
+        assert_eq!(
+            translate_with(&OpenAiFixture, openai, 2).unwrap(),
+            vec!["Bonjour", "Monde"]
         );
     }
 }

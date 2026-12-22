@@ -75,6 +75,8 @@ pub mod free_catalog;
 pub mod reading_shelves;
 pub mod reading_bundle;
 pub mod release_feed;
+pub mod sidecars;
+pub mod ebook_metadata;
 pub mod book_reader;
 pub mod native_reading;
 pub mod reader_accounts;

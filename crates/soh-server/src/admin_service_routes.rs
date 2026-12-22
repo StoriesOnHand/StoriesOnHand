@@ -26,7 +26,7 @@ use sha2::Sha256;
 
 use axum::Json;
 use axum::body::{Body, Bytes};
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rusqlite::{OptionalExtension, params};
@@ -1425,15 +1425,129 @@ fn language_code(value: &str) -> bool {
         && parts.iter().skip(1).all(|part| (2..=8).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
 }
 
+fn static_translation_languages() -> Vec<Value> {
+    [
+        ("ar", "Arabic"),
+        ("cs", "Czech"),
+        ("da", "Danish"),
+        ("de", "German"),
+        ("el", "Greek"),
+        ("en", "English"),
+        ("es", "Spanish"),
+        ("fi", "Finnish"),
+        ("fr", "French"),
+        ("he", "Hebrew"),
+        ("hi", "Hindi"),
+        ("id", "Indonesian"),
+        ("it", "Italian"),
+        ("ja", "Japanese"),
+        ("ko", "Korean"),
+        ("nl", "Dutch"),
+        ("no", "Norwegian"),
+        ("pl", "Polish"),
+        ("pt", "Portuguese"),
+        ("ru", "Russian"),
+        ("sv", "Swedish"),
+        ("th", "Thai"),
+        ("tr", "Turkish"),
+        ("uk", "Ukrainian"),
+        ("vi", "Vietnamese"),
+        ("zh", "Chinese"),
+    ]
+    .into_iter()
+    .map(|(code, name)| json!({"code": code, "name": name, "targets": null}))
+    .collect()
+}
+
+async fn translation_settings(state: &AppState, provider: &str) -> Option<Value> {
+    let raw = state.connections.lock().await.raw_config();
+    raw.pointer(&format!("/services/{provider}"))
+        .cloned()
+        .filter(|value| {
+            value
+                .get("url")
+                .and_then(Value::as_str)
+                .is_some_and(|url| !url.is_empty())
+        })
+}
+
+/// `POST /api/admin/subtitles/translation/provider/{provider}` with
+/// `{url, api_key?, model?, clear?}`. Saves LibreTranslate or an
+/// OpenAI-compatible translation provider after verifying it.
+pub async fn save_translation_provider(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(provider): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let mut settings = state.connections.lock().await;
+    let cloned = settings.clone_for_blocking();
+    let key = provider.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut working = cloned;
+        working.save_translation_provider(&key, &payload)?;
+        Ok::<_, soh_core::error::Error>(working)
+    })
+    .await;
+    match result {
+        Ok(Ok(updated)) => {
+            *settings = updated;
+            Json(json!({"ok": true, "message": "Translation provider saved and verified."}))
+                .into_response()
+        }
+        Ok(Err(soh_core::error::Error::Invalid(message))) => {
+            json_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Ok(Err(soh_core::error::Error::Forbidden(_))) => {
+            json_error(StatusCode::FORBIDDEN, "You do not have permission for this action.")
+        }
+        Ok(Err(soh_core::error::Error::Service(message))) => {
+            json_error(StatusCode::UNPROCESSABLE_ENTITY, &message)
+        }
+        Ok(Err(_)) | Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
 pub async fn translation_languages(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let actor = match administrator(&state, &ctx).await {
         Ok(value) => value,
         Err(response) => return response,
     };
-    let Some(settings) = state.config.raw.pointer("/services/libretranslate").cloned().filter(|value| value.get("url").and_then(Value::as_str).is_some_and(|url| !url.is_empty())) else {
+    let requested = query.get("provider").map(String::as_str).unwrap_or("");
+    if requested == "openai" {
+        let Some(settings) = translation_settings(&state, "openai").await else {
+            return Json(json!({"configured":false,"connection":Value::Null,"languages":[]})).into_response();
+        };
+        let secret = state.config.session_secret.clone();
+        return Json(json!({
+            "configured": true,
+            "provider": "openai",
+            "connection": translator_proof(&secret, actor.id, &settings),
+            "languages": static_translation_languages()
+        }))
+        .into_response();
+    }
+    let Some(settings) = translation_settings(&state, "libretranslate").await else {
+        if requested.is_empty() {
+            if let Some(settings) = translation_settings(&state, "openai").await {
+                let secret = state.config.session_secret.clone();
+                return Json(json!({
+                    "configured": true,
+                    "provider": "openai",
+                    "connection": translator_proof(&secret, actor.id, &settings),
+                    "languages": static_translation_languages()
+                }))
+                .into_response();
+            }
+        }
         return Json(json!({"configured":false,"connection":Value::Null,"languages":[]})).into_response();
     };
     let base = settings.get("url").and_then(Value::as_str).unwrap().trim_end_matches('/').to_string();
@@ -1461,7 +1575,7 @@ pub async fn translation_languages(
             languages.push(json!({"code":code,"name":name,"targets":targets}));
         }
         if languages.is_empty() { return json_error(StatusCode::BAD_GATEWAY, "No supported translation languages were returned."); }
-        Json(json!({"configured":true,"connection":translator_proof(&secret,actor.id,&settings),"languages":languages})).into_response()
+        Json(json!({"configured":true,"provider":"libretranslate","connection":translator_proof(&secret,actor.id,&settings),"languages":languages})).into_response()
     }).await
 }
 
@@ -1512,19 +1626,36 @@ pub async fn translate_subtitles(
     if let Err(response) = administrator(&state, &ctx).await {
         return response;
     }
-    let settings = state.config.raw.pointer("/services/libretranslate");
-    let Some(settings) = settings.filter(|value| {
-        value
-            .get("url")
-            .and_then(Value::as_str)
-            .is_some_and(|url| !url.is_empty())
-    }) else {
+    let body = parse_body(&body);
+    let requested = body
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let provider = if !requested.is_empty() {
+        if !matches!(requested, "libretranslate" | "openai") {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "Choose LibreTranslate or an OpenAI-compatible translator.",
+            );
+        }
+        requested.to_string()
+    } else if translation_settings(&state, "libretranslate").await.is_some() {
+        "libretranslate".to_string()
+    } else if translation_settings(&state, "openai").await.is_some() {
+        "openai".to_string()
+    } else {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Subtitle translation transport is not configured.",
         );
     };
-    let body = parse_body(&body);
+    let Some(settings) = translation_settings(&state, &provider).await else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Subtitle translation transport is not configured.",
+        );
+    };
     let batch = soh_core::audio_subtitle_web::TranslationBatch {
         source: body
             .get("source")
@@ -1556,13 +1687,23 @@ pub async fn translate_subtitles(
         .get("api_key")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let model = settings
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let expected = batch.cues.len();
     blocking(move || {
-        let request = match soh_core::audio_subtitle_web::shape_translation_request(
-            &url,
-            key.as_deref(),
-            &batch,
-        ) {
+        let shaped = if provider == "openai" {
+            soh_core::audio_subtitle_web::shape_openai_translation_request(
+                &url,
+                key.as_deref(),
+                model.as_deref(),
+                &batch,
+            )
+        } else {
+            soh_core::audio_subtitle_web::shape_translation_request(&url, key.as_deref(), &batch)
+        };
+        let request = match shaped {
             Ok(request) => request,
             Err(error) => return json_error(status(error.status()), &error.to_string()),
         };

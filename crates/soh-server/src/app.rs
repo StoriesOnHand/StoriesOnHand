@@ -254,6 +254,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::metadata_routes::calibre_write_back),
         )
         .route(
+            "/api/admin/ebooks/metadata",
+            axum::routing::post(crate::metadata_routes::ebook_metadata_write),
+        )
+        .route(
+            "/api/admin/media/sidecars",
+            axum::routing::post(crate::metadata_routes::media_sidecars_write),
+        )
+        .route(
             "/api/admin/readers",
             get(crate::reader_routes::admin_readers),
         )
@@ -351,6 +359,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/subtitles/translation",
             get(crate::admin_service_routes::translation_languages)
                 .post(crate::admin_service_routes::translate_subtitles),
+        )
+        .route(
+            "/api/admin/subtitles/translation/provider/{provider}",
+            axum::routing::post(crate::admin_service_routes::save_translation_provider),
         )
         .route(
             "/api/auth/media/{provider}",

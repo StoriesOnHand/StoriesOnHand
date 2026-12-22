@@ -15,10 +15,12 @@ use crate::paths::{self, valid_url};
 /// External services that Stories on Hand connects to. Everything else
 /// (metadata providers, subtitles, reading, playback and notifications) is
 /// handled internally by the application.
-pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 6] = [
+pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 8] = [
     ("prowlarr", "Prowlarr", "Search", Some("api_key")),
     ("sabnzbd", "SABnzbd", "Downloads", Some("api_key")),
+    ("nzbget", "NZBGet", "Downloads", Some("password")),
     ("qbittorrent", "qBittorrent", "Downloads", Some("password")),
+    ("transmission", "Transmission", "Downloads", Some("password")),
     ("plex", "Plex", "Accounts & libraries", Some("api_key")),
     ("emby", "Emby", "Accounts & libraries", Some("api_key")),
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
@@ -111,14 +113,17 @@ impl ConnectionSettings {
 
     pub fn current(&self, key: &str) -> Result<Map<String, Value>> {
         if !CONNECTIONS.iter().any(|c| c.0 == key)
-            && !matches!(key, "opensubtitles" | "subdl")
+            && !matches!(
+                key,
+                "opensubtitles" | "subdl" | "libretranslate" | "openai"
+            )
         {
             return Err(invalid("Choose a supported connection."));
         }
         let clone_map = |value: Option<&Value>| value.and_then(Value::as_object).cloned().unwrap_or_default();
         Ok(match key {
             "prowlarr" => clone_map(self.config.get("indexer_connector")),
-            "sabnzbd" | "qbittorrent" => clone_map(
+            "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" => clone_map(
                 object(&self.config, "download_clients").and_then(|clients| clients.get(key)),
             ),
             "tmdb" => {
@@ -208,7 +213,7 @@ impl ConnectionSettings {
             if key == "grimmory" {
                 fields.insert("username".into(), get("username"));
             }
-            if key == "qbittorrent" {
+            if matches!(key, "qbittorrent" | "transmission") {
                 fields.insert("username".into(), get("username"));
                 let client_root = self
                     .config
@@ -224,7 +229,10 @@ impl ConnectionSettings {
                         .unwrap_or_else(|| json!(format!("{client_root}/downloads/gather"))),
                 );
             }
-            if matches!(key, "sabnzbd" | "qbittorrent") {
+            if key == "nzbget" {
+                fields.insert("username".into(), get("username"));
+            }
+            if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
                 let (remote, local) = paths::defaults(&self.config);
                 fields.insert(
                     "remote_download_root".into(),
@@ -290,7 +298,7 @@ impl ConnectionSettings {
         if key == "speech" {
             allowed.push("model");
         }
-        if matches!(key, "sabnzbd" | "qbittorrent") {
+        if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
             allowed.extend(["remote_download_root", "local_download_root"]);
         }
         if body.keys().any(|k| !allowed.contains(&k.as_str())) {
@@ -397,7 +405,7 @@ impl ConnectionSettings {
             }
             candidate.insert("invitation_logging_safe".into(), safe);
         }
-        if matches!(key, "qbittorrent" | "grimmory") {
+        if matches!(key, "qbittorrent" | "transmission" | "grimmory") {
             let username = body_str("username")
                 .or_else(|| current_str("username"))
                 .unwrap_or("");
@@ -407,8 +415,18 @@ impl ConnectionSettings {
             }
             candidate.insert("username".into(), json!(trimmed));
         }
+        if key == "nzbget" {
+            let username = body_str("username")
+                .or_else(|| current_str("username"))
+                .unwrap_or("")
+                .trim();
+            if username.chars().count() > 128 || username.contains(['\n', '\r', '\0']) {
+                return Err(invalid("Check the download-client username."));
+            }
+            candidate.insert("username".into(), json!(username));
+        }
         let mut validated_remote = String::new();
-        if matches!(key, "sabnzbd" | "qbittorrent") {
+        if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
             let (remote, local) = paths::defaults(&self.config);
             let remote_input = body_str("remote_download_root")
                 .or_else(|| current_str("remote_download_root"))
@@ -421,7 +439,7 @@ impl ConnectionSettings {
             candidate.insert("remote_download_root".into(), json!(remote));
             candidate.insert("local_download_root".into(), json!(local));
         }
-        if key == "qbittorrent" {
+        if matches!(key, "qbittorrent" | "transmission") {
             let (remote_base, windows) = paths::remote_path(&validated_remote)?;
             let separator = if windows { '\\' } else { '/' };
             let default_save = format!(
@@ -477,6 +495,97 @@ impl ConnectionSettings {
             }));
         }
         Ok(rows)
+    }
+
+    /// Save a LibreTranslate or OpenAI-compatible translation provider. A
+    /// blank credential keeps the saved key; `clear: true` removes it.
+    pub fn save_translation_provider(&mut self, key: &str, body: &Value) -> Result<()> {
+        if !matches!(key, "libretranslate" | "openai") {
+            return Err(invalid("Choose LibreTranslate or an OpenAI-compatible translator."));
+        }
+        let object = body
+            .as_object()
+            .ok_or_else(|| invalid("Check the translation provider fields."))?;
+        if object.keys().any(|name| {
+            !matches!(
+                name.as_str(),
+                "url" | "api_key" | "credential" | "model" | "clear"
+            )
+        }) {
+            return Err(invalid("Check the translation provider fields."));
+        }
+        let cleared = object.get("clear").and_then(Value::as_bool) == Some(true);
+        let mut candidate = self.current(key)?;
+        let text = |field: &str| {
+            object
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        if cleared {
+            candidate.remove("api_key");
+            candidate.remove("model");
+            candidate.remove("url");
+            candidate.insert(
+                "name".into(),
+                json!(if key == "openai" { "OpenAI-compatible" } else { "LibreTranslate" }),
+            );
+            return self.store(key, candidate, json!({}));
+        }
+        let raw_url = text("url")
+            .map(str::to_string)
+            .or_else(|| {
+                candidate
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        let url = valid_url(&raw_url)?;
+        candidate.insert("url".into(), json!(url));
+        if let Some(secret) = text("api_key").or_else(|| text("credential")) {
+            if secret.chars().count() > 4096 || secret.contains(['\n', '\r', '\0']) {
+                return Err(invalid("The translation provider API key is invalid."));
+            }
+            candidate.insert("api_key".into(), json!(secret));
+        } else if let Some(existing) = text("credential") {
+            candidate.insert("api_key".into(), json!(existing));
+        }
+        if key == "openai" {
+            let model = text("model")
+                .map(str::to_string)
+                .or_else(|| {
+                    candidate
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "gpt-4o-mini".to_string());
+            if model.len() > 120
+                || !model.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/')
+                })
+            {
+                return Err(invalid("Choose a supported translation model."));
+            }
+            candidate.insert("model".into(), json!(model));
+            if candidate
+                .get("api_key")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty())
+            {
+                return Err(invalid("Enter the OpenAI-compatible API key."));
+            }
+        } else if let Some(model) = text("model") {
+            candidate.insert("model".into(), json!(model));
+        }
+        candidate.insert(
+            "name".into(),
+            json!(if key == "openai" { "OpenAI-compatible" } else { "LibreTranslate" }),
+        );
+        let verified = probe(key, &candidate, &self.config)?;
+        self.store(key, candidate, verified)
     }
 
     /// Save an OpenSubtitles or SubDL API key in the encrypted connection
@@ -544,7 +653,7 @@ impl ConnectionSettings {
         }
         if key == "prowlarr" {
             updated.insert("indexer_connector".into(), Value::Object(candidate));
-        } else if matches!(key, "sabnzbd" | "qbittorrent") {
+        } else if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
             let entry = updated
                 .entry("download_clients".to_string())
                 .or_insert_with(|| json!({}));
@@ -564,7 +673,7 @@ impl ConnectionSettings {
         } else {
             let keep_key = matches!(
                 key,
-                "kavita" | "opensubtitles" | "subdl" | "audiobookshelf" | "libretranslate" | "speech"
+                "kavita" | "opensubtitles" | "subdl" | "audiobookshelf" | "libretranslate" | "openai" | "speech"
             );
             let mut public = Map::new();
             for (field, value) in &candidate {
@@ -688,6 +797,17 @@ impl PrivateMode for fs::OpenOptions {
 
 const VERIFY_FAILED: &str =
     "Could not verify the connection. Check the address, credential and service status.";
+
+fn basic_auth_header(username: &str, password: &str) -> Option<String> {
+    if username.is_empty() && password.is_empty() {
+        return None;
+    }
+    use base64::Engine as _;
+    Some(format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
+    ))
+}
 const TMDB_REJECTED: &str = "TMDB rejected the saved credential. Use its API key or API Read Access Token from your TMDB account settings.";
 const TMDB_UNVERIFIED: &str =
     "TMDB could not be verified. Check the credential and the server\u{2019}s connection to TMDB.";
@@ -704,11 +824,19 @@ struct Reply {
     status: u16,
     body: String,
     set_cookie: Vec<String>,
+    headers: Vec<(String, String)>,
 }
 
 impl Reply {
     fn json(&self) -> Result<Value> {
         serde_json::from_str(&self.body).map_err(|_| service())
+    }
+
+    fn header(&self, wanted: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.as_str())
     }
 }
 
@@ -795,19 +923,30 @@ impl<'a> Request<'a> {
         let reply = match response {
             Ok(reply) => reply,
             Err(ureq::Error::Status(code, reply)) => {
+                let headers = reply
+                    .headers_names()
+                    .into_iter()
+                    .filter(|name| name.eq_ignore_ascii_case("x-transmission-session-id"))
+                    .filter_map(|name| reply.header(&name).map(|v| (name.clone(), v.to_string())))
+                    .collect();
                 return Ok(Reply {
                     status: code,
                     body: reply.into_string().unwrap_or_default(),
                     set_cookie: Vec::new(),
+                    headers,
                 });
             }
             Err(error) => return Err(error),
         };
         let mut set_cookie = Vec::new();
+        let mut headers = Vec::new();
         for name in reply.headers_names() {
-            if name.eq_ignore_ascii_case("set-cookie") {
-                if let Some(value) = reply.header(&name) {
+            if let Some(value) = reply.header(&name) {
+                if name.eq_ignore_ascii_case("set-cookie") {
                     set_cookie.push(value.to_string());
+                }
+                if name.eq_ignore_ascii_case("x-transmission-session-id") {
+                    headers.push((name.clone(), value.to_string()));
                 }
             }
         }
@@ -815,6 +954,7 @@ impl<'a> Request<'a> {
             status: reply.status(),
             body: reply.into_string().unwrap_or_default(),
             set_cookie,
+            headers,
         })
     }
 }
@@ -1236,6 +1376,62 @@ fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value>
             }
             Ok(json!({}))
         }
+        "nzbget" => {
+            let endpoint = format!("{url}/jsonrpc");
+            let mut request = Request::new("POST", &endpoint)
+                .json(json!({"version": "1.1", "method": "version", "params": []}));
+            if let Some(auth) = basic_auth_header(text("username"), text("password")) {
+                request = request.header("Authorization", auth);
+            }
+            let reply = request.send().map_err(|_| service())?;
+            if reply.status != 200 {
+                return Err(service());
+            }
+            let data = reply.json()?;
+            if data.get("result").is_none_or(Value::is_null) {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
+        "transmission" => {
+            let auth = basic_auth_header(text("username"), text("password"));
+            let mut session: Option<String> = None;
+            let mut verified = false;
+            for attempt in 0..2 {
+                let endpoint = format!("{url}/transmission/rpc");
+                let mut request = Request::new("POST", &endpoint)
+                    .json(json!({"method": "session-get", "arguments": {}}));
+                if let Some(auth) = &auth {
+                    request = request.header("Authorization", auth.clone());
+                }
+                if let Some(session) = &session {
+                    request = request.header("X-Transmission-Session-Id", session.clone());
+                }
+                let reply = request.send().map_err(|_| service())?;
+                if reply.status == 409 && attempt == 0 {
+                    session = reply.header("x-transmission-session-id").map(str::to_string);
+                    if session.is_none() {
+                        return Err(service());
+                    }
+                    continue;
+                }
+                if reply.status == 200
+                    && reply
+                        .json()
+                        .ok()
+                        .and_then(|data| data.get("result").and_then(Value::as_str).map(str::to_string))
+                        .as_deref()
+                        == Some("success")
+                {
+                    verified = true;
+                }
+                break;
+            }
+            if !verified {
+                return Err(service());
+            }
+            Ok(json!({}))
+        }
         "tmdb" => {
             tmdb_probe(text("api_key"))?;
             Ok(json!({}))
@@ -1295,6 +1491,35 @@ fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value>
             if !listed {
                 return Err(invalid(
                     "The selected speech model is not installed on this server.",
+                ));
+            }
+            Ok(json!({}))
+        }
+        "openai" => {
+            let base = url.trim_end_matches('/');
+            let reply = Request::new("GET", &format!("{base}/models"))
+                .header("Authorization", format!("Bearer {}", text("api_key")))
+                .header("Accept", "application/json")
+                .send()
+                .map_err(|_| invalid("The translation server did not list its models."))?;
+            if reply.status != 200 {
+                return Err(invalid("The translation server did not list its models."));
+            }
+            let data = reply
+                .json()
+                .map_err(|_| invalid("The translation server did not list its models."))?;
+            let rows = data
+                .get("data")
+                .and_then(Value::as_array)
+                .ok_or_else(|| invalid("The translation server did not list its models."))?;
+            let model = text("model");
+            if !rows.is_empty()
+                && !rows
+                    .iter()
+                    .any(|row| row.get("id").and_then(Value::as_str) == Some(model))
+            {
+                return Err(invalid(
+                    "The selected translation model is not installed on this server.",
                 ));
             }
             Ok(json!({}))
@@ -1432,7 +1657,7 @@ mod tests {
         assert!(describe.iter().all(|row| row["id"] != "tmdb"));
         assert!(describe.iter().all(|row| row["id"] != "kavita"));
         let ids: Vec<&str> = describe.iter().filter_map(|row| row["id"].as_str()).collect();
-        assert_eq!(ids, ["prowlarr", "sabnzbd", "qbittorrent", "plex", "emby", "jellyfin"]);
+        assert_eq!(ids, ["prowlarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "plex", "emby", "jellyfin"]);
     }
 
     #[test]

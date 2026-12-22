@@ -648,11 +648,15 @@ fn valid_public_reader_url(url: &str) -> bool {
 /// unreadable. Never exposed to clients directly.
 pub fn instance_document(config: &Config) -> Value {
     let path = config.data_dir.join("instance.enc");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return json!({});
+    let mut doc = match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let cipher = crate::crypto::StoreCipher::new(&config.session_secret, crate::crypto::Store::InstanceSettings);
+            cipher.decrypt_json(text.trim()).unwrap_or_else(|_| json!({}))
+        }
+        Err(_) => json!({}),
     };
-    let cipher = crate::crypto::StoreCipher::new(&config.session_secret, crate::crypto::Store::InstanceSettings);
-    cipher.decrypt_json(text.trim()).unwrap_or_else(|_| json!({}))
+    crate::config::apply_instance_env_with(&mut doc, |key| std::env::var(key).ok());
+    doc
 }
 
 /// Encrypted instance settings (`instance.enc`), returning only the public

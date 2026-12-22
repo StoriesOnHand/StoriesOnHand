@@ -300,6 +300,76 @@ async fn subtitle_translation_posts_shaped_request_and_returns_cues() {
 }
 
 #[tokio::test]
+async fn openai_compatible_translation_provider_is_used_when_configured() {
+    let (url, server) = json_server(
+        "200 OK",
+        r#"{"choices":[{"message":{"content":"{\"translations\":[\"Bonjour\"]}"}}]}"#,
+    );
+    let h = harness_with(json!({"services":{"openai":{"url":url,"api_key":"fixture-key","model":"gpt-4o-mini"}}}));
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/translation",
+        Some(json!({"source":"en","target":"fr","cues":["Hello"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"cues":["Bonjour"]}));
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /chat/completions HTTP/1.1"));
+    assert!(request.contains("Bearer fixture-key"));
+    assert!(request.contains("gpt-4o-mini"));
+    // Ask for an unsupported provider explicitly and get a validation error.
+    let h2 = harness();
+    let (status, _) = send(
+        &h2,
+        "POST",
+        "/api/admin/subtitles/translation",
+        Some(json!({"provider":"deepl","source":"en","target":"fr","cues":["Hello"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn save_openai_translation_provider_verifies_and_activates_it() {
+    let (url, server) = json_server("200 OK", r#"{"data":[{"id":"gpt-4o-mini"}]}"#);
+    let h = harness();
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/translation/provider/openai",
+        Some(json!({"url":url,"api_key":"fixture-key","model":"gpt-4o-mini"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true);
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /models HTTP/1.1"));
+    assert!(request.contains("Bearer fixture-key"));
+    let (status, body) = send(
+        &h,
+        "GET",
+        "/api/admin/subtitles/translation?provider=openai",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["configured"], true);
+    assert_eq!(body["provider"], "openai");
+    assert!(!body["languages"].as_array().unwrap().is_empty());
+    // Missing API key or an unsupported provider is rejected.
+    let (status, _) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/translation/provider/unknown",
+        Some(json!({"url":"https://example.test/v1"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn list_sync_is_queued_with_python_response_shape() {
     let h = harness();
     let (_, created) = send(

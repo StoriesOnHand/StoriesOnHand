@@ -483,6 +483,10 @@ fn safe_component(value: &str) -> String {
 fn source_path(config: &Value, client: &str, remote: &str) -> Result<PathBuf, String> {
     let normalized = if client == "qbittorrent-shared" {
         "qbittorrent"
+    } else if client.starts_with("nzbget") {
+        "nzbget"
+    } else if client.starts_with("transmission") {
+        "transmission"
     } else {
         client
     };
@@ -1242,14 +1246,10 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         let fp = release_management::fingerprint(release);
         conn.execute("INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=excluded.payload",params![job.id,fp,release.to_string()]).map_err(|e|e.to_string())?;
     }
-    let has_sab = config
-        .pointer("/download_clients/sabnzbd/url")
-        .and_then(Value::as_str)
-        .is_some_and(|value| !value.trim().is_empty());
-    let has_qb = config
-        .pointer("/download_clients/qbittorrent/url")
-        .and_then(Value::as_str)
-        .is_some_and(|value| !value.trim().is_empty());
+    let has_sab = engine_clients::client_configured_key(config, "sabnzbd")
+        || engine_clients::client_configured_key(config, "nzbget");
+    let has_qb = engine_clients::client_configured_key(config, "qbittorrent")
+        || engine_clients::client_configured_key(config, "transmission");
     let preference: String = conn
         .query_row(
             "SELECT value FROM engine_setting WHERE key='download-preference'",
@@ -1401,7 +1401,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
                 job.id,
                 "waiting",
                 0.0,
-                "A matching release was found, but no download client is connected for its protocol. Connect SABnzbd or qBittorrent in Connections.",
+                "A matching release was found, but no download client is connected for its protocol. Connect SABnzbd/NZBGet or qBittorrent/Transmission in Connections.",
             )?;
             return Ok(Some(format!("missing download client for job {}", job.id)));
         }
