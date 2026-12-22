@@ -702,6 +702,35 @@ impl<'a> Library<'a> {
         video_options: Option<&Value>,
         chapter_selection: Option<&Value>,
     ) -> Result<i64, LibraryError> {
+        self.request_with_options(
+            principal,
+            catalog_id,
+            variant,
+            edition,
+            video_options,
+            chapter_selection,
+        )
+    }
+
+    /// Create a request with per-add options (root folder, quality profile,
+    /// monitor policy, tags and metadata-profile gate). `options` may include
+    /// both the legacy video keys and the new add-flow keys.
+    pub fn request_with_options(
+        &self,
+        principal: &Principal,
+        catalog_id: i64,
+        variant: &str,
+        edition: &str,
+        options: Option<&Value>,
+        chapter_selection: Option<&Value>,
+    ) -> Result<i64, LibraryError> {
+        let video_options = options.filter(|value| {
+            value.as_object().is_some_and(|object| {
+                ["variant", "profileId", "folderId", "edition"]
+                    .iter()
+                    .any(|key| object.contains_key(*key))
+            })
+        });
         if !principal.can_request && !principal.is_admin {
             return Err(forbidden("Requests are disabled for this account"));
         }
@@ -735,28 +764,75 @@ impl<'a> Library<'a> {
             let user = actor.user();
             request_policy::check_actor_content(self.db, &user, &[catalog_id])
                 .map_err(policy_error)?;
+            // Build the normalized item used by the metadata-profile gate.
+            let (catalog_kind, title, provider, provider_id, raw_metadata): (String, String, String, String, String) = self
+                .db
+                .query_row(
+                    "SELECT kind,title,provider,provider_id,metadata FROM catalog WHERE id=?",
+                    [catalog_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .map_err(internal)?;
+            let mut item = parse_json(&raw_metadata)?;
+            if let Some(object) = item.as_object_mut() {
+                object.entry("kind").or_insert_with(|| json!(catalog_kind.clone()));
+                object.entry("title").or_insert_with(|| json!(title.clone()));
+                object.entry("provider").or_insert_with(|| json!(provider.clone()));
+                object.entry("providerId").or_insert_with(|| json!(provider_id.clone()));
+            }
+            let prepared_add = match options {
+                Some(value) if value.as_object().is_some_and(|object| !object.is_empty()) => Some(
+                    crate::request_add_options::prepare(self.db, &user, &catalog_kind, &item, value)
+                        .map_err(|e| match e {
+                            crate::request_add_options::AddOptionsError::Forbidden(m) => forbidden(m),
+                            crate::request_add_options::AddOptionsError::Invalid(m) => invalid(m),
+                            crate::request_add_options::AddOptionsError::Internal(m) => internal(m),
+                        })?,
+                ),
+                _ => None,
+            };
             let existing: Option<i64> = self.db.query_row("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?", params![actor.id,catalog_id,variant,edition], |r| r.get(0)).optional().map_err(internal)?;
             let pending =
                 request_policy::reserve(self.db, &user, &[catalog_id], variant, edition, false)
                     .map_err(policy_error)?;
             self.db.execute("INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING", params![actor.id,catalog_id,now(),variant,edition]).map_err(internal)?;
             let id = self.db.query_row("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?", params![actor.id,catalog_id,variant,edition], |r| r.get(0)).map_err(internal)?;
-            if let Some(options) = video_options {
-                crate::request_options::RequestOptions::new(self.db)
-                    .map_err(|e| internal(e.message()))?
-                    .initial(
-                        &user,
-                        id,
-                        catalog_id,
-                        variant,
-                        edition,
-                        options,
-                        existing.is_some(),
-                    )
+            if let Some(video_options) = video_options.filter(|_| matches!(catalog_kind.as_str(), "movie" | "tv" | "anime")) {
+                let body = video_options.as_object().map(|object| {
+                    let mut filtered = serde_json::Map::new();
+                    for key in ["variant", "profileId", "folderId", "edition"] {
+                        if let Some(value) = object.get(key) {
+                            filtered.insert(key.to_string(), value.clone());
+                        }
+                    }
+                    Value::Object(filtered)
+                });
+                let body = body.unwrap_or_else(|| json!({}));
+                if !body.as_object().is_some_and(|object| object.is_empty()) {
+                    crate::request_options::RequestOptions::new(self.db)
+                        .map_err(|e| internal(e.message()))?
+                        .initial(
+                            &user,
+                            id,
+                            catalog_id,
+                            variant,
+                            edition,
+                            &body,
+                            existing.is_some(),
+                        )
+                        .map_err(|e| match e {
+                            crate::request_options::RequestOptionsError::Forbidden(m) => forbidden(m),
+                            crate::request_options::RequestOptionsError::Invalid(m) => invalid(m),
+                            crate::request_options::RequestOptionsError::Internal(m) => internal(m),
+                        })?;
+                }
+            }
+            if let Some(prepared) = prepared_add {
+                crate::request_add_options::apply(self.db, id, catalog_id, &prepared)
                     .map_err(|e| match e {
-                        crate::request_options::RequestOptionsError::Forbidden(m) => forbidden(m),
-                        crate::request_options::RequestOptionsError::Invalid(m) => invalid(m),
-                        crate::request_options::RequestOptionsError::Internal(m) => internal(m),
+                        crate::request_add_options::AddOptionsError::Forbidden(m) => forbidden(m),
+                        crate::request_add_options::AddOptionsError::Invalid(m) => invalid(m),
+                        crate::request_add_options::AddOptionsError::Internal(m) => internal(m),
                     })?;
             }
             if let Some(selection) = chapter_selection {

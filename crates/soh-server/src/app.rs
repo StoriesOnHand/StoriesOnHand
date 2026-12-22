@@ -213,6 +213,28 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/search", get(crate::catalog_routes::search))
         .route(
+            "/api/catalog/lookup",
+            get(crate::catalog_routes::lookup).post(crate::catalog_routes::lookup),
+        )
+        .route(
+            "/api/v1/catalog/lookup",
+            get(crate::catalog_routes::lookup).post(crate::catalog_routes::lookup),
+        )
+        .route(
+            "/api/metadata-profiles",
+            get(crate::metadata_profile_routes::list),
+        )
+        .route(
+            "/api/admin/metadata-profiles",
+            get(crate::metadata_profile_routes::list)
+                .post(crate::metadata_profile_routes::create),
+        )
+        .route(
+            "/api/admin/metadata-profiles/{identity}",
+            axum::routing::put(crate::metadata_profile_routes::update)
+                .delete(crate::metadata_profile_routes::delete),
+        )
+        .route(
             "/api/admin/readers",
             get(crate::reader_routes::admin_readers),
         )

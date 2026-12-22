@@ -252,6 +252,27 @@ fn request_item(
         "tags".into(),
         json!(soh_core::user_tags::request_tags(conn, request_id)),
     );
+    if let Some(add) = soh_core::request_add_options::get(conn, request_id) {
+        for key in ["folderId", "qualityProfileId", "metadataProfileId"] {
+            if let Some(value) = add.get(key).filter(|value| !value.is_null()) {
+                item.insert(key.into(), value.clone());
+            }
+        }
+        if let Some(value) = add.get("folderId").filter(|value| !value.is_null()) {
+            item.insert("rootFolderId".into(), value.clone());
+        }
+        if let Some(value) = add.get("monitorPolicy").and_then(Value::as_str) {
+            item.insert("monitorPolicy".into(), json!(value));
+            if let Some(monitor_new) = add.get("monitorNew").and_then(Value::as_str) {
+                item.insert("monitorNew".into(), json!(monitor_new));
+            }
+        }
+    } else if let Ok(Some((policy, monitor_new))) =
+        soh_core::monitor::get_for_request(conn, request_id)
+    {
+        item.insert("monitorPolicy".into(), json!(policy));
+        item.insert("monitorNew".into(), json!(monitor_new));
+    }
     Ok(Some(Value::Object(item)))
 }
 
@@ -286,6 +307,29 @@ pub async fn create(
         Some(value) if value.is_object() => Some(value.clone()),
         Some(_) => return json_error(StatusCode::BAD_REQUEST, "Choose valid request options."),
     };
+    // Per-add options may also be sent at the top level; merge them so the
+    // request dialog can use either shape.
+    let mut options = options;
+    for key in [
+        "rootFolderId",
+        "folderId",
+        "qualityProfileId",
+        "profileId",
+        "monitorPolicy",
+        "monitorNew",
+        "tags",
+        "metadataProfileId",
+        "metadataProfile",
+    ] {
+        if let Some(value) = body.get(key) {
+            let object = options.get_or_insert_with(|| json!({}));
+            if let Some(map) = object.as_object_mut() {
+                if !map.contains_key(key) {
+                    map.insert(key.to_string(), value.clone());
+                }
+            }
+        }
+    }
     let season_selection = match body.get("seasonSelection") {
         None | Some(Value::Null) => None,
         Some(value) if value.is_object() => Some(value.clone()),
@@ -396,7 +440,7 @@ pub async fn create(
                 |row| row.get(0),
             ).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             let id = Library::new(&conn)
-                .request(&actor, catalog_id, &variant, &edition, options.as_ref(), chapter_selection.as_ref())
+                .request_with_options(&actor, catalog_id, &variant, &edition, options.as_ref(), chapter_selection.as_ref())
                 .map_err(library_response)?;
             (id, existing)
         };

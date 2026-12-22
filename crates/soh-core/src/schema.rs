@@ -432,6 +432,8 @@ pub fn ensure_feature_tables(conn: &Connection) -> rusqlite::Result<()> {
         crate::reading_web::SCHEMA,
         crate::recycle_bin::SCHEMA,
         crate::request_options::SCHEMA,
+        crate::request_add_options::SCHEMA,
+        crate::metadata_profiles::SCHEMA,
         crate::request_policy::SCHEMA,
         crate::seasons::SCHEMA,
         crate::settings_ext::UPGRADE_SCHEMA,
