@@ -915,6 +915,32 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/library", get(crate::library_routes::browse))
         .route(
+            "/api/library/filters",
+            get(crate::library_filter_routes::list).post(crate::library_filter_routes::create),
+        )
+        .route(
+            "/api/library/filters/{identity}",
+            axum::routing::put(crate::library_filter_routes::update)
+                .delete(crate::library_filter_routes::delete),
+        )
+        .route(
+            "/api/library/view",
+            get(crate::library_filter_routes::view_get).post(crate::library_filter_routes::view_set),
+        )
+        .route(
+            "/api/v1/library/filters",
+            get(crate::library_filter_routes::list).post(crate::library_filter_routes::create),
+        )
+        .route(
+            "/api/v1/library/filters/{identity}",
+            axum::routing::put(crate::library_filter_routes::update)
+                .delete(crate::library_filter_routes::delete),
+        )
+        .route(
+            "/api/v1/library/view",
+            get(crate::library_filter_routes::view_get).post(crate::library_filter_routes::view_set),
+        )
+        .route(
             "/api/catalog/{identity}",
             get(crate::library_routes::detail),
         )
