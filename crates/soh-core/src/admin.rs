@@ -578,6 +578,28 @@ fn defaults() -> Map<String, Value> {
     map.insert("urlBase".into(), json!(""));
     map.insert("allowedHosts".into(), json!([]));
     map.insert("localAddressAuth".into(), json!(false));
+    map.insert(
+        "oidc".into(),
+        json!({
+            "enabled": false,
+            "discoveryUrl": "",
+            "clientId": "",
+            "clientSecret": "",
+            "scopes": "openid profile email",
+            "autoCreate": false,
+            "allowedEmails": [],
+            "allowedDomains": []
+        }),
+    );
+    map.insert(
+        "proxyAuth".into(),
+        json!({
+            "enabled": false,
+            "header": "Remote-User",
+            "autoCreate": false,
+            "trustedProxies": []
+        }),
+    );
     map.insert("theme".into(), json!("system"));
     map.insert("pageSize".into(), json!(25));
     map.insert("advancedMode".into(), json!(false));
@@ -734,6 +756,10 @@ pub fn validate_instance(body: &Value) -> Result<Value> {
             ));
         }
     }
+    let oidc = validate_oidc_settings(value.get("oidc"))?;
+    value.insert("oidc".into(), oidc);
+    let proxy_auth = validate_proxy_auth_settings(value.get("proxyAuth"))?;
+    value.insert("proxyAuth".into(), proxy_auth);
     // UI preferences: theme, library page size and the advanced-settings toggle.
     match value.get("theme").and_then(Value::as_str) {
         Some("system" | "light" | "dark") => {}
@@ -836,6 +862,242 @@ fn canonical_cidr(text: &str) -> Option<String> {
     }
 }
 
+fn validate_network_list(value: Option<&Value>, message: &str) -> Result<Vec<String>> {
+    let Some(list) = value.and_then(Value::as_array).filter(|list| list.len() <= 12) else {
+        return Err(invalid_instance(message));
+    };
+    let mut networks = Vec::new();
+    for entry in list {
+        let Some(text) = entry.as_str().filter(|c| c.chars().count() <= 60) else {
+            return Err(invalid_instance(message));
+        };
+        let canonical =
+            canonical_cidr(text).ok_or_else(|| invalid_instance("Use explicit IP network ranges for trusted proxies."))?;
+        if canonical.ends_with("/0") {
+            return Err(invalid_instance("Do not trust the entire Internet as a proxy."));
+        }
+        if !networks.contains(&canonical) {
+            networks.push(canonical);
+        }
+    }
+    Ok(networks)
+}
+
+fn checked_text(value: Option<&Value>, max: usize, message: &str) -> Result<String> {
+    match value {
+        None => Ok(String::new()),
+        Some(Value::String(text)) => {
+            if text.chars().count() > max || text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
+                Err(invalid_instance(message))
+            } else {
+                Ok(text.trim().to_string())
+            }
+        }
+        _ => Err(invalid_instance(message)),
+    }
+}
+
+fn validate_oidc_settings(input: Option<&Value>) -> Result<Value> {
+    let message = "Check the single sign-on fields.";
+    let Some(input) = input.and_then(Value::as_object) else {
+        return Err(invalid_instance(message));
+    };
+    let allowed = [
+        "enabled",
+        "discoveryUrl",
+        "clientId",
+        "clientSecret",
+        "scopes",
+        "autoCreate",
+        "allowedEmails",
+        "allowedDomains",
+    ];
+    if input.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err(invalid_instance(message));
+    }
+    let enabled = match input.get("enabled") {
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid_instance(message)),
+    };
+    let auto_create = match input.get("autoCreate") {
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid_instance(message)),
+    };
+    let discovery_url = checked_text(input.get("discoveryUrl"), 500, message)?;
+    if !discovery_url.is_empty()
+        && !(url::Url::parse(&discovery_url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        }))
+    {
+        return Err(invalid_instance(
+            "Use an HTTPS discovery URL, such as https://id.example.com/.well-known/openid-configuration.",
+        ));
+    }
+    let client_id = checked_text(input.get("clientId"), 200, message)?;
+    let client_secret = checked_text(input.get("clientSecret"), 1000, message)?;
+    let scopes_raw = checked_text(input.get("scopes"), 500, message)?;
+    let scopes: Vec<&str> = if scopes_raw.is_empty() {
+        vec!["openid", "profile", "email"]
+    } else {
+        scopes_raw.split_whitespace().collect()
+    };
+    if scopes.iter().any(|scope| {
+        scope.is_empty()
+            || scope.len() > 64
+            || !scope
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'))
+    }) {
+        return Err(invalid_instance("Use space-separated OpenID Connect scopes."));
+    }
+    let mut scopes: Vec<String> = scopes.into_iter().map(str::to_string).collect();
+    if !scopes.iter().any(|scope| scope == "openid") {
+        scopes.insert(0, "openid".into());
+    }
+    let mut allowed_emails = Vec::new();
+    let Some(email_rows) = input.get("allowedEmails").and_then(Value::as_array).filter(|rows| rows.len() <= 50) else {
+        return Err(invalid_instance("List up to fifty allowed email addresses."));
+    };
+    for row in email_rows {
+        let Some(text) = row.as_str() else {
+            return Err(invalid_instance("List allowed email addresses, one per entry."));
+        };
+        let email = text.trim().to_ascii_lowercase();
+        let valid = email.len() <= 320
+            && !email.chars().any(|c| c.is_whitespace() || (c as u32) < 32 || c as u32 == 127)
+            && email
+                .split_once('@')
+                .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'));
+        if !valid {
+            return Err(invalid_instance(&format!("Use a valid email address: {text}")));
+        }
+        if !allowed_emails.contains(&email) {
+            allowed_emails.push(email);
+        }
+    }
+    let mut allowed_domains = Vec::new();
+    let Some(domain_rows) = input.get("allowedDomains").and_then(Value::as_array).filter(|rows| rows.len() <= 20) else {
+        return Err(invalid_instance("List up to twenty allowed email domains."));
+    };
+    for row in domain_rows {
+        let Some(text) = row.as_str() else {
+            return Err(invalid_instance("List allowed email domains, one per entry."));
+        };
+        let domain = text.trim().trim_start_matches('.').to_ascii_lowercase();
+        let valid = !domain.is_empty()
+            && domain.len() <= 253
+            && !domain.starts_with('.')
+            && !domain.ends_with('.')
+            && !domain.contains("..")
+            && domain
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'));
+        if !valid {
+            return Err(invalid_instance(&format!("Use a valid email domain: {text}")));
+        }
+        if !allowed_domains.contains(&domain) {
+            allowed_domains.push(domain);
+        }
+    }
+    if enabled && (discovery_url.is_empty() || client_id.is_empty()) {
+        return Err(invalid_instance(
+            "Enter the discovery URL and client ID before enabling single sign-on.",
+        ));
+    }
+    Ok(json!({
+        "enabled": enabled,
+        "discoveryUrl": discovery_url,
+        "clientId": client_id,
+        "clientSecret": client_secret,
+        "scopes": scopes.join(" "),
+        "autoCreate": auto_create,
+        "allowedEmails": allowed_emails,
+        "allowedDomains": allowed_domains
+    }))
+}
+
+fn validate_proxy_auth_settings(input: Option<&Value>) -> Result<Value> {
+    let message = "Check the reverse-proxy sign-in fields.";
+    let Some(input) = input.and_then(Value::as_object) else {
+        return Err(invalid_instance(message));
+    };
+    let allowed = ["enabled", "header", "autoCreate", "trustedProxies"];
+    if input.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err(invalid_instance(message));
+    }
+    let enabled = match input.get("enabled") {
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid_instance(message)),
+    };
+    let auto_create = match input.get("autoCreate") {
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid_instance(message)),
+    };
+    let header = checked_text(input.get("header"), 64, message)?;
+    let header = if header.is_empty() {
+        "Remote-User".to_string()
+    } else {
+        header
+    };
+    let header_lower = header.to_ascii_lowercase();
+    const RESERVED: &[&str] = &[
+        "host",
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "x-api-key",
+        "x-csrf-token",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-real-ip",
+        "forwarded",
+        "content-type",
+        "content-length",
+        "origin",
+        "referer",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+        "accept",
+        "user-agent",
+    ];
+    if !(3..=64).contains(&header.len())
+        || !header
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        || !header
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        || RESERVED.contains(&header_lower.as_str())
+    {
+        return Err(invalid_instance(
+            "Choose a dedicated identity header such as Remote-User.",
+        ));
+    }
+    let trusted_proxies = validate_network_list(
+        input.get("trustedProxies"),
+        "List up to twelve trusted proxy networks.",
+    )?;
+    if enabled && trusted_proxies.is_empty() {
+        return Err(invalid_instance(
+            "List the trusted proxy networks before trusting proxy headers.",
+        ));
+    }
+    Ok(json!({
+        "enabled": enabled,
+        "header": header,
+        "autoCreate": auto_create,
+        "trustedProxies": trusted_proxies
+    }))
+}
+
 fn valid_proxy_url(url: &str) -> bool {
     if url.chars().any(|c| c.is_whitespace()) {
         return false;
@@ -868,14 +1130,24 @@ fn valid_proxy_url(url: &str) -> bool {
     true
 }
 
+/// Effective reverse-proxy delegation policy derived from instance settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyAuthPolicy {
+    pub header: String,
+    pub auto_create: bool,
+    pub trusted_proxies: Vec<String>,
+}
+
 /// Effective guard-facing policy from decrypted instance settings.
 /// Missing or invalid stored settings fall back to safe defaults:
-/// no URL base, no extra allowed hosts, local-address sign-in skip disabled.
+/// no URL base, no extra allowed hosts, local-address sign-in skip disabled,
+/// and no reverse-proxy header trust.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessPolicy {
     pub url_base: String,
     pub allowed_hosts: Vec<String>,
     pub local_address_auth: bool,
+    pub proxy_auth: Option<ProxyAuthPolicy>,
 }
 
 pub fn access_policy(config: &Config) -> AccessPolicy {
@@ -889,6 +1161,35 @@ pub fn access_policy(config: &Config) -> AccessPolicy {
         }
     }
     let validated = validate_instance(&Value::Object(value)).unwrap_or_else(|_| Value::Object(defaults()));
+    let proxy_auth = validated
+        .get("proxyAuth")
+        .and_then(Value::as_object)
+        .filter(|proxy| proxy.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|proxy| {
+            let trusted_proxies: Vec<String> = proxy
+                .get("trustedProxies")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let header = proxy
+                .get("header")
+                .and_then(Value::as_str)
+                .filter(|header| !header.is_empty())
+                .map(str::to_string)?;
+            if trusted_proxies.is_empty() {
+                return None;
+            }
+            Some(ProxyAuthPolicy {
+                header,
+                auto_create: proxy.get("autoCreate").and_then(Value::as_bool).unwrap_or(false),
+                trusted_proxies,
+            })
+        });
     AccessPolicy {
         url_base: validated
             .get("urlBase")
@@ -909,6 +1210,7 @@ pub fn access_policy(config: &Config) -> AccessPolicy {
             .get("localAddressAuth")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        proxy_auth,
     }
 }
 
@@ -934,6 +1236,14 @@ pub fn instance_describe(config: &Config) -> Value {
         proxy.insert("passwordConfigured".into(), Value::Bool(configured));
         proxy.insert("password".into(), json!(""));
     }
+    if let Some(oidc) = value.get_mut("oidc").and_then(Value::as_object_mut) {
+        let configured = oidc
+            .get("clientSecret")
+            .and_then(Value::as_str)
+            .is_some_and(|secret| !secret.is_empty());
+        oidc.insert("clientSecretConfigured".into(), Value::Bool(configured));
+        oidc.insert("clientSecret".into(), json!(""));
+    }
     value
 }
 
@@ -947,6 +1257,42 @@ pub fn save_instance(config: &Config, actor: &User, body: &Value) -> Result<Valu
     let mut body = body.clone();
     let old = validate_instance(&auth::instance_document(config))
         .unwrap_or_else(|_| Value::Object(defaults()));
+    // Older clients that only send the original instance fields keep the
+    // newer authentication sections instead of silently resetting them.
+    if body.get("oidc").is_none() {
+        if let Some(previous) = old.get("oidc") {
+            body["oidc"] = previous.clone();
+        }
+    }
+    if body.get("proxyAuth").is_none() {
+        if let Some(previous) = old.get("proxyAuth") {
+            body["proxyAuth"] = previous.clone();
+        }
+    }
+    if let (Some(oidc), Some(old_oidc)) = (
+        body.get_mut("oidc").and_then(Value::as_object_mut),
+        old.get("oidc").and_then(Value::as_object),
+    ) {
+        let url = oidc.get("discoveryUrl").and_then(Value::as_str).unwrap_or("").to_string();
+        let client = oidc.get("clientId").and_then(Value::as_str).unwrap_or("").to_string();
+        let secret_empty = oidc
+            .get("clientSecret")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty();
+        let old_secret = old_oidc
+            .get("clientSecret")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if secret_empty
+            && !old_secret.is_empty()
+            && url == old_oidc.get("discoveryUrl").and_then(Value::as_str).unwrap_or("")
+            && client == old_oidc.get("clientId").and_then(Value::as_str).unwrap_or("")
+        {
+            oidc.insert("clientSecret".into(), json!(old_secret));
+        }
+    }
     if let (Some(proxy), Some(old_proxy)) = (
         body.get_mut("outboundProxy").and_then(Value::as_object_mut),
         old.get("outboundProxy").and_then(Value::as_object),

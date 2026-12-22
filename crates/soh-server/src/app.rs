@@ -50,6 +50,7 @@ pub struct AppState {
     pub reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
     pub audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
     pub plex_pins: tokio::sync::Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
+    pub oidc_flows: tokio::sync::Mutex<std::collections::HashMap<String, crate::oidc_routes::OidcFlow>>,
     owner_override: std::sync::RwLock<soh_core::config::Owner>,
     setup_required_flag: std::sync::atomic::AtomicBool,
 }
@@ -99,6 +100,9 @@ impl AppState {
                     eprintln!("connections settings unavailable: {error}");
                     soh_core::connections::ConnectionSettings::empty(&config.raw)
                 });
+        if let Err(error) = db.write(|conn| soh_core::oidc::ensure_schema(conn)) {
+            eprintln!("authentication tables unavailable: {error}");
+        }
         Arc::new(AppState {
             config: Arc::new(config),
             db: Arc::new(db),
@@ -110,6 +114,7 @@ impl AppState {
             reader_transport,
             audience_transport,
             plex_pins: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            oidc_flows: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             owner_override: std::sync::RwLock::new(owner_override),
             setup_required_flag,
         })
@@ -358,6 +363,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/auth/plex/complete",
             axum::routing::post(crate::auth_extra_routes::plex_complete),
+        )
+        .route("/api/auth/oidc/start", get(crate::oidc_routes::start))
+        .route(
+            "/api/auth/oidc/callback",
+            get(crate::oidc_routes::callback),
         )
         .route(
             "/api/setup/session",
@@ -1908,6 +1918,46 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
                 ctx.data.insert("user_id".into(), json!(admin));
                 ctx.data.insert("local_bypass".into(), json!(true));
                 local_bypass = true;
+            }
+        }
+    }
+
+    // Trusted reverse-proxy header delegation (disabled by default). Only a
+    // request whose immediate peer matches the explicit proxy allowlist may
+    // assert the configured identity header; the flag is per-request and is
+    // never written into the session cookie.
+    if !key_authenticated && ctx.data.get("user_id").is_none() {
+        if let Some(policy) = &access.proxy_auth {
+            let peer = request
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|info| info.0.ip());
+            let trusted = peer.is_some_and(|ip| {
+                policy
+                    .trusted_proxies
+                    .iter()
+                    .any(|cidr| crate::auth_routes::ip_in_cidr(ip, cidr))
+            });
+            if trusted {
+                let asserted = request
+                    .headers()
+                    .get(policy.header.as_str())
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty() && value.len() <= 200)
+                    .map(str::to_string);
+                if let Some(identity) = asserted {
+                    let db = state.db.clone();
+                    let auto_create = policy.auto_create;
+                    let resolved = tokio::task::spawn_blocking(move || {
+                        soh_core::oidc::resolve_proxy_identity(&db, &identity, auto_create)
+                    })
+                    .await;
+                    if let Ok(Ok(Some(user_id))) = resolved {
+                        ctx.data.insert("user_id".into(), json!(user_id));
+                        ctx.data.insert("proxy_bypass".into(), json!(true));
+                    }
+                }
             }
         }
     }

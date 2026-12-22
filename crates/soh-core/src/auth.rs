@@ -219,6 +219,29 @@ pub fn local_login(
     })
 }
 
+/// Mint a local session token for an already-verified account (used by OIDC
+/// and proxy delegation after they resolve an identity to a member).
+pub fn mint_local_session(db: &Db, user_id: i64) -> Result<String> {
+    db.write(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS local_session(
+                digest TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES gather_user(id),
+                expires REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS local_session_user ON local_session(user_id);",
+        )?;
+        let stamp = now_secs();
+        conn.execute("DELETE FROM local_session WHERE expires<=?", params![stamp])?;
+        let token = url_token(32);
+        conn.execute(
+            "INSERT INTO local_session VALUES(?,?,?)",
+            params![session_digest(&token), user_id, stamp + LOCAL_SESSION_SECONDS as f64],
+        )?;
+        Ok(token)
+    })
+}
+
 /// Mint an owner session token and prune expired ones.
 pub fn owner_login(db: &Db) -> Result<String> {
     db.write(|conn| {
@@ -302,6 +325,13 @@ fn load_user_inner(
     // Local-address bypass is only ever inserted by the HTTP guard after the
     // client address and the local-address policy were verified.
     if session.get("local_bypass").and_then(Value::as_bool) == Some(true) {
+        return Ok(Some(user));
+    }
+
+    // Reverse-proxy header delegation is verified per request by the HTTP
+    // guard (configured header, trusted peer allowlist) and never persisted
+    // into the session cookie.
+    if session.get("proxy_bypass").and_then(Value::as_bool) == Some(true) {
         return Ok(Some(user));
     }
 

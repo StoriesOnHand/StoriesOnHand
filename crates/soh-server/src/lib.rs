@@ -39,6 +39,7 @@ pub mod workers;
 pub mod reader_routes;
 pub mod admin_service_routes;
 pub mod auth_extra_routes;
+pub mod oidc_routes;
 pub mod audiobookshelf_routes;
 pub mod site_extra_routes;
 pub mod indexer_routes;

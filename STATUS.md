@@ -248,3 +248,32 @@ UI and live verification.
 - Tests: `api_keys::tests::*` (2), `api_keys_http::api_key_lifecycle_and_v1_access`
   (1); full `cargo test --workspace` = 43 binaries, 526 passed, 0 failed.
 - Gap plan: matrix rows 108 and 111 closed (full); rows 110/112 narrowed.
+
+## OIDC sign-in + reverse-proxy delegation (item 11) — 2026-12-22
+
+- `soh_core::oidc`: discovery, authorization-code + PKCE (`S256`) with
+  one-time state and nonce, token exchange, and RS256/ES256 ID-token
+  verification against provider JWKS (`ring`). Identifier tables
+  `oidc_identity` / `proxy_identity` are created idempotently at startup and
+  on first use; existing users and sessions are untouched.
+- Account policy: existing accounts are linked by `(issuer, subject)` or by a
+  single unambiguous username/email match; new accounts require `autoCreate`
+  and are always ordinary members (never administrators). Optional
+  `allowedEmails` / `allowedDomains` gate new links/provisioning.
+- Routes: `GET /api/auth/oidc/start` (redirect with PKCE) and
+  `GET /api/auth/oidc/callback` (state consumed once, ID token verified,
+  normal local session minted). `GET /api/session` now reports
+  `authMethods.singleSignOn` / `reverseProxy`.
+- Reverse-proxy delegation: `proxyAuth` instance setting (`enabled`, `header`,
+  `autoCreate`, `trustedProxies`). The header is ignored unless enabled and
+  the immediate peer is in the explicit allowlist; unknown identities stay
+  anonymous unless `autoCreate` is on. The per-request bypass is never stored
+  in the cookie and CSRF still applies. Disabled by default.
+- Instance settings validate both sections, redact/preserve the OIDC client
+  secret, and keep them when an older client saves without them. UI: Instance
+  settings SSO and reverse-proxy fieldsets; login page single sign-on button.
+- Tests: `auth_oidc_proxy_http` (5) and `oidc::tests` (4). Full
+  `cargo test --workspace` exit 0: 51 suites, 617 passed, 0 failed, 1 ignored
+  (`m2_invitations` passed under full load; one earlier run flaked as known).
+- Omitted: `client_secret_basic` / provider-specific token endpoint quirks,
+  RP-initiated logout redirect, 2FA/passkeys.

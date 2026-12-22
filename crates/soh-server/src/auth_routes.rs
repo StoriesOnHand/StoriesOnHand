@@ -110,7 +110,7 @@ pub(crate) fn client_address(state: &AppState, headers: &HeaderMap, peer: Option
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn ip_in_cidr(ip: IpAddr, cidr: &str) -> bool {
+pub(crate) fn ip_in_cidr(ip: IpAddr, cidr: &str) -> bool {
     let (addr, prefix) = match cidr.split_once('/') {
         Some((a, p)) => (a, p.parse::<u8>().ok()),
         None => (cidr, None),
@@ -229,6 +229,10 @@ pub async fn get_session(
             }
             let providers = json!(auth::media_providers(&state.config));
             let instance = auth::instance_public(&state.config);
+            let auth_methods = json!({
+                "singleSignOn": soh_core::oidc::oidc_config(&state.config).enabled,
+                "reverseProxy": soh_core::admin::access_policy(&state.config).proxy_auth.is_some(),
+            });
             let body = match account {
                 Some(fields) => json!({
                     "user": fields["user"],
@@ -243,6 +247,7 @@ pub async fn get_session(
                     "contentPolicy": fields["contentPolicy"],
                     "visibleMediaKinds": fields["visibleMediaKinds"],
                     "instance": instance,
+                    "authMethods": auth_methods,
                 }),
                 None => json!({
                     "user": Value::Null,
@@ -257,6 +262,7 @@ pub async fn get_session(
                     "contentPolicy": Value::Null,
                     "visibleMediaKinds": Value::Null,
                     "instance": instance,
+                    "authMethods": auth_methods,
                 }),
             };
             (StatusCode::OK, Json(body)).into_response()
@@ -264,7 +270,17 @@ pub async fn get_session(
         _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     };
     if changed {
-        with_cookie(&state, response, &session)
+        // Proxy delegation is re-verified from the header on every request;
+        // never persist the in-memory bypass flag into the signed cookie.
+        let cookie_session = if session.get("proxy_bypass").and_then(Value::as_bool) == Some(true) {
+            let mut clean = session.clone();
+            clean.remove("proxy_bypass");
+            clean.remove("user_id");
+            clean
+        } else {
+            session.clone()
+        };
+        with_cookie(&state, response, &cookie_session)
     } else {
         response
     }

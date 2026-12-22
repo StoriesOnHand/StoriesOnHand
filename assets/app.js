@@ -26,7 +26,7 @@ const paths = {
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.book}</svg>`;
 const labels = {all:'Everything',movie:'Movies',tv:'TV Shows',anime:'Anime',book:'Books',audiobook:'Audiobooks',manga:'Manga',manhwa:'Manhwa',comic:'Comics',webtoon:'Webtoons'};
 const singular = {movie:'Movie',tv:'TV',anime:'Anime',book:'Book',audiobook:'Audio',manga:'Manga',manhwa:'Manhwa',comic:'Comic',webtoon:'Webtoon'};
-const state = {authEpoch:0,sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,csrf:null,user:null,providers:[],loginProvider:'local',view:'home',kind:'all',query:'',cards:new Map(),renderId:0,guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null,libraryViewMode:'poster',libraryFilter:null,librarySelection:new Set()};
+const state = {authEpoch:0,sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,csrf:null,user:null,providers:[],authMethods:{},loginProvider:'local',view:'home',kind:'all',query:'',cards:new Map(),renderId:0,guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null,libraryViewMode:'poster',libraryFilter:null,librarySelection:new Set()};
 
 const availableKinds=()=>(state.contentPolicy?.visibleKinds??state.contentPolicy?.allowedKinds??Object.keys(labels).filter(kind=>kind!=='all')).filter(kind=>!state.visibleMediaKinds||state.visibleMediaKinds.includes(kind));
 const hasReading=()=>availableKinds().some(kind=>['book','manga','manhwa','comic','webtoon'].includes(kind));
@@ -103,7 +103,7 @@ function showLogin() {
   clearTimeout(updateTimer);updateRequest++;
   $('#application').hidden = true;
   cancelSearch();clearTimeout(state.requestTimer);++dialogVersion;dialogStack=[];lastTitle=null;
-  const keep={csrf:state.csrf,providers:state.providers,loginProvider:state.loginProvider,demo:state.demo,authEpoch:state.authEpoch+1,renderId:state.renderId+1};
+  const keep={csrf:state.csrf,providers:state.providers,loginProvider:state.loginProvider,demo:state.demo,authMethods:state.authMethods,authEpoch:state.authEpoch+1,renderId:state.renderId+1};
   for(const key of Object.keys(state)){const value=state[key];if(value instanceof Map||value instanceof Set)value.clear();delete state[key];}
   Object.assign(state,{sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,user:null,view:'home',kind:'all',query:'',cards:new Map(),guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null},keep);
   window.dispatchEvent(new CustomEvent('storiesonhand:account-changed'));
@@ -117,6 +117,7 @@ function showLogin() {
   $('#username-label').textContent=external?name+' username':'Username';
   $('#password-label').textContent=external?name+' password':'Password';
   $('#login-submit').textContent=external?'Sign in with '+name:'Sign in';
+  $('#oidc-login').hidden=!state.authMethods?.singleSignOn;
   $('#login-provider-note').hidden=!external;
   $('#login-provider-note').textContent=external?'Use your existing '+name+' server account. No separate Stories on Hand account needed.':'';
   $('#username').autocomplete='section-'+state.loginProvider+' username';
@@ -2155,6 +2156,7 @@ document.addEventListener('click',async event=>{
   const engineButton=event.target.closest('[data-engine-enabled]');
   if(engineButton){engineButton.disabled=true;try{const result=await api('/api/admin/engine',{method:'POST',body:{enabled:engineButton.dataset.engineEnabled==='true'}});state.downloadsEnabled=result.downloadsEnabled;state.sharedLibrary=!!result.sharedLibrary;toast(result.message);renderNavigation();render();}catch(error){toast(error.message);engineButton.disabled=false;}return;}
   if(event.target.closest('#refresh-connections')){const button=$('#refresh-connections');button.disabled=true;await loadConnections(state.renderId);button.disabled=false;return;}
+  if(event.target.closest('#oidc-login')){location.assign('/api/auth/oidc/start');return;}
   const mediaButton=event.target.closest('[data-media-login]');
   if(mediaButton){
     const provider=mediaButton.dataset.mediaLogin;
@@ -2282,7 +2284,7 @@ document.addEventListener('submit',async event=>{
 
 async function finishLocalSignIn(result){
   state.csrf=result.csrf;
-  const current=await api('/api/session');applyInstanceBranding(current.instance);state.user=current.user;state.setupRequired=!!current.setupRequired;state.csrf=current.csrf;state.providers=current.providers;state.downloadsEnabled=current.downloadsEnabled;state.sharedLibrary=!!current.sharedLibrary;state.contentPolicy=current.contentPolicy||null;state.visibleMediaKinds=current.visibleMediaKinds||null;state.nativeReadingSources=current.nativeReadingSources||[];state.readingLibraries=current.readingLibraries||[];showApp();
+  const current=await api('/api/session');applyInstanceBranding(current.instance);state.user=current.user;state.setupRequired=!!current.setupRequired;state.csrf=current.csrf;state.providers=current.providers;state.authMethods=current.authMethods||{};state.downloadsEnabled=current.downloadsEnabled;state.sharedLibrary=!!current.sharedLibrary;state.contentPolicy=current.contentPolicy||null;state.visibleMediaKinds=current.visibleMediaKinds||null;state.nativeReadingSources=current.nativeReadingSources||[];state.readingLibraries=current.readingLibraries||[];showApp();
 }
 $('#open-local-invitation').onclick=()=>{
   const form=$('#local-invitation-form');
@@ -2385,7 +2387,7 @@ document.addEventListener('keydown',event=>{if(event.key==='/'&&!/INPUT|TEXTAREA
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=$('.settings-menu.open');if(menu){menu.classList.remove('open');const button=menu.querySelector('button');button.setAttribute('aria-expanded','false');button.focus();}}});
 async function initialize(){
   try{
-    const result=await api('/api/session');applyInstanceBranding(result.instance);state.demo=!!result.demo;state.setupRequired=!!result.setupRequired;state.csrf=result.csrf;state.user=result.user;state.providers=result.providers||[];state.downloadsEnabled=!!result.downloadsEnabled;state.sharedLibrary=!!result.sharedLibrary;state.contentPolicy=result.contentPolicy||null;state.visibleMediaKinds=result.visibleMediaKinds||null;state.readingLibraries=result.readingLibraries||[];state.nativeReadingSources=result.nativeReadingSources||[];
+    const result=await api('/api/session');applyInstanceBranding(result.instance);state.demo=!!result.demo;state.setupRequired=!!result.setupRequired;state.csrf=result.csrf;state.user=result.user;state.providers=result.providers||[];state.authMethods=result.authMethods||{};state.downloadsEnabled=!!result.downloadsEnabled;state.sharedLibrary=!!result.sharedLibrary;state.contentPolicy=result.contentPolicy||null;state.visibleMediaKinds=result.visibleMediaKinds||null;state.readingLibraries=result.readingLibraries||[];state.nativeReadingSources=result.nativeReadingSources||[];
     if(!result.user&&new URL(location.href).searchParams.get('auth')==='plex'){
       showLogin();$('#login-error').textContent='Completing Plex sign-in…';$('#login-error').hidden=false;
       for(let attempt=0;attempt<80;attempt++){
