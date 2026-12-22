@@ -359,7 +359,7 @@ or commit these private files.
 - **Plex, Emby and Jellyfin:** sign-ins, membership and library identity. Use the native server address reachable by the application; the public address is what people open in their browser.
 - **TMDB:** required for movie, TV and anime discovery/search; accepts an API key or API Read Access Token. The **TMDB & downloads** setup step links to [TMDB API settings](https://www.themoviedb.org/settings/api) and explains how to obtain, test and save it. Review requires connecting it or explicitly choosing to finish without video search. **Hardcover:** book metadata, series and author collections.
 - **Prowlarr:** search and optional new-release feed connector. Manage indexers there; do not duplicate their credentials in Stories on Hand.
-- **SABnzbd and qBittorrent:** download clients. Choose Usenet-first or torrent-first with the other route as fallback.
+- **SABnzbd, NZBGet, qBittorrent, Transmission, Deluge and rTorrent:** download clients. Choose Usenet-first or torrent-first with the other route as fallback. Deluge connects through its Web UI; rTorrent through its XML-RPC endpoint (usually `/RPC2`).
 - **Kavita and Grimmory:** reading accounts and library access. **Audiobookshelf:** authenticated audiobook sync and listening links. **OpenSubtitles:** movie and television subtitles. Gestdown is built in for supported television; Bazarr remains an optional service link.
 - **Suwayomi:** optional illustrated-reading connector. Built-in public reading sources are a separate option.
 
@@ -868,8 +868,25 @@ and never contacts an update service.
 Only your administrator installs an update. In Dockge or your container manager,
 pull the `latest` image and recreate the existing stack. Preserve your existing
 configuration, data and media mounts; do not rerun initial setup. An explicitly
-numbered tag stays on that build until you change it. The app never installs
-updates itself and does not need access to the Docker socket.
+numbered tag stays on that build until you change it.
+
+The app never needs access to the Docker socket and never modifies its own
+container files. If an administrator configures an update helper
+(`updates.command` or `SOH_UPDATE_COMMAND`, an absolute executable path), the
+updates page offers **Install** with an explicit confirmation. The helper
+receives the confirmed release version and is expected to install or stage it;
+it is run without a shell or PATH lookup. Without a helper, container
+deployments show image-pull instructions instead. **Restart app** is offered
+only when a supervisor can start the process again (inside a managed container,
+under `/config/settings.json`, or with `updates.allowRestart` /
+`SOH_ALLOW_RESTART=1` explicitly enabled).
+
+Automatic import metadata is off by default. When enabled through the
+administrator settings API (`/api/admin/import-metadata`), acquired EPUB files
+can receive embedded metadata plus a generated OPF sidecar, and acquired files
+can receive player sidecars (NFO and Plexmatch; artwork requires supplied image
+bytes). Hand-edited sidecars are never overwritten; skipped steps are recorded
+on the import job instead of failing the download.
 
 ## Subtitles
 

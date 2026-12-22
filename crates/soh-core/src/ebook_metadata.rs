@@ -476,6 +476,25 @@ pub fn write_epub_metadata(
 }
 
 #[cfg(test)]
+pub(crate) fn test_epub_bytes() -> Vec<u8> {
+    let entries = vec![
+        Entry { name: "mimetype".into(), data: b"application/epub+zip".to_vec(), deflate: false },
+        Entry {
+            name: "META-INF/container.xml".into(),
+            data: br#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_vec(),
+            deflate: true,
+        },
+        Entry {
+            name: "OEBPS/content.opf".into(),
+            data: br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Old Title</dc:title><dc:identifier id="bookid">urn:uuid:1234</dc:identifier></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine><itemref idref="ncx"/></spine></package>"#.to_vec(),
+            deflate: true,
+        },
+        Entry { name: "OEBPS/chapter1.xhtml".into(), data: b"<html><body>Chapter</body></html>".to_vec(), deflate: true },
+    ];
+    Archive { entries }.to_bytes().unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

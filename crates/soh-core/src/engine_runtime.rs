@@ -725,7 +725,7 @@ fn publish(
     client: &str,
     remote: &str,
     release_id: i64,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Value), String> {
     let item = item(conn, catalog_id)?;
     let kind = item["kind"].as_str().unwrap_or("");
     let source = source_path(config, client, remote)?;
@@ -759,6 +759,8 @@ fn publish(
         .map(|values| values.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
     let mut imported = Vec::new();
+    let mut metadata_applied: Vec<Value> = Vec::new();
+    let mut metadata_notices: Vec<Value> = Vec::new();
     for input in inputs {
         if fs::metadata(&input).map_err(|e| e.to_string())?.len() < 100 {
             return Err("The downloaded file is empty.".into());
@@ -823,9 +825,20 @@ fn publish(
             fs::hard_link(&temp, &target).map_err(|e| e.to_string())?;
             let _ = fs::remove_file(temp);
         }
-        let mut outputs = vec![target];
+        let mut outputs = vec![target.clone()];
         if !extra_extensions.is_empty() {
             outputs.extend(import_sidecars(&input, &outputs[0].clone(), &extra_extensions)?);
+        }
+        let metadata = crate::import_metadata::apply_after_import(
+            conn,
+            &item,
+            std::slice::from_ref(&target),
+        );
+        if let Some(rows) = metadata.get("applied").and_then(Value::as_array) {
+            metadata_applied.extend(rows.iter().cloned());
+        }
+        if let Some(rows) = metadata.get("notices").and_then(Value::as_array) {
+            metadata_notices.extend(rows.iter().cloned());
         }
         for output in outputs {
             imported.push(
@@ -838,7 +851,11 @@ fn publish(
         }
     }
     release_management::record(conn, job_id, Some(release_id), "imported");
-    Ok(imported)
+    let metadata = json!({
+        "applied": metadata_applied,
+        "notices": metadata_notices
+    });
+    Ok((imported, metadata))
 }
 
 /// Copy configured extra-file sidecars (subtitles, nfo, artwork metadata) that
@@ -1039,14 +1056,19 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
                 match publish(
                     conn, config, id, catalog_id, &unit, client, path, release_id,
                 ) {
-                    Ok(paths) => {
+                    Ok((paths, metadata)) => {
                         let upgrading = unit.get("_upgrade").and_then(Value::as_bool) == Some(true);
                         let replaced = if upgrading {
                             retire_upgrade_files(conn, config, id, &paths)?
                         } else {
                             false
                         };
-                        let message = if upgrading {
+                        let metadata_skipped = metadata
+                            .get("notices")
+                            .and_then(Value::as_array)
+                            .map(|rows| rows.len())
+                            .unwrap_or(0);
+                        let base_message = if upgrading {
                             if replaced {
                                 "Upgraded to a better copy; previous owned files were retired."
                             } else {
@@ -1055,7 +1077,20 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
                         } else {
                             "Ready in your library"
                         };
-                        let imported = json!({"existing":false,"root":if import_root(config)?.1 {"library"} else {"test"},"files":paths});
+                        let message = if metadata_skipped > 0 {
+                            format!(
+                                "{base_message}. {metadata_skipped} automatic metadata step(s) were skipped; see import details."
+                            )
+                        } else {
+                            base_message.to_string()
+                        };
+                        let message = message.as_str();
+                        let imported = json!({
+                            "existing": false,
+                            "root": if import_root(config)?.1 {"library"} else {"test"},
+                            "files": paths,
+                            "metadata": metadata
+                        });
                         engine::transition(
                             conn,
                             id,

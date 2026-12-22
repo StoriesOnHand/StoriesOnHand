@@ -671,6 +671,76 @@ fn nzbget_version(config: &Value) -> Result<(), ()> {
         .ok_or(())
 }
 
+fn deluge_version(config: &Value) -> Result<(), ()> {
+    let cfg = config
+        .get("download_clients")
+        .and_then(|c| c.get("deluge"))
+        .ok_or(())?;
+    let url = trim_end(cfg.get("url").and_then(Value::as_str).ok_or(())?);
+    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
+    let response = client()
+        .post(&format!("{url}/json"))
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
+        .send_string(&json!({"method":"auth.login","params":[password],"id":1}).to_string())
+        .map_err(|_| ())?;
+    if response.status() != 200 {
+        return Err(());
+    }
+    let text = response.into_string().map_err(|_| ())?;
+    let data: Value = serde_json::from_str(&text).map_err(|_| ())?;
+    if data.get("result").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
+fn rtorrent_version(config: &Value) -> Result<(), ()> {
+    let cfg = config
+        .get("download_clients")
+        .and_then(|c| c.get("rtorrent"))
+        .ok_or(())?;
+    let base = trim_end(cfg.get("url").and_then(Value::as_str).ok_or(())?);
+    let endpoint = if base.ends_with("/RPC2") || base.ends_with("/rpc") {
+        base.to_string()
+    } else {
+        format!("{base}/RPC2")
+    };
+    let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodCall><methodName>system.client_version</methodName><params></params></methodCall>";
+    let mut request = client()
+        .post(&endpoint)
+        .set("Content-Type", "text/xml")
+        .set("Accept", "text/xml");
+    let username = cfg.get("username").and_then(Value::as_str).unwrap_or("");
+    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
+    if let Some(auth) = basic_auth(username, password) {
+        request = request.set("Authorization", &auth);
+    }
+    let response = request.send_string(body).map_err(|_| ())?;
+    if response.status() != 200 {
+        return Err(());
+    }
+    let text = response.into_string().map_err(|_| ())?;
+    let doc = roxmltree::Document::parse(&text).map_err(|_| ())?;
+    if doc
+        .descendants()
+        .any(|node| node.is_element() && node.tag_name().name() == "fault")
+    {
+        return Err(());
+    }
+    let version = doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "string")
+        .and_then(|node| node.text())
+        .unwrap_or("");
+    if version.is_empty() {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
 fn transmission_version(config: &Value) -> Result<(), ()> {
     let cfg = config
         .get("download_clients")
@@ -861,6 +931,22 @@ fn targets(config: &Value) -> Vec<Target> {
                 description: "Alternative torrent downloads; existing seeding is preserved.".into(),
             });
         }
+        if clients.contains_key("deluge") {
+            rows.push(Target {
+                id: "deluge",
+                name: "Deluge",
+                group: "Downloads",
+                description: "Alternative torrent downloads through the Deluge Web UI.".into(),
+            });
+        }
+        if clients.contains_key("rtorrent") {
+            rows.push(Target {
+                id: "rtorrent",
+                name: "rTorrent",
+                group: "Downloads",
+                description: "Alternative torrent downloads through rTorrent XML-RPC.".into(),
+            });
+        }
     }
     if config
         .get("indexer_connector")
@@ -905,6 +991,8 @@ fn check(config: &Value, target: &Target) -> Value {
         "nzbget" => nzbget_version(config).map(|_| "Connection verified.".to_string()),
         "qbittorrent" => qb_version(config).map(|_| "Connection verified.".to_string()),
         "transmission" => transmission_version(config).map(|_| "Connection verified.".to_string()),
+        "deluge" => deluge_version(config).map(|_| "Connection verified.".to_string()),
+        "rtorrent" => rtorrent_version(config).map(|_| "Connection verified.".to_string()),
         "prowlarr" => prowlarr_status(config).map(|_| "Connection verified.".to_string()),
         key => service_reachable(config, key),
     };

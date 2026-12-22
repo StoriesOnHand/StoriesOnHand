@@ -194,12 +194,13 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|e| format!("cannot start background workers: {e}"))?;
-    let application: Router = router(state);
+    let application: Router = router(state.clone());
+    let restart_notify = state.restart_notify.clone();
     let serve_result = axum::serve(
         listener,
         application.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(restart_notify))
         .await;
     workers.shutdown().await;
     serve_result.map_err(|e| e.to_string())?;
@@ -278,7 +279,7 @@ fn bootstrap_first_run(config_path: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(restart_notify: std::sync::Arc<tokio::sync::Notify>) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -290,9 +291,15 @@ async fn shutdown_signal() {
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
+    let restart = async {
+        restart_notify.notified().await;
+    };
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+        _ = restart => {
+            tracing::info!("in-app restart requested");
+        },
     }
     tracing::info!("shutdown signal received");
 }

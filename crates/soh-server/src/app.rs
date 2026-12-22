@@ -51,6 +51,7 @@ pub struct AppState {
     pub audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
     pub plex_pins: tokio::sync::Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
     pub oidc_flows: tokio::sync::Mutex<std::collections::HashMap<String, crate::oidc_routes::OidcFlow>>,
+    pub restart_notify: Arc<tokio::sync::Notify>,
     owner_override: std::sync::RwLock<soh_core::config::Owner>,
     setup_required_flag: std::sync::atomic::AtomicBool,
 }
@@ -115,6 +116,7 @@ impl AppState {
             audience_transport,
             plex_pins: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             oidc_flows: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            restart_notify: Arc::new(tokio::sync::Notify::new()),
             owner_override: std::sync::RwLock::new(owner_override),
             setup_required_flag,
         })
@@ -260,6 +262,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/media/sidecars",
             axum::routing::post(crate::metadata_routes::media_sidecars_write),
+        )
+        .route(
+            "/api/admin/import-metadata",
+            get(crate::metadata_routes::import_metadata_settings)
+                .post(crate::metadata_routes::save_import_metadata_settings),
+        )
+        .route(
+            "/api/admin/updates/install",
+            axum::routing::post(crate::update_routes::install),
+        )
+        .route(
+            "/api/admin/updates/restart",
+            axum::routing::post(crate::update_routes::restart),
         )
         .route(
             "/api/admin/readers",

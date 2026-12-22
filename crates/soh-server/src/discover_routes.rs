@@ -804,10 +804,24 @@ pub async fn people(
 pub async fn updates(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     if let Err(v) = principal(&state, &ctx).await {
         return v;
     }
+    let refresh = query
+        .get("refresh")
+        .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    if refresh {
+        let config = (*state.config).clone();
+        let db = state.db.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::update_routes::refresh_now(&config, &db);
+        })
+        .await;
+    }
+    let mut snapshot = None;
     if let Ok(conn) = state.db.read() {
         let saved: Option<String> = conn
             .query_row(
@@ -819,15 +833,18 @@ pub async fn updates(
             .ok()
             .flatten();
         if let Some(value) = saved.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
-            return Json(value).into_response();
+            snapshot = Some(value);
         }
     }
-    let installed = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| "development".into());
-    let state = soh_core::settings_ext::UpdateState::new(
-        installed,
-        json!({"channel":"latest","releases":[]}),
-    );
-    Json(state.snapshot()).into_response()
+    let snapshot = snapshot.unwrap_or_else(|| {
+        let installed = soh_core::updates::installed_version(&state.config.raw);
+        soh_core::settings_ext::UpdateState::new(
+            installed,
+            json!({"channel":"latest","releases":[]}),
+        )
+        .snapshot()
+    });
+    Json(crate::update_routes::decorate(snapshot, &state.config)).into_response()
 }
 
 pub async fn configure_plex_watchlist(

@@ -980,7 +980,7 @@ fn tick_updates(config: &Config, db: &Db) -> Result<String, String> {
     let manifest =
         soh_core::settings_ext::parse_update_response(status, encoding.as_deref(), &bytes)
             .map_err(|e| e.to_string())?;
-    let installed = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| "development".into());
+    let installed = soh_core::updates::installed_version(&config.raw);
     let mut state = soh_core::settings_ext::UpdateState::new(
         installed,
         json!({"channel":"latest","releases":[]}),

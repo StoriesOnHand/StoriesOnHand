@@ -410,3 +410,179 @@ async fn email_code_requires_configured_smtp() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body["message"].as_str().unwrap().contains("email server"));
 }
+
+#[tokio::test]
+async fn import_metadata_settings_round_trip_and_reject_invalid() {
+    let h = harness();
+    let (status, body) = send(&h, "GET", "/api/admin/import-metadata", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["settings"]["ebookTagging"], false);
+    assert_eq!(body["settings"]["mediaSidecars"], false);
+    assert_eq!(body["settings"]["sidecarKinds"], json!(["nfo", "plexmatch"]));
+    assert!(body["players"].as_array().unwrap().contains(&json!("plex")));
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/import-metadata",
+        Some(json!({"settings": {
+            "ebookTagging": true,
+            "ebookSidecar": false,
+            "mediaSidecars": true,
+            "players": ["Plex", "jellyfin"],
+            "sidecarKinds": ["nfo", "plexmatch"]
+        }})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["settings"]["players"], json!(["plex", "jellyfin"]));
+    assert_eq!(body["settings"]["ebookSidecar"], false);
+    let (_, saved) = send(&h, "GET", "/api/admin/import-metadata", None).await;
+    assert_eq!(saved["settings"]["ebookTagging"], true);
+    assert_eq!(saved["settings"]["players"], json!(["plex", "jellyfin"]));
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/import-metadata",
+        Some(json!({"mediaSidecars": true, "players": ["unknown"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["message"].as_str().unwrap().contains("media players"));
+}
+
+#[tokio::test]
+async fn update_check_now_fetches_and_reports_capabilities() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        let body = r#"{"channel":"latest","releases":[{"version":"9.0.0","date":"2026-01-01","severity":"normal","changes":["Fixture"]}]}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+    let h = harness_with(json!({
+        "updates": {"url": format!("http://{address}/updates.json"), "installedVersion": "1.0.0"}
+    }));
+    let (status, body) = send(&h, "GET", "/api/updates?refresh=1", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["installed"], "1.0.0");
+    assert_eq!(body["status"], "update");
+    assert_eq!(body["latest"], "9.0.0");
+    assert_eq!(body["capabilities"]["installSupported"], false);
+    assert!(body["capabilities"].get("container").is_some());
+    server.join().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_install_runs_configured_helper_and_restart_is_signalled() {
+    use std::os::unix::fs::PermissionsExt;
+    let helper_dir = tempfile::tempdir().unwrap();
+    let marker = helper_dir.path().join("installed.txt");
+    let script = helper_dir.path().join("update-helper.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s %s' \"$1\" \"$2\" > '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let h = harness_with(json!({
+        "updates": {
+            "installedVersion": "1.0.0",
+            "command": script,
+            "allowRestart": true
+        }
+    }));
+    let db = Db::open(h.dir.path().join("gather.sqlite3")).unwrap();
+    db.write(|conn| {
+        conn.execute(
+            "INSERT INTO engine_setting(key,value) VALUES('update-manifest',?)",
+            [json!({"channel":"latest","releases":[
+                {"version":"1.2.0","date":"2026-01-02","severity":"important","changes":["New"]},
+                {"version":"1.1.0","date":"2026-01-01","severity":"normal","changes":["Old"]}
+            ]})
+            .to_string()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/updates/install",
+        Some(json!({"version": "1.2.0"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["message"].as_str().unwrap().contains("Confirm"));
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/updates/install",
+        Some(json!({"confirm": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["installed"], "1.2.0");
+    assert_eq!(body["restartRequired"], true);
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        "install 1.2.0"
+    );
+    let install_state: String = db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key='update-install-state'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&install_state).unwrap()["installedVersion"],
+        "1.2.0"
+    );
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/updates/restart",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["message"].as_str().unwrap().contains("Confirm"));
+
+    let (status, body) = send(
+        &h,
+        "POST",
+        "/api/admin/updates/restart",
+        Some(json!({"confirm": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["restarting"], true);
+    let restart_state: String = db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key='update-restart-requested'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&restart_state).unwrap()["state"],
+        "restarting"
+    );
+}

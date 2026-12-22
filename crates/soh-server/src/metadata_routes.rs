@@ -335,6 +335,73 @@ pub async fn media_sidecars_write(
     }
 }
 
+/// `GET /api/admin/import-metadata`: automatic import-time metadata settings.
+pub async fn import_metadata_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || -> Response {
+        let Ok(conn) = db.read() else {
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
+        };
+        Json(json!({
+            "settings": soh_core::import_metadata::load(&conn),
+            "defaults": soh_core::import_metadata::defaults(),
+            "players": soh_core::import_metadata::PLAYERS,
+            "sidecarKinds": soh_core::import_metadata::SIDECAR_KINDS
+        }))
+        .into_response()
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `POST /api/admin/import-metadata` with the automatic metadata settings.
+pub async fn save_import_metadata_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let candidate = body.get("settings").unwrap_or(&body);
+    let settings = match soh_core::import_metadata::validate(candidate) {
+        Ok(settings) => settings,
+        Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
+    };
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || -> Response {
+        match db.write(|conn| {
+            conn.execute(
+                "INSERT INTO engine_setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                rusqlite::params![soh_core::import_metadata::SETTING_KEY, settings.to_string()],
+            )?;
+            Ok(())
+        }) {
+            Ok(()) => Json(json!({
+                "settings": settings,
+                "message": "Automatic import metadata settings saved. Existing files are not changed."
+            }))
+            .into_response(),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
 /// `GET /api/admin/metadata-refresh`: recent upstream metadata changes.
 pub async fn refresh_status(
     State(state): State<Arc<AppState>>,

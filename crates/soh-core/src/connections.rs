@@ -15,12 +15,14 @@ use crate::paths::{self, valid_url};
 /// External services that Stories on Hand connects to. Everything else
 /// (metadata providers, subtitles, reading, playback and notifications) is
 /// handled internally by the application.
-pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 8] = [
+pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 10] = [
     ("prowlarr", "Prowlarr", "Search", Some("api_key")),
     ("sabnzbd", "SABnzbd", "Downloads", Some("api_key")),
     ("nzbget", "NZBGet", "Downloads", Some("password")),
     ("qbittorrent", "qBittorrent", "Downloads", Some("password")),
     ("transmission", "Transmission", "Downloads", Some("password")),
+    ("deluge", "Deluge", "Downloads", Some("password")),
+    ("rtorrent", "rTorrent", "Downloads", Some("password")),
     ("plex", "Plex", "Accounts & libraries", Some("api_key")),
     ("emby", "Emby", "Accounts & libraries", Some("api_key")),
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
@@ -123,7 +125,7 @@ impl ConnectionSettings {
         let clone_map = |value: Option<&Value>| value.and_then(Value::as_object).cloned().unwrap_or_default();
         Ok(match key {
             "prowlarr" => clone_map(self.config.get("indexer_connector")),
-            "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" => clone_map(
+            "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent" => clone_map(
                 object(&self.config, "download_clients").and_then(|clients| clients.get(key)),
             ),
             "tmdb" => {
@@ -213,7 +215,7 @@ impl ConnectionSettings {
             if key == "grimmory" {
                 fields.insert("username".into(), get("username"));
             }
-            if matches!(key, "qbittorrent" | "transmission") {
+            if matches!(key, "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
                 fields.insert("username".into(), get("username"));
                 let client_root = self
                     .config
@@ -232,7 +234,7 @@ impl ConnectionSettings {
             if key == "nzbget" {
                 fields.insert("username".into(), get("username"));
             }
-            if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
+            if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
                 let (remote, local) = paths::defaults(&self.config);
                 fields.insert(
                     "remote_download_root".into(),
@@ -298,7 +300,7 @@ impl ConnectionSettings {
         if key == "speech" {
             allowed.push("model");
         }
-        if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
+        if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
             allowed.extend(["remote_download_root", "local_download_root"]);
         }
         if body.keys().any(|k| !allowed.contains(&k.as_str())) {
@@ -415,7 +417,7 @@ impl ConnectionSettings {
             }
             candidate.insert("username".into(), json!(trimmed));
         }
-        if key == "nzbget" {
+        if matches!(key, "nzbget" | "deluge" | "rtorrent") {
             let username = body_str("username")
                 .or_else(|| current_str("username"))
                 .unwrap_or("")
@@ -439,7 +441,7 @@ impl ConnectionSettings {
             candidate.insert("remote_download_root".into(), json!(remote));
             candidate.insert("local_download_root".into(), json!(local));
         }
-        if matches!(key, "qbittorrent" | "transmission") {
+        if matches!(key, "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
             let (remote_base, windows) = paths::remote_path(&validated_remote)?;
             let separator = if windows { '\\' } else { '/' };
             let default_save = format!(
@@ -653,7 +655,7 @@ impl ConnectionSettings {
         }
         if key == "prowlarr" {
             updated.insert("indexer_connector".into(), Value::Object(candidate));
-        } else if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission") {
+        } else if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
             let entry = updated
                 .entry("download_clients".to_string())
                 .or_insert_with(|| json!({}));
@@ -1322,6 +1324,58 @@ fn media_server_probe(
 // Probe dispatch
 // ---------------------------------------------------------------------------
 
+fn deluge_probe(url: &str, password: &str) -> Result<()> {
+    let reply = Request::new("POST", &format!("{url}/json"))
+        .json(json!({"method": "auth.login", "params": [password], "id": 1}))
+        .send()
+        .map_err(|_| service())?;
+    if reply.status != 200 {
+        return Err(service());
+    }
+    let data = reply.json()?;
+    if data.get("result").and_then(Value::as_bool) != Some(true) {
+        return Err(service());
+    }
+    Ok(())
+}
+
+fn rtorrent_probe(url: &str, username: &str, password: &str) -> Result<()> {
+    let endpoint = if url.ends_with("/RPC2") || url.ends_with("/rpc") {
+        url.to_string()
+    } else {
+        format!("{url}/RPC2")
+    };
+    let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodCall><methodName>system.client_version</methodName><params></params></methodCall>";
+    let mut request = agent()
+        .post(&endpoint)
+        .set("Content-Type", "text/xml")
+        .set("Accept", "text/xml");
+    if let Some(auth) = basic_auth_header(username, password) {
+        request = request.set("Authorization", &auth);
+    }
+    let reply = request.send_string(body).map_err(|_| service())?;
+    if reply.status() != 200 {
+        return Err(service());
+    }
+    let text = reply.into_string().map_err(|_| service())?;
+    let doc = roxmltree::Document::parse(&text).map_err(|_| service())?;
+    if doc
+        .descendants()
+        .any(|node| node.is_element() && node.tag_name().name() == "fault")
+    {
+        return Err(service());
+    }
+    let version = doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "string")
+        .and_then(|node| node.text())
+        .unwrap_or("");
+    if version.is_empty() {
+        return Err(service());
+    }
+    Ok(())
+}
+
 fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value> {
     let text = |field: &str| value.get(field).and_then(Value::as_str).unwrap_or("");
     let url = text("url");
@@ -1391,6 +1445,14 @@ fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value>
             if data.get("result").is_none_or(Value::is_null) {
                 return Err(service());
             }
+            Ok(json!({}))
+        }
+        "deluge" => {
+            deluge_probe(url, text("password"))?;
+            Ok(json!({}))
+        }
+        "rtorrent" => {
+            rtorrent_probe(url, text("username"), text("password"))?;
             Ok(json!({}))
         }
         "transmission" => {
@@ -1657,7 +1719,7 @@ mod tests {
         assert!(describe.iter().all(|row| row["id"] != "tmdb"));
         assert!(describe.iter().all(|row| row["id"] != "kavita"));
         let ids: Vec<&str> = describe.iter().filter_map(|row| row["id"].as_str()).collect();
-        assert_eq!(ids, ["prowlarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "plex", "emby", "jellyfin"]);
+        assert_eq!(ids, ["prowlarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "rtorrent", "plex", "emby", "jellyfin"]);
     }
 
     #[test]

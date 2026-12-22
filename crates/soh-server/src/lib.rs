@@ -43,3 +43,4 @@ pub mod oidc_routes;
 pub mod audiobookshelf_routes;
 pub mod site_extra_routes;
 pub mod indexer_routes;
+pub mod update_routes;

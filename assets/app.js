@@ -169,10 +169,37 @@ async function checkUpdates(refresh=false,poll=0) {
 }
 function paintUpdatesPanel() {
   const panel=$('#updates-panel');if(!panel)return;
-  const info=state.updateInfo||{},changes=info.changes||[],history=info.history||[];
+  const info=state.updateInfo||{},changes=info.changes||[],history=info.history||[],caps=info.capabilities||{},admin=!!state.user?.admin;
   const notes=rows=>rows.map(row=>`<article class="release-note"><h3>${escape(row.version)} <small>${escape(row.date)}</small></h3>${row.severity!=='normal'?`<span class="release-importance">${row.severity==='security'?'Security fixes':'Important fixes'}</span>`:''}<ul>${row.changes.map(change=>`<li>${escape(change)}</li>`).join('')}</ul></article>`).join('');
-  panel.innerHTML=`<section class="setup-panel"><div class="panel-body update-summary" data-update-status="${escape(info.status||'unknown')}" data-update-severity="${escape(info.severity||'')}"><div><span class="update-status-label"><span class="update-dot" aria-hidden="true"></span>${escape(updateLabel(info))}</span><p>Installed <strong>${escape(appVersionText())}</strong>${info.latest?` · Latest <strong>${escape(info.latest)}</strong>`:''}</p><small class="subtle">${info.checkedAt?'Last checked '+escape(new Date(info.checkedAt).toLocaleString()):'Release checks run quietly in the background.'}${info.checkFailed?' The last check failed; any known update is kept visible.':''}</small></div><button id="check-updates" type="button" class="secondary" ${info.checking?'disabled':''}>${info.checking?'Checking…':'Check now'}</button></div></section>${changes.length?`<section class="updates-notes"><h2>Changes since your version</h2>${notes(changes)}</section>`:''}${history.length?`<section class="updates-notes"><h2>What’s new in this version</h2>${notes(history.slice(0,1))}${history.length>1?`<details class="release-history"><summary>Earlier releases</summary>${notes(history.slice(1))}</details>`:''}</section>`:''}<p class="subtle update-instructions">${state.user.admin?'To install an update, pull the latest image and recreate this stack in your container manager. Keep your existing folders and settings.':'Your administrator installs application updates.'} <a href="/help#version-and-updates" target="_blank" rel="noopener">Update guide ↗</a></p>`;
+  const canInstall=admin&&info.status==='update'&&caps.installSupported&&!info.checking;
+  const canRestart=admin&&caps.restartSupported;
+  const installed=info.installComplete;
+  const actions=`<div class="update-actions">${canInstall?`<button id="install-update" type="button" class="secondary">Install ${escape(info.latest)}</button>`:''}${canRestart?`<button id="restart-app" type="button" class="secondary">Restart app</button>`:''}<button id="check-updates" type="button" class="secondary" ${info.checking?'disabled':''}>${info.checking?'Checking…':'Check now'}</button></div>`;
+  const guide=admin
+    ? (installed?`Update ${escape(installed.installed)} was installed. Restart Stories on Hand to finish switching to it.`
+      :caps.installSupported?'In-app installation uses the update helper configured by this deployment. You will be asked to confirm before anything is installed or restarted.'
+      :caps.container?'This container cannot modify its own files. Pull the latest image and recreate this stack in your container manager, or configure an approved update helper.'
+      :'In-app installation is not configured. Pull the latest image or configure an approved update helper, then restart with your service manager.')
+    :'Your administrator installs application updates.';
+  panel.innerHTML=`<section class="setup-panel"><div class="panel-body update-summary" data-update-status="${escape(info.status||'unknown')}" data-update-severity="${escape(info.severity||'')}"><div><span class="update-status-label"><span class="update-dot" aria-hidden="true"></span>${escape(updateLabel(info))}</span><p>Installed <strong>${escape(appVersionText())}</strong>${info.latest?` · Latest <strong>${escape(info.latest)}</strong>`:''}</p><small class="subtle">${info.checkedAt?'Last checked '+escape(new Date(info.checkedAt).toLocaleString()):'Release checks run quietly in the background.'}${info.checkFailed?' The last check failed; any known update is kept visible.':''}</small></div>${actions}</div></section>${changes.length?`<section class="updates-notes"><h2>Changes since your version</h2>${notes(changes)}</section>`:''}${history.length?`<section class="updates-notes"><h2>What’s new in this version</h2>${notes(history.slice(0,1))}${history.length>1?`<details class="release-history"><summary>Earlier releases</summary>${notes(history.slice(1))}</details>`:''}</section>`:''}<p class="subtle update-instructions">${guide} <a href="/help#version-and-updates" target="_blank" rel="noopener">Update guide ↗</a></p>`;
   $('#check-updates').addEventListener('click',()=>checkUpdates(true));
+  $('#install-update')?.addEventListener('click',installUpdate);
+  $('#restart-app')?.addEventListener('click',restartApp);
+}
+async function installUpdate() {
+  const info=state.updateInfo||{};
+  if(!window.confirm(`Install Stories on Hand ${info.latest||'update'}? Existing data and settings are kept.`))return;
+  const button=$('#install-update');if(button)button.disabled=true;
+  try {
+    const result=await api('/api/admin/updates/install',{method:'POST',body:{confirm:true,version:info.latest}});
+    toast(result.message);state.updateInfo={...info,installComplete:result};paintUpdatesPanel();
+  } catch(error) { toast(error.message); paintUpdatesPanel(); }
+}
+async function restartApp() {
+  if(!window.confirm('Restart Stories on Hand now? Downloads and background jobs resume after it starts.'))return;
+  const button=$('#restart-app');if(button)button.disabled=true;
+  try { const result=await api('/api/admin/updates/restart',{method:'POST',body:{confirm:true}}); toast(result.message); }
+  catch(error) { toast(error.message); if(button)button.disabled=false; }
 }
 function updatesPage(main) {
   main.innerHTML=settingsPage('Version & updates','Release status and changes for Stories on Hand.','<div id="updates-panel" aria-live="polite"></div>');

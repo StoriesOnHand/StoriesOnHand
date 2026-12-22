@@ -319,8 +319,8 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
     )?);
     out["torrentClient"] = json!(client(
         "torrentClient",
-        &["", "qbittorrent", "transmission"],
-        "Choose qBittorrent, Transmission or automatic for torrent downloads."
+        &["", "qbittorrent", "transmission", "deluge", "rtorrent"],
+        "Choose qBittorrent, Transmission, Deluge, rTorrent or automatic for torrent downloads."
     )?);
     Ok(out)
 }
@@ -360,19 +360,24 @@ pub fn torrent_client(config: &Value, controls: &Value) -> Option<&'static str> 
         .get("torrentClient")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if matches!(preferred, "qbittorrent" | "transmission")
+    if matches!(preferred, "qbittorrent" | "transmission" | "deluge" | "rtorrent")
         && client_configured_key(config, preferred)
     {
-        return Some(if preferred == "transmission" {
-            "transmission"
-        } else {
-            "qbittorrent"
+        return Some(match preferred {
+            "transmission" => "transmission",
+            "deluge" => "deluge",
+            "rtorrent" => "rtorrent",
+            _ => "qbittorrent",
         });
     }
     if client_configured_key(config, "qbittorrent") {
         Some("qbittorrent")
     } else if client_configured_key(config, "transmission") {
         Some("transmission")
+    } else if client_configured_key(config, "deluge") {
+        Some("deluge")
+    } else if client_configured_key(config, "rtorrent") {
+        Some("rtorrent")
     } else {
         None
     }
@@ -513,6 +518,527 @@ fn transmission_call(cfg: &Value, method: &str, arguments: Value) -> ServiceResu
     ))
 }
 
+// ---------------------------------------------------------------------------
+// Deluge Web UI (JSON-RPC) and rTorrent (XML-RPC) transports.
+// ---------------------------------------------------------------------------
+
+struct DelugeSession {
+    base: String,
+    cookie: String,
+    next_id: u64,
+}
+
+fn deluge_login(cfg: &Value) -> ServiceResult<DelugeSession> {
+    let base = base(cfg)?.to_string();
+    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
+    let payload = json!({"method": "auth.login", "params": [password], "id": 1});
+    let response = agent(15)
+        .post(&format!("{base}/json"))
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
+        .send_string(&payload.to_string())
+        .map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "Deluge could not be reached. The selected release will be retried.".into(),
+            )
+        })?;
+    if response.status() != 200 {
+        return Err(ServiceError::DownloadClientUnavailable(format!(
+            "Deluge returned HTTP {}.",
+            response.status()
+        )));
+    }
+    let cookie = response
+        .headers_names()
+        .into_iter()
+        .filter(|name| name.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|name| response.header(&name).map(str::to_string))
+        .flat_map(|value| {
+            value
+                .split(';')
+                .next()
+                .map(|pair| pair.trim().to_string())
+                .into_iter()
+                .collect::<Vec<_>>()
+        })
+        .find(|pair| pair.starts_with("_session_id="))
+        .ok_or_else(|| {
+            ServiceError::Rejected("Deluge did not return a Web UI session.".into())
+        })?;
+    let text = response.into_string().map_err(|_| {
+        ServiceError::DownloadClientUnavailable("Deluge did not return a readable response.".into())
+    })?;
+    let data: Value = serde_json::from_str(&text).map_err(|_| {
+        ServiceError::Rejected("Deluge returned an unexpected response.".into())
+    })?;
+    if data.get("result").and_then(Value::as_bool) != Some(true) {
+        return Err(ServiceError::Rejected(
+            "Deluge did not accept its saved sign-in.".into(),
+        ));
+    }
+    Ok(DelugeSession {
+        base,
+        cookie,
+        next_id: 2,
+    })
+}
+
+impl DelugeSession {
+    fn rpc(&mut self, method: &str, params: Value) -> ServiceResult<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let payload = json!({"method": method, "params": params, "id": id});
+        let response = agent(15)
+            .post(&format!("{}/json", self.base))
+            .set("Cookie", &self.cookie)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .send_string(&payload.to_string())
+            .map_err(|_| {
+                ServiceError::DownloadClientUnavailable(
+                    "Deluge could not be reached. The selected release will be retried.".into(),
+                )
+            })?;
+        if response.status() != 200 {
+            return Err(ServiceError::DownloadClientUnavailable(format!(
+                "Deluge returned HTTP {}.",
+                response.status()
+            )));
+        }
+        let text = response.into_string().map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "Deluge did not return a readable response.".into(),
+            )
+        })?;
+        let data: Value = serde_json::from_str(&text).map_err(|_| {
+            ServiceError::Rejected("Deluge returned an unexpected response.".into())
+        })?;
+        if let Some(error) = data.get("error").filter(|error| !error.is_null()) {
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Deluge did not accept this request.");
+            return Err(ServiceError::Rejected(message.to_string()));
+        }
+        Ok(data.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    fn connect(&mut self) -> ServiceResult<()> {
+        let hosts = self.rpc("web.get_hosts", json!([]))?;
+        let host_id = hosts
+            .as_array()
+            .and_then(|rows| rows.first())
+            .and_then(|row| {
+                row.as_array()
+                    .and_then(|columns| columns.first())
+                    .and_then(Value::as_str)
+                    .or_else(|| row.get("id").and_then(Value::as_str))
+            })
+            .ok_or_else(|| {
+                ServiceError::Rejected("Deluge Web UI has no configured daemon host.".into())
+            })?;
+        let connected = self.rpc("web.connected", json!([]))?;
+        if connected.as_bool() != Some(true) {
+            self.rpc("web.connect", json!([host_id]))?;
+        }
+        Ok(())
+    }
+}
+
+fn hash_ok(id: &str) -> bool {
+    id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn magnet_info_hash(url: &str) -> Option<String> {
+    for part in url.split(['?', '&']) {
+        let Some(rest) = part.strip_prefix("xt=urn:btih:") else {
+            continue;
+        };
+        let raw = rest.split('&').next().unwrap_or(rest);
+        if raw.len() == 40 && raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Some(raw.to_ascii_lowercase());
+        }
+        if raw.len() == 32 {
+            let mut bits: u32 = 0;
+            let mut count = 0;
+            let mut bytes = Vec::new();
+            let mut valid = true;
+            for ch in raw.to_ascii_uppercase().chars() {
+                let value = match ch {
+                    'A'..='Z' => ch as u32 - 'A' as u32,
+                    '2'..='7' => 26 + (ch as u32 - '2' as u32),
+                    _ => {
+                        valid = false;
+                        break;
+                    }
+                };
+                bits = (bits << 5) | value;
+                count += 5;
+                if count >= 8 {
+                    count -= 8;
+                    bytes.push(((bits >> count) & 0xff) as u8);
+                }
+            }
+            if valid && bytes.len() == 20 {
+                return Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect());
+            }
+        }
+    }
+    None
+}
+
+fn rtorrent_command_arg(value: &str) -> String {
+    format!(
+        "\"{}\"",
+        value.replace('\\', "\\\\").replace('"', "\\\"")
+    )
+}
+
+fn rtorrent_endpoint(cfg: &Value) -> ServiceResult<String> {
+    let base = base(cfg)?;
+    if base.ends_with("/RPC2") || base.ends_with("/rpc") {
+        Ok(base.to_string())
+    } else {
+        Ok(format!("{base}/RPC2"))
+    }
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn xml_value_inner(value: &Value) -> String {
+    match value {
+        Value::String(text) => format!("<string>{}</string>", xml_escape(text)),
+        Value::Bool(flag) => format!(
+            "<boolean>{}</boolean>",
+            if *flag { 1 } else { 0 }
+        ),
+        Value::Number(number) => format!("<i8>{}</i8>", number.as_i64().unwrap_or(0)),
+        Value::Null => "<nil/>".to_string(),
+        Value::Array(rows) => {
+            let encoded: String = rows
+                .iter()
+                .map(|row| format!("<value>{}</value>", xml_value_inner(row)))
+                .collect();
+            format!("<array><data>{encoded}</data></array>")
+        }
+        Value::Object(map) => {
+            let mut members = String::new();
+            for (key, item) in map {
+                members.push_str(&format!(
+                    "<member><name>{}</name><value>{}</value></member>",
+                    xml_escape(key),
+                    xml_value_inner(item)
+                ));
+            }
+            format!("<struct>{members}</struct>")
+        }
+    }
+}
+
+fn xml_param(value: &Value) -> String {
+    format!("<param><value>{}</value></param>", xml_value_inner(value))
+}
+
+fn xml_node_value(node: roxmltree::Node<'_, '_>) -> Value {
+    let Some(child) = node.children().find(|child| child.is_element()) else {
+        return Value::Null;
+    };
+    match child.tag_name().name() {
+        "string" | "date" | "base64" => {
+            Value::String(child.text().unwrap_or("").to_string())
+        }
+        "i4" | "i8" | "int" => child
+            .text()
+            .unwrap_or("0")
+            .parse::<i64>()
+            .map(Value::from)
+            .unwrap_or(Value::Null),
+        "double" => child
+            .text()
+            .unwrap_or("0")
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+        "boolean" => Value::Bool(matches!(child.text().unwrap_or(""), "1" | "true")),
+        "nil" => Value::Null,
+        "array" => {
+            let rows = child
+                .children()
+                .find(|node| node.is_element() && node.tag_name().name() == "data")
+                .map(|data| {
+                    data.children()
+                        .filter(|node| node.is_element() && node.tag_name().name() == "value")
+                        .map(|value| xml_node_value(value))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Value::Array(rows)
+        }
+        "struct" => {
+            let mut map = serde_json::Map::new();
+            for member in child.children().filter(|node| node.is_element()) {
+                let name = member
+                    .children()
+                    .find(|node| node.is_element() && node.tag_name().name() == "name")
+                    .and_then(|node| node.text())
+                    .unwrap_or("");
+                if let Some(value) = member
+                    .children()
+                    .find(|node| node.is_element() && node.tag_name().name() == "value")
+                {
+                    map.insert(name.to_string(), xml_node_value(value));
+                }
+            }
+            Value::Object(map)
+        }
+        _ => Value::String(child.text().unwrap_or("").to_string()),
+    }
+}
+
+fn rtorrent_call(cfg: &Value, method: &str, params: &[Value]) -> ServiceResult<Value> {
+    let url = rtorrent_endpoint(cfg)?;
+    let params_xml: String = params.iter().map(xml_param).collect();
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodCall><methodName>{}</methodName><params>{params_xml}</params></methodCall>",
+        xml_escape(method)
+    );
+    let mut request = agent(15)
+        .post(&url)
+        .set("Content-Type", "text/xml")
+        .set("Accept", "text/xml");
+    if let Some(auth) = basic_auth(cfg) {
+        request = request.set("Authorization", &auth);
+    }
+    let response = request.send_string(&body).map_err(|_| {
+        ServiceError::DownloadClientUnavailable(
+            "rTorrent could not be reached. The selected release will be retried.".into(),
+        )
+    })?;
+    if response.status() != 200 {
+        return Err(ServiceError::DownloadClientUnavailable(format!(
+            "rTorrent returned HTTP {}.",
+            response.status()
+        )));
+    }
+    let text = response.into_string().map_err(|_| {
+        ServiceError::DownloadClientUnavailable("rTorrent did not return a readable response.".into())
+    })?;
+    let doc = roxmltree::Document::parse(&text).map_err(|_| {
+        ServiceError::Rejected("rTorrent returned an unexpected response.".into())
+    })?;
+    if doc
+        .descendants()
+        .any(|node| node.is_element() && node.tag_name().name() == "fault")
+    {
+        let message = doc
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "faultString")
+            .and_then(|node| node.text())
+            .unwrap_or("rTorrent did not accept this request.");
+        return Err(ServiceError::Rejected(message.to_string()));
+    }
+    let value = doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "value")
+        .map(xml_node_value)
+        .unwrap_or(Value::Null);
+    Ok(value)
+}
+
+fn rtorrent_text(cfg: &Value, method: &str, hash: &str) -> ServiceResult<String> {
+    rtorrent_call(cfg, method, &[json!(hash)]).map(|value| match value {
+        Value::String(text) => text,
+        other => other.to_string(),
+    })
+}
+
+fn rtorrent_number(cfg: &Value, method: &str, hash: &str) -> ServiceResult<i64> {
+    rtorrent_call(cfg, method, &[json!(hash)])
+        .map(|value| value.as_i64().unwrap_or(0))
+}
+
+fn deluge_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
+    let mut session = deluge_login(cfg)?;
+    session.connect()?;
+    let fields = json!([
+        "hash", "name", "state", "progress", "total_size", "total_wanted", "eta",
+        "download_location", "label", "message"
+    ]);
+    let result = session.rpc("web.update_ui", json!([fields, {}]))?;
+    let torrents = result
+        .get("torrents")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let save = cfg
+        .get("save_path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_end_matches('/');
+    let mut out = Vec::new();
+    for (key, row) in torrents {
+        let hash = row
+            .get("hash")
+            .and_then(Value::as_str)
+            .unwrap_or(key.as_str())
+            .to_ascii_lowercase();
+        if !hash_ok(&hash) {
+            continue;
+        }
+        let label = row
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let dir = row
+            .get("download_location")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_end_matches('/');
+        let labeled = label
+            .split(',')
+            .map(str::trim)
+            .any(|part| part.starts_with("gather-"));
+        let owned = labeled || (!save.is_empty() && dir == save);
+        if !owned {
+            continue;
+        }
+        let progress = row
+            .get("progress")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0)
+            .round();
+        let state_raw = row
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("Downloading")
+            .to_ascii_lowercase();
+        let status = if state_raw.contains("seed") || state_raw.contains("finish") {
+            "seeding"
+        } else if state_raw.contains("pause") || state_raw.contains("stop") {
+            "stopped"
+        } else if state_raw.contains("err") {
+            "failed"
+        } else if state_raw.contains("check") {
+            "checking"
+        } else {
+            "downloading"
+        };
+        let total = row.get("total_size").and_then(Value::as_f64).unwrap_or(0.0);
+        let wanted = row
+            .get("total_wanted")
+            .and_then(Value::as_f64)
+            .unwrap_or(total);
+        let remaining = (total - wanted).max(0.0);
+        out.push(json!({
+            "client": "deluge",
+            "id": hash,
+            "hash": hash,
+            "name": row.get("name").cloned().unwrap_or(Value::Null),
+            "status": status,
+            "progress": progress,
+            "sizeBytes": total.round() as i64,
+            "remainingBytes": remaining.round() as i64,
+            "eta": row.get("eta").and_then(Value::as_i64).filter(|v| *v > 0 && *v < 8_640_000).map(Value::from).unwrap_or(Value::Null),
+            "category": row.get("download_location").cloned().unwrap_or(Value::Null),
+            "labels": if label.is_empty() { json!([]) } else { json!([label]) }
+        }));
+    }
+    Ok(out)
+}
+
+fn rtorrent_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
+    let rows = rtorrent_call(
+        cfg,
+        "d.multicall2",
+        &[
+            json!(""),
+            json!("main"),
+            json!("d.hash="),
+            json!("d.name="),
+            json!("d.complete="),
+            json!("d.size_bytes="),
+            json!("d.left_bytes="),
+            json!("d.down.rate="),
+            json!("d.state="),
+            json!("d.directory="),
+            json!("d.custom1="),
+        ],
+    )?;
+    let save = cfg
+        .get("save_path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_end_matches('/');
+    let mut out = Vec::new();
+    for row in rows.as_array().into_iter().flatten() {
+        let Some(columns) = row.as_array() else {
+            continue;
+        };
+        let text = |index: usize| -> String {
+            columns
+                .get(index)
+                .map(|value| match value {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default()
+        };
+        let hash = text(0).to_ascii_lowercase();
+        if !hash_ok(&hash) {
+            continue;
+        }
+        let label = text(8);
+        let dir = text(7);
+        let owned = label.split(',').any(|part| part.trim().starts_with("gather-"))
+            || (!save.is_empty() && dir.trim_end_matches('/') == save);
+        if !owned {
+            continue;
+        }
+        let complete = columns.get(2).and_then(Value::as_i64).unwrap_or(0) != 0;
+        let size = columns.get(3).and_then(Value::as_i64).unwrap_or(0).max(0);
+        let left = columns.get(4).and_then(Value::as_i64).unwrap_or(size).max(0);
+        let running = columns.get(6).and_then(Value::as_i64).unwrap_or(0) != 0;
+        let progress = if size > 0 {
+            (((size - left) as f64 / size as f64) * 100.0).clamp(0.0, 100.0).round()
+        } else if complete {
+            100.0
+        } else {
+            0.0
+        };
+        let status = if complete {
+            "seeding"
+        } else if !running {
+            "stopped"
+        } else {
+            "downloading"
+        };
+        out.push(json!({
+            "client": "rtorrent",
+            "id": hash,
+            "hash": hash,
+            "name": columns.get(1).cloned().unwrap_or(Value::Null),
+            "status": status,
+            "progress": progress,
+            "sizeBytes": size,
+            "remainingBytes": left,
+            "eta": Value::Null,
+            "category": columns.get(7).cloned().unwrap_or(Value::Null),
+            "labels": if label.is_empty() { json!([]) } else { json!([label]) }
+        }));
+    }
+    Ok(out)
+}
+
 pub fn download_controls(conn: &rusqlite::Connection) -> Value {
     let raw: Option<String> = conn
         .query_row(
@@ -561,7 +1087,7 @@ pub fn submit_with_controls(
     if protocol == "torrent" {
         let Some(client) = torrent_client(config, controls) else {
             return Err(ServiceError::DownloadClientUnavailable(
-                "qBittorrent and Transmission are not connected. The selected release will be retried.".into(),
+                "Torrent clients (qBittorrent, Transmission, Deluge, rTorrent) are not connected. The selected release will be retried.".into(),
             ));
         };
         let url = release.get("url").and_then(Value::as_str).unwrap_or("");
@@ -604,6 +1130,55 @@ pub fn submit_with_controls(
                 ));
             };
             return Ok(format!("transmission:{id}"));
+        }
+        if client == "deluge" {
+            let cfg = &config["download_clients"]["deluge"];
+            let mut session = deluge_login(cfg)?;
+            session.connect()?;
+            let mut options = json!({
+                "add_paused": start_paused,
+                "label": format!("gather-{job_id}")
+            });
+            let save = cfg.get("save_path").and_then(Value::as_str).unwrap_or("");
+            if !save.is_empty() {
+                options["download_location"] = json!(save);
+            }
+            let added = session.rpc("core.add_torrent_magnet", json!([url, options]))?;
+            let hash = added
+                .as_str()
+                .map(str::to_ascii_lowercase)
+                .filter(|hash| hash_ok(hash))
+                .ok_or_else(|| {
+                    ServiceError::SubmissionUncertain(
+                        "Deluge did not confirm one job identity.".into(),
+                    )
+                })?;
+            return Ok(format!("deluge:{hash}"));
+        }
+        if client == "rtorrent" {
+            let cfg = &config["download_clients"]["rtorrent"];
+            let hash = magnet_info_hash(url)
+                .ok_or_else(|| {
+                    ServiceError::Rejected(
+                        "rTorrent requires a magnet link with a supported info hash.".into(),
+                    )
+                })?
+                .to_ascii_uppercase();
+            let mut params = vec![json!(""), json!(url)];
+            let save = cfg.get("save_path").and_then(Value::as_str).unwrap_or("");
+            if !save.is_empty() {
+                params.push(json!(format!(
+                    "d.directory.set={}",
+                    rtorrent_command_arg(save)
+                )));
+            }
+            params.push(json!(format!(
+                "d.custom1.set={}",
+                rtorrent_command_arg(&format!("gather-{job_id}"))
+            )));
+            let method = if start_paused { "load.normal" } else { "load.start" };
+            rtorrent_call(cfg, method, &params)?;
+            return Ok(format!("rtorrent:{hash}"));
         }
         let cfg = &config["download_clients"]["qbittorrent"];
         if !cfg
@@ -850,6 +1425,32 @@ pub fn cleanup(config: &Value, identity: &str) -> ServiceResult<()> {
         )?;
         return Ok(());
     }
+    if client == "deluge" {
+        let cfg = &config["download_clients"]["deluge"];
+        let hash = id.to_ascii_lowercase();
+        if !hash_ok(&hash) {
+            return Err(ServiceError::Rejected(
+                "Deluge returned an invalid job identity.".into(),
+            ));
+        }
+        let mut session = deluge_login(cfg)?;
+        session.connect()?;
+        session.rpc("core.remove_torrent", json!([hash, true]))?;
+        return Ok(());
+    }
+    if client == "rtorrent" {
+        let cfg = &config["download_clients"]["rtorrent"];
+        let hash = id.to_ascii_uppercase();
+        if !hash_ok(&hash) {
+            return Err(ServiceError::Rejected(
+                "rTorrent returned an invalid job identity.".into(),
+            ));
+        }
+        // d.erase removes the session entry without deleting the downloaded
+        // files; library cleanup handles owned files itself.
+        rtorrent_call(cfg, "d.erase", &[json!(hash)])?;
+        return Ok(());
+    }
     if client == "sabnzbd" {
         let cfg = &config["download_clients"]["sabnzbd"];
         let url = base(cfg)?;
@@ -1074,6 +1675,123 @@ pub fn progress(config: &Value, identity: &str) -> ServiceResult<Value> {
             "progress": (progress * 100.0).round(),
             "eta_seconds": slot.get("eta").and_then(Value::as_i64).filter(|v| *v > 0 && *v < 8_640_000).map(Value::from).unwrap_or(Value::Null),
             "message": "Downloading in Transmission"
+        }));
+    }
+    if client == "deluge" {
+        let cfg = &config["download_clients"]["deluge"];
+        let hash = id.to_ascii_lowercase();
+        if !hash_ok(&hash) {
+            return Err(ServiceError::Rejected(
+                "Deluge returned an invalid job identity.".into(),
+            ));
+        }
+        let mut session = deluge_login(cfg)?;
+        session.connect()?;
+        let fields = json!([
+            "hash", "name", "state", "progress", "total_size", "total_wanted", "eta",
+            "download_location", "message"
+        ]);
+        let result = session.rpc("web.update_ui", json!([fields, {}]))?;
+        let row = result
+            .get("torrents")
+            .and_then(Value::as_object)
+            .and_then(|torrents| {
+                torrents
+                    .get(&hash)
+                    .or_else(|| torrents.iter().find(|(key, _)| key.eq_ignore_ascii_case(&hash)).map(|(_, value)| value))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                ServiceError::DownloadNotPresent(
+                    "Deluge did not return the tracked torrent.".into(),
+                )
+            })?;
+        let state_raw = row
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("Downloading")
+            .to_ascii_lowercase();
+        if state_raw.contains("err") {
+            return Ok(json!({
+                "state": "blocked",
+                "progress": 0,
+                "message": "Deluge reports an error. Fix it in the client, then retry import."
+            }));
+        }
+        let progress = row
+            .get("progress")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0)
+            .round();
+        if progress >= 100.0 && (state_raw.contains("seed") || state_raw.contains("finish")) {
+            let dir = row
+                .get("download_location")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim_end_matches('/');
+            let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+            let path = if dir.is_empty() || name.is_empty() {
+                Value::Null
+            } else {
+                json!(format!("{dir}/{name}"))
+            };
+            return Ok(json!({
+                "state": "importing",
+                "progress": 100,
+                "path": path,
+                "message": "Checking downloaded files"
+            }));
+        }
+        return Ok(json!({
+            "state": "downloading",
+            "progress": progress,
+            "eta_seconds": row.get("eta").and_then(Value::as_i64).filter(|v| *v > 0 && *v < 8_640_000).map(Value::from).unwrap_or(Value::Null),
+            "message": "Downloading in Deluge"
+        }));
+    }
+    if client == "rtorrent" {
+        let cfg = &config["download_clients"]["rtorrent"];
+        let hash = id.to_ascii_uppercase();
+        if !hash_ok(&hash) {
+            return Err(ServiceError::Rejected(
+                "rTorrent returned an invalid job identity.".into(),
+            ));
+        }
+        let name = rtorrent_text(cfg, "d.name", &hash).map_err(|error| match error {
+            ServiceError::Rejected(_) => ServiceError::DownloadNotPresent(
+                "rTorrent did not return the tracked torrent.".into(),
+            ),
+            other => other,
+        })?;
+        let complete = rtorrent_number(cfg, "d.complete", &hash)? != 0;
+        let size = rtorrent_number(cfg, "d.size_bytes", &hash)?.max(0);
+        let left = rtorrent_number(cfg, "d.left_bytes", &hash)?.max(0);
+        let state = rtorrent_number(cfg, "d.state", &hash)?;
+        let dir = rtorrent_text(cfg, "d.directory", &hash)?;
+        if complete && left == 0 {
+            let path = if dir.is_empty() || name.is_empty() {
+                Value::Null
+            } else {
+                json!(format!("{}/{}", dir.trim_end_matches('/'), name))
+            };
+            return Ok(json!({
+                "state": "importing",
+                "progress": 100,
+                "path": path,
+                "message": "Checking downloaded files"
+            }));
+        }
+        let progress = if size > 0 {
+            (((size - left) as f64 / size as f64) * 100.0).clamp(0.0, 100.0).round()
+        } else {
+            0.0
+        };
+        return Ok(json!({
+            "state": "downloading",
+            "progress": progress,
+            "eta_seconds": Value::Null,
+            "message": if state == 0 { "Paused in rTorrent" } else { "Downloading in rTorrent" }
         }));
     }
     if client == "sabnzbd" {
@@ -1401,6 +2119,34 @@ pub fn queue(config: &Value) -> Value {
     } else {
         clients.insert("transmission".into(), json!({"ok": false, "message": "Transmission is not connected."}));
     }
+    let deluge = config.pointer("/download_clients/deluge");
+    if client_configured(deluge) {
+        match deluge_owned_queue(deluge.unwrap()) {
+            Ok(rows) => {
+                items.extend(rows);
+                clients.insert("deluge".into(), json!({"ok": true}));
+            }
+            Err(error) => {
+                clients.insert("deluge".into(), json!({"ok": false, "message": error.to_string()}));
+            }
+        }
+    } else {
+        clients.insert("deluge".into(), json!({"ok": false, "message": "Deluge is not connected."}));
+    }
+    let rtorrent = config.pointer("/download_clients/rtorrent");
+    if client_configured(rtorrent) {
+        match rtorrent_owned_queue(rtorrent.unwrap()) {
+            Ok(rows) => {
+                items.extend(rows);
+                clients.insert("rtorrent".into(), json!({"ok": true}));
+            }
+            Err(error) => {
+                clients.insert("rtorrent".into(), json!({"ok": false, "message": error.to_string()}));
+            }
+        }
+    } else {
+        clients.insert("rtorrent".into(), json!({"ok": false, "message": "rTorrent is not connected."}));
+    }
     json!({"items": items, "clients": clients})
 }
 
@@ -1463,6 +2209,45 @@ pub fn queue_action(
             ),
         };
         transmission_call(cfg, method, arguments)?;
+        return Ok(());
+    }
+    if client == "deluge" {
+        let cfg = config
+            .pointer("/download_clients/deluge")
+            .filter(|_| client_configured_key(config, "deluge"))
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable("Deluge is not connected.".into())
+            })?;
+        let hash = id.to_ascii_lowercase();
+        if !hash_ok(&hash) {
+            return Err(ServiceError::Rejected("Unknown download job.".into()));
+        }
+        let mut session = deluge_login(cfg)?;
+        session.connect()?;
+        match action {
+            "pause" => session.rpc("core.pause_torrent", json!([[hash]]))?,
+            "resume" => session.rpc("core.resume_torrent", json!([[hash]]))?,
+            _ => session.rpc("core.remove_torrent", json!([hash, true]))?,
+        };
+        return Ok(());
+    }
+    if client == "rtorrent" {
+        let cfg = config
+            .pointer("/download_clients/rtorrent")
+            .filter(|_| client_configured_key(config, "rtorrent"))
+            .ok_or_else(|| {
+                ServiceError::DownloadClientUnavailable("rTorrent is not connected.".into())
+            })?;
+        let hash = id.to_ascii_uppercase();
+        if !hash_ok(&hash) {
+            return Err(ServiceError::Rejected("Unknown download job.".into()));
+        }
+        let method = match action {
+            "pause" => "d.stop",
+            "resume" => "d.start",
+            _ => "d.erase",
+        };
+        rtorrent_call(cfg, method, &[json!(hash)])?;
         return Ok(());
     }
     if client == "sabnzbd" {
@@ -1878,5 +2663,151 @@ mod control_tests {
         assert!(queue_action(&config, "sabnzbd", "bad id/with space", "pause").is_err());
         assert!(queue_action(&config, "sabnzbd", "abc", "explode").is_err());
         assert!(queue_action(&config, "nope", "abc", "pause").is_err());
+    }
+
+    #[test]
+    fn magnet_info_hash_accepts_hex_and_base32() {
+        assert_eq!(
+            magnet_info_hash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&dn=Book"),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into())
+        );
+        // 32 base32 characters decoding to 20 bytes, all zero bits.
+        assert_eq!(
+            magnet_info_hash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+            Some("0000000000000000000000000000000000000000".into())
+        );
+        assert!(magnet_info_hash("magnet:?xt=urn:btih:not-a-hash").is_none());
+    }
+
+    #[test]
+    fn deluge_submission_logs_in_connects_and_adds_magnet() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let hash = "b".repeat(40);
+        let server_hash = hash.clone();
+        let server = std::thread::spawn(move || {
+            let mut methods = Vec::new();
+            let mut captured = Vec::new();
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 { break; }
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(pos) = text.find("\r\n\r\n") {
+                        let length = text[..pos].lines().find_map(|line| {
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        }).unwrap_or(0);
+                        if buf.len() >= pos + 4 + length { break; }
+                    }
+                }
+                let text = String::from_utf8_lossy(&buf).to_string();
+                let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let method = payload["method"].as_str().unwrap_or("").to_string();
+                let result = match method.as_str() {
+                    "auth.login" => json!(true),
+                    "web.get_hosts" => json!([["host-id", "localhost", 58846, "Online"]]),
+                    "web.connected" => json!(false),
+                    "web.connect" => json!(null),
+                    _ => json!(server_hash.clone()),
+                };
+                let (headers, body) = if method == "auth.login" {
+                    ("Set-Cookie: _session_id=session-abc; Path=/\r\n", json!({"result": result, "error": null, "id": 1}).to_string())
+                } else {
+                    ("", json!({"result": result, "error": null, "id": 2}).to_string())
+                };
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+                methods.push(method);
+                captured.push(text);
+            }
+            (methods, captured)
+        });
+        let config = json!({"download_clients":{"deluge":{
+            "url": format!("http://{address}"), "password": "secret", "username": "ignored",
+            "save_path": "/data/downloads/gather"
+        }}});
+        let release = json!({"protocol":"torrent","url":"magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Book"});
+        let controls = validate_controls(&json!({"torrentClient":"deluge"})).unwrap();
+        let identity = submit_with_controls(&config, &release, 7, &controls).unwrap();
+        assert_eq!(identity, format!("deluge:{hash}"));
+        assert_eq!(torrent_client(&config, &controls), Some("deluge"));
+        let (methods, captured) = server.join().unwrap();
+        assert_eq!(methods, ["auth.login", "web.get_hosts", "web.connected", "web.connect", "core.add_torrent_magnet"]);
+        assert!(captured[1].contains("Cookie: _session_id=session-abc"), "{}", captured[1]);
+        assert!(captured[4].contains("/data/downloads/gather"), "{}", captured[4]);
+        assert!(captured[4].contains("gather-7"), "{}", captured[4]);
+    }
+
+    #[test]
+    fn rtorrent_submission_uses_xml_rpc_and_magnet_hash_identity() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for _ in 0..1 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 { break; }
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(pos) = text.find("\r\n\r\n") {
+                        let length = text[..pos].lines().find_map(|line| {
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        }).unwrap_or(0);
+                        if buf.len() >= pos + 4 + length { break; }
+                    }
+                }
+                let text = String::from_utf8_lossy(&buf).to_string();
+                requests.push(text);
+                let body = "<?xml version=\"1.0\"?><methodResponse><params><param><value><i4>0</i4></value></param></params></methodResponse>";
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+            requests
+        });
+        let config = json!({"download_clients":{"rtorrent":{
+            "url": format!("http://{address}"), "username": "user", "password": "secret",
+            "save_path": "/data/downloads/gather"
+        }}});
+        let release = json!({"protocol":"torrent","url":"magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Book"});
+        let controls = validate_controls(&json!({"torrentClient":"rtorrent","startPaused":true})).unwrap();
+        let identity = submit_with_controls(&config, &release, 7, &controls).unwrap();
+        assert_eq!(identity, format!("rtorrent:{}", "B".repeat(40)));
+        assert_eq!(torrent_client(&config, &controls), Some("rtorrent"));
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("POST /RPC2 HTTP/1.1"), "{}", requests[0]);
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].contains("<methodName>load.normal</methodName>"), "{}", requests[0]);
+        assert!(requests[0].contains("<value><string></string></value>"), "{}", requests[0]);
+        assert!(requests[0].contains("magnet:?xt=urn:btih:"), "{}", requests[0]);
+        assert!(requests[0].contains("d.directory.set=&quot;/data/downloads/gather&quot;"), "{}", requests[0]);
+        assert!(requests[0].contains("d.custom1.set=&quot;gather-7&quot;"), "{}", requests[0]);
+    }
+
+    #[test]
+    fn rtorrent_call_parses_xml_values() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = "<?xml version=\"1.0\"?><methodResponse><params><param><value><string>0.9.8</string></value></param></params></methodResponse>";
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let config = json!({"url": format!("http://{address}")});
+        assert_eq!(rtorrent_call(&config, "system.client_version", &[]).unwrap(), json!("0.9.8"));
+        server.join().unwrap();
     }
 }
