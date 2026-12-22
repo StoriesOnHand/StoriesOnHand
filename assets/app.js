@@ -202,7 +202,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','blocklist','policies','tags','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
+  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
   const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
   const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
@@ -234,7 +234,7 @@ function renderNavigation() {
     `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
   const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
   const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
@@ -467,6 +467,8 @@ async function render() {
     await requestPolicySettings(main,id);
   } else if (state.view==='tags') {
     await tagSettings(main,id);
+  } else if (state.view==='api-keys') {
+    await apiKeySettings(main,id);
   } else if (state.view==='profiles') {
     await qualityProfiles(main,id);
   } else if (state.view==='setup') {
@@ -641,6 +643,21 @@ document.addEventListener('click',event=>{
     api('/api/admin/tags/'+Number(delTag.dataset.deleteTag),{method:'DELETE',body:{}}).then(async result=>{toast(result.message);await refreshTagSettings(id);}).catch(error=>{toast(error.message);delTag.disabled=false;});
     return;
   }
+  const rotateKey=event.target.closest('[data-rotate-key]');
+  if(rotateKey){
+    if(!window.confirm('Rotate this key? The current key stops working immediately.'))return;
+    rotateKey.disabled=true;
+    api('/api/admin/api-keys/'+Number(rotateKey.dataset.rotateKey)+'/rotate',{method:'POST',body:{}}).then(async result=>{await refreshApiKeys(state.renderId);showApiToken(result.token);toast(result.message);}).catch(error=>{toast(error.message);rotateKey.disabled=false;});
+    return;
+  }
+  const revokeKey=event.target.closest('[data-revoke-key]');
+  if(revokeKey){
+    if(!window.confirm('Revoke this API key? Integrations using it stop working immediately.'))return;
+    revokeKey.disabled=true;
+    const id=state.renderId;
+    api('/api/admin/api-keys/'+Number(revokeKey.dataset.revokeKey),{method:'DELETE',body:{}}).then(async result=>{toast(result.message);await refreshApiKeys(id);}).catch(error=>{toast(error.message);revokeKey.disabled=false;});
+    return;
+  }
   const editRequestTags=event.target.closest('[data-edit-request-tags]');
   if(editRequestTags){
     const item=(state.requestItems||[]).find(row=>String(row.id)===editRequestTags.dataset.editRequestTags);
@@ -662,6 +679,15 @@ document.addEventListener('submit',async event=>{
     }catch(error){toast(error.message);}finally{button.disabled=false;}
     return;
   }
+  if(form.matches('#api-key-form')){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const body={name:form.elements.name.value,scope:form.elements.scope.value};
+      const result=await api('/api/admin/api-keys',{method:'POST',body});
+      form.reset();await refreshApiKeys(state.renderId);showApiToken(result.token);toast(result.message);
+    }catch(error){toast(error.message);}finally{button.disabled=false;}
+    return;
+  }
   if(form.matches('#request-tags-form')){
     event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
     try{
@@ -673,6 +699,25 @@ document.addEventListener('submit',async event=>{
   }
 });
 
+function showApiToken(token){
+  const box=$('#api-key-token-result');if(!box)return;
+  box.hidden=false;box.innerHTML=`<h3>New API key — copy it now</h3><p class="subtle">This is the only time the full key is shown. Send it as <code>X-Api-Key</code> or <code>?apikey=</code>.</p><code id="api-key-token-value">${escape(token)}</code>`;
+}
+let apiKeyRefresh=0;
+async function apiKeySettings(main,id){
+  main.innerHTML=settingsPage('API keys','Let scripts and integrations call the Stories on Hand API with an X-Api-Key header.','<div id="api-key-settings-content" aria-live="polite"><p class="subtle">Loading API keys…</p></div>');
+  await refreshApiKeys(id);
+}
+async function refreshApiKeys(id){
+  const generation=++apiKeyRefresh;
+  try{
+    const data=await api('/api/admin/api-keys');
+    if(generation!==apiKeyRefresh||id!==state.renderId||state.view!=='api-keys')return;
+    const keys=data.keys||[];
+    $('#api-key-settings-content').innerHTML=`<section class="setup-panel"><div class="panel-heading"><div><h2>API keys</h2><p>Keys authenticate the versioned API at <code>/api/v1</code> (library, requests, wanted, queue, calendar, tags, jobs, backups). Admin keys can change data; read-only keys can only list it. Revoking or rotating takes effect on the next request.</p></div></div><div class="panel-body"><div id="api-key-token-result" class="api-token-result" hidden></div><div id="api-key-list">${keys.length?keys.map(key=>`<article class="cf-item" data-api-key-id="${key.id}"><div><strong>${escape(key.name)}</strong> <code>${escape(key.prefix)}…</code> <span class="subtle">${escape(key.scope)} key${key.revoked?' · revoked':key.lastUsed?' · last used '+new Date(Number(key.lastUsed)*1000).toLocaleString():' · never used'}</span></div><div class="cf-actions">${key.revoked?'':`<button type="button" class="text-button" data-rotate-key="${key.id}">Rotate</button><button type="button" class="text-button" data-revoke-key="${key.id}">Revoke</button>`}</div></article>`).join(''):'<p class="subtle">No API keys yet. Create one below.</p>'}</div>
+    <form id="api-key-form"><h3>New API key</h3><label>Name<input name="name" maxlength="60" required placeholder="e.g. Home automation"></label><label>Scope<select name="scope"><option value="admin">Admin — read and change</option><option value="read">Read only</option></select></label><div class="dialog-actions"><button type="submit" class="primary">Create key</button></div></form></div></section>`;
+  }catch(error){if(id===state.renderId&&state.view==='api-keys')sectionError($('#api-key-settings-content'),error);}
+}
 async function arrMigrationSettings(main){
   main.innerHTML=settingsPage('Import Sonarr or Radarr settings','Review naming, list exclusions and quality profiles without replacing your defaults.',`
     <section class="automation-settings" data-keep-expanded><h3>1. Connect the old app</h3>
@@ -1082,6 +1127,7 @@ function settingsSections(){
       ['users','Users & access','shield','Members, linked accounts and permissions.'],
       ['policies','Request policies','shield','Approvals and request limits.'],
       ['tags','Tags','requests','Label requests and filter your lists.'],
+      ['api-keys','API keys','shield','Keys for integrations and the /api/v1 API.'],
       ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.']]],
     ['System',[
       ['instance','Instance & diagnostics','settings','Media types, general settings and recent errors.'],

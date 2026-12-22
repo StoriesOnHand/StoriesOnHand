@@ -35,14 +35,16 @@ Parity % is weighted over applicable rows only (`full` = 1, `partial` = 0.5). Th
 | Calendar and upcoming | 3 | 0 | 2 | 1 | 0 | 33% | 0% |
 | Discovery, lists and recommendations | 4 | 2 | 2 | 0 | 0 | 75% | 50% |
 | Tags and organization | 2 | 1 | 1 | 0 | 0 | 75% | 50% |
-| Users, auth and security | 4 | 0 | 3 | 1 | 0 | 38% | 0% |
-| API and automation | 4 | 0 | 3 | 1 | 0 | 38% | 0% |
+| Users, auth and security | 4 | 1 | 3 | 0 | 0 | 63% | 25% |
+| API and automation | 4 | 1 | 3 | 0 | 0 | 63% | 25% |
 | System operations and maintenance | 8 | 4 | 2 | 1 | 1 | 71% | 57% |
 | UI/UX patterns | 4 | 1 | 2 | 1 | 0 | 50% | 25% |
 | Deployment and platform | 2 | 0 | 0 | 0 | 2 | — | — |
-| **all categories** | **127** | **37** | **42** | **24** | **24** | **56%** | **36%** |
+| **all categories** | **127** | **39** | **42** | **22** | **24** | **58%** | **38%** |
 
-**Scored rows:** 103 of 127. **Excluded as N-A:** 17 media-specific + 7 scope-decision. **Overall parity:** 56% weighted / 36% full-only.
+**Scored rows:** 103 of 127. **Excluded as N-A:** 17 media-specific + 7 scope-decision. **Overall parity:** 58% weighted / 38% full-only.
+
+**2026-12-22 update:** rows 108 (API key management) and 111 (API authentication) moved **none → full** after the API key + `/api/v1` increment shipped; rows 110 and 112 were narrowed (see their notes). Totals above reflect that pass.
 
 ## Feature matrix
 
@@ -155,11 +157,11 @@ Parity % is weighted over applicable rows only (`full` = 1, `partial` = 0.5). Th
 | Tags and organization | Tag-scoped behaviour selection | Tags bind items to release profiles, delay profiles, indexers, clients, channels | Tags label/filter only; do not bind profiles, delays, indexers or channels | **partial** | M | `user_tags.rs` stores labels on requests; no behaviour scoping hooks |
 | Users, auth and security | Authentication modes | None, Basic, Forms, OpenID Connect, External (reverse-proxy delegated auth) | Owner/local/media-server sign-in; no Basic/None/OIDC/external delegation | **partial** | M | `auth.rs`, `auth_extra_routes.rs`; OIDC/2FA/passkeys missing (audit gap 7) |
 | Users, auth and security | Authentication enforcement scope | Require auth always or skip for local addresses; trusted proxy networks | Always-on auth, CSRF, trusted proxies/hops; no local-address bypass | **partial** | S | Instance `trustedProxies`/`proxyHops` in `admin.rs`; auth guard in `app.rs` |
-| Users, auth and security | API key management | Generated API key for integrations, resettable with immediate invalidation | No API keys or personal access tokens | **none** | L | Only OPDS reader-device basic auth (`/api/account/reading-devices`) |
+| Users, auth and security | API key management | Generated API key for integrations, resettable with immediate invalidation | Admin creates named keys (admin or read scope), shown once, SHA-256 hash at rest, last-used timestamp, rotate and revoke with immediate invalidation | **full** | — | `api_keys.rs`, `/api/admin/api-keys`, Settings → API keys; `api_key_lifecycle_and_v1_access` |
 | Users, auth and security | Reverse proxy, base URL and allowed hosts | Serve under a URL base, restrict allowed hosts, outbound proxy, TLS validation | SOH_PUBLIC_URL, proxy hops, trusted proxies, outbound proxy; no URL base | **partial** | S | `admin.rs` instance settings; `main.rs` `SOH_PUBLIC_URL` |
-| API and automation | REST API | Versioned REST API covering library CRUD, profiles, queue, history, search, rename, backups | 254-route internal JSON API; no versioned/v3-compatible REST or OpenAPI | **partial** | L | `app.rs`; `parity_surface` test vs Python rules; session cookie + CSRF only |
-| API and automation | API authentication | Authenticate API calls with the API key as query parameter or X-Api-Key header | Session cookie + CSRF only; no `X-Api-Key` or Bearer | **none** | L | No inbound key/bearer handling in `crates/soh-server/src` |
-| API and automation | Command and action endpoints | Trigger refresh, rescan, search, rename, backup and sync programmatically | Job, search, refresh, organise and backup actions exist under admin session | **partial** | S | `/api/admin/jobs/{id}/{op}`, `/api/wanted/search`, `/api/admin/library/inventory/refresh`, `/api/admin/backups` |
+| API and automation | REST API | Versioned REST API covering library CRUD, profiles, queue, history, search, rename, backups | `/api/v1` key-authenticated subset: library, requests list/create/detail/cancel, wanted missing/cutoff/search, calendar, tags, queue + actions, job actions, backups; no profiles, history, rename or OpenAPI document | **partial** | M | `app.rs` `/api/v1/*` aliases; `docs/API.md`; still missing profiles/history/rename routes and an OpenAPI file |
+| API and automation | API authentication | Authenticate API calls with the API key as query parameter or X-Api-Key header | `X-Api-Key` header and `?apikey=` accepted for `/api/v1/*` and the rest of `/api/*`; bad/revoked key → 401; read-scope key refused on mutations; session+CSRF unchanged | **full** | — | guard in `app.rs`; `auth.rs` `api_key_id`; `api_key_lifecycle_and_v1_access` |
+| API and automation | Command and action endpoints | Trigger refresh, rescan, search, rename, backup and sync programmatically | Key-authenticated `/api/v1/jobs/{id}/{op}`, `/api/v1/wanted/search`, `/api/v1/queue/action`, `/api/v1/backups`; refresh, organise/rename and list sync still session-only | **partial** | S | `app.rs` `/api/v1/*`; remaining admin routes are callable with a key on their existing path |
 | API and automation | Environment variable configuration | Configure settings (incl. auth method) through container environment variables | `SOH_DATA_DIR`/`SOH_CONFIG`/`SOH_BIND`/`SOH_ASSETS_DIR`/`SOH_PUBLIC_URL`/`SOH_DISABLE_WORKERS`; no env auth config | **partial** | S | `main.rs`, `config.rs` |
 | System operations and maintenance | Status and health checks | Named health warnings with resolution guidance | `/health` + diagnostics + recorded problems + connection health | **full** | — | `diagnostics.rs`, `/api/admin/diagnostics`, `/api/admin/problems`, `/api/admin/connections/{key}/test` |
 | System operations and maintenance | Scheduled task runner | Scheduler with per-task interval, last/next run and manual trigger | DB-leased workers with intervals and manual triggers | **full** | — | `workers.rs` (10 workers); `workers.rs` / `workers_runtime.rs` tests |
@@ -179,11 +181,11 @@ Parity % is weighted over applicable rows only (`full` = 1, `partial` = 0.5). Th
 
 ## Gap closure plan
 
-**Ranking rules.** Table-stakes = a user comparing Stories on Hand to Radarr/Sonarr/Readarr would call its absence a missing *arr feature. Nice-to-have = optional analogue for a reading app, or low user value. Ordering within each tier is by user value ÷ effort. Every matrix gap row (42 partial + 24 none = 66 rows) is assigned to exactly one item below; N-A rows are deliberately absent.
+**Ranking rules.** Table-stakes = a user comparing Stories on Hand to Radarr/Sonarr/Readarr would call its absence a missing *arr feature. Nice-to-have = optional analogue for a reading app, or low user value. Ordering within each tier is by user value ÷ effort. Every matrix gap row (42 partial + 22 none = 64 rows) is assigned to exactly one item below; N-A rows are deliberately absent.
 
 | # | Item | Class | Gap size | Matrix rows | Effort | Depends on |
 |---|---|---|---|---|---|---|
-| 1 | External API surface: API keys + key auth + stable REST/command API | table-stakes | L | 108, 110, 111, 112 | 1–2 wk | — |
+| 1 | External API surface — remaining: wider `/api/v1` coverage (profiles, history, rename), OpenAPI document | table-stakes | M | 110, 112 | 3–4 d | — |
 | 2 | Automation hooks: custom scripts + expanded notification triggers + payload fields + inbound webhooks + channel breadth | table-stakes | M | 91, 92, 93, 94, 95, 96 | ~1 wk | 1 (for inbound auth) |
 | 3 | Monitoring model: monitor modes on add + ongoing monitor-new rule | table-stakes | M | 17, 18 | 3–5 d | — |
 | 4 | Tags that scope behaviour (profiles, delays, channels) | table-stakes | M | 105 | 3–4 d | — |
@@ -202,7 +204,8 @@ Parity % is weighted over applicable rows only (`full` = 1, `partial` = 0.5). Th
 ### 1. External API surface (L, table-stakes)
 **Done looks like:** an admin can create, name, rotate and revoke API keys (hashed at rest, shown once, last-used timestamp). A documented, versioned JSON API (`/api/v1/...`) authenticates with `X-Api-Key` or `?apikey=` and covers library read, requests, wanted/missing/cutoff, queue, search+grab, job actions, organise/rename, backups. Existing session+CSRF routes keep working unchanged; destructive routes accept key auth only when the key has an admin scope. An OpenAPI document describes the exposed routes.
 **Modules:** new `crates/soh-core/src/api_keys.rs` (table `api_key`, hash/verify/scope), `crates/soh-server/src/api_v1_routes.rs` (thin wrappers over existing handlers), guard in `crates/soh-server/src/app.rs` (accept key or session), `admin_routes.rs` key CRUD, Settings → API keys panel in `assets/administration-ui.js`, `docs/API.md`.
-**Rough test:** create key → `GET /api/v1/library` with `X-Api-Key` returns 200 and same shape as session route; no header/bad key/revoked key → 401; key without admin scope on `POST /api/v1/admin/backups` → 403; `?apikey=` works; session CSRF guard test still green.
+**Delivered 2026-12-22 (rows 108, 111 closed):** key CRUD with hash-at-rest, one-time token, rotate/revoke, last-used; `X-Api-Key`/`?apikey=` guard; read vs admin scope; `/api/v1` routes for library, requests, wanted, calendar, tags, queue, jobs, backups; Settings → API keys panel; `docs/API.md`. Remaining for rows 110/112: profiles, history and organise/rename routes under `/api/v1`, and an OpenAPI document.
+**Rough test (remaining):** key without admin scope on `POST /api/v1/admin/backups` → 403 (admin-scope gate already enforced in the guard); profiles/history/rename routes return the same shape as their session equivalents; OpenAPI file lists every `/api/v1` route.
 
 ### 2. Automation hooks (M, table-stakes for 94; rest peripheral)
 **Done looks like:** a `script` notification channel runs a configured executable with a timeout and a documented JSON-on-stdin + `SOH_EVENT`/`SOH_TITLE`/`SOH_REQUEST_ID`/`SOH_JOB_ID` env block on each subscribed event. The event vocabulary expands to: grab, import, upgrade, rename, download failure, import failure, delete, health issue, health restored, update, manual interaction required. Webhook payloads accept a field-selection list. An inbound authenticated webhook route can trigger an importer/matching action. Channel breadth gains Apprise (one URL covering Signal/Prowl/Pushcut/Simplepush/SendGrid/Mailgun/Notifiarr) and media-server refresh as a notification kind.

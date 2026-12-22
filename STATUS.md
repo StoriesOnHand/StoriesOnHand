@@ -226,3 +226,25 @@ UI and live verification.
   remaining blocked items; Prowlarr recorded as external by decision.
 - Still open: live subtitle provider verification (needs key), season-pack live
   proof, TVDB change feed, legacy bad Sweetpea import replacement.
+
+## API keys + versioned `/api/v1` — 2026-12-22
+
+- `soh_core::api_keys` (`api_key` table, created on first use): named keys with
+  `admin` or `read` scope, SHA-256 hash at rest, token (`soh_…`) returned once,
+  last-used timestamp, rotate (same record, new token, clears revocation),
+  revoke (immediate).
+- Routes: `GET/POST /api/admin/api-keys`, `POST /api/admin/api-keys/{id}/rotate`,
+  `DELETE /api/admin/api-keys/{id}` (administrators only).
+- Guard (`app.rs`): `X-Api-Key` header or `?apikey=` on any `/api/*` path turns a
+  valid key into its owning administrator's identity; bad/revoked key → 401
+  (never falls back to a cookie); read-scope key on a mutating method → 403;
+  key writes skip Origin/CSRF but still require a JSON object body.
+  `auth::load_user_inner` honours the guard-set `api_key_id`.
+- Versioned routes (`/api/v1`): library, requests list/create/detail/cancel,
+  wanted missing/cutoff/search, calendar, tags, queue + action, job actions,
+  backups list/create. Each reuses the session handler.
+- UI: Settings → API keys panel (create with scope, one-time token display,
+  rotate, revoke). Docs: `docs/API.md`.
+- Tests: `api_keys::tests::*` (2), `api_keys_http::api_key_lifecycle_and_v1_access`
+  (1); full `cargo test --workspace` = 43 binaries, 526 passed, 0 failed.
+- Gap plan: matrix rows 108 and 111 closed (full); rows 110/112 narrowed.

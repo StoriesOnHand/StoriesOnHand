@@ -292,6 +292,13 @@ fn load_user_inner(
     };
     let Some(user) = user else { return Ok(None) };
 
+    // An API-key request has already been authenticated by the HTTP guard
+    // (`api_key_id` is only ever set there from a verified key row); the key's
+    // owning account acts without a cookie/session proof.
+    if session.get("api_key_id").and_then(Value::as_i64).is_some() {
+        return Ok(Some(user));
+    }
+
     if let Some(proof) = session.get("media_session").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         let conn = db.read()?;
         if !has_table(&conn, "media_auth_session")? {

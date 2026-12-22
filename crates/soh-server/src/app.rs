@@ -1081,6 +1081,61 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::tag_routes::set_request_tags),
         )
         .route(
+            "/api/admin/api-keys",
+            get(crate::api_key_routes::list).post(crate::api_key_routes::create),
+        )
+        .route(
+            "/api/admin/api-keys/{identity}/rotate",
+            axum::routing::post(crate::api_key_routes::rotate),
+        )
+        .route(
+            "/api/admin/api-keys/{identity}",
+            axum::routing::delete(crate::api_key_routes::revoke),
+        )
+        // Versioned, key-authenticated API (X-Api-Key header or ?apikey=).
+        // Each route reuses the session handler; the guard turns a valid key
+        // into the owning administrator's identity.
+        .route("/api/v1/library", get(crate::library_routes::browse))
+        .route(
+            "/api/v1/requests",
+            get(crate::request_routes::list).post(crate::request_routes::create),
+        )
+        .route(
+            "/api/v1/requests/{identity}",
+            get(crate::request_routes::detail).delete(crate::request_routes::cancel),
+        )
+        .route(
+            "/api/v1/wanted/missing",
+            get(crate::operations_routes::wanted_missing),
+        )
+        .route(
+            "/api/v1/wanted/cutoff",
+            get(crate::operations_routes::wanted_cutoff),
+        )
+        .route(
+            "/api/v1/wanted/search",
+            axum::routing::post(crate::operations_routes::wanted_search),
+        )
+        .route("/api/v1/calendar", get(crate::discover_routes::calendar))
+        .route("/api/v1/tags", get(crate::tag_routes::list_tags))
+        .route(
+            "/api/v1/queue",
+            get(crate::download_routes::queue),
+        )
+        .route(
+            "/api/v1/queue/action",
+            axum::routing::post(crate::download_routes::queue_action),
+        )
+        .route(
+            "/api/v1/jobs/{identity}/{operation}",
+            axum::routing::post(crate::library_setup_routes::job_control),
+        )
+        .route(
+            "/api/v1/backups",
+            get(crate::admin_service_routes::backups)
+                .post(crate::admin_service_routes::create_backup),
+        )
+        .route(
             "/api/admin/download-controls",
             get(crate::download_routes::get_controls).post(crate::download_routes::save_controls),
         )
@@ -1413,9 +1468,58 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         }
     }
 
+    // API key authentication: `X-Api-Key: soh_...` or `?apikey=soh_...`.
+    // A presented key replaces session/CSRF auth for this request; an invalid
+    // or revoked key is rejected outright rather than falling back to a cookie.
+    let presented_key = request
+        .headers()
+        .get("x-api-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            request.uri().query().and_then(|query| {
+                query.split('&').find_map(|pair| {
+                    let (name, value) = pair.split_once('=')?;
+                    (name == "apikey" && !value.is_empty()).then(|| value.to_string())
+                })
+            })
+        });
+    let mut api_key_scope: Option<String> = None;
+    if let Some(token) = presented_key {
+        let db = state.db.clone();
+        let verified = tokio::task::spawn_blocking(move || {
+            let conn = db.read().map_err(|_| ())?;
+            soh_core::api_keys::verify(&conn, &token).map_err(|_| ())
+        })
+        .await;
+        match verified {
+            Ok(Ok(Some(key))) => {
+                let mut data = Map::new();
+                data.insert("user_id".into(), json!(key.user_id));
+                data.insert("api_key_id".into(), json!(key.id));
+                ctx = SessionCtx {
+                    data,
+                    invalid_cookie: false,
+                };
+                api_key_scope = Some(key.scope);
+            }
+            Ok(Ok(None)) => return json_error(StatusCode::UNAUTHORIZED, "Invalid API key."),
+            _ => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC_ERROR),
+        }
+    }
+    let key_authenticated = api_key_scope.is_some();
+    if key_authenticated && is_mutating(request.method()) && api_key_scope.as_deref() != Some("admin") {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "This API key is read-only.",
+        );
+    }
+
     let req_path = request.uri().path().to_string();
     let mut response = if is_mutating(request.method()) {
-        match enforce_mutation(&state, &ctx, &mut request).await {
+        match enforce_mutation(&state, &ctx, &mut request, key_authenticated).await {
             Ok(()) => {
                 request.extensions_mut().insert(ctx.clone());
                 next.run(request).await
@@ -1448,7 +1552,11 @@ async fn enforce_mutation(
     state: &Arc<AppState>,
     ctx: &SessionCtx,
     request: &mut Request,
+    via_api_key: bool,
 ) -> std::result::Result<(), Response> {
+    // API-key callers have no browser Origin and no CSRF token; the key itself
+    // is the credential, and the JSON content-type/body checks below still run.
+    if !via_api_key {
     // Origin check (when the browser sent one).
     if let Some(origin) = request
         .headers()
@@ -1481,6 +1589,7 @@ async fn enforce_mutation(
             StatusCode::FORBIDDEN,
             "Please refresh Stories on Hand and try again.",
         ));
+    }
     }
 
     // JSON content type.
