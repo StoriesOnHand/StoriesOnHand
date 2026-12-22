@@ -2,11 +2,12 @@
 //! user directory, delegated privileges, engine pause/resume, version and
 //! redacted diagnostics. Mirrors `storiesonhand_web/{app,administration}.py`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -324,6 +325,205 @@ pub async fn get_diagnostics(
     let db = state.db.clone();
     match blocking(move || admin::diagnostics(&db)).await {
         Ok(value) => Json(value).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `GET /api/admin/logs?level=warn&regex=timeout&limit=100` — filtered log viewer.
+pub async fn logs(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let filter = soh_core::ops_log::LogFilter {
+        level: query.get("level").cloned(),
+        regex: query.get("regex").cloned(),
+        limit: query
+            .get("limit")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(100),
+    };
+    let db = state.db.clone();
+    match blocking(move || {
+        let conn = db.read()?;
+        soh_core::ops_log::query(&conn, &filter).map_err(|error| match error {
+            soh_core::ops_log::LogError::Invalid(message) => Error::Invalid(message),
+            soh_core::ops_log::LogError::Database(error) => Error::Database(error),
+        })
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/library/rename/preview` — preview a bulk rename batch.
+pub async fn rename_preview(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let items: Vec<soh_core::rename_tools::RenameItem> = match payload.get("items").cloned() {
+        Some(value) => match serde_json::from_value(value) {
+            Ok(items) => items,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, "Check the rename list."),
+        },
+        None => return json_error(StatusCode::BAD_REQUEST, "Check the rename list."),
+    };
+    let options: soh_core::rename_tools::RenameOptions = payload
+        .get("options")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    match soh_core::rename_tools::preview(&items, &options) {
+        Ok(rows) => Json(json!({
+            "ok": true,
+            "preview": true,
+            "items": rows,
+            "message": "Preview only. No files were renamed.",
+        }))
+        .into_response(),
+        Err(message) => json_error(StatusCode::BAD_REQUEST, &message),
+    }
+}
+
+/// `POST /api/admin/library/rename/apply` — apply a bulk rename batch.
+pub async fn rename_apply(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let items: Vec<soh_core::rename_tools::RenameItem> = match payload.get("items").cloned() {
+        Some(value) => match serde_json::from_value(value) {
+            Ok(items) => items,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, "Check the rename list."),
+        },
+        None => return json_error(StatusCode::BAD_REQUEST, "Check the rename list."),
+    };
+    let options: soh_core::rename_tools::RenameOptions = payload
+        .get("options")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let db = state.db.clone();
+    match blocking(move || {
+        // Record a log entry for the completed batch; failures stay inline.
+        let rows = soh_core::rename_tools::apply(&items, &options)
+            .map_err(Error::Invalid)?;
+        let _ = db.write(|conn| {
+            soh_core::rename_tools::record_renames(conn, &rows).map_err(Error::Invalid)
+        });
+        if let Ok(conn) = db.read() {
+            let _ = soh_core::ops_log::write(
+                &conn,
+                "info",
+                "library",
+                &format!("Bulk rename completed for {} file(s).", rows.len()),
+                json!({}),
+                crate::app::now_unix() as f64,
+            );
+        }
+        Ok(rows)
+    })
+    .await
+    {
+        Ok(rows) => Json(json!({
+            "ok": true,
+            "items": rows,
+            "message": "Bulk rename finished.",
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `GET /api/admin/library/unmapped` — files in library folders not tracked
+/// by inventory, import jobs or a reviewed match.
+pub async fn library_unmapped(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    match blocking(move || {
+        let conn = db.read()?;
+        soh_core::rename_tools::unmapped_files(&conn, &[]).map_err(Error::Invalid)
+    })
+    .await
+    {
+        Ok(files) => Json(json!({"items": files, "total": files.len()})).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/library/unmapped/match` — bind an unmapped file to a title.
+pub async fn library_unmapped_match(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let (Some(path), Some(catalog_id)) = (
+        payload.get("path").and_then(Value::as_str),
+        payload.get("catalogId").and_then(Value::as_i64),
+    ) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a file and a title.");
+    };
+    let path = path.to_string();
+    let db = state.db.clone();
+    match blocking(move || {
+        let now = crate::app::now_unix() as f64;
+        db.write(|conn| {
+            soh_core::rename_tools::match_unmapped(conn, &path, catalog_id, now)
+                .map_err(Error::Invalid)
+        })
+    })
+    .await
+    {
+        Ok(()) => Json(json!({"ok": true, "message": "File matched to the title."})).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/library/unmapped/delete` — delete an unmapped file.
+pub async fn library_unmapped_delete(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let Some(path) = payload.get("path").and_then(Value::as_str) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a file to delete.");
+    };
+    let path = path.to_string();
+    let db = state.db.clone();
+    match blocking(move || {
+        let conn = db.read()?;
+        soh_core::rename_tools::delete_unmapped(&conn, &path).map_err(Error::Invalid)
+    })
+    .await
+    {
+        Ok(()) => Json(json!({"ok": true, "message": "Unmapped file deleted."})).into_response(),
         Err(response) => response,
     }
 }

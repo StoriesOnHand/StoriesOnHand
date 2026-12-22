@@ -158,9 +158,24 @@ pub async fn settings(
             Ok(value) => value,
             Err(error) => return subtitle_error(error),
         };
+        let tag_profiles = match subtitles::tag_profiles(&conn) {
+            Ok(value) => value,
+            Err(error) => return subtitle_error(error),
+        };
+        let backoff = match subtitles::backoff_rows(&conn) {
+            Ok(value) => value,
+            Err(error) => return subtitle_error(error),
+        };
+        let hook = match subtitles::hook_settings(&conn) {
+            Ok(value) => value.map(|(command, timeout)| json!({"command": command, "timeoutSeconds": timeout})),
+            Err(error) => return subtitle_error(error),
+        };
         let mut value = preference_value(preferences);
         if let Some(object) = value.as_object_mut() {
             object.insert("folderProfiles".into(), json!(profiles));
+            object.insert("tagProfiles".into(), json!(tag_profiles));
+            object.insert("providerBackoff".into(), json!(backoff));
+            object.insert("hook".into(), hook.unwrap_or(Value::Null));
             object.insert("languagesAvailable".into(), json!({}));
             object.insert("languageCatalogSource".into(), Value::Null);
             object.insert("languageCatalogRefreshed".into(), json!(false));
@@ -415,6 +430,177 @@ pub async fn save_folder(
         }
     })
     .await
+}
+
+/// `GET /api/admin/subtitles/tag-profiles`.
+pub async fn tag_profiles_list(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match subtitles::tag_profiles(&conn) {
+            Ok(rows) => Json(json!({"tagProfiles": rows})).into_response(),
+            Err(error) => subtitle_error(error),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/subtitles/tag-profiles` — assign languages to a tag.
+pub async fn save_tag_profile(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let Some(tag_id) = payload.get("tagId").and_then(Value::as_i64) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose an existing tag.");
+    };
+    let Some(languages) = payload
+        .get("languages")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose between one and five subtitle languages.");
+    };
+    let languages: Vec<String> = languages.into_iter().map(str::to_string).collect();
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            subtitles::save_tag_profile(conn, tag_id, &languages).map_err(map_subtitle)?;
+            subtitles::tag_profiles(conn).map_err(map_subtitle)
+        });
+        match result {
+            Ok(rows) => Json(json!({
+                "tagProfiles": rows,
+                "message": "Tag subtitle profile saved.",
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+/// `DELETE /api/admin/subtitles/tag-profiles/{tag_id}`.
+pub async fn delete_tag_profile(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(tag_id): Path<i64>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            subtitles::delete_tag_profile(conn, tag_id).map_err(map_subtitle)?;
+            subtitles::tag_profiles(conn).map_err(map_subtitle)
+        });
+        match result {
+            Ok(rows) => Json(json!({
+                "tagProfiles": rows,
+                "message": "Tag subtitle profile removed.",
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/subtitles/hook` — configured post-download hook and attempts.
+pub async fn hook_settings_get(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let hook = match subtitles::hook_settings(&conn) {
+            Ok(Some((command, timeout))) => json!({"command": command, "timeoutSeconds": timeout}),
+            Ok(None) => Value::Null,
+            Err(error) => return subtitle_error(error),
+        };
+        let attempts = match subtitles::hook_attempts(&conn, 20) {
+            Ok(rows) => rows,
+            Err(error) => return subtitle_error(error),
+        };
+        Json(json!({"hook": hook, "attempts": attempts})).into_response()
+    })
+    .await
+}
+
+/// `POST /api/admin/subtitles/hook` — save or clear the post-download hook.
+pub async fn save_hook_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let command = payload
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let timeout = payload.get("timeoutSeconds").and_then(Value::as_u64);
+    let db = state.db.clone();
+    blocking(move || {
+        let saved = db.write(|conn| {
+            subtitles::save_hook_settings(conn, &command, timeout).map_err(map_subtitle)
+        });
+        match saved {
+            Ok(()) => Json(json!({
+                "ok": true,
+                "message": if command.trim().is_empty() {
+                    "Subtitle hook cleared."
+                } else {
+                    "Subtitle hook saved."
+                },
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+fn run_hook_after_save(db: &soh_core::Db, job_id: &str, media: &str, filename: &str, language: &str) {
+    let target = FilePath::new(media)
+        .parent()
+        .map(|parent| parent.join(filename))
+        .unwrap_or_else(|| FilePath::new(filename).to_path_buf());
+    let now = crate::app::now_unix() as f64;
+    let _ = db.write(|conn| {
+        let _ = subtitles::run_post_download_hook(
+            conn,
+            job_id,
+            &target.to_string_lossy(),
+            language,
+            now,
+        );
+        Ok(())
+    });
 }
 
 fn candidate_value(candidate: &Candidate) -> Value {
@@ -771,6 +957,7 @@ struct SearchOutcome {
     candidates: Vec<Candidate>,
     partial: bool,
     errors: Vec<String>,
+    attempts: Vec<(String, String, bool)>,
 }
 
 fn hearing_value(hearing: Hearing) -> &'static str {
@@ -786,6 +973,7 @@ fn search_providers(
     identity: &Value,
     languages: &[String],
     policy: &SubtitlePolicy,
+    skip: &std::collections::HashSet<(String, String)>,
 ) -> Result<SearchOutcome, (StatusCode, String)> {
     if !credentials.any() {
         return Err((StatusCode::SERVICE_UNAVAILABLE, NO_PROVIDERS.into()));
@@ -794,29 +982,45 @@ fn search_providers(
     let mut rows: Vec<Value> = Vec::new();
     let mut responded = false;
     let mut errors: Vec<String> = Vec::new();
+    let mut attempts: Vec<(String, String, bool)> = Vec::new();
     for language in languages {
         if subtitles::subtitle_language(language).as_deref() != Some(language.as_str()) {
             continue;
         }
+        let opensubtitles_key = ("opensubtitles".to_string(), language.clone());
         if let Some(service) = &credentials.opensubtitles {
-            match search_opensubtitles(service, identity, language, hearing, policy.forced) {
-                Ok(found) => {
-                    responded = true;
-                    rows.extend(found);
+            if skip.contains(&opensubtitles_key) {
+                // Backed off after repeated misses; skip without a provider call.
+            } else {
+                match search_opensubtitles(service, identity, language, hearing, policy.forced) {
+                    Ok(found) => {
+                        responded = true;
+                        attempts.push(("opensubtitles".into(), language.clone(), !found.is_empty()));
+                        rows.extend(found);
+                    }
+                    Err(error) => {
+                        attempts.push(("opensubtitles".into(), language.clone(), false));
+                        errors.push(error.message().to_string());
+                    }
                 }
-                Err(error) => errors.push(error.message().to_string()),
             }
         }
         if let Some(service) = &credentials.subdl {
             if policy.forced {
                 // SubDL does not identify forced-only releases; skip rather than failing the search.
+            } else if skip.contains(&("subdl".to_string(), language.clone())) {
+                // Backed off after repeated misses.
             } else {
                 match search_subdl(service, identity, language, hearing, policy.forced) {
                     Ok(found) => {
                         responded = true;
+                        attempts.push(("subdl".into(), language.clone(), !found.is_empty()));
                         rows.extend(found);
                     }
-                    Err(error) => errors.push(error.message().to_string()),
+                    Err(error) => {
+                        attempts.push(("subdl".into(), language.clone(), false));
+                        errors.push(error.message().to_string());
+                    }
                 }
             }
         }
@@ -852,9 +1056,9 @@ fn search_providers(
         candidates,
         partial,
         errors,
+        attempts,
     })
 }
-
 fn download_opensubtitles(
     service: &ProviderService,
     candidate: &Candidate,
@@ -1088,12 +1292,60 @@ fn policy_from_preferences(preferences: &SubtitlePreferences) -> SubtitlePolicy 
     }
 }
 
-fn search_response(outcome: SearchOutcome, title: Option<&str>, upgrade: bool) -> Value {
+fn backoff_skip(
+    db: &soh_core::Db,
+    credentials: &ProviderCredentials,
+    languages: &[String],
+    now: f64,
+) -> std::collections::HashSet<(String, String)> {
+    let mut skip = std::collections::HashSet::new();
+    let Ok(conn) = db.read() else {
+        return skip;
+    };
+    for language in languages {
+        for (name, present) in [
+            ("opensubtitles", credentials.opensubtitles.is_some()),
+            ("subdl", credentials.subdl.is_some()),
+        ] {
+            if present
+                && !subtitles::provider_ready(&conn, name, language, now).unwrap_or(true)
+            {
+                skip.insert((name.to_string(), language.clone()));
+            }
+        }
+    }
+    skip
+}
+
+fn record_attempts(db: &soh_core::Db, attempts: &[(String, String, bool)], now: f64) {
+    if attempts.is_empty() {
+        return;
+    }
+    let _ = db.write(|conn| {
+        for (provider, language, found) in attempts {
+            let _ = subtitles::record_provider_outcome(conn, provider, language, *found, now);
+        }
+        Ok(())
+    });
+}
+
+fn search_response(
+    outcome: SearchOutcome,
+    title: Option<&str>,
+    upgrade: bool,
+    media: Option<&str>,
+) -> Value {
     let total = outcome.candidates.len();
     let candidates = outcome
         .candidates
         .iter()
-        .map(candidate_value)
+        .map(|candidate| {
+            let mut value = candidate_value(candidate);
+            if let Some(media) = media {
+                value["score"] = json!(subtitles::score_candidate(media, candidate));
+            }
+            value
+        })
         .collect::<Vec<_>>();
     let message = if total == 0 {
         "No matching subtitles were found.".to_string()
@@ -1138,11 +1390,7 @@ fn resolve_scan_languages(
         }
         return Ok((preferences, vec![language.to_string()]));
     }
-    let languages = if preferences.languages.is_empty() {
-        vec!["en".to_string()]
-    } else {
-        preferences.languages.clone()
-    };
+    let (preferences, languages) = subtitles::effective_languages(conn, catalog_id).map_err(subtitle_error)?;
     Ok((preferences, languages))
 }
 
@@ -1191,9 +1439,12 @@ pub async fn scan(
         drop(conn);
         let credentials = ProviderCredentials::load_raw(&config);
         let policy = policy_from_preferences(&preferences);
-        match search_providers(&credentials, &catalog.identity, &languages, &policy) {
+        let now = crate::app::now_unix() as f64;
+        let skip = backoff_skip(&db, &credentials, &languages, now);
+        match search_providers(&credentials, &catalog.identity, &languages, &policy, &skip) {
             Ok(outcome) => {
-                Json(search_response(outcome, Some(&catalog.title), upgrade)).into_response()
+                record_attempts(&db, &outcome.attempts, now);
+                Json(search_response(outcome, Some(&catalog.title), upgrade, None)).into_response()
             }
             Err((status, message)) => json_error(status, &message),
         }
@@ -1373,6 +1624,7 @@ fn choose_subtitle(
         Ok(())
     })
     .map_err(write_error)?;
+    run_hook_after_save(db, identity, &job.media, &filename, &job.policy.language);
     Ok(Json(json!({
         "ok": true,
         "message": "Subtitle saved.",
@@ -1520,6 +1772,7 @@ fn confirm_subtitle(
         Ok(())
     })
     .map_err(write_error)?;
+    run_hook_after_save(db, identity, &job.media, &filename, &job.policy.language);
     Ok(Json(json!({
         "ok": true,
         "message": "Subtitle saved.",
@@ -1748,7 +2001,8 @@ async fn search_action(
     let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     blocking(move || {
-        let (title, identity_value, languages, policy, job_id, excluded) = if let Some(catalog_id) = catalog_id {
+        let (title, identity_value, languages, policy, job_id, excluded, media, min_score) =
+            if let Some(catalog_id) = catalog_id {
             let conn = match db.read() {
                 Ok(conn) => conn,
                 Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
@@ -1789,6 +2043,8 @@ async fn search_action(
                 policy,
                 None,
                 std::collections::BTreeSet::new(),
+                None,
+                preferences.min_score,
             )
         } else {
             let conn = match db.read() {
@@ -1818,13 +2074,32 @@ async fn search_action(
                 .cloned()
                 .unwrap_or_else(|| policy.language.clone());
             policy.upgrade = upgrade || policy.upgrade;
-            (None, job.identity, languages, policy, Some(job.id), excluded)
+            let min_score = subtitles::settings(&conn, Some(job.catalog_id))
+                .map(|value| value.min_score)
+                .unwrap_or(0);
+            (
+                None,
+                job.identity,
+                languages,
+                policy,
+                Some(job.id),
+                excluded,
+                Some(job.media),
+                min_score,
+            )
         };
         let credentials = ProviderCredentials::load_raw(&config);
-        let mut outcome = match search_providers(&credentials, &identity_value, &languages, &policy) {
+        let now = crate::app::now_unix() as f64;
+        let skip = backoff_skip(&db, &credentials, &languages, now);
+        let mut outcome = match search_providers(&credentials, &identity_value, &languages, &policy, &skip) {
             Ok(value) => value,
             Err((status, message)) => return json_error(status, &message),
         };
+        record_attempts(&db, &outcome.attempts, now);
+        if let Some(media) = media.as_deref() {
+            outcome.candidates = subtitles::rank_by_score(outcome.candidates, media);
+            outcome.candidates = subtitles::filter_by_score(outcome.candidates, Some(media), min_score);
+        }
         if !excluded.is_empty() {
             outcome.candidates.retain(|candidate| {
                 !excluded.contains(&(candidate.provider.clone(), candidate_file_id(candidate)))
@@ -1858,7 +2133,7 @@ async fn search_action(
                 return write_error(error);
             }
         }
-        Json(search_response(outcome, title.as_deref(), upgrade)).into_response()
+        Json(search_response(outcome, title.as_deref(), upgrade, media.as_deref())).into_response()
     })
     .await
 }

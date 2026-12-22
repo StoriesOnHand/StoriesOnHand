@@ -578,6 +578,9 @@ fn defaults() -> Map<String, Value> {
     map.insert("urlBase".into(), json!(""));
     map.insert("allowedHosts".into(), json!([]));
     map.insert("localAddressAuth".into(), json!(false));
+    map.insert("theme".into(), json!("system"));
+    map.insert("pageSize".into(), json!(25));
+    map.insert("advancedMode".into(), json!(false));
     map.insert(
         "outboundProxy".into(),
         json!({"url": "", "username": "", "password": ""}),
@@ -730,6 +733,21 @@ pub fn validate_instance(body: &Value) -> Result<Value> {
                 "Choose whether local addresses skip sign-in.",
             ));
         }
+    }
+    // UI preferences: theme, library page size and the advanced-settings toggle.
+    match value.get("theme").and_then(Value::as_str) {
+        Some("system" | "light" | "dark") => {}
+        _ => return Err(invalid_instance("Choose a theme: system, light or dark.")),
+    }
+    if !value
+        .get("pageSize")
+        .and_then(Value::as_i64)
+        .is_some_and(|size| (10..=100).contains(&size))
+    {
+        return Err(invalid_instance("Choose a page size between 10 and 100."));
+    }
+    if !matches!(value.get("advancedMode"), Some(Value::Bool(_))) {
+        return Err(invalid_instance("Choose whether advanced settings are shown."));
     }
 
     let Some(proxy) = value.get("outboundProxy").and_then(Value::as_object) else {

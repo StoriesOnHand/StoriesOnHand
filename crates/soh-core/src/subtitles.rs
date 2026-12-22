@@ -24,7 +24,25 @@ CREATE TABLE IF NOT EXISTS subtitle_exclusion(
 CREATE INDEX IF NOT EXISTS subtitle_due ON subtitle_job(state,due);
 CREATE TABLE IF NOT EXISTS subtitle_preview(job_id TEXT PRIMARY KEY,identity TEXT NOT NULL,signature TEXT NOT NULL,
  content BLOB NOT NULL,before_sample TEXT NOT NULL,after_sample TEXT NOT NULL,expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS subtitle_tag_profile(tag_id INTEGER PRIMARY KEY,languages TEXT NOT NULL,updated REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS subtitle_provider_backoff(provider TEXT NOT NULL,language TEXT NOT NULL,
+ misses INTEGER NOT NULL DEFAULT 0,retry_at REAL NOT NULL DEFAULT 0,updated REAL NOT NULL DEFAULT 0,
+ PRIMARY KEY(provider,language));
+CREATE TABLE IF NOT EXISTS subtitle_hook_attempt(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,
+ subtitle_path TEXT NOT NULL,language TEXT NOT NULL,command TEXT NOT NULL,exit_code INTEGER,
+ timed_out INTEGER NOT NULL DEFAULT 0,output TEXT NOT NULL DEFAULT '',created REAL NOT NULL);
 "#;
+
+/// Setting key holding the optional post-download hook command document.
+pub const HOOK_SETTING: &str = "subtitle-post-download-hook";
+/// Default minimum match score (0 keeps every provider candidate).
+pub const DEFAULT_MIN_SCORE: i32 = 0;
+/// First backoff delay after repeated provider misses (30 minutes).
+pub const BACKOFF_BASE_SECONDS: f64 = 1800.0;
+/// Upper bound for provider backoff (6 hours).
+pub const BACKOFF_MAX_SECONDS: f64 = 6.0 * 3600.0;
+/// Consecutive misses before a provider is backed off.
+pub const BACKOFF_MISS_THRESHOLD: i64 = 2;
 
 pub const VIDEO_SUFFIXES: &[&str] = &[".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm"];
 pub const SIDECAR_EXTENSIONS: &[&str] = &[".srt", ".vtt", ".ass", ".ssa", ".sub"];
@@ -68,6 +86,7 @@ pub struct SubtitlePreferences {
     pub skip_matching_audio: bool,
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub upgrade_days: u8,
+    pub min_score: i32,
 }
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
@@ -81,6 +100,7 @@ impl Default for SubtitlePreferences {
             forced: false,
             skip_matching_audio: false,
             upgrade_days: 0,
+            min_score: DEFAULT_MIN_SCORE,
         }
     }
 }
@@ -240,6 +260,507 @@ pub fn select_verified_upgrade<'a>(
         .iter()
         .find(|candidate| is_verified_upgrade(candidate, baseline))
 }
+
+// --- Candidate scoring ------------------------------------------------------
+
+/// Lowercase alphanumeric tokens used for release-name matching.
+fn score_tokens(name: &str) -> BTreeSet<String> {
+    let lower = name.trim().to_ascii_lowercase();
+    let stem = VIDEO_SUFFIXES
+        .iter()
+        .chain(SIDECAR_EXTENSIONS.iter())
+        .find_map(|suffix| lower.strip_suffix(suffix))
+        .unwrap_or(&lower);
+    stem.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Scores a provider release name against the local video/probe filename.
+/// Returns 0..=100: half recall (how much of the local name is covered) and
+/// half precision (how much of the candidate name is relevant).
+pub fn release_score(video_name: &str, candidate_release: &str) -> i32 {
+    let local = score_tokens(video_name);
+    let other = score_tokens(candidate_release);
+    if local.is_empty() || other.is_empty() {
+        return 0;
+    }
+    let shared = local.intersection(&other).count() as i32;
+    if shared == 0 {
+        return 0;
+    }
+    let recall = shared * 100 / local.len() as i32;
+    let precision = shared * 100 / other.len() as i32;
+    ((recall + precision) / 2).clamp(0, 100)
+}
+
+/// Candidate score including a small hash-match bonus.
+pub fn score_candidate(video_name: &str, candidate: &Candidate) -> i32 {
+    let base = release_score(video_name, &candidate.release);
+    if candidate.hash_match && base > 0 {
+        (base + 10).min(100)
+    } else {
+        base
+    }
+}
+
+/// Drops candidates below the configured minimum score. A minimum of zero or
+/// a missing filename leaves the candidate list unchanged.
+pub fn filter_by_score(
+    candidates: Vec<Candidate>,
+    video_name: Option<&str>,
+    min_score: i32,
+) -> Vec<Candidate> {
+    let Some(video_name) = video_name.filter(|_| min_score > 0) else {
+        return candidates;
+    };
+    candidates
+        .into_iter()
+        .filter(|candidate| score_candidate(video_name, candidate) >= min_score)
+        .collect()
+}
+
+/// Orders candidates by score (descending) before the deterministic provider
+/// ordering. Used by the admin UI to show the best filename match first.
+pub fn rank_by_score(candidates: Vec<Candidate>, video_name: &str) -> Vec<Candidate> {
+    let mut rows = candidates;
+    rows.sort_by(|a, b| {
+        score_candidate(video_name, b)
+            .cmp(&score_candidate(video_name, a))
+            .then_with(|| release_key(a).cmp(&release_key(b)))
+    });
+    rows
+}
+
+// --- Tag-assigned language profiles ----------------------------------------
+
+/// Stores a subtitle language profile for a tag. Existing profiles are
+/// replaced; languages are validated and de-duplicated.
+pub fn save_tag_profile(
+    db: &Connection,
+    tag_id: i64,
+    languages: &[String],
+) -> Result<Vec<String>, SubtitleError> {
+    initialize(db)?;
+    let exists = db
+        .query_row("SELECT 1 FROM user_tag WHERE id=?", [tag_id], |_| Ok(()))
+        .optional()?
+        .is_some();
+    if !exists {
+        return Err(SubtitleError::Invalid("Choose an existing tag.".into()));
+    }
+    let mut seen = HashSet::new();
+    let mut clean = Vec::new();
+    for language in languages {
+        let Some(code) = subtitle_language(language) else {
+            return Err(SubtitleError::Invalid(
+                "Choose a supported subtitle language.".into(),
+            ));
+        };
+        if seen.insert(code.clone()) {
+            clean.push(code);
+        }
+    }
+    if clean.is_empty() || clean.len() > 5 {
+        return Err(SubtitleError::Invalid(
+            "Choose between one and five subtitle languages.".into(),
+        ));
+    }
+    let raw = serde_json::to_string(&clean)?;
+    db.execute(
+        "INSERT INTO subtitle_tag_profile(tag_id,languages,updated) VALUES(?,?,strftime('%s','now'))
+         ON CONFLICT(tag_id) DO UPDATE SET languages=excluded.languages,updated=excluded.updated",
+        params![tag_id, raw],
+    )?;
+    Ok(clean)
+}
+
+/// Returns the languages assigned to a tag, if any.
+pub fn tag_profile(db: &Connection, tag_id: i64) -> Result<Option<Vec<String>>, SubtitleError> {
+    initialize(db)?;
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT languages FROM subtitle_tag_profile WHERE tag_id=?",
+            [tag_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match raw {
+        Some(raw) => Some(serde_json::from_str(&raw)?),
+        None => None,
+    })
+}
+
+pub fn delete_tag_profile(db: &Connection, tag_id: i64) -> Result<(), SubtitleError> {
+    initialize(db)?;
+    db.execute("DELETE FROM subtitle_tag_profile WHERE tag_id=?", [tag_id])?;
+    Ok(())
+}
+
+/// Every stored tag profile with the tag name, for the admin UI and API.
+pub fn tag_profiles(db: &Connection) -> Result<Vec<Value>, SubtitleError> {
+    initialize(db)?;
+    if !table_exists(db, "user_tag")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = db.prepare(
+        "SELECT p.tag_id,t.name,p.languages FROM subtitle_tag_profile p
+         LEFT JOIN user_tag t ON t.id=p.tag_id ORDER BY p.tag_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (tag_id, name, raw) = row?;
+        let languages: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+        out.push(serde_json::json!({
+            "tagId": tag_id,
+            "tag": name,
+            "languages": languages,
+        }));
+    }
+    Ok(out)
+}
+
+/// Languages from tag profiles bound to a catalog title. The first tagged
+/// profile (lowest tag id) wins so a title has one effective profile.
+pub fn tag_languages_for_title(
+    db: &Connection,
+    catalog_id: i64,
+) -> Result<Option<Vec<String>>, SubtitleError> {
+    initialize(db)?;
+    if !table_exists(db, "catalog_tag")? {
+        return Ok(None);
+    }
+    let mut stmt = db.prepare(
+        "SELECT p.languages FROM catalog_tag ct JOIN subtitle_tag_profile p ON p.tag_id=ct.tag_id
+         WHERE ct.catalog_id=? ORDER BY ct.tag_id LIMIT 1",
+    )?;
+    let raw: Option<String> = stmt
+        .query_row([catalog_id], |row| row.get(0))
+        .optional()?;
+    Ok(match raw {
+        Some(raw) => Some(serde_json::from_str(&raw)?),
+        None => None,
+    })
+}
+
+/// Effective scan languages for a title: explicit title override, then a
+/// tag-assigned profile, then server preferences.
+pub fn effective_languages(
+    db: &Connection,
+    catalog_id: i64,
+) -> Result<(SubtitlePreferences, Vec<String>), SubtitleError> {
+    let preferences = settings(db, Some(catalog_id))?;
+    let overridden = db
+        .query_row(
+            "SELECT 1 FROM subtitle_title_policy WHERE catalog_id=?",
+            [catalog_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    let languages = if overridden {
+        preferences.languages.clone()
+    } else if let Some(tagged) = tag_languages_for_title(db, catalog_id)? {
+        tagged
+    } else {
+        preferences.languages.clone()
+    };
+    let languages = if languages.is_empty() {
+        vec!["en".to_string()]
+    } else {
+        languages
+    };
+    Ok((preferences, languages))
+}
+
+// --- Adaptive provider search (backoff) ------------------------------------
+
+/// Whether a provider may be called for a language at the given time.
+pub fn provider_ready(
+    db: &Connection,
+    provider: &str,
+    language: &str,
+    now: f64,
+) -> Result<bool, SubtitleError> {
+    if !table_exists(db, "subtitle_provider_backoff")? {
+        return Ok(true);
+    }
+    let retry_at: Option<f64> = db
+        .query_row(
+            "SELECT retry_at FROM subtitle_provider_backoff WHERE provider=? AND language=?",
+            params![provider, language],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(retry_at.is_none_or(|retry| retry <= now))
+}
+
+/// Records a provider search outcome. Consecutive misses (empty results or
+/// errors) back off exponentially; any hit clears the backoff state.
+pub fn record_provider_outcome(
+    db: &Connection,
+    provider: &str,
+    language: &str,
+    found: bool,
+    now: f64,
+) -> Result<(), SubtitleError> {
+    initialize(db)?;
+    if found {
+        db.execute(
+            "INSERT INTO subtitle_provider_backoff(provider,language,misses,retry_at,updated)
+             VALUES(?,?,0,0,?)
+             ON CONFLICT(provider,language) DO UPDATE SET misses=0,retry_at=0,updated=excluded.updated",
+            params![provider, language, now],
+        )?;
+        return Ok(());
+    }
+    let misses: i64 = db
+        .query_row(
+            "SELECT misses FROM subtitle_provider_backoff WHERE provider=? AND language=?",
+            params![provider, language],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0)
+        + 1;
+    let retry_at = if misses >= BACKOFF_MISS_THRESHOLD {
+        let exponent = (misses - BACKOFF_MISS_THRESHOLD).min(10) as i32;
+        let delay = (BACKOFF_BASE_SECONDS * 2f64.powi(exponent)).min(BACKOFF_MAX_SECONDS);
+        now + delay
+    } else {
+        0.0
+    };
+    db.execute(
+        "INSERT INTO subtitle_provider_backoff(provider,language,misses,retry_at,updated)
+         VALUES(?,?,?,?,?)
+         ON CONFLICT(provider,language) DO UPDATE SET misses=excluded.misses,retry_at=excluded.retry_at,updated=excluded.updated",
+        params![provider, language, misses, retry_at, now],
+    )?;
+    Ok(())
+}
+
+/// Current backoff rows, for diagnostics in the admin UI.
+pub fn backoff_rows(db: &Connection) -> Result<Vec<Value>, SubtitleError> {
+    initialize(db)?;
+    let mut stmt = db.prepare(
+        "SELECT provider,language,misses,retry_at,updated FROM subtitle_provider_backoff
+         WHERE misses>0 ORDER BY retry_at DESC,provider,language LIMIT 100",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(serde_json::json!({
+            "provider": row.get::<_, String>(0)?,
+            "language": row.get::<_, String>(1)?,
+            "misses": row.get::<_, i64>(2)?,
+            "retryAt": row.get::<_, f64>(3)?,
+        }))
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+// --- Post-download hook -----------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookAttempt {
+    pub id: i64,
+    pub job_id: String,
+    pub subtitle_path: String,
+    pub language: String,
+    pub command: String,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub output: String,
+    pub created: f64,
+}
+
+/// Reads the configured post-download hook command and timeout.
+/// Stored as JSON `{"command":"...", "timeoutSeconds":10}` in engine_setting.
+pub fn hook_settings(db: &Connection) -> Result<Option<(String, u64)>, SubtitleError> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key=?",
+            [HOOK_SETTING],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else { return Ok(None) };
+    let value: Value = serde_json::from_str(&raw)?;
+    let command = value
+        .get("command")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+    let timeout = value
+        .get("timeoutSeconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(10)
+        .clamp(1, 60);
+    Ok(command.map(|command| (command, timeout)))
+}
+
+/// Persists the hook command. An empty command removes the hook.
+pub fn save_hook_settings(
+    db: &Connection,
+    command: &str,
+    timeout_seconds: Option<u64>,
+) -> Result<(), SubtitleError> {
+    initialize(db)?;
+    let command = command.trim();
+    if command.chars().count() > 1000 || command.chars().any(|c| c.is_control()) {
+        return Err(SubtitleError::Invalid(
+            "Use a single-line hook command under 1000 characters.".into(),
+        ));
+    }
+    if command.is_empty() {
+        db.execute("DELETE FROM engine_setting WHERE key=?", [HOOK_SETTING])?;
+        return Ok(());
+    }
+    let timeout = timeout_seconds.unwrap_or(10).clamp(1, 60);
+    let raw = serde_json::to_string(&serde_json::json!({
+        "command": command,
+        "timeoutSeconds": timeout,
+    }))?;
+    db.execute(
+        "INSERT INTO engine_setting(key,value) VALUES(?,?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![HOOK_SETTING, raw],
+    )?;
+    Ok(())
+}
+
+/// Runs the configured post-download hook for a saved subtitle and records an
+/// audit attempt row. Returns `Ok(None)` when no hook is configured.
+pub fn run_post_download_hook(
+    db: &Connection,
+    job_id: &str,
+    subtitle_path: &str,
+    language: &str,
+    now: f64,
+) -> Result<Option<HookAttempt>, SubtitleError> {
+    initialize(db)?;
+    let Some((command, timeout)) = hook_settings(db)? else {
+        return Ok(None);
+    };
+    let path = Path::new(subtitle_path);
+    let filename = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(subtitle_path);
+    let mut process = std::process::Command::new("sh");
+    process
+        .arg("-c")
+        .arg(&command)
+        .env("SOH_SUBTITLE_PATH", subtitle_path)
+        .env("SOH_SUBTITLE_FILENAME", filename)
+        .env("SOH_LANGUAGE", language)
+        .env("SOH_JOB_ID", job_id)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(parent) = path.parent() {
+        process.current_dir(parent);
+    }
+    let mut child = process
+        .spawn()
+        .map_err(|error| SubtitleError::Invalid(format!("The subtitle hook could not start: {error}")))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    timed_out = true;
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => break None,
+        }
+    };
+    let mut output = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        use std::io::Read;
+        let _ = stdout.take(4000).read_to_string(&mut output);
+    }
+    if let Some(stderr) = child.stderr.take() {
+        use std::io::Read;
+        let mut error = String::new();
+        let _ = stderr.take(4000).read_to_string(&mut error);
+        if !error.is_empty() {
+            if !output.is_empty() && !output.ends_with('\n') {
+                output.push('\n');
+            }
+            output.push_str(&error);
+        }
+    }
+    if output.chars().count() > 4000 {
+        output = output.chars().take(4000).collect();
+    }
+    let exit_code = status.and_then(|value| value.code());
+    db.execute(
+        "INSERT INTO subtitle_hook_attempt(job_id,subtitle_path,language,command,exit_code,timed_out,output,created)
+         VALUES(?,?,?,?,?,?,?,?)",
+        params![
+            job_id,
+            subtitle_path,
+            language,
+            command,
+            exit_code,
+            timed_out as i64,
+            output,
+            now
+        ],
+    )?;
+    let id = db.last_insert_rowid();
+    Ok(Some(HookAttempt {
+        id,
+        job_id: job_id.to_string(),
+        subtitle_path: subtitle_path.to_string(),
+        language: language.to_string(),
+        command,
+        exit_code,
+        timed_out,
+        output,
+        created: now,
+    }))
+}
+
+/// Recent hook attempts, newest first.
+pub fn hook_attempts(db: &Connection, limit: usize) -> Result<Vec<HookAttempt>, SubtitleError> {
+    initialize(db)?;
+    let mut stmt = db.prepare(
+        "SELECT id,job_id,subtitle_path,language,command,exit_code,timed_out,output,created
+         FROM subtitle_hook_attempt ORDER BY created DESC,id DESC LIMIT ?",
+    )?;
+    let rows = stmt.query_map([limit.clamp(1, 100) as i64], |row| {
+        Ok(HookAttempt {
+            id: row.get(0)?,
+            job_id: row.get(1)?,
+            subtitle_path: row.get(2)?,
+            language: row.get(3)?,
+            command: row.get(4)?,
+            exit_code: row.get(5)?,
+            timed_out: row.get::<_, i64>(6)? != 0,
+            output: row.get(7)?,
+            created: row.get(8)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+// --- Tag-assigned language profiles end ------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -545,6 +1066,7 @@ pub fn validate_preferences(value: &SubtitlePreferences) -> Result<(), SubtitleE
     if value.languages.is_empty()
         || value.languages.len() > 5
         || value.upgrade_days > 30
+        || !(0..=100).contains(&value.min_score)
         || value
             .languages
             .iter()
@@ -976,6 +1498,7 @@ mod tests {
             forced: false,
             skip_matching_audio: true,
             upgrade_days: 5,
+            min_score: 20,
         };
         save_preferences(&db, None, &saved).unwrap();
         assert_eq!(settings(&db, None).unwrap(), saved);
@@ -1041,6 +1564,164 @@ mod tests {
                 .contains(&("fixture".into(), "42".into()))
         );
         assert!(table_exists(&db, "subtitle_preview").unwrap());
+    }
+
+    #[test]
+    fn candidate_score_prefers_matching_release_and_rejects_mismatch() {
+        let video = "Example.Film.2020.1080p.BluRay.x264-GROUP.mkv";
+        let good = Candidate {
+            provider: "opensubtitles".into(),
+            file_id: json!(1),
+            release: "Example.Film.2020.1080p.BluRay.x264-GROUP".into(),
+            language: "en".into(),
+            hearing_impaired: false,
+            forced: false,
+            exact: true,
+            hash_match: false,
+            downloads: 0,
+            extra: json!({}),
+        };
+        let bad = Candidate {
+            release: "Completely.Other.Movie.1999.DVDRip".into(),
+            file_id: json!(2),
+            ..good.clone()
+        };
+        assert!(release_score(video, &good.release) >= 90);
+        assert!(release_score(video, &bad.release) <= 20);
+        assert!(score_candidate(video, &good) > score_candidate(video, &bad));
+        let kept = filter_by_score(vec![good.clone(), bad.clone()], Some(video), 50);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].file_id, json!(1));
+        // Zero minimum keeps everything.
+        assert_eq!(filter_by_score(vec![good, bad], Some(video), 0).len(), 2);
+        let ranked = rank_by_score(
+            vec![
+                Candidate {
+                    provider: "opensubtitles".into(),
+                    file_id: json!(2),
+                    release: "Completely.Other.Movie.1999.DVDRip".into(),
+                    language: "en".into(),
+                    hearing_impaired: false,
+                    forced: false,
+                    exact: false,
+                    hash_match: false,
+                    downloads: 0,
+                    extra: json!({}),
+                },
+                Candidate {
+                    provider: "opensubtitles".into(),
+                    file_id: json!(1),
+                    release: "Example.Film.2020.1080p.BluRay.x264-GROUP".into(),
+                    language: "en".into(),
+                    hearing_impaired: false,
+                    forced: false,
+                    exact: false,
+                    hash_match: false,
+                    downloads: 0,
+                    extra: json!({}),
+                },
+            ],
+            video,
+        );
+        assert_eq!(ranked[0].file_id, json!(1));
+    }
+
+    #[test]
+    fn tag_assigned_language_profile_applies_unless_title_overrides() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE catalog(id INTEGER PRIMARY KEY); CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+             CREATE TABLE user_tag(id INTEGER PRIMARY KEY,name TEXT NOT NULL,color TEXT NOT NULL DEFAULT '',created REAL NOT NULL DEFAULT 0);
+             CREATE TABLE catalog_tag(tag_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,PRIMARY KEY(tag_id,catalog_id));
+             INSERT INTO catalog VALUES(7); INSERT INTO user_tag(id,name) VALUES(3,'spanish');
+             INSERT INTO catalog_tag VALUES(3,7);",
+        )
+        .unwrap();
+        initialize(&db).unwrap();
+        assert_eq!(tag_profile(&db, 3).unwrap(), None);
+        let saved = save_tag_profile(&db, 3, &["es".into(), "spa".into()]).unwrap();
+        assert_eq!(saved, vec!["es".to_string()]);
+        assert_eq!(tag_profile(&db, 3).unwrap(), Some(vec!["es".to_string()]));
+        assert!(save_tag_profile(&db, 99, &["es".into()]).is_err());
+        assert!(save_tag_profile(&db, 3, &["xx".into()]).is_err());
+        assert_eq!(
+            tag_languages_for_title(&db, 7).unwrap(),
+            Some(vec!["es".to_string()])
+        );
+        let (_, languages) = effective_languages(&db, 7).unwrap();
+        assert_eq!(languages, vec!["es".to_string()]);
+        // An explicit title policy still wins over the tag profile.
+        let title = SubtitlePreferences {
+            languages: vec!["fr".into()],
+            ..SubtitlePreferences::default()
+        };
+        save_preferences(&db, Some(7), &title).unwrap();
+        let (_, languages) = effective_languages(&db, 7).unwrap();
+        assert_eq!(languages, vec!["fr".to_string()]);
+        delete_tag_profile(&db, 3).unwrap();
+        assert!(tag_profiles(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn provider_backoff_skips_calls_after_repeated_misses_and_clears_on_hit() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);")
+            .unwrap();
+        initialize(&db).unwrap();
+        let now = 1_000.0;
+        assert!(provider_ready(&db, "opensubtitles", "en", now).unwrap());
+        record_provider_outcome(&db, "opensubtitles", "en", false, now).unwrap();
+        // First miss does not back off yet.
+        assert!(provider_ready(&db, "opensubtitles", "en", now).unwrap());
+        record_provider_outcome(&db, "opensubtitles", "en", false, now).unwrap();
+        assert!(!provider_ready(&db, "opensubtitles", "en", now + 10.0).unwrap());
+        assert!(provider_ready(&db, "opensubtitles", "en", now + BACKOFF_BASE_SECONDS + 1.0).unwrap());
+        // Other languages are unaffected.
+        assert!(provider_ready(&db, "opensubtitles", "fr", now).unwrap());
+        let rows = backoff_rows(&db).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["misses"], json!(2));
+        record_provider_outcome(&db, "opensubtitles", "en", true, now + 5.0).unwrap();
+        assert!(provider_ready(&db, "opensubtitles", "en", now + 5.0).unwrap());
+        assert!(backoff_rows(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn post_download_hook_receives_path_and_language_and_records_attempt() {
+        let dir = std::env::temp_dir().join(format!("soh-sub-hook-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("hook.log");
+        let subtitle = dir.join("Movie.en.srt");
+        std::fs::write(&subtitle, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);")
+            .unwrap();
+        initialize(&db).unwrap();
+        // No hook configured -> no attempt.
+        assert!(run_post_download_hook(&db, "job1", subtitle.to_str().unwrap(), "en", 5.0)
+            .unwrap()
+            .is_none());
+        let command = format!(
+            "printf '%s|%s' \"$SOH_SUBTITLE_PATH\" \"$SOH_LANGUAGE\" > {}",
+            marker.display()
+        );
+        save_hook_settings(&db, &command, Some(5)).unwrap();
+        let attempt = run_post_download_hook(&db, "job1", subtitle.to_str().unwrap(), "en", 6.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(attempt.exit_code, Some(0));
+        assert!(!attempt.timed_out);
+        assert_eq!(attempt.job_id, "job1");
+        let recorded = std::fs::read_to_string(&marker).unwrap();
+        assert!(recorded.contains(subtitle.to_str().unwrap()));
+        assert!(recorded.ends_with("|en"));
+        let rows = hook_attempts(&db, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].language, "en");
+        // Clearing the hook removes it.
+        save_hook_settings(&db, "  ", None).unwrap();
+        assert!(hook_settings(&db).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn policy(language: &str, forced: bool, hearing: Hearing) -> SubtitlePolicy {

@@ -101,6 +101,8 @@ pub mod session;
 pub mod web_settings;
 pub mod settings_ext;
 pub mod diagnostics;
+pub mod ops_log;
+pub mod rename_tools;
 pub mod webpush;
 pub mod notification_settings;
 pub mod audiobookshelf;

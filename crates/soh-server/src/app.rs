@@ -1003,6 +1003,20 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/subtitles/folders/{folder_id}",
             axum::routing::post(crate::subtitle_routes::save_folder),
         )
+        .route(
+            "/api/admin/subtitles/tag-profiles",
+            get(crate::subtitle_routes::tag_profiles_list)
+                .post(crate::subtitle_routes::save_tag_profile),
+        )
+        .route(
+            "/api/admin/subtitles/tag-profiles/{tag_id}",
+            axum::routing::delete(crate::subtitle_routes::delete_tag_profile),
+        )
+        .route(
+            "/api/admin/subtitles/hook",
+            get(crate::subtitle_routes::hook_settings_get)
+                .post(crate::subtitle_routes::save_hook_settings),
+        )
         .route("/api/admin/subtitles", get(crate::subtitle_routes::jobs))
         .route(
             "/api/admin/catalog/{identity}/subtitles/scan",
@@ -1380,6 +1394,27 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/diagnostics",
             get(crate::admin_routes::get_diagnostics),
+        )
+        .route("/api/admin/logs", get(crate::admin_routes::logs))
+        .route(
+            "/api/admin/library/rename/preview",
+            axum::routing::post(crate::admin_routes::rename_preview),
+        )
+        .route(
+            "/api/admin/library/rename/apply",
+            axum::routing::post(crate::admin_routes::rename_apply),
+        )
+        .route(
+            "/api/admin/library/unmapped",
+            get(crate::admin_routes::library_unmapped),
+        )
+        .route(
+            "/api/admin/library/unmapped/match",
+            axum::routing::post(crate::admin_routes::library_unmapped_match),
+        )
+        .route(
+            "/api/admin/library/unmapped/delete",
+            axum::routing::post(crate::admin_routes::library_unmapped_delete),
         )
         .route(
             "/api/admin/lists/exclusions",

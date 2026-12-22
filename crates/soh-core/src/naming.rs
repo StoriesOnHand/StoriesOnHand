@@ -10,7 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::auth::User;
 
-pub const FORMATS: [(&str, &str); 8] = [
+pub const FORMATS: [(&str, &str); 10] = [
     ("movieFolder", "Movie folder"),
     ("movieFile", "Movie filename"),
     ("seriesFolder", "Series folder"),
@@ -19,8 +19,10 @@ pub const FORMATS: [(&str, &str); 8] = [
     ("episodeFile", "Standard episode"),
     ("dailyFile", "Daily episode"),
     ("animeFile", "Anime episode"),
+    ("bookFolder", "Book folder"),
+    ("bookFile", "Book filename"),
 ];
-pub const TOKENS: [(&str, &str); 30] = [
+pub const TOKENS: [(&str, &str); 35] = [
     ("Movie Title", "Catalog movie title"),
     ("Movie CleanTitle", "Movie title with punctuation removed"),
     ("Release Year", "Movie release year"),
@@ -51,6 +53,11 @@ pub const TOKENS: [(&str, &str); 30] = [
     ("Release Group", "Known release group"),
     ("Original Title", "Original release filename"),
     ("Original Filename", "Original release filename"),
+    ("Author", "Book author name"),
+    ("Book Title", "Catalog book title"),
+    ("Book CleanTitle", "Book title with punctuation removed"),
+    ("Book Series", "Book series name"),
+    ("Publisher", "Book publisher name"),
 ];
 const NUMBERS: [&str; 3] = ["season", "episode", "absolute"];
 
@@ -83,7 +90,9 @@ pub fn defaults() -> Value {
         "specialsFolder": "Season {season:00}",
         "episodeFile": "{Series TitleYear} - S{season:00}E{episode:00} - {Episode Title}",
         "dailyFile": "{Series TitleYear} - {Air-Date} - S{season:00}E{episode:00} - {Episode Title}",
-        "animeFile": "{Series TitleYear} - S{season:00}E{episode:00} - {Episode Title}"
+        "animeFile": "{Series TitleYear} - S{season:00}E{episode:00} - {Episode Title}",
+        "bookFolder": "{Author} - {Book Series}",
+        "bookFile": "{Author} - {Book Title} ({Release Year})"
     })
 }
 
@@ -348,6 +357,12 @@ pub fn validate(body: &Value) -> Result<Value, String> {
         if name == "dailyFile" && !used.contains("airdate") {
             return Err("Daily names need an Air-Date token.".to_string());
         }
+        if name == "bookFolder" && !has_any(&["booktitle", "bookcleantitle", "author", "bookseries"]) {
+            return Err("Book folders need an author or book-title token.".to_string());
+        }
+        if name == "bookFile" && !has_any(&["booktitle", "bookcleantitle", "author"]) {
+            return Err("Book names need an author or book-title token.".to_string());
+        }
     }
     Ok(settings)
 }
@@ -488,7 +503,54 @@ pub fn values(item: &Value, unit: &Value, source_stem: Option<&str>) -> BTreeMap
         .collect::<Vec<_>>()
         .join(" ");
     out.insert("mediainfofull".into(), json!(full));
+    // Book tokens: read from the item or its naming metadata, accepting
+    // strings, arrays and `{name: ...}` objects from provider metadata.
+    let pick = |keys: &[&str]| -> String {
+        for key in keys {
+            let candidate = item
+                .get(*key)
+                .filter(|value| !value.is_null())
+                .or_else(|| metadata.get(*key).filter(|value| !value.is_null()));
+            let text = book_text(candidate);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        String::new()
+    };
+    let author = pick(&["author", "authors", "Author", "Authors"]);
+    let book_series = pick(&["bookSeries", "series", "Series"]);
+    let publisher = pick(&["publisher", "Publisher", "publishers"]);
+    out.insert("author".into(), json!(author));
+    out.insert("booktitle".into(), json!(title));
+    out.insert("bookcleantitle".into(), json!(clean_title));
+    out.insert("bookseries".into(), json!(book_series));
+    out.insert("publisher".into(), json!(publisher));
     out
+}
+
+/// Renders book metadata values from strings, arrays or named objects.
+fn book_text(value: Option<&Value>) -> String {
+    fn one(value: &Value) -> String {
+        match value {
+            Value::String(text) => text.trim().to_string(),
+            Value::Object(map) => map
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string(),
+            Value::Array(items) => items
+                .iter()
+                .map(one)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        }
+    }
+    value.map(one).unwrap_or_default()
 }
 
 fn setting<'a>(settings: &'a Value, name: &str) -> &'a str {
@@ -510,18 +572,26 @@ pub fn preview(body: Option<&Value>) -> Result<Value, String> {
     let mut paths: Map<String, Value> = Map::new();
     let mut warnings: BTreeSet<String> = BTreeSet::new();
     let mut make = |label: &str, item: &Value, unit: &Value, template: &str| -> Result<(), String> {
-        let source = if item.get("kind").and_then(Value::as_str) == Some("movie") {
-            "Original.Movie.Release"
-        } else {
-            "Original.Series.Release"
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("movie");
+        let is_movie = kind == "movie";
+        let is_book = kind == "book";
+        let source = match kind {
+            "movie" => "Original.Movie.Release",
+            "book" => "Original.Book.Release",
+            _ => "Original.Series.Release",
         };
         let data = values(item, unit, Some(source));
-        let folder_key = if item.get("kind").and_then(Value::as_str) == Some("movie") { "movieFolder" } else { "seriesFolder" };
+        let folder_key = if is_movie {
+            "movieFolder"
+        } else if is_book {
+            "bookFolder"
+        } else {
+            "seriesFolder"
+        };
         let (folder, missing) = render(setting(&settings, folder_key), &data, &settings)?;
         warnings.extend(missing);
         let mut parts = vec![folder];
-        let is_movie = item.get("kind").and_then(Value::as_str) == Some("movie");
-        if !is_movie {
+        if !is_movie && !is_book {
             let season_key = if unit.get("season").and_then(Value::as_i64) == Some(0) { "specialsFolder" } else { "seasonFolder" };
             let (season, missing) = render(setting(&settings, season_key), &data, &settings)?;
             warnings.extend(missing);
@@ -529,11 +599,17 @@ pub fn preview(body: Option<&Value>) -> Result<Value, String> {
         }
         let (mut filename, missing) = render(setting(&settings, template), &data, &settings)?;
         warnings.extend(missing);
-        let rename_key = if is_movie { "renameMovies" } else { "renameEpisodes" };
+        let rename_key = if is_movie {
+            "renameMovies"
+        } else if is_book {
+            "renameBooks"
+        } else {
+            "renameEpisodes"
+        };
         if settings.get(rename_key).and_then(Value::as_bool) != Some(true) {
             filename = clean(source, &settings, 200);
         }
-        parts.push(format!("{filename}.mkv"));
+        parts.push(format!("{filename}.{}", if is_book { "epub" } else { "mkv" }));
         paths.insert(label.to_string(), json!(parts.join("/")));
         Ok(())
     };
@@ -547,6 +623,9 @@ pub fn preview(body: Option<&Value>) -> Result<Value, String> {
     make("anime", &anime, &json!({"season": 2, "episode": 3, "absolute": 15, "name": "The next chapter"}), "animeFile")?;
     make("special", &show, &json!({"season": 0, "episode": 1, "name": "A special story"}), "episodeFile")?;
     make("multiple", &show, &json!({"season": 1, "episode": 1, "episodeEnd": 3, "name": "A longer story"}), "episodeFile")?;
+    let book = json!({"title": "Example Book", "year": 2010, "kind": "book",
+        "author": "Example Author", "series": {"name": "Example Series"}, "publisher": "Example Press"});
+    make("book", &book, &json!({}), "bookFile")?;
     Ok(json!({
         "paths": paths,
         "missingMetadata": warnings.into_iter().collect::<Vec<_>>(),
@@ -647,5 +726,25 @@ mod tests {
         let (text, missing) = render("{Movie Title} - S{season:00}", &values, &options).unwrap();
         assert_eq!(text, "Movie - S");
         assert_eq!(missing, vec!["season"]);
+    }
+
+    #[test]
+    fn book_tokens_render_author_series_and_publisher() {
+        let settings = validate(&json!({})).unwrap();
+        let options = defaults();
+        let item = json!({
+            "title": "The Example: A Novel", "year": 2021, "kind": "book",
+            "author": "Ada Writer", "series": {"name": "Example Saga"}, "publisher": "Example Press"
+        });
+        let data = values(&item, &json!({}), None);
+        let (text, missing) = render("{Author} - {Book Series} - {Book Title} ({Release Year})", &data, &options).unwrap();
+        assert_eq!(text, "Ada Writer - Example Saga - The Example - A Novel (2021)");
+        assert!(missing.is_empty());
+        let (text, _) = render("{Publisher}", &data, &options).unwrap();
+        assert_eq!(text, "Example Press");
+        assert_eq!(settings["bookFile"], "{Author} - {Book Title} ({Release Year})");
+        assert!(validate(&json!({"bookFile": "{Release Year}"})).is_err());
+        let preview = preview(None).unwrap();
+        assert_eq!(preview["paths"]["book"], "Example Author - Example Series/Example Author - Example Book (2010).epub");
     }
 }
