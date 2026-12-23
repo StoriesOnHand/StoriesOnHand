@@ -69,7 +69,7 @@ html body.hybrid.cine-rail-pinned .sidebar { display: none !important; }
 html body.hybrid .topbar .brand::after {
   content: "Stories on Hand";
   margin-left: 8px;
-  font-family: "Geist", system-ui, sans-serif;
+  font-family: "Outfit", "Source Sans 3", system-ui, sans-serif;
   font-weight: 600;
   font-size: 14px;
   letter-spacing: .01em;
@@ -90,7 +90,7 @@ html body.hybrid .topbar .brand::after {
   gap: 4px;
   padding: 8px 10px;
   color: var(--hx-ink-2) !important;
-  font-family: "Geist", system-ui, sans-serif;
+  font-family: "Outfit", "Source Sans 3", system-ui, sans-serif;
   font-size: 13.5px;
   font-weight: 500;
   letter-spacing: -.005em;
@@ -196,6 +196,15 @@ html body.hybrid .page-intro p { color: var(--hx-ink-2); }
   html body.hybrid .topbar,
   html body.hybrid .topbar .global-search,
   html body.hybrid .topbar .cine-pillbtn,
+  html body.hybrid #queue-strip,
+  html body.hybrid .queue-strip,
+  html body.hybrid .hx-rail,
+  html body.hybrid .hx-chip,
+  html body.hybrid .hx-row-menu,
+  html body.hybrid .cine-palette,
+  html body.hybrid #cine-queue-pop,
+  html body.hybrid .account-menu,
+  html body.hybrid #detail-more-menu,
   .pnav-more-menu { background: var(--hx-glass-solid) !important; }
 }
 
@@ -641,7 +650,8 @@ html body.hybrid .hx-sort.on .hx-sort-arrow { opacity: 1; color: var(--hx-accent
   html body.hybrid .hx-col-year, html body.hybrid .hx-col-runtime, html body.hybrid .hx-col-rating { display: none; }
   html body.hybrid .hx-col-actions { width: 44px; }
   html body.hybrid .hx-row-actions { opacity: 1; }
-  html body.hybrid .hx-link { display: none; }
+  html body.hybrid .hx-link,
+  html body.hybrid .hx-row-actions .hx-link { display: none !important; }
   html body.hybrid .hx-table th, html body.hybrid .hx-table td { padding: 10px 8px; }
 }
 

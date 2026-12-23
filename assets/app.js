@@ -389,11 +389,13 @@ async function renderLibrary(main,id){
   try{
     const [viewData,filterData,profileData]=await Promise.all([api('/api/library/view'),api('/api/library/filters'),state.user?.admin?api('/api/admin/profiles').catch(()=>({profiles:[]})):Promise.resolve({profiles:[]})]);
     if(id!==state.renderId)return;
+    const storedView=String(viewData?.viewMode||'').toLowerCase();
+    if(storedView==='poster'||storedView==='banner')state.libraryViewMode='poster';
+    else if(storedView==='table')state.libraryViewMode='table';
     state.libraryPresets=filterData.presets||[];state.librarySavedFilters=filterData.filters||[];
     state.qualityProfiles=(profileData.profiles||[]).filter(p=>(p.mediaTypes||[]).some(k=>['movie','tv','anime'].includes(k)));
   }catch(error){if(id===state.renderId)toast(error.message);}
   const availability=[['','All titles'],['available','In library'],['unreleased','Not yet released'],['searching','Searching'],['missing','Missing']];
-  const types=[['','All types'],...['movie','tv','anime','book'].filter(kind=>availableKinds().includes(kind)).map(kind=>[kind,labels[kind]||kind])];
   const genres=[['','Any genre'],['Drama','Drama'],['Science Fiction','Sci-Fi'],['Comedy','Comedy'],['Animation','Animation'],['Action','Action'],['Crime','Crime']];
   const decades=[['','Any decade'],['2020s','2020s'],['2010s','2010s'],['2000s','2000s'],['1990s','1990s']];
   const runtimes=[['','Any length'],['under100','Under 100m'],['100-140','100–140m'],['over140','Over 140m']];
@@ -404,7 +406,6 @@ async function renderLibrary(main,id){
     <div class="hx-library">
       <aside class="hx-rail" aria-label="Filter library">
         ${facet('availability','Availability',availability)}
-        ${facet('kind','Type',types)}
         ${facet('genre','Genre',genres)}
         ${facet('decade','Decade',decades)}
         ${facet('runtime','Runtime',runtimes)}
@@ -2238,7 +2239,8 @@ async function showDetails(identity,nested=false) {
     const requestLanguage=result.requestLanguage;
     const languageName=requestLanguage?(result.languageNames?.[requestLanguage.language]||requestLanguage.language):'';
     const video=['movie','tv','anime'].includes(item.kind);
-    const factStatus = result.requested ? (requestStates[result.requestSummary?.state] || (result.requestSummary?.state==='available' ? 'In library' : 'Requested')) : (item.inLibrary ? 'In library' : 'Not requested');
+    const reqState=result.requestSummary?.state;
+    const factStatus = result.requested ? (reqState==='saved'&&item.requestedGlobally ? 'Requested' : (requestStates[reqState] || (reqState==='available' ? 'In library' : 'Requested'))) : (item.inLibrary ? 'In library' : 'Not requested');
     const factRows = [
       ['Status', factStatus],
       result.release?.status ? ['Released', result.release.status.summary || '—'] : null,
