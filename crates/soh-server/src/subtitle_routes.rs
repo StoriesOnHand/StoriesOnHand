@@ -3274,6 +3274,132 @@ pub async fn blacklist_remove(
     .await
 }
 
+/// `POST /api/admin/catalog/{identity}/subtitles/queue` — queue automatic
+/// subtitle searches for the title's imported videos, optionally one season.
+pub async fn queue_title_subtitles(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let season = match &body {
+        Value::Null => None,
+        Value::Object(map) => {
+            if map.keys().any(|key| key != "season") {
+                return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search.");
+            }
+            match map.get("season") {
+                None | Some(Value::Null) => None,
+                Some(value) => match value.as_i64() {
+                    Some(number) if number >= 0 && number <= 99 => Some(number),
+                    _ => return json_error(StatusCode::BAD_REQUEST, "Choose a season number."),
+                },
+            }
+        }
+        _ => return json_error(StatusCode::BAD_REQUEST, "Check the subtitle search."),
+    };
+    let Some(root) = crate::catalog_actions_routes::roots(&state).ok().map(|(root, _)| root) else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Configure the library folder before searching for subtitles.",
+        );
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let media = {
+            let conn = match db.read() {
+                Ok(conn) => conn,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let Some(catalog) = (match catalog_title(&conn, identity) {
+                Ok(value) => value,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            }) else {
+                return json_error(StatusCode::NOT_FOUND, "Choose an existing title.");
+            };
+            if !valid_video_kind(&catalog.kind) {
+                return json_error(StatusCode::BAD_REQUEST, "Choose a movie or show.");
+            }
+            if let Err(error) = subtitles::initialize(&conn) {
+                return subtitle_error(error);
+            }
+            let mut statement = match conn.prepare(
+                "SELECT unit,imported FROM acquisition_job WHERE catalog_id=? AND state='available' AND imported IS NOT NULL",
+            ) {
+                Ok(statement) => statement,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let rows = match statement.query_map([identity], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) {
+                Ok(rows) => rows,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let mut media: Vec<(std::path::PathBuf, Option<(i64, i64)>)> = Vec::new();
+            for row in rows.flatten() {
+                let (unit_raw, imported_raw) = row;
+                let unit: Value = serde_json::from_str(&unit_raw).unwrap_or_else(|_| json!({}));
+                let imported: Value = serde_json::from_str(&imported_raw).unwrap_or_else(|_| json!({}));
+                let known = match (
+                    unit.get("season").and_then(Value::as_i64),
+                    unit.get("episode").and_then(Value::as_i64),
+                ) {
+                    (Some(season), Some(episode)) => Some((season, episode)),
+                    _ => None,
+                };
+                for file in imported["files"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+                    let Some(relative) = file.as_str() else { continue };
+                    let path = root.join(relative);
+                    let episode = path
+                        .file_name()
+                        .and_then(|value| value.to_str())
+                        .and_then(subtitles::episode_from_name)
+                        .or(known);
+                    if let Some(wanted) = season {
+                        if episode.map(|(value, _)| value) != Some(wanted) {
+                            continue;
+                        }
+                    }
+                    media.push((path, episode));
+                }
+            }
+            media
+        };
+        if media.is_empty() {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                if season.is_some() {
+                    "No imported videos were found for that season yet."
+                } else {
+                    "No imported videos were found for this title yet."
+                },
+            );
+        }
+        let now = crate::app::now_unix() as f64;
+        let result = db.write(|conn| {
+            subtitles::queue_media_jobs(conn, identity, user.id, &media, now).map_err(map_subtitle)
+        });
+        match result {
+            Ok(ids) => Json(json!({
+                "queued": ids.len(),
+                "message": if ids.is_empty() {
+                    "Every imported video already has a subtitle or a subtitle check.".to_string()
+                } else {
+                    format!("{} subtitle search{} queued.", ids.len(), if ids.len() == 1 { "" } else { "es" })
+                }
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

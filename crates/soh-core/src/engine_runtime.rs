@@ -1178,6 +1178,27 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
                                 ..Default::default()
                             },
                         )?;
+                        // Queue automatic subtitle searches for the imported videos.
+                        if let Ok((subtitle_root, _)) = import_root(config) {
+                            let known = match (
+                                unit.get("season").and_then(Value::as_i64),
+                                unit.get("episode").and_then(Value::as_i64),
+                            ) {
+                                (Some(season), Some(episode)) => Some((season, episode)),
+                                _ => None,
+                            };
+                            let media: Vec<(PathBuf, Option<(i64, i64)>)> = paths
+                                .iter()
+                                .map(|relative| (subtitle_root.join(relative), known))
+                                .collect();
+                            let _ = crate::subtitles::queue_media_jobs(
+                                conn,
+                                catalog_id,
+                                1,
+                                &media,
+                                now_secs(),
+                            );
+                        }
                         if upgrading {
                             let _ = settings_ext::settle_upgrade(conn, id, now_secs(), replaced)
                                 .map_err(|e| e.to_string())?;

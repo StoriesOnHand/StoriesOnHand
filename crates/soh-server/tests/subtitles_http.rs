@@ -1308,3 +1308,91 @@ async fn blacklisted_releases_are_hidden_from_scans_and_searches_until_removed()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(ids(&scan), vec!["9".to_string(), "11".to_string()]);
 }
+
+#[tokio::test]
+async fn title_queue_action_creates_jobs_per_episode_and_filters_a_season() {
+    let dir = std::env::temp_dir().join(format!("soh-queue-http-{}", std::process::id()));
+    let library = dir.join("library");
+    let season_one = library.join("Show").join("Season 01");
+    let season_two = library.join("Show").join("Season 02");
+    std::fs::create_dir_all(&season_one).unwrap();
+    std::fs::create_dir_all(&season_two).unwrap();
+    for name in ["Example.Show.S01E01.mkv", "Example.Show.S01E02.mkv"] {
+        std::fs::write(season_one.join(name), b"video").unwrap();
+    }
+    std::fs::write(season_two.join("Example.Show.S02E01.mkv"), b"video").unwrap();
+    let h = harness_with(json!({
+        "engine": {"library_root": library.to_string_lossy()}
+    }));
+    let conn = rusqlite::Connection::open(&h.db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id INTEGER,state TEXT,unit TEXT,imported TEXT);",
+    )
+    .unwrap();
+    conn.execute("UPDATE catalog SET kind='tv', metadata=? WHERE id=10", rusqlite::params![
+        json!({"tmdbId": 20, "title": "Example Film"}).to_string()
+    ])
+    .unwrap();
+    for (id, season, files) in [
+        (1, 1, vec!["Show/Season 01/Example.Show.S01E01.mkv", "Show/Season 01/Example.Show.S01E02.mkv"]),
+        (2, 2, vec!["Show/Season 02/Example.Show.S02E01.mkv"]),
+    ] {
+        conn.execute(
+            "INSERT INTO acquisition_job VALUES(?,10,'available',?,?)",
+            rusqlite::params![
+                id,
+                json!({"season": season, "episode": 1}).to_string(),
+                json!({"files": files}).to_string()
+            ],
+        )
+        .unwrap();
+    }
+    let mut preferences = soh_core::subtitles::SubtitlePreferences::default();
+    preferences.enabled = true;
+    preferences.languages = vec!["en".into()];
+    soh_core::subtitles::save_preferences(&conn, None, &preferences).unwrap();
+
+    let (status, queued) = send(&h, "POST", "/api/admin/catalog/10/subtitles/queue", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{queued:?}");
+    assert_eq!(queued["queued"], 3, "{queued:?}");
+    assert_eq!(queued["message"], "3 subtitle searches queued.");
+
+    // Identities carry the parsed season and episode.
+    let identities: Vec<String> = {
+        let mut statement = conn.prepare("SELECT identity FROM subtitle_job ORDER BY media").unwrap();
+        let rows = statement.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.flatten().collect()
+    };
+    assert_eq!(identities.len(), 3);
+    let parsed: Vec<(i64, i64)> = identities
+        .iter()
+        .map(|raw| {
+            let value: Value = serde_json::from_str(raw).unwrap();
+            assert_eq!(value["tmdbId"], 20);
+            (value["season"].as_i64().unwrap(), value["episode"].as_i64().unwrap())
+        })
+        .collect();
+    assert_eq!(parsed, vec![(1, 1), (1, 2), (2, 1)]);
+
+    // Running again does not duplicate queued jobs.
+    let (status, again) = send(&h, "POST", "/api/admin/catalog/10/subtitles/queue", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{again:?}");
+    assert_eq!(again["queued"], 0);
+
+    // Season scope only queues that season.
+    conn.execute("DELETE FROM subtitle_job WHERE catalog_id=10", []).unwrap();
+    let (status, season) = send(&h, "POST", "/api/admin/catalog/10/subtitles/queue", Some(json!({"season": 2}))).await;
+    assert_eq!(status, StatusCode::OK, "{season:?}");
+    assert_eq!(season["queued"], 1, "{season:?}");
+    let identity: String = conn
+        .query_row("SELECT identity FROM subtitle_job WHERE catalog_id=10", [], |row| row.get(0))
+        .unwrap();
+    let value: Value = serde_json::from_str(&identity).unwrap();
+    assert_eq!((value["season"].as_i64(), value["episode"].as_i64()), (Some(2), Some(1)));
+
+    // A season with no imported videos explains itself.
+    let (status, empty) = send(&h, "POST", "/api/admin/catalog/10/subtitles/queue", Some(json!({"season": 7}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(empty["message"], "No imported videos were found for that season yet.");
+    let _ = std::fs::remove_dir_all(&dir);
+}

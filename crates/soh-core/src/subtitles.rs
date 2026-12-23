@@ -4,11 +4,12 @@
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS subtitle_job(
@@ -1298,6 +1299,164 @@ ON CONFLICT(catalog_id,media,policy) DO UPDATE SET actor_id=excluded.actor_id,id
     Ok(())
 }
 
+/// TMDB / IMDb / TVDB identifiers from catalog metadata, used as the base for
+/// episode and movie subtitle jobs.
+pub fn identity_from_metadata(metadata: &Value) -> Map<String, Value> {
+    let mut identity = Map::new();
+    let positive = |value: Option<&Value>| value.and_then(Value::as_i64).filter(|n| *n > 0);
+    if let Some(value) = positive(metadata.get("tmdbId")).or_else(|| positive(metadata.get("tmdb_id"))) {
+        identity.insert("tmdbId".into(), json!(value));
+    }
+    if let Some(value) = positive(metadata.get("tvdbId")).or_else(|| positive(metadata.get("tvdb_id"))) {
+        identity.insert("tvdbId".into(), json!(value));
+    }
+    if let Some(value) = metadata
+        .get("imdbId")
+        .or_else(|| metadata.get("imdb_id"))
+        .and_then(Value::as_str)
+        .filter(|value| {
+            value.len() >= 7
+                && value.len() <= 14
+                && value.starts_with("tt")
+                && value[2..].chars().all(|c| c.is_ascii_digit())
+        })
+    {
+        identity.insert("imdbId".into(), json!(value));
+    }
+    if let Some(reference) = metadata.get("ref").and_then(Value::as_str) {
+        let parts: Vec<&str> = reference.split(':').collect();
+        if parts.first() == Some(&"tmdb") {
+            if let Some(value) = parts.last().and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0) {
+                identity.entry("tmdbId".to_string()).or_insert(json!(value));
+            }
+        }
+        if parts.first() == Some(&"tvdb") {
+            if let Some(value) = parts.last().and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0) {
+                identity.entry("tvdbId".to_string()).or_insert(json!(value));
+            }
+        }
+    }
+    identity
+}
+
+/// Season and episode parsed from a video file name (`S01E02`, `1x02`).
+pub fn episode_from_name(name: &str) -> Option<(i64, i64)> {
+    static PATTERN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:s(\d{1,3})[ ._-]?e(\d{1,4})|\b(\d{1,2})x(\d{1,3})\b)").unwrap());
+    let captures = PATTERN.captures(name)?;
+    let season = captures.get(1).or_else(|| captures.get(3))?.as_str().parse::<i64>().ok()?;
+    let episode = captures.get(2).or_else(|| captures.get(4))?.as_str().parse::<i64>().ok()?;
+    Some((season, episode))
+}
+
+/// Create queued subtitle jobs for imported video files when automatic
+/// subtitle search is enabled for the title. Files that already have a
+/// matching sidecar, cannot be identified, or already have a job are skipped.
+/// `episode` supplies season/episode when the acquisition job knows them.
+pub fn queue_media_jobs(
+    db: &Connection,
+    catalog_id: i64,
+    actor_id: i64,
+    media: &[(std::path::PathBuf, Option<(i64, i64)>)],
+    now: f64,
+) -> Result<Vec<String>, SubtitleError> {
+    let kind: String = db
+        .query_row("SELECT kind FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+        .optional()?
+        .unwrap_or_default();
+    if !matches!(kind.as_str(), "movie" | "tv" | "anime") {
+        return Err(SubtitleError::Invalid("Choose a movie or show.".into()));
+    }
+    let (preferences, languages) = effective_languages(db, catalog_id)?;
+    if !preferences.enabled {
+        return Err(SubtitleError::Invalid(
+            "Turn on \"Find missing subtitles automatically\" in Subtitles settings first.".into(),
+        ));
+    }
+    let metadata_raw: Option<String> = db
+        .query_row("SELECT metadata FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+        .optional()?;
+    let metadata: Value = metadata_raw
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .unwrap_or_else(|| json!({}));
+    let base_identity = identity_from_metadata(&metadata);
+    let policy = SubtitlePolicy {
+        language: languages.first().cloned().unwrap_or_else(|| "en".into()),
+        hearing: preferences.hearing,
+        forced: preferences.forced,
+        upgrade: false,
+        automatic_upgrade: false,
+    };
+    let policy_json = serde_json::to_string(&policy)?;
+    let mut created = Vec::new();
+    for (path, episode) in media {
+        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+        if name.is_empty()
+            || !VIDEO_SUFFIXES
+                .iter()
+                .any(|suffix| name.to_lowercase().ends_with(suffix))
+            || !path.is_file()
+        {
+            continue;
+        }
+        let siblings: Vec<String> = path
+            .parent()
+            .and_then(|parent| std::fs::read_dir(parent).ok())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if has_matching_sidecar(name, siblings.iter().map(String::as_str), &policy) {
+            continue;
+        }
+        let mut identity = base_identity.clone();
+        if kind != "movie" {
+            let Some((season, number)) = episode_from_name(name).or(*episode) else {
+                continue;
+            };
+            if number <= 0 {
+                continue;
+            }
+            identity.insert("season".into(), json!(season));
+            identity.insert("episode".into(), json!(number));
+        }
+        if identity.get("tmdbId").is_none() && identity.get("imdbId").is_none() {
+            continue;
+        }
+        let media_path = path.to_string_lossy().into_owned();
+        let existing: Option<String> = db
+            .query_row(
+                "SELECT id FROM subtitle_job WHERE catalog_id=? AND media=? AND policy=?",
+                params![catalog_id, media_path, policy_json],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if existing.is_some() {
+            continue;
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{catalog_id}|{media_path}|{policy_json}").as_bytes());
+        let id = format!("{:x}", hasher.finalize()).chars().take(32).collect::<String>();
+        let job = NewSubtitleJob {
+            id: id.clone(),
+            actor_id,
+            catalog_id,
+            media: media_path,
+            identity: Value::Object(identity),
+            policy: policy.clone(),
+            signature: policy_json.clone(),
+            due: now,
+            updated: now,
+        };
+        upsert_job(db, &job)?;
+        created.push(id);
+    }
+    Ok(created)
+}
+
 pub fn load_job(db: &Connection, id: &str) -> Result<Option<SubtitleJob>, SubtitleError> {
     let raw = db.query_row("SELECT id,actor_id,catalog_id,media,identity,policy,signature,state,message,candidates,selected,attempts,due,updated FROM subtitle_job WHERE id=?", [id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?, row.get::<_, String>(6)?, row.get::<_, String>(7)?, row.get::<_, String>(8)?, row.get::<_, String>(9)?, row.get::<_, Option<String>>(10)?, row.get::<_, i64>(11)?, row.get::<_, f64>(12)?, row.get::<_, f64>(13)?))
@@ -2313,6 +2472,45 @@ mod tests {
             select_automatic(&result.candidates).unwrap().file_id,
             json!("hash")
         );
+    }
+
+    #[test]
+    fn queueing_missing_subtitle_jobs_is_once_per_video_and_skips_existing_sidecars() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,metadata TEXT NOT NULL); CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO catalog VALUES(7,'movie','Example Movie','{\"tmdbId\":10}');").unwrap();
+        initialize(&db).unwrap();
+        let dir = std::env::temp_dir().join(format!("soh-queue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("Example Movie (2020).mkv");
+        std::fs::write(&video, b"video").unwrap();
+        let media = vec![(video.clone(), None)];
+        // Automatic search off refuses to queue.
+        assert!(queue_media_jobs(&db, 7, 1, &media, 5.0).is_err());
+        let mut prefs = SubtitlePreferences::default();
+        prefs.enabled = true;
+        prefs.languages = vec!["en".into()];
+        save_preferences(&db, None, &prefs).unwrap();
+        let created = queue_media_jobs(&db, 7, 1, &media, 5.0).unwrap();
+        assert_eq!(created.len(), 1);
+        let job = load_job(&db, &created[0]).unwrap().unwrap();
+        assert_eq!(job.state, "queued");
+        assert_eq!(job.identity["tmdbId"], 10);
+        assert_eq!(job.media, video.to_string_lossy());
+        // A second sweep sees the queued job and does not duplicate it.
+        assert!(queue_media_jobs(&db, 7, 1, &media, 6.0).unwrap().is_empty());
+        // A matching sidecar means no subtitle is missing.
+        db.execute("DELETE FROM subtitle_job WHERE catalog_id=7", []).unwrap();
+        std::fs::write(dir.join("Example Movie (2020).en.srt"), b"1\n").unwrap();
+        assert!(queue_media_jobs(&db, 7, 1, &media, 7.0).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn episode_numbers_are_parsed_from_video_names() {
+        assert_eq!(episode_from_name("Example.Show.S01E02.1080p.mkv"), Some((1, 2)));
+        assert_eq!(episode_from_name("Example Anime - 12 [1080p].mkv"), None);
+        assert_eq!(episode_from_name("Show 3x04.mkv"), Some((3, 4)));
+        assert_eq!(episode_from_name("Example.Movie.2020.mkv"), None);
     }
 
     #[test]
