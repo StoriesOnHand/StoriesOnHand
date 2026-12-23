@@ -442,3 +442,9 @@ body.cine .cine-btn {
     -webkit-backdrop-filter: blur(16px) saturate(135%);
   }
 }
+
+/* Keep the fixed mobile nav above scrolled content on every surface. */
+.mobile-nav {
+  z-index: 200 !important;
+  background: rgba(13, 17, 30, 0.98) !important;
+}
