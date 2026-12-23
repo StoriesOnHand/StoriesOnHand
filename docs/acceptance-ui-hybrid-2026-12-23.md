@@ -49,3 +49,50 @@ no glow/gradient text, 160ms ease-out transitions.
 `before-*` screenshots were captured from the live app at commit `b40851b` before deploy;
 `after-*` from commit `fea239c` after deploy. Each at 1440×900 and 390×844 for Discover,
 Library, movie detail and Settings. Stored alongside this card (`evidence/before`, `evidence/after`).
+
+## Review round 2 — 2026-12-23 13:53 CST
+
+Deployed commit `be88d02c900951437bbca79b4532c90d0cac15b3` (assets-only; Rust binary unchanged
+from `fea239c`). Image `storiesonhand-rust:local` = `storiesonhand-rust:eeecfe19-r5`,
+rollback tag `storiesonhand-rust:r4-eeecfe19`. Round 2 commits: `e3e402c`, `32cb012`, `1a7aa45`,
+`be88d02`.
+
+Changes made in response to review round 1 + app-qa:
+
+1. **Library view preference restored** (`assets/app.js`, `renderLibrary`): after the
+   `Promise.all` the stored `/api/library/view` mode is applied — `poster`/`banner` map to
+   Poster, `table` to Table, Table remains the default only when nothing is stored.
+   Live proof on `be88d02`: click Poster → `GET /api/library/view` = `{"viewMode":"poster"}` →
+   reload → renders Poster (grid true, 40 cards); `banner` also renders Poster; restoring Table
+   persists `{"viewMode":"table"}` and reload renders `.hx-table`.
+2. **Filter rail is exactly the approved 5 facets** (`assets/app.js`): dropped `Type`;
+   rail legends are `Availability, Genre, Decade, Runtime, Quality`.
+3. **`@supports` fallback completed** (`assets/hybrid.css`): the `not (backdrop-filter)` block
+   now also covers `#queue-strip`/`.queue-strip`, `.hx-rail`, `.hx-chip`, `.hx-row-menu`,
+   `.cine-palette`, `#cine-queue-pop`, `.account-menu`, `#detail-more-menu` (all → 0.92 solid).
+   Verified in the live CSSOM: the rule lists every selector.
+4. **Two typefaces max** (`assets/hybrid.css`): hybrid shell pins Geist (operational) and
+   Outfit (display) with `!important` on shell elements, buttons, inputs, tables, links and the
+   hidden `#sidebar`. Live Library scan of every element in `body`: zero families besides
+   `Geist`/`Outfit`.
+5. **Detail status consistency** (`assets/app.js`, `showDetails`): a requested title in the
+   saved state now reports `Status: Requested` in `.hx-facts`, matching the header chip.
+   Live check on a Requested title: eyebrow `Movies Requested`, facts `Status Requested`.
+6. **390 row actions** stay overflow-only (`⋯`); `.hx-link` (Details) is hidden at ≤760px
+   (verified computed `display: none`, only `⋯` visible).
+7. **Tablet overflow fixed**: `.hx-col-year/runtime/rating` hide at ≤900px so the ledger no
+   longer overflows between 761–900px (live: 780px viewport horizontal overflow 0; 1440 → 0;
+   390 → 0).
+
+Live verification on `be88d02` (https://over.lagonsoul.com, owner session):
+`/health` 200; `/api/version` revision = `be88d02c…`; served `app.js`/`hybrid.css`/`index.html`
+sha256 == repo master; Library 1440: 5 facets, 755 titles, 40 rows, Table default, fonts
+Geist/Outfit only; Discover 1440: hero 352px, queue strip present, overflow 0; Settings 1440:
+8 groups / 30 rows / 2 Advanced; 390: hero 264px, 0 horizontal overflow on Discover, Library,
+detail, Settings. Fresh screenshots: `docs/ui-hybrid-evidence-2026-12-23/round2/`
+(`discover|library|detail|settings` at 1440 and 390).
+
+Not changed (recorded as scope notes): `#cine-hero` and `.cine-palette` reuse the pre-existing
+containers (behaviour driven by `hybrid.js`/`cinema.js`); Genre facet matches across kinds
+with the Type facet removed; Rust test suite not re-run for an assets-only change (green at
+`fea239c`: 717 passed / 0 failed / 1 ignored).
