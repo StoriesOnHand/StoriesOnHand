@@ -214,3 +214,40 @@ schema and real filesystem: add (catalog + request) → search (fixture indexer)
 complete (fixture qBittorrent) → import into the library root → subtitle scan + choose writing an
 `.srt` beside the video (video kinds; books have no subtitles) → title listed by
 `GET /api/library?kind=…`. Books import an `.epub` and list under `/api/library?kind=book`.
+
+---
+
+## Partial closure pass (2026-12-23 11:30 CST) — card t_4e47ad5b
+
+Both accepted partials are implemented, tested and deployed.
+
+- **Whisper automatic fallback:** `crates/soh-core/src/speech.rs` now owns clip/media
+  transcription (300 s windows, renumbered merge) and the manual speech route delegates to it;
+  `SubtitlePreferences.autoWhisper` (default off; global or per-title) plus `workers.rs`
+  `tick_subtitles` score provider releases against the title's `minScore` and, when none clears
+  it and Whisper is configured under Connections, transcribe the video's audio track and save
+  the sidecar (`state='available'`, "Subtitle generated from speech with Whisper.").
+  Evidence: `subtitle_worker_auto_whisper_fallback_fills_a_min_score_miss`,
+  `subtitle_worker_whisper_fallback_is_opt_in_and_title_policy_wins` (fixture video + command
+  Whisper), `merge_renumbers_blocks_from_each_window`.
+- **Anti-captcha solver invocation:** `crates/soh-core/src/anti_captcha.rs` detects CAPTCHA
+  challenges (JSON/header/HTML) and drives 2Captcha / Anti-Captcha / CapSolver;
+  `subtitle_routes::provider_call` wraps OpenSubtitles/SubDL search and download (and the
+  worker path) and replays with `X-Captcha-Token`. Shipped providers are API-key based, so this
+  stays fixture-only live. Evidence: `provider_captcha_challenge_is_solved_and_replayed_with_a_token`
+  (stub provider 403 + 2Captcha stub + token header on replay),
+  `challenge_detection_reads_json_header_and_html_shapes`.
+
+**Parity matrix:** `docs/arr-parity/parity-matrix.md` rows 134 (AI subtitle generation (Whisper))
+and 139 (Anti-captcha services) are **full** with per-row evidence — 129 rows = **117 full /
+0 partial / 1 none (PostgreSQL, owner scope) / 11 N-A**; Subtitles 19/0/0/1.
+
+**Tests:** `cargo test --workspace --offline --no-fail-fast` at deployed commit `e2a1f8b` —
+exit 0, 703 passed / 0 failed / 1 ignored (694 prior + 9 new).
+
+**Deployed build:** commit `e2a1f8b2da41f5dc8463d77b70dd740fe3f79f8c`; image
+`storiesonhand-rust:local` = `sha256:07d1ccf8…` (rollback tag `storiesonhand-rust:before-4e47ad5b`);
+container `storiesonhand` healthy; binary sha256 `dc0e26a2…` and `/app/assets/subtitles-ui.js`
+sha256 `4c4d06aa…` match the repo/working build; live `/assets/subtitles-ui.js` hash matches;
+`/health` 200 on LAN `http://192.168.50.96:18187/health` and `https://over.lagonsoul.com/health`.
+Nothing outside the subtitle feature changed; no media, credentials or other services touched.
