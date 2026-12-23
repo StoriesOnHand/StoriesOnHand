@@ -143,7 +143,7 @@ async function loadAppVersion() {
 
 function updateLabel(info=state.updateInfo) {
   if(info?.status==='update')return info.severity==='security'?'Security update available':info.severity==='important'?'Important update available':'Update available';
-  return info?.status==='current'?'Up to date':info?.status==='ahead'?'Newer than latest release':info?.checking?'Checking for updates…':info?.checkFailed?'Couldn’t check for updates':'Update status unavailable';
+  return info?.status==='current'?'Up to date':info?.status==='ahead'?'Newer than latest release':info?.checking?'Checking for updates…':info?.checkFailed?'Couldn’t check for updates':info?.status==='unknown'&&!info?.checkedAt?'Update checks not configured':'Update status unavailable';
 }
 function paintUpdateStatus() {
   const button=$('#app-release'),info=state.updateInfo;

@@ -26,7 +26,7 @@ pub fn validate(payload: &Value, existing: Option<&Value>) -> Result<Value, Stri
     if object.keys().any(|key| {
         !matches!(
             key.as_str(),
-            "id" | "name" | "kind" | "url" | "apiKey" | "categories" | "enabled" | "priority"
+            "id" | "name" | "kind" | "url" | "apiKey" | "api_key" | "categories" | "enabled" | "priority"
         )
     }) {
         return Err("Check the indexer fields.".into());
