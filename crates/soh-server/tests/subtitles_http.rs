@@ -804,3 +804,138 @@ async fn subtitle_processing_language_mappings_and_wanted_support_upload() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{reject}");
 }
+
+#[tokio::test]
+async fn language_mapping_aliases_are_queried_and_normalized_in_live_search() {
+    let opensubtitles = json!({
+        "data": [{
+            "attributes": {
+                "language": "pob",
+                "foreign_parts_only": false,
+                "feature_details": {"tmdb_id": 10},
+                "files": [{"file_id": 21, "file_name": "Example.Film.Release.pob.srt"}],
+                "release": "Example.Film.Release",
+                "hearing_impaired": false,
+                "download_count": 3
+            }
+        }]
+    })
+    .to_string();
+    let empty = json!({"data": []}).to_string();
+    let (address, server) = serve(2, move |request, index| {
+        assert!(request.starts_with("GET /subtitles"), "{request}");
+        if index == 0 {
+            assert!(request.contains("languages=pt-br"), "{request}");
+            ("application/json".into(), empty.clone())
+        } else {
+            assert!(request.contains("languages=pob"), "{request}");
+            ("application/json".into(), opensubtitles.clone())
+        }
+    });
+    let h = harness_with(json!({
+        "services": {
+            "opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")}
+        }
+    }));
+    let (status, saved) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/language-mappings",
+        Some(json!({"pob": "pt-br"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, _) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/settings",
+        Some(json!({"enabled":true,"languages":["pt-br"],"hearing":"any","forced":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, scan) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/scan",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan}");
+    assert_eq!(scan["total"], 1, "{scan}");
+    assert_eq!(scan["candidates"][0]["language"], "pt-br", "{scan}");
+    assert_eq!(scan["candidates"][0]["id"], "21", "{scan}");
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn language_profile_mode_and_cutoff_round_trip_and_limit_provider_queries() {
+    let empty = json!({"data": []}).to_string();
+    let (address, server) = serve(1, move |request, _| {
+        assert!(request.starts_with("GET /subtitles"), "{request}");
+        assert!(request.contains("languages=en"), "{request}");
+        assert!(!request.contains("languages=fr"), "{request}");
+        ("application/json".into(), empty.clone())
+    });
+    let h = harness_with(json!({
+        "services": {
+            "opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")}
+        }
+    }));
+    let (status, saved) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/settings",
+        Some(json!({
+            "enabled": true,
+            "languages": ["en", "fr"],
+            "hearing": "any",
+            "forced": false,
+            "languageMode": "all",
+            "cutoff": "en"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["languageMode"], "all");
+    assert_eq!(saved["cutoff"], "en");
+    let (status, _) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/settings",
+        Some(json!({
+            "enabled": true,
+            "languages": ["en", "fr"],
+            "hearing": "any",
+            "forced": false,
+            "languageMode": "newest"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/settings",
+        Some(json!({
+            "enabled": true,
+            "languages": ["en", "fr"],
+            "hearing": "any",
+            "forced": false,
+            "cutoff": "pt-br"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, scan) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/scan",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan}");
+    assert_eq!(scan["total"], 0, "{scan}");
+    server.join().unwrap();
+}

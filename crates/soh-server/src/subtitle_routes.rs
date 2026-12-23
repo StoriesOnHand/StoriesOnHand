@@ -1233,17 +1233,54 @@ fn hearing_value(hearing: Hearing) -> &'static str {
     }
 }
 
+/// Provider query codes for a canonical language: the canonical code itself
+/// plus any saved alias mappings (`{ "provider-code": "canonical" }`) that
+/// resolve onto it.
+fn provider_language_codes(
+    language: &str,
+    mappings: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut codes = vec![language.to_string()];
+    for (code, target) in mappings {
+        if target == language && code != language {
+            codes.push(code.clone());
+        }
+    }
+    codes
+}
+
+fn normalize_provider_rows(rows: Vec<Value>, language: &str) -> Vec<Value> {
+    rows.into_iter()
+        .map(|mut row| {
+            if let Some(object) = row.as_object_mut() {
+                object.insert("language".into(), json!(language));
+            }
+            row
+        })
+        .collect()
+}
+
 fn search_providers(
     credentials: &ProviderCredentials,
     identity: &Value,
     languages: &[String],
     policy: &SubtitlePolicy,
     skip: &std::collections::HashSet<(String, String)>,
+    mappings: &std::collections::BTreeMap<String, String>,
+    language_mode: &str,
+    cutoff: Option<&str>,
 ) -> Result<SearchOutcome, (StatusCode, String)> {
     if !credentials.any() {
         return Err((StatusCode::SERVICE_UNAVAILABLE, NO_PROVIDERS.into()));
     }
     let hearing = hearing_value(policy.hearing);
+    let mut searched: Vec<String> = languages.to_vec();
+    if let Some(cutoff) = cutoff {
+        if let Some(position) = searched.iter().position(|language| language == cutoff) {
+            searched.truncate(position + 1);
+        }
+    }
+    let languages: &[String] = &searched;
     let mut rows: Vec<Value> = Vec::new();
     let mut responded = false;
     let mut errors: Vec<String> = Vec::new();
@@ -1252,22 +1289,24 @@ fn search_providers(
         if subtitles::subtitle_language(language).as_deref() != Some(language.as_str()) {
             continue;
         }
+        let codes = provider_language_codes(language, mappings);
         let opensubtitles_key = ("opensubtitles".to_string(), language.clone());
         if let Some(service) = &credentials.opensubtitles {
             if skip.contains(&opensubtitles_key) {
                 // Backed off after repeated misses; skip without a provider call.
             } else {
-                match search_opensubtitles(service, identity, language, hearing, policy.forced) {
-                    Ok(found) => {
-                        responded = true;
-                        attempts.push(("opensubtitles".into(), language.clone(), !found.is_empty()));
-                        rows.extend(found);
-                    }
-                    Err(error) => {
-                        attempts.push(("opensubtitles".into(), language.clone(), false));
-                        errors.push(error.message().to_string());
+                let mut found_any = false;
+                for code in &codes {
+                    match search_opensubtitles(service, identity, code, hearing, policy.forced) {
+                        Ok(found) => {
+                            responded = true;
+                            found_any |= !found.is_empty();
+                            rows.extend(normalize_provider_rows(found, language));
+                        }
+                        Err(error) => errors.push(error.message().to_string()),
                     }
                 }
+                attempts.push(("opensubtitles".into(), language.clone(), found_any));
             }
         }
         if let Some(service) = &credentials.subdl {
@@ -1276,17 +1315,18 @@ fn search_providers(
             } else if skip.contains(&("subdl".to_string(), language.clone())) {
                 // Backed off after repeated misses.
             } else {
-                match search_subdl(service, identity, language, hearing, policy.forced) {
-                    Ok(found) => {
-                        responded = true;
-                        attempts.push(("subdl".into(), language.clone(), !found.is_empty()));
-                        rows.extend(found);
-                    }
-                    Err(error) => {
-                        attempts.push(("subdl".into(), language.clone(), false));
-                        errors.push(error.message().to_string());
+                let mut found_any = false;
+                for code in &codes {
+                    match search_subdl(service, identity, code, hearing, policy.forced) {
+                        Ok(found) => {
+                            responded = true;
+                            found_any |= !found.is_empty();
+                            rows.extend(normalize_provider_rows(found, language));
+                        }
+                        Err(error) => errors.push(error.message().to_string()),
                     }
                 }
+                attempts.push(("subdl".into(), language.clone(), found_any));
             }
         }
     }
@@ -1316,6 +1356,7 @@ fn search_providers(
             },
         )
     })?;
+    candidates = subtitles::apply_language_profile(candidates, languages, language_mode, None);
     let partial = !errors.is_empty();
     Ok(SearchOutcome {
         candidates,
@@ -1701,12 +1742,13 @@ pub async fn scan(
             Ok(value) => value,
             Err(response) => return response,
         };
+        let mappings = subtitles::language_mappings(&conn).unwrap_or_default();
         drop(conn);
         let credentials = ProviderCredentials::load_raw(&config);
         let policy = policy_from_preferences(&preferences);
         let now = crate::app::now_unix() as f64;
         let skip = backoff_skip(&db, &credentials, &languages, now);
-        match search_providers(&credentials, &catalog.identity, &languages, &policy, &skip) {
+        match search_providers(&credentials, &catalog.identity, &languages, &policy, &skip, &mappings, &preferences.language_mode, preferences.cutoff.as_deref()) {
             Ok(outcome) => {
                 record_attempts(&db, &outcome.attempts, now);
                 Json(search_response(outcome, Some(&catalog.title), upgrade, None)).into_response()
@@ -2481,8 +2523,18 @@ async fn search_action(
     let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     blocking(move || {
-        let (title, identity_value, languages, policy, job_id, excluded, media, min_score) =
-            if let Some(catalog_id) = catalog_id {
+        let (
+            title,
+            identity_value,
+            languages,
+            policy,
+            job_id,
+            excluded,
+            media,
+            min_score,
+            language_mode,
+            cutoff,
+        ) = if let Some(catalog_id) = catalog_id {
             let conn = match db.read() {
                 Ok(conn) => conn,
                 Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
@@ -2525,6 +2577,8 @@ async fn search_action(
                 std::collections::BTreeSet::new(),
                 None,
                 preferences.min_score,
+                preferences.language_mode,
+                preferences.cutoff,
             )
         } else {
             let conn = match db.read() {
@@ -2554,9 +2608,9 @@ async fn search_action(
                 .cloned()
                 .unwrap_or_else(|| policy.language.clone());
             policy.upgrade = upgrade || policy.upgrade;
-            let min_score = subtitles::settings(&conn, Some(job.catalog_id))
-                .map(|value| value.min_score)
-                .unwrap_or(0);
+            let title_preferences =
+                subtitles::settings(&conn, Some(job.catalog_id)).unwrap_or_default();
+            let min_score = title_preferences.min_score;
             (
                 None,
                 job.identity,
@@ -2566,12 +2620,19 @@ async fn search_action(
                 excluded,
                 Some(job.media),
                 min_score,
+                title_preferences.language_mode,
+                title_preferences.cutoff,
             )
         };
         let credentials = ProviderCredentials::load_raw(&config);
         let now = crate::app::now_unix() as f64;
         let skip = backoff_skip(&db, &credentials, &languages, now);
-        let mut outcome = match search_providers(&credentials, &identity_value, &languages, &policy, &skip) {
+        let mappings = db
+            .read()
+            .ok()
+            .and_then(|conn| subtitles::language_mappings(&conn).ok())
+            .unwrap_or_default();
+        let mut outcome = match search_providers(&credentials, &identity_value, &languages, &policy, &skip, &mappings, &language_mode, cutoff.as_deref()) {
             Ok(value) => value,
             Err((status, message)) => return json_error(status, &message),
         };

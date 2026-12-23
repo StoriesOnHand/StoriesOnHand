@@ -76,6 +76,10 @@ fn default_languages() -> Vec<String> {
     vec!["en".to_string()]
 }
 
+fn default_language_mode() -> String {
+    "any".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SubtitlePreferences {
@@ -89,6 +93,13 @@ pub struct SubtitlePreferences {
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub upgrade_days: u8,
     pub min_score: i32,
+    /// `any` stops at the first configured language that yields candidates;
+    /// `all` keeps candidates for every configured language.
+    #[serde(default = "default_language_mode")]
+    pub language_mode: String,
+    /// Optional cutoff language: languages ordered after it are not searched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutoff: Option<String>,
 }
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
@@ -103,6 +114,8 @@ impl Default for SubtitlePreferences {
             skip_matching_audio: false,
             upgrade_days: 0,
             min_score: DEFAULT_MIN_SCORE,
+            language_mode: default_language_mode(),
+            cutoff: None,
         }
     }
 }
@@ -1069,6 +1082,10 @@ pub fn validate_preferences(value: &SubtitlePreferences) -> Result<(), SubtitleE
         || value.languages.len() > 5
         || value.upgrade_days > 30
         || !(0..=100).contains(&value.min_score)
+        || !matches!(value.language_mode.as_str(), "any" | "all")
+        || value.cutoff.as_deref().is_some_and(|cutoff| {
+            !value.languages.iter().any(|language| language == cutoff)
+        })
         || value
             .languages
             .iter()
@@ -1079,6 +1096,37 @@ pub fn validate_preferences(value: &SubtitlePreferences) -> Result<(), SubtitleE
         ));
     }
     Ok(())
+}
+
+/// Apply the language-profile mode and cutoff to ranked candidates:
+/// `cutoff` drops languages ordered after the cutoff language, and `any`
+/// keeps only the first language that actually has candidates.
+pub fn apply_language_profile(
+    candidates: Vec<Candidate>,
+    languages: &[String],
+    mode: &str,
+    cutoff: Option<&str>,
+) -> Vec<Candidate> {
+    let mut allowed: Vec<&String> = languages.iter().collect();
+    if let Some(cutoff) = cutoff {
+        if let Some(position) = allowed.iter().position(|language| *language == cutoff) {
+            allowed.truncate(position + 1);
+        }
+    }
+    let mut kept: Vec<Candidate> = candidates
+        .into_iter()
+        .filter(|candidate| allowed.iter().any(|language| **language == candidate.language))
+        .collect();
+    if mode != "all" {
+        if let Some(first) = allowed
+            .iter()
+            .copied()
+            .find(|language| kept.iter().any(|candidate| candidate.language == **language))
+        {
+            kept.retain(|candidate| candidate.language == *first);
+        }
+    }
+    kept
 }
 pub fn validate_policy(value: &SubtitlePolicy) -> Result<(), SubtitleError> {
     if subtitle_language(&value.language).as_deref() != Some(value.language.as_str()) {
@@ -2160,6 +2208,8 @@ mod tests {
             skip_matching_audio: true,
             upgrade_days: 5,
             min_score: 20,
+            language_mode: "all".into(),
+            cutoff: Some("pt-br".into()),
         };
         save_preferences(&db, None, &saved).unwrap();
         assert_eq!(settings(&db, None).unwrap(), saved);
@@ -2581,5 +2631,59 @@ mod tests {
             upgrade: false,
             automatic_upgrade: false,
         }
+    }
+
+    fn profile_candidate(provider: &str, file_id: i64, language: &str) -> Candidate {
+        Candidate {
+            provider: provider.into(),
+            file_id: json!(file_id),
+            release: "Example.Film.Release".into(),
+            language: language.into(),
+            hearing_impaired: false,
+            forced: false,
+            exact: false,
+            hash_match: false,
+            downloads: 1,
+            extra: json!({}),
+        }
+    }
+
+    #[test]
+    fn language_profile_mode_and_cutoff_prune_candidates() {
+        let languages = vec!["en".to_string(), "fr".to_string(), "pt-br".to_string()];
+        let rows = vec![
+            profile_candidate("opensubtitles", 1, "pt-br"),
+            profile_candidate("opensubtitles", 2, "fr"),
+            profile_candidate("opensubtitles", 3, "en"),
+        ];
+        // Default "any" keeps the first configured language that has candidates.
+        let any = apply_language_profile(rows.clone(), &languages, "any", None);
+        assert_eq!(any.len(), 1);
+        assert_eq!(any[0].language, "en");
+        // "all" keeps every configured language.
+        let all = apply_language_profile(rows.clone(), &languages, "all", None);
+        assert_eq!(all.len(), 3);
+        // Cutoff stops at fr: pt-br is dropped and "any" picks the first remaining.
+        let cut = apply_language_profile(rows.clone(), &languages, "any", Some("fr"));
+        assert_eq!(cut.len(), 1);
+        assert_eq!(cut[0].language, "en");
+        let cut_only_fr = apply_language_profile(rows[..2].to_vec(), &languages, "any", Some("fr"));
+        assert_eq!(cut_only_fr.len(), 1);
+        assert_eq!(cut_only_fr[0].language, "fr");
+        let cut_all = apply_language_profile(rows, &languages, "all", Some("fr"));
+        assert_eq!(cut_all.len(), 2);
+        assert!(cut_all.iter().all(|row| row.language != "pt-br"));
+
+        let mut bad = SubtitlePreferences::default();
+        bad.language_mode = "newest".into();
+        assert!(validate_preferences(&bad).is_err());
+        let mut bad_cutoff = SubtitlePreferences::default();
+        bad_cutoff.cutoff = Some("fr".into());
+        assert!(validate_preferences(&bad_cutoff).is_err());
+        let mut good = SubtitlePreferences::default();
+        good.languages = vec!["en".into(), "fr".into()];
+        good.language_mode = "all".into();
+        good.cutoff = Some("fr".into());
+        assert!(validate_preferences(&good).is_ok());
     }
 }
