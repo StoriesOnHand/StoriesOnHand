@@ -156,22 +156,46 @@ fn wanted_flag(conn: &Connection, catalog_id: i64) -> bool {
 struct InventoryCache<'a> {
     inventory: Option<soh_core::inventory::Inventory<'a>>,
     entries: Vec<Value>,
+    ref_index: HashMap<String, Vec<usize>>,
     sizes: HashMap<String, u64>,
 }
 
 impl<'a> InventoryCache<'a> {
     fn load(conn: &'a Connection) -> Self {
         if !table_exists(conn, "inventory_item").unwrap_or(false) {
-            return Self { inventory: None, entries: Vec::new(), sizes: HashMap::new() };
+            return Self { inventory: None, entries: Vec::new(), ref_index: HashMap::new(), sizes: HashMap::new() };
         }
         let Ok(inventory) = soh_core::inventory::Inventory::new(conn) else {
-            return Self { inventory: None, entries: Vec::new(), sizes: HashMap::new() };
+            return Self { inventory: None, entries: Vec::new(), ref_index: HashMap::new(), sizes: HashMap::new() };
         };
         let entries = inventory.all_entries().unwrap_or_default();
-        Self { inventory: Some(inventory), entries, sizes: HashMap::new() }
+        let mut ref_index: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(refs) = entry.get("refs").and_then(Value::as_array) {
+                for reference in refs.iter().filter_map(Value::as_str) {
+                    ref_index.entry(reference.to_string()).or_default().push(index);
+                }
+            }
+        }
+        Self { inventory: Some(inventory), entries, ref_index, sizes: HashMap::new() }
     }
 
     fn size(&mut self, item: &Value) -> u64 {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        let reference = item.get("ref").and_then(Value::as_str).unwrap_or("");
+        if kind == "movie" && !reference.is_empty() {
+            // Movies match inventory strictly by reference; resolve through the
+            // index instead of scanning every inventory row for each title.
+            let subset: Vec<Value> = self
+                .ref_index
+                .get(reference)
+                .map(|ids| ids.iter().map(|index| self.entries[*index].clone()).collect())
+                .unwrap_or_default();
+            if !subset.is_empty() {
+                return inventory_size(self.inventory.as_ref(), &subset, &mut self.sizes, item);
+            }
+            return 0;
+        }
         inventory_size(self.inventory.as_ref(), &self.entries, &mut self.sizes, item)
     }
 }

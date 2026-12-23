@@ -95,7 +95,14 @@ pub fn installed_version(config: &Value) -> String {
         .map(str::trim)
         .filter(|value| version_key(value).is_some())
         .map(str::to_string)
-        .unwrap_or_else(|| DEFAULT_VERSION.to_string())
+        .unwrap_or_else(|| {
+            let compiled = env!("CARGO_PKG_VERSION");
+            if version_key(compiled).is_some() {
+                compiled.to_string()
+            } else {
+                DEFAULT_VERSION.to_string()
+            }
+        })
 }
 
 /// Pure container detection used by `running_in_container`.

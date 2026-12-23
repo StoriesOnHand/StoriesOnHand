@@ -7,9 +7,9 @@
 # already runs: settings at /config/settings.json (read-only), data at /data,
 # libraries under /library, /existing, /downloads, non-root uid 1000, and a
 # read-only root filesystem with /tmp on tmpfs.
+FROM debian:trixie-slim AS runtime
 ARG GIT_REVISION=unknown
 ARG APP_VERSION=0.1.0
-FROM debian:trixie-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg \

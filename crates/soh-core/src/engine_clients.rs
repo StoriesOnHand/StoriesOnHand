@@ -274,8 +274,13 @@ fn qb_login(cfg: &Value) -> ServiceResult<(ureq::Agent, String, String)> {
         .filter_map(|v| v.split(';').next())
         .collect::<Vec<_>>()
         .join("; ");
+    let status = response.status();
     let text = response.into_string().unwrap_or_default();
-    if text.trim() != "Ok." || cookie.is_empty() {
+    // qBittorrent 5.x answers a successful login with 204 and a session
+    // cookie; older releases answer 200 "Ok.".
+    let authenticated = (status == 200 && text.trim() == "Ok.")
+        || (status == 204 && !cookie.is_empty());
+    if !authenticated || cookie.is_empty() {
         return Err(ServiceError::DownloadClientUnavailable(
             "qBittorrent rejected its saved sign-in.".into(),
         ));

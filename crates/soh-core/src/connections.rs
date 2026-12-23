@@ -1158,12 +1158,23 @@ impl ConnectionSettings {
                 .iter()
                 .find(|row| row.get("id").and_then(Value::as_i64) == Some(id))
                 .ok_or_else(|| invalid("Choose an existing indexer."))?;
-            let checked = crate::native_indexers::validate(payload, Some(existing)).map_err(invalid)?;
-            let mut merged = checked;
-            if let Some(object) = merged.as_object_mut() {
+            let mut merged = existing.clone();
+            if let (Some(base), Some(object)) = (payload.as_object(), merged.as_object_mut()) {
+                for (key, value) in base {
+                    if key == "apiKey"
+                        && value.as_str().is_some_and(|text| text.trim().is_empty())
+                    {
+                        continue;
+                    }
+                    object.insert(key.clone(), value.clone());
+                }
+            }
+            let checked = crate::native_indexers::validate(&merged, Some(existing)).map_err(invalid)?;
+            let mut result = checked;
+            if let Some(object) = result.as_object_mut() {
                 object.insert("id".into(), json!(id));
             }
-            return Ok(merged);
+            return Ok(result);
         }
         let toggled = json!({"enabled": true, "kind": "newznab", "url": payload.get("url").cloned().unwrap_or(Value::Null), "name": payload.get("name").cloned().unwrap_or(json!("Indexer")), "apiKey": payload.get("apiKey").cloned().unwrap_or(Value::Null), "categories": payload.get("categories").cloned().unwrap_or(json!(""))});
         let mut merged = toggled;
