@@ -716,6 +716,35 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
             .get("data")
             .and_then(Value::as_array)
             .ok_or("subtitle provider returned invalid results")?;
+        // Releases on the global subtitle blacklist are never offered again.
+        let blacklisted = db
+            .read()
+            .ok()
+            .and_then(|conn| soh_core::subtitles::blacklist(&conn).ok())
+            .unwrap_or_default();
+        let rows: Vec<Value> = rows
+            .iter()
+            .filter(|row| {
+                let Some(files) = row
+                    .get("attributes")
+                    .and_then(|a| a.get("files"))
+                    .and_then(Value::as_array)
+                else {
+                    return true;
+                };
+                !files.iter().any(|file| {
+                    file.get("file_id")
+                        .map(|value| {
+                            value
+                                .as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| value.to_string())
+                        })
+                        .is_some_and(|id| blacklisted.contains(&("opensubtitles".to_string(), id)))
+                })
+            })
+            .cloned()
+            .collect();
         if job.policy.upgrade {
             let existing = job.selected.clone().unwrap_or_default();
             let provider_rows: Vec<Value> = rows

@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS subtitle_hook_attempt(id INTEGER PRIMARY KEY AUTOINCR
  timed_out INTEGER NOT NULL DEFAULT 0,output TEXT NOT NULL DEFAULT '',created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS subtitle_language_mapping(code TEXT PRIMARY KEY,language TEXT NOT NULL,updated REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS subtitle_upgrade_run(job_id TEXT PRIMARY KEY,last_run REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS subtitle_blacklist(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,provider TEXT NOT NULL,file_id TEXT NOT NULL,
+ language TEXT NOT NULL DEFAULT '',release TEXT NOT NULL DEFAULT '',catalog_id INTEGER,
+ actor_id INTEGER,created REAL NOT NULL DEFAULT 0,UNIQUE(provider,file_id));
 "#;
 
 /// Setting key holding the optional post-download hook command document.
@@ -1379,6 +1383,74 @@ pub fn exclusions(
 pub fn clear_exclusions(db: &Connection, job_id: &str) -> Result<(), SubtitleError> {
     db.execute("DELETE FROM subtitle_exclusion WHERE job_id=?", [job_id])?;
     Ok(())
+}
+
+/// Permanently blacklist a provider release so every future search skips it.
+/// Unlike a per-job exclusion the blacklist survives re-searches and applies
+/// to every title; the same provider file id is never offered again.
+pub fn add_blacklist(
+    db: &Connection,
+    provider: &str,
+    file_id: &str,
+    language: &str,
+    release: &str,
+    catalog_id: Option<i64>,
+    actor_id: Option<i64>,
+    now: f64,
+) -> Result<(), SubtitleError> {
+    if provider.trim().is_empty()
+        || file_id.trim().is_empty()
+        || provider.chars().count() > 60
+        || file_id.chars().count() > 120
+        || release.chars().count() > 300
+    {
+        return Err(SubtitleError::Invalid(
+            "Choose a subtitle release to blacklist.".into(),
+        ));
+    }
+    db.execute(
+        "INSERT INTO subtitle_blacklist(provider,file_id,language,release,catalog_id,actor_id,created)
+         VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(provider,file_id) DO UPDATE SET language=excluded.language,release=excluded.release,
+         catalog_id=excluded.catalog_id,actor_id=excluded.actor_id,created=excluded.created",
+        params![provider, file_id, language, release, catalog_id, actor_id, now],
+    )?;
+    Ok(())
+}
+
+/// Blacklisted (provider, file id) pairs; provider results matching any pair
+/// are removed before ranking so they are never offered or auto-selected.
+pub fn blacklist(
+    db: &Connection,
+) -> Result<BTreeSet<(String, String)>, SubtitleError> {
+    let mut stmt = db.prepare("SELECT provider,file_id FROM subtitle_blacklist")?;
+    Ok(stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<BTreeSet<_>, _>>()?)
+}
+
+pub fn list_blacklist(db: &Connection) -> Result<Vec<Value>, SubtitleError> {
+    let mut stmt = db.prepare(
+        "SELECT id,provider,file_id,language,release,catalog_id,created FROM subtitle_blacklist ORDER BY created DESC,id DESC",
+    )?;
+    Ok(stmt
+        .query_map([], |row| {
+            let catalog: Option<i64> = row.get(5)?;
+            Ok(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "provider": row.get::<_, String>(1)?,
+                "fileId": row.get::<_, String>(2)?,
+                "language": row.get::<_, String>(3)?,
+                "release": row.get::<_, String>(4)?,
+                "catalogId": catalog,
+                "created": row.get::<_, f64>(6)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn remove_blacklist(db: &Connection, id: i64) -> Result<bool, SubtitleError> {
+    Ok(db.execute("DELETE FROM subtitle_blacklist WHERE id=?", [id])? == 1)
 }
 
 #[derive(Debug, Clone, PartialEq)]

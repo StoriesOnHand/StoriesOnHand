@@ -1068,6 +1068,14 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(crate::subtitle_routes::save_hook_settings),
         )
         .route(
+            "/api/admin/subtitles/blacklist",
+            get(crate::subtitle_routes::blacklist_get).post(crate::subtitle_routes::blacklist_add),
+        )
+        .route(
+            "/api/admin/subtitles/blacklist/{id}",
+            axum::routing::delete(crate::subtitle_routes::blacklist_remove),
+        )
+        .route(
             "/api/admin/subtitles/language-mappings",
             get(crate::subtitle_routes::language_mappings_get)
                 .post(crate::subtitle_routes::language_mappings_save),

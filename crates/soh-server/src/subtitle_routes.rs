@@ -2081,6 +2081,7 @@ pub async fn scan(
             Err(response) => return response,
         };
         let mappings = subtitles::language_mappings(&conn).unwrap_or_default();
+        let blacklisted = subtitles::blacklist(&conn).unwrap_or_default();
         let credentials = ProviderCredentials::load_raw(&config);
         let embedded_rows = if credentials.embedded {
             library_root
@@ -2118,8 +2119,13 @@ pub async fn scan(
             &policy,
             credentials.embedded,
         ) {
-            Ok(outcome) => {
+            Ok(mut outcome) => {
                 record_attempts(&db, &outcome.attempts, now);
+                if !blacklisted.is_empty() {
+                    outcome.candidates.retain(|candidate| {
+                        !blacklisted.contains(&(candidate.provider.clone(), candidate_file_id(candidate)))
+                    });
+                }
                 Json(search_response(outcome, Some(&catalog.title), upgrade, None)).into_response()
             }
             Err((status, message)) => json_error(status, &message),
@@ -2869,12 +2875,12 @@ pub async fn action(
     }
     if !matches!(
         action.as_str(),
-        "retry" | "cancel" | "exclude" | "restore-exclusions"
+        "retry" | "cancel" | "exclude" | "blacklist" | "restore-exclusions"
     ) {
         return json_error(StatusCode::BAD_REQUEST, "Choose an existing subtitle job.");
     }
     let body = parse_body(&body);
-    let candidate = if action == "exclude" {
+    let candidate = if action == "exclude" || action == "blacklist" {
         let Some(object) = body.as_object().filter(|value| value.len() == 1) else {
             return json_error(StatusCode::BAD_REQUEST, "Check the subtitle action.");
         };
@@ -2900,8 +2906,21 @@ pub async fn action(
                     return Err(Error::Invalid("These subtitle choices expired. Search again.".into()));
                 };
                 let file_id = choice.file_id.as_str().map(str::to_string).unwrap_or_else(|| choice.file_id.to_string());
+                if action == "blacklist" {
+                    subtitles::add_blacklist(
+                        conn,
+                        &choice.provider,
+                        &file_id,
+                        &choice.language,
+                        &choice.release,
+                        Some(job.catalog_id),
+                        Some(user.id),
+                        now,
+                    )
+                    .map_err(map_subtitle)?;
+                }
                 subtitles::add_exclusion(conn, &identity, &choice.provider, &file_id).map_err(map_subtitle)?;
-                return Ok("exclude");
+                return Ok(if action == "blacklist" { "blacklist" } else { "exclude" });
             }
             if action == "restore-exclusions" {
                 subtitles::clear_exclusions(conn, &identity).map_err(map_subtitle)?;
@@ -2920,6 +2939,7 @@ pub async fn action(
         });
         match result {
             Ok("exclude") => Json(json!({"ok":true,"message":"Subtitle release skipped."})).into_response(),
+            Ok("blacklist") => Json(json!({"ok":true,"message":"Subtitle release blacklisted. It will never be offered again."})).into_response(),
             Ok("cancel") => Json(json!({"ok":true,"message":"Subtitle work cancelled."})).into_response(),
             Ok(_) => Json(json!({"ok":true,"message":"Subtitle check queued."})).into_response(),
             Err(error) => write_error(error),
@@ -3050,7 +3070,7 @@ async fn search_action(
                 languages,
                 policy,
                 None,
-                std::collections::BTreeSet::new(),
+                subtitles::blacklist(&conn).unwrap_or_default(),
                 None,
                 preferences.min_score,
                 preferences.language_mode,
@@ -3067,10 +3087,13 @@ async fn search_action(
             }) else {
                 return json_error(StatusCode::BAD_REQUEST, "This subtitle job is unavailable.");
             };
-            let excluded = match subtitles::exclusions(&conn, &identity) {
+            let mut excluded = match subtitles::exclusions(&conn, &identity) {
                 Ok(value) => value,
                 Err(error) => return subtitle_error(error),
             };
+            if let Ok(blacklisted) = subtitles::blacklist(&conn) {
+                excluded.extend(blacklisted);
+            }
             let languages = if let Some(rows) = override_languages {
                 rows
             } else if let Some(language) = override_language {
@@ -3151,6 +3174,102 @@ async fn search_action(
             }
         }
         Json(search_response(outcome, title.as_deref(), upgrade, media.as_deref())).into_response()
+    })
+    .await
+}
+
+/// `GET /api/admin/subtitles/blacklist` — releases that never get offered again.
+pub async fn blacklist_get(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match subtitles::list_blacklist(&conn) {
+            Ok(rows) => Json(json!({"blacklist": rows})).into_response(),
+            Err(error) => subtitle_error(error),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/subtitles/blacklist` — permanently skip a provider release.
+pub async fn blacklist_add(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    let user = match administrator(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some(object) = body.as_object() else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a subtitle release to blacklist.");
+    };
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "provider" | "fileId" | "language" | "release" | "catalogId"))
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a subtitle release to blacklist.");
+    }
+    let provider = object.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
+    let file_id = object.get("fileId").and_then(Value::as_str).unwrap_or("").to_string();
+    let language = object.get("language").and_then(Value::as_str).unwrap_or("").to_string();
+    let release = object.get("release").and_then(Value::as_str).unwrap_or("").to_string();
+    let catalog_id = object.get("catalogId").and_then(Value::as_i64);
+    let now = crate::app::now_unix() as f64;
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            subtitles::add_blacklist(conn, &provider, &file_id, &language, &release, catalog_id, Some(user.id), now)
+                .map_err(map_subtitle)?;
+            subtitles::list_blacklist(conn).map_err(map_subtitle)
+        });
+        match result {
+            Ok(rows) => Json(json!({
+                "blacklist": rows,
+                "message": "Subtitle release blacklisted. It will never be offered again."
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+/// `DELETE /api/admin/subtitles/blacklist/{id}` — allow a blacklisted release again.
+pub async fn blacklist_remove(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            if !subtitles::remove_blacklist(conn, id).map_err(map_subtitle)? {
+                return Err(Error::Invalid("Choose an existing blacklisted subtitle.".into()));
+            }
+            subtitles::list_blacklist(conn).map_err(map_subtitle)
+        });
+        match result {
+            Ok(rows) => Json(json!({
+                "blacklist": rows,
+                "message": "Subtitle release removed from the blacklist."
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
     })
     .await
 }

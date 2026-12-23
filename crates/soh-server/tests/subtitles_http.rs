@@ -1219,3 +1219,92 @@ async fn embedded_subtitle_extractor_lists_embedded_tracks_and_extracts_them() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
+
+#[tokio::test]
+async fn blacklisted_releases_are_hidden_from_scans_and_searches_until_removed() {
+    let body = json!({
+        "data": [
+            {
+                "attributes": {
+                    "language": "en",
+                    "foreign_parts_only": false,
+                    "feature_details": {"tmdb_id": 10},
+                    "files": [{"file_id": 9, "file_name": "Example.Film.Release.A.en.srt"}],
+                    "release": "Example.Film.Release.A",
+                    "hearing_impaired": false,
+                    "download_count": 4
+                }
+            },
+            {
+                "attributes": {
+                    "language": "en",
+                    "foreign_parts_only": false,
+                    "feature_details": {"tmdb_id": 10},
+                    "files": [{"file_id": 11, "file_name": "Example.Film.Release.B.en.srt"}],
+                    "release": "Example.Film.Release.B",
+                    "hearing_impaired": false,
+                    "download_count": 2
+                }
+            }
+        ]
+    })
+    .to_string();
+    // Serve every request for the lifetime of the test: three searches happen.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let payload = body.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = read_request(&mut stream);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.as_bytes().len()
+            );
+        }
+    });
+    let h = harness_with(json!({
+        "services": {
+            "opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")}
+        }
+    }));
+
+    let (status, scan) = send(&h, "POST", "/api/admin/catalog/10/subtitles/scan", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(scan["total"], 2);
+    let ids = |value: &Value| {
+        value["candidates"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&scan), vec!["9".to_string(), "11".to_string()]);
+
+    // Blacklist the first release permanently.
+    let (status, added) = send(&h, "POST", "/api/admin/subtitles/blacklist", Some(json!({
+        "provider": "opensubtitles", "fileId": "9", "language": "en",
+        "release": "Example.Film.Release.A", "catalogId": 10
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{added:?}");
+    assert_eq!(added["message"], "Subtitle release blacklisted. It will never be offered again.");
+    let rows = added["blacklist"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["provider"], "opensubtitles");
+    assert_eq!(rows[0]["fileId"], "9");
+    let blacklist_id = rows[0]["id"].as_i64().unwrap();
+
+    // Scans and job searches skip it; the other release is still offered.
+    let (status, scan) = send(&h, "POST", "/api/admin/catalog/10/subtitles/scan", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&scan), vec!["11".to_string()]);
+    let (status, search) = send(&h, "POST", "/api/admin/subtitles/10/search", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&search), vec!["11".to_string()]);
+
+    // Removing the blacklist entry offers it again.
+    let (status, removed) = send(&h, "DELETE", &format!("/api/admin/subtitles/blacklist/{blacklist_id}"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{removed:?}");
+    assert_eq!(removed["message"], "Subtitle release removed from the blacklist.");
+    assert_eq!(removed["blacklist"].as_array().unwrap().len(), 0);
+    let (status, scan) = send(&h, "POST", "/api/admin/catalog/10/subtitles/scan", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&scan), vec!["9".to_string(), "11".to_string()]);
+}
