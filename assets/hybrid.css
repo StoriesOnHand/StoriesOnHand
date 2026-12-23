@@ -46,7 +46,8 @@ html body.hybrid select,
 html body.hybrid textarea,
 html body.hybrid table,
 html body.hybrid .text-button,
-html body.hybrid a { font-family: "Geist", "Inter", system-ui, sans-serif !important; }
+html body.hybrid a,
+html body.hybrid #sidebar * { font-family: "Geist", "Inter", system-ui, sans-serif !important; }
 html body.hybrid h1,
 html body.hybrid h2,
 html body.hybrid h3,
