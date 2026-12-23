@@ -230,7 +230,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
+  const settingsViews=['account','server','downloads','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
   const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
   const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
@@ -280,7 +280,7 @@ function navigate(view, options = {}) {
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
   let url = state.view==='home' ? '/' : state.view==='browse' ? '/?kind='+state.kind : '/'+state.view;
-  if (['account','profiles','server','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view)) url='/settings/'+state.view;
+  if (['account','profiles','server','downloads','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view)) url='/settings/'+state.view;
   if (['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.kind!=='all')url+='?kind='+state.kind;
   if(['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.requestPage>1)url+=(url.includes('?')?'&':'?')+'page='+state.requestPage;
   if (state.view==='search') url += '?q='+encodeURIComponent(state.query)+'&kind='+state.kind;
@@ -642,7 +642,9 @@ async function render() {
   } else if (state.view==='users') {
     await userSettings(main,id);
   } else if (state.view==='server') {
-    await connectionSettings(main,id);
+    await connectionSettings(main,id,'connections');
+  } else if (state.view==='downloads') {
+    await connectionSettings(main,id,'downloads');
   } else if (state.view==='arr-migration') {
     await arrMigrationSettings(main);
   } else if (state.view==='migration') {
@@ -1001,49 +1003,58 @@ async function previewMigration(form){
   }catch(error){if($('#migration-preview'))$('#migration-preview').textContent=error.message;}
   finally{form.elements.apiKey.value='';button.disabled=false;}
 }
-async function connectionSettings(main,id){
-  main.innerHTML=settingsPage('Connections','Connect Prowlarr, download clients and your media servers. Metadata, subtitles, playback, reading and requests are built in.','<div id="settings-content"><p class="subtle">Loading connections…</p></div>');
+async function connectionSettings(main,id,mode='connections'){
+  const downloadsMode=mode==='downloads';
+  main.innerHTML=settingsPage(downloadsMode?'Downloads':'Connections',downloadsMode?'Control how requests turn into downloads, where files are sent and when completed copies are removed.':'Connect Prowlarr, download clients and your media servers. Metadata, subtitles, playback, reading and requests are built in.','<div id="settings-content"><p class="subtle">Loading…</p></div>');
   try{
     const [result,controlsData]=await Promise.all([api('/api/admin/settings'),api('/api/admin/download-controls').catch(()=>({controls:{}}))]);
     if(id!==state.renderId)return;
     const dc=controlsData.controls||{};
     state.downloadsEnabled=result.downloadsEnabled;state.sharedLibrary=!!result.sharedLibrary;
-    $('#settings-content').innerHTML=`<section class="automation-settings"><div class="automation-heading"><div><h2>Automatic requests</h2><p>${result.downloadsEnabled?'Finds a matching copy and downloads it automatically.':'New searches and downloads are paused.'}</p></div><button class="secondary" data-engine-enabled="${!result.downloadsEnabled}" ${result.engineConfigured?'':'disabled'}>${result.downloadsEnabled?'Pause':'Resume'}</button></div><label class="download-preference">Preferred download route<select id="download-preference"><option value="usenet-first" ${result.downloadPreference!=='torrent-first'?'selected':''}>Usenet first · torrents as fallback</option><option value="torrent-first" ${result.downloadPreference==='torrent-first'?'selected':''}>Torrents first · Usenet as fallback</option></select></label><details><summary>Release waiting periods</summary>
-      <form id="release-delay-form"><p>Set how old a release must be before it downloads automatically. Zero means download as soon as it qualifies.</p>
+    const engineSection=`<section class="automation-settings"><div class="automation-heading"><div><h2>Automatic requests</h2><p>${result.downloadsEnabled?'Finds a matching copy and downloads it automatically.':'New searches and downloads are paused.'}</p></div><button class="secondary" data-engine-enabled="${!result.downloadsEnabled}" ${result.engineConfigured?'':'disabled'}>${result.downloadsEnabled?'Pause':'Resume'}</button></div><label class="download-preference">Preferred download route<select id="download-preference"><option value="usenet-first" ${result.downloadPreference!=='torrent-first'?'selected':''}>Usenet first · torrents as fallback</option><option value="torrent-first" ${result.downloadPreference==='torrent-first'?'selected':''}>Torrents first · Usenet as fallback</option></select></label><details><summary>Release waiting periods</summary>
+      <form id="release-delay-form"><p class="subtle">Set how old a release must be before it downloads automatically. Zero means download as soon as it qualifies.</p>
       ${['usenet','torrent'].map(protocol=>`<label>${protocol==='usenet'?'Usenet':'Torrent'} age in minutes<input type="number" name="${protocol}" required min="0" max="10080" step="1" value="${Number(result.releaseDelays?.[protocol]??0)}"></label>`).join('')}
-      <button type="submit">Save waiting periods</button></form>
+      <button type="submit" class="secondary">Save waiting periods</button></form>
       <form id="movie-window-form"><label>Start automatic movie downloads<select name="window">
         ${[['announced','As soon as a copy qualifies'],['cinema','After theatrical or home release'],['home','After digital or physical release']].map(([k,v])=>`<option value="${k}" ${result.movieWindow?.window===k?'selected':''}>${v}</option>`).join('')}</select></label>
       <label>Release country<input name="country" required pattern="[A-Za-z]{2}" maxlength="2" value="${escape(result.movieWindow?.country||'US')}"></label>
-      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><section class="automation-settings" id="download-controls-section"><h3>Download routing &amp; queue</h3><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission'],['deluge','Deluge'],['rtorrent','rTorrent']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent retention (seed ratio)<input name="seedRatio" type="number" min="0" max="100" step="0.1" value="${Number(dc.seedRatio||0)}"></label><label>Remove completed from client<select name="removeCompleted"><option value="false" ${!dc.removeCompleted?'selected':''}>Keep entry</option><option value="true" ${dc.removeCompleted?'selected':''}>Remove after import</option></select></label></div><p class="subtle">New downloads use these categories, Usenet priority and client overrides. Automatic prefers SABnzbd then NZBGet and qBittorrent then Transmission. Jobs already in the queue keep their own settings.</p><button type="submit" class="secondary">Save download routing</button></form><div class="automation-heading"><div><h3>Download queue</h3><p class="subtle">Jobs Stories on Hand started in SABnzbd, NZBGet, qBittorrent and Transmission. Only its own jobs are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div><section class="automation-settings" id="legacy-import-section"><div class="automation-heading"><div><h3>Import from old stack</h3><p>Read Prowlarr, download clients, media servers and subtitle settings from the old stack already on this server. Existing values in Stories on Hand are kept.</p></div><button type="button" class="secondary" id="legacy-import-check">Check old stack</button></div><div id="legacy-import-report"><p class="subtle">Nothing checked yet. Existing connections are never overwritten.</p></div></section>`;
-    for(const [selector,endpoint] of [['#movie-window-form','movie-window'],['#release-delay-form','release-delays']]){
-      const form=$(selector);
-      form.onsubmit=async event=>{
-        event.preventDefault();
-        const button=form.querySelector('button');
-        button.disabled=true;
+      <button type="submit" class="secondary">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section>`;
+    const routingSection=`<section class="automation-settings" id="download-controls-section"><div class="automation-heading"><div><h3>Routing &amp; retention</h3><p>Categories, client overrides and seeding limits for new downloads. Existing queue items keep their own settings.</p></div></div><details><summary>Edit routing &amp; retention</summary><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission'],['deluge','Deluge'],['rtorrent','rTorrent']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent retention (seed ratio)<input name="seedRatio" type="number" min="0" max="100" step="0.1" value="${Number(dc.seedRatio||0)}"></label><label>Remove completed from client<select name="removeCompleted"><option value="false" ${!dc.removeCompleted?'selected':''}>Keep entry</option><option value="true" ${dc.removeCompleted?'selected':''}>Remove after import</option></select></label></div><p class="subtle">Automatic prefers SABnzbd then NZBGet, and qBittorrent then Transmission.</p><button type="submit" class="primary">Save download routing</button></form></details><div class="automation-heading" style="margin-top:22px"><div><h3>Download queue</h3><p class="subtle">Only jobs Stories on Hand started are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section>`;
+    const servicesSection=`<div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
+    const legacySection=`<section class="automation-settings" id="legacy-import-section"><div class="automation-heading"><div><h3>Import from old stack</h3><p>Read Prowlarr, download clients, media servers and subtitle settings from the old stack already on this server. Existing values are kept.</p></div><button type="button" class="secondary" id="legacy-import-check">Check old stack</button></div><div id="legacy-import-report"><p class="subtle">Nothing checked yet. Existing connections are never overwritten.</p></div></section>`;
+    $('#settings-content').innerHTML=downloadsMode?(engineSection+routingSection):(servicesSection+legacySection);
+    if(downloadsMode){
+      for(const [selector,endpoint] of [['#movie-window-form','movie-window'],['#release-delay-form','release-delays']]){
+        const form=$(selector);
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          const button=form.querySelector('button');
+          button.disabled=true;
+          try{
+            const body=Object.fromEntries(new FormData(form));
+            if(endpoint==='release-delays'){body.usenet=Number(body.usenet);body.torrent=Number(body.torrent);}
+            const result=await api('/api/admin/'+endpoint,{method:'POST',body});
+            if(id===state.renderId)toast(result.message);
+          }catch(error){if(id===state.renderId)toast(error.message);}
+          finally{button.disabled=false;}
+        };
+      }
+      $('#download-controls-form').onsubmit=async event=>{
+        event.preventDefault();const form=event.target,button=form.querySelector('button[type="submit"]');button.disabled=true;
         try{
-          const body=Object.fromEntries(new FormData(form));
-          if(endpoint==='release-delays'){body.usenet=Number(body.usenet);body.torrent=Number(body.torrent);}
-          const result=await api('/api/admin/'+endpoint,{method:'POST',body});
-          if(id===state.renderId)toast(result.message);
-        }catch(error){if(id===state.renderId)toast(error.message);}
-        finally{button.disabled=false;}
+          const body={sabCategory:form.elements.sabCategory.value,qbCategory:form.elements.qbCategory.value,sabPriority:Number(form.elements.sabPriority.value),usenetClient:form.elements.usenetClient.value,torrentClient:form.elements.torrentClient.value,seedRatio:Number(form.elements.seedRatio.value),removeCompleted:form.elements.removeCompleted.value==='true'};
+          const saved=await api('/api/admin/download-controls',{method:'POST',body});
+          if(id===state.renderId)toast(saved.message);
+        }catch(error){if(id===state.renderId)toast(error.message);}finally{button.disabled=false;}
       };
+      $('#refresh-download-queue').onclick=()=>loadDownloadQueue(id);
+      await loadDownloadQueue(id);
+    }else{
+      $('#settings-content').insertAdjacentHTML('beforeend','<section id="reader-account-defaults" class="setup-panel" hidden></section>');
+      $('#settings-content').insertAdjacentHTML('beforeend','<section id="native-source-settings" class="setup-panel"></section>');
+      $('#legacy-import-check').onclick=()=>loadLegacyImport(id);
+      await Promise.all([loadConnections(id),readerSettings.defaults($('#reader-account-defaults'),id),nativeReadingSettings($('#native-source-settings'),id)]);
     }
-    $('#settings-content').insertAdjacentHTML('beforeend','<section id="reader-account-defaults" class="setup-panel" hidden></section>');
-    $('#settings-content').insertAdjacentHTML('beforeend','<section id="native-source-settings" class="setup-panel"></section>');
-    $('#download-controls-form').onsubmit=async event=>{
-      event.preventDefault();const form=event.target,button=form.querySelector('button[type="submit"]');button.disabled=true;
-      try{
-        const body={sabCategory:form.elements.sabCategory.value,qbCategory:form.elements.qbCategory.value,sabPriority:Number(form.elements.sabPriority.value),usenetClient:form.elements.usenetClient.value,torrentClient:form.elements.torrentClient.value,seedRatio:Number(form.elements.seedRatio.value),removeCompleted:form.elements.removeCompleted.value==='true'};
-        const saved=await api('/api/admin/download-controls',{method:'POST',body});
-        if(id===state.renderId)toast(saved.message);
-      }catch(error){if(id===state.renderId)toast(error.message);}finally{button.disabled=false;}
-    };
-    $('#refresh-download-queue').onclick=()=>loadDownloadQueue(id);
-    $('#legacy-import-check').onclick=()=>loadLegacyImport(id);
-    await Promise.all([loadConnections(id),readerSettings.defaults($('#reader-account-defaults'),id),nativeReadingSettings($('#native-source-settings'),id),loadDownloadQueue(id)]);
   }catch(error){if(id===state.renderId)sectionError($('#settings-content'),error);}
 }
 async function loadConnections(id){
@@ -1308,62 +1319,101 @@ function editAccess(identity){
 }
 
 function settingsSections(){
-  const groups=[['Your account',[
-    ['account','Account & preferences','settings','Sign-ins, language and recommendations.'],
-    ['notification-settings','Notifications','requests','Choose the updates you receive.'],
-    ['updates','Version & updates','cloud','Installed version, update status and changes.']]]];
+  const groups=[];
   if(state.user?.admin)groups.push(
-    ['Setup & services',[
-      ['setup','Setup guide','cloud','Walk through the initial configuration.'],
-      ['server','Connections','cloud','Catalogs, downloads, subtitles and media servers.'],
-      ['indexers','Indexer health','cloud','Per-indexer status and failures from Prowlarr.'],
-      ['libraries','Library folders','library','Scan existing folders or configure new imports.'],
-      ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
-      ['migration','Import from Seerr','requests','Bring over existing request history.'],
-      ['arr-migration','Import from Sonarr / Radarr','requests','Compare naming and apply or undo selected settings.']]],
-    ['Media',[
+    ['Connections',[
+      ['setup','Setup guide','cloud','Walk through the first-run configuration.'],
+      ['server','Connections','cloud','Services, indexers, download clients and media servers.'],
+      ['indexers','Indexer health','cloud','Per-indexer status and recent failures from Prowlarr.']]],
+    ['Downloads',[
+      ['downloads','Download automation','requests','Queue, routing, waiting periods and release monitoring.'],
+      ['lists','Import lists','requests','Monitor lists and turn new entries into requests.'],
+      ['automation','Automation & monitoring','requests','Policies, exclusions and bulk grabs.']]],
+    ['Quality',[
       ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
       ['metadata-profiles','Metadata profiles','book','Rules that gate which titles can be added.'],
-      ['metadata-tools','Metadata & sidecars','book','Import metadata, Calibre and sidecar writes.'],
+      ['metadata-tools','Metadata & sidecars','book','Import metadata, Calibre and sidecar writes.']]],
+    ['Subtitles',[
       ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
-      ['subtitle-tools','Subtitle processing','tv','Output layout, captcha, hooks and translation.'],
+      ['subtitle-tools','Subtitle processing','tv','Output layout, captcha, hooks and translation.']]],
+    ['Library',[
+      ['libraries','Library folders','library','Destinations, imports and folder overrides.'],
+      ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
       ['audiobooks','Audiobooks','audiobook','Connect and sync audiobook libraries.'],
+      ['library-maintenance','Library maintenance','library','Unmapped files and reviewed bulk renames.'],
       ['blocklist','Blocklists & release history','shield','Review grabs and manage blocked releases or titles.']]],
-    ['People & requests',[
-      ['users','Users & access','shield','Members, linked accounts and permissions.'],
-      ['policies','Request policies','shield','Approvals and request limits.'],
-      ['tags','Tags','requests','Label requests and filter your lists.'],
-      ['api-keys','API keys','shield','Keys for integrations and the /api/v1 API.'],
-      ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.'],
-      ['webhooks','Inbound webhooks','requests','Trigger actions from Plex or other tools.']]],
+    ['Backups',[
+      ['backups','Backups','cloud','Schedules, location and retention for application backups.'],
+      ['migration','Import from Seerr','requests','Bring over existing request history.'],
+      ['arr-migration','Import from Sonarr / Radarr','requests','Compare naming, lists and quality profiles before applying.']]],
     ['System',[
       ['instance','Instance & diagnostics','settings','Media types, general settings and recent errors.'],
       ['activity','Activity & maintenance','settings','Jobs, maintenance and troubleshooting.'],
-      ['lists','Import lists','requests','Monitor lists for new requests.'],
-      ['automation','Automation & monitoring','requests','Monitor policies, list exclusions and bulk grabs.'],
-      ['library-maintenance','Library maintenance','library','Unmapped files and reviewed bulk renames.'],
-      ['backups','Backups','cloud','Manage application backup settings.']]]);
+      ['updates','Version & updates','cloud','Installed version, update status and changes.'],
+      ['users','Users & access','shield','Members, linked accounts and permissions.'],
+      ['policies','Request policies','shield','Approvals and request limits.'],
+      ['tags','Tags','requests','Label requests and filter your lists.'],
+      ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.'],
+      ['webhooks','Inbound webhooks','requests','Trigger actions from Plex or other tools.'],
+      ['api-keys','API keys','shield','Keys for integrations and the /api/v1 API.']]]);
+  groups.push(['Account',[
+    ['account','Account & preferences','settings','Sign-ins, language and recommendations.'],
+    ['notification-settings','Notifications','requests','Choose the updates you receive.']]]);
   return groups;
 }
 function settingsTabs() {
-  const groups=settingsSections(),links=sections=>sections.map(([view,title,glyph])=>`<a href="/settings/${view}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${escape(title)}</span></a>`).join('');
-  return `<aside class="settings-menu"><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<details class="settings-nav-group" name="settings-groups" ${sections.some(([view])=>view===state.view)?'open':''}><summary>${escape(name)}<span aria-hidden="true">⌄</span></summary><div>${links(sections)}</div></details>`).join('')}</nav></aside>`;
+  const groups=settingsSections();
+  const links=sections=>sections.map(([view,title,glyph])=>`<a href="/settings/${view}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${escape(title)}</span></a>`).join('');
+  return `<aside class="settings-menu"><div class="settings-menu-title">Settings</div><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><label class="settings-filter">${icon('search')}<input id="settings-filter" type="search" placeholder="Filter settings" aria-label="Filter settings" autocomplete="off"></label><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<details class="settings-nav-group" name="settings-groups" ${sections.some(([view])=>view===state.view)?'open':''}><summary data-settings-group="${escape(name)}">${escape(name)}<span aria-hidden="true">⌄</span></summary><div>${links(sections)}</div></details>`).join('')}</nav></aside>`;
 }
 function settingsPage(title,description,body) {
   const admin=!['settings','account','notification-settings','updates'].includes(state.view);
-  return `<section class="settings-workspace"><div class="settings-breadcrumb"><a href="/settings" data-nav="settings">Settings</a>${state.view!=='settings'?'<span aria-hidden="true">/</span><span>'+escape(title)+'</span>':''}</div><div class="settings-layout">${settingsTabs()}<div class="settings-body"><header class="settings-heading"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${admin?'<span class="admin-scope">'+icon('shield')+'Admin only</span>':''}${state.view==='settings'?'':`<button class="help-context-button" type="button" data-help-context aria-label="Help with these settings">? Help</button>`}</header>${body}<footer class="settings-release" data-app-version>${escape(appVersionText())}</footer></div></div></section>`;
+  return `<section class="settings-workspace"><div class="settings-breadcrumb"><a href="/settings" data-nav="settings">Settings</a>${state.view!=='settings'?'<span aria-hidden="true">/</span><span>'+escape(title)+'</span>':''}</div><div class="settings-layout">${settingsTabs()}<div class="settings-body"><header class="settings-heading"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${admin?'<span class="admin-scope">'+icon('shield')+'Admin only</span>':''}${state.view==='settings'?'':`<button class="help-context-button" type="button" data-help-context aria-label="Help with these settings">${icon('help')}<span>Help</span></button>`}</header>${body}<footer class="settings-release" data-app-version>${escape(appVersionText())}</footer></div></div></section>`;
 }
 function settingsOverview(main){
-  const wide=matchMedia('(min-width:901px)').matches;
-  const descriptions={'Your account':'Preferences, notifications and updates','Setup & services':'Connections, folders and guided setup','Media':'Quality, subtitles and audiobooks','People & requests':'Users, permissions and request rules','System':'Diagnostics, activity, lists and backups'};
-  const quickViews=['libraries','server','recycle-bin'];
   const groups=settingsSections();
-  const quick=state.user?.admin ? '<div class="workspace-quick">'+quickViews.map(view=>{
-    const entry=groups.flatMap(([,entries])=>entries).find(entry=>entry[0]===view);
-    const [,title,glyph,description]=entry;
-    return `<a href="/settings/${view}" data-nav="${view}">${icon(glyph)}<span><strong>${escape(title)}</strong><small>${escape(description)}</small></span><b data-setting-value="${view}"></b><i aria-hidden="true">&rsaquo;</i></a>`;
-  }).join('')+'</div>' : '';
-  main.innerHTML=settingsPage('Settings',state.user?.admin?'Choose a section to manage your server, media or account.':'Manage your account and preferences.',`${quick}<div class="settings-overview">${groups.map(([name,sections])=>`<details class="settings-overview-group" ${wide?'open':'name="settings-overview"'}><summary><span><strong>${escape(name)}</strong><small>${escape(descriptions[name])}</small></span><span class="settings-overview-chevron" aria-hidden="true">⌄</span></summary><div>${sections.filter(([view])=>!quickViews.includes(view)).map(([view,title,glyph,description])=>`<a href="/settings/${view}" data-nav="${view}" class="settings-overview-row">${icon(glyph)}<span><strong>${escape(title)}</strong><small>${escape(description)}</small></span><span class="settings-row-arrow" aria-hidden="true">›</span></a>`).join('')}</div></details>`).join('')}</div>`);
+  const descriptions={'Connections':'Services, indexers and connected applications.','Downloads':'How requests turn into files, and what happens after.','Quality':'Formats and size rules for video and reading.','Subtitles':'Languages, providers and processing.','Library':'Folders, imports, retention and cleanup.','Backups':'Backups, imports and migrations.','System':'Diagnostics, access, alerts and maintenance.','Account':'Your own sign-ins and preferences.'};
+  const requested=(state.settingsGroup||new URLSearchParams(location.search).get('group')||'').toLowerCase();
+  const [name,sections]=groups.find(([group])=>group.toLowerCase()===requested)||groups[0];
+  const rows=sections.map(([view,title,glyph,description])=>`<a href="/settings/${view}" data-nav="${view}" class="settings-row" data-settings-label="${escape((title+' '+description).toLowerCase())}"><span class="settings-row-copy"><strong>${escape(title)}</strong><small>${escape(description)}</small></span><span class="settings-row-meta"><b class="settings-row-state" data-setting-value="${view}"></b><span class="settings-row-action">Edit</span></span></a>`).join('');
+  main.innerHTML=settingsPage('Settings',state.user?.admin?'Manage one area at a time. Use the menu or filter to jump to another.':'Manage your account and preferences.',`<div class="settings-overview v2-overview"><div class="settings-group-head"><h2>${escape(name)}</h2><span>${sections.length} section${sections.length===1?'':'s'}</span></div><p class="settings-group-desc">${escape(descriptions[name]||'')}</p><div class="settings-rows">${rows}</div></div>`);
+  main.querySelectorAll('.settings-nav-group > summary').forEach(summary=>{
+    summary.addEventListener('click',event=>{
+      if(state.view!=='settings')return;
+      const next=summary.dataset.settingsGroup;
+      if(!next)return;
+      event.preventDefault();
+      state.settingsGroup=next;
+      navigate('settings',{push:false,keepSearchInput:true});
+    });
+  });
+}
+document.addEventListener('input',event=>{if(event.target.id==='settings-filter')filterSettingsMenu(event.target.value);});
+function filterSettingsMenu(value){
+  const query=String(value||'').trim().toLowerCase();
+  document.querySelectorAll('.settings-menu .settings-nav-group').forEach(group=>{
+    let hits=0;
+    group.querySelectorAll('a[data-nav]').forEach(link=>{
+      const match=!query||link.textContent.toLowerCase().includes(query);
+      link.hidden=!match;
+      if(match)hits++;
+    });
+    group.hidden=!!query&&!hits;
+    if(query&&hits)group.open=true;
+  });
+  const overview=document.querySelector('.v2-overview');
+  if(overview){
+    let visible=0;
+    overview.querySelectorAll('.settings-row').forEach(row=>{
+      const match=!query||(row.dataset.settingsLabel||row.textContent.toLowerCase()).includes(query);
+      row.hidden=!match;
+      if(match)visible++;
+    });
+    let empty=overview.querySelector('.settings-row-empty');
+    if(query&&!visible){
+      if(!empty){empty=document.createElement('div');empty.className='settings-row-empty';empty.textContent='No matches in this group. Matching sections are listed in the menu.';overview.querySelector('.settings-rows').append(empty);}
+    }else if(empty){empty.remove();}
+  }
 }
 
 async function loadSettingsValues(main,id){

@@ -192,6 +192,20 @@ async function showRequestOptions(catalogId,requestId=null){
         (seasons.ongoing?'<label class="inline-check"><input type="checkbox" name="futureSeasons" checked> Include future seasons</label>':'');
       const form=$('#request-options-form');form.insertBefore(fields,form.querySelector('button'));
     }
+    {
+      const form=$('#request-options-form'),submit=form.querySelector('button.primary');
+      const keep=new Set([form.querySelector('label'),form.querySelector('fieldset')]);
+      const adv=document.createElement('details');adv.className='request-advanced';adv.open=!!requestId;
+      adv.innerHTML='<summary>Advanced options</summary><div class="request-advanced-body"></div>';
+      form.insertBefore(adv,submit);
+      const body=adv.querySelector('.request-advanced-body');
+      for(const child of [...form.children]){
+        if(child===adv||child===submit||child.tagName==='P')continue;
+        if(keep.has(child))continue;
+        if(child===form.querySelector('p.subtle'))continue;
+        body.appendChild(child);
+      }
+    }
     $('#request-options-form').onsubmit=async event=>{
       event.preventDefault();const form=event.target,options=data.canConfigure?{profileId:form.elements.profileId.value?Number(form.elements.profileId.value):null,folderId:form.elements.folderId.value?Number(form.elements.folderId.value):null}:{};
       if(data.canConfigure&&form.elements.edition)options.edition=form.elements.edition.value;

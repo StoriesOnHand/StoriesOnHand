@@ -1783,6 +1783,7 @@ fn is_page_route(path: &str) -> bool {
         "/settings/updates",
         "/settings/profiles",
         "/settings/server",
+        "/settings/downloads",
         "/settings/policies",
         "/settings/notification-settings",
         "/settings/notifications-admin",
