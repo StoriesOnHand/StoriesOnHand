@@ -38,15 +38,19 @@ html body.hybrid {
 
 html body.hybrid { background: var(--hx-bg) !important; }
 /* Two typefaces only in the hybrid shell: Geist (operational) + Outfit (display). */
+html:has(body.hybrid),
 html body.hybrid,
 html body.hybrid button,
 html body.hybrid input,
 html body.hybrid select,
 html body.hybrid textarea,
-html body.hybrid table { font-family: "Geist", "Inter", system-ui, sans-serif; }
+html body.hybrid table,
+html body.hybrid .text-button,
+html body.hybrid a { font-family: "Geist", "Inter", system-ui, sans-serif !important; }
 html body.hybrid h1,
 html body.hybrid h2,
-html body.hybrid h3 { font-family: "Outfit", "Geist", sans-serif; }
+html body.hybrid h3,
+html body.hybrid .hx-title h1 { font-family: "Outfit", "Geist", sans-serif !important; }
 html body.hybrid #application { background: transparent !important; }
 html body.hybrid #application::before,
 html body.hybrid #application::after { content: none !important; display: none !important; }
