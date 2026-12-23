@@ -85,8 +85,65 @@
     if (event.target.closest('[data-queue-open]')) { event.stopPropagation(); document.querySelector('#cine-queue')?.click(); }
   });
 
+
+  /* ---------------- Hover-only Request affordance on Discover tiles ---------------- */
+  function decorateCards() {
+    if (state.view !== 'home') return;
+    document.querySelectorAll('#main .card-row .media-card[data-title]').forEach((card) => {
+      if (card.querySelector('.hx-tile-request')) return;
+      const id = Number(card.dataset.title);
+      const item = state.cards.get(id) || state.cards.get(String(card.dataset.title));
+      if (!item || item.inLibrary || item.requestedGlobally) return;
+      const poster = card.querySelector('.poster');
+      if (!poster) return;
+      const action = document.createElement('span');
+      action.className = 'hx-tile-request';
+      action.setAttribute('role', 'button');
+      action.tabIndex = 0;
+      action.dataset.hxRequest = String(id);
+      action.setAttribute('aria-label', 'Request ' + item.title);
+      action.textContent = 'Request';
+      poster.appendChild(action);
+    });
+  }
+
+  document.addEventListener('click', async (event) => {
+    const action = event.target.closest('[data-hx-request]');
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = Number(action.dataset.hxRequest);
+    const item = state.cards.get(id) || state.cards.get(String(id));
+    if (item && ['tv', 'anime'].includes(item.kind)) { showDetails(id); return; }
+    if (action.getAttribute('aria-disabled') === 'true') return;
+    action.setAttribute('aria-disabled', 'true');
+    action.textContent = 'Requesting…';
+    try {
+      const result = await api('/api/requests', {method: 'POST', body: {catalogId: id}});
+      action.textContent = 'Requested';
+      toast(result.message);
+    } catch (error) {
+      action.removeAttribute('aria-disabled');
+      action.textContent = 'Request';
+      toast(error.message);
+    }
+  }, true);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const action = event.target.closest?.('[data-hx-request]');
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    action.click();
+  }, true);
+
+  setTimeout(decorateCards, 3000);
+  setInterval(decorateCards, 15000);
+
   /* Keep the strip mounted across re-renders and view changes. */
   const observer = new MutationObserver(() => {
+    decorateCards();
     if (state.view === 'home') {
       const hero = document.querySelector('#cine-hero');
       if (hero && queue.node && !queue.node.isConnected) hero.insertAdjacentElement('afterend', queue.node);
