@@ -200,11 +200,45 @@ impl<'a> InventoryCache<'a> {
     }
 }
 
+/// Quality profile names and per-kind defaults, resolved once per library page.
+struct QualityProfiles {
+    names: HashMap<i64, String>,
+    defaults: std::collections::BTreeMap<String, i64>,
+}
+
+impl QualityProfiles {
+    fn load(conn: &Connection) -> Self {
+        let mut names = HashMap::new();
+        let mut defaults = std::collections::BTreeMap::new();
+        if let Ok(profiles) = soh_core::profiles::Profiles::new(conn) {
+            if let Ok(all) = profiles.all() {
+                for profile in all {
+                    if let (Some(id), Some(name)) = (
+                        profile.get("id").and_then(Value::as_i64),
+                        profile.get("name").and_then(Value::as_str),
+                    ) {
+                        names.insert(id, name.to_string());
+                    }
+                }
+            }
+            if let Ok(rows) = profiles.defaults() {
+                defaults = rows;
+            }
+        }
+        Self { names, defaults }
+    }
+
+    fn effective(&self, kind: &str, explicit: Option<i64>) -> Option<i64> {
+        explicit.or_else(|| self.defaults.get(kind).copied())
+    }
+}
+
 fn library_item(
     conn: &Connection,
     policies: &ContentPolicies,
     policy: &Value,
     inventory: &mut InventoryCache,
+    quality: &QualityProfiles,
     request_id: i64,
     catalog_id: i64,
     raw: &str,
@@ -248,6 +282,11 @@ fn library_item(
         .unwrap_or_default();
     let size = inventory.size(&item);
     let wanted = wanted_flag(conn, catalog_id);
+    let effective_profile = quality.effective(
+        item.get("kind").and_then(Value::as_str).unwrap_or(""),
+        profile,
+    );
+    let quality_name = effective_profile.and_then(|id| quality.names.get(&id).cloned());
     let object = item.as_object_mut().ok_or(())?;
     object.insert("catalogId".into(), json!(catalog_id));
     object.insert("requestId".into(), json!(request_id));
@@ -259,7 +298,8 @@ fn library_item(
     object.insert("availability".into(), json!(status));
     object.insert("requestedGlobally".into(), json!(true));
     object.insert("tags".into(), json!(tags));
-    object.insert("profileId".into(), json!(profile));
+    object.insert("profileId".into(), json!(effective_profile));
+    object.insert("quality".into(), json!(quality_name));
     object.insert("folderId".into(), json!(folder));
     object.insert("monitored".into(), json!(monitored));
     object.insert("addedAt".into(), json!(added_at));
@@ -433,10 +473,11 @@ fn collect_library_items(
     let policies = ContentPolicies::new(conn).map_err(|e| e.to_string())?;
     let policy = policies.get(user_id).map_err(|e| e.to_string())?;
     let mut inventory = InventoryCache::load(conn);
+    let quality = QualityProfiles::load(conn);
     let mut items = Vec::new();
     for row in rows {
         let (request_id, catalog_id, row_kind, raw) = row.map_err(|e| e.to_string())?;
-        let Some(mut item) = library_item(conn, &policies, &policy, &mut inventory, request_id, catalog_id, &raw)
+        let Some(mut item) = library_item(conn, &policies, &policy, &mut inventory, &quality, request_id, catalog_id, &raw)
             .map_err(|_| "The requested page or operation is unavailable.".to_string())?
         else {
             continue;
