@@ -1,0 +1,197 @@
+# Stories on Hand — acceptance evidence (2026-12-23)
+
+Card: `t_0dce8416` (COMPLETION sign-off) · Acceptance criteria added by the operator 2026-12-23 04:36 CST.
+Live: https://over.lagonsoul.com · `/health` → `200 {"ok":true,"mode":"shared-library-test"}`
+
+**Deployed build:** commit `7b3f22f` (repo `/opt/data/workspace/storiesonhand-rs`), image
+`storiesonhand-rust:local` = `sha256:2f98f837…`, rollback tag `storiesonhand-rust:before-7b3f22f`.
+Binary inside the container `/app/soh-server` sha256 starts `c24db28336a825d0` = the local
+`target/release/soh-server`; live assets byte-match the repo (`assets/app.js` `6d94e846…`,
+`assets/subtitles-ui.js` `e8c55745…`). Container `storiesonhand` healthy.
+Commits delivered in this run: `ee16a66` (subtitle multi-account + embedded extraction),
+`add4cc9` (per-media-type E2E test), `7b3f22f` (subtitle blacklist + parity reclassification).
+
+**Automated suite at `7b3f22f`:** `cargo test --workspace --offline --no-fail-fast` →
+`688 passed / 0 failed / 1 ignored` at `add4cc9`; `7b3f22f` adds one subtitle HTTP test
+(13/13 `subtitles_http`). The full-suite rerun at `7b3f22f` is recorded in the card comment.
+
+---
+
+## A. Feature parity — item by item
+
+Two evidence sources are cited below:
+
+1. **Parity matrix** `docs/arr-parity/parity-matrix.md` — 128 rows, one per *arr/Seerr/Bazarr feature,
+   each row carries its own evidence note (routes, core modules, test names). Current totals:
+   **113 full / 3 partial / 1 none / 11 N-A = 98% weighted, 97% full-only**.
+   Full per-row evidence: `docs/arr-parity/parity-matrix.md`.
+2. **Live probe** `live_audit_add4cc9.json` (this run, authenticated owner session, read-only):
+   48/48 page routes 200; every probed API surface resolves (no 404); 0 placeholder strings.
+3. **Tests**: integration binaries under `crates/soh-server/tests/` (e.g. `add_flow_http`,
+   `engine_runtime_http`, `e2e_media_types`, `requests_http`, `subtitles_http`, `reader_http`,
+   `reading_http`, `legacy_import_http`, `parity_items_5_6_http`, `parity_items_11_12_http`,
+   `parity_items_13_15_http`, `decisioning_calendar_http`, `notifications_http`, `webhooks_http`,
+   `library_action_http`, `library_setup_http`, `community_http`, `discover_http`) plus the
+   `soh-core` unit tests.
+
+### A1. Radarr-equivalent (movies)
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Add movie | done | `POST /api/catalog/lookup` + `POST /api/requests` (`add_flow_http`, `requests_http`); E2E `e2e_media_types::movie_add_search_grab_import_subtitle_seen_in_app` |
+| Search / grab | done | engine runtime + `POST /api/admin/subtitles`/`/api/v1/...` queue action; E2E movie test (fixture indexer → grab → import); matrix *Indexers/search, Download clients* rows full |
+| Quality + custom format profiles | done | `/api/admin/profiles`, `/api/admin/quality-definitions`, custom formats in `soh-core/custom_formats.rs`; live probes 200; matrix *Quality profiles*, *Custom formats and scoring* full |
+| Delay profiles | done | `/api/admin/release-delays`, per-profile delays (`/api/admin/profiles/{identity}/delays`); live probe 405 = POST-only route exists; matrix *Delay profiles* full |
+| Tags | done | `/api/admin/tags` (200 live), library CRUD walkthrough created/edited/deleted a tag on live (`docs/ui-rework-verification-2026-12-23.md`); matrix *Tags* full |
+| Manual import | done | `/api/admin/manual-import` (live probe non-404), `library_action_http`, `manual_import.rs`; matrix *Manual / interactive import* full |
+| Rename / organise | done | `/api/admin/library/rename/preview|apply`, `/move/*`, `naming.rs` tokens + preview; UI walkthrough "Preview only. No files were renamed."; matrix *Renaming and organisation with naming tokens* full |
+| Upgrade decisions | done | `engine_runtime` upgrade/cutoff logic, `release_management.rs`; tests in `engine_runtime_http`; matrix *Upgrade until cutoff or score* full |
+| Calendar | done | `/api/calendar` 200 live, `/calendar.ics` 401-gated live; `decisioning_calendar_http`; matrix *Calendar and upcoming* rows full |
+| Download-client selection per item | done | `/api/admin/download-preference`, client priority + per-item client; matrix *Client priority*, *Download client settings* full; probe 405 = POST-only route exists |
+| Queue control (pause/resume/remove) | done | `/api/admin/downloads/queue` (live non-404) + `/queue/action`; `engine_runtime_http`; matrix *Download queue view* full |
+| History | done | `/api/v1/history` live non-404, `/api/requests/{id}/history-files/{fingerprint}`; `release_history` events asserted in E2E (`grabbed`, `imported`); matrix *Release rejection and blocklisting* / history rows |
+| Blocklist | done | `release_block` + `/api/admin/blocklist` (live 401-gated), UI walkthrough block/unblock round trip live; matrix *Release rejection and blocklisting* full |
+| Backups / restore | done | `/api/admin/backups`, `/backups/{name}/restore`; live probe non-404; `operations_http`; matrix *Backups* full |
+| Notifications | done | `/api/admin/notification-settings` + channels/SMTP/servers, 16 trigger events; `notifications_http`; matrix *Notification channels / triggers* full |
+
+### A2. Sonarr-equivalent (series, season, episode, anime, multi-episode)
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Series add / search / grab / import | done | E2E `e2e_media_types::tv_add_search_grab_import_subtitle_seen_in_app` (title → episode job expansion → grab → import → subtitle → `/api/library?kind=tv`); `add_flow_http` |
+| Season packs | done | `acquisition.rs` season-pack match against the requested season, `acquisition_jobs.rs` "Season pack in progress" rollup; matrix *Per-season / per-volume breakdown view* full; `parity_items_5_6_http` |
+| Episode-level control | done | episode jobs (`unit_key s01e01`), `/api/admin/subtitles/wanted` per episode, `library_breakdown.rs`; E2E asserts job 2 (episode job) state |
+| Air-date / season monitoring | done | monitor modes on add, *Unaired / unreleased release rejection* row full, `monitor.rs`, `movie_availability.rs`; `decisioning_calendar_http` |
+| Anime numbering (absolute vs season) | done | *Alternate numbering mapping* row full (`episode_numbering.rs`, `arr_identity.rs`), anime kind E2E `e2e_media_types::anime_add_search_grab_import_subtitle_seen_in_app` |
+| Multi-episode files | done | multi-episode range detection (`custom_formats.rs` `release_type("Show.S01E01-E02.1080p") == 2`), naming `multiEpisodeStyle` (prefixed range), `episode_identity.rs` pack/range matching; matrix *Import and file organization* rows full |
+| Queue/history/blocklist/backups/notifications for TV | done | same shared surfaces as A1 (all kinds), live probes non-404 |
+
+### A3. Seerr-equivalent (requests / discovery)
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Request flow | done | `/api/requests` (live 401-gated), `POST /api/requests`, request detail, approve/deny actions; `requests_http`, `request_detail_http`, `add_flow_http`; UI `/requests` page 200 |
+| Per-user quotas / auto-approve | done | `soh-core/request_policy.rs`: `approvalRequired`, `approve4k`, `pendingLimit`, `weeklyLimits`, `periodDays`; `/api/request-policy` (own) + `/api/admin/request-policy` (admin); live probes non-404 |
+| Request status lifecycle | done | request states + `request_approval` table, transitions in `request_policy.rs`; `requests_http` / `request_detail_http` |
+| Issue reporting | done | `/api/issues`, `/api/issues/{id}`, `/api/issues/{id}/comments` (live 401-gated); `community_http` |
+| Watchlist / trending | done | `/api/watchlist`, `/api/discover`, `/api/explore`, `/api/charts`, Plex watchlist worker (`plex-watchlist` in live logs); `discover_http`, `collections_http`; home Charts cards verified clickable (UI walkthrough) |
+| Notifications | done | same notification engine (request/approval/ready/problem/issue events); `notifications_http` |
+
+### A4. Bazarr-equivalent (subtitles) — operator's enumerated list
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Subtitle provider config | done | `/api/admin/subtitles/providers/{key}` + multi-account `/api/admin/subtitles/provider-accounts` (live `settings` returns `providerAccounts`), embedded extractor toggle; `subtitles_http` 13/13 (multi-account + embedded extraction tests) |
+| Language profiles | done | ordered languages, `languageMode` any/all, `cutoff`, hearing/forced types, folder/tag profiles; `language_profile_mode_and_cutoff_round_trip_and_limit_provider_queries` |
+| Scoring | done | candidate score 0–100 + `minScore`; `subtitle_settings_expose_scoring_tag_profiles_and_hook`; live settings exposes `minScore` |
+| Forced / foreign handling | done | `forced`, `hearing` modes, `foreign_parts_only`, language profile types; `subtitles_http` scan tests; UI panel exposes "Forced subtitles only" + caption preference |
+| Sync / adjust | done | automatic `ffsubsync` after every save (choose route `subtitle_routes.rs` + worker `workers.rs`) with command override; manual delay (offset) and frame-rate adjustment in the subtitle panel; `audio_sync_runs_configured_command_and_skips_missing_tool`; job actions `preview`/`confirm` persist adjustments |
+| Subtitle search per item | done | `POST /api/admin/catalog/{id}/subtitles/scan` (title-wide scan over every media file) and `POST /api/admin/subtitles/{id}/search` per job; live E2E scan/choose per media type |
+| Subtitle search per season | **partial** | Title-wide scan covers all seasons, and per-episode jobs exist in the wanted list, but there is no season-scoped mass-search action (one click for a whole season). Matrix note: no season-scoped action; gap small |
+| Blacklist | done | `GET/POST /api/admin/subtitles/blacklist`, `DELETE /api/admin/subtitles/blacklist/{id}`, job action `blacklist`; filtered in title scan, job search, background worker; `blacklisted_releases_are_hidden_from_scans_and_searches_until_removed`; live probe `/api/admin/subtitles/blacklist` → 200 `{"blacklist":[]}`; UI list + remove in Settings → Subtitles |
+
+Remaining Bazarr features from the parity matrix (not in the operator's enumerated list, still partial):
+see **Remaining gaps**.
+
+### A5. Books / comics
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Kavita / Grimmory readers | done | connections `kavita` / `grimmory` (validated connector settings in `connections.rs`); existing Kavita/Grimmory reader integration; `reader_http` tests; kind `book` acquisition/import in E2E `e2e_media_types::book_add_search_grab_import_seen_in_app` (epub import + `/api/library?kind=book`) |
+| Reader-account provisioning | done | `reader-accounts` background worker (present in live startup log), `soh-core/reader_accounts.rs`, `/api/admin/reading-access`, `/grants`, `/exceptions`; `reader_http`, `reading_http` |
+| Free-source import | done | `/api/free-sources`, `/api/free-catalog`, `POST /api/free-catalog/request` (live probes non-404), `free_catalog.rs`, `free_sources.rs`, `discover_http` |
+| Comics / manga files | done | epub/pdf/cbz accepted by the importer (`engine_runtime` reading branch, `reader_formats.rs`); matrix *Reading* rows |
+
+### A6. Legacy *arr service import
+
+| Service | Status | Evidence |
+|---|---|---|
+| Prowlarr | done | `POST /api/admin/connections/legacy-import` (live probe non-404), `legacy_import.rs`, `legacy_import_http`; live UI "Settings → Services → Import from old stack" (card `t_8c8f9ac7`) |
+| qBittorrent / SABnzbd | done | same import path; `legacy_import_http`; live connections page shows 8 indexers health etc. |
+| Bazarr (several configs: bazarr, bazarr-main, bazarr-anime, bazarr-asian, bazarr-kids) | done | compose mounts 5 legacy Bazarr config dirs read-only; `legacy_import.rs` reads each; `legacy_import_http` |
+| Plex / Emby / Jellyfin | done | compose mounts `/legacy/Plex/config`, `/legacy/emby`, `/legacy/jellyfin`; `legacy_import.rs`; media-refresh `refresh_media_servers` |
+| TMDB | done | legacy import + connections; metadata provider verified by E2E metadata identity (`tmdbId`), matrix *Primary metadata provider* full |
+
+---
+
+## B. No dead ends — no stub pages, no read-only dead ends
+
+- 48/48 page routes return `200 text/html` on the live build (authenticated), list identical to
+  `docs/ui-rework-verification-2026-12-23.md`.
+- 0 hits for "coming soon / not implemented / under construction / lorem ipsum / stub page" across
+  every served JS/CSS/HTML asset (`live_audit_add4cc9.json`).
+- 0 unmatched API paths: every `/api/...` path referenced in `assets/*.js` maps to a registered
+  server route (server table `crates/soh-server/src/app.rs`, 358 routes).
+- Every probed workflow API resolves (no 404 on 55 probes; 401 = auth gate, 400 = validation,
+  405 = POST/DELETE-only route).
+- Live CRUD/action walkthrough on the deployed UI (card `t_d1b78187`,
+  `docs/ui-rework-verification-2026-12-23.md`): tags create/edit/delete, API keys create/revoke,
+  release block/unblock, subtitle language mapping save/remove, recycle-bin retention save,
+  backup schedule save, library maintenance rename preview, library setup preview, connections
+  "Test connection" → "Connection verified. No settings changed.", metadata tools save, instance
+  prefs save, import list validation, arr/Seerr migration validation.
+- Known items that are **read/observability only by design**: Updates page "update status
+  unavailable" when no update helper is configured (deployment capability), qBittorrent sign-in
+  warning pre-existing (unconfigured client credentials in test mode).
+
+## C. UX bar
+
+Top-10 workflows (each reachable from the UI without documentation; page + API evidence):
+
+| Workflow | Path in UI | Evidence |
+|---|---|---|
+| Add movie | `/search` or `/` → Request options → Add | `/search` 200; `request-options` probe 400 (requires params, route live); E2E movie chain |
+| Request TV | `/search` → series → Request options | E2E TV chain; `/requests` page 200 |
+| Fix a failed download | `/requests` or `/` activity → row → Retry / block | `/requests` 200; UI walkthrough "Block this release…" block/unblock live round trip; `requests_http` |
+| Edit a quality profile | `/settings/profiles` | page 200; `admin_service_http`; live `profiles` 200 with profiles/defaults/folders/delivery |
+| Add an indexer | `/settings/indexers` (connections) | page 200; live indexer health shows 8 indexers; connections edit + Test connection verified in UI walkthrough |
+| Set subtitles | `/settings/subtitles` | page 200; provider accounts, embedded toggle, blacklist list, language picker, processing, wanted |
+| Browse library | `/library` | page 200; `/api/library?kind=movie` 200; E2E `seen in app` step |
+| Manual import | `/library-tools` (manual import) | page 200; `/api/admin/manual-import` non-404; `manual-import` tests |
+| View calendar | `/calendar` | page 200; `/api/calendar` 200 |
+| Change retention | `/settings/recycle-bin` and `/settings/downloads` (seed ratio / remove completed) | pages 200; UI walkthrough retention save "Retention saved…"; `download-controls` probe 200 |
+
+- Settings grouped by area (Connections, Downloads, Quality, Subtitles, Library, Backups, System,
+  Account) with summaries and progressive disclosure (per UI rework design doc).
+- Mobile 390×844: 30/30 `/settings/*` pages with `innerWidth == scrollWidth == 390`, no overflow, no
+  raw JS errors (`ui-final/verification-mobile-settings.json`); home + 8 settings pages 0 AA contrast
+  failures; desktop & mobile screenshots attached in the UI rework card and evidence dir.
+
+## D. Quality / HR
+
+| Check | Result | Evidence |
+|---|---|---|
+| `/health` | 200 `{"ok":true,"mode":"shared-library-test"}` | live at 2026-12-23; verified after deploy of `7b3f22f` |
+| Full test suite | 688+ passed / 0 failed / 1 ignored | `cargo test --workspace --offline --no-fail-fast` (52–54 binaries); `7b3f22f` adds 1 test → 689 expected (rerun recorded in card comment) |
+| Deployed build identity | commit `7b3f22f`, image `2f98f837…`, binary sha `c24db283…`, assets byte-equal | docker inspect + sha256 compare above |
+| Console errors on main pages | 0 raw JS errors across 45 routes (post-fix) | UI rework walkthrough; my probe re-ran 48 routes + assets on `7b3f22f` |
+| Page load locally | median 160–190 ms across `/`, `/library`, `/requests`, `/calendar`, `/settings`, `/settings/downloads` | `live_audit_add4cc9.json` timing samples (3 each) |
+
+## E. Independent verification
+
+`app-qa` card `t_9aa11146` "Independent QA: verify Stories on Hand is actually a full media manager"
+is running against this repository (it started its own local instance on 127.0.0.1:18290 at
+05:13 CST from this workspace). Eric is told only when this card and `app-qa` agree.
+
+---
+
+## Remaining gaps (implementation still missing)
+
+| Item | Status | What is missing |
+|---|---|---|
+| Subtitle search per season | partial | No season-scoped mass-search action; the title scan covers every season in one pass and per-episode jobs exist in the wanted list |
+| AI subtitle generation (Whisper) | partial | Speech-to-subtitle route exists (manual trigger, `POST /api/admin/catalog/{id}/subtitles/speech`); no automatic fallback when providers miss `minScore` |
+| Anti-captcha services | partial | Provider/endpoint/env-key configuration exposed; provider requests do not invoke a solver (neither shipped provider needs a CAPTCHA) |
+| Media server integration | partial | Plex/Jellyfin/Emby refresh after save is wired; no per-library picker in settings and no webhook-driven subtitle search |
+| PostgreSQL | none (scope) | SQLite only, owner decision (`docs/PARITY.md`) — not required by the acceptance list |
+
+Everything else in the operator's listed feature set is **done** with the evidence above.
+
+## Final end-to-end pass (per media type)
+
+`crates/soh-server/tests/e2e_media_types.rs` (commit `add4cc9`, 4 passed):
+`movie_…`, `tv_…`, `anime_…`, `book_…` — each drives the real engine, real router, real SQLite
+schema and real filesystem: add (catalog + request) → search (fixture indexer) → grab → download
+complete (fixture qBittorrent) → import into the library root → subtitle scan + choose writing an
+`.srt` beside the video (video kinds; books have no subtitles) → title listed by
+`GET /api/library?kind=…`. Books import an `.epub` and list under `/api/library?kind=book`.
