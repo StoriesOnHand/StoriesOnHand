@@ -1,5 +1,15 @@
 # Stories on Hand — acceptance evidence (2026-12-23)
 
+## FINAL SIGN-OFF — 2026-12-23 10:52 CST (supersedes the 24f01b9 snapshot below)
+
+- **Deployed commit:** `9a40183177db71ead13391aa0183d0af0615101e` (`/api/version` revision matches; live `assets/ui-v2.css` v=13, `assets/app.js`, `assets/redesign.css` sha256 all match repo HEAD).
+- **Independent QA:** app-qa card `t_8a2b3efe` — **PASS** on live commit `71b0b565` (2026-12-23 08:18 CST): subtitle language refresh, duplicates latency, calendar, profile editor, indexers, manual import, remediation, requests, problems, qBittorrent, automation, mobile 390, 25/25 routes, 694 tests. Commit `9a40183` after it is CSS-only (`assets/ui-v2.css` + `assets/index.html` version bump) fixing the request-row More menu at 1280 px; verified live at 1280/1440/390.
+- **Health:** `GET https://over.lagonsoul.com/health` → `200 {"ok":true,"mode":"shared-library-test"}`.
+- **Suite at `9a40183`:** `cargo test --workspace --offline --no-fail-fast` → **694 passed / 0 failed / 1 ignored**, exit 0 (including `e2e_media_types` 4/4: movie, TV, anime, book add → search → grab → import → subtitle → seen in app).
+- **Parity matrix:** 129 rows — **115 full / 2 partial / 1 none / 11 N-A** (98% weighted). Accepted partials (operator-directed closure): AI subtitle Whisper auto-fallback, anti-captcha solver invocation; `none` = PostgreSQL (owner scope, SQLite only).
+- **UI rework:** card `t_d1b78187` complete — 48/48 routes 200, 30/30 settings pages clean at 390 px, 0 raw JS errors / AA failures after fixes; QA re-walked 25/25 routes with no placeholders.
+- **Torrent retention:** `seedRatio` + `removeCompleted` editable in Settings → Downloads; present in live `app.js` (2 matches), card `t_4cb6f129` complete; QA verified retention workflow.
+
 Card: `t_0dce8416` (COMPLETION sign-off) · Acceptance criteria added by the operator 2026-12-23 04:36 CST.
 Live: https://over.lagonsoul.com · `/health` → `200 {"ok":true,"mode":"shared-library-test"}`
 
