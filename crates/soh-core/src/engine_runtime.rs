@@ -1950,11 +1950,10 @@ fn refresh_movie_release_dates(
                 .get("releaseDatesCheckedAt")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
-            let has_dates = meta
-                .get("regionalReleaseDates")
-                .and_then(Value::as_object)
-                .is_some_and(|m| !m.is_empty());
-            !has_dates || checked < fresh_cutoff
+            // Only refetch when never checked or the check is over a week
+            // old: a title TMDB has no dates for is still stamped as checked,
+            // so it is not re-requested every tick.
+            checked <= 0.0 || checked < fresh_cutoff
         })
         .map(|(id, _)| id)
         .take(3)
