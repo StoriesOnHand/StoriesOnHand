@@ -22,6 +22,7 @@ pub const SUPPORTED: &[&str] = &[
     "LanguageSpecification",
     "SizeSpecification",
     "ReleaseTypeSpecification",
+    "YearSpecification",
 ];
 
 /// Table for user-created custom formats. Built on first use so existing
@@ -34,7 +35,51 @@ CREATE TABLE IF NOT EXISTS custom_format(
   specifications TEXT NOT NULL,
   created REAL NOT NULL,
   updated REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT 'local',
+  database TEXT NOT NULL DEFAULT 'local',
+  description TEXT NOT NULL DEFAULT '',
+  include_in_rename INTEGER NOT NULL DEFAULT 0,
+  external_id TEXT NOT NULL DEFAULT '',
+  trash_score_set TEXT NOT NULL DEFAULT '',
+  schema_version TEXT NOT NULL DEFAULT '',
+  revision TEXT NOT NULL DEFAULT '',
+  user_owned INTEGER NOT NULL DEFAULT 0,
   UNIQUE(name, application));";
+
+/// Columns added after the original custom_format table was created.
+const STORE_COLUMNS: &[(&str, &str)] = &[
+    ("source", "TEXT NOT NULL DEFAULT 'local'"),
+    ("database", "TEXT NOT NULL DEFAULT 'local'"),
+    ("description", "TEXT NOT NULL DEFAULT ''"),
+    ("include_in_rename", "INTEGER NOT NULL DEFAULT 0"),
+    ("external_id", "TEXT NOT NULL DEFAULT ''"),
+    ("trash_score_set", "TEXT NOT NULL DEFAULT ''"),
+    ("schema_version", "TEXT NOT NULL DEFAULT ''"),
+    ("revision", "TEXT NOT NULL DEFAULT ''"),
+    ("user_owned", "INTEGER NOT NULL DEFAULT 0"),
+];
+
+/// Create the custom-format store and upgrade older tables in place.
+pub fn ensure_store(conn: &rusqlite::Connection) -> Result<(), String> {
+    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(custom_format)")
+        .map_err(|e| e.to_string())?;
+    let existing: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| e.to_string())?;
+    for (name, definition) in STORE_COLUMNS {
+        if !existing.iter().any(|c| c == name) {
+            conn.execute(
+                &format!("ALTER TABLE custom_format ADD COLUMN {name} {definition}"),
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
 
 fn now_epoch() -> f64 {
     std::time::SystemTime::now()
@@ -97,6 +142,15 @@ pub fn validate_store_item(input: &Value) -> Result<Value, String> {
             }))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let description = input
+        .get("description")
+        .and_then(Value::as_str)
+        .map(|text| text.trim().chars().take(500).collect::<String>())
+        .unwrap_or_default();
+    let include_in_rename = input
+        .get("includeInRename")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     // Reuse the evaluator's strict rule validation, including regex limits.
     validate_formats(
         &json!([{"name": name, "score": 0, "specifications": normalized_rules}]),
@@ -105,9 +159,13 @@ pub fn validate_store_item(input: &Value) -> Result<Value, String> {
     Ok(json!({
         "name": name,
         "application": application,
-        "specifications": normalized_rules
+        "specifications": normalized_rules,
+        "description": description,
+        "includeInRename": include_in_rename
     }))
 }
+
+const STORE_SELECT: &str = "SELECT id,name,application,specifications,created,updated,source,database,description,include_in_rename,external_id,trash_score_set,schema_version,revision,user_owned FROM custom_format";
 
 fn store_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let specs: String = row.get(3)?;
@@ -117,14 +175,23 @@ fn store_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "application": row.get::<_, String>(2)?,
         "specifications": serde_json::from_str::<Value>(&specs).unwrap_or_else(|_| json!([])),
         "created": row.get::<_, f64>(4)?,
-        "updated": row.get::<_, f64>(5)?
+        "updated": row.get::<_, f64>(5)?,
+        "source": row.get::<_, String>(6)?,
+        "database": row.get::<_, String>(7)?,
+        "description": row.get::<_, String>(8)?,
+        "includeInRename": row.get::<_, i64>(9)? != 0,
+        "externalId": row.get::<_, String>(10)?,
+        "scoreSet": row.get::<_, String>(11)?,
+        "schemaVersion": row.get::<_, String>(12)?,
+        "revision": row.get::<_, String>(13)?,
+        "userOwned": row.get::<_, i64>(14)? != 0
     }))
 }
 
 pub fn store_list(conn: &rusqlite::Connection) -> Result<Vec<Value>, String> {
     conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
     let mut stmt = conn
-        .prepare("SELECT id,name,application,specifications,created,updated FROM custom_format ORDER BY name COLLATE NOCASE,id")
+        .prepare(&format!("{STORE_SELECT} ORDER BY name COLLATE NOCASE,id"))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], store_row)
@@ -134,18 +201,14 @@ pub fn store_list(conn: &rusqlite::Connection) -> Result<Vec<Value>, String> {
 }
 
 pub fn store_get(conn: &rusqlite::Connection, id: i64) -> Result<Value, String> {
-    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
-    conn.query_row(
-        "SELECT id,name,application,specifications,created,updated FROM custom_format WHERE id=?",
-        [id],
-        store_row,
-    )
-    .map_err(|_| "Custom format not found.".to_string())
+    ensure_store(conn)?;
+    conn.query_row(&format!("{STORE_SELECT} WHERE id=?"), [id], store_row)
+        .map_err(|_| "Custom format not found.".to_string())
 }
 
 pub fn store_create(conn: &rusqlite::Connection, input: &Value) -> Result<Value, String> {
     let item = validate_store_item(input)?;
-    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    ensure_store(conn)?;
     let duplicate: Option<i64> = conn
         .query_row(
             "SELECT id FROM custom_format WHERE name=? COLLATE NOCASE AND application=?",
@@ -158,13 +221,15 @@ pub fn store_create(conn: &rusqlite::Connection, input: &Value) -> Result<Value,
     }
     let now = now_epoch();
     conn.execute(
-        "INSERT INTO custom_format(name,application,specifications,created,updated) VALUES(?,?,?,?,?)",
+        "INSERT INTO custom_format(name,application,specifications,created,updated,source,database,description,include_in_rename,user_owned) VALUES(?,?,?,?,?,'local','local',?,?,1)",
         rusqlite::params![
             item["name"].as_str(),
             item["application"].as_str(),
             item["specifications"].to_string(),
             now,
-            now
+            now,
+            item["description"].as_str().unwrap_or(""),
+            if item["includeInRename"].as_bool().unwrap_or(false) { 1 } else { 0 }
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -188,22 +253,39 @@ pub fn store_update(conn: &rusqlite::Connection, id: i64, input: &Value) -> Resu
     if duplicate.is_some() {
         return Err("A custom format with this name already exists for that application.".to_string());
     }
+    // Editing an imported format makes it user-owned so a later upstream
+    // pull proposes changes instead of overwriting this edit.
+    let imported = existing.get("source").and_then(Value::as_str) != Some("local");
     conn.execute(
-        "UPDATE custom_format SET name=?,application=?,specifications=?,updated=? WHERE id=?",
+        "UPDATE custom_format SET name=?,application=?,specifications=?,description=?,include_in_rename=?,updated=?,user_owned=1 WHERE id=?",
         rusqlite::params![
             item["name"].as_str(),
             item["application"].as_str(),
             item["specifications"].to_string(),
+            item["description"].as_str().unwrap_or(""),
+            if item["includeInRename"].as_bool().unwrap_or(false) { 1 } else { 0 },
             now_epoch(),
             id
         ],
     )
     .map_err(|e| e.to_string())?;
+    if imported {
+        // Profiles embed format specifications; keep imported copies in sync
+        // and protect them from being silently reverted by the next pull.
+        crate::profilarr::sync_conditions(conn, id, &item["specifications"])?;
+        crate::profilarr::propagate_format_update(
+            conn,
+            id,
+            item["name"].as_str().unwrap_or(""),
+            item["application"].as_str().unwrap_or(""),
+            &item["specifications"],
+        )?;
+    }
     store_get(conn, id)
 }
 
 pub fn store_delete(conn: &rusqlite::Connection, id: i64) -> Result<(), String> {
-    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    ensure_store(conn)?;
     let changed = conn
         .execute("DELETE FROM custom_format WHERE id=?", [id])
         .map_err(|e| e.to_string())?;
@@ -281,7 +363,7 @@ pub fn set_profile_formats(
     media_types: &Value,
     assignments: &Value,
 ) -> Result<Value, String> {
-    conn.execute_batch(STORE_SCHEMA).map_err(|e| e.to_string())?;
+    ensure_store(conn)?;
     let raw: String = conn
         .query_row(
             "SELECT definition FROM quality_profile WHERE id=?",
@@ -387,6 +469,237 @@ fn cache() -> &'static Mutex<HashMap<String, Result<Regex, String>>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn build_pattern(value: &str) -> Result<Regex, String> {
+    fancy_regex::RegexBuilder::new(&format!("(?i){value}"))
+        .backtrack_limit(200_000)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+// --- PCRE compatibility layer -------------------------------------------
+// TRaSH patterns are written for Python's `regex` module / PCRE and use
+// variable-length look-behind, which fancy-regex rejects. For boolean
+// matching most of these can be rewritten without losing meaning:
+//   (?<=A)B  ->  (?:A)B            (positive look-behind consumes A)
+//   (?<!A.*)B at start -> ^(?:(?!A).)*B  (B only if A never occurred)
+//   (?<!A?)B ->  (?<!a1)(?<!a2)B   (expand optional tokens to fixed width)
+// A couple of patterns also use a nested bracket class ([([) that is
+// written as [([] ... [] )]. Those are normalised first.
+
+fn normalize_classes(pattern: &str) -> String {
+    pattern
+        .replace("[([]", "[(\\[]")
+        .replace("[])]", "[\\])]")
+}
+
+fn find_group_end(chars: &[char], start: usize) -> Option<usize> {
+    // `start` points at '('; returns the index of the matching ')'.
+    let mut depth = 0usize;
+    let mut in_class = false;
+    let mut i = start;
+    let mut escaped = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if in_class {
+            if c == ']' {
+                in_class = false;
+            }
+        } else if c == '[' {
+            in_class = true;
+        } else if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn expand_optionals(inner: &str) -> Option<Vec<String>> {
+    let chars: Vec<char> = inner.chars().collect();
+    let mut parts: Vec<Vec<String>> = Vec::new();
+    let mut optional_count = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            if i + 1 >= chars.len() {
+                return None;
+            }
+            let token: String = chars[i..i + 2].iter().collect();
+            i += 2;
+            if i < chars.len() && chars[i] == '?' {
+                parts.push(vec![String::new(), token]);
+                optional_count += 1;
+                i += 1;
+            } else if i < chars.len() && matches!(chars[i], '+' | '*' | '{') {
+                return None;
+            } else {
+                parts.push(vec![token]);
+            }
+        } else if c == '[' {
+            // Include escaped characters inside the class.
+            let start = i;
+            i += 1;
+            let mut escaped = false;
+            let mut closed = false;
+            while i < chars.len() {
+                let cc = chars[i];
+                if escaped {
+                    escaped = false;
+                } else if cc == '\\' {
+                    escaped = true;
+                } else if cc == ']' {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return None;
+            }
+            let token: String = chars[start..i].iter().collect();
+            if i < chars.len() && chars[i] == '?' {
+                parts.push(vec![String::new(), token]);
+                optional_count += 1;
+                i += 1;
+            } else if i < chars.len() && matches!(chars[i], '+' | '*' | '{') {
+                return None;
+            } else {
+                parts.push(vec![token]);
+            }
+        } else if c == '(' {
+            // Groups with quantifiers or alternation are not expanded here.
+            let end = find_group_end(&chars, i)?;
+            if end + 1 < chars.len() && matches!(chars[end + 1], '?' | '*' | '+' | '{') {
+                return None;
+            }
+            let token: String = chars[i..=end].iter().collect();
+            if token.contains('|') || token.contains('(') && token[1..].starts_with('?') {
+                // Keep fixed-size simple groups only.
+                if token[1..].starts_with('?') {
+                    return None;
+                }
+            }
+            parts.push(vec![token]);
+            i = end + 1;
+        } else if matches!(c, '+' | '*' | '{' | '|') {
+            return None;
+        } else {
+            let token = c.to_string();
+            i += 1;
+            if i < chars.len() && chars[i] == '?' {
+                parts.push(vec![String::new(), token]);
+                optional_count += 1;
+                i += 1;
+            } else {
+                parts.push(vec![token]);
+            }
+        }
+    }
+    if optional_count == 0 || optional_count > 6 {
+        return None;
+    }
+    let mut results = vec![String::new()];
+    for part in parts {
+        let mut next = Vec::new();
+        for prefix in &results {
+            for option in &part {
+                let mut value = prefix.clone();
+                value.push_str(option);
+                next.push(value);
+            }
+        }
+        results = next;
+    }
+    Some(results)
+}
+
+fn rewrite_lookbehinds(pattern: &str) -> Option<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    let mut i = 0usize;
+    let mut changed = false;
+    while i < chars.len() {
+        let rest: String = chars[i..].iter().take(4).collect();
+        if rest.starts_with("(?<=") || rest.starts_with("(?<!") {
+            let positive = rest.starts_with("(?<=");
+            let end = find_group_end(&chars, i)?;
+            let inner: String = chars[i + 4..end].iter().collect();
+            let remainder: String = chars[end + 1..].iter().collect();
+            if !positive {
+                // (?<!A.*) at the start of the pattern.
+                if i == 0 {
+                    if let Some(base) = inner.strip_suffix(".*?").or_else(|| inner.strip_suffix(".*")) {
+                        let rewritten = rewrite_lookbehinds(&remainder).unwrap_or(remainder);
+                        return Some(format!("^(?:(?!{base}).)*{rewritten}"));
+                    }
+                }
+                if let Some(alternatives) = expand_optionals(&inner) {
+                    for alt in &alternatives {
+                        out.push_str(&format!("(?<!{alt})"));
+                    }
+                    changed = true;
+                    i = end + 1;
+                    continue;
+                }
+            } else {
+                let variable = inner.contains('*') || inner.contains('+') || inner.contains('{');
+                if variable {
+                    let rewritten_inner = rewrite_lookbehinds(&inner).unwrap_or(inner);
+                    out.push_str(&format!("(?:{rewritten_inner})"));
+                    changed = true;
+                    i = end + 1;
+                    continue;
+                }
+                if let Some(alternatives) = expand_optionals(&inner) {
+                    out.push('(');
+                    for (index, alt) in alternatives.iter().enumerate() {
+                        if index > 0 {
+                            out.push('|');
+                        }
+                        out.push_str(&format!("(?<={alt})"));
+                    }
+                    out.push(')');
+                    changed = true;
+                    i = end + 1;
+                    continue;
+                }
+            }
+            out.push_str(&chars[i..=end].iter().collect::<String>());
+            i = end + 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    if changed {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn compat_pattern(value: &str) -> Option<String> {
+    let normalized = normalize_classes(value);
+    if let Some(rewritten) = rewrite_lookbehinds(&normalized) {
+        return Some(rewritten);
+    }
+    if normalized != value {
+        return Some(normalized);
+    }
+    None
+}
+
 fn compile_pattern(value: &str) -> Result<Regex, String> {
     if value.is_empty() || value.chars().count() > 2048 {
         return Err("A custom format pattern must contain 1–2048 characters.".into());
@@ -399,10 +712,13 @@ fn compile_pattern(value: &str) -> Result<Regex, String> {
         guard.clear();
     }
     // Python regex.I | regex.VERSION0: case-insensitive, no free-spacing/verbose.
-    let compiled = fancy_regex::RegexBuilder::new(&format!("(?i){value}"))
-        .backtrack_limit(200_000)
-        .build()
-        .map_err(|_| "A custom format pattern is not supported by this evaluator.".to_string());
+    let compiled = build_pattern(value).or_else(|_| {
+        let Some(compatible) = compat_pattern(value) else {
+            return Err("A custom format pattern is not supported by this evaluator.".to_string());
+        };
+        build_pattern(&compatible)
+            .map_err(|_| "A custom format pattern is not supported by this evaluator.".to_string())
+    });
     guard.insert(value.to_string(), compiled.clone());
     compiled
 }
@@ -437,7 +753,7 @@ pub fn validate_rule(rule: &Value, application: &str) -> Result<(), String> {
         None => return Err("This custom format condition has unsupported fields.".into()),
     };
     let allowed: &[&str] = match implementation {
-        "SizeSpecification" => &["min", "max"],
+        "SizeSpecification" | "YearSpecification" => &["min", "max"],
         "LanguageSpecification" => &["value", "exceptLanguage"],
         _ => &["value"],
     };
@@ -446,6 +762,13 @@ pub fn validate_rule(rule: &Value, application: &str) -> Result<(), String> {
     }
     if REGEX_TYPES.contains(&implementation) {
         pattern_value(fields.get("value"))?;
+    } else if implementation == "YearSpecification" {
+        let lo = fields.get("min").and_then(Value::as_i64);
+        let hi = fields.get("max").and_then(Value::as_i64);
+        match (lo, hi) {
+            (Some(l), Some(h)) if (1900..=2200).contains(&l) && (1900..=2200).contains(&h) && l <= h => {}
+            _ => return Err("Custom format years need a minimum and maximum between 1900 and 2200.".into()),
+        }
     } else if implementation == "SizeSpecification" {
         let lo = fields.get("min").and_then(Value::as_f64);
         let hi = fields.get("max").and_then(Value::as_f64);
@@ -547,7 +870,18 @@ pub fn validate_formats(formats: &Value, application: &str) -> Result<(), String
 }
 
 fn re_is(pattern: &str, text: &str) -> bool {
-    Regex::new(pattern)
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.contains_key(pattern) {
+        if guard.len() >= 512 {
+            guard.clear();
+        }
+        guard.insert(pattern.to_string(), Regex::new(pattern).ok());
+    }
+    guard
+        .get(pattern)
+        .and_then(|entry| entry.as_ref())
         .map(|rx| rx.is_match(text).unwrap_or(false))
         .unwrap_or(false)
 }
@@ -697,10 +1031,13 @@ fn condition(
             _ => match release.get("releaseGroup").and_then(Value::as_str) {
                 Some(g) => g.to_string(),
                 None => {
-                    let ext = Regex::new(r"(?i)\.(?:mkv|mp4|avi|m4v)$").unwrap();
+                    static EXT: OnceLock<Regex> = OnceLock::new();
+                    static BRACKET: OnceLock<Regex> = OnceLock::new();
+                    static DASH: OnceLock<Regex> = OnceLock::new();
+                    let ext = EXT.get_or_init(|| Regex::new(r"(?i)\.(?:mkv|mp4|avi|m4v)$").unwrap());
                     let stripped = ext.replace(&title, "");
-                    let bracket = Regex::new(r"^\[([^\]\r\n]{1,80})\]").unwrap();
-                    let dash = Regex::new(r"-([A-Za-z0-9][A-Za-z0-9_]{0,79})$").unwrap();
+                    let bracket = BRACKET.get_or_init(|| Regex::new(r"^\[([^\]\r\n]{1,80})\]").unwrap());
+                    let dash = DASH.get_or_init(|| Regex::new(r"-([A-Za-z0-9][A-Za-z0-9_]{0,79})$").unwrap());
                     if let Ok(Some(c)) = bracket.captures(&stripped) {
                         let m = c.get(1).unwrap();
                         stripped[m.start()..m.end()].to_string()
@@ -728,6 +1065,45 @@ fn condition(
             "SourceSpecification" => quality.get("source") == value,
             "QualityModifierSpecification" => quality.get("modifier") == value,
             "ReleaseTypeSpecification" => Some(&json!(release_type(&title))) == value,
+            "YearSpecification" => {
+                let min = fields.get("min").and_then(Value::as_i64).unwrap_or(1900);
+                let max = fields.get("max").and_then(Value::as_i64).unwrap_or(2200);
+                let explicit = release
+                    .get("year")
+                    .and_then(Value::as_i64)
+                    .or_else(|| item.get("year").and_then(Value::as_i64));
+                let year = explicit.or_else(|| {
+                    let text = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&title);
+                    let bytes = text.as_bytes();
+                    let mut found = None;
+                    let mut index = 0;
+                    while index + 4 <= bytes.len() {
+                        if bytes[index..index + 4].iter().all(u8::is_ascii_digit) {
+                            let before_ok = index == 0 || !bytes[index - 1].is_ascii_digit();
+                            let after_ok = index + 4 == bytes.len() || !bytes[index + 4].is_ascii_digit();
+                            if before_ok && after_ok {
+                                if let Ok(value) = text[index..index + 4].parse::<i64>() {
+                                    if (1900..=2200).contains(&value) {
+                                        found = Some(value);
+                                    }
+                                }
+                            }
+                            index += 4;
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    found
+                });
+                match year {
+                    Some(y) => min <= y && y <= max,
+                    None => return Err(err_unavailable("Release year could not be determined.")),
+                }
+            }
             "SizeSpecification" => {
                 let min = fields.get("min").and_then(Value::as_f64).unwrap_or(0.0) * 1024.0 * 1024.0 * 1024.0;
                 let max = fields.get("max").and_then(Value::as_f64).unwrap_or(0.0) * 1024.0 * 1024.0 * 1024.0;
@@ -876,6 +1252,133 @@ pub fn evaluate(
         definition.get("maxSizeGB").cloned().unwrap_or(Value::Null),
     );
     Ok(Value::Object(out))
+}
+
+/// Map an evaluator specification class to the typed condition model.
+pub fn condition_type(implementation: &str) -> &'static str {
+    match implementation {
+        "ReleaseTitleSpecification" => "release_title",
+        "ReleaseGroupSpecification" => "release_group",
+        "EditionSpecification" => "edition",
+        "SourceSpecification" => "source",
+        "ResolutionSpecification" => "resolution",
+        "IndexerFlagSpecification" => "indexer_flag",
+        "QualityModifierSpecification" => "quality_modifier",
+        "ReleaseTypeSpecification" => "release_type",
+        "SizeSpecification" => "size",
+        "LanguageSpecification" => "language",
+        "YearSpecification" => "year",
+        _ => "unsupported",
+    }
+}
+
+/// Validate a regular expression using the same compiler and bounds as the
+/// release evaluator.
+pub fn validate_pattern(pattern: &str) -> Result<(), String> {
+    let trimmed = pattern.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 2000 {
+        return Err("A regular expression must be 1–2000 characters.".to_string());
+    }
+    compile_pattern(trimmed).map(|_| ())
+}
+
+/// Evaluate one custom format and return a per-condition pass/fail breakdown.
+/// Mirrors `evaluate` but never hides which condition decided the match.
+pub fn test_format(
+    format: &Value,
+    release: &Value,
+    item: &Value,
+    application: &str,
+    seconds: f64,
+) -> Result<Value, String> {
+    let title = release
+        .get("title")
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+    let quality = media_quality(&title, application);
+    let rules = format
+        .get("specifications")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
+    let mut conditions: Vec<Value> = Vec::new();
+    let mut groups: BTreeMap<String, Vec<(bool, bool)>> = BTreeMap::new();
+    let mut unverified = false;
+    for (index, rule) in rules.iter().enumerate() {
+        let implementation = rule
+            .get("implementation")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let required = rule
+            .get("required")
+            .map(|v| *v == Value::Bool(true))
+            .unwrap_or(false);
+        let negate = rule
+            .get("negate")
+            .map(|v| *v == Value::Bool(true))
+            .unwrap_or(false);
+        let name = rule
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Condition {}", index + 1));
+        let value = rule
+            .get("fields")
+            .and_then(|f| f.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        match condition(rule, release, item, &quality, application, deadline) {
+            Ok(passed) => {
+                groups
+                    .entry(implementation.clone())
+                    .or_default()
+                    .push((required, passed));
+                conditions.push(json!({
+                    "name": name,
+                    "type": condition_type(&implementation),
+                    "implementation": implementation,
+                    "value": value,
+                    "negate": negate,
+                    "required": required,
+                    "passed": passed,
+                    "error": Value::Null
+                }));
+            }
+            Err(message) => {
+                unverified = true;
+                conditions.push(json!({
+                    "name": name,
+                    "type": condition_type(&implementation),
+                    "implementation": implementation,
+                    "value": value,
+                    "negate": negate,
+                    "required": required,
+                    "passed": false,
+                    "error": message
+                }));
+            }
+        }
+    }
+    let groups_ok = !unverified
+        && groups.values().all(|matches| {
+            matches.iter().any(|(_, v)| *v)
+                && matches.iter().all(|(required, v)| !*required || *v)
+        });
+    Ok(json!({
+        "format": format.get("name").cloned().unwrap_or(Value::Null),
+        "application": application,
+        "release": title,
+        "quality": quality["name"].clone(),
+        "conditions": conditions,
+        "conditionCount": conditions.len(),
+        "matched": groups_ok,
+        "unverified": unverified
+    }))
 }
 
 #[cfg(test)]

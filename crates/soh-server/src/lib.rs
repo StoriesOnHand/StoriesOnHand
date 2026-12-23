@@ -8,6 +8,7 @@ pub mod local_invitation_routes;
 pub mod native_indexer_routes;
 pub mod policy_routes;
 pub mod custom_format_routes;
+pub mod profilarr_routes;
 pub mod tag_routes;
 pub mod api_key_routes;
 pub mod webhook_routes;

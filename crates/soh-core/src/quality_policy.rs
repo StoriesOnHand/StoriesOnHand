@@ -213,6 +213,7 @@ pub fn save_definitions(
 ) -> Result<Vec<Value>, String> {
     let rows = validate_definitions(value)?;
     ensure_definitions(conn)?;
+    let _ = crate::profilarr::ensure(conn);
     let result: Result<(), String> = (|| {
         conn.execute_batch("SAVEPOINT quality_definitions")
             .map_err(|e| e.to_string())?;
@@ -221,7 +222,7 @@ pub fn save_definitions(
         let stamp = now_epoch();
         for row in &rows {
             conn.execute(
-                "INSERT INTO quality_definition(quality,minimum,preferred,maximum,updated) VALUES(?,?,?,?,?)",
+                "INSERT INTO quality_definition(quality,minimum,preferred,maximum,updated,database,source,user_owned) VALUES(?,?,?,?,?,'local','local',1)",
                 rusqlite::params![
                     row["quality"].as_str().unwrap_or(""),
                     row["minimum"].as_f64().unwrap_or(0.0),
@@ -255,9 +256,10 @@ pub fn upsert_definition(
         .first()
         .ok_or_else(|| "Choose a quality definition.".to_string())?;
     ensure_definitions(conn)?;
+    let _ = crate::profilarr::ensure(conn);
     conn.execute(
-        "INSERT INTO quality_definition(quality,minimum,preferred,maximum,updated) VALUES(?,?,?,?,?) \
-         ON CONFLICT(quality) DO UPDATE SET minimum=excluded.minimum,preferred=excluded.preferred,maximum=excluded.maximum,updated=excluded.updated",
+        "INSERT INTO quality_definition(quality,minimum,preferred,maximum,updated,database,source,user_owned) VALUES(?,?,?,?,?,'local','local',1) \
+         ON CONFLICT(quality) DO UPDATE SET minimum=excluded.minimum,preferred=excluded.preferred,maximum=excluded.maximum,updated=excluded.updated,user_owned=1",
         rusqlite::params![
             row["quality"].as_str().unwrap_or(""),
             row["minimum"].as_f64().unwrap_or(0.0),

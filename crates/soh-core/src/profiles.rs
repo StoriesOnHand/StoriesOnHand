@@ -760,6 +760,10 @@ impl<'a> Profiles<'a> {
                 params![new_name, new_description, definition.to_string(), profile_id],
             )
             .map_err(internal)?;
+        // A guide/profile-database profile edited here becomes a local tweak:
+        // upstream pulls propose instead of overwriting it.
+        crate::profilarr::mark_profile_user_owned(self.db, profile_id)
+            .map_err(|e| ProfileError::Invalid(e))?;
         Ok(json!({
             "id": profile_id,
             "name": new_name,

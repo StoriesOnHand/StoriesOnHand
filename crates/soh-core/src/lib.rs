@@ -53,6 +53,7 @@ pub mod accounts;
 pub mod reading_history;
 pub mod taste;
 pub mod trash_import;
+pub mod profilarr;
 pub mod seerr_migration;
 pub mod book_annotations;
 pub mod library;
