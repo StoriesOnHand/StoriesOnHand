@@ -254,7 +254,7 @@ body.cine.cine-rail-pinned .sidebar {
 body.cine .cine-rail-brand { margin: 2px 6px 14px; height: 34px; }
 body.cine .nav-section,
 body.cine .cine-rail-label {
-  color: #6e7480 !important;
+  color: var(--soh-muted) !important;
   font-size: 10px !important;
   letter-spacing: .1em !important;
   font-weight: 600;
@@ -510,7 +510,7 @@ body.cine .cine-hero-facts {
 }
 body.cine .cine-hero-facts .cine-rating,
 body.cine .cine-hero-facts span:first-child { color: #e8c27a; }
-body.cine .cine-hero-facts i { color: #5f6671; font-style: normal; }
+body.cine .cine-hero-facts i { color: var(--soh-muted); font-style: normal; }
 body.cine .cine-hero-synopsis {
   font-size: 14px;
   line-height: 1.62;
@@ -932,7 +932,7 @@ body.cine .settings-nav-group > summary {
   padding: 5px 9px;
   list-style: none;
   cursor: pointer;
-  color: #6f7681 !important;
+  color: var(--soh-muted) !important;
   font-size: 10.5px !important;
   font-weight: 600;
   letter-spacing: .09em;
@@ -1003,7 +1003,7 @@ body.cine .help-context-button {
   font-size: 11.5px;
 }
 body.cine .help-context-button:hover { color: #fff; border-color: rgba(255, 255, 255, .18); }
-body.cine .settings-release { color: #5f6671; font-size: 11px; margin-top: 28px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .06); }
+body.cine .settings-release { color: var(--soh-muted); font-size: 11px; margin-top: 28px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .06); }
 
 /* Content cards inside settings */
 body.cine .automation-settings,
@@ -1114,7 +1114,7 @@ body.cine .settings-body details > summary {
 body.cine .automation-settings details > summary::before,
 body.cine .settings-body details > summary::before {
   content: "›";
-  color: #6f7681;
+  color: var(--soh-muted);
   font-size: 14px;
   transition: transform 140ms ease-out;
 }
@@ -1151,7 +1151,7 @@ body.cine .v2-overview .settings-group-head {
   margin: 0 0 12px;
 }
 body.cine .v2-overview .settings-group-head h2 { font-size: 15px; font-weight: 600; margin: 0; color: #e9ecf0; }
-body.cine .v2-overview .settings-group-head span { font-size: 11.5px; color: #6f7681; }
+body.cine .v2-overview .settings-group-head span { font-size: 11.5px; color: var(--soh-muted); }
 body.cine .v2-overview .settings-group-desc { font-size: 12.5px; color: #8b919c; margin: -4px 0 14px; }
 body.cine .v2-overview .settings-rows {
   background: #101216;
@@ -1277,7 +1277,7 @@ body.cine .activity-state { border-color: rgba(255, 255, 255, .1); background: r
 
 /* Empty states and skeleton */
 body.cine .empty { padding: 56px 16px; color: #7f8691; }
-body.cine .empty .icon { color: #5f6671; }
+body.cine .empty .icon { color: var(--soh-muted); }
 body.cine .empty h2 { color: #e4e8ed !important; font-family: "Geist", system-ui, sans-serif !important; font-size: 19px; }
 body.cine .skeleton { background: linear-gradient(110deg, #14161a 25%, #1c1f25 50%, #14161a 75%); background-size: 220% 100%; border-radius: 8px; }
 
