@@ -1139,6 +1139,8 @@ fn opensubtitles_search_url(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
     if base.ends_with("/subtitles") {
         base.to_string()
+    } else if base == "https://api.opensubtitles.com" {
+        format!("{base}/api/v1/subtitles")
     } else {
         format!("{base}/subtitles")
     }
@@ -1148,6 +1150,8 @@ fn opensubtitles_download_url(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
     if base.ends_with("/download") {
         base.to_string()
+    } else if base == "https://api.opensubtitles.com" {
+        format!("{base}/api/v1/download")
     } else {
         format!("{base}/download")
     }

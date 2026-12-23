@@ -1202,9 +1202,6 @@ fn qb_login(url: &str, username: &str, password: &str) -> Result<(String, String
         ])
         .send()
         .map_err(|_| service())?;
-    if reply.status != 200 || reply.body.trim() != "Ok." {
-        return Err(service());
-    }
     let cookie = reply
         .set_cookie
         .iter()
@@ -1212,6 +1209,13 @@ fn qb_login(url: &str, username: &str, password: &str) -> Result<(String, String
         .filter(|pair| pair.starts_with("SID=") || pair.starts_with("QBT_SID"))
         .collect::<Vec<_>>()
         .join("; ");
+    // qBittorrent 5.x answers a successful login with `204 No Content` and a
+    // session cookie; older releases answer `200 Ok.`. Accept both.
+    let authenticated = (reply.status == 200 && reply.body.trim() == "Ok.")
+        || (reply.status == 204 && !cookie.is_empty());
+    if !authenticated {
+        return Err(service());
+    }
     if cookie.is_empty() {
         return Err(service());
     }
@@ -2038,6 +2042,39 @@ mod tests {
             cleared.subtitle_providers().unwrap().iter().find(|row| row["id"] == "opensubtitles").unwrap()["configured"],
             false
         );
+    }
+
+    #[test]
+    fn qbittorrent_5_login_204_with_session_cookie_is_accepted() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let request = String::from_utf8_lossy(&buf);
+                let (head, body) = if request.starts_with("POST /api/v2/auth/login") {
+                    (
+                        "HTTP/1.1 204 No Content\r\nSet-Cookie: QBT_SID_1234=session-value; HttpOnly; path=/\r\nConnection: close\r\n\r\n",
+                        "",
+                    )
+                } else if request.starts_with("GET /api/v2/app/version") {
+                    (
+                        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n",
+                        "v5.2.4",
+                    )
+                } else {
+                    ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "")
+                };
+                let _ = stream.write_all(format!("{head}{body}").as_bytes());
+            }
+        });
+        let (cookie, _) = qb_login(&base, "admin", "secret").unwrap();
+        assert!(cookie.contains("QBT_SID_1234=session-value"));
     }
 }
 
