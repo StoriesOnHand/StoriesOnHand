@@ -3,19 +3,21 @@
 Card: `t_0dce8416` (COMPLETION sign-off) · Acceptance criteria added by the operator 2026-12-23 04:36 CST.
 Live: https://over.lagonsoul.com · `/health` → `200 {"ok":true,"mode":"shared-library-test"}`
 
-**Deployed build:** commit `745c231` (repo `/opt/data/workspace/storiesonhand-rs`), image
-`storiesonhand-rust:local` = `sha256:fc4fb7f2…`, rollback tag `storiesonhand-rust:before-745c231`.
-Binary inside the container `/app/soh-server` sha256 starts `8edad6f0e3ec9c2d` = the local
+**Deployed build:** commit `24f01b9` (repo `/opt/data/workspace/storiesonhand-rs`), image
+`storiesonhand-rust:local` = `sha256:bb074451…`, rollback tag `storiesonhand-rust:before-24f01b9`.
+Binary inside the container `/app/soh-server` sha256 starts `ef328714b7e27da5` = the local
 `target/release/soh-server`; live assets byte-match the repo (`assets/app.js` `3d0e90a3…`,
-`assets/subtitles-ui.js` `ff302ae6…`). Container `storiesonhand` healthy.
+`assets/subtitles-ui.js` `ff302ae6…`, `assets/console.js` `6dcb311b…`). Container `storiesonhand`
+healthy; `/health` 200; `GET /api/admin/media-servers/libraries` unauthenticated → 401 (route live).
 Commits delivered in this run: `ee16a66` (subtitle multi-account + embedded extraction spec),
 `add4cc9` (per-media-type E2E test), `7b3f22f` (subtitle blacklist + parity reclassification),
-`745c231` (automatic subtitle queueing on import + per-title/season search action).
+`745c231` (automatic subtitle queueing on import + per-title/season search action),
+`24f01b9` (media-server refresh library picker + webhook-driven subtitle search).
 
-**Automated suite at `745c231`:** `cargo test --workspace --offline --no-fail-fast` →
-**692 tests passed** (691 in the run + `m2_invitations::invitations_are_admin_only_and_revocable`,
-a known parallel-load flake that passed 5/5 standalone in 47.8 s), **0 real failures, 1 ignored**
-across 54 test binaries + 2 doc-test groups; `subtitles_http` 14/14; `e2e_media_types` 4/4.
+**Automated suite at `24f01b9`:** `cargo test --workspace --offline --no-fail-fast` →
+**693 passed / 0 failed / 1 ignored** across 54 test binaries + 2 doc-test groups
+(`/tmp/ws-test-24f01b9.log`, single run, no flake); `subtitles_http` 15/15; `webhooks_http` 1/1;
+`e2e_media_types` 4/4; `m2_invitations` 5/5.
 
 ---
 
@@ -23,9 +25,9 @@ across 54 test binaries + 2 doc-test groups; `subtitles_http` 14/14; `e2e_media_
 
 Two evidence sources are cited below:
 
-1. **Parity matrix** `docs/arr-parity/parity-matrix.md` — 128 rows, one per *arr/Seerr/Bazarr feature,
+1. **Parity matrix** `docs/arr-parity/parity-matrix.md` — 129 rows, one per *arr/Seerr/Bazarr feature,
    each row carries its own evidence note (routes, core modules, test names). Current totals:
-   **113 full / 3 partial / 1 none / 11 N-A = 98% weighted, 97% full-only**.
+   **115 full / 2 partial / 1 none / 11 N-A = 98% weighted, 97% full-only**.
    Full per-row evidence: `docs/arr-parity/parity-matrix.md`.
 2. **Live probe** `live_audit_add4cc9.json` (this run, authenticated owner session, read-only):
    48/48 page routes 200; every probed API surface resolves (no 404); 0 placeholder strings.
@@ -92,6 +94,7 @@ Two evidence sources are cited below:
 | Subtitle search per season | done | `POST /api/admin/catalog/{id}/subtitles/queue {"season": n}` queues only that season's imported videos; UI title panel has a season queue form and the title menu has "Queue missing subtitles"; `title_queue_action_creates_jobs_per_episode_and_filters_a_season`, `e2e_media_types` |
 | Automatic subtitle search | done | `engine_runtime` queues a subtitle job for each imported video without a matching sidecar when "Find missing subtitles automatically" is enabled (`queue_media_jobs`); background worker searches and auto-saves exact matches (`tick_subtitles`); `queueing_missing_subtitle_jobs_is_once_per_video_and_skips_existing_sidecars`, `workers_runtime` |
 | Blacklist | done | `GET/POST /api/admin/subtitles/blacklist`, `DELETE /api/admin/subtitles/blacklist/{id}`, job action `blacklist`; filtered in title scan, job search, background worker; `blacklisted_releases_are_hidden_from_scans_and_searches_until_removed`; live probe `/api/admin/subtitles/blacklist` → 200 `{"blacklist":[]}`; UI list + remove in Settings → Subtitles |
+| Media server refresh picker + webhook search | done | Post-save Plex/Jellyfin/Emby refresh honours chosen libraries (`refreshLibraries`: Plex `/library/sections/{id}/refresh`, Jellyfin/Emby `/Items/{id}/Refresh`; empty → whole server); `GET /api/admin/media-servers/libraries` lists libraries per configured server; settings tab "Subtitle file output" has an optional library picker saved with the form; inbound webhook action `subtitleSearch` queues subtitle jobs for the title named by `catalogId`/`tmdbId`/`tvdbId`/`imdbId`/exact title (optional season); `processing_settings_store_refresh_libraries_and_libraries_route_reports_servers`, `subtitles_http` 15/15, `webhooks_http` 1/1 |
 
 Remaining Bazarr features from the parity matrix (not in the operator's enumerated list, still partial):
 see **Remaining gaps**.
@@ -165,8 +168,8 @@ Top-10 workflows (each reachable from the UI without documentation; page + API e
 | Check | Result | Evidence |
 |---|---|---|
 | `/health` | 200 `{"ok":true,"mode":"shared-library-test"}` | live at 2026-12-23; verified after deploy of `7b3f22f` |
-| Full test suite | 692 passed (691 in-run + 1 standalone-flake rerun), 0 real failures, 1 ignored | `cargo test --workspace --offline --no-fail-fast` at `745c231` (54 binaries + 2 doc-test groups); `m2_invitations` 5/5 standalone |
-| Deployed build identity | commit `745c231`, image `fc4fb7f2…`, binary sha `8edad6f0…`, assets byte-equal | docker inspect + sha256 compare above |
+| Full test suite | 693 passed / 0 failed / 1 ignored | `cargo test --workspace --offline --no-fail-fast` at `24f01b9` (54 binaries + 2 doc-test groups) |
+| Deployed build identity | commit `24f01b9`, image `bb074451…`, binary sha `ef328714…`, assets byte-equal | docker inspect + sha256 compare above |
 | Console errors on main pages | 0 raw JS errors across 45 routes (post-fix) | UI rework walkthrough; my probe re-ran 48 routes + assets on `7b3f22f` |
 | Page load locally | median 160–190 ms across `/`, `/library`, `/requests`, `/calendar`, `/settings`, `/settings/downloads` | `live_audit_add4cc9.json` timing samples (3 each) |
 
@@ -180,18 +183,17 @@ is running against this repository (it started its own local instance on 127.0.0
 
 ## Remaining gaps (implementation still missing)
 
-Three Bazarr parity rows in `docs/arr-parity/parity-matrix.md` stay **partial** (not in the
+Two Bazarr parity rows in `docs/arr-parity/parity-matrix.md` stay **partial** (neither is in the
 operator's enumerated Bazarr list):
 
 | Item | Status | What is missing |
 |---|---|---|
 | AI subtitle generation (Whisper) | partial | Manual speech-to-subtitle route works (`POST /api/admin/catalog/{id}/subtitles/speech`, `ffmpeg` clip + configured Whisper HTTP service or command); no automatic fallback when providers miss `minScore` |
 | Anti-captcha services | partial | Provider/endpoint/env-key configuration exposed and validated (`GET/POST /api/admin/subtitles/anti-captcha`); provider requests do not invoke a solver (neither shipped provider, OpenSubtitles or SubDL, is CAPTCHA-gated, so this cannot be exercised live) |
-| Media server integration | partial | Plex/Jellyfin/Emby library refresh after subtitle save is wired (`refresh_media_servers`, whole-server refresh); no per-library picker in settings and no webhook-driven subtitle search |
 | PostgreSQL | none (scope) | SQLite only, owner decision (`docs/PARITY.md`) — outside the acceptance list |
 
 Everything in the operator's enumerated feature set is **done** with the evidence above; the
-three partials above are the honest remainder of the 129-row matrix (114 full / 3 partial /
+two partials above are the honest remainder of the 129-row matrix (115 full / 2 partial /
 1 none / 11 N-A).
 
 ## Final end-to-end pass (per media type)
