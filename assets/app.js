@@ -669,7 +669,7 @@ async function loadChart(id){
     if(id!==state.renderId)return;
     $('#chart-region').innerHTML='<option value="world">Worldwide</option>'+regions.items.map(row=>`<option value="${escape(row.code)}" ${state.region===row.code?'selected':''}>${escape(row.name)}</option>`).join('');
     const where=data.region==='world'?'Worldwide':regions.items.find(row=>row.code===data.region)?.name||data.region;
-    $('#chart-source').textContent=(data.period==='week'?'This week':data.period==='current'?'Trending now':'Popular titles')+' · '+where+' · '+data.source+'. '+data.note;
+    $('#chart-source').textContent=(data.title||'Popular titles')+' · '+where+(data.source?' · '+data.source:'')+(data.note?'. '+data.note:'');
     $('#results').innerHTML=data.items.map(card).join('');
     $('#chart-footer').innerHTML=`<p>${data.items.length} ${data.items.length===1?'title':'titles'} shown${data.items.length<50?' · the chart may contain fewer eligible titles for this category, country or your content settings.':'.'}</p><button class="secondary" data-nav="${state.kind}">More ${labels[state.kind]}</button>`;
   }catch(error){if(id===state.renderId){$('#chart-source').textContent='This chart is temporarily unavailable.';sectionError($('#results'),error);}}
