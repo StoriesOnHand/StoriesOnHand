@@ -91,7 +91,8 @@ was removed/restored.
 
 ## Screenshots (deployed build, session user Techfather)
 
-Directory: `/opt/data/profiles/story-builder/cache/scratch/ui-final/`
+Durable copies (JPEG, 1280px, committed): `docs/ui-rework-evidence-2026-12-23/` (same names with `.jpg`);
+originals in `/opt/data/profiles/story-builder/cache/scratch/ui-final/`.
 
 Desktop 1440×900: `desktop-home.png`, `desktop-detail.png`, `desktop-charts-detail.png`,
 `desktop-request-options.png`, `desktop-settings.png`, `desktop-settings-profiles.png`,
