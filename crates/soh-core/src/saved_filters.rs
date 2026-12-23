@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS library_view_preference(\
 pub const VIEW_MODES: [&str; 3] = ["table", "poster", "banner"];
 pub const MAX_FILTERS_PER_USER: i64 = 100;
 
-const FILTER_KEYS: [&str; 12] = [
+const FILTER_KEYS: [&str; 16] = [
     "state",
     "profile",
     "folder",
@@ -31,6 +31,10 @@ const FILTER_KEYS: [&str; 12] = [
     "monitored",
     "q",
     "availability",
+    "genre",
+    "decade",
+    "runtimeMin",
+    "runtimeMax",
 ];
 
 fn now_epoch() -> f64 {
@@ -132,6 +136,15 @@ pub fn validate_query(value: &Value) -> Result<Value, String> {
                     out.insert(key.clone(), json!(states));
                 }
                 _ => return Err("Filter state must be text or a list of text.".to_string()),
+            },
+            "runtimeMin" | "runtimeMax" => match value {
+                Value::Null => {}
+                Value::Number(number)
+                    if number.as_f64().is_some_and(|v| v.is_finite() && v >= 0.0) =>
+                {
+                    out.insert(key.clone(), value.clone());
+                }
+                _ => return Err("Filter runtime must be a non-negative number.".to_string()),
             },
             _ => match value {
                 Value::Null => {}
@@ -262,6 +275,57 @@ pub fn matches(query: &Value, item: &Value) -> bool {
                         .iter()
                         .all(|tag| current.iter().any(|have| have == &tag.to_lowercase()))
                     {
+                        return false;
+                    }
+                }
+            }
+            "genre" => {
+                let wanted = value.as_str().unwrap_or("");
+                if !wanted.is_empty() {
+                    let hit = ["genres", "subjects"].iter().any(|field| {
+                        item.get(*field)
+                            .and_then(Value::as_array)
+                            .map(|list| {
+                                list.iter().filter_map(Value::as_str).any(|have| {
+                                    have.eq_ignore_ascii_case(wanted)
+                                        || have.to_lowercase().contains(&wanted.to_lowercase())
+                                })
+                            })
+                            .unwrap_or(false)
+                    });
+                    if !hit {
+                        return false;
+                    }
+                }
+            }
+            "decade" => {
+                let wanted = value.as_str().unwrap_or("");
+                if !wanted.is_empty() {
+                    let start: i32 = wanted.trim_end_matches('s').parse().unwrap_or(-1);
+                    let year = item
+                        .get("year")
+                        .and_then(Value::as_str)
+                        .and_then(|text| text.get(..4))
+                        .and_then(|text| text.parse::<i32>().ok())
+                        .or_else(|| item.get("year").and_then(Value::as_i64).map(|v| v as i32));
+                    match year {
+                        Some(year) if start > 0 && (year / 10) * 10 == start => {}
+                        _ => return false,
+                    }
+                }
+            }
+            "runtimeMin" => {
+                if let Some(min) = value.as_f64() {
+                    let runtime = item.get("runtime").and_then(Value::as_f64).unwrap_or(0.0);
+                    if runtime <= 0.0 || runtime < min {
+                        return false;
+                    }
+                }
+            }
+            "runtimeMax" => {
+                if let Some(max) = value.as_f64() {
+                    let runtime = item.get("runtime").and_then(Value::as_f64).unwrap_or(0.0);
+                    if runtime <= 0.0 || runtime > max {
                         return false;
                     }
                 }
@@ -542,6 +606,20 @@ mod tests {
         assert!(!matches(&json!({"addedFrom":"2026-03-01"}), &item));
         assert!(matches(&json!({"q":"arriv"}), &item));
         assert!(!matches(&json!({"q":"blade runner"}), &item));
+    }
+
+    #[test]
+    fn matches_genre_decade_and_runtime_facets() {
+        let item = json!({
+            "kind": "movie", "year": "2016", "genres": ["Science Fiction", "Drama"], "runtime": 116
+        });
+        assert!(matches(&json!({"genre":"science fiction","decade":"2010s","runtimeMin":100,"runtimeMax":140}), &item));
+        assert!(!matches(&json!({"genre":"Comedy"}), &item));
+        assert!(!matches(&json!({"decade":"2020s"}), &item));
+        assert!(!matches(&json!({"runtimeMax":100}), &item));
+        assert!(!matches(&json!({"runtimeMin":120}), &item));
+        assert!(validate_query(&json!({"genre":"Drama","decade":"2010s","runtimeMin":90})).is_ok());
+        assert!(validate_query(&json!({"runtimeMin":"long"})).is_err());
     }
 
     #[test]

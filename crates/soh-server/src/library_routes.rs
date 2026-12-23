@@ -323,6 +323,10 @@ pub(crate) fn resolve_filter(
         "monitored",
         "q",
         "availability",
+        "genre",
+        "decade",
+        "runtimeMin",
+        "runtimeMax",
     ] {
         if let Some(raw) = query.get(key) {
             if raw.is_empty() {
@@ -339,6 +343,12 @@ pub(crate) fn resolve_filter(
                     let number: f64 = raw
                         .parse()
                         .map_err(|_| "Filter sizes must be non-negative numbers.".to_string())?;
+                    json!(number)
+                }
+                "runtimeMin" | "runtimeMax" => {
+                    let number: f64 = raw
+                        .parse()
+                        .map_err(|_| "Filter runtime must be non-negative numbers.".to_string())?;
                     json!(number)
                 }
                 "monitored" => match raw.as_str() {

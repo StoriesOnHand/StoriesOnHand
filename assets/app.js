@@ -26,7 +26,7 @@ const paths = {
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.book}</svg>`;
 const labels = {all:'Everything',movie:'Movies',tv:'TV Shows',anime:'Anime',book:'Books',audiobook:'Audiobooks',manga:'Manga',manhwa:'Manhwa',comic:'Comics',webtoon:'Webtoons'};
 const singular = {movie:'Movie',tv:'TV',anime:'Anime',book:'Book',audiobook:'Audio',manga:'Manga',manhwa:'Manhwa',comic:'Comic',webtoon:'Webtoon'};
-const state = {authEpoch:0,sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,csrf:null,user:null,providers:[],authMethods:{},loginProvider:'local',view:'home',kind:'all',query:'',cards:new Map(),renderId:0,guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null,libraryViewMode:'poster',libraryFilter:null,librarySelection:new Set()};
+const state = {authEpoch:0,sharedLibrary:false,contentPolicy:null,visibleMediaKinds:null,csrf:null,user:null,providers:[],authMethods:{},loginProvider:'local',view:'home',kind:'all',query:'',cards:new Map(),renderId:0,guides:null,profileData:null,guideFilter:'all',downloadsEnabled:false,requestTimer:null,releaseRequest:null,releaseJob:null,libraryViewMode:'table',libraryFilter:null,librarySelection:new Set()};
 
 const availableKinds=()=>(state.contentPolicy?.visibleKinds??state.contentPolicy?.allowedKinds??Object.keys(labels).filter(kind=>kind!=='all')).filter(kind=>!state.visibleMediaKinds||state.visibleMediaKinds.includes(kind));
 const hasReading=()=>availableKinds().some(kind=>['book','manga','manhwa','comic','webtoon'].includes(kind));
@@ -260,6 +260,31 @@ function renderNavigation() {
     `<div class="sidebar-footer">`+navLink('settings','Settings','settings')+
     `<button type="button" class="nav-link sidebar-help" id="sidebar-help">${icon('help')}<span>Help</span></button>`+
     `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
+  const primary = $('#primary-nav');
+  if (primary) {
+    const settingsViews=['account','server','downloads','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
+    const primaryHref = view => view === 'home' ? '/' : '/'+view;
+    const primaryLink = (view,label,count='') => {
+      const active = state.view === view;
+      return `<a class="pnav-link${active?' active':''}" href="${primaryHref(view)}" data-nav="${view}" ${active?'aria-current="page"':''}>${label}${count}</a>`;
+    };
+    const moreLinks = [
+      hasFree()?primaryLink('free',freeLabel()):'',
+      primaryLink('watchlist','Watchlist'),
+      primaryLink('issues','Issues'),
+      state.user?.admin?primaryLink('activity','Activity'):'',
+      state.user?.admin?primaryLink('library-tools','Bulk library'):'',
+      state.user?.admin?primaryLink('lists','Import lists'):'',
+      state.user?.admin?primaryLink('backups','Backups'):'',
+      primaryLink('settings','Settings'),
+      '<button type="button" class="pnav-item" data-hybrid-help>Help and guides</button>',
+    ].filter(Boolean).join('');
+    const moreActive = ['free','watchlist','issues','browse','charts','explore','activity','library-tools','lists','backups'].includes(state.view) || settingsViews.includes(state.view) || state.view === 'settings';
+    const count = state.requestActivity ? `<span class="pnav-dot" aria-hidden="true"></span>` : '';
+    primary.innerHTML = primaryLink('home','Discover') + primaryLink('requests','Requests',count) + primaryLink('library','Library') +
+      primaryLink('wanted','Wanted') + primaryLink('calendar','Calendar') +
+      `<details class="pnav-more"><summary class="pnav-link${moreActive?' active':''}">More<span class="pnav-chevron" aria-hidden="true">⌄</span></summary><div class="pnav-more-menu" role="menu">${moreLinks}</div></details>`;
+  }
   const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
     const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view));
@@ -333,6 +358,21 @@ function libraryFilterQuery(){
   const f=state.libraryFilter;
   if(f?.type==='saved')params.set('filterId',String(f.value));
   else if(f?.type==='preset')params.set('preset',String(f.value));
+  else {
+    const facets=state.libraryFacets||{};
+    const filter={};
+    if(facets.kind)filter.kind=facets.kind;
+    if(facets.availability==='available')filter.state='available';
+    else if(facets.availability==='unreleased')filter.state='unreleased';
+    else if(facets.availability==='searching')filter.state='searching';
+    else if(facets.availability==='missing')filter.availability='missing';
+    if(facets.genre)filter.genre=facets.genre;
+    if(facets.decade)filter.decade=facets.decade;
+    if(facets.runtime==='under100')filter.runtimeMax=100;
+    else if(facets.runtime==='100-140'){filter.runtimeMin=100;filter.runtimeMax=140;}
+    else if(facets.runtime==='over140')filter.runtimeMin=140;
+    if(Object.keys(filter).length)params.set('filter',JSON.stringify(filter));
+  }
   return params;
 }
 function updateLibrarySelectionBar(){
@@ -343,36 +383,76 @@ function updateLibrarySelectionBar(){
   bar.innerHTML=`<strong>${count} selected</strong><button type="button" class="secondary" data-library-mass-preview>Preview changes</button><button type="button" class="secondary" data-library-rescan-selected>Rescan selected</button><button type="button" class="text-button" data-library-clear-selection>Clear selection</button>`;
 }
 async function renderLibrary(main,id){
-  main.innerHTML=intro('My library','')+chips(state.kind)+`
-    <div class="library-toolbar" role="group" aria-label="Library view and filters">
-      <label>View<select id="library-view-mode" data-library-view-mode><option value="table">Table</option><option value="poster">Poster</option><option value="banner">Banner</option></select></label>
-      <label>Preset<select data-library-preset><option value="">All library items</option></select></label>
-      <label>Saved filter<select data-library-filter-saved><option value="">No saved filter</option></select></label>
-      ${state.user?.admin?'<button type="button" class="secondary" data-library-rescan-filter>Rescan filtered</button>':''}
-    </div>
-    <div id="library-selection-bar" class="library-selection-bar" hidden></div>
-    <div id="library-content"><p class="subtle">Loading your library…</p></div>`;
-  const viewSelect=$('#library-view-mode');
-  viewSelect.value=state.libraryViewMode||'poster';
+  const facets=state.libraryFacets||(state.libraryFacets={availability:'',kind:'',genre:'',decade:'',runtime:''});
+  state.libraryViewMode=state.libraryViewMode||'table';
+  const availability=[['','All titles'],['available','In library'],['unreleased','Not yet released'],['searching','Searching'],['missing','Missing']];
+  const types=[['','All types'],...['movie','tv','anime','book'].filter(kind=>availableKinds().includes(kind)).map(kind=>[kind,labels[kind]||kind])];
+  const genres=[['','Any genre'],['Drama','Drama'],['Science Fiction','Sci-Fi'],['Comedy','Comedy'],['Animation','Animation'],['Action','Action'],['Crime','Crime']];
+  const decades=[['','Any decade'],['2020s','2020s'],['2010s','2010s'],['2000s','2000s'],['1990s','1990s']];
+  const runtimes=[['','Any length'],['under100','Under 100m'],['100-140','100–140m'],['over140','Over 140m']];
+  const facet=(key,title,options)=>`<fieldset class="hx-facet"><legend>${escape(title)}</legend>${options.map(([value,text])=>`<label class="hx-opt${facets[key]===value?' on':''}"><input type="radio" name="hx-${key}" value="${escape(value)}" data-library-facet="${key}"${facets[key]===value?' checked':''}><span>${escape(text)}</span></label>`).join('')}</fieldset>`;
+  const mode=state.libraryViewMode==='poster'?'poster':'table';
+  main.innerHTML=`<div class="hx-page-head"><div class="hx-title"><h1>Library</h1><span class="hx-sub" id="library-count"></span></div><div class="hx-head-actions"><div class="hx-view-toggle" role="group" aria-label="Library view"><button type="button" data-library-view="table" aria-pressed="${mode==='table'}"${mode==='table'?' class="on"':''}>Table</button><button type="button" data-library-view="poster" aria-pressed="${mode==='poster'}"${mode==='poster'?' class="on"':''}>Poster</button></div><button class="primary" type="button" data-nav="search">New request</button></div></div>
+    <div class="hx-library">
+      <aside class="hx-rail" aria-label="Filter library">
+        ${facet('availability','Availability',availability)}
+        ${facet('kind','Type',types)}
+        ${facet('genre','Genre',genres)}
+        ${facet('decade','Decade',decades)}
+        ${facet('runtime','Runtime',runtimes)}
+      </aside>
+      <div class="hx-library-main">
+        <div id="library-selection-bar" class="library-selection-bar" hidden></div>
+        <div id="library-content"><p class="subtle">Loading your library…</p></div>
+      </div>
+    </div>`;
   try{
     const [viewData,filterData]=await Promise.all([api('/api/library/view'),api('/api/library/filters')]);
     if(id!==state.renderId)return;
-    state.libraryViewMode=viewData.viewMode||'poster';viewSelect.value=state.libraryViewMode;
     state.libraryPresets=filterData.presets||[];state.librarySavedFilters=filterData.filters||[];
-    const presetSelect=$('[data-library-preset]'),savedSelect=$('[data-library-filter-saved]');
-    presetSelect.innerHTML='<option value="">All library items</option>'+state.libraryPresets.map(p=>`<option value="${escape(p.id)}">${escape(p.name)}</option>`).join('');
-    savedSelect.innerHTML='<option value="">No saved filter</option>'+state.librarySavedFilters.map(f=>`<option value="${Number(f.id)}">${escape(f.name)}</option>`).join('');
-    if(state.libraryFilter?.type==='preset')presetSelect.value=state.libraryFilter.value||'';
-    if(state.libraryFilter?.type==='saved')savedSelect.value=String(state.libraryFilter.value||'');
   }catch(error){if(id===state.renderId)toast(error.message);}
   try{
     const data=await api('/api/library?'+libraryFilterQuery().toString());if(id!==state.renderId)return;
     state.requestCollections=data.collections||[];
-    $('#library-content').innerHTML=(Number.isInteger(data.total)?`<p class="library-count">${data.total.toLocaleString()} ${data.total===1?'entry':'entries'} · ${data.totalPages} ${data.totalPages===1?'page':'pages'}</p>`:'')+libraryContents(data);
+    const count=$('#library-count');
+    if(count)count.textContent=Number.isInteger(data.total)?`${data.total.toLocaleString()} ${data.total===1?'title':'titles'}`:'';
+    $('#library-content').innerHTML=state.libraryViewMode==='poster'?libraryContents(data):libraryTableContents(data);
     $('#library-content').insertAdjacentHTML('beforeend',requestPagination(data));
     updateLibrarySelectionBar();
   }catch(error){if(id===state.renderId)sectionError($('#library-content'),error);}
 }
+
+function libraryStatus(item){
+  if(item.inLibrary&&item.availability!=='partial')return ['ok','In library'];
+  if(item.availability==='partial')return ['info','Partly ready'];
+  if(item.state==='unreleased')return ['warn','Not yet released'];
+  if(item.state==='available')return ['ok','In library'];
+  if(item.state==='searching')return ['info','Searching'];
+  if(item.state==='queued'||item.state==='downloading'||item.state==='importing')return ['info',requestStates[item.state]||'Queued'];
+  if(item.state==='waiting')return ['warn','Waiting'];
+  if(item.requestedGlobally||item.state==='saved')return ['mute','Requested'];
+  return ['mute',requestStates[item.state]||item.state||'Requested'];
+}
+
+function libraryTableContents(data){
+  const groups=data.collections||[];
+  const rows=data.items.map(item=>{
+    const [tone,label]=libraryStatus(item);
+    const cover=item.cover && (/^https:\/\//.test(item.cover)||/^\/api\/catalog\/\d+\/cover$/.test(item.cover))?`<img src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:`<span class="hx-thumb-fallback" aria-hidden="true">${icon(item.kind==='anime'?'spark':item.kind)}</span>`;
+    return `<tr data-library-row="${Number(item.catalogId)}">
+      <td class="hx-col-title"><div class="hx-cell-title">${state.user?.admin?`<label class="library-select"><input type="checkbox" data-library-select="${Number(item.catalogId)}" ${state.librarySelection?.has(Number(item.catalogId))?'checked':''} aria-label="Select ${escape(item.title)}"></label>`:''}<button type="button" class="hx-thumb" data-title="${Number(item.catalogId)}" aria-label="Open ${escape(item.title)}">${cover}</button><div class="hx-cell-copy"><button type="button" class="hx-row-title" data-title="${Number(item.catalogId)}">${escape(item.title)}</button><span class="hx-row-sub">${escape(labels[item.kind]||item.kind||'')}${item.ready&&item.total?` · ${Number(item.ready)}/${Number(item.total)} ready`:''}</span></div></div></td>
+      <td class="hx-col-year">${escape(item.year||'—')}</td>
+      <td class="hx-col-runtime">${item.runtime?Number(item.runtime)+'m':'—'}</td>
+      <td class="hx-col-rating">${item.rating?Number(item.rating).toFixed(1):'—'}</td>
+      <td class="hx-col-status"><span class="hx-chip ${tone}">${escape(label)}</span></td>
+      <td class="hx-col-actions"><div class="hx-row-actions"><button type="button" class="hx-link" data-title="${Number(item.catalogId)}">Details</button><details class="hx-row-more"><summary aria-label="More actions for ${escape(item.title)}">⋯</summary><div class="hx-row-menu" role="menu"><button type="button" role="menuitem" data-title="${Number(item.catalogId)}">Open details</button><button type="button" role="menuitem" data-watch-title="${Number(item.catalogId)}" data-watch-enabled="true">Save for later</button><button type="button" role="menuitem" data-request-options="${Number(item.catalogId)}">Request options</button>${state.user?.admin&&item.inLibrary?`<button type="button" role="menuitem" class="danger-text" data-remove-library="${Number(item.catalogId)}">Delete from library…</button>`:''}</div></details></div></td>
+    </tr>`;
+  }).join('');
+  const collections=groups.length?`<section class="library-section" aria-label="Collections"><h2>Collections</h2><div class="library-collections">${groups.map(group=>`<button class="library-collection" data-view-collection="${Number(group.id)}"><span class="library-collection-icon">${icon(group.kind==='movie'?'movie':group.kind==='tv'?'tv':'book')}</span><span class="library-collection-copy"><strong>${escape(group.title)}</strong><small>${escape(group.message)}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`:'';
+  if(!data.items.length)return collections+`<div class="empty"><h2>Nothing matches these filters</h2><p>Clear a facet or choose another title in Search or Discover.</p><button class="primary" type="button" data-nav="search">Find a title</button></div>`;
+  return collections+`<div class="hx-table-wrap"><table class="hx-table"><thead><tr><th scope="col" class="hx-col-title">Title</th><th scope="col" class="hx-col-year">Year</th><th scope="col" class="hx-col-runtime">Runtime</th><th scope="col" class="hx-col-rating">Rating</th><th scope="col" class="hx-col-status">Status</th><th scope="col" class="hx-col-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function massEditDialog(){
   let dialog=$('#library-mass-dialog');
   if(dialog)return dialog;
@@ -424,6 +504,12 @@ async function rescanLibrary(scope,body){
   try{const data=await api('/api/admin/library/inventory/refresh?scope='+scope,{method:'POST',body:body||{}});toast(data.message||'Rescan complete.');return data;}catch(error){toast(error.message);throw error;}
 }
 document.addEventListener('change',event=>{
+  if(event.target.matches('[data-library-facet]')){
+    const key=event.target.dataset.libraryFacet;
+    state.libraryFacets=state.libraryFacets||{availability:'',kind:'',genre:'',decade:'',runtime:''};
+    state.libraryFacets[key]=event.target.value;
+    state.libraryFilter=null;state.requestPage=1;render();return;
+  }
   if(event.target.matches('[data-library-view-mode]')){
     const mode=event.target.value;state.libraryViewMode=mode;
     document.querySelectorAll('.library-grid').forEach(grid=>{grid.classList.remove('library-view-table','library-view-poster','library-view-banner');grid.classList.add('library-view-'+mode);});
@@ -447,6 +533,8 @@ document.addEventListener('change',event=>{
   }
 });
 document.addEventListener('click',async event=>{
+  const viewButton=event.target.closest('[data-library-view]');
+  if(viewButton){state.libraryViewMode=viewButton.dataset.libraryView;render();api('/api/library/view',{method:'POST',body:{viewMode:state.libraryViewMode}}).catch(()=>{});return;}
   if(event.target.closest('[data-library-mass-preview]')){runMassEdit('preview');return;}
   if(event.target.closest('[data-mass-preview]')){runMassEdit('preview');return;}
   if(event.target.closest('[data-mass-apply]')){if(window.confirm('Apply these mass edit changes to the selected library titles?'))runMassEdit('apply');return;}

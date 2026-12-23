@@ -463,6 +463,7 @@
         this.items = rows.filter((row) => ACTIVE.includes(row.state) || row.transfers?.length).sort((a, b) => ACTIVE.indexOf(a.state) - ACTIVE.indexOf(b.state));
         for (const row of rows) if (row.state === 'pending') queued.set(Number(row.catalogId), {state: row.state});
         for (const row of this.items) if (ACTIVE.includes(row.state)) queued.set(Number(row.catalogId), {state: row.state, progress: Number(row.progress) || 0});
+        window.dispatchEvent(new CustomEvent('soh-queue', {detail: {enabled: data.downloadsEnabled, items: this.items.map(row => ({title: row.title, state: row.state, progress: Number(row.progress) || 0}))}}));
         this.paint(data.downloadsEnabled);
         refreshCardPills();
       } catch { /* the pill keeps its last state; next poll retries */ }
