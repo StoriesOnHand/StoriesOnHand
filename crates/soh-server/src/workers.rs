@@ -606,6 +606,71 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
     Ok(format!("release feed fetched {} releases, matched {matched}",releases.len()))
 }
 
+/// Processes and atomically writes a subtitle beside `media`, applies the
+/// configured permissions and audio sync, and returns the saved path.
+fn write_subtitle_sidecar(
+    media: &std::path::Path,
+    content: &[u8],
+    policy: &soh_core::subtitles::SubtitlePolicy,
+    hearing_impaired: bool,
+    output_settings: &soh_core::subtitles::SubtitleOutputSettings,
+) -> Result<std::path::PathBuf, String> {
+    if !media.is_file() {
+        return Err("subtitle video is unavailable".into());
+    }
+    let processed = soh_core::subtitles::process_subtitle_bytes(content, output_settings)
+        .map_err(|e| format!("{e:?}"))?;
+    let name = soh_core::subtitles::target_filename_with_suffix(
+        media.file_name().and_then(|v| v.to_str()).unwrap_or("video.mkv"),
+        policy,
+        hearing_impaired,
+        &output_settings.hearing_suffix,
+    );
+    let target = media.with_file_name(name);
+    if target.exists() {
+        return Err("matching subtitle already exists".into());
+    }
+    let pending = target.with_extension("srt.pending");
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&pending)
+            .map_err(|e| e.to_string())?;
+        file.write_all(&processed).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&pending, &target).map_err(|e| e.to_string())?;
+    soh_core::subtitles::set_subtitle_permissions(&target, output_settings.chmod)
+        .map_err(|e| format!("{e:?}"))?;
+    if output_settings.audio_sync {
+        let _ = soh_core::subtitles::run_audio_sync(media, &target, output_settings);
+    }
+    Ok(target)
+}
+
+/// Automatic Whisper fallback: transcribe the video's own audio track with the
+/// configured speech service/command and save it as a subtitle sidecar.
+fn whisper_fallback(
+    job: &soh_core::subtitles::SubtitleJob,
+    speech: &Value,
+    output_settings: &soh_core::subtitles::SubtitleOutputSettings,
+) -> Result<std::path::PathBuf, String> {
+    let media = std::path::Path::new(&job.media);
+    if !media.is_file() {
+        return Err("subtitle video is unavailable".into());
+    }
+    if !soh_core::speech::ready(speech) {
+        return Err(
+            "No matching subtitles were found and Whisper is not configured under Connections."
+                .into(),
+        );
+    }
+    let content = soh_core::speech::transcribe_media(media, &job.policy.language, speech)
+        .map_err(|error| format!("Whisper subtitle generation failed: {}", error.message()))?;
+    write_subtitle_sidecar(media, content.as_bytes(), &job.policy, false, output_settings)
+}
+
 fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
     db.write(|conn| {
         soh_core::subtitles::initialize(conn)
@@ -615,6 +680,11 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
     let effective = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
         .map(|settings| settings.raw_config())
         .unwrap_or_else(|_| config.raw.clone());
+    // Optional anti-captcha solver for provider challenges on the worker path.
+    let captcha = db
+        .read()
+        .ok()
+        .and_then(|conn| soh_core::anti_captcha::solver_config(&conn).ok().flatten());
     let provider = effective
         .pointer("/services/opensubtitles")
         .cloned()
@@ -663,6 +733,17 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
         .and_then(|conn| {
             soh_core::subtitles::output_settings(&conn).map_err(|e| format!("{e:?}"))
         })?;
+    // Per-title/season preferences picked up from the title policy (falling
+    // back to the server policy) drive the automatic Whisper fallback.
+    let preferences = db
+        .read()
+        .ok()
+        .and_then(|conn| soh_core::subtitles::settings(&conn, Some(job.catalog_id)).ok())
+        .unwrap_or_default();
+    let speech_settings = effective
+        .pointer("/services/speech")
+        .cloned()
+        .unwrap_or(Value::Null);
     let result = (|| -> Result<(), String> {
         let mut url = url::Url::parse(&format!("{base}/subtitles")).map_err(|e| e.to_string())?;
         {
@@ -703,15 +784,20 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
             .redirects(0)
             .timeout(Duration::from_secs(15))
             .build();
-        let search: Value = agent
-            .get(url.as_str())
-            .set("Api-Key", api_key)
-            .set("User-Agent", "StoriesOnHand/0.3")
-            .set("Accept", "application/json")
-            .call()
-            .map_err(|e| e.to_string())?
-            .into_json()
-            .map_err(|_| "subtitle provider returned invalid JSON".to_string())?;
+        let search: Value = crate::subtitle_routes::provider_call(captcha.as_ref(), |token| {
+            let req = agent
+                .get(url.as_str())
+                .set("Api-Key", api_key)
+                .set("User-Agent", "StoriesOnHand/0.3")
+                .set("Accept", "application/json");
+            match token {
+                Some(token) => req.set("X-Captcha-Token", token).call(),
+                None => req.call(),
+            }
+        })
+        .map_err(|e| e)?
+        .into_json()
+        .map_err(|_| "subtitle provider returned invalid JSON".to_string())?;
         let rows = search
             .get("data")
             .and_then(Value::as_array)
@@ -809,9 +895,27 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
             return Ok(());
         }
+        let min_score = preferences.min_score;
+        let video_name = std::path::Path::new(&job.media)
+            .file_name()
+            .and_then(|v| v.to_str())
+            .map(str::to_string);
         let candidate = rows
             .iter()
             .take(100)
+            .filter(|row| {
+                if min_score <= 0 {
+                    return true;
+                }
+                let Some(video_name) = video_name.as_deref() else {
+                    return true;
+                };
+                let release = row
+                    .pointer("/attributes/release")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                soh_core::subtitles::release_score(video_name, release) >= min_score
+            })
             .find_map(|row| {
                 let a = row.get("attributes")?;
                 let files = a.get("files")?.as_array()?;
@@ -829,17 +933,46 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
                         .unwrap_or("")
                         .to_string(),
                 ))
-            })
-            .ok_or("No matching subtitles were found")?;
-        let download: Value = agent
-            .post(&format!("{base}/download"))
-            .set("Api-Key", api_key)
-            .set("User-Agent", "StoriesOnHand/0.3")
-            .set("Accept", "application/json")
-            .send_json(json!({"file_id": candidate.0, "sub_format": "srt"}))
-            .map_err(|e| e.to_string())?
-            .into_json()
-            .map_err(|_| "subtitle provider returned invalid download".to_string())?;
+            });
+        // No provider candidate cleared the minimum score: optionally generate
+        // the subtitle from the video's audio track with the configured Whisper
+        // service or command.
+        let Some(candidate) = candidate else {
+            if preferences.auto_whisper {
+                let target = whisper_fallback(&job, &speech_settings, &output_settings)?;
+                db.write(|conn| {
+                    conn.execute(
+                        "UPDATE subtitle_job SET state='available',message='Subtitle generated from speech with Whisper.',selected=NULL,updated=? WHERE id=?",
+                        params![now(), id],
+                    )?;
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())?;
+                if output_settings.refresh_media_server {
+                    crate::subtitle_routes::refresh_media_servers(
+                        &effective,
+                        &output_settings.refresh_libraries,
+                    );
+                }
+                let _ = target;
+                return Ok(());
+            }
+            return Err("No matching subtitles were found".into());
+        };
+        let download: Value = crate::subtitle_routes::provider_call(captcha.as_ref(), |token| {
+            let mut req = agent
+                .post(&format!("{base}/download"))
+                .set("Api-Key", api_key)
+                .set("User-Agent", "StoriesOnHand/0.3")
+                .set("Accept", "application/json");
+            if let Some(token) = token {
+                req = req.set("X-Captcha-Token", token);
+            }
+            req.send_json(json!({"file_id": candidate.0, "sub_format": "srt"}))
+        })
+        .map_err(|e| e)?
+        .into_json()
+        .map_err(|_| "subtitle provider returned invalid download".to_string())?;
         let link = download
             .get("link")
             .and_then(Value::as_str)
@@ -848,7 +981,14 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("unsupported subtitle download".into());
         }
-        let response = agent.get(link).call().map_err(|e| e.to_string())?;
+        let response = crate::subtitle_routes::provider_call(captcha.as_ref(), |token| {
+            let req = agent.get(link).set("User-Agent", "StoriesOnHand/0.3");
+            match token {
+                Some(token) => req.set("X-Captcha-Token", token).call(),
+                None => req.call(),
+            }
+        })
+        .map_err(|e| e)?;
         let mut content = Vec::new();
         response
             .into_reader()
@@ -862,38 +1002,14 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
         {
             return Err("downloaded subtitle failed verification".into());
         }
-        let processed = soh_core::subtitles::process_subtitle_bytes(&content, &output_settings)
-            .map_err(|e| format!("{e:?}"))?;
         let media = std::path::Path::new(&job.media);
-        if !media.is_file() {
-            return Err("subtitle video is unavailable".into());
-        }
-        let name = soh_core::subtitles::target_filename_with_suffix(
-            media.file_name().and_then(|v| v.to_str()).unwrap_or("video.mkv"),
+        write_subtitle_sidecar(
+            media,
+            &content,
             &job.policy,
             candidate.1,
-            &output_settings.hearing_suffix,
-        );
-        let target = media.with_file_name(name);
-        if target.exists() {
-            return Err("matching subtitle already exists".into());
-        }
-        let pending = target.with_extension("srt.pending");
-        {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&pending)
-                .map_err(|e| e.to_string())?;
-            file.write_all(&processed).map_err(|e| e.to_string())?;
-            file.sync_all().map_err(|e| e.to_string())?;
-        }
-        std::fs::rename(&pending, &target).map_err(|e| e.to_string())?;
-        soh_core::subtitles::set_subtitle_permissions(&target, output_settings.chmod)
-            .map_err(|e| format!("{e:?}"))?;
-        if output_settings.audio_sync {
-            let _ = soh_core::subtitles::run_audio_sync(media, &target, &output_settings);
-        }
+            &output_settings,
+        )?;
         db.write(|conn| {
             conn.execute(
                 "UPDATE subtitle_job SET state='available',message='Subtitle saved.',selected=?,updated=? WHERE id=?",

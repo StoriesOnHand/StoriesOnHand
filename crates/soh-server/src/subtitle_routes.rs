@@ -1330,9 +1330,22 @@ struct ProviderCredentials {
     accounts: Vec<ProviderAccount>,
     /// Embedded-subtitle extractor: read subtitle streams out of the video.
     embedded: bool,
+    /// Optional anti-captcha solver used when a provider returns a challenge.
+    captcha: Option<soh_core::anti_captcha::SolverConfig>,
 }
 
 impl ProviderCredentials {
+    /// Load provider accounts from the connection config and resolve the
+    /// anti-captcha solver from the saved Subtitles settings.
+    fn load_raw_for(raw: &Value, db: &soh_core::Db) -> Self {
+        let mut credentials = Self::load_raw(raw);
+        credentials.captcha = db
+            .read()
+            .ok()
+            .and_then(|conn| soh_core::anti_captcha::solver_config(&conn).ok().flatten());
+        credentials
+    }
+
     fn load_raw(raw: &Value) -> Self {
         fn service(raw: &Value, default_base: &str) -> Option<ProviderService> {
             let api_key = raw
@@ -1419,6 +1432,7 @@ impl ProviderCredentials {
         Self {
             accounts,
             embedded,
+            captcha: None,
         }
     }
 
@@ -1439,19 +1453,63 @@ impl ProviderCredentials {
     }
 }
 
-fn http_error(error: ureq::Error) -> String {
-    match error {
-        ureq::Error::Status(code, _) if code == 401 || code == 403 => {
+fn http_error_code(code: u16) -> String {
+    match code {
+        401 | 403 => {
             "The subtitle provider rejected its saved credential. Check Connections.".into()
         }
-        ureq::Error::Status(429, _) => {
-            "The subtitle provider rate-limited this request. Try again later.".into()
-        }
-        ureq::Error::Status(code, _) if code >= 500 => {
-            "The subtitle provider is temporarily unavailable.".into()
-        }
-        ureq::Error::Status(code, _) => format!("The subtitle provider returned HTTP {code}."),
+        429 => "The subtitle provider rate-limited this request. Try again later.".into(),
+        code if code >= 500 => "The subtitle provider is temporarily unavailable.".into(),
+        code => format!("The subtitle provider returned HTTP {code}."),
+    }
+}
+
+fn http_error(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(code, _) => http_error_code(code),
         ureq::Error::Transport(_) => PROVIDER_UNREACHABLE.into(),
+    }
+}
+
+/// Runs a subtitle provider HTTP request. When the provider answers 403/429/503
+/// with a CAPTCHA challenge and an anti-captcha solver is configured, the
+/// challenge is solved and the request replayed with the solver token in the
+/// `X-Captcha-Token` header.
+pub(crate) fn provider_call(
+    captcha: Option<&soh_core::anti_captcha::SolverConfig>,
+    mut send: impl FnMut(Option<&str>) -> Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response, String> {
+    match send(None) {
+        Ok(response) => Ok(response),
+        Err(ureq::Error::Status(code, response)) if matches!(code, 403 | 429 | 503) => {
+            let headers: Vec<(String, String)> = response
+                .headers_names()
+                .into_iter()
+                .filter_map(|name| {
+                    response
+                        .header(&name)
+                        .map(|value| (name.clone(), value.to_string()))
+                })
+                .collect();
+            let mut body = Vec::new();
+            let _ = response.into_reader().take(65_536).read_to_end(&mut body);
+            if let Some(challenge) = soh_core::anti_captcha::detect_challenge(code, &headers, &body)
+            {
+                let Some(captcha) = captcha else {
+                    return Err("The subtitle provider requested a CAPTCHA. Configure an anti-captcha service in Subtitles settings.".into());
+                };
+                let token = soh_core::anti_captcha::solve_challenge(captcha, &challenge).map_err(
+                    |message| {
+                        format!(
+                            "The anti-captcha service could not solve the provider challenge: {message}"
+                        )
+                    },
+                )?;
+                return send(Some(&token)).map_err(http_error);
+            }
+            Err(http_error_code(code))
+        }
+        Err(error) => Err(http_error(error)),
     }
 }
 
@@ -1542,6 +1600,7 @@ fn subdl_search_url(base: &str) -> String {
 
 fn search_opensubtitles(
     service: &ProviderService,
+    captcha: Option<&soh_core::anti_captcha::SolverConfig>,
     identity: &Value,
     language: &str,
     hearing: &str,
@@ -1554,21 +1613,26 @@ fn search_opensubtitles(
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(15))
         .build();
-    let req = agent
-        .get(&url)
-        .set("Api-Key", &service.api_key)
-        .set("User-Agent", "StoriesOnHand/0.3")
-        .set("Accept", "application/json");
-    let req = append_params(req, &request.params, |r, key, value| r.query(key, value));
-    let response = req
-        .call()
-        .map_err(|error| TypedError::Unavailable(http_error(error)))?;
+    let response = provider_call(captcha, |token| {
+        let req = agent
+            .get(&url)
+            .set("Api-Key", &service.api_key)
+            .set("User-Agent", "StoriesOnHand/0.3")
+            .set("Accept", "application/json");
+        let req = append_params(req, &request.params, |r, key, value| r.query(key, value));
+        match token {
+            Some(token) => req.set("X-Captcha-Token", token).call(),
+            None => req.call(),
+        }
+    })
+    .map_err(TypedError::Unavailable)?;
     let data = read_json(response, 8_000_000).map_err(TypedError::Unavailable)?;
     parse_opensubtitles(identity, language, hearing, forced, &data)
 }
 
 fn search_subdl(
     service: &ProviderService,
+    captcha: Option<&soh_core::anti_captcha::SolverConfig>,
     identity: &Value,
     language: &str,
     hearing: &str,
@@ -1581,15 +1645,19 @@ fn search_subdl(
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(15))
         .build();
-    let req = agent
-        .get(&url)
-        .set("Authorization", &format!("Bearer {}", service.api_key))
-        .set("X-API-Key", &service.api_key)
-        .set("Accept", "application/json");
-    let req = append_params(req, &request.params, |r, key, value| r.query(key, value));
-    let response = req
-        .call()
-        .map_err(|error| TypedError::Unavailable(http_error(error)))?;
+    let response = provider_call(captcha, |token| {
+        let req = agent
+            .get(&url)
+            .set("Authorization", &format!("Bearer {}", service.api_key))
+            .set("X-API-Key", &service.api_key)
+            .set("Accept", "application/json");
+        let req = append_params(req, &request.params, |r, key, value| r.query(key, value));
+        match token {
+            Some(token) => req.set("X-Captcha-Token", token).call(),
+            None => req.call(),
+        }
+    })
+    .map_err(TypedError::Unavailable)?;
     let data = read_json(response, 8_000_000).map_err(TypedError::Unavailable)?;
     parse_subdl(identity, language, hearing, &data)
 }
@@ -1679,9 +1747,23 @@ fn search_providers(
             let mut found_any = false;
             for code in &codes {
                 let found = if account.kind == "opensubtitles" {
-                    search_opensubtitles(&account.service, identity, code, hearing, policy.forced)
+                    search_opensubtitles(
+                        &account.service,
+                        credentials.captcha.as_ref(),
+                        identity,
+                        code,
+                        hearing,
+                        policy.forced,
+                    )
                 } else {
-                    search_subdl(&account.service, identity, code, hearing, policy.forced)
+                    search_subdl(
+                        &account.service,
+                        credentials.captcha.as_ref(),
+                        identity,
+                        code,
+                        hearing,
+                        policy.forced,
+                    )
                 };
                 match found {
                     Ok(found) => {
@@ -1732,6 +1814,7 @@ fn search_providers(
 }
 fn download_opensubtitles(
     service: &ProviderService,
+    captcha: Option<&soh_core::anti_captcha::SolverConfig>,
     candidate: &Candidate,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     let file_id = candidate
@@ -1751,13 +1834,18 @@ fn download_opensubtitles(
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(20))
         .build();
-    let response = agent
-        .post(&url)
-        .set("Api-Key", &service.api_key)
-        .set("User-Agent", "StoriesOnHand/0.3")
-        .set("Accept", "application/json")
-        .send_json(json!({"file_id": file_id, "sub_format": "srt"}))
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, http_error(error)))?;
+    let response = provider_call(captcha, |token| {
+        let mut req = agent
+            .post(&url)
+            .set("Api-Key", &service.api_key)
+            .set("User-Agent", "StoriesOnHand/0.3")
+            .set("Accept", "application/json");
+        if let Some(token) = token {
+            req = req.set("X-Captcha-Token", token);
+        }
+        req.send_json(json!({"file_id": file_id, "sub_format": "srt"}))
+    })
+    .map_err(|message| (StatusCode::SERVICE_UNAVAILABLE, message))?;
     let data = read_json(response, 1_000_000)
         .map_err(|message| (StatusCode::BAD_GATEWAY, message))?;
     let link = data
@@ -1782,16 +1870,20 @@ fn download_opensubtitles(
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(30))
         .build();
-    let response = agent
-        .get(link)
-        .set("User-Agent", "StoriesOnHand/0.3")
-        .call()
-        .map_err(|error| (StatusCode::BAD_GATEWAY, http_error(error)))?;
+    let response = provider_call(captcha, |token| {
+        let req = agent.get(link).set("User-Agent", "StoriesOnHand/0.3");
+        match token {
+            Some(token) => req.set("X-Captcha-Token", token).call(),
+            None => req.call(),
+        }
+    })
+    .map_err(|message| (StatusCode::BAD_GATEWAY, message))?;
     read_limited(response, 4_000_000)
 }
 
 fn download_subdl(
     service: &ProviderService,
+    captcha: Option<&soh_core::anti_captcha::SolverConfig>,
     candidate: &Candidate,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     let uri = candidate
@@ -1816,13 +1908,18 @@ fn download_subdl(
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(30))
         .build();
-    let response = agent
-        .get(&link)
-        .set("Authorization", &format!("Bearer {}", service.api_key))
-        .set("X-API-Key", &service.api_key)
-        .set("User-Agent", "StoriesOnHand/0.3")
-        .call()
-        .map_err(|error| (StatusCode::BAD_GATEWAY, http_error(error)))?;
+    let response = provider_call(captcha, |token| {
+        let req = agent
+            .get(&link)
+            .set("Authorization", &format!("Bearer {}", service.api_key))
+            .set("X-API-Key", &service.api_key)
+            .set("User-Agent", "StoriesOnHand/0.3");
+        match token {
+            Some(token) => req.set("X-Captcha-Token", token).call(),
+            None => req.call(),
+        }
+    })
+    .map_err(|message| (StatusCode::BAD_GATEWAY, message))?;
     read_limited(response, 4_000_000)
 }
 
@@ -1853,9 +1950,9 @@ fn download_candidate(
         ));
     };
     if kind == "opensubtitles" {
-        download_opensubtitles(&account.service, candidate)
+        download_opensubtitles(&account.service, credentials.captcha.as_ref(), candidate)
     } else {
-        download_subdl(&account.service, candidate)
+        download_subdl(&account.service, credentials.captcha.as_ref(), candidate)
     }
 }
 
@@ -2263,7 +2360,7 @@ pub async fn scan(
         };
         let mappings = subtitles::language_mappings(&conn).unwrap_or_default();
         let blacklisted = subtitles::blacklist(&conn).unwrap_or_default();
-        let credentials = ProviderCredentials::load_raw(&config);
+        let credentials = ProviderCredentials::load_raw_for(&config, &db);
         let embedded_rows = if credentials.embedded {
             library_root
                 .as_deref()
@@ -2825,7 +2922,7 @@ fn choose_subtitle(
         let settings = subtitles::output_settings(&conn).map_err(subtitle_error)?;
         (job, candidate, settings)
     };
-    let credentials = ProviderCredentials::load_raw(config);
+    let credentials = ProviderCredentials::load_raw_for(config, db);
     let content = cleaned_download(db, &credentials, &candidate)?;
     let filename =
         write_subtitle_beside_video(&job.media, &job.policy, &candidate, &content, &settings)?;
@@ -2872,7 +2969,7 @@ fn preview_subtitle(
         let candidate = require_candidate(&job, candidate_id)?.clone();
         (job, candidate)
     };
-    let credentials = ProviderCredentials::load_raw(state_config);
+    let credentials = ProviderCredentials::load_raw_for(state_config, db);
     let clean = cleaned_download(db, &credentials, &candidate)?;
     let adjusted = match timing.filter(|value| !value.is_null()) {
         Some(value) => soh_core::audio_subtitle_web::adjust_subtitle_timing(&clean, value)
@@ -3458,7 +3555,7 @@ async fn search_action(
                 title_preferences.cutoff,
             )
         };
-        let credentials = ProviderCredentials::load_raw(&config);
+        let credentials = ProviderCredentials::load_raw_for(&config, &db);
         let now = crate::app::now_unix() as f64;
         let skip = backoff_skip(&db, &credentials, &languages, now);
         let mappings = db
@@ -3867,7 +3964,9 @@ mod tests {
             base,
             download_base: None,
         };
-        let rows = search_opensubtitles(&service, &json!({"tmdbId": 10}), "en", "any", false).unwrap();
+        let rows =
+            search_opensubtitles(&service, None, &json!({"tmdbId": 10}), "en", "any", false)
+                .unwrap();
         assert_eq!(rows.len(), 1, "search did not follow the provider redirect: {rows:?}");
         assert_eq!(rows[0]["fileId"], json!(9));
     }

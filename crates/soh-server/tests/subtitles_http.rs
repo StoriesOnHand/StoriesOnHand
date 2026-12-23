@@ -1483,3 +1483,105 @@ async fn processing_settings_store_refresh_libraries_and_libraries_route_reports
     let _ = h;
 }
 
+
+#[tokio::test]
+async fn provider_captcha_challenge_is_solved_and_replayed_with_a_token() {
+    let opensubtitles = json!({
+        "data": [{
+            "attributes": {
+                "language": "en",
+                "foreign_parts_only": false,
+                "feature_details": {"tmdb_id": 10},
+                "files": [{"file_id": 9, "file_name": "Example.Film.Release.en.srt"}],
+                "release": "Example.Film.Release",
+                "hearing_impaired": false,
+                "download_count": 4
+            }
+        }]
+    })
+    .to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let captured = requests.clone();
+    let server = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            let lower = request.to_ascii_lowercase();
+            captured.lock().unwrap().push(request.clone());
+            let (status, body) = if lower.starts_with("post /in.php") {
+                ("200 OK", r#"{"status":1,"request":"task-1"}"#.to_string())
+            } else if lower.starts_with("get /res.php") {
+                ("200 OK", r#"{"status":1,"request":"solved-token"}"#.to_string())
+            } else if lower.starts_with("get /subtitles") {
+                if lower.contains("x-captcha-token: solved-token") {
+                    ("200 OK", opensubtitles.clone())
+                } else {
+                    (
+                        "403 Forbidden",
+                        r#"{"captcha":{"type":"recaptcha","sitekey":"fixture-site-key","pageurl":"https://provider.example/search"}}"#.to_string(),
+                    )
+                }
+            } else {
+                ("404 Not Found", "{}".to_string())
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    // SAFETY: test-only, uniquely named environment variable read by this test.
+    unsafe {
+        std::env::set_var("SOH_TEST_ANTICAPTCHA_KEY", "fixture-solver-key");
+    }
+    let h = harness_with(json!({
+        "services": {"opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")}}
+    }));
+    let solver_url = format!("http://{address}");
+    h.db()
+        .write(|conn| {
+            soh_core::subtitles::save_anti_captcha_settings(
+                conn,
+                &json!({"provider":"2captcha","endpoint":solver_url,"apiKeyEnv":"SOH_TEST_ANTICAPTCHA_KEY"}),
+            )
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+            Ok(())
+        })
+        .unwrap();
+    let (status, scan) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/scan",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan}");
+    assert_eq!(scan["total"], 1, "{scan}");
+    server.join().unwrap();
+    let captured = requests.lock().unwrap();
+    assert_eq!(captured.len(), 4, "{captured:?}");
+    let create = captured
+        .iter()
+        .find(|request| request.to_ascii_lowercase().starts_with("post /in.php"))
+        .expect("solver create request");
+    assert!(create.contains("key=fixture-solver-key"), "{create}");
+    assert!(create.contains("sitekey=fixture-site-key"), "{create}");
+    assert!(create.contains("pageurl=https%3A%2F%2Fprovider.example%2Fsearch"), "{create}");
+    let polled = captured
+        .iter()
+        .any(|request| request.to_ascii_lowercase().starts_with("get /res.php"));
+    assert!(polled, "{captured:?}");
+    let replay = captured
+        .iter()
+        .filter(|request| request.to_ascii_lowercase().starts_with("get /subtitles"))
+        .nth(1)
+        .expect("replayed provider search");
+    assert!(
+        replay.to_ascii_lowercase().contains("x-captcha-token: solved-token"),
+        "{replay}"
+    );
+}

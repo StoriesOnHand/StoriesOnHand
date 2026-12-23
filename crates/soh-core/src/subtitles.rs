@@ -105,6 +105,11 @@ pub struct SubtitlePreferences {
     /// Optional cutoff language: languages ordered after it are not searched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cutoff: Option<String>,
+    /// Opt-in: when no provider candidate reaches `minScore`, generate a
+    /// subtitle from the video's audio track with the configured Whisper
+    /// service or command.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_whisper: bool,
 }
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
@@ -121,6 +126,7 @@ impl Default for SubtitlePreferences {
             min_score: DEFAULT_MIN_SCORE,
             language_mode: default_language_mode(),
             cutoff: None,
+            auto_whisper: false,
         }
     }
 }
@@ -2545,6 +2551,7 @@ mod tests {
             min_score: 20,
             language_mode: "all".into(),
             cutoff: Some("pt-br".into()),
+            auto_whisper: true,
         };
         save_preferences(&db, None, &saved).unwrap();
         assert_eq!(settings(&db, None).unwrap(), saved);

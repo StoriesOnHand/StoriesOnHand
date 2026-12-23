@@ -233,3 +233,179 @@ fn scheduled_list_sync_uses_shared_sync_and_creates_request() {
     db.write(|conn|{soh_core::accounts::ensure_schema(conn,&json!({"username":"owner","display_name":"Owner"})).map_err(|e|soh_core::Error::Invalid(e.message().into()))?;soh_core::library::Library::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))?;conn.execute("CREATE TABLE import_list(id INTEGER PRIMARY KEY,source TEXT NOT NULL,identifier TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'both',owner_id INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,last_sync REAL,last_result TEXT,UNIQUE(source,identifier))",[])?;conn.execute("INSERT INTO import_list(id,source,identifier,name,kind,owner_id) VALUES(1,'tmdb','fixture','Fixture','movie',1)",[])?;Ok(())}).unwrap();
     assert_eq!(tick_once("list-sync",&config,&db).unwrap(),"synced 1 import lists");let result:String=db.read().unwrap().query_row("SELECT last_result FROM import_list WHERE id=1",[],|r|r.get(0)).unwrap();assert!(result.contains("\"ok\":true"),"{result}");let count:i64=db.read().unwrap().query_row("SELECT count(*) FROM request WHERE owner_id=1",[],|r|r.get(0)).unwrap();assert_eq!(count,1);server.join().unwrap();
 }
+
+fn whisper_fixture_media(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: ffmpeg is not installed");
+        return None;
+    }
+    let media = dir.join("Clip.mkv");
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=160x90:r=1:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=420:duration=2",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&media)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    Some(media)
+}
+
+fn whisper_job_fixture(
+    dir: &std::path::Path,
+    media: &std::path::Path,
+) -> (tempfile::TempDir, Config, Db) {
+    let canned = dir.join("canned.srt");
+    std::fs::write(
+        &canned,
+        "1\n00:00:00,000 --> 00:00:01,000\nHello from Whisper\n",
+    )
+    .unwrap();
+    // The fixture server answers the provider search with one release that
+    // cannot reach the configured minimum score.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _ = read_request(&mut stream);
+            let body = r#"{"data":[{"attributes":{"language":"en","files":[{"file_id":9,"file_name":"Other.en.srt"}],"release":"Totally.Different.Release","hearing_impaired":false,"download_count":1}}]}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let config = json!({
+        "services": {
+            "opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}")},
+            "speech": {"command": format!("cat '{}'", canned.display()), "model": "whisper-1"}
+        }
+    });
+    let (dir_guard, config, db) = fixture(config);
+    db.write(|conn| {
+        conn.execute("CREATE TABLE IF NOT EXISTS catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL)", [])?;
+        conn.execute("INSERT OR IGNORE INTO catalog VALUES(10,'Example Film','movie')", [])?;
+        soh_core::subtitles::initialize(conn)
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+        Ok(())
+    })
+    .unwrap();
+    let prefs: soh_core::subtitles::SubtitlePreferences = serde_json::from_value(json!({
+        "enabled": true,
+        "languages": ["en"],
+        "minScore": 80,
+        "autoWhisper": true
+    }))
+    .unwrap();
+    db.write(|conn| {
+        soh_core::subtitles::save_preferences(conn, None, &prefs)
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+        soh_core::subtitles::save_preferences(conn, Some(10), &prefs)
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+        soh_core::subtitles::upsert_job(
+            conn,
+            &soh_core::subtitles::NewSubtitleJob {
+                id: "whisper-job".into(),
+                actor_id: 1,
+                catalog_id: 10,
+                media: media.to_string_lossy().into_owned(),
+                identity: json!({"tmdbId": 10}),
+                policy: soh_core::subtitles::SubtitlePolicy {
+                    language: "en".into(),
+                    hearing: soh_core::subtitles::Hearing::Any,
+                    forced: false,
+                    upgrade: false,
+                    automatic_upgrade: false,
+                },
+                signature: "sig".into(),
+                due: 1.0,
+                updated: 2.0,
+            },
+        )
+        .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+        Ok(())
+    })
+    .unwrap();
+    (dir_guard, config, db)
+}
+
+#[test]
+fn subtitle_worker_auto_whisper_fallback_fills_a_min_score_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(media) = whisper_fixture_media(dir.path()) else {
+        return;
+    };
+    let (_guard, config, db) = whisper_job_fixture(dir.path(), &media);
+    assert_eq!(
+        tick_once("subtitles", &config, &db).unwrap(),
+        "processed 1 subtitle job"
+    );
+    let (state, message): (String, String) = db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT state,message FROM subtitle_job WHERE id='whisper-job'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, "available", "{message}");
+    assert!(message.contains("Whisper"), "{message}");
+    let sidecar = media.with_file_name("Clip.en.srt");
+    let content = std::fs::read_to_string(&sidecar).unwrap();
+    assert!(content.contains("Hello from Whisper"), "{content}");
+}
+
+#[test]
+fn subtitle_worker_whisper_fallback_is_opt_in_and_title_policy_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(media) = whisper_fixture_media(dir.path()) else {
+        return;
+    };
+    let (_guard, config, db) = whisper_job_fixture(dir.path(), &media);
+    // The title overrides the server policy with autoWhisper off.
+    let title_off: soh_core::subtitles::SubtitlePreferences = serde_json::from_value(json!({
+        "enabled": true,
+        "languages": ["en"],
+        "minScore": 80,
+        "autoWhisper": false
+    }))
+    .unwrap();
+    db.write(|conn| {
+        soh_core::subtitles::save_preferences(conn, Some(10), &title_off)
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        tick_once("subtitles", &config, &db).unwrap(),
+        "processed 1 subtitle job"
+    );
+    let (state, message): (String, String) = db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT state,message FROM subtitle_job WHERE id='whisper-job'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, "retrying", "{message}");
+    assert_eq!(message, "No matching subtitles were found");
+    assert!(!media.with_file_name("Clip.en.srt").exists());
+}
