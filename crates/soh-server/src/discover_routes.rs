@@ -1,5 +1,5 @@
 //! Discovery, browsing, calendar, free-catalog and related member routes.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -417,6 +417,65 @@ fn calendar_rows(
     Ok(rows)
 }
 
+/// Which requested/monitored/available titles exist, used to filter the
+/// calendar and label each event with its state.
+struct CalendarSets {
+    requested: HashSet<i64>,
+    monitored: HashSet<i64>,
+    available: HashSet<i64>,
+}
+
+fn calendar_sets(
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    everyone: bool,
+) -> Result<CalendarSets, Response> {
+    let fail = || json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
+    let mut sets = CalendarSets {
+        requested: HashSet::new(),
+        monitored: HashSet::new(),
+        available: HashSet::new(),
+    };
+    if let (Ok(mut stmt), true) = (
+        conn.prepare("SELECT DISTINCT catalog_id FROM request"),
+        everyone,
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, i64>(0)) {
+            sets.requested.extend(rows.flatten());
+        }
+    }
+    if !everyone {
+        if let Ok(mut stmt) = conn.prepare("SELECT DISTINCT catalog_id FROM request WHERE owner_id=?") {
+            if let Ok(rows) = stmt.query_map([user_id], |r| r.get::<_, i64>(0)) {
+                sets.requested.extend(rows.flatten());
+            }
+        }
+    }
+    if let Ok(mut stmt) = conn.prepare("SELECT DISTINCT catalog_id FROM title_monitor") {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, i64>(0)) {
+            sets.monitored.extend(rows.flatten());
+        }
+    }
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT DISTINCT catalog_id FROM acquisition_job WHERE detached=0 AND state='available'")
+    {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, i64>(0)) {
+            sets.available.extend(rows.flatten());
+        }
+    }
+    let _ = fail;
+    Ok(sets)
+}
+
+fn calendar_event_cover(metadata: &Value) -> Value {
+    metadata
+        .get("cover")
+        .or_else(|| metadata.get("poster"))
+        .or_else(|| metadata.get("posterUrl"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 fn calendar_scope(
     conn: &rusqlite::Connection,
     user: &soh_core::auth::User,
@@ -485,9 +544,91 @@ pub async fn calendar(
         let end = soh_core::calendar::add_days(&start, days - 1)
             .ok_or_else(|| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let rows = calendar_rows(&conn, user_id, everyone)?;
+        let sets = calendar_sets(&conn, user_id, everyone)?;
+        // `filter`: tracked (requested or monitored), requested, monitored, or
+        // all. Without it every visible title stays in range, matching the
+        // API contract the iCal feed and older clients rely on.
+        let raw_filter = query.get("filter").map(String::as_str).unwrap_or("");
+        let filter = match raw_filter {
+            "tracked" | "requested" | "monitored" | "all" => raw_filter.to_string(),
+            _ => String::new(),
+        };
+        let keep = |id: i64| match filter.as_str() {
+            "tracked" => sets.requested.contains(&id) || sets.monitored.contains(&id),
+            "requested" => sets.requested.contains(&id),
+            "monitored" => sets.monitored.contains(&id),
+            _ => true,
+        };
+        let mut info: HashMap<i64, (String, Value)> = HashMap::new();
+        let mut kept: Vec<Value> = Vec::new();
+        for row in rows {
+            let id = row.get("catalogId").and_then(Value::as_i64).unwrap_or(0);
+            if let Some(meta) = row.get("metadata").cloned() {
+                let kind = row
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                info.insert(id, (kind, meta));
+            }
+            if keep(id) {
+                kept.push(row);
+            }
+        }
         let today = soh_core::calendar::today_utc();
-        let items = soh_core::calendar::schedule_at(&rows, &start, &end, &kinds, &today);
-        Ok(json!({"start": start, "end": end, "days": days, "items": items}))
+        let mut items = soh_core::calendar::schedule_at(&kept, &start, &end, &kinds, &today);
+        let (window, country) = soh_core::release_dates::policy(&conn);
+        for event in items.iter_mut() {
+            let Some(id) = event.get("catalogId").and_then(Value::as_i64) else {
+                continue;
+            };
+            let Some((kind, metadata)) = info.get(&id) else {
+                continue;
+            };
+            let season = event.get("season").and_then(Value::as_i64);
+            let episode = event.get("episode").and_then(Value::as_i64);
+            let ov = soh_core::release_dates::override_for(&conn, id);
+            let status = soh_core::release_dates::evaluate(
+                metadata,
+                kind,
+                season,
+                episode,
+                &window,
+                &country,
+                ov.as_ref().and_then(|o| o.window.as_deref()),
+                ov.as_ref().and_then(|o| o.date.as_deref()),
+                &today,
+            );
+            let date = event.get("date").and_then(Value::as_str).unwrap_or("");
+            let future = date > today.as_str();
+            let state = if sets.available.contains(&id) {
+                "available"
+            } else if sets.requested.contains(&id) {
+                "requested"
+            } else if sets.monitored.contains(&id) {
+                "monitored"
+            } else if future {
+                "unreleased"
+            } else {
+                "released"
+            };
+            if let Some(object) = event.as_object_mut() {
+                object.insert("state".into(), json!(state));
+                object.insert("status".into(), status.to_json());
+                object.insert("cover".into(), calendar_event_cover(metadata));
+                object.insert("releaseSummary".into(), json!(status.summary()));
+                object.insert("requested".into(), json!(sets.requested.contains(&id)));
+                object.insert("monitored".into(), json!(sets.monitored.contains(&id)));
+            }
+        }
+        Ok(json!({
+            "start": start,
+            "end": end,
+            "days": days,
+            "today": today,
+            "filter": filter,
+            "items": items,
+        }))
     })
     .await
     {

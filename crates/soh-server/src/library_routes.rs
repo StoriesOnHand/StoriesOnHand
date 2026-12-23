@@ -644,14 +644,28 @@ pub async fn detail(
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
         let seasons_missing = matches!(kind.as_str(), "tv" | "anime")
             && item.get("seasonList").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
-        let needs_details = item.get("detailsHydrated").and_then(Value::as_bool) != Some(true) || seasons_missing;
+        let release_missing = kind == "movie"
+            && item.get("releaseDatesCheckedAt").and_then(Value::as_f64).is_none();
+        let needs_details = item.get("detailsHydrated").and_then(Value::as_bool) != Some(true)
+            || seasons_missing
+            || release_missing;
         if needs_details && !tmdb_key.is_empty() && matches!(kind.as_str(), "movie" | "tv" | "anime") {
-            let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+            let catalog = soh_core::catalog::Catalog::new(tmdb_key.clone());
             let hydrated = db.write(|c| Ok(soh_core::catalog_store::hydrate_video(c, identity, &catalog)));
             match hydrated {
                 Ok(Ok(value)) => item = value,
                 Ok(Err(error)) => eprintln!("catalog metadata hydration failed id={identity} reason={error:?}"),
                 Err(_) => eprintln!("catalog metadata hydration write failed id={identity}"),
+            }
+            // A movie that already has full details may still lack release
+            // dates (older hydration); fetch just the dates once.
+            if release_missing && item.get("releaseDatesCheckedAt").and_then(Value::as_f64).is_none() {
+                let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+                let dated = db.write(|c| Ok(soh_core::catalog_store::hydrate_release_dates(c, identity, &catalog)));
+                if let Ok(Ok(Some(metadata))) = dated {
+                    item = metadata;
+                    let _ = db.write(|c| Ok(soh_core::release_dates::refresh_catalog(c, identity)));
+                }
             }
             conn = db.read().map_err(|_| ())?;
         }
@@ -686,12 +700,14 @@ pub async fn detail(
                 .optional().ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok())
         }).unwrap_or(Value::Null);
         let breakdown = soh_core::library_breakdown::breakdown(&conn, identity).ok();
+        let today = soh_core::calendar::today_utc();
+        let release = soh_core::release_dates::detail(&conn, identity, &item, kind, &today);
         Ok(Some(json!({
             "item":item,"audience":audience,"acquisitionPaused":false,"readers":[],"nativeBook":false,
             "metadataUnavailable":false,"watchlisted":watchlisted,"requested":existing.is_some(),"requestId":existing,
             "requestSummary":summary,"requestLanguage":request_language,"languageNames":language_names,
             "seasonSelection":season_selection,"collectionAvailable":collection_available,
-            "breakdown":breakdown
+            "breakdown":breakdown,"release":release
         })))
     }).await {
         Ok(Ok(Some(value))) if value.get("__forbidden") == Some(&Value::Bool(true)) => {

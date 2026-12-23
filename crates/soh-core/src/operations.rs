@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::auth::User;
 
-pub const MISSING: [&str; 8] = [
+pub const MISSING: [&str; 9] = [
     "waiting",
     "failed",
     "blocked",
@@ -20,6 +20,7 @@ pub const MISSING: [&str; 8] = [
     "queued",
     "searching",
     "retrying",
+    "unreleased",
 ];
 pub const SEARCHABLE: [&str; 4] = ["waiting", "failed", "blocked", "paused"];
 pub const KINDS: [&str; 9] = [
@@ -168,10 +169,20 @@ impl<'a> Operations<'a> {
                 continue;
             }
             if start <= total && total < start + size {
-                items.push(row_value(
+                let mut value = row_value(
                     id, catalog_id, &unit_key, &state, &message, &updated, &title, &row_kind,
                     &metadata,
-                ));
+                );
+                if let Some(release) = crate::release_dates::row_release(
+                    self.conn,
+                    catalog_id,
+                    &row_kind,
+                    &unit_key,
+                    &crate::calendar::today_utc(),
+                ) {
+                    value["release"] = release;
+                }
+                items.push(value);
             }
             total += 1;
         }
@@ -404,6 +415,38 @@ impl<'a> Operations<'a> {
         }
         let mut changed = 0;
         for id in selected {
+            // Never queue a search for a title that is not released yet: park
+            // it in `unreleased` with the reason instead.
+            let row: Option<(i64, String, String)> = self
+                .conn
+                .query_row(
+                    "SELECT catalog_id,unit_key,unit FROM acquisition_job WHERE id=?",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some((catalog_id, unit_key, unit_text)) = row {
+                let unit: Value = serde_json::from_str(&unit_text).unwrap_or_else(|_| json!({}));
+                if crate::release_dates::job_gated(self.conn, catalog_id, &unit_key, &unit) {
+                    let status = crate::release_dates::evaluate_job(
+                        self.conn,
+                        catalog_id,
+                        &unit_key,
+                        &unit,
+                        &crate::calendar::today_utc(),
+                    );
+                    if status.blocked() {
+                        self.conn
+                            .execute(
+                                "UPDATE acquisition_job SET state='unreleased',message=?,updated=? WHERE id=? AND client_id IS NULL",
+                                params![status.message(), crate::acquisition::now(), id],
+                            )
+                            .map_err(|e| e.to_string())?;
+                        continue;
+                    }
+                }
+            }
             changed += self.conn.execute("UPDATE acquisition_job SET state='queued',message='Search requested from Wanted',updated=? WHERE id=? AND client_id IS NULL",params![crate::acquisition::now(),id]).map_err(|e|e.to_string())?;
         }
         Ok(changed)
@@ -528,7 +571,7 @@ mod tests {
                (2,'{\"age\":null,\"allowedKinds\":[\"movie\",\"tv\",\"anime\",\"book\",\"audiobook\",\"manga\",\"manhwa\",\"comic\",\"webtoon\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}'),
                (3,'{\"age\":null,\"allowedKinds\":[\"book\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}');
              INSERT INTO catalog VALUES
-               (10,'Dune','movie','{\"kind\":\"movie\",\"title\":\"Dune\",\"year\":2021,\"ref\":\"tmdb:movie:10\",\"cover\":\"dune.jpg\"}'),
+               (10,'Dune','movie','{\"kind\":\"movie\",\"title\":\"Dune\",\"year\":2021,\"ref\":\"tmdb:movie:10\",\"cover\":\"dune.jpg\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2021-10-22\"}}}'),
                (11,'Novel','book','{\"kind\":\"book\",\"title\":\"Novel\",\"ref\":\"openlibrary:book:11\",\"year\":1965}'),
                (12,'Blocked','movie','{\"kind\":\"movie\",\"title\":\"Blocked\",\"ref\":\"tmdb:movie:12\"}');
              INSERT INTO request VALUES(100,2,10),(101,2,11),(102,2,12);",
@@ -556,8 +599,12 @@ mod tests {
         assert_eq!(page["total"], 2);
         assert_eq!(page["perPage"], 1);
         assert_eq!(page["hasMore"], true);
+        let mut first = page["items"][0].clone();
+        assert_eq!(first["release"]["state"], "released");
+        assert_eq!(first["release"]["summary"], "Released 2021-10-22");
+        first.as_object_mut().unwrap().remove("release");
         assert_eq!(
-            page["items"][0],
+            first,
             json!({
                 "jobId":1,"catalogId":10,"title":"Dune","kind":"movie","cover":"dune.jpg",
                 "year":2021,"unit":"S01E02","state":"waiting","message":"No release","updated":"2026-01-03"

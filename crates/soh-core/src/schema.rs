@@ -10,7 +10,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub const LATEST: i64 = 14;
+pub const LATEST: i64 = 15;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS book_position(
@@ -322,7 +322,18 @@ CREATE TABLE IF NOT EXISTS quality_definition(
 );
 "#;
 
-const MIGRATIONS: [&str; 14] = [
+/// Release-date awareness: queryable release fields on `catalog`, per-title
+/// release overrides, and an index for "is this title released yet?".
+const MIGRATION_15: &str = r#"
+CREATE TABLE IF NOT EXISTS catalog_release_override(
+ catalog_id INTEGER PRIMARY KEY REFERENCES catalog(id) ON DELETE CASCADE,
+ window TEXT NOT NULL DEFAULT '',
+ date TEXT,
+ note TEXT NOT NULL DEFAULT '',
+ updated TEXT NOT NULL DEFAULT '');
+"#;
+
+const MIGRATIONS: [&str; 15] = [
     MIGRATION_1,
     MIGRATION_2,
     MIGRATION_3,
@@ -337,6 +348,7 @@ const MIGRATIONS: [&str; 14] = [
     MIGRATION_12,
     crate::profiles::SCHEMA,
     MIGRATION_14,
+    MIGRATION_15,
 ];
 
 /// Return the Python migration version, or zero when it has never been stored.
@@ -450,6 +462,7 @@ pub fn ensure_feature_tables(conn: &Connection) -> rusqlite::Result<()> {
         crate::profiles::SCHEMA,
         crate::release_profiles::SCHEMA,
         crate::calendar::SCHEMA,
+        crate::release_dates::SCHEMA,
         crate::reader_accounts::SCHEMA,
         crate::reading_access::SCHEMA,
         crate::reading_bundle::SCHEMA,
@@ -472,6 +485,10 @@ pub fn ensure_feature_tables(conn: &Connection) -> rusqlite::Result<()> {
     for schema in schemas {
         conn.execute_batch(schema)?;
     }
+    // Release-date columns live on `catalog`, which only exists once the
+    // library feature schema has run; add them here for fresh databases and
+    // for existing ones migrating past 15.
+    crate::release_dates::migrate_columns(conn)?;
     crate::diagnostics::Diagnostics
         .initialize(conn)
         .map_err(|_| rusqlite::Error::InvalidQuery)?;

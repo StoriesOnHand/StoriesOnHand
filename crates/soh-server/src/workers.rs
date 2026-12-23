@@ -350,7 +350,15 @@ async fn worker_loop(
             tracing::warn!(worker=name, %error, "worker status update failed");
         }
         match result {
-            Ok(message) => tracing::debug!(worker=name, result=%message, "worker tick complete"),
+            Ok(message) => {
+                let notable = name == "acquisition"
+                    && !(message.starts_with("idle") || message.starts_with("skipped"));
+                if notable {
+                    tracing::info!(worker=name, result=%message, "worker tick complete");
+                } else {
+                    tracing::debug!(worker=name, result=%message, "worker tick complete");
+                }
+            }
             Err(error) => tracing::warn!(worker=name, %error, "worker tick failed"),
         }
         let _ = renew_lease(&db, name, &owner, lease_seconds);

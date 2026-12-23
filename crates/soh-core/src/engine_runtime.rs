@@ -1281,6 +1281,26 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
     let Some(job) = engine::next_job(conn, &[])? else {
         return Ok(None);
     };
+    // Release-date awareness: a title that has not been released (or has no
+    // confirmed date) must never trigger a provider search or grab.
+    let today = crate::calendar::today_utc();
+    if crate::release_dates::job_gated(conn, job.catalog_id, &job.unit_key, &job.unit) {
+        let status = crate::release_dates::evaluate_job(
+            conn,
+            job.catalog_id,
+            &job.unit_key,
+            &job.unit,
+            &today,
+        );
+        if status.blocked() {
+            set_job(conn, job.id, "unreleased", 0.0, &status.message())?;
+            return Ok(Some(format!(
+                "job {} parked: {}",
+                job.id,
+                status.summary()
+            )));
+        }
+    }
     if !indexer_slot(conn)? {
         return Ok(Some("indexer cooldown; search deferred".into()));
     }
@@ -1758,6 +1778,7 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
             continue;
         }
         let now = crate::acquisition::now();
+        let today = crate::calendar::today_utc();
         conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
         let result = (|| -> Result<usize, String> {
             let mut created_count = 0usize;
@@ -1782,10 +1803,25 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
                 let child_id = if let Some(existing) = existing {
                     existing
                 } else {
+                    // Episodes that have not aired yet start parked so they
+                    // never trigger an early search; reclassify promotes them
+                    // when their air date passes.
+                    let status = crate::release_dates::evaluate_job(
+                        conn,
+                        catalog_id,
+                        &unit_key,
+                        &child_unit,
+                        &today,
+                    );
+                    let (child_state, child_message) = if status.blocked() {
+                        ("unreleased", status.message())
+                    } else {
+                        ("queued", String::new())
+                    };
                     conn.query_row(
-                        "INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,updated,language_key,scope_key)
-                         VALUES(?,?,?,?,?,?,?) RETURNING id",
-                        params![request_id, catalog_id, unit_key, child_unit.to_string(), now, language_key, scope_key],
+                        "INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,updated,language_key,scope_key,state,message)
+                         VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
+                        params![request_id, catalog_id, unit_key, child_unit.to_string(), now, language_key, scope_key, child_state, child_message],
                         |row| row.get(0),
                     )
                     .map_err(|e| e.to_string())?
@@ -1831,6 +1867,116 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
     Ok((!notes.is_empty()).then(|| notes.join("; ")))
 }
 
+/// Release-date maintenance run at the start of every acquisition tick:
+/// 1. refresh stored release fields (throttled) so SQL can sort by date;
+/// 2. fetch missing TMDB release dates for movies that are parked or queued;
+/// 3. reclassify jobs: unreleased titles park, released titles queue.
+/// Returns a note when anything changed.
+fn release_tick(conn: &Connection, config: &Value) -> Result<Option<String>, String> {
+    let mut notes: Vec<String> = Vec::new();
+    let now = now_secs();
+    let last: Option<f64> = conn
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key='release-sync-at'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .and_then(|v| v.parse().ok());
+    if last.is_none_or(|v| now - v >= 300.0) {
+        let _ = conn.execute(
+            "INSERT INTO engine_setting(key,value) VALUES('release-sync-at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [now.to_string()],
+        );
+        let refreshed = crate::release_dates::sync_all(conn)?;
+        if refreshed > 0 {
+            notes.push(format!("{refreshed} release dates refreshed"));
+        }
+    }
+    if let Ok(Some(fetched)) = refresh_movie_release_dates(conn, config) {
+        notes.push(fetched);
+    }
+    let today = crate::calendar::today_utc();
+    let reclass = crate::release_dates::reclassify(conn, &today)?;
+    if !reclass.demoted.is_empty() {
+        notes.push(format!("{} jobs parked for release date", reclass.demoted.len()));
+    }
+    if !reclass.promoted.is_empty() {
+        notes.push(format!("{} jobs released to the queue", reclass.promoted.len()));
+    }
+    Ok((!notes.is_empty()).then(|| notes.join("; ")))
+}
+
+/// Fetch TMDB release dates for a few movies that are waiting on a date and
+/// have never been checked (or were checked over a week ago). Bounded so a
+/// tick never blocks on more than three provider calls.
+fn refresh_movie_release_dates(
+    conn: &Connection,
+    config: &Value,
+) -> Result<Option<String>, String> {
+    let key = config
+        .get("tmdb_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT c.id, c.metadata FROM catalog c
+             JOIN acquisition_job j ON j.catalog_id=c.id
+             WHERE c.kind='movie' AND c.provider='tmdb' AND j.detached=0
+               AND j.state IN ('unreleased','queued','retrying','waiting')
+             ORDER BY c.id LIMIT 40",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(i64, Value)> = stmt
+        .query_map([], |row| {
+            let id: i64 = row.get(0)?;
+            let raw: String = row.get(1)?;
+            Ok((id, serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}))))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    let fresh_cutoff = now_secs() - 7.0 * 86400.0;
+    let candidates: Vec<i64> = rows
+        .into_iter()
+        .filter(|(_, meta)| {
+            let checked = meta
+                .get("releaseDatesCheckedAt")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let has_dates = meta
+                .get("regionalReleaseDates")
+                .and_then(Value::as_object)
+                .is_some_and(|m| !m.is_empty());
+            !has_dates || checked < fresh_cutoff
+        })
+        .map(|(id, _)| id)
+        .take(3)
+        .collect();
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let catalog = crate::catalog::Catalog::new(key);
+    let mut fetched = 0usize;
+    for id in candidates {
+        match crate::catalog_store::hydrate_release_dates(conn, id, &catalog) {
+            Ok(Some(_)) => {
+                let _ = crate::release_dates::refresh_catalog(conn, id);
+                fetched += 1;
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+    }
+    Ok((fetched > 0).then(|| format!("{fetched} movie release dates fetched from TMDB")))
+}
+
 pub fn tick(conn: &Connection, config: &Value) -> Result<String, String> {
     engine::initialize(conn)?;
     if !engine::downloads_enabled(conn)? {
@@ -1843,12 +1989,14 @@ pub fn tick(conn: &Connection, config: &Value) -> Result<String, String> {
     {
         return Ok("skipped: engine disabled".into());
     }
+    let release_message = release_tick(conn, config)?;
     let expansion_message = expand_title_jobs(conn)?;
     let (_polled, poll_message) = poll_active(conn, config)?;
     let upgrade_message = handle_due_upgrade(conn)?;
     let search_message = search_submit(conn, config)?;
     let mut notes: Vec<String> = Vec::new();
     for item in [
+        release_message,
         expansion_message,
         Some(poll_message).filter(|value| !value.is_empty()),
         upgrade_message,

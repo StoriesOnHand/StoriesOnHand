@@ -51,7 +51,7 @@ fn valid_ymd(y: i64, m: i64, d: i64) -> bool {
     d <= max
 }
 
-fn parse_date(value: &str) -> Option<(i64, i64, i64)> {
+pub fn parse_date(value: &str) -> Option<(i64, i64, i64)> {
     let value = value.trim();
     if value.len() < 10 {
         return None;
@@ -67,7 +67,7 @@ fn parse_date(value: &str) -> Option<(i64, i64, i64)> {
     valid_ymd(y, m, d).then_some((y, m, d))
 }
 
-fn format_date(y: i64, m: i64, d: i64) -> String {
+pub fn format_date(y: i64, m: i64, d: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 

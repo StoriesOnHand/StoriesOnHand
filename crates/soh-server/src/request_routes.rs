@@ -228,6 +228,15 @@ fn request_item(
             .cloned()
             .unwrap_or_else(|| json!("Saved to Stories on Hand.")),
     );
+    if let Some(release) = soh_core::release_dates::row_release(
+        conn,
+        catalog_id,
+        &kind,
+        "title",
+        &soh_core::calendar::today_utc(),
+    ) {
+        item.insert("release".into(), release);
+    }
     item.insert("canManage".into(), json!(can_manage));
     item.insert("canOpenFiles".into(), json!(user.is_admin || own));
     item.insert("canDelete".into(), json!(user.is_admin || own));

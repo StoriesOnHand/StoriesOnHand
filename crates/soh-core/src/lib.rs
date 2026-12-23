@@ -38,6 +38,7 @@ pub mod metadata_refresh;
 pub mod external_ids;
 pub mod saved_filters;
 pub mod calendar;
+pub mod release_dates;
 pub mod native_indexers;
 pub mod release_profiles;
 pub mod chapter_scope;

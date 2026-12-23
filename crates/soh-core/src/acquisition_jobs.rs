@@ -653,6 +653,7 @@ pub fn summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value> {
             "failed",
             "uncertain",
             "manual",
+            "unreleased",
             "queued",
             "waiting",
             "expanded",

@@ -14,46 +14,104 @@
   const shift = (iso, days) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const cover = (url, kind) => (typeof url === 'string' && (/^https:\/\//.test(url) || /^\/api\/catalog\/\d+\/cover$/.test(url)))
     ? `<img src="${escape(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : icon(kind === 'anime' ? 'spark' : kind);
-  const statusPill = {downloaded: ['available', 'Downloaded'], released: ['requested', 'Released'], missing: ['downloading', 'Missing'], upcoming: ['requested', 'Upcoming']};
+  const statusPill = {available: ['available', 'Available'], requested: ['requested', 'Requested'], monitored: ['partial', 'Monitored'], unreleased: ['pending', 'Unreleased'], released: ['requested', 'Released'], downloaded: ['available', 'Downloaded'], missing: ['downloading', 'Missing'], upcoming: ['requested', 'Upcoming']};
+  const releaseNote = (release) => (release && release.summary ? `<small class="request-release${release.state === 'released' ? '' : ' release-pending'}">${escape(release.summary)}</small>` : '');
+  const shiftMonth = (iso, delta) => { const d = new Date(iso + 'T12:00:00Z'); const day = Number(iso.slice(8, 10)); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + delta); const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(day, last)); return d.toISOString().slice(0, 10); };
+  const weekStart = (iso) => shift(iso, -new Date(iso + 'T12:00:00Z').getUTCDay());
+  const monthLabel = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
   const pill = (kind, label) => `<span class="cine-pill cine-pill-${kind}"><span class="cine-dot" aria-hidden="true"></span>${escape(label)}</span>`;
   const can = (capability) => typeof canManage === 'function' ? canManage(capability) : !!state.user?.admin;
-  const ui = {calendarStart: null, calendarScope: 'mine', calendarKind: '', wantedTab: 'missing', wantedKind: '', selected: new Set()};
+  const ui = {calendarStart: null, calendarMode: 'month', calendarFilter: 'tracked', calendarScope: 'mine', calendarKind: '', calendarDay: null, wantedTab: 'missing', wantedKind: '', selected: new Set()};
 
   function markReadOnly(section) {
     section.insertAdjacentHTML('afterbegin','<p class="notice">Read-only demo. No lists are synced and no backups are created.</p>');
     section.querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
     section.querySelectorAll('a[download]').forEach(link=>{link.removeAttribute('href');link.setAttribute('aria-disabled','true');});
   }
-  window.addEventListener('storiesonhand:account-changed',()=>{ui.selected.clear();ui.calendarStart=null;ui.calendarScope='mine';ui.calendarKind='';ui.wantedTab='missing';ui.wantedKind='';});
+  window.addEventListener('storiesonhand:account-changed',()=>{ui.selected.clear();ui.calendarStart=null;ui.calendarMode='month';ui.calendarFilter='tracked';ui.calendarScope='mine';ui.calendarKind='';ui.calendarDay=null;ui.wantedTab='missing';ui.wantedKind='';});
 
   /* ---------------- Calendar ---------------- */
+  function calendarEventRow(entry) {
+    const [kind, label] = statusPill[entry.state] || ['requested', entry.state || 'Upcoming'];
+    const secondary = [
+      entry.premiere && entry.season != null ? `Season ${entry.season} premiere` : (entry.unit && !entry.premiere ? entry.unit : ''),
+      entry.episodeTitle,
+      entry.releaseSummary && entry.state !== 'available' ? entry.releaseSummary : '',
+    ].filter(Boolean).join(' · ');
+    return `<button type="button" class="cine-agenda-row" data-title="${Number(entry.catalogId)}"><span class="cine-agenda-cover">${cover(entry.cover, entry.kind)}</span>
+      <span class="cine-agenda-copy"><strong>${escape(entry.title)}</strong><small>${escape(secondary || labels[entry.kind] || '')}</small></span>${pill(kind, label)}</button>`;
+  }
+  function calendarChip(entry) {
+    return `<button type="button" class="cal-chip cal-chip-${escape(entry.state || 'released')}" data-title="${Number(entry.catalogId)}" title="${escape(entry.title)} · ${escape(statusPill[entry.state]?.[1] || entry.state || '')} · ${escape(entry.date || '')}"><span class="cal-chip-dot" aria-hidden="true"></span><span class="cal-chip-text">${escape(entry.title)}</span></button>`;
+  }
   async function calendarView(main, id) {
-    ui.calendarStart = ui.calendarStart || shift(today(), -1);
-    main.innerHTML = intro('Calendar', 'Upcoming and recent episodes and releases from metadata air and release dates, plus an API-key iCal feed at /calendar.ics.') + `
-      <div class="cine-toolbar">
+    ui.calendarStart = ui.calendarStart || today();
+    const mode = ui.calendarMode === 'week' ? 'week' : 'month';
+    const anchor = ui.calendarStart;
+    let start, end;
+    if (mode === 'week') { start = weekStart(anchor); end = shift(start, 6); }
+    else { const first = anchor.slice(0, 8) + '01'; start = shift(first, -new Date(first + 'T12:00:00Z').getUTCDay()); end = shift(start, 41); }
+    const kinds = ['movie', 'tv', 'anime', 'book', 'audiobook', 'manga', 'manhwa', 'comic', 'webtoon'].filter((kind) => availableKinds().includes(kind));
+    main.innerHTML = intro('Calendar', 'Upcoming and recent movie releases and episode air dates from metadata, for the titles you requested or monitor. Month and week views, filterable by media type; an API-key iCal feed is available at /calendar.ics.') + `
+      <div class="cine-toolbar cal-toolbar">
         <div class="cine-segment" role="group" aria-label="Move through dates">
-          <button type="button" data-cal-move="-7" aria-label="Previous week">‹</button><button type="button" data-cal-move="today">Today</button><button type="button" data-cal-move="7" aria-label="Next week">›</button>
+          <button type="button" data-cal-move="prev" aria-label="Previous ${mode}">‹</button><button type="button" data-cal-move="today">Today</button><button type="button" data-cal-move="next" aria-label="Next ${mode}">›</button>
+        </div>
+        <div class="cine-segment" role="group" aria-label="Calendar range">
+          <button type="button" data-cal-mode="month" aria-pressed="${mode === 'month'}">Month</button><button type="button" data-cal-mode="week" aria-pressed="${mode === 'week'}">Week</button>
         </div>
         <span class="cine-toolbar-label" id="cal-range"></span>
-        <label class="cine-inline-select">Type<select id="cal-kind"><option value="">All types</option>${['movie', 'tv', 'anime', 'book', 'audiobook', 'manga', 'manhwa', 'comic', 'webtoon'].filter((kind) => availableKinds().includes(kind)).map((kind) => `<option value="${kind}">${escape(labels[kind])}</option>`).join('')}</select></label>
-        ${can('requests.view') ? `<label class="cine-inline-select">Show<select id="cal-scope"><option value="mine">All titles</option><option value="all">All titles with owner</option></select></label>` : ''}
-      </div><div id="cal-body" class="cine-agenda" aria-live="polite"><div class="skeleton cine-skeleton-row"></div><div class="skeleton cine-skeleton-row"></div></div>`;
+        <label class="cine-inline-select">Type<select id="cal-kind"><option value="">All types</option>${kinds.map((kind) => `<option value="${kind}">${escape(labels[kind])}</option>`).join('')}</select></label>
+        <label class="cine-inline-select">Show<select id="cal-filter">
+          <option value="tracked">Requested &amp; monitored</option>
+          <option value="requested">Requested</option>
+          <option value="monitored">Monitored</option>
+          <option value="all">All titles</option>
+        </select></label>
+        ${can('requests.view') ? `<label class="cine-inline-select">Whose<select id="cal-scope"><option value="mine">My requests</option><option value="all">Everyone</option></select></label>` : ''}
+      </div><div id="cal-body" class="cal-view" aria-live="polite"><div class="skeleton cine-skeleton-row"></div><div class="skeleton cine-skeleton-row"></div></div>`;
     if ($('#cal-scope')) $('#cal-scope').value = ui.calendarScope;
     if ($('#cal-kind')) $('#cal-kind').value = ui.calendarKind;
+    if ($('#cal-filter')) $('#cal-filter').value = ui.calendarFilter;
     try {
-      const query = new URLSearchParams({start: ui.calendarStart, days: '14', scope: ui.calendarScope});
+      const query = new URLSearchParams({start, end, scope: ui.calendarScope});
       if (ui.calendarKind) query.set('kind', ui.calendarKind);
+      if (ui.calendarFilter) query.set('filter', ui.calendarFilter);
+      else query.set('filter', 'all');
       const data = await api('/api/calendar?' + query);
       if (id !== state.renderId) return;
-      $('#cal-range').textContent = `${fmtDay(data.start)} – ${fmtDay(shift(data.start, data.days - 1))}`;
-      const groups = new Map();
-      for (const entry of data.items) { if (!groups.has(entry.date)) groups.set(entry.date, []); groups.get(entry.date).push(entry); }
-      $('#cal-body').innerHTML = groups.size ? [...groups].map(([day, entries]) => `
-        <section class="cine-agenda-day${day === today() ? ' is-today' : ''}"><h2><span>${escape(fmtDay(day))}</span>${day === today() ? '<b>Today</b>' : ''}</h2>
-        ${entries.map((entry) => { const [kind, label] = statusPill[entry.status] || ['requested', entry.status];
-          return `<button type="button" class="cine-agenda-row" data-title="${Number(entry.catalogId)}"><span class="cine-agenda-cover">${cover(entry.cover, entry.kind)}</span>
-            <span class="cine-agenda-copy"><strong>${escape(entry.title)}</strong><small>${escape([entry.label, entry.episodeTitle].filter(Boolean).join(' · '))}</small></span>${pill(kind, label)}</button>`; }).join('')}
-        </section>`).join('') : `<div class="cine-empty"><strong>Nothing scheduled in these two weeks</strong><p>Request a show or film to follow its episodes and releases here. Dates come from TMDB.</p></div>`;
+      $('#cal-range').textContent = mode === 'week' ? `${fmtDay(data.start)} – ${fmtDay(data.end)}` : monthLabel(anchor);
+      const byDay = new Map();
+      ui.calendarEntries = ui.calendarEntries || new Map();
+      for (const entry of data.items) { if (!byDay.has(entry.date)) byDay.set(entry.date, []); byDay.get(entry.date).push(entry); if (!ui.calendarEntries.has(Number(entry.catalogId))) ui.calendarEntries.set(Number(entry.catalogId), entry); }
+      const dayKeys = [...Array(Number(data.days)).keys()].map((i) => shift(data.start, i));
+      const anchorMonth = anchor.slice(0, 7);
+      const firstOfMonth = dayKeys.find((day) => day.slice(0, 7) === anchorMonth) || dayKeys[0];
+      const selectedDay = ui.calendarDay && dayKeys.includes(ui.calendarDay) ? ui.calendarDay
+        : mode === 'week' ? (dayKeys.includes(today()) ? today() : anchor)
+        : (dayKeys.includes(today()) && today().slice(0, 7) === anchorMonth ? today() : firstOfMonth);
+      const weekdayNames = dayKeys.slice(0, 7).map((day) => new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, {weekday: 'short'}));
+      const cells = dayKeys.map((day) => {
+        const entries = byDay.get(day) || [];
+        const limit = mode === 'month' ? 3 : 50;
+        const shown = entries.slice(0, limit);
+        const more = entries.length - shown.length;
+        return `<div class="cal-cell${day === today() ? ' is-today' : ''}${day === selectedDay ? ' is-selected' : ''}${mode === 'month' && day.slice(0, 7) !== anchorMonth ? ' is-outside' : ''}" role="gridcell" tabindex="0" data-cal-day="${day}" aria-label="${escape(fmtDay(day))}: ${entries.length} item${entries.length === 1 ? '' : 's'}">
+          <span class="cal-daynum">${Number(day.slice(8, 10))}${day === today() ? '<em>Today</em>' : ''}</span>
+          <span class="cal-chips">${shown.map(calendarChip).join('')}${more > 0 ? `<span class="cal-more">+${more} more</span>` : ''}</span>
+        </div>`;
+      }).join('');
+      const selectedEntries = byDay.get(selectedDay) || [];
+      $('#cal-body').innerHTML = `
+        <div class="cal-grid cal-grid-${mode}" role="grid" aria-label="Release calendar">
+          ${weekdayNames.map((name) => `<div class="cal-head" role="columnheader">${escape(name)}</div>`).join('')}
+          ${cells}
+        </div>
+        <section class="cal-agenda">
+          <h2><span>${escape(fmtDay(selectedDay))}</span>${selectedDay === today() ? '<b>Today</b>' : ''}</h2>
+          ${selectedEntries.length ? selectedEntries.map(calendarEventRow).join('') : '<p class="subtle">Nothing releases or airs on this day in the current filter. Pick another day or widen the filter.</p>'}
+        </section>
+        ${data.items.length ? '' : '<div class="cine-empty"><strong>Nothing scheduled in this range</strong><p>Request a show or film to follow its episodes and releases here. Dates come from TMDB and the stored catalog metadata.</p></div>'}`;
     } catch (error) { if (id === state.renderId) sectionError($('#cal-body'), error); }
   }
 
@@ -79,8 +137,8 @@
       const rows = data.items.map((row) => `<div class="cine-wanted-row">
           ${manage ? `<input type="checkbox" class="cine-check" data-wanted-job="${Number(row.jobId)}" aria-label="Select ${escape(row.title)}${row.unit ? ' ' + escape(row.unit) : ''}">` : ''}
           <button type="button" class="cine-wanted-main" data-title="${Number(row.catalogId)}"><span class="cine-agenda-cover">${cover(row.cover, row.kind)}</span>
-          <span class="cine-agenda-copy"><strong>${escape(row.title)}${row.unit ? ` <em>${escape(row.unit)}</em>` : ''}</strong><small>${escape(missing ? (row.message || 'Waiting for a matching copy') : `Current ${row.currentQuality || 'quality'} · cutoff ${row.cutoff || 'not set'}${row.cutoffFormatScore ? ' · score ' + row.customFormatScore + ' / ' + row.cutoffFormatScore : ''}`)}</small></span>
-          ${pill(missing ? (row.state === 'failed' || row.state === 'blocked' ? 'failed' : row.state === 'manual' ? 'pending' : 'downloading') : 'partial', missing ? row.state : 'Upgrade possible')}</button>
+          <span class="cine-agenda-copy"><strong>${escape(row.title)}${row.unit ? ` <em>${escape(row.unit)}</em>` : ''}</strong><small>${escape(missing ? (row.message || 'Waiting for a matching copy') : `Current ${row.currentQuality || 'quality'} · cutoff ${row.cutoff || 'not set'}${row.cutoffFormatScore ? ' · score ' + row.customFormatScore + ' / ' + row.cutoffFormatScore : ''}`)}</small>${missing ? releaseNote(row.release) : ''}</span>
+          ${pill(missing ? (row.state === 'unreleased' ? 'pending' : row.state === 'failed' || row.state === 'blocked' ? 'failed' : row.state === 'manual' ? 'pending' : 'downloading') : 'partial', missing ? (requestStates[row.state] || row.state) : 'Upgrade possible')}</button>
           ${missing && state.user?.admin ? `<button type="button" class="secondary cine-row-action" data-manual-import="${Number(row.jobId)}" data-manual-label="${escape(row.title + (row.unit ? ' ' + row.unit : ''))}">Import file…</button>` : ''}</div>`).join('');
       if (!append) $('#wanted-list').innerHTML = rows || `<div class="cine-empty"><strong>${missing ? 'Nothing missing' : 'Every copy meets its cutoff'}</strong><p>${missing ? 'All requested items have a copy, or are waiting for future episodes.' : 'Cutoffs apply to activated guide profiles with upgrades enabled.'}</p></div>`;
       else $('#wanted-list').insertAdjacentHTML('beforeend', rows);
@@ -214,8 +272,25 @@
   new MutationObserver(railLinks).observe($('#sidebar'), {childList: true});
 
   document.addEventListener('click', async (event) => {
+    const modeButton = event.target.closest('[data-cal-mode]');
+    if (modeButton) { ui.calendarMode = modeButton.dataset.calMode; ui.calendarDay = null; render(); return; }
     const move = event.target.closest('[data-cal-move]');
-    if (move) { ui.calendarStart = move.dataset.calMove === 'today' ? shift(today(), -1) : shift(ui.calendarStart, Number(move.dataset.calMove)); render(); return; }
+    if (move) {
+      if (move.dataset.calMove === 'today') ui.calendarStart = today();
+      else if (ui.calendarMode === 'week') ui.calendarStart = shift(ui.calendarStart, move.dataset.calMove === 'prev' ? -7 : 7);
+      else ui.calendarStart = shiftMonth(ui.calendarStart, move.dataset.calMove === 'prev' ? -1 : 1);
+      ui.calendarDay = null; render(); return;
+    }
+    const calTitle = event.target.closest('.cal-chip[data-title], .cine-agenda-row[data-title]');
+    if (calTitle) {
+      const calendarId = Number(calTitle.dataset.title);
+      const entry = ui.calendarEntries?.get(calendarId) || {};
+      if (state.cards && !state.cards.has(calendarId)) state.cards.set(calendarId, {catalogId: calendarId, kind: entry.kind || '', title: entry.title || '', cover: entry.cover || '', year: entry.year || ''});
+      showDetails(calendarId);
+      return;
+    }
+    const dayCell = event.target.closest('[data-cal-day]');
+    if (dayCell && !event.target.closest('.cal-chip')) { ui.calendarDay = dayCell.dataset.calDay; render(); return; }
     const tab = event.target.closest('[data-wanted-tab]');
     if (tab) { ui.wantedTab = tab.dataset.wantedTab; render(); return; }
     if (event.target.closest('[data-wanted-more]')) { ui.wantedPage++; wantedView($('#main'), state.renderId, true); return; }
@@ -275,7 +350,8 @@
   });
   document.addEventListener('change', (event) => {
     if (event.target.id === 'cal-scope') { ui.calendarScope = event.target.value; render(); }
-    if (event.target.id === 'cal-kind') { ui.calendarKind = event.target.value; render(); }
+    else if (event.target.id === 'cal-kind') { ui.calendarKind = event.target.value; render(); }
+    else if (event.target.id === 'cal-filter') { ui.calendarFilter = event.target.value; render(); }
     else if (event.target.id === 'wanted-kind') { ui.wantedKind = event.target.value; render(); }
     else if (event.target.matches('[data-wanted-job]')) {
       const identity = Number(event.target.dataset.wantedJob);

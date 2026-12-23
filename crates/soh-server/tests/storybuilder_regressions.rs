@@ -336,8 +336,8 @@ async fn tv_title_job_expands_into_episode_jobs_and_summarizes() {
                 "providerId": "30", "ref": "tmdb:tv:30", "authors": [],
                 "status": "Ended", "seasonList": [
                     {"number": 0, "name": "Specials", "episodeCount": 1},
-                    {"number": 1, "name": "Season 1", "episodeCount": 2},
-                    {"number": 2, "name": "Season 2", "episodeCount": 1}
+                    {"number": 1, "name": "Season 1", "episodeCount": 2, "airDate": "2020-01-01"},
+                    {"number": 2, "name": "Season 2", "episodeCount": 1, "airDate": "2021-01-01"}
                 ]
             }),
         );
@@ -352,8 +352,8 @@ async fn tv_title_job_expands_into_episode_jobs_and_summarizes() {
                 "providerId": "31", "ref": "tmdb:anime:31", "authors": [],
                 "seasonList": [
                     {"number": 0, "name": "Specials", "episodeCount": 1},
-                    {"number": 1, "name": "Season 1", "episodeCount": 2},
-                    {"number": 2, "name": "Season 2", "episodeCount": 1}
+                    {"number": 1, "name": "Season 1", "episodeCount": 2, "airDate": "2020-01-01"},
+                    {"number": 2, "name": "Season 2", "episodeCount": 1, "airDate": "2021-01-01"}
                 ]
             }),
         );

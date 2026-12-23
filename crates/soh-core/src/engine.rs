@@ -297,6 +297,29 @@ pub fn enqueue(
             )
             .map_err(|e| e.to_string())?;
         }
+        // A new job for an unreleased or undated title is parked immediately:
+        // it must never reach a provider search until its release date passes.
+        if created {
+            let unit_value: Value =
+                serde_json::from_str(&unit_text).unwrap_or_else(|_| json!({}));
+            if crate::release_dates::job_gated(conn, catalog_id, &unit_key, &unit_value) {
+                let today = crate::calendar::today_utc();
+                let status = crate::release_dates::evaluate_job(
+                    conn,
+                    catalog_id,
+                    &unit_key,
+                    &unit_value,
+                    &today,
+                );
+                if status.blocked() {
+                    conn.execute(
+                        "UPDATE acquisition_job SET state='unreleased',message=?,updated=? WHERE id=?",
+                        params![status.message(), crate::acquisition::now(), identity],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
         conn.execute(
             "INSERT INTO saved_request_start(request_id,manual,pending) VALUES(?,?,0)
              ON CONFLICT(request_id) DO UPDATE SET manual=excluded.manual,pending=0",
@@ -721,7 +744,7 @@ mod tests {
             "PRAGMA foreign_keys=ON;
              CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL DEFAULT '{}');
              CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE);
-             INSERT INTO catalog VALUES(1,'Film','movie','{}'),(2,'Show','tv','{}');
+             INSERT INTO catalog VALUES(1,'Film','movie','{\"kind\":\"movie\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2020-01-01\"}}}'),(2,'Show','tv','{\"kind\":\"tv\",\"seasonList\":[{\"number\":1,\"episodeCount\":1,\"airDate\":\"2020-01-01\"}]}');
              INSERT INTO request VALUES(10,5,1),(11,6,1),(12,5,2);",
         ).unwrap();
         initialize(&conn).unwrap();

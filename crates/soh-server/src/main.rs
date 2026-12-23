@@ -166,6 +166,32 @@ async fn run() -> Result<(), String> {
             db_path.display()
         ));
     }
+    if version < soh_core::schema::LATEST {
+        version = db
+            .write(|conn| {
+                soh_core::schema::initialize_full(conn).map_err(soh_core::Error::from)
+            })
+            .map_err(|e| e.to_string())?;
+        tracing::info!(schema_version = version, "migrated existing database");
+    }
+    if let Ok((refreshed, parked, promoted)) = db.write(|conn| {
+        let refreshed = soh_core::release_dates::sync_all(conn)
+            .map_err(soh_core::Error::Invalid)?;
+        let reclass = soh_core::release_dates::reclassify(conn, &soh_core::calendar::today_utc())
+            .map_err(soh_core::Error::Invalid)?;
+        Ok((
+            refreshed,
+            reclass.demoted.len(),
+            reclass.promoted.len(),
+        ))
+    }) {
+        tracing::info!(
+            release_rows_refreshed = refreshed,
+            jobs_parked_unreleased = parked,
+            jobs_promoted_released = promoted,
+            "release-date awareness applied"
+        );
+    }
     let tables = db.table_names().map_err(|e| e.to_string())?;
     tracing::info!(schema_version = version, tables = tables.len(), "database opened");
     if let Ok(retired) = db.write(|conn| {

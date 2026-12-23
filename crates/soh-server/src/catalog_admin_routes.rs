@@ -624,3 +624,93 @@ pub async fn chapters(
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     }).await
 }
+
+/// `POST /api/admin/catalog/{identity}/release-override`.
+/// Per-title release timing override: an explicit date, or a different
+/// minimum-availability window (`announced` | `cinema` | `home`). Sending
+/// `{"clear": true}` removes the override.
+pub async fn release_override(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            soh_core::release_dates::save_override(conn, identity, &body)
+                .map_err(soh_core::error::Error::Invalid)
+        });
+        match result {
+            Ok(value) => Json(value).into_response(),
+            Err(soh_core::error::Error::Invalid(message)) => {
+                json_error(StatusCode::BAD_REQUEST, &message)
+            }
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/releases/audit`. Reports how many `available` jobs belong
+/// to titles that are actually unreleased, plus every job parked on a date.
+pub async fn release_audit(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let today = soh_core::calendar::today_utc();
+        let audit = soh_core::release_dates::audit(&conn, &today);
+        let (window, country) = soh_core::release_dates::policy(&conn);
+        Json(json!({"audit": audit, "minimumAvailability": window, "country": country})).into_response()
+    })
+    .await
+}
+
+/// `POST /api/admin/releases/sync`. Recomputes stored release fields for every
+/// title and reclassifies queued/parked jobs against the current date.
+pub async fn release_sync(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            let today = soh_core::calendar::today_utc();
+            let refreshed = soh_core::release_dates::sync_all(conn)
+                .map_err(soh_core::error::Error::Invalid)?;
+            let reclass = soh_core::release_dates::reclassify(conn, &today)
+                .map_err(soh_core::error::Error::Invalid)?;
+            Ok((refreshed, reclass))
+        });
+        match result {
+            Ok((refreshed, reclass)) => Json(json!({
+                "refreshed": refreshed,
+                "parked": reclass.demoted.len(),
+                "promoted": reclass.promoted.len(),
+                "message": format!("Refreshed {refreshed} release dates; {} jobs parked, {} released.", reclass.demoted.len(), reclass.promoted.len()),
+            }))
+            .into_response(),
+            Err(soh_core::error::Error::Invalid(message)) => {
+                json_error(StatusCode::BAD_REQUEST, &message)
+            }
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}

@@ -39,3 +39,17 @@
 
 .request-transfer { display: grid; gap: .3rem; margin-block: .45rem; max-width: 32rem; }
 .request-transfer progress { width: 100%; height: .45rem; accent-color: #91b7ff; }
+
+/* Release dates: title details, requests and wanted rows */
+.detail-release{grid-column:1/-1;margin:0 0 18px;padding:14px 16px;border-radius:14px;border:1px solid #ffffff14;background:#ffffff08}
+.detail-release h3{margin:0 0 8px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#ffffff80}
+.detail-release-status{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 10px;font-size:14px;color:#fff}
+.detail-release-override strong{color:#fff}
+.detail-release-dates{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}
+.detail-release-dates li{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:#ffffffb3;padding:4px 0;border-bottom:1px solid #ffffff0f}
+.detail-release-dates li strong{color:#fff;font-weight:600}
+.detail-release p{margin:4px 0}
+.request-release{display:block;font-size:12px;color:#7dd3fc}
+.request-release.release-pending{color:#fcd34d}
+.release-override{display:grid;gap:10px}
+.release-override form{display:grid;gap:12px}

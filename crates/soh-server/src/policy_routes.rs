@@ -280,6 +280,10 @@ pub async fn save_movie_window(
                 )
                 .map_err(Error::Database)?;
                 let _ = soh_core::release_timing::wake_waiters(conn, Some("window"), None);
+                // Apply the new minimum availability right away: titles that
+                // are now eligible queue up, others park until their date.
+                let _ = soh_core::release_dates::sync_all(conn);
+                let _ = soh_core::release_dates::reclassify(conn, &soh_core::calendar::today_utc());
             }
             Ok(())
         });

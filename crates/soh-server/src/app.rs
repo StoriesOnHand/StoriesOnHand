@@ -909,6 +909,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::catalog_admin_routes::resume_acquisition),
         )
         .route(
+            "/api/admin/catalog/{identity}/release-override",
+            axum::routing::post(crate::catalog_admin_routes::release_override),
+        )
+        .route(
+            "/api/admin/releases/audit",
+            get(crate::catalog_admin_routes::release_audit),
+        )
+        .route(
+            "/api/admin/releases/sync",
+            axum::routing::post(crate::catalog_admin_routes::release_sync),
+        )
+        .route(
             "/api/admin/library/video-policy",
             get(crate::catalog_admin_routes::video_policy_get)
                 .post(crate::catalog_admin_routes::video_policy_save),

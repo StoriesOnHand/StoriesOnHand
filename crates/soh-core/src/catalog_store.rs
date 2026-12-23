@@ -46,9 +46,13 @@ pub fn store_item(conn: &Connection, item: &mut Value) -> Result<i64, rusqlite::
         params![kind, provider, provider_id],
         |row| row.get(0),
     )?;
-    if let Some(object) = item.as_object_mut() {
+    let id = if let Some(object) = item.as_object_mut() {
         object.insert("catalogId".into(), serde_json::json!(id));
-    }
+        id
+    } else {
+        id
+    };
+    let _ = crate::release_dates::refresh_catalog(conn, id);
     Ok(id)
 }
 
@@ -158,6 +162,64 @@ mod tests {
         assert_eq!(meta["year"], "2024");
         assert_eq!(meta["title"], "A2");
     }
+}
+
+/// Refresh the stored release-date fields of a title without re-saving the
+/// rest of its metadata. Used by the acquisition loop and the detail route so
+/// an undated movie gets a chance to be classified instead of being parked
+/// forever. Stamps `releaseDatesCheckedAt` even when TMDB has no dates.
+pub fn hydrate_release_dates(
+    conn: &Connection,
+    catalog_id: i64,
+    catalog: &crate::catalog::Catalog,
+) -> Result<Option<Value>, crate::catalog::CatalogError> {
+    let row: Option<(String, String, String, String)> = conn
+        .query_row(
+            "SELECT kind, provider, provider_id, metadata FROM catalog WHERE id=?",
+            params![catalog_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|_| crate::catalog::CatalogError::InvalidResponse)?;
+    let Some((kind, provider, provider_id, raw)) = row else {
+        return Ok(None);
+    };
+    if provider != "tmdb" || !matches!(kind.as_str(), "movie" | "tv" | "anime") {
+        return Ok(None);
+    }
+    let Ok(identity) = provider_id.parse::<i64>() else {
+        return Ok(None);
+    };
+    let media = if kind == "movie" { "movie" } else { "tv" };
+    let mut metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+    let Some(detail) = catalog.video_detail(media, identity)? else {
+        return Ok(None);
+    };
+    if let Some(object) = metadata.as_object_mut() {
+        for key in [
+            "regionalReleaseDates",
+            "releaseDatesCheckedAt",
+            "releaseYears",
+            "originalYear",
+        ] {
+            if let Some(value) = detail.get(key) {
+                object.insert(key.into(), value.clone());
+            }
+        }
+        object.insert(
+            "releaseDatesCheckedAt".into(),
+            json!(std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64()),
+        );
+    }
+    conn.execute(
+        "UPDATE catalog SET metadata=? WHERE id=?",
+        params![metadata.to_string(), catalog_id],
+    )
+    .map_err(|_| crate::catalog::CatalogError::InvalidResponse)?;
+    Ok(Some(metadata))
 }
 
 /// Enrich a stored TMDB video title with full provider details the first time

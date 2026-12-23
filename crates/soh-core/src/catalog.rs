@@ -476,6 +476,17 @@ impl Catalog {
             map.insert("usRatings".into(), json!(us_ratings));
             map.insert("usRatingChecked".into(), json!(true));
             map.insert("usRatingCheckedAt".into(), json!(now_secs()));
+            // Movie release dates are the backbone of release-date awareness:
+            // acquisition gates on them and the release calendar reads them.
+            if media == "movie" {
+                if let Some(results) = row.pointer("/release_dates/results") {
+                    let dates = crate::movie_availability::regional_dates(results);
+                    if dates.as_object().is_some_and(|windows| !windows.is_empty()) {
+                        map.insert("regionalReleaseDates".into(), dates);
+                        map.insert("releaseDatesCheckedAt".into(), json!(now_secs()));
+                    }
+                }
+            }
         }
         let item = tmdb_fields(&item, &row, true);
         Ok(Some(item))

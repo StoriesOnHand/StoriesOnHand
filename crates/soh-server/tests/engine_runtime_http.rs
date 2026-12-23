@@ -86,7 +86,7 @@ fn fixture(stage: Arc<AtomicUsize>, completed: String, failed: bool) -> String {
 
 fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER); INSERT INTO catalog VALUES(1,'movie','Example Movie','{\"year\":2020,\"destination\":\"Movies\",\"_quality\":{\"preferredResolution\":1080,\"allowedResolutions\":[1080],\"targetSizeGB\":[0.1,1.0]}}'); INSERT INTO request VALUES(1,1);").unwrap();
+    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER); INSERT INTO catalog VALUES(1,'movie','Example Movie','{\"year\":2020,\"destination\":\"Movies\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2020-01-01\"}},\"_quality\":{\"preferredResolution\":1080,\"allowedResolutions\":[1080],\"targetSizeGB\":[0.1,1.0]}}'); INSERT INTO request VALUES(1,1);").unwrap();
     soh_core::engine::initialize(&db).unwrap();
     soh_core::engine::set_downloads_enabled(&db, true).unwrap();
     db.execute("INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,updated) VALUES(1,1,'title','{}','0')", []).unwrap();
@@ -183,7 +183,7 @@ fn scheduled_upgrade_finds_better_copy_replaces_owned_file_and_settles() {
     db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
     db.execute(
         "INSERT INTO catalog VALUES(1,'movie','Example Movie',?)",
-        [json!({"year":2020,"destination":"Movies","_quality":definition}).to_string()],
+        [json!({"year":2020,"destination":"Movies","regionalReleaseDates":{"US":{"cinema":"2020-01-01"}},"_quality":definition}).to_string()],
     )
     .unwrap();
     db.execute_batch("INSERT INTO request VALUES(1,1);").unwrap();
@@ -553,4 +553,92 @@ fn completed_import_applies_ownership_and_records_failure_notices() {
             "{imported}"
         );
     }
+}
+
+#[test]
+fn future_release_is_never_searched_until_the_date_passes() {
+    let _guard = test_lock();
+    let searches = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let counter = searches.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming().take(20) {
+            let mut stream = stream.unwrap();
+            let request = read_request(&mut stream);
+            let first = request.lines().next().unwrap_or("");
+            let (status, headers, body) = if first.contains("/api/v1/search") {
+                counter.fetch_add(1, Ordering::SeqCst);
+                (
+                    "200 OK",
+                    "Content-Type: application/json\r\n",
+                    "[]".to_string(),
+                )
+            } else {
+                ("404 Not Found", "", String::new())
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let today = soh_core::calendar::today_utc();
+    let future = soh_core::calendar::add_days(&today, 40).unwrap();
+    let past = soh_core::calendar::add_days(&today, -1).unwrap();
+    let db = database();
+    let metadata = |date: &str| {
+        json!({
+            "year": 2027, "destination": "Movies", "title": "Future Movie",
+            "regionalReleaseDates": {"US": {"cinema": date}},
+            "_quality": {"preferredResolution": 1080, "allowedResolutions": [1080], "targetSizeGB": [0.1, 1.0]}
+        })
+        .to_string()
+    };
+    db.execute(
+        "UPDATE catalog SET metadata=? WHERE id=1",
+        [metadata(&future)],
+    )
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("library");
+    std::fs::create_dir_all(library.join("movies")).unwrap();
+    let config = json!({
+        "engine": {"configured": true, "import_mode": "shared-library", "library_root": library, "library_write_roots": [library]},
+        "indexer_connector": {"url": base, "api_key": "secret"}
+    });
+
+    let first = soh_core::engine_runtime::tick(&db, &config).unwrap();
+    println!("RELEASE GATE PROOF: tick 1 with release date {future}: {first}; prowlarr search requests = {}", searches.load(Ordering::SeqCst));
+    assert!(first.contains("parked"), "{first}");
+    assert_eq!(searches.load(Ordering::SeqCst), 0, "no provider search for an unreleased title");
+    let (state, message): (String, String) = db
+        .query_row("SELECT state,message FROM acquisition_job WHERE id=1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(state, "unreleased");
+    assert!(message.contains("Not released yet"), "{message}");
+    assert!(message.contains(&future), "{message}");
+    let releases: i64 = db
+        .query_row("SELECT count(*) FROM acquisition_release", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(releases, 0, "nothing was grabbed");
+
+    // Once the release date passes the job is promoted and searched normally.
+    db.execute(
+        "UPDATE catalog SET metadata=? WHERE id=1",
+        [metadata(&past)],
+    )
+    .unwrap();
+    let second = soh_core::engine_runtime::tick(&db, &config).unwrap();
+    println!("RELEASE GATE PROOF: tick 2 with release date {past}: {second}; prowlarr search requests = {}", searches.load(Ordering::SeqCst));
+    assert!(second.contains("released"), "{second}");
+    assert!(searches.load(Ordering::SeqCst) >= 1, "search ran after release");
+    let state: String = db
+        .query_row("SELECT state FROM acquisition_job WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    assert_ne!(state, "unreleased", "job left the release gate: {state}");
 }
