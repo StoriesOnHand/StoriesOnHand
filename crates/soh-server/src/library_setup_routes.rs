@@ -68,7 +68,32 @@ fn setup_error(error: LibrarySetupError) -> Response {
 }
 
 fn initialize_setup_plans(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch("CREATE TABLE IF NOT EXISTS library_setup_plan(id TEXT PRIMARY KEY,actor_id INTEGER NOT NULL,items TEXT NOT NULL,expires REAL NOT NULL,state TEXT NOT NULL);")
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS library_setup_plan(id TEXT PRIMARY KEY,actor_id INTEGER NOT NULL,items TEXT NOT NULL,expires REAL NOT NULL,state TEXT NOT NULL);")?;
+    // The Python implementation created this table as (id, actor_id, payload, expires). CREATE TABLE
+    // IF NOT EXISTS leaves that legacy shape in place, and the INSERT below then fails on missing
+    // columns (preview/apply return 500). Rebuild the table once, carrying any rows across.
+    let (has_payload, has_items) = {
+        let mut stmt = conn.prepare("PRAGMA table_info(library_setup_plan)")?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        (
+            names.iter().any(|name| name == "payload"),
+            names.iter().any(|name| name == "items"),
+        )
+    };
+    if has_payload && !has_items {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE library_setup_plan RENAME TO library_setup_plan_legacy;
+             CREATE TABLE library_setup_plan(id TEXT PRIMARY KEY,actor_id INTEGER NOT NULL,items TEXT NOT NULL,expires REAL NOT NULL,state TEXT NOT NULL);
+             INSERT INTO library_setup_plan(id,actor_id,items,expires,state)
+               SELECT id,actor_id,payload,expires,'preview' FROM library_setup_plan_legacy;
+             DROP TABLE library_setup_plan_legacy;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
 }
 
 fn bulk_error(error: soh_core::bulk_files::BulkFilesError) -> Response {
