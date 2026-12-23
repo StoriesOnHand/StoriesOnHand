@@ -514,7 +514,13 @@ pub async fn list(
             );
         }
     };
-    let all = query.get("scope").is_some_and(|value| value == "all") || owner.is_some();
+    // Administrators default to every user's requests, matching the Requests
+    // page; `scope=mine` narrows to their own list.
+    let all = match query.get("scope").map(String::as_str) {
+        Some("mine") => false,
+        Some("all") => true,
+        _ => owner.is_some() || user.is_admin,
+    };
     let page = query
         .get("page")
         .and_then(|value| value.parse::<i64>().ok())
