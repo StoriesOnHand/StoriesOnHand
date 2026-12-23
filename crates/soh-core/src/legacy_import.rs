@@ -207,19 +207,122 @@ fn run_connection(connections: &mut ConnectionSettings, plan: Plan, applied: boo
         return finish("skipped", reason.clone(), fields, &plan.notes);
     }
 
+    // Candidate addresses: the configured address first (when present), then
+    // addresses named in the old stack.
+    let mut urls: Vec<String> = Vec::new();
+    if !need_url {
+        urls.push(cur_url.clone());
+    }
+    for hint in &plan.url_hints {
+        let trimmed = hint.trim().trim_end_matches('/').to_string();
+        if !trimmed.is_empty() && !urls.contains(&trimmed) {
+            urls.push(trimmed);
+        }
+    }
+
     if !need_url && !need_credential && !need_username {
-        if plan.source.is_empty() && plan.notes.is_empty() {
-            fields.push(field("legacy", "not_found", "No legacy source files were found for this connection."));
+        if plan.source.is_empty() {
+            fields.push(field(
+                "legacy",
+                "not_found",
+                "No legacy source file was found for this connection; existing values were kept.",
+            ));
         } else {
             fields.push(field(
                 "legacy",
                 "unchanged",
-                format!("Old-stack source {} found; nothing needed.", if plan.source.is_empty() { "n/a" } else { &plan.source }),
+                format!("Old-stack source {} found; nothing needed.", plan.source),
+            ));
+        }
+        if !applied {
+            return finish(
+                "unchanged",
+                "Already configured in Stories on Hand; your existing values were kept.".to_string(),
+                fields,
+                &plan.notes,
+            );
+        }
+        // Configured already: verify the saved connection. A saved value that
+        // no longer works (for example after the service's password changed)
+        // is repaired from the old stack when it holds a working credential;
+        // working user edits are left untouched.
+        if connections.test(plan.id, &json!({})).is_ok() {
+            return finish(
+                "unchanged",
+                "Already configured and verified in Stories on Hand; your existing values were kept.".to_string(),
+                fields,
+                &plan.notes,
+            );
+        }
+        let credential_detail = plan
+            .credential_source
+            .clone()
+            .unwrap_or_else(|| plan.source.clone());
+        let Some(legacy_credential) = plan.credential.clone() else {
+            fields.push(field(
+                "verification",
+                "failed",
+                "The saved connection did not verify just now, and the old stack has no credential to repair it with. Nothing was changed.",
+            ));
+            return finish(
+                "unchanged",
+                "The saved connection could not be verified; nothing was changed.".to_string(),
+                fields,
+                &plan.notes,
+            );
+        };
+        let mut repaired_at: Option<String> = None;
+        for url in &urls {
+            let mut body = Map::new();
+            body.insert("url".into(), json!(url));
+            body.insert("credential".into(), json!(legacy_credential));
+            if need_username {
+                if let Some(username) = &plan.username {
+                    body.insert("username".into(), json!(username));
+                }
+            }
+            if connections.save(plan.id, &Value::Object(body)).is_ok() {
+                repaired_at = Some(url.clone());
+                break;
+            }
+        }
+        let Some(repaired_at) = repaired_at else {
+            fields.push(field(
+                plan.secret_field,
+                "failed",
+                "The saved value did not verify and the legacy credential did not verify either; nothing was changed.",
+            ));
+            return finish(
+                "failed",
+                "The saved connection could not be verified and the legacy credential did not work either; nothing was changed."
+                    .to_string(),
+                fields,
+                &plan.notes,
+            );
+        };
+        // Replace the "kept" rows for the repaired credential with the import outcome.
+        let secret_name = plan.secret_field;
+        fields.retain(|row| row.get("field").and_then(Value::as_str) != Some(secret_name));
+        fields.push(field(
+            secret_name,
+            "imported",
+            format!(
+                "The previously saved value did not verify; the legacy credential from {} verified and was saved.",
+                credential_detail
+            ),
+        ));
+        if repaired_at != cur_url {
+            fields.retain(|row| row.get("field").and_then(Value::as_str) != Some("url"));
+            fields.push(field(
+                "url",
+                "imported",
+                format!("Saved address did not verify; the legacy address {repaired_at} verified and was saved."),
             ));
         }
         return finish(
-            "unchanged",
-            "Already configured in Stories on Hand; your existing values were kept.".to_string(),
+            "imported",
+            "Repaired from the old stack: the saved credential failed verification and the legacy one works."
+                .to_string(),
             fields,
             &plan.notes,
         );
@@ -254,19 +357,6 @@ fn run_connection(connections: &mut ConnectionSettings, plan: Plan, applied: boo
             fields,
             &plan.notes,
         );
-    }
-
-    // Candidate addresses: the configured address first (when present), then
-    // addresses named in the old stack.
-    let mut urls: Vec<String> = Vec::new();
-    if !need_url {
-        urls.push(cur_url.clone());
-    }
-    for hint in &plan.url_hints {
-        let trimmed = hint.trim().trim_end_matches('/').to_string();
-        if !trimmed.is_empty() && !urls.contains(&trimmed) {
-            urls.push(trimmed);
-        }
     }
 
     let credential_detail = plan
@@ -1438,6 +1528,101 @@ mod tests {
         }));
         assert_eq!(fs::read(f.dir.path().join("connections.enc")).unwrap(), stored);
         assert_eq!(second.current("prowlarr").unwrap()["api_key"], json!("prowlarr-key-1234567890abcdef"));
+    }
+
+    #[test]
+    fn apply_repairs_a_stale_saved_credential_but_keeps_working_edits() {
+        use std::sync::{Arc, Mutex};
+        let accepted = Arc::new(Mutex::new("working-key-one".to_string()));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server_accepted = accepted.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let request = String::from_utf8_lossy(&buf);
+                let expected = server_accepted.lock().unwrap().clone();
+                let (status, body) = if request.starts_with("GET /api/v1/system/status")
+                    && request
+                        .to_ascii_lowercase()
+                        .contains(&format!("x-api-key: {}", expected.to_ascii_lowercase()))
+                {
+                    ("200 OK", "{\"version\":\"1.20.0\"}")
+                } else {
+                    ("401 Unauthorized", "{}")
+                };
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                );
+            }
+        });
+        let f = Fixture::new();
+        let write_key = |key: &str| {
+            f.write(
+                "prowlarr/config.xml",
+                &format!("<Config><Port>9696</Port><ApiKey>{key}</ApiKey></Config>"),
+            );
+        };
+        write_key("working-key-one");
+        let db = Sqlite::open(f.root.join("prowlarr").join("prowlarr.db")).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TABLE Applications(Id INTEGER PRIMARY KEY, Name TEXT, Settings TEXT);\n             INSERT INTO Applications VALUES(1,'Sonarr','{{\"prowlarrUrl\":\"{base}\"}}');"
+        ))
+        .unwrap();
+        let mut settings = f.settings();
+        let report = apply(&config(), &mut settings, &f.root);
+        assert_eq!(
+            report["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == "prowlarr")
+                .unwrap()["status"],
+            json!("imported"),
+            "report: {report}"
+        );
+        assert_eq!(
+            settings.current("prowlarr").unwrap()["api_key"],
+            json!("working-key-one")
+        );
+
+        // The service's key changes and the old stack already has the new one:
+        // re-running repairs the stale saved credential from the old stack.
+        *accepted.lock().unwrap() = "working-key-two".to_string();
+        write_key("working-key-two");
+        let mut settings = ConnectionSettings::load(&config(), f.dir.path()).unwrap();
+        let report = apply(&config(), &mut settings, &f.root);
+        let prowlarr = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "prowlarr")
+            .unwrap();
+        assert_eq!(prowlarr["status"], json!("imported"), "report: {report}");
+        assert!(prowlarr["message"]
+            .as_str()
+            .unwrap()
+            .contains("Repaired from the old stack"));
+        assert!(!report.to_string().contains("working-key-two"));
+        let reloaded = ConnectionSettings::load(&config(), f.dir.path()).unwrap();
+        assert_eq!(
+            reloaded.current("prowlarr").unwrap()["api_key"],
+            json!("working-key-two")
+        );
+
+        // The user's saved value works, while the old stack has something
+        // else: the working user edit is kept and not clobbered.
+        write_key("different-old-stack-key");
+        let report = apply(&config(), &mut reloaded.clone(), &f.root);
+        let prowlarr = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "prowlarr")
+            .unwrap();
+        assert_eq!(prowlarr["status"], json!("unchanged"), "report: {report}");
     }
 
     #[test]
