@@ -670,6 +670,19 @@ async function loadChart(id){
     $('#chart-region').innerHTML='<option value="world">Worldwide</option>'+regions.items.map(row=>`<option value="${escape(row.code)}" ${state.region===row.code?'selected':''}>${escape(row.name)}</option>`).join('');
     const where=data.region==='world'?'Worldwide':regions.items.find(row=>row.code===data.region)?.name||data.region;
     $('#chart-source').textContent=(data.title||'Popular titles')+' · '+where+(data.source?' · '+data.source:'')+(data.note?'. '+data.note:'');
+    // Chart rows come straight from the metadata catalog and carry no local catalogId; resolve
+    // each against /api/catalog/lookup so the cards open their detail drawer instead of a dead click.
+    if(data.items.some(it=>it.catalogId==null&&it.provider&&it.providerId)){
+      await Promise.all(data.items.map(async it=>{
+        if(it.catalogId!=null||!it.provider||!it.providerId)return;
+        try{
+          const found=await api('/api/catalog/lookup?provider='+encodeURIComponent(it.provider)+'&id='+encodeURIComponent(it.providerId));
+          const match=(found.items||[]).find(x=>x.provider===it.provider&&String(x.providerId)===String(it.providerId))||(found.items||[])[0];
+          if(match&&match.catalogId!=null){it.catalogId=match.catalogId;if(match.inLibrary!=null)it.inLibrary=match.inLibrary;if(match.availability)it.availability=match.availability;if(match.requestedGlobally!=null)it.requestedGlobally=match.requestedGlobally;}
+        }catch{}
+      }));
+      if(id!==state.renderId)return;
+    }
     $('#results').innerHTML=data.items.map(card).join('');
     $('#chart-footer').innerHTML=`<p>${data.items.length} ${data.items.length===1?'title':'titles'} shown${data.items.length<50?' · the chart may contain fewer eligible titles for this category, country or your content settings.':'.'}</p><button class="secondary" data-nav="${state.kind}">More ${labels[state.kind]}</button>`;
   }catch(error){if(id===state.renderId){$('#chart-source').textContent='This chart is temporarily unavailable.';sectionError($('#results'),error);}}
