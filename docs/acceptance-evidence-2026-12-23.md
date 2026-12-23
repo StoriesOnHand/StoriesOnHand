@@ -12,8 +12,8 @@ Commits delivered in this run: `ee16a66` (subtitle multi-account + embedded extr
 `add4cc9` (per-media-type E2E test), `7b3f22f` (subtitle blacklist + parity reclassification).
 
 **Automated suite at `7b3f22f`:** `cargo test --workspace --offline --no-fail-fast` →
-`688 passed / 0 failed / 1 ignored` at `add4cc9`; `7b3f22f` adds one subtitle HTTP test
-(13/13 `subtitles_http`). The full-suite rerun at `7b3f22f` is recorded in the card comment.
+**689 passed / 0 failed / 1 ignored** across 54 test binaries + 2 doc-test groups
+(`/tmp/ws-test-7b3f22f.log`); `subtitles_http` 13/13; `e2e_media_types` 4/4.
 
 ---
 
@@ -162,7 +162,7 @@ Top-10 workflows (each reachable from the UI without documentation; page + API e
 | Check | Result | Evidence |
 |---|---|---|
 | `/health` | 200 `{"ok":true,"mode":"shared-library-test"}` | live at 2026-12-23; verified after deploy of `7b3f22f` |
-| Full test suite | 688+ passed / 0 failed / 1 ignored | `cargo test --workspace --offline --no-fail-fast` (52–54 binaries); `7b3f22f` adds 1 test → 689 expected (rerun recorded in card comment) |
+| Full test suite | 689 passed / 0 failed / 1 ignored | `cargo test --workspace --offline --no-fail-fast` at `7b3f22f` (54 binaries + 2 doc-test groups) |
 | Deployed build identity | commit `7b3f22f`, image `2f98f837…`, binary sha `c24db283…`, assets byte-equal | docker inspect + sha256 compare above |
 | Console errors on main pages | 0 raw JS errors across 45 routes (post-fix) | UI rework walkthrough; my probe re-ran 48 routes + assets on `7b3f22f` |
 | Page load locally | median 160–190 ms across `/`, `/library`, `/requests`, `/calendar`, `/settings`, `/settings/downloads` | `live_audit_add4cc9.json` timing samples (3 each) |
