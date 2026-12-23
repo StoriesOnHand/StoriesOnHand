@@ -561,7 +561,7 @@ async function render() {
     main.innerHTML=intro('Top 50 · '+(labels[state.kind]||'Movies'),'Community charts, with clear sources and rankings.')+chips(state.kind,'chart')+`<div class="charts-controls"><label>Country of origin<select id="chart-region" aria-label="Country of origin"><option value="world">Worldwide</option></select></label><button class="text-button" data-nav="${state.kind}">Back to ${labels[state.kind]}</button></div><p id="chart-source" class="chart-source" role="status">Loading the chart…</p><div class="grid" id="results">${skeleton(12)}</div><div id="chart-footer" class="browse-footer"></div>`;
     await loadChart(id);
   } else if (state.view==='search') {
-    main.innerHTML = intro('Search','Find a title, author or series. Results update as you type.') + (availableKinds().some(kind=>['movie','tv','anime'].includes(kind))?'<a class="free-discover-link" href="/explore" data-nav="explore">Explore video filters</a>':'') + (hasReading()&&state.nativeReadingSources?.length?'<button class="secondary" type="button" data-native-series-link>Add a series link</button>':'') + chips(state.kind) + '<p id="search-status" class="search-status" role="status" aria-live="polite"></p><div id="provider-status"></div>' + `<div class="grid" id="results" aria-busy="${state.query.length>=2}">${state.query.length>=2?skeleton(12):''}</div>`;
+    main.innerHTML = intro('Search','Find a title, author or series. Results update as you type.') + (availableKinds().some(kind=>['movie','tv','anime'].includes(kind))?'<a class="free-discover-link" href="/explore" data-nav="explore">Explore video filters</a>':'') + (hasReading()&&state.nativeReadingSources?.length?'<button class="secondary" type="button" data-native-series-link>Add a series link</button>':'') + chips(state.kind) + '<p id="search-status" class="search-status" role="status" aria-live="polite"></p><div id="provider-status"></div>' + `<div class="grid" id="results" aria-busy="${state.query.length>=2}">${state.query.length>=2?skeleton(12):''}</div>` + '<form id="external-id-form" class="external-id-form"><label>Add by external ID<select name="provider" aria-label="External ID provider"><option value="isbn">ISBN</option><option value="asin">ASIN</option><option value="goodreads">Goodreads</option><option value="tmdb">TMDb</option><option value="imdb">IMDb</option><option value="tvdb">TVDb</option><option value="anilist">AniList</option><option value="musicbrainz">MusicBrainz</option></select><input name="externalId" placeholder="e.g. isbn:9780140328721 or tmdb:603" maxlength="160" autocomplete="off"></label><button class="secondary" type="submit">Look up</button><p id="external-id-status" class="subtle" role="status" aria-live="polite"></p></form><div class="grid" id="external-id-results"></div>';
     if (state.query.length < 2) {
       $('#results').outerHTML = `<div id="results" class="empty">${icon('search')}<h2>${state.query?'Keep typing':'What are you looking for?'}</h2><p>Enter at least two letters. No need to press Enter.</p></div>`;
       $('#search-input').focus(); return;
@@ -1015,7 +1015,7 @@ async function connectionSettings(main,id){
       <form id="movie-window-form"><label>Start automatic movie downloads<select name="window">
         ${[['announced','As soon as a copy qualifies'],['cinema','After theatrical or home release'],['home','After digital or physical release']].map(([k,v])=>`<option value="${k}" ${result.movieWindow?.window===k?'selected':''}>${v}</option>`).join('')}</select></label>
       <label>Release country<input name="country" required pattern="[A-Za-z]{2}" maxlength="2" value="${escape(result.movieWindow?.country||'US')}"></label>
-      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><section class="automation-settings" id="download-controls-section"><h3>Download routing &amp; queue</h3><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label></div><p class="subtle">New downloads use these categories, Usenet priority and client overrides. Automatic prefers SABnzbd then NZBGet and qBittorrent then Transmission. Jobs already in the queue keep their own settings.</p><button type="submit" class="secondary">Save download routing</button></form><div class="automation-heading"><div><h3>Download queue</h3><p class="subtle">Jobs Stories on Hand started in SABnzbd, NZBGet, qBittorrent and Transmission. Only its own jobs are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
+      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><section class="automation-settings" id="download-controls-section"><h3>Download routing &amp; queue</h3><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission'],['deluge','Deluge'],['rtorrent','rTorrent']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent retention (seed ratio)<input name="seedRatio" type="number" min="0" max="100" step="0.1" value="${Number(dc.seedRatio||0)}"></label><label>Remove completed from client<select name="removeCompleted"><option value="false" ${!dc.removeCompleted?'selected':''}>Keep entry</option><option value="true" ${dc.removeCompleted?'selected':''}>Remove after import</option></select></label></div><p class="subtle">New downloads use these categories, Usenet priority and client overrides. Automatic prefers SABnzbd then NZBGet and qBittorrent then Transmission. Jobs already in the queue keep their own settings.</p><button type="submit" class="secondary">Save download routing</button></form><div class="automation-heading"><div><h3>Download queue</h3><p class="subtle">Jobs Stories on Hand started in SABnzbd, NZBGet, qBittorrent and Transmission. Only its own jobs are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
     for(const [selector,endpoint] of [['#movie-window-form','movie-window'],['#release-delay-form','release-delays']]){
       const form=$(selector);
       form.onsubmit=async event=>{
@@ -1036,7 +1036,7 @@ async function connectionSettings(main,id){
     $('#download-controls-form').onsubmit=async event=>{
       event.preventDefault();const form=event.target,button=form.querySelector('button[type="submit"]');button.disabled=true;
       try{
-        const body={sabCategory:form.elements.sabCategory.value,qbCategory:form.elements.qbCategory.value,sabPriority:Number(form.elements.sabPriority.value),usenetClient:form.elements.usenetClient.value,torrentClient:form.elements.torrentClient.value};
+        const body={sabCategory:form.elements.sabCategory.value,qbCategory:form.elements.qbCategory.value,sabPriority:Number(form.elements.sabPriority.value),usenetClient:form.elements.usenetClient.value,torrentClient:form.elements.torrentClient.value,seedRatio:Number(form.elements.seedRatio.value),removeCompleted:form.elements.removeCompleted.value==='true'};
         const saved=await api('/api/admin/download-controls',{method:'POST',body});
         if(id===state.renderId)toast(saved.message);
       }catch(error){if(id===state.renderId)toast(error.message);}finally{button.disabled=false;}
@@ -1440,13 +1440,21 @@ function profileSummary(kind){
 async function qualityProfiles(main,id) {
   main.innerHTML=settingsPage('Quality profiles','Choose quality, formats and size preferences for watching and reading.',notice()+'<div id="profile-content"><p class="subtle">Loading profiles…</p></div>');
   try {
-    const [data,formatsData]=await Promise.all([api('/api/admin/profiles'),api('/api/admin/custom-formats')]);
+    const [data,formatsData,releaseData,qualityData,graceData,scopeData]=await Promise.all([
+      api('/api/admin/profiles'),api('/api/admin/custom-formats'),
+      api('/api/admin/release-profiles').catch(()=>({profiles:[]})),
+      api('/api/admin/quality-definitions').catch(()=>({definitions:[]})),
+      api('/api/admin/release-grace-hours').catch(()=>({hours:0})),
+      api('/api/admin/tag-scopes').catch(()=>({releaseDelays:[]})),
+    ]);
     if(id!==state.renderId)return;state.profileData=data;state.customFormats=formatsData.formats||[];
+    state.releaseProfiles=releaseData.profiles||[];state.qualityDefinitions=qualityData.definitions||[];
+    state.releaseGrace=Number(graceData.hours??graceData.graceHours??0);state.tagDelays=scopeData.releaseDelays||[];
     $('#profile-content').innerHTML=`<section class="setup-panel"><div class="panel-heading"><div><h2>Your defaults</h2><p>These apply to new searches. Changes save automatically. Existing files are kept.</p></div></div><div class="panel-body default-grid">${['movie','tv','anime'].map(kind=>`<label>${labels[kind]}<span class="profile-help">${escape(profileSummary(kind))}</span><select data-default-profile="${kind}" aria-label="${labels[kind]} default profile">${profileOptions(kind,data.defaults[kind])}</select></label>`).join('')}</div></section>
       <section class="setup-panel"><div class="panel-heading"><div><h2>Books & audiobooks</h2><p>Match the work and language first, then prefer your chosen format. Existing files are kept. Series catalogs are checked every six hours while requests are enabled.</p></div></div><div class="panel-body default-grid">${Object.entries(data.reading||{}).map(([kind,p])=>`<form data-reading-profile="${kind}"><h3>${labels[kind]}</h3><label>Preferred format<select name="format">${(kind==='book'?['epub','pdf']:['m4b','mp3','flac']).map(f=>`<option value="${f}" ${p.formats[0]===f?'selected':''}>${f.toUpperCase()}</option>`).join('')}</select></label><label>Maximum size (GB)<input name="maximumGB" type="number" min="0.01" max="32" step="0.01" value="${Number(p.maximumGB)}" required></label>${kind==='audiobook'?`<label>Recording<select name="production">${[['standard','Standard narration'],['dramatized','Dramatized / full cast'],['any','Either recording type']].map(([v,t])=>`<option value="${v}" ${p.production===v?'selected':''}>${t}</option>`).join('')}</select></label><label class="reading-check"><input name="abridged" type="checkbox" ${p.allowAbridged?'checked':''}> Allow abridged recordings</label><label class="reading-check"><input name="convertM4b" type="checkbox" ${p.convertM4b?'checked':''}> Combine verified MP3 or FLAC parts into M4B when that is the preferred format</label><p class="profile-help">Off by default. Conversion keeps the source and uses one encoder thread. Multiple parts need clear track numbers.</p>`:'<p class="profile-help">EPUB preferred by default; PDF remains a fallback.</p>'}<button class="secondary" type="submit">Save ${kind==='book'?'books':'audiobooks'}</button></form>`).join('')}</div></section>
       <section class="setup-panel video-profile-section"><div class="panel-heading"><h2>Your video profiles</h2><button class="secondary" id="browse-guides">Browse TRaSH Guides</button></div>
       <div class="profile-grid">${data.profiles.map(profile=>`<article class="profile-card"><div class="eyebrow">${profile.mediaTypes.map(kind=>labels[kind]).join(' · ')}</div><h3>${escape(profile.name)}</h3><p>${escape(profile.description)}</p><div class="profile-card-footer"><span class="subtle">${profile.definition.arrMigration?(profile.definition.acquisitionReady?'Imported profile · available':'Imported profile · review only'):profile.definition.source?(profile.definition.acquisitionReady?'Imported guide · active':'Imported guide · draft'):'Stories on Hand preference'}</span><button class="text-button" data-own-profile="${profile.id}">View profile</button></div></article>`).join('')}</div>
-      </section>${customFormatsPanel()}<section id="guide-catalog" class="guide-catalog setup-panel" hidden><div class="section-heading"><h2>TRaSH Guides catalog</h2></div><p class="subtle">Official profiles, available offline. Review quality, scores and file limits before activating.</p><div id="guide-catalog-content"></div></section>
+      </section>${customFormatsPanel()}${decisioningPanel()}<section id="guide-catalog" class="guide-catalog setup-panel" hidden><div class="section-heading"><h2>TRaSH Guides catalog</h2></div><p class="subtle">Official profiles, available offline. Review quality, scores and file limits before activating.</p><div id="guide-catalog-content"></div></section>
       <p class="subtle">Want a different profile for one folder? Set an override under <a href="/settings/libraries" data-nav="libraries">Libraries</a>. Folders without an override follow your defaults above.</p>`;
   } catch(error) {if(id===state.renderId)sectionError($('#profile-content'),error);}
 }
@@ -2356,6 +2364,22 @@ $('#search-input').addEventListener('input',event=>{
 $('#search-input').addEventListener('compositionstart',cancelSearch);
 $('#search-input').addEventListener('compositionend',()=>{cancelSearch();searchTimer=setTimeout(searchAsTyped,300);});
 $('#search-form').addEventListener('submit',event=>{event.preventDefault();searchAsTyped();});
+document.addEventListener('submit',async event=>{
+  if(event.target.id!=='external-id-form')return;
+  event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]'),status=$('#external-id-status'),results=$('#external-id-results');
+  let provider=form.elements.provider.value,id=form.elements.externalId.value.trim();
+  if(!id){status.textContent='Paste an external ID to look up.';return;}
+  if(id.includes(':')){const parts=id.split(':');provider=parts.shift();id=parts.join(':').trim();}
+  if(!id){status.textContent='Paste an external ID to look up.';return;}
+  button.disabled=true;status.textContent='Looking up '+provider.toUpperCase()+' ID '+id+'…';results.innerHTML='';
+  try{
+    const data=await api('/api/catalog/lookup?provider='+encodeURIComponent(provider)+'&id='+encodeURIComponent(id));
+    const items=data.items||[];
+    status.textContent=items.length?items.length+' matching title'+(items.length===1?'':'s')+' for '+String(data.provider||provider).toUpperCase()+' '+data.id:'No local title matches that external ID.';
+    results.innerHTML=items.map(item=>`<div class="external-id-result">${card(item)}<button type="button" class="primary" data-request="${Number(item.catalogId)}">${item.inLibrary?'In library':'Add to library'}</button></div>`).join('');
+  }catch(error){status.textContent=error.message||'Lookup failed.';}
+  finally{button.disabled=false;}
+});
 $('#search-clear').addEventListener('click',()=>{$('#search-input').value='';searchAsTyped();$('#search-input').focus();});
 function closeAccountMenu(focus=false){$('#account-menu').hidden=true;$('#account-button').setAttribute('aria-expanded','false');if(focus)$('#account-button').focus();}
 function openAccountMenu(focus=false){$('#account-menu').hidden=false;$('#account-button').setAttribute('aria-expanded','true');if(focus)$('#account-menu [role=menuitem]')?.focus();}
@@ -2441,6 +2465,28 @@ function videoPolicyForm(profile){
 const CF_TYPES=[['ReleaseTitleSpecification','Release title matches pattern'],['ReleaseGroupSpecification','Release group matches pattern'],['EditionSpecification','Edition matches pattern'],['ResolutionSpecification','Resolution (480, 576, 720, 1080, 2160)'],['SourceSpecification','Source (0–9 movies, 0–7 TV)'],['QualityModifierSpecification','Quality modifier (movies only, 0–5)'],['IndexerFlagSpecification','Indexer flag (power of two)'],['LanguageSpecification','Language id (1–25, or 0 / -2)'],['SizeSpecification','Size in GB between'],['ReleaseTypeSpecification','Release type (TV only, 0–4)']];
 const CF_REGEX=new Set(['ReleaseTitleSpecification','ReleaseGroupSpecification','EditionSpecification']);
 
+function decisioningPanel(){
+  const profiles=state.releaseProfiles||[],defs=state.qualityDefinitions||[],delays=state.tagDelays||[];
+  const list=v=>(v||[]).join(', ');
+  return `<section class="setup-panel" id="decisioning-section"><div class="panel-heading"><div><h2>Release decisioning</h2><p>Release profiles, size limits, pre-release grace and tag-scoped waiting periods are checked before a release is grabbed or upgraded.</p></div></div><div class="panel-body">
+  <h3>Release profiles</h3>
+  <div id="release-profiles-list">${profiles.length?profiles.map(p=>`<article class="cf-item" data-release-profile="${p.id}"><div><strong>${escape(p.name)}</strong> <span class="subtle">${p.tags?.length?'tags: '+escape(list(p.tags)):'all titles'}</span><ul class="cf-specs">${p.mustContain?.length?`<li>must contain: ${escape(list(p.mustContain))}</li>`:''}${p.mustNotContain?.length?`<li>must not contain: ${escape(list(p.mustNotContain))}</li>`:''}${p.preferred?.length?`<li>preferred: ${escape(p.preferred.map(w=>w.word+' ('+(w.score>0?'+':'')+w.score+')').join(', '))}</li>`:''}${p.indexers?.length?`<li>indexers: ${escape(list(p.indexers))}</li>`:''}</ul></div><div class="cf-actions"><button type="button" class="text-button" data-edit-rp="${p.id}">Edit</button><button type="button" class="text-button" data-delete-rp="${p.id}">Delete</button></div></article>`).join(''):'<p class="subtle">No release profiles yet.</p>'}</div>
+  <form id="release-profile-form" data-release-profile-id=""><h4 id="rp-form-title">New release profile</h4><div class="default-grid"><label>Name<input name="name" maxlength="80" required></label><label>Tags (optional, comma separated)<input name="tags" placeholder="vip, hold"></label><label>Must contain (comma separated)<input name="mustContain" placeholder="EPUB, Retail"></label><label>Must not contain (comma separated)<input name="mustNotContain" placeholder="sample, preview"></label><label>Indexers (optional, comma separated)<input name="indexers"></label><label>Preferred words (one per line: word | score)<textarea name="preferred" rows="2" placeholder="retail | 25"></textarea></label></div><div class="dialog-actions"><button type="button" class="secondary" data-cancel-rp-edit hidden>Cancel edit</button><button type="submit" class="primary">Save release profile</button></div></form>
+  <h3>Quality definitions</h3><p class="subtle">Minimum, preferred and maximum size in MB per minute for each quality. Releases outside the limits are rejected during assessment.</p>
+  <form id="quality-definitions-form"><div id="quality-definitions-rows">${(defs.length?defs:[{quality:'',minimum:0,preferred:0,maximum:0}]).map(d=>`<div class="cf-rule" data-qd-row><label>Quality<input name="quality" maxlength="80" value="${escape(d.quality||'')}" required></label><label>Minimum MB/min<input name="minimum" type="number" min="0" max="5000" step="0.01" value="${Number(d.minimum??0)}" required></label><label>Preferred MB/min<input name="preferred" type="number" min="0" max="5000" step="0.01" value="${Number(d.preferred??0)}" required></label><label>Maximum MB/min<input name="maximum" type="number" min="0.01" max="5000" step="0.01" value="${Number(d.maximum??0)}" required></label>${d.quality?`<button type="button" class="text-button" data-delete-qd="${escape(d.quality)}">Remove</button>`:''}</div>`).join('')}</div><div class="dialog-actions"><button type="button" class="secondary" data-add-qd-row>Add quality</button><button type="submit" class="primary">Save quality definitions</button></div></form>
+  <h3>Pre-release grace period</h3><form id="release-grace-form"><div class="default-grid"><label>Accept releases up to this many hours before the release date<input name="hours" type="number" min="0" max="168" step="0.5" value="${Number(state.releaseGrace||0)}" required></label></div><button type="submit" class="secondary">Save grace period</button></form>
+  <h3>Tag-scoped waiting periods</h3><div id="tag-delays-list">${delays.length?delays.map((r,i)=>`<article class="cf-item"><div><strong>${escape(r.tag)}</strong> <span class="subtle">Usenet ${Number(r.usenet||0)} min · Torrent ${Number(r.torrent||0)} min</span></div><div class="cf-actions"><button type="button" class="text-button" data-delete-tag-delay="${i}">Remove</button></div></article>`).join(''):'<p class="subtle">No tag-scoped waiting periods. Global waiting periods apply.</p>'}</div>
+  <form id="tag-delay-form"><div class="default-grid"><label>Tag<input name="tag" maxlength="40" required></label><label>Usenet minutes<input name="usenet" type="number" min="0" max="10080" step="1" value="0" required></label><label>Torrent minutes<input name="torrent" type="number" min="0" max="10080" step="1" value="0" required></label></div><p class="subtle">Removing a tag from an item drops its override on the next evaluation.</p><button type="submit" class="secondary">Add tag waiting period</button></form>
+  </div></section>`;
+}
+const DECISION_TERMS=v=>String(v||'').split(/[,\n]/).map(s=>s.trim()).filter(Boolean);
+const DECISION_PREFERRED=v=>String(v||'').split(/\n/).map(line=>{const [word,score]=line.split('|');return {word:(word||'').trim(),score:Number((score||'').trim())};}).filter(row=>row.word&&Number.isFinite(row.score));
+async function decisioningRefresh(){
+  const [releaseData,qualityData,graceData,scopeData]=await Promise.all([api('/api/admin/release-profiles'),api('/api/admin/quality-definitions'),api('/api/admin/release-grace-hours'),api('/api/admin/tag-scopes')]);
+  state.releaseProfiles=releaseData.profiles||[];state.qualityDefinitions=qualityData.definitions||[];state.qualityDefinitions=qualityData.definitions||[];
+  state.releaseGrace=Number(graceData.hours??graceData.graceHours??0);state.tagDelays=scopeData.releaseDelays||[];
+  const section=document.getElementById('decisioning-section');if(section)section.outerHTML=decisioningPanel();
+}
 function customRuleRow(rule){
   const r=rule||{implementation:'ReleaseTitleSpecification',negate:false,required:false,fields:{value:''}};
   const f=r.fields||{},isSize=r.implementation==='SizeSpecification';
@@ -2660,6 +2706,82 @@ document.addEventListener('submit',async event=>{
       const profile=state.profileData.profiles.find(p=>p.id===Number(id));if(profile&&result.definition)profile.definition=result.definition;
       toast(result.message);
     }catch(error){toast(error.message);}finally{button.disabled=false;}
+  }
+});
+
+document.addEventListener('click',async event=>{
+  const editRp=event.target.closest('[data-edit-rp]');
+  if(editRp){
+    const profile=(state.releaseProfiles||[]).find(p=>p.id===Number(editRp.dataset.editRp));const form=document.getElementById('release-profile-form');
+    if(!profile||!form)return;
+    form.dataset.releaseProfileId=String(profile.id);form.elements.name.value=profile.name||'';
+    form.elements.tags.value=(profile.tags||[]).join(', ');form.elements.mustContain.value=(profile.mustContain||[]).join(', ');
+    form.elements.mustNotContain.value=(profile.mustNotContain||[]).join(', ');form.elements.indexers.value=(profile.indexers||[]).join(', ');
+    form.elements.preferred.value=(profile.preferred||[]).map(w=>`${w.word} | ${w.score}`).join('\n');
+    document.getElementById('rp-form-title').textContent='Edit release profile';
+    form.querySelector('[data-cancel-rp-edit]').hidden=false;form.scrollIntoView({block:'nearest'});return;
+  }
+  const cancelRp=event.target.closest('[data-cancel-rp-edit]');
+  if(cancelRp){event.preventDefault();const form=document.getElementById('release-profile-form');if(form){form.reset();form.dataset.releaseProfileId='';document.getElementById('rp-form-title').textContent='New release profile';form.querySelector('[data-cancel-rp-edit]').hidden=true;}return;}
+  const deleteRp=event.target.closest('[data-delete-rp]');
+  if(deleteRp){
+    if(!window.confirm('Delete this release profile? Releases will no longer be checked against it.'))return;
+    deleteRp.disabled=true;
+    try{const result=await api('/api/admin/release-profiles/'+Number(deleteRp.dataset.deleteRp),{method:'DELETE',body:{}});toast(result.message);await decisioningRefresh();}
+    catch(error){toast(error.message);deleteRp.disabled=false;}return;
+  }
+  const deleteQd=event.target.closest('[data-delete-qd]');
+  if(deleteQd){
+    const quality=deleteQd.dataset.deleteQd;
+    if(!window.confirm('Remove the size definition for '+quality+'? The built-in size limit applies again.'))return;
+    deleteQd.disabled=true;
+    try{const result=await api('/api/admin/quality-definitions/'+encodeURIComponent(quality),{method:'DELETE',body:{}});toast(result.message);await decisioningRefresh();}
+    catch(error){toast(error.message);deleteQd.disabled=false;}return;
+  }
+  if(event.target.closest('[data-add-qd-row]')){
+    event.preventDefault();const rows=document.getElementById('quality-definitions-rows');
+    if(rows)rows.insertAdjacentHTML('beforeend','<div class="cf-rule" data-qd-row><label>Quality<input name="quality" maxlength="80" required></label><label>Minimum MB/min<input name="minimum" type="number" min="0" max="5000" step="0.01" value="0" required></label><label>Preferred MB/min<input name="preferred" type="number" min="0" max="5000" step="0.01" value="0" required></label><label>Maximum MB/min<input name="maximum" type="number" min="0.01" max="5000" step="0.01" value="0" required></label></div>');
+    return;
+  }
+  const deleteTagDelay=event.target.closest('[data-delete-tag-delay]');
+  if(deleteTagDelay){
+    const rows=(state.tagDelays||[]).filter((_,i)=>i!==Number(deleteTagDelay.dataset.deleteTagDelay));
+    deleteTagDelay.disabled=true;
+    try{const result=await api('/api/admin/tag-scopes',{method:'POST',body:{releaseDelays:rows}});toast(result.message);await decisioningRefresh();}
+    catch(error){toast(error.message);deleteTagDelay.disabled=false;}return;
+  }
+});
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.id==='release-profile-form'){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const id=form.dataset.releaseProfileId;
+      const body={name:form.elements.name.value,tags:DECISION_TERMS(form.elements.tags.value),mustContain:DECISION_TERMS(form.elements.mustContain.value),mustNotContain:DECISION_TERMS(form.elements.mustNotContain.value),indexers:DECISION_TERMS(form.elements.indexers.value),preferred:DECISION_PREFERRED(form.elements.preferred.value)};
+      const result=id?await api('/api/admin/release-profiles/'+id,{method:'PUT',body}):await api('/api/admin/release-profiles',{method:'POST',body});
+      toast(result.message);await decisioningRefresh();
+    }catch(error){toast(error.message);}finally{button.disabled=false;}return;
+  }
+  if(form.id==='quality-definitions-form'){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const definitions=[...form.querySelectorAll('[data-qd-row]')].map(row=>({quality:row.querySelector('[name="quality"]').value.trim(),minimum:Number(row.querySelector('[name="minimum"]').value),preferred:Number(row.querySelector('[name="preferred"]').value),maximum:Number(row.querySelector('[name="maximum"]').value)})).filter(row=>row.quality);
+      const result=await api('/api/admin/quality-definitions',{method:'POST',body:{definitions}});
+      toast(result.message);await decisioningRefresh();
+    }catch(error){toast(error.message);}finally{button.disabled=false;}return;
+  }
+  if(form.id==='release-grace-form'){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{const result=await api('/api/admin/release-grace-hours',{method:'POST',body:{hours:Number(form.elements.hours.value)}});toast(result.message);await decisioningRefresh();}
+    catch(error){toast(error.message);}finally{button.disabled=false;}return;
+  }
+  if(form.id==='tag-delay-form'){
+    event.preventDefault();const button=form.querySelector('button[type="submit"]');if(button.disabled)return;button.disabled=true;
+    try{
+      const rows=[...(state.tagDelays||[]),{tag:form.elements.tag.value.trim(),usenet:Number(form.elements.usenet.value),torrent:Number(form.elements.torrent.value)}];
+      const result=await api('/api/admin/tag-scopes',{method:'POST',body:{releaseDelays:rows}});
+      toast(result.message);await decisioningRefresh();
+    }catch(error){toast(error.message);}finally{button.disabled=false;}return;
   }
 });
 

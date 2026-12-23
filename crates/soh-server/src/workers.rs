@@ -5,7 +5,7 @@
 //! SQLite, filesystem and HTTP work is kept off Tokio's executor.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -476,12 +476,17 @@ fn tick_notifications(config: &Config, db: &Db) -> Result<String, String> {
         let events = channel["events"].as_array().cloned().unwrap_or_default();
         if events.is_empty() { continue; }
         db.write(|conn| {
-            let mut statement = conn.prepare("SELECT id,category FROM notification_event WHERE owner_id=? AND created>=? ORDER BY id LIMIT 40")?;
-            let rows = statement.query_map(params![owner, now()-90.0*86400.0], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
-            for (event_id, category) in rows {
-                if events.iter().any(|v|v.as_str()==Some(&category)) {
-                    conn.execute("INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)",params![event_id,identity,revision])?;
-                }
+            let mut statement = conn.prepare("SELECT id,category,catalog_id FROM notification_event WHERE owner_id=? AND created>=? ORDER BY id LIMIT 40")?;
+            let rows = statement.query_map(params![owner, now()-90.0*86400.0], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,Option<i64>>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
+            for (event_id, category, catalog_id) in rows {
+                if !events.iter().any(|v|v.as_str()==Some(&category)) { continue; }
+                // Tag-scoped channels only receive events for titles carrying
+                // one of the selected tags; unscoped channels get everything.
+                let tags: Vec<String> = catalog_id
+                    .map(|id| soh_core::user_tags::tags_for_catalog_event(conn, id))
+                    .unwrap_or_default();
+                if !soh_core::notification_settings::channel_matches_tags(&channel, &tags) { continue; }
+                conn.execute("INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)",params![event_id,identity,revision])?;
             }
             Ok(())
         }).map_err(|e|e.to_string())?;
@@ -499,7 +504,10 @@ fn tick_notifications(config: &Config, db: &Db) -> Result<String, String> {
             if kind=="email" && settings.smtp().get("host").and_then(Value::as_str).unwrap_or("").is_empty() { continue; }
             let claimed=db.write(|conn| Ok(conn.execute("UPDATE notification_delivery SET state='sending',attempts=attempts+1 WHERE event_id=? AND channel_id=? AND state IN ('queued','retry')",params![event_id,identity])?)).map_err(|e|e.to_string())?;
             if claimed == 0 { continue; }
-            let event = json!({"id":event_id,"category":category,"title":title,"message":message,"catalog_id":catalog_id});
+            let tags: Vec<String> = catalog_id
+                .map(|id| db.read().map(|conn| soh_core::user_tags::tags_for_catalog_event(&conn, id)).unwrap_or_default())
+                .unwrap_or_default();
+            let event = json!({"id":event_id,"category":category,"title":title,"message":message,"catalog_id":catalog_id,"tags":tags});
             let outcome: Result<(), (&str,bool)> = if kind=="email" {
                 if channel["verified"] != true { Err(("failed",false)) } else {
                     let subject=format!("Stories on Hand · {}",event["title"].as_str().unwrap_or(""));
@@ -564,11 +572,15 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
     let Some(releases)=fetched else{return Err(if last_error.is_empty(){"Prowlarr release feeds are unavailable.".into()}else{last_error});};
     let matched=db.write(|conn|{
         soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
-        let mut statement=conn.prepare("SELECT j.id,c.title FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.detached=0 AND j.state='waiting' ORDER BY j.id LIMIT 20")?;
-        let jobs=statement.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let mut statement=conn.prepare("SELECT j.id,j.catalog_id,c.title FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.detached=0 AND j.state='waiting' ORDER BY j.id LIMIT 20")?;
+        let jobs=statement.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
         drop(statement);
         let mut matched=0usize;
-        for (job,title) in jobs {
+        for (job,catalog_id,title) in jobs {
+            // Tag-scoped feed rules: a configured tag selector only delivers
+            // feed releases to titles carrying at least one selected tag.
+            let tags=soh_core::user_tags::tags_for_catalog_event(conn,catalog_id);
+            if !soh_core::tag_scopes::feed_allows_tags(conn,&tags) { continue; }
             let wanted=soh_core::acquisition::normalize(&title);
             let mut touched=false;
             for release in releases.iter().filter(|row|{let name=soh_core::acquisition::normalize(row["title"].as_str().unwrap_or(""));!wanted.is_empty()&&format!(" {name} ").contains(&format!(" {wanted} "))}).take(20) {
@@ -595,29 +607,299 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
 }
 
 fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
-    db.write(|conn|soh_core::subtitles::initialize(conn).map_err(|e|soh_core::Error::Invalid(format!("{e:?}")))).map_err(|e|e.to_string())?;
-    let effective=soh_core::connections::ConnectionSettings::load(&config.raw,&config.data_dir).map(|settings|settings.raw_config()).unwrap_or_else(|_|config.raw.clone());
-    let provider=effective.pointer("/services/opensubtitles").cloned().unwrap_or(Value::Null);
-    let Some(api_key)=provider.get("api_key").and_then(Value::as_str).filter(|v|!v.is_empty()) else{return Ok("skipped: no subtitle provider configured".into())};
-    let base=provider.get("url").or_else(||provider.get("base")).and_then(Value::as_str).unwrap_or("https://api.opensubtitles.com/api/v1").trim_end_matches('/');
-    let due:Option<String>=db.write(|conn|Ok(conn.query_row("SELECT id FROM subtitle_job WHERE state IN ('queued','retrying') AND due<=? ORDER BY due,id LIMIT 1",[now()],|r|r.get(0)).optional()?)).map_err(|e|e.to_string())?;
-    let Some(id)=due else{return Ok("0 subtitle jobs due".into())};
-    let job=db.write(|conn|soh_core::subtitles::load_job(conn,&id).map_err(|e|soh_core::Error::Invalid(e.to_string()))) .map_err(|e|e.to_string())?.ok_or("subtitle job disappeared")?;
-    let result=(||->Result<(),String>{
-        let mut url=url::Url::parse(&format!("{base}/subtitles")).map_err(|e|e.to_string())?;
-        {let mut q=url.query_pairs_mut();q.append_pair("languages",&job.policy.language);q.append_pair("type",if job.identity.get("episode").is_some(){"episode"}else{"movie"});if let Some(id)=job.identity.get("imdbId").or_else(||job.identity.get("imdb_id")).and_then(Value::as_str){q.append_pair("imdb_id",id.trim_start_matches("tt"));}if let Some(id)=job.identity.get("tmdbId").or_else(||job.identity.get("tmdb_id")).and_then(Value::as_i64){q.append_pair("tmdb_id",&id.to_string());}if let Some(v)=job.identity.get("season").and_then(Value::as_i64){q.append_pair("season_number",&v.to_string());}if let Some(v)=job.identity.get("episode").and_then(Value::as_i64){q.append_pair("episode_number",&v.to_string());}}
-        let agent=ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(15)).build();
-        let search:Value=agent.get(url.as_str()).set("Api-Key",api_key).set("User-Agent","StoriesOnHand/0.3").set("Accept","application/json").call().map_err(|e|e.to_string())?.into_json().map_err(|_|"subtitle provider returned invalid JSON".to_string())?;
-        let rows=search.get("data").and_then(Value::as_array).ok_or("subtitle provider returned invalid results")?;
-        let candidate=rows.iter().take(100).find_map(|row|{let a=row.get("attributes")?;let files=a.get("files")?.as_array()?;if files.len()!=1{return None}let file_id=files[0].get("file_id")?.as_i64()?;Some((file_id,a.get("hearing_impaired").and_then(Value::as_bool).unwrap_or(false),a.get("release").and_then(Value::as_str).unwrap_or("").to_string()))}).ok_or("No matching subtitles were found")?;
-        let download:Value=agent.post(&format!("{base}/download")).set("Api-Key",api_key).set("User-Agent","StoriesOnHand/0.3").set("Accept","application/json").send_json(json!({"file_id":candidate.0,"sub_format":"srt"})).map_err(|e|e.to_string())?.into_json().map_err(|_|"subtitle provider returned invalid download".to_string())?;
-        let link=download.get("link").and_then(Value::as_str).ok_or("subtitle provider omitted download link")?;
-        let parsed=url::Url::parse(link).map_err(|e|e.to_string())?;if !matches!(parsed.scheme(),"http"|"https"){return Err("unsupported subtitle download".into())}
-        let response=agent.get(link).call().map_err(|e|e.to_string())?;let mut content=Vec::new();response.into_reader().take(4_000_001).read_to_end(&mut content).map_err(|e|e.to_string())?;if content.len()>4_000_000||std::str::from_utf8(&content).ok().is_none_or(|v|!v.contains("-->")){return Err("downloaded subtitle failed verification".into())}
-        let media=std::path::Path::new(&job.media);if !media.is_file(){return Err("subtitle video is unavailable".into())}let name=soh_core::subtitles::target_filename(media.file_name().and_then(|v|v.to_str()).unwrap_or("video.mkv"),&job.policy,candidate.1);let target=media.with_file_name(name);if target.exists(){return Err("matching subtitle already exists".into())}let pending=target.with_extension("srt.pending");{use std::io::Write;let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|e|e.to_string())?;file.write_all(&content).map_err(|e|e.to_string())?;file.sync_all().map_err(|e|e.to_string())?;}std::fs::rename(&pending,&target).map_err(|e|e.to_string())?;
-        db.write(|conn|{conn.execute("UPDATE subtitle_job SET state='available',message='Subtitle saved.',selected=?,updated=? WHERE id=?",params![candidate.0.to_string(),now(),id])?;Ok(())}).map_err(|e|e.to_string())?;Ok(())
+    db.write(|conn| {
+        soh_core::subtitles::initialize(conn)
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))
+    })
+    .map_err(|e| e.to_string())?;
+    let effective = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
+        .map(|settings| settings.raw_config())
+        .unwrap_or_else(|_| config.raw.clone());
+    let provider = effective
+        .pointer("/services/opensubtitles")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let Some(api_key) = provider
+        .get("api_key")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok("skipped: no subtitle provider configured".into());
+    };
+    let base = provider
+        .get("url")
+        .or_else(|| provider.get("base"))
+        .and_then(Value::as_str)
+        .unwrap_or("https://api.opensubtitles.com/api/v1")
+        .trim_end_matches('/');
+    db.write(|conn| {
+        soh_core::subtitles::queue_due_upgrades(conn, now())
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))
+    })
+    .map_err(|e| e.to_string())?;
+    let due: Option<String> = db
+        .write(|conn| {
+            Ok(conn.query_row(
+                "SELECT id FROM subtitle_job WHERE state IN ('queued','retrying') AND due<=? ORDER BY due,id LIMIT 1",
+                [now()],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .map_err(|e| e.to_string())?;
+    let Some(id) = due else {
+        return Ok("0 subtitle jobs due".into());
+    };
+    let job = db
+        .write(|conn| {
+            soh_core::subtitles::load_job(conn, &id)
+                .map_err(|e| soh_core::Error::Invalid(e.to_string()))
+        })
+        .map_err(|e| e.to_string())?
+        .ok_or("subtitle job disappeared")?;
+    let output_settings = db
+        .read()
+        .map_err(|e| e.to_string())
+        .and_then(|conn| {
+            soh_core::subtitles::output_settings(&conn).map_err(|e| format!("{e:?}"))
+        })?;
+    let result = (|| -> Result<(), String> {
+        let mut url = url::Url::parse(&format!("{base}/subtitles")).map_err(|e| e.to_string())?;
+        {
+            let mut q = url.query_pairs_mut();
+            q.append_pair("languages", &job.policy.language);
+            q.append_pair(
+                "type",
+                if job.identity.get("episode").is_some() {
+                    "episode"
+                } else {
+                    "movie"
+                },
+            );
+            if let Some(id) = job
+                .identity
+                .get("imdbId")
+                .or_else(|| job.identity.get("imdb_id"))
+                .and_then(Value::as_str)
+            {
+                q.append_pair("imdb_id", id.trim_start_matches("tt"));
+            }
+            if let Some(id) = job
+                .identity
+                .get("tmdbId")
+                .or_else(|| job.identity.get("tmdb_id"))
+                .and_then(Value::as_i64)
+            {
+                q.append_pair("tmdb_id", &id.to_string());
+            }
+            if let Some(v) = job.identity.get("season").and_then(Value::as_i64) {
+                q.append_pair("season_number", &v.to_string());
+            }
+            if let Some(v) = job.identity.get("episode").and_then(Value::as_i64) {
+                q.append_pair("episode_number", &v.to_string());
+            }
+        }
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(Duration::from_secs(15))
+            .build();
+        let search: Value = agent
+            .get(url.as_str())
+            .set("Api-Key", api_key)
+            .set("User-Agent", "StoriesOnHand/0.3")
+            .set("Accept", "application/json")
+            .call()
+            .map_err(|e| e.to_string())?
+            .into_json()
+            .map_err(|_| "subtitle provider returned invalid JSON".to_string())?;
+        let rows = search
+            .get("data")
+            .and_then(Value::as_array)
+            .ok_or("subtitle provider returned invalid results")?;
+        if job.policy.upgrade {
+            let existing = job.selected.clone().unwrap_or_default();
+            let provider_rows: Vec<Value> = rows
+                .iter()
+                .take(100)
+                .filter_map(|row| {
+                    let a = row.get("attributes")?;
+                    let files = a.get("files")?.as_array()?;
+                    if files.len() != 1 {
+                        return None;
+                    }
+                    let file_id = files[0].get("file_id")?.as_i64()?;
+                    if existing == file_id.to_string() {
+                        return None;
+                    }
+                    let release = a
+                        .get("release")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .chars()
+                        .take(500)
+                        .collect::<String>();
+                    Some(json!({
+                        "provider": "opensubtitles",
+                        "fileId": file_id,
+                        "release": release,
+                        "language": job.policy.language,
+                        "hearingImpaired": a.get("hearing_impaired").and_then(Value::as_bool).unwrap_or(false),
+                        "forced": job.policy.forced,
+                        "exact": false,
+                        "hashMatch": a.get("moviehash_match").and_then(Value::as_bool).unwrap_or(false),
+                        "downloads": a.get("download_count").and_then(Value::as_i64).unwrap_or(0).clamp(0, 1_000_000_000)
+                    }))
+                })
+                .collect();
+            if provider_rows.is_empty() {
+                db.write(|conn| {
+                    conn.execute(
+                        "UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=?",
+                        params!["No stronger subtitle match was found.", now(), id],
+                    )?;
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            let candidates = soh_core::subtitles::candidates_from_rows(&provider_rows);
+            db.write(|conn| {
+                soh_core::subtitles::save_candidates(conn, &id, &candidates, now())
+                    .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+                conn.execute(
+                    "UPDATE subtitle_job SET state='review',message=?,selected=NULL,attempts=0,due=?,updated=? WHERE id=?",
+                    params![
+                        "Review alternate subtitle choices for the upgrade.",
+                        now(),
+                        now(),
+                        id
+                    ],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        let candidate = rows
+            .iter()
+            .take(100)
+            .find_map(|row| {
+                let a = row.get("attributes")?;
+                let files = a.get("files")?.as_array()?;
+                if files.len() != 1 {
+                    return None;
+                }
+                let file_id = files[0].get("file_id")?.as_i64()?;
+                Some((
+                    file_id,
+                    a.get("hearing_impaired")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    a.get("release")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                ))
+            })
+            .ok_or("No matching subtitles were found")?;
+        let download: Value = agent
+            .post(&format!("{base}/download"))
+            .set("Api-Key", api_key)
+            .set("User-Agent", "StoriesOnHand/0.3")
+            .set("Accept", "application/json")
+            .send_json(json!({"file_id": candidate.0, "sub_format": "srt"}))
+            .map_err(|e| e.to_string())?
+            .into_json()
+            .map_err(|_| "subtitle provider returned invalid download".to_string())?;
+        let link = download
+            .get("link")
+            .and_then(Value::as_str)
+            .ok_or("subtitle provider omitted download link")?;
+        let parsed = url::Url::parse(link).map_err(|e| e.to_string())?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("unsupported subtitle download".into());
+        }
+        let response = agent.get(link).call().map_err(|e| e.to_string())?;
+        let mut content = Vec::new();
+        response
+            .into_reader()
+            .take(4_000_001)
+            .read_to_end(&mut content)
+            .map_err(|e| e.to_string())?;
+        if content.len() > 4_000_000
+            || std::str::from_utf8(&content)
+                .ok()
+                .is_none_or(|v| !v.contains("-->"))
+        {
+            return Err("downloaded subtitle failed verification".into());
+        }
+        let processed = soh_core::subtitles::process_subtitle_bytes(&content, &output_settings)
+            .map_err(|e| format!("{e:?}"))?;
+        let media = std::path::Path::new(&job.media);
+        if !media.is_file() {
+            return Err("subtitle video is unavailable".into());
+        }
+        let name = soh_core::subtitles::target_filename_with_suffix(
+            media.file_name().and_then(|v| v.to_str()).unwrap_or("video.mkv"),
+            &job.policy,
+            candidate.1,
+            &output_settings.hearing_suffix,
+        );
+        let target = media.with_file_name(name);
+        if target.exists() {
+            return Err("matching subtitle already exists".into());
+        }
+        let pending = target.with_extension("srt.pending");
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&pending)
+                .map_err(|e| e.to_string())?;
+            file.write_all(&processed).map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&pending, &target).map_err(|e| e.to_string())?;
+        soh_core::subtitles::set_subtitle_permissions(&target, output_settings.chmod)
+            .map_err(|e| format!("{e:?}"))?;
+        if output_settings.audio_sync {
+            let _ = soh_core::subtitles::run_audio_sync(media, &target, &output_settings);
+        }
+        db.write(|conn| {
+            conn.execute(
+                "UPDATE subtitle_job SET state='available',message='Subtitle saved.',selected=?,updated=? WHERE id=?",
+                params![candidate.0.to_string(), now(), id],
+            )?;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+        if output_settings.refresh_media_server {
+            crate::subtitle_routes::refresh_media_servers(&effective);
+        }
+        Ok(())
     })();
-    if let Err(message)=result {db.write(|conn|{let attempts:i64=conn.query_row("SELECT attempts FROM subtitle_job WHERE id=?",[&id],|r|r.get(0))?;let state=if attempts>=3{"failed"}else{"retrying"};conn.execute("UPDATE subtitle_job SET state=?,message=?,attempts=attempts+1,due=?,updated=? WHERE id=?",params![state,message,now()+(60.0*2f64.powi(attempts as i32)).min(3600.0),now(),id])?;Ok(())}).map_err(|e|e.to_string())?;}
+    if let Err(message) = result {
+        db.write(|conn| {
+            let attempts: i64 = conn.query_row(
+                "SELECT attempts FROM subtitle_job WHERE id=?",
+                [&id],
+                |r| r.get(0),
+            )?;
+            let state = if attempts >= 3 { "failed" } else { "retrying" };
+            conn.execute(
+                "UPDATE subtitle_job SET state=?,message=?,attempts=attempts+1,due=?,updated=? WHERE id=?",
+                params![
+                    state,
+                    message,
+                    now() + (60.0 * 2f64.powi(attempts as i32)).min(3600.0),
+                    now(),
+                    id
+                ],
+            )?;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    }
     Ok("processed 1 subtitle job".into())
 }
 

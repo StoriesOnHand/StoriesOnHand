@@ -80,10 +80,16 @@ on an external key/credential · **N** not applicable by the scope decision.
 |---|---|---|
 | Language profiles / preferences | **I** | `subtitles.rs`, `/api/admin/subtitles/settings`, per-title preferences; `subtitles_http` |
 | Provider configuration | **I** | encrypted `POST /api/admin/subtitles/providers/{key}` (OpenSubtitles, SubDL) in Subtitles settings; Connections cards remain exactly 6; `subtitle_provider_keys_stay_encrypted_and_off_the_connections_cards` |
-| Manual subtitle search / download | **B** | scan/search/choose/preview/confirm in `subtitle_routes.rs` + `subtitles.rs`, fixture-tested (`subtitles_http` 7 tests); **live provider verification blocked — no OpenSubtitles/SubDL key configured in production** |
-| Wanted / missing lists | **I** | subtitle jobs + worker + routes, and the Subtitle activity list in `subtitles-ui.js` (status filter including `missing`, "Search again", release comparison, skip release); worker reports 0 due in production because no provider key is configured |
-| Embedded vs external subtitles | **I** (fixture) | embedded probe/extract/local routes; `audio_subtitle_web` |
-| Timing / offset adjustment | **P** | manual offset/FPS/caption-layout adjust + tests; no automatic audio/video sync detection |
+| Manual subtitle search / download | **B** | scan/search/choose/preview/confirm/upload in `subtitle_routes.rs` + `subtitles.rs`, fixture-tested (`subtitles_http` 8 tests, including processing/output settings and wanted/upload); **live provider verification blocked — no OpenSubtitles/SubDL key configured in production** |
+| Wanted / missing lists | **I** | `GET /api/admin/subtitles/wanted` plus subtitle jobs, worker and Subtitle activity list in `subtitles-ui.js` (status filter including `missing`, "Search again", release comparison, skip release); worker reports 0 due in production because no provider key is configured |
+| Embedded vs external subtitles | **I** (fixture) | embedded ffprobe probe/extract/local routes; `audio_subtitle_web`, `catalog_actions_http` |
+| File layout / encoding / cleanup | **I** | `SubtitleOutputSettings` + `/api/admin/subtitles/processing`: `.hi/.sdh/.cc` suffix, UTF-8/UTF-16/CP1252 normalization, chmod, HI/style/casing cleanup, applied on worker download, confirm and upload |
+| Language mappings / profiles | **P** | `subtitle_language_mapping` + `/api/admin/subtitles/language-mappings`; ordered language lists and tag/folder/title profiles; aliases not yet applied to live provider search parsing |
+| Subtitle upgrade searches | **I** | `subtitle_upgrade_run` + `queue_due_upgrades` days-back window once per day, worker alternate-candidate review without overwriting; core + `workers_runtime` tests |
+| Whisper / AI generation | **P** | speech route supports configured HTTP service URL and validated executable `command`; no automatic fallback when providers miss `minScore` |
+| Audio synchronisation | **P** | optional configured `ffsubsync`/ffmpeg hook after save skips when missing; manual offset/FPS/caption-layout adjust + tests; no LAPSE/automatic detection |
+| Anti-captcha passthrough | **P** | validated provider/endpoint/env-key settings exposed sanitized via `/api/admin/subtitles/anti-captcha`; solvers are not invoked by provider requests yet |
+| Media-server subtitle refresh | **P** | optional Plex/Jellyfin/Emby refresh after subtitle save; no per-subtitle library picker or webhook search |
 | Auto-translate | **P** | `/api/admin/subtitles/translation` (LibreTranslate); live provider unverified |
 
 ## Downloaders (SABnzbd, qBittorrent)
@@ -92,6 +98,7 @@ on an external key/credential · **N** not applicable by the scope decision.
 |---|---|---|
 | Submit with routing controls | **I** | `/api/admin/download-controls` (SAB category, SAB priority −100/0/1/2, qB category) applied at submit; `engine_clients::control_tests` |
 | Queue listing + pause/resume/remove | **I** | `/api/admin/downloads/queue`, `/api/admin/downloads/queue/action`, owned jobs only (`Stories on Hand-` prefix / `gather-<n>` tag); `engine_runtime_http::sab_queue_lists_owned_jobs_and_actions_reach_client` |
+| Blackhole watch-folder client | **I** | `engine_clients.rs` writes safe magnet/NZB watch files, lists owned pending files, detects completed files in `save_path`, removes entries and rejects pause/resume; `connections.rs` validation/card; `blackhole_drops_watch_file_and_reports_completed_move` |
 | Post-processing / import hooks | **I** | `engine_runtime` poll/import/publish, path validation; `engine_runtime_http` |
 | Retry / failure surfacing | **I** | failed copy → retrying with backoff; blocked missing-client diagnostics; tests |
 | Repair / unpack | **N** | delegated to the downloader (scope: integration only) |

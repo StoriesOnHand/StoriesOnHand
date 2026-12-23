@@ -273,6 +273,27 @@ pub fn event_for_owner(
     )
 }
 
+/// Record an administrator-visible automation event (rename, delete, health,
+/// update) so configured script/webhook/chat channels receive it.
+pub fn automation_event(
+    conn: &Connection,
+    category: &str,
+    title: &str,
+    message: &str,
+    catalog_id: Option<i64>,
+    key: &str,
+) -> Result<(), String> {
+    emit(
+        conn,
+        0,
+        category,
+        title,
+        message,
+        catalog_id,
+        &format!("{key}:administrators"),
+    )
+}
+
 /// Python `job_event`.
 pub fn job_event(conn: &Connection, job_id: i64, state: &str) -> Result<(), String> {
     if !matches!(state, "available" | "failed" | "blocked") {

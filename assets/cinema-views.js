@@ -17,29 +17,33 @@
   const statusPill = {downloaded: ['available', 'Downloaded'], released: ['requested', 'Released'], missing: ['downloading', 'Missing'], upcoming: ['requested', 'Upcoming']};
   const pill = (kind, label) => `<span class="cine-pill cine-pill-${kind}"><span class="cine-dot" aria-hidden="true"></span>${escape(label)}</span>`;
   const can = (capability) => typeof canManage === 'function' ? canManage(capability) : !!state.user?.admin;
-  const ui = {calendarStart: null, calendarScope: 'mine', wantedTab: 'missing', wantedKind: '', selected: new Set()};
+  const ui = {calendarStart: null, calendarScope: 'mine', calendarKind: '', wantedTab: 'missing', wantedKind: '', selected: new Set()};
 
   function markReadOnly(section) {
     section.insertAdjacentHTML('afterbegin','<p class="notice">Read-only demo. No lists are synced and no backups are created.</p>');
     section.querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
     section.querySelectorAll('a[download]').forEach(link=>{link.removeAttribute('href');link.setAttribute('aria-disabled','true');});
   }
-  window.addEventListener('storiesonhand:account-changed',()=>{ui.selected.clear();ui.calendarStart=null;ui.calendarScope='mine';ui.wantedTab='missing';ui.wantedKind='';});
+  window.addEventListener('storiesonhand:account-changed',()=>{ui.selected.clear();ui.calendarStart=null;ui.calendarScope='mine';ui.calendarKind='';ui.wantedTab='missing';ui.wantedKind='';});
 
   /* ---------------- Calendar ---------------- */
   async function calendarView(main, id) {
     ui.calendarStart = ui.calendarStart || shift(today(), -1);
-    main.innerHTML = intro('Calendar', 'Upcoming and recent episodes and releases for requested titles.') + `
+    main.innerHTML = intro('Calendar', 'Upcoming and recent episodes and releases from metadata air and release dates, plus an API-key iCal feed at /calendar.ics.') + `
       <div class="cine-toolbar">
         <div class="cine-segment" role="group" aria-label="Move through dates">
           <button type="button" data-cal-move="-7" aria-label="Previous week">‹</button><button type="button" data-cal-move="today">Today</button><button type="button" data-cal-move="7" aria-label="Next week">›</button>
         </div>
         <span class="cine-toolbar-label" id="cal-range"></span>
-        ${can('requests.view') ? `<label class="cine-inline-select">Show<select id="cal-scope"><option value="mine">My requests</option><option value="all">Everyone’s requests</option></select></label>` : ''}
+        <label class="cine-inline-select">Type<select id="cal-kind"><option value="">All types</option>${['movie', 'tv', 'anime', 'book', 'audiobook', 'manga', 'manhwa', 'comic', 'webtoon'].filter((kind) => availableKinds().includes(kind)).map((kind) => `<option value="${kind}">${escape(labels[kind])}</option>`).join('')}</select></label>
+        ${can('requests.view') ? `<label class="cine-inline-select">Show<select id="cal-scope"><option value="mine">All titles</option><option value="all">All titles with owner</option></select></label>` : ''}
       </div><div id="cal-body" class="cine-agenda" aria-live="polite"><div class="skeleton cine-skeleton-row"></div><div class="skeleton cine-skeleton-row"></div></div>`;
     if ($('#cal-scope')) $('#cal-scope').value = ui.calendarScope;
+    if ($('#cal-kind')) $('#cal-kind').value = ui.calendarKind;
     try {
-      const data = await api('/api/calendar?' + new URLSearchParams({start: ui.calendarStart, days: '14', scope: ui.calendarScope}));
+      const query = new URLSearchParams({start: ui.calendarStart, days: '14', scope: ui.calendarScope});
+      if (ui.calendarKind) query.set('kind', ui.calendarKind);
+      const data = await api('/api/calendar?' + query);
       if (id !== state.renderId) return;
       $('#cal-range').textContent = `${fmtDay(data.start)} – ${fmtDay(shift(data.start, data.days - 1))}`;
       const groups = new Map();
@@ -266,6 +270,7 @@
   });
   document.addEventListener('change', (event) => {
     if (event.target.id === 'cal-scope') { ui.calendarScope = event.target.value; render(); }
+    if (event.target.id === 'cal-kind') { ui.calendarKind = event.target.value; render(); }
     else if (event.target.id === 'wanted-kind') { ui.wantedKind = event.target.value; render(); }
     else if (event.target.matches('[data-wanted-job]')) {
       const identity = Number(event.target.dataset.wantedJob);

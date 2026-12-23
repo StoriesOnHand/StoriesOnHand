@@ -174,6 +174,59 @@ fn subtitle_tick_downloads_verified_sidecar() {
 }
 
 #[test]
+fn subtitle_tick_queues_day_window_upgrade_and_surfaces_alternate_choices() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let req = read_request(&mut stream);
+        assert!(req.starts_with("GET /subtitles"), "{req}");
+        let body = r#"{"data":[{"attributes":{"hearing_impaired":false,"release":"Better Release","files":[{"file_id":8}]}}]}"#;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+    });
+    let (dir, config, db) = fixture(json!({
+        "services":{"opensubtitles":{"api_key":"fixture","url":format!("http://{address}")}}
+    }));
+    let media = dir.path().join("movie.mkv");
+    std::fs::write(&media, b"video").unwrap();
+    let existing = dir.path().join("movie.en.srt");
+    std::fs::write(&existing, b"1\n00:00:00,000 --> 00:00:01,000\nExisting subtitle\n").unwrap();
+    db.write(|conn| {
+        soh_core::subtitles::initialize(conn).map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
+        let prefs: soh_core::subtitles::SubtitlePreferences =
+            serde_json::from_value(json!({"enabled":true,"languages":["en"],"upgradeDays":7})).unwrap();
+        soh_core::subtitles::save_preferences(conn, None, &prefs)
+            .map_err(|e| soh_core::Error::Invalid(format!("{e:?}")))?;
+        conn.execute(
+            "INSERT INTO subtitle_job(id,actor_id,catalog_id,media,identity,policy,signature,state,message,selected,due,updated) VALUES('job',1,1,?,?,'{\"language\":\"en\",\"hearing\":\"any\",\"forced\":false}','sig','available','Subtitle saved.','7',0,0)",
+            rusqlite::params![media.to_string_lossy(), json!({"tmdbId":42}).to_string()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        tick_once("subtitles", &config, &db).unwrap(),
+        "processed 1 subtitle job"
+    );
+    let (state, message, selected, candidates): (String, String, Option<String>, String) = db
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT state,message,selected,candidates FROM subtitle_job WHERE id='job'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(state, "review", "{message}");
+    assert_eq!(selected, None);
+    assert!(candidates.contains("Better Release"), "{candidates}");
+    assert!(std::fs::read_to_string(&existing)
+        .unwrap()
+        .contains("Existing subtitle"));
+    server.join().unwrap();
+}
+
+#[test]
 fn scheduled_list_sync_uses_shared_sync_and_creates_request() {
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let server=std::thread::spawn(move||{for _ in 0..2{let(mut stream,_)=listener.accept().unwrap();let req=read_request(&mut stream);let body=if req.contains("/list/fixture"){r#"{"items":[{"media_type":"movie","id":42}],"total_pages":1}"#}else{r#"{"id":42,"title":"Listed Movie","overview":"Fixture","genres":[]}"#};write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();}});
     let (_dir,config,db)=fixture(json!({"tmdb_key":"fixture","tmdb_base":format!("http://{address}")}));

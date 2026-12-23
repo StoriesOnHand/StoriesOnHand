@@ -406,7 +406,17 @@ pub async fn remove_library(
                     })
             },
         ) {
-            Ok(value) => Json(serde_json::to_value(value).unwrap_or(Value::Null)).into_response(),
+            Ok(value) => {
+                let _ = soh_core::notifications::automation_event(
+                    &conn,
+                    "delete",
+                    title,
+                    "A title was removed from the library.",
+                    Some(identity),
+                    &format!("delete:{identity}:{}", crate::app::now_unix()),
+                );
+                Json(serde_json::to_value(value).unwrap_or(Value::Null)).into_response()
+            }
             Err(error) => typed_error(error.status(), error.message()),
         }
     })
@@ -591,7 +601,17 @@ pub async fn organize_apply(
             },
         );
         match outcome {
-            Ok(v) => Json(serde_json::to_value(v).unwrap()).into_response(),
+            Ok(v) => {
+                let _ = soh_core::notifications::automation_event(
+                    &conn,
+                    "rename",
+                    &title,
+                    "Library files were renamed or organised.",
+                    Some(identity),
+                    &format!("rename:{identity}:{}", crate::app::now_unix()),
+                );
+                Json(serde_json::to_value(v).unwrap()).into_response()
+            }
             Err(e) => action_error(e),
         }
     })
@@ -1127,8 +1147,7 @@ fn speech_transcribe(
     let tmp = path
         .parent()
         .unwrap()
-        .join(format!(".speech-{}.wav", std::process::id()));
-    let child = Command::new("ffmpeg")
+        .join(format!(".speech-{}.wav", std::process::id()));    let child = Command::new("ffmpeg")
         .args([
             "-v",
             "error",
@@ -1189,14 +1208,14 @@ fn speech_transcribe(
             "No usable audio was available within that clip.",
         )
     })?;
-    let _ = std::fs::remove_file(&tmp);
     if audio.len() < 300 || audio.len() > 3_840_100 {
+        let _ = std::fs::remove_file(&tmp);
         return Err(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "No usable audio was available within that clip.",
         ));
     }
-    let url = settings["url"].as_str().unwrap().trim_end_matches('/');
+    let url = settings["url"].as_str().unwrap_or("").trim_end_matches('/');
     let model = settings["model"].as_str().unwrap_or("whisper-1");
     if model.is_empty()
         || model.len() > 120
@@ -1204,57 +1223,109 @@ fn speech_transcribe(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b))
     {
+        let _ = std::fs::remove_file(&tmp);
         return Err(json_error(
             StatusCode::BAD_REQUEST,
             "Enter a supported speech model ID.",
         ));
     }
-    let boundary = format!("soh{}", std::process::id());
-    let mut form = Vec::new();
-    for (name, value) in [
-        ("model", model),
-        ("response_format", "srt"),
-        ("language", language),
-    ] {
-        if !value.is_empty() {
-            write!(
-                &mut form,
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-            )
+    let command = settings["command"].as_str().unwrap_or("").trim();
+    let raw = if url.is_empty() && !command.is_empty() {
+        let output = path
+            .parent()
             .unwrap()
+            .join(format!(".speech-{}.srt", std::process::id()));
+        let _ = std::fs::remove_file(&output);
+        let child = Command::new("sh")
+            .args([
+                "-c",
+                &format!("{{ {command}; }} > \"$SOH_SRT_OUTPUT\""),
+            ])
+            .env("SOH_AUDIO_PATH", &tmp)
+            .env("SOH_SRT_OUTPUT", &output)
+            .env("SOH_LANGUAGE", language)
+            .env("SOH_MODEL", model)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+                json_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "The configured Whisper command could not start.",
+                )
+            })?;
+        if let Err(response) = run_with_timeout(
+            child,
+            50,
+            "The Whisper command timed out while generating subtitles.",
+            "The Whisper command did not produce a valid timed SRT.",
+        ) {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&output);
+            return Err(response);
         }
-    }
-    write!(&mut form,"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech-clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n").unwrap();
-    form.extend_from_slice(&audio);
-    write!(&mut form, "\r\n--{boundary}--\r\n").unwrap();
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(Duration::from_secs(55))
-        .build();
-    let mut req = agent.post(&format!("{url}/audio/transcriptions")).set(
-        "Content-Type",
-        &format!("multipart/form-data; boundary={boundary}"),
-    );
-    if let Some(key) = settings["api_key"].as_str().filter(|v| !v.is_empty()) {
-        req = req.set("Authorization", &format!("Bearer {key}"))
-    }
-    let response = req.send_bytes(&form).map_err(|_| {
-    json_error(
-            StatusCode::BAD_GATEWAY,
-            "The speech server did not return a valid timed SRT.",
-    )
-    })?;
-    let mut raw = Vec::new();
-    response
-        .into_reader()
-        .take(4_194_305)
-        .read_to_end(&mut raw)
-        .map_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        let raw = std::fs::read(&output).unwrap_or_default();
+        let _ = std::fs::remove_file(&output);
+        if raw.len() < 8 || raw.len() > 4_000_000 {
+            return Err(json_error(
+                StatusCode::BAD_GATEWAY,
+                "The Whisper command did not produce a valid timed SRT.",
+            ));
+        }
+        raw
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        let boundary = format!("soh{}", std::process::id());
+        let mut form = Vec::new();
+        for (name, value) in [
+            ("model", model),
+            ("response_format", "srt"),
+            ("language", language),
+        ] {
+            if !value.is_empty() {
+                write!(
+                    &mut form,
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+                .unwrap()
+            }
+        }
+        write!(&mut form,"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech-clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n").unwrap();
+        form.extend_from_slice(&audio);
+        write!(&mut form, "\r\n--{boundary}--\r\n").unwrap();
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(Duration::from_secs(55))
+            .build();
+        let mut req = agent.post(&format!("{url}/audio/transcriptions")).set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        );
+        if let Some(key) = settings["api_key"].as_str().filter(|v| !v.is_empty()) {
+            req = req.set("Authorization", &format!("Bearer {key}"))
+        }
+        let response = req.send_bytes(&form).map_err(|_| {
             json_error(
                 StatusCode::BAD_GATEWAY,
                 "The speech server did not return a valid timed SRT.",
             )
         })?;
+        let mut raw = Vec::new();
+        response
+            .into_reader()
+            .take(4_194_305)
+            .read_to_end(&mut raw)
+            .map_err(|_| {
+                json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "The speech server did not return a valid timed SRT.",
+                )
+            })?;
+        raw
+    };
     let shifted = soh_core::audio_subtitle_web::adjust_subtitle_timing(
         &raw,
         &json!({"offsetMs":start*1000,"fromFps":"same","toFps":"same"}),
@@ -1262,13 +1333,13 @@ fn speech_transcribe(
     .map_err(|_| {
         json_error(
             StatusCode::BAD_GATEWAY,
-            "The speech server did not return a valid timed SRT.",
+            "The speech provider did not return a valid timed SRT.",
         )
     })?;
     String::from_utf8(shifted).map_err(|_| {
         json_error(
             StatusCode::BAD_GATEWAY,
-            "The speech server did not return a valid timed SRT.",
+            "The speech provider did not return a valid timed SRT.",
         )
     })
 }
@@ -1285,15 +1356,18 @@ pub async fn speech_subtitles(
     };
     let config = state.connections.lock().await.raw_config();
     let settings = config["services"]["speech"].clone();
-    if settings
+    let speech_ready = settings
         .get("url")
         .and_then(Value::as_str)
-        .filter(|v| !v.is_empty())
-        .is_none()
-    {
+        .is_some_and(|v| !v.trim().is_empty())
+        || settings
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty());
+    if !speech_ready {
         return json_error(
         StatusCode::SERVICE_UNAVAILABLE,
-            "Connect an SRT-capable Whisper speech server under Connections first.",
+            "Connect an SRT-capable Whisper speech server or configure a Whisper command under Connections first.",
         );
     }
     let body = parse_body(&body);

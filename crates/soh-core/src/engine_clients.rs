@@ -316,13 +316,13 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
     };
     out["usenetClient"] = json!(client(
         "usenetClient",
-        &["", "sabnzbd", "nzbget"],
-        "Choose SABnzbd, NZBGet or automatic for Usenet downloads."
+        &["", "sabnzbd", "nzbget", "blackhole"],
+        "Choose SABnzbd, NZBGet, Blackhole or automatic for Usenet downloads."
     )?);
     out["torrentClient"] = json!(client(
         "torrentClient",
-        &["", "qbittorrent", "transmission", "deluge", "rtorrent"],
-        "Choose qBittorrent, Transmission, Deluge, rTorrent or automatic for torrent downloads."
+        &["", "qbittorrent", "transmission", "deluge", "rtorrent", "blackhole"],
+        "Choose qBittorrent, Transmission, Deluge, rTorrent, Blackhole or automatic for torrent downloads."
     )?);
     let order = |key: &str, allowed: &[&str], message: &str| -> Result<Value, String> {
         let Some(value) = value.get(key) else {
@@ -348,19 +348,25 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
     };
     out["usenetClientOrder"] = order(
         "usenetClientOrder",
-        &["sabnzbd", "nzbget"],
-        "Order the Usenet clients using SABnzbd and NZBGet once each.",
+        &["sabnzbd", "nzbget", "blackhole"],
+        "Order the Usenet clients using SABnzbd, NZBGet and Blackhole once each.",
     )?;
     out["torrentClientOrder"] = order(
         "torrentClientOrder",
-        &["qbittorrent", "transmission", "deluge", "rtorrent"],
-        "Order the torrent clients using qBittorrent, Transmission, Deluge and rTorrent once each.",
+        &["qbittorrent", "transmission", "deluge", "rtorrent", "blackhole"],
+        "Order the torrent clients using qBittorrent, Transmission, Deluge, rTorrent and Blackhole once each.",
     )?;
     Ok(out)
 }
 
 /// True when a download client section has a usable server URL.
 pub fn client_configured_key(config: &Value, key: &str) -> bool {
+    if key == "blackhole" {
+        return config
+            .pointer("/download_clients/blackhole/watch_dir")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty());
+    }
     config
         .pointer(&format!("/download_clients/{key}/url"))
         .and_then(Value::as_str)
@@ -375,6 +381,7 @@ fn add_client(out: &mut Vec<&'static str>, config: &Value, name: &str) {
         "transmission" => "transmission",
         "deluge" => "deluge",
         "rtorrent" => "rtorrent",
+        "blackhole" => "blackhole",
         _ => return,
     };
     if !out.contains(&client) && client_configured_key(config, client) {
@@ -396,7 +403,7 @@ pub fn usenet_clients(config: &Value, controls: &Value) -> Vec<&'static str> {
             }
         }
     }
-    for name in ["sabnzbd", "nzbget"] {
+    for name in ["sabnzbd", "nzbget", "blackhole"] {
         add_client(&mut out, config, name);
     }
     out
@@ -422,7 +429,7 @@ pub fn torrent_clients(config: &Value, controls: &Value) -> Vec<&'static str> {
             }
         }
     }
-    for name in ["qbittorrent", "transmission", "deluge", "rtorrent"] {
+    for name in ["qbittorrent", "transmission", "deluge", "rtorrent", "blackhole"] {
         add_client(&mut out, config, name);
     }
     out
@@ -1103,6 +1110,174 @@ pub fn download_controls(conn: &rusqlite::Connection) -> Value {
         .unwrap_or_else(default_controls)
 }
 
+fn blackhole_watch_dir(cfg: &Value) -> ServiceResult<std::path::PathBuf> {
+    let path = cfg
+        .get("watch_dir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            ServiceError::DownloadClientUnavailable(
+                "Blackhole watch folder is not configured. The selected release will be retried."
+                    .into(),
+            )
+        })?;
+    let dir = std::path::PathBuf::from(path);
+    std::fs::create_dir_all(&dir).map_err(|_| {
+        ServiceError::DownloadClientUnavailable(
+            "Blackhole watch folder could not be created. The selected release will be retried."
+                .into(),
+        )
+    })?;
+    if !dir.is_dir() {
+        return Err(ServiceError::Rejected(
+            "Blackhole watch folder is not a directory.".into(),
+        ));
+    }
+    Ok(dir)
+}
+
+fn blackhole_drop(
+    config: &Value,
+    release: &Value,
+    job_id: i64,
+    protocol: &str,
+) -> ServiceResult<String> {
+    let cfg = &config["download_clients"]["blackhole"];
+    let dir = blackhole_watch_dir(cfg)?;
+    let url = release.get("url").and_then(Value::as_str).unwrap_or("");
+    let (bytes, extension) = if url.starts_with("magnet:") && protocol == "torrent" {
+        (url.as_bytes().to_vec(), "magnet")
+    } else {
+        let parsed = url::Url::parse(url).map_err(|_| {
+            ServiceError::Rejected("Provider did not return a supported download link.".into())
+        })?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(ServiceError::Rejected(
+                "Provider did not return a supported download link.".into(),
+            ));
+        }
+        let response = agent(30).get(url).call().map_err(|_| {
+            ServiceError::DownloadClientUnavailable(
+                "The blackhole release file could not be downloaded. The selected release will be retried."
+                    .into(),
+            )
+        })?;
+        if response.status() != 200 {
+            return Err(ServiceError::DownloadClientUnavailable(format!(
+                "The release link returned HTTP {} for the blackhole drop.",
+                response.status()
+            )));
+        }
+        let mut bytes = Vec::new();
+        use std::io::Read;
+        response
+            .into_reader()
+            .take(2_000_001)
+            .read_to_end(&mut bytes)
+            .map_err(|_| {
+                ServiceError::DownloadClientUnavailable(
+                    "The blackhole release file could not be read.".into(),
+                )
+            })?;
+        if bytes.is_empty() || bytes.len() > 2_000_000 {
+            return Err(ServiceError::Rejected(
+                "The provider returned an invalid blackhole release file.".into(),
+            ));
+        }
+        (
+            bytes,
+            if protocol == "torrent" { "torrent" } else { "nzb" },
+        )
+    };
+    let filename = format!("Stories on Hand-{job_id}.{extension}");
+    let target = dir.join(&filename);
+    let pending = dir.join(format!(".{filename}.pending-{}", std::process::id()));
+    std::fs::write(&pending, &bytes).map_err(|_| {
+        ServiceError::DownloadClientUnavailable(
+            "The blackhole release file could not be written to the watch folder.".into(),
+        )
+    })?;
+    std::fs::rename(&pending, &target).map_err(|_| {
+        let _ = std::fs::remove_file(&pending);
+        ServiceError::DownloadClientUnavailable(
+            "The blackhole release file could not be placed in the watch folder.".into(),
+        )
+    })?;
+    Ok(format!("blackhole:{filename}"))
+}
+
+fn blackhole_progress(cfg: &Value, id: &str) -> ServiceResult<Value> {
+    if id.is_empty()
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('\0')
+        || id.starts_with('.')
+    {
+        return Err(ServiceError::Rejected(
+            "Blackhole returned an invalid job identity.".into(),
+        ));
+    }
+    let watch = cfg
+        .get("watch_dir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| {
+            ServiceError::DownloadClientUnavailable("Blackhole watch folder is not configured.".into())
+        })?;
+    if watch.join(id).is_file() {
+        return Ok(json!({
+            "state": "downloading",
+            "progress": 0,
+            "message": "Waiting in the blackhole watch folder for a downloader"
+        }));
+    }
+    let completed = cfg
+        .get("save_path")
+        .or_else(|| cfg.get("completed_dir"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    if let Some(ref save) = completed {
+        let direct = save.join(id);
+        if direct.exists() {
+            return Ok(json!({
+                "state": "importing",
+                "progress": 100,
+                "path": direct.to_string_lossy(),
+                "message": "Checking downloaded files"
+            }));
+        }
+        let stem = id.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(id);
+        if let Ok(entries) = std::fs::read_dir(&save) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == stem || name.starts_with(stem) {
+                    return Ok(json!({
+                        "state": "importing",
+                        "progress": 100,
+                        "path": entry.path().to_string_lossy(),
+                        "message": "Checking downloaded files"
+                    }));
+                }
+            }
+        }
+    }
+    if !watch.join(id).exists() && completed.as_ref().is_none_or(|save| !save.exists()) {
+        return Err(ServiceError::DownloadNotPresent(
+            "Blackhole did not return the tracked release.".into(),
+        ));
+    }
+    Ok(json!({
+        "state": "downloading",
+        "progress": 0,
+        "message": "Picked up from the blackhole watch folder; waiting for completed files"
+    }))
+}
+
 pub fn submit_with_controls(
     config: &Value,
     release: &Value,
@@ -1231,6 +1406,9 @@ pub fn submit_with_controls(
             rtorrent_call(cfg, method, &params)?;
             return Ok(format!("rtorrent:{hash}"));
         }
+        if client == "blackhole" {
+            return blackhole_drop(config, release, job_id, "torrent");
+        }
         let cfg = &config["download_clients"]["qbittorrent"];
         if !cfg
             .get("url")
@@ -1287,9 +1465,12 @@ pub fn submit_with_controls(
     if protocol == "usenet" {
         let Some(client) = usenet_client(config, controls) else {
             return Err(ServiceError::DownloadClientUnavailable(
-                "SABnzbd and NZBGet are not connected. The selected release will be retried.".into(),
+                "SABnzbd, NZBGet and Blackhole are not connected. The selected release will be retried.".into(),
             ));
         };
+        if client == "blackhole" {
+            return blackhole_drop(config, release, job_id, "usenet");
+        }
         if client == "nzbget" {
             let cfg = &config["download_clients"]["nzbget"];
             let name = format!("Stories on Hand-{job_id}");
@@ -1450,6 +1631,16 @@ pub fn cleanup(config: &Value, identity: &str) -> ServiceResult<()> {
     let (client, id) = identity
         .split_once(':')
         .ok_or_else(|| ServiceError::Rejected("Unknown download client.".into()))?;
+    if client == "blackhole" {
+        let cfg = &config["download_clients"]["blackhole"];
+        if let Some(watch) = cfg.get("watch_dir").and_then(Value::as_str).filter(|v| !v.trim().is_empty()) {
+            if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains('\0') || id.starts_with('.') {
+                return Err(ServiceError::Rejected("Blackhole returned an invalid job identity.".into()));
+            }
+            let _ = std::fs::remove_file(std::path::Path::new(watch).join(id));
+        }
+        return Ok(());
+    }
     if client == "nzbget" {
         let cfg = &config["download_clients"]["nzbget"];
         let id = id.parse::<i64>().map_err(|_| {
@@ -1580,6 +1771,10 @@ pub fn progress(config: &Value, identity: &str) -> ServiceResult<Value> {
     let (client, id) = identity
         .split_once(':')
         .ok_or_else(|| ServiceError::Rejected("Unknown download client.".into()))?;
+    if client == "blackhole" {
+        let cfg = &config["download_clients"]["blackhole"];
+        return blackhole_progress(cfg, id);
+    }
     if client == "nzbget" {
         let cfg = &config["download_clients"]["nzbget"];
         let id_num = id.parse::<i64>().map_err(|_| {
@@ -2198,6 +2393,32 @@ pub fn queue(config: &Value) -> Value {
     } else {
         clients.insert("rtorrent".into(), json!({"ok": false, "message": "rTorrent is not connected."}));
     }
+    let blackhole = config.pointer("/download_clients/blackhole");
+    if client_configured_key(config, "blackhole") {
+        let watch = blackhole.and_then(|cfg| cfg.get("watch_dir")).and_then(Value::as_str);
+        let mut rows = Vec::new();
+        if let Some(dir) = watch {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if entry.path().is_file() && name.starts_with("Stories on Hand-") {
+                        rows.push(json!({
+                            "client": "blackhole",
+                            "id": name,
+                            "name": name,
+                            "status": "downloading",
+                            "progress": 0,
+                            "sizeBytes": 0,
+                        }));
+                    }
+                }
+            }
+        }
+        items.extend(rows);
+        clients.insert("blackhole".into(), json!({"ok": true}));
+    } else {
+        clients.insert("blackhole".into(), json!({"ok": false, "message": "Blackhole is not connected."}));
+    }
     json!({"items": items, "clients": clients})
 }
 
@@ -2210,6 +2431,25 @@ pub fn queue_action(
 ) -> ServiceResult<()> {
     if !["pause", "resume", "remove"].contains(&action) {
         return Err(ServiceError::Rejected("Unknown queue action.".into()));
+    }
+    if client == "blackhole" {
+        if action == "remove" {
+            let cfg = config
+                .pointer("/download_clients/blackhole")
+                .ok_or_else(|| {
+                    ServiceError::DownloadClientUnavailable("Blackhole is not connected.".into())
+                })?;
+            if let Some(watch) = cfg.get("watch_dir").and_then(Value::as_str).filter(|v| !v.trim().is_empty()) {
+                if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains('\0') || id.starts_with('.') {
+                    return Err(ServiceError::Rejected("Unknown download job.".into()));
+                }
+                let _ = std::fs::remove_file(std::path::Path::new(watch).join(id));
+            }
+            return Ok(());
+        }
+        return Err(ServiceError::Rejected(
+            "Blackhole watch files cannot be paused or resumed.".into(),
+        ));
     }
     if client == "nzbget" {
         let cfg = config
@@ -2923,5 +3163,46 @@ mod control_tests {
         let config = json!({"url": format!("http://{address}")});
         assert_eq!(rtorrent_call(&config, "system.client_version", &[]).unwrap(), json!("0.9.8"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn blackhole_drops_watch_file_and_reports_completed_move() {
+        let root = std::env::temp_dir().join(format!("soh-blackhole-{}", std::process::id()));
+        let watch = root.join("watch");
+        let save = root.join("completed");
+        std::fs::create_dir_all(&watch).unwrap();
+        std::fs::create_dir_all(&save).unwrap();
+        let config = json!({"download_clients":{"blackhole":{
+            "watch_dir": watch.to_string_lossy(), "save_path": save.to_string_lossy()
+        }}});
+        assert!(client_configured_key(&config, "blackhole"));
+        let controls = validate_controls(&json!({"torrentClient":"blackhole"})).unwrap();
+        assert_eq!(torrent_client(&config, &controls), Some("blackhole"));
+        let is_configured = validate_controls(&json!({"usenetClient":"blackhole"})).unwrap();
+        assert_eq!(usenet_client(&config, &is_configured), Some("blackhole"));
+        let url = "magnet:?xt=urn:btih:cccccccccccccccccccccccccccccccccccccccc";
+        let release = json!({"protocol":"torrent","url":url,"title":"Film"});
+        let identity = submit_with_controls(&config, &release, 12, &controls).unwrap();
+        assert_eq!(identity, "blackhole:Stories on Hand-12.magnet");
+        let dropped = watch.join("Stories on Hand-12.magnet");
+        assert_eq!(std::fs::read_to_string(&dropped).unwrap(), url);
+        let status = progress(&config, &identity).unwrap();
+        assert_eq!(status["state"], "downloading");
+        let queue = queue(&config);
+        assert_eq!(queue["clients"]["blackhole"]["ok"], json!(true));
+        assert_eq!(queue["items"].as_array().unwrap().len(), 1);
+        std::fs::remove_file(&dropped).unwrap();
+        std::fs::write(save.join("Stories on Hand-12.mkv"), b"video").unwrap();
+        let completed = progress(&config, &identity).unwrap();
+        assert_eq!(completed["state"], "importing");
+        assert!(completed["path"].as_str().unwrap().ends_with("Stories on Hand-12.mkv"));
+        std::fs::write(&dropped, b"pending").unwrap();
+        cleanup(&config, &identity).unwrap();
+        assert!(!dropped.exists());
+        std::fs::write(&dropped, b"pending").unwrap();
+        queue_action(&config, "blackhole", "Stories on Hand-12.magnet", "remove").unwrap();
+        assert!(!dropped.exists());
+        assert!(queue_action(&config, "blackhole", "Stories on Hand-12.magnet", "pause").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

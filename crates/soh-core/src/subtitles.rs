@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS subtitle_provider_backoff(provider TEXT NOT NULL,lang
 CREATE TABLE IF NOT EXISTS subtitle_hook_attempt(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,
  subtitle_path TEXT NOT NULL,language TEXT NOT NULL,command TEXT NOT NULL,exit_code INTEGER,
  timed_out INTEGER NOT NULL DEFAULT 0,output TEXT NOT NULL DEFAULT '',created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS subtitle_language_mapping(code TEXT PRIMARY KEY,language TEXT NOT NULL,updated REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS subtitle_upgrade_run(job_id TEXT PRIMARY KEY,last_run REAL NOT NULL);
 "#;
 
 /// Setting key holding the optional post-download hook command document.
@@ -1363,6 +1365,665 @@ pub fn load_preview(
     Ok(db.query_row("SELECT job_id,identity,signature,content,before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=?",[job_id],|r|Ok(SubtitlePreview{job_id:r.get(0)?,identity:r.get(1)?,signature:r.get(2)?,content:r.get(3)?,before_sample:r.get(4)?,after_sample:r.get(5)?,expires:r.get(6)?})).optional()?)
 }
 
+// --- Output layout, language mappings, content cleanup, audio sync --------
+
+/// Setting key holding subtitle file-layout and post-processing options.
+pub const OUTPUT_SETTINGS: &str = "subtitle-output-settings";
+/// Setting key holding provider language-code aliases.
+pub const LANGUAGE_MAPPINGS_KEY: &str = "subtitle-language-mappings";
+/// Setting key holding sanitized anti-captcha provider configuration.
+pub const ANTI_CAPTCHA_SETTINGS: &str = "subtitle-anti-captcha";
+const MAX_SUBTITLE_BYTES: usize = 4 * 1024 * 1024;
+
+fn default_hearing_suffix() -> String {
+    "sdh".into()
+}
+
+/// File layout and post-processing applied to saved subtitles. Stored as JSON
+/// under `engine_setting`; existing installs default to the previous behaviour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SubtitleOutputSettings {
+    /// Suffix used for hearing-impaired captions: `sdh`, `hi` or `cc`.
+    pub hearing_suffix: String,
+    /// POSIX file mode (for example 420 = 0644); 0 leaves the created mode.
+    pub chmod: u32,
+    /// Decode UTF-16/legacy encodings and store UTF-8.
+    pub reencode_utf8: bool,
+    /// Remove Sub-Zero style HI tags, styling and bracketed sound labels.
+    pub strip_hi_tags: bool,
+    /// Convert all-uppercase caption lines to sentence case.
+    pub fix_casing: bool,
+    /// Run ffsubsync (or the configured command) after saving when available.
+    pub audio_sync: bool,
+    pub audio_sync_command: String,
+    /// Ask connected Plex/Jellyfin servers to refresh their libraries.
+    pub refresh_media_server: bool,
+}
+
+impl Default for SubtitleOutputSettings {
+    fn default() -> Self {
+        Self {
+            hearing_suffix: default_hearing_suffix(),
+            chmod: 0,
+            reencode_utf8: true,
+            strip_hi_tags: true,
+            fix_casing: false,
+            audio_sync: false,
+            audio_sync_command: String::new(),
+            refresh_media_server: false,
+        }
+    }
+}
+
+pub fn validate_output_settings(value: &SubtitleOutputSettings) -> Result<(), SubtitleError> {
+    if !matches!(value.hearing_suffix.as_str(), "sdh" | "hi" | "cc")
+        || value.chmod > 0o777
+        || value.chmod != 0 && value.chmod < 0o400
+        || value.audio_sync_command.chars().count() > 1000
+        || value.audio_sync_command.chars().any(char::is_control)
+    {
+        return Err(SubtitleError::Invalid(
+            "Check the subtitle layout and processing options.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn output_settings(db: &Connection) -> Result<SubtitleOutputSettings, SubtitleError> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key=?",
+            [OUTPUT_SETTINGS],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match raw {
+        Some(raw) => {
+            let parsed: SubtitleOutputSettings = serde_json::from_str(&raw)?;
+            validate_output_settings(&parsed)?;
+            Ok(parsed)
+        }
+        None => Ok(SubtitleOutputSettings::default()),
+    }
+}
+
+pub fn save_output_settings(
+    db: &Connection,
+    value: &SubtitleOutputSettings,
+) -> Result<(), SubtitleError> {
+    initialize(db)?;
+    validate_output_settings(value)?;
+    db.execute(
+        "INSERT INTO engine_setting(key,value) VALUES(?,?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![OUTPUT_SETTINGS, serde_json::to_string(value)?],
+    )?;
+    Ok(())
+}
+
+fn normalize_provider_code(raw: &str) -> Option<String> {
+    let value = raw.trim().to_lowercase().replace('_', "-");
+    (!value.is_empty()
+        && value.len() <= 16
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    .then_some(value)
+}
+
+/// Provider language-code aliases mapped onto canonical subtitle languages.
+pub fn language_mappings(db: &Connection) -> Result<std::collections::BTreeMap<String, String>, SubtitleError> {
+    if !table_exists(db, "subtitle_language_mapping")? {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let mut stmt = db.prepare("SELECT code,language FROM subtitle_language_mapping ORDER BY code")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut out = std::collections::BTreeMap::new();
+    for row in rows {
+        let (code, language) = row?;
+        if normalize_provider_code(&code).is_some() && subtitle_language(&language).is_some() {
+            out.insert(code, language);
+        }
+    }
+    Ok(out)
+}
+
+/// Replace the global provider-code mapping table. Input is an object of
+/// `{ "provider-code": "canonical-language" }`; aliases are validated and
+/// de-duplicated.
+pub fn save_language_mappings(db: &Connection, value: &Value) -> Result<Value, SubtitleError> {
+    initialize(db)?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| SubtitleError::Invalid("Choose provider language mappings.".into()))?;
+    if object.len() > 200 {
+        return Err(SubtitleError::Invalid(
+            "Use at most 200 language mappings.".into(),
+        ));
+    }
+    let mut clean = std::collections::BTreeMap::new();
+    for (raw_code, raw_language) in object {
+        let code = normalize_provider_code(raw_code)
+            .ok_or_else(|| SubtitleError::Invalid("Check the provider language codes.".into()))?;
+        let language = raw_language
+            .as_str()
+            .and_then(subtitle_language)
+            .ok_or_else(|| SubtitleError::Invalid("Choose a supported subtitle language.".into()))?;
+        clean.insert(code, language);
+    }
+    db.execute("DELETE FROM subtitle_language_mapping", [])?;
+    for (code, language) in &clean {
+        db.execute(
+            "INSERT INTO subtitle_language_mapping(code,language,updated) VALUES(?,?,strftime('%s','now'))",
+            params![code, language],
+        )?;
+    }
+    Ok(serde_json::to_value(clean)?)
+}
+
+/// Resolve a provider language code using the saved mappings before falling
+/// back to the built-in ISO-639 normalisation.
+pub fn mapped_subtitle_language(
+    mappings: &std::collections::BTreeMap<String, String>,
+    raw: &str,
+) -> Option<String> {
+    let key = raw.trim().to_lowercase().replace('_', "-");
+    if let Some(language) = mappings.get(&key) {
+        return subtitle_language(language);
+    }
+    subtitle_language(raw)
+}
+
+/// Decode UTF-8 (with optional BOM), UTF-16LE/BE or Windows-1252/Latin-1
+/// subtitle bytes and return UTF-8 with normalised line endings.
+pub fn normalize_subtitle_bytes(content: &[u8]) -> Result<Vec<u8>, SubtitleError> {
+    if content.is_empty() || content.len() > MAX_SUBTITLE_BYTES {
+        return Err(SubtitleError::Invalid(
+            "The subtitle file is empty or too large.".into(),
+        ));
+    }
+    let text = if content.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        String::from_utf8(content[3..].to_vec())
+            .map_err(|_| SubtitleError::Invalid("The subtitle is not valid UTF-8.".into()))?
+    } else if content.starts_with(&[0xFF, 0xFE]) {
+        decode_utf16(&content[2..], true)
+    } else if content.starts_with(&[0xFE, 0xFF]) {
+        decode_utf16(&content[2..], false)
+    } else if let Ok(text) = std::str::from_utf8(content) {
+        text.to_string()
+    } else {
+        // Legacy single-byte Windows-1252/Latin-1 subtitles are common.
+        content.iter().map(|b| cp1252_char(*b)).collect()
+    };
+    if text.contains('\0') {
+        return Err(SubtitleError::Invalid(
+            "The subtitle is not a text subtitle file.".into(),
+        ));
+    }
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    Ok(normalized.into_bytes())
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
+    let mut units = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        units.push(if little_endian {
+            u16::from_le_bytes([pair[0], pair[1]])
+        } else {
+            u16::from_be_bytes([pair[0], pair[1]])
+        });
+    }
+    String::from_utf16_lossy(&units)
+}
+
+fn cp1252_char(byte: u8) -> char {
+    match byte {
+        0x80 => '\u{20AC}',
+        0x82 => '\u{201A}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201E}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02C6}',
+        0x89 => '\u{2030}',
+        0x8A => '\u{0160}',
+        0x8B => '\u{2039}',
+        0x8C => '\u{0152}',
+        0x8E => '\u{017D}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201C}',
+        0x94 => '\u{201D}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02DC}',
+        0x99 => '\u{2122}',
+        0x9A => '\u{0161}',
+        0x9B => '\u{203A}',
+        0x9C => '\u{0153}',
+        0x9E => '\u{017E}',
+        0x9F => '\u{0178}',
+        other => char::from_u32(other as u32).unwrap_or('\u{FFFD}'),
+    }
+}
+
+fn fix_all_caps_casing(line: &str) -> String {
+    let letters: Vec<char> = line.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.len() <= 2 || !letters.iter().all(|c| c.is_uppercase()) {
+        return line.to_string();
+    }
+    let lowered = line.to_lowercase();
+    let mut out = String::with_capacity(lowered.len());
+    let mut changed = false;
+    for ch in lowered.chars() {
+        if !changed && ch.is_alphabetic() {
+            if let Some(upper) = ch.to_uppercase().next() {
+                out.push(upper);
+                changed = true;
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Basic Sub-Zero style content cleanup: removes ASS/override styling and HTML
+/// tags, optionally strips bracketed HI annotations and converts ALL CAPS
+/// caption lines to sentence case. Timing and cue numbers are preserved.
+pub fn apply_content_rules(
+    content: &[u8],
+    strip_hi_tags: bool,
+    fix_casing: bool,
+) -> Result<Vec<u8>, SubtitleError> {
+    let text = String::from_utf8(normalize_subtitle_bytes(content)?)
+        .map_err(|_| SubtitleError::Invalid("The subtitle is not valid UTF-8.".into()))?;
+    if !strip_hi_tags && !fix_casing {
+        return Ok(text.into_bytes());
+    }
+    static ASS: OnceLock<Regex> = OnceLock::new();
+    static HTML: OnceLock<Regex> = OnceLock::new();
+    static HI: OnceLock<Regex> = OnceLock::new();
+    static SPACES: OnceLock<Regex> = OnceLock::new();
+    let ass = ASS.get_or_init(|| Regex::new(r"\{\\[^}]*\}").unwrap());
+    let html = HTML.get_or_init(|| Regex::new(r"</?[^<>]+>").unwrap());
+    let hi = HI.get_or_init(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)").unwrap());
+    let spaces = SPACES.get_or_init(|| Regex::new(r"[ \t]+").unwrap());
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.contains("-->")
+            || trimmed.parse::<u64>().is_ok()
+        {
+            out.push(line.to_string());
+            continue;
+        }
+        let mut clean = line.to_string();
+        if strip_hi_tags {
+            clean = ass.replace_all(&clean, "").to_string();
+            clean = html.replace_all(&clean, "").to_string();
+            clean = hi.replace_all(&clean, "").to_string();
+            clean = spaces.replace_all(&clean, " ").trim().to_string();
+        } else {
+            // Styling is still stripped when only casing cleanup is enabled.
+            clean = ass.replace_all(&clean, "").to_string();
+            clean = html.replace_all(&clean, "").to_string();
+        }
+        if fix_casing {
+            clean = fix_all_caps_casing(&clean);
+        }
+        out.push(clean);
+    }
+    Ok(out.join("\n").into_bytes())
+}
+
+/// Apply saved output settings to subtitle bytes before publication.
+pub fn process_subtitle_bytes(
+    content: &[u8],
+    settings: &SubtitleOutputSettings,
+) -> Result<Vec<u8>, SubtitleError> {
+    let normalized = if settings.reencode_utf8 {
+        normalize_subtitle_bytes(content)?
+    } else {
+        content.to_vec()
+    };
+    if settings.strip_hi_tags || settings.fix_casing {
+        apply_content_rules(&normalized, settings.strip_hi_tags, settings.fix_casing)
+    } else {
+        Ok(normalized)
+    }
+}
+
+/// Filename using a configured hearing-impaired suffix (`.sdh`, `.hi` or `.cc`).
+pub fn target_filename_with_suffix(
+    video_name: &str,
+    policy: &SubtitlePolicy,
+    hearing_impaired: bool,
+    suffix: &str,
+) -> String {
+    let stem = Path::new(video_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(video_name);
+    let suffix = match suffix {
+        "hi" => ".hi",
+        "cc" => ".cc",
+        _ if hearing_impaired => ".sdh",
+        _ => "",
+    };
+    format!(
+        "{stem}.{}{}{}.srt",
+        policy.language,
+        if policy.forced { ".forced" } else { "" },
+        if hearing_impaired { suffix } else { "" },
+    )
+}
+
+pub fn set_subtitle_permissions(path: &Path, mode: u32) -> Result<(), SubtitleError> {
+    if mode == 0 {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777))
+            .map_err(|_| SubtitleError::Invalid("The subtitle permissions could not be set.".into()))?;
+    }
+    Ok(())
+}
+
+fn command_on_path(program: &str) -> bool {
+    if program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    std::env::var_os("PATH")
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| {
+                let candidate = dir.join(program);
+                candidate.is_file()
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Best-effort audio synchronisation of a saved subtitle. When enabled, runs
+/// `ffsubsync <video> -i <subtitle> -o <output>` (or a configured shell command
+/// receiving `SOH_VIDEO_PATH`, `SOH_SUBTITLE_PATH`, `SOH_SUBTITLE_OUTPUT`) and
+/// replaces the subtitle only when valid timing output is produced. A missing
+/// tool is skipped safely and reported as `None`.
+pub fn run_audio_sync(
+    video_path: &Path,
+    subtitle_path: &Path,
+    settings: &SubtitleOutputSettings,
+) -> Result<Option<Value>, SubtitleError> {
+    if !settings.audio_sync {
+        return Ok(None);
+    }
+    if !video_path.is_file() || !subtitle_path.is_file() {
+        return Ok(None);
+    }
+    let command = settings.audio_sync_command.trim();
+    let program = if command.is_empty() {
+        "ffsubsync"
+    } else if command.contains(char::is_whitespace) {
+        "sh"
+    } else {
+        command
+    };
+    if program != "sh" && !command_on_path(program) {
+        return Ok(None);
+    }
+    let parent = subtitle_path.parent().unwrap_or(Path::new("."));
+    let name = subtitle_path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or("subtitle.srt");
+    let output = parent.join(format!(".{name}.synced-{}.srt", std::process::id()));
+    let _ = std::fs::remove_file(&output);
+    let mut process = if program == "sh" {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg(if command.is_empty() { "ffsubsync \"$SOH_VIDEO_PATH\" -i \"$SOH_SUBTITLE_PATH\" -o \"$SOH_SUBTITLE_OUTPUT\"" } else { command });
+        cmd
+    } else {
+        let mut cmd = std::process::Command::new(command);
+        cmd.arg(video_path)
+            .arg("-i")
+            .arg(subtitle_path)
+            .arg("-o")
+            .arg(&output);
+        cmd
+    };
+    let mut child = process
+        .env("SOH_VIDEO_PATH", video_path)
+        .env("SOH_SUBTITLE_PATH", subtitle_path)
+        .env("SOH_SUBTITLE_OUTPUT", &output)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| SubtitleError::Invalid("The audio sync command could not start.".into()))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                timed_out = true;
+                break None;
+            }
+            Err(_) => break None,
+        }
+    };
+    let mut applied = false;
+    let valid = std::fs::metadata(&output)
+        .map(|m| m.len() > 0 && m.len() as usize <= MAX_SUBTITLE_BYTES)
+        .unwrap_or(false)
+        && std::fs::read(&output)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .is_some_and(|text| text.contains("-->"));
+    if valid && !timed_out {
+        if std::fs::rename(&output, subtitle_path).is_ok() {
+            applied = true;
+        }
+    }
+    let _ = std::fs::remove_file(&output);
+    Ok(Some(serde_json::json!({
+        "command": if command.is_empty() { "ffsubsync" } else { command },
+        "applied": applied,
+        "exitCode": status.and_then(|s| s.code()),
+        "timedOut": timed_out,
+    })))
+}
+
+/// Queue available subtitles for an upgrade search when the video file falls
+/// inside the configured days-back window and no upgrade ran in the last day.
+/// Preserves the existing subtitle until a better candidate is confirmed.
+pub fn queue_due_upgrades(db: &Connection, now: f64) -> Result<Vec<String>, SubtitleError> {
+    initialize(db)?;
+    let days = settings(db, None)?.upgrade_days as f64;
+    if days <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(String, String, String)> = {
+        let mut stmt = db.prepare(
+            "SELECT id,media,policy FROM subtitle_job WHERE state='available' ORDER BY updated,id LIMIT 100",
+        )?;
+        let mapped = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        mapped.collect::<Result<Vec<_>, _>>()?
+    };
+    let mut queued = Vec::new();
+    for (id, media, raw_policy) in rows {
+        let Some(modified) = std::fs::metadata(&media)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+        else {
+            continue;
+        };
+        if modified < now - days * 86_400.0 {
+            continue;
+        }
+        let last: Option<f64> = db
+            .query_row(
+                "SELECT last_run FROM subtitle_upgrade_run WHERE job_id=?",
+                [&id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if last.is_some_and(|value| value > now - 86_400.0) {
+            continue;
+        }
+        let Ok(mut policy) = serde_json::from_str::<SubtitlePolicy>(&raw_policy) else {
+            continue;
+        };
+        policy.upgrade = true;
+        policy.automatic_upgrade = true;
+        db.execute(
+            "UPDATE subtitle_job SET policy=?,state='queued',message=?,candidates='[]',selected=NULL,attempts=0,due=?,updated=? WHERE id=?",
+            params![
+                serde_json::to_string(&policy)?,
+                "Searching for a stronger subtitle match.",
+                now,
+                now,
+                id
+            ],
+        )?;
+        db.execute(
+            "INSERT INTO subtitle_upgrade_run(job_id,last_run) VALUES(?,?)
+             ON CONFLICT(job_id) DO UPDATE SET last_run=excluded.last_run",
+            params![id, now],
+        )?;
+        queued.push(id);
+    }
+    Ok(queued)
+}
+
+/// Sanitized anti-captcha configuration. The API key itself stays in the
+/// environment variable named by `apiKeyEnv` (or provider configuration), so
+/// no secret is stored in the SQLite settings table or returned by the API.
+pub fn anti_captcha_settings(db: &Connection) -> Result<Value, SubtitleError> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key=?",
+            [ANTI_CAPTCHA_SETTINGS],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let value: Value = raw
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let provider = value
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let endpoint = value
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let env_name = value
+        .get("apiKeyEnv")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let env_configured = !env_name.is_empty()
+        && std::env::var(&env_name)
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+    Ok(serde_json::json!({
+        "provider": provider,
+        "endpoint": endpoint,
+        "apiKeyEnv": env_name,
+        "configured": !provider.is_empty() && !endpoint.is_empty() && env_configured,
+    }))
+}
+
+pub fn save_anti_captcha_settings(db: &Connection, value: &Value) -> Result<Value, SubtitleError> {
+    initialize(db)?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| SubtitleError::Invalid("Check the anti-captcha settings.".into()))?;
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "provider" | "endpoint" | "apiKeyEnv"))
+    {
+        return Err(SubtitleError::Invalid("Check the anti-captcha settings.".into()));
+    }
+    let provider = object
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !matches!(provider.as_str(), "" | "2captcha" | "anticaptcha" | "capsolver") {
+        return Err(SubtitleError::Invalid(
+            "Choose 2Captcha, Anti-Captcha, CapSolver or none.".into(),
+        ));
+    }
+    let endpoint = object
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if endpoint.len() > 300
+        || (!endpoint.is_empty()
+            && !(endpoint.starts_with("https://") || endpoint.starts_with("http://")))
+        || endpoint.chars().any(char::is_whitespace)
+    {
+        return Err(SubtitleError::Invalid(
+            "Enter an HTTP(S) anti-captcha endpoint.".into(),
+        ));
+    }
+    let env_name = object
+        .get("apiKeyEnv")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if env_name.len() > 80
+        || !env_name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err(SubtitleError::Invalid(
+            "Use an environment variable name for the anti-captcha key, such as SOH_ANTICAPTCHA_KEY.".into(),
+        ));
+    }
+    let stored = serde_json::json!({
+        "provider": provider,
+        "endpoint": endpoint,
+        "apiKeyEnv": env_name,
+    });
+    db.execute(
+        "INSERT INTO engine_setting(key,value) VALUES(?,?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![ANTI_CAPTCHA_SETTINGS, stored.to_string()],
+    )?;
+    anti_captcha_settings(db)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1722,6 +2383,194 @@ mod tests {
         save_hook_settings(&db, "  ", None).unwrap();
         assert!(hook_settings(&db).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn language_mappings_override_provider_codes_and_output_settings_round_trip() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);")
+            .unwrap();
+        initialize(&db).unwrap();
+        let saved = save_language_mappings(
+            &db,
+            &json!({" pt-BR ": "pt-br", "brazilian": "pt-br", "scr": "hr"}),
+        )
+        .unwrap();
+        assert_eq!(saved["brazilian"], json!("pt-br"));
+        assert!(save_language_mappings(&db, &json!({"bad code!": "en"})).is_err());
+        assert!(save_language_mappings(&db, &json!({"xx": "not-a-language"})).is_err());
+        let mappings = language_mappings(&db).unwrap();
+        assert_eq!(mapped_subtitle_language(&mappings, "Brazilian"), Some("pt-br".into()));
+        assert_eq!(mapped_subtitle_language(&mappings, "scr"), Some("hr".into()));
+        assert_eq!(mapped_subtitle_language(&mappings, "eng"), Some("en".into()));
+
+        assert_eq!(output_settings(&db).unwrap(), SubtitleOutputSettings::default());
+        let settings = SubtitleOutputSettings {
+            hearing_suffix: "cc".into(),
+            chmod: 0o640,
+            fix_casing: true,
+            audio_sync: true,
+            audio_sync_command: "true".into(),
+            ..SubtitleOutputSettings::default()
+        };
+        save_output_settings(&db, &settings).unwrap();
+        assert_eq!(output_settings(&db).unwrap(), settings);
+        assert!(save_output_settings(
+            &db,
+            &SubtitleOutputSettings {
+                hearing_suffix: "bad".into(),
+                ..SubtitleOutputSettings::default()
+            }
+        )
+        .is_err());
+        assert_eq!(
+            target_filename_with_suffix(
+                "Movie.mkv",
+                &policy("en", false, Hearing::Any),
+                true,
+                "cc"
+            ),
+            "Movie.en.cc.srt"
+        );
+    }
+
+    #[test]
+    fn subtitle_encoding_modification_and_permissions_work() {
+        let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\n<font color=\"red\">[LAUGH] HELLO\tWORLD</font> {\u{5c}an8}\r\n";
+        // UTF-16LE BOM input is decoded and converted to UTF-8.
+        let mut utf16 = vec![0xFF, 0xFE];
+        for unit in srt.encode_utf16() {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        let normalized = normalize_subtitle_bytes(&utf16).unwrap();
+        assert!(String::from_utf8(normalized).unwrap().contains("HELLO"));
+        let modified = apply_content_rules(&utf16, true, true).unwrap();
+        let text = String::from_utf8(modified).unwrap();
+        assert!(text.contains("Hello world"), "{text}");
+        assert!(!text.contains("LAUGH"), "{text}");
+        assert!(!text.contains("<font"), "{text}");
+        assert!(text.contains("00:00:01,000 --> 00:00:02,000"), "{text}");
+
+        let dir = std::env::temp_dir().join(format!("soh-sub-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dict = dir.join("test.srt");
+        std::fs::write(&dict, b"1\n00:00:01,000 --> 00:00:02,000\nHi\n").unwrap();
+        set_subtitle_permissions(&dict, 0o600).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&dict).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_sync_runs_configured_command_and_skips_missing_tool() {
+        let dir = std::env::temp_dir().join(format!("soh-sub-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("Film.mkv");
+        let subtitle = dir.join("Film.en.srt");
+        std::fs::write(&video, b"video").unwrap();
+        std::fs::write(&subtitle, b"1\n00:00:01,000 --> 00:00:02,000\nLine\n").unwrap();
+        let settings = SubtitleOutputSettings {
+            audio_sync: true,
+            audio_sync_command:
+                "printf '1\\n00:00:05,000 --> 00:00:06,000\\nSynced\\n' > \"$SOH_SUBTITLE_OUTPUT\""
+                    .into(),
+            ..SubtitleOutputSettings::default()
+        };
+        let result = run_audio_sync(&video, &subtitle, &settings).unwrap().unwrap();
+        assert_eq!(result["applied"], json!(true));
+        assert!(std::fs::read_to_string(&subtitle).unwrap().contains("Synced"));
+        // A missing command is reported as skipped rather than an error.
+        let missing = SubtitleOutputSettings {
+            audio_sync: true,
+            audio_sync_command: "definitely-not-installed-subtitle-sync".into(),
+            ..SubtitleOutputSettings::default()
+        };
+        assert!(run_audio_sync(&video, &subtitle, &missing).unwrap().is_none());
+        // Disabled sync never inspects the command.
+        let disabled = SubtitleOutputSettings::default();
+        assert!(run_audio_sync(&video, &subtitle, &disabled).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_queue_uses_days_back_window_and_once_per_day() {
+        let dir = std::env::temp_dir().join(format!("soh-sub-upgrade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let media = dir.join("Movie.mkv");
+        std::fs::write(&media, b"video").unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);")
+            .unwrap();
+        initialize(&db).unwrap();
+        let job = NewSubtitleJob {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            actor_id: 1,
+            catalog_id: 7,
+            media: media.to_string_lossy().into_owned(),
+            identity: json!({}),
+            policy: policy("en", false, Hearing::Any),
+            signature: "sig".into(),
+            due: 0.0,
+            updated: 0.0,
+        };
+        upsert_job(&db, &job).unwrap();
+        update_job_state(&db, &job.id, "available", "Subtitle saved.", 0.0, 0.0).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        // Upgrade disabled by default.
+        assert!(queue_due_upgrades(&db, now).unwrap().is_empty());
+        let prefs = SubtitlePreferences {
+            upgrade_days: 7,
+            ..SubtitlePreferences::default()
+        };
+        save_preferences(&db, None, &prefs).unwrap();
+        let queued = queue_due_upgrades(&db, now).unwrap();
+        assert_eq!(queued, vec![job.id.clone()]);
+        let loaded = load_job(&db, &job.id).unwrap().unwrap();
+        assert_eq!(loaded.state, "queued");
+        assert!(loaded.policy.upgrade && loaded.policy.automatic_upgrade);
+        // A second run within 24 hours does not requeue.
+        update_job_state(&db, &job.id, "available", "Subtitle saved.", now, now).unwrap();
+        assert!(queue_due_upgrades(&db, now + 60.0).unwrap().is_empty());
+        // Old files outside the window are ignored.
+        let old = now - 10.0 * 86_400.0;
+        let _ = filetime_set(&media, old);
+        update_job_state(&db, &job.id, "available", "Subtitle saved.", now + 86_401.0, now).unwrap();
+        assert!(queue_due_upgrades(&db, now + 86_401.0).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn filetime_set(path: &Path, seconds: f64) -> std::io::Result<()> {
+        let file = std::fs::OpenOptions::new().write(true).open(path)?;
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds);
+        file.set_modified(time)
+    }
+
+    #[test]
+    fn anti_captcha_settings_are_validated_without_storing_secrets() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);")
+            .unwrap();
+        initialize(&db).unwrap();
+        assert_eq!(anti_captcha_settings(&db).unwrap()["configured"], json!(false));
+        let saved = save_anti_captcha_settings(
+            &db,
+            &json!({"provider":"capsolver","endpoint":"https://api.capsolver.test","apiKeyEnv":"SOH_ANTICAPTCHA_KEY"}),
+        )
+        .unwrap();
+        assert_eq!(saved["provider"], "capsolver");
+        assert_eq!(saved["configured"], json!(false));
+        assert!(save_anti_captcha_settings(&db, &json!({"provider":"bad"})).is_err());
+        assert!(save_anti_captcha_settings(&db, &json!({"provider":"2captcha","endpoint":"ftp://x"})).is_err());
+        assert!(save_anti_captcha_settings(&db, &json!({"apiKeyEnv":"lower-case"})).is_err());
     }
 
     fn policy(language: &str, forced: bool, hearing: Hearing) -> SubtitlePolicy {

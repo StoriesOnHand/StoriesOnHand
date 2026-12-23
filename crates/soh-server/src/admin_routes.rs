@@ -423,7 +423,16 @@ pub async fn rename_apply(
         let rows = soh_core::rename_tools::apply(&items, &options)
             .map_err(Error::Invalid)?;
         let _ = db.write(|conn| {
-            soh_core::rename_tools::record_renames(conn, &rows).map_err(Error::Invalid)
+            soh_core::rename_tools::record_renames(conn, &rows).map_err(Error::Invalid)?;
+            let _ = soh_core::notifications::automation_event(
+                conn,
+                "rename",
+                "Library files renamed",
+                &format!("Bulk rename completed for {} file(s).", rows.len()),
+                None,
+                &format!("rename:{}", crate::app::now_unix()),
+            );
+            Ok(())
         });
         if let Ok(conn) = db.read() {
             let _ = soh_core::ops_log::write(

@@ -6,6 +6,7 @@ use std::path::Path as FilePath;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
@@ -19,8 +20,8 @@ use soh_core::provider_integrations::{
     subdl_download_url, subdl_request,
 };
 use soh_core::subtitles::{
-    self, Candidate, Hearing, SubtitleError, SubtitleJob, SubtitlePolicy, SubtitlePreferences,
-    SubtitlePreview,
+    self, Candidate, Hearing, SubtitleError, SubtitleJob, SubtitleOutputSettings, SubtitlePolicy,
+    SubtitlePreferences, SubtitlePreview,
 };
 
 use crate::admin_routes::{administrator, json_error, parse_body};
@@ -170,12 +171,27 @@ pub async fn settings(
             Ok(value) => value.map(|(command, timeout)| json!({"command": command, "timeoutSeconds": timeout})),
             Err(error) => return subtitle_error(error),
         };
+        let language_mappings = match subtitles::language_mappings(&conn) {
+            Ok(value) => value,
+            Err(error) => return subtitle_error(error),
+        };
+        let processing = match subtitles::output_settings(&conn) {
+            Ok(value) => value,
+            Err(error) => return subtitle_error(error),
+        };
+        let anti_captcha = match subtitles::anti_captcha_settings(&conn) {
+            Ok(value) => value,
+            Err(error) => return subtitle_error(error),
+        };
         let mut value = preference_value(preferences);
         if let Some(object) = value.as_object_mut() {
             object.insert("folderProfiles".into(), json!(profiles));
             object.insert("tagProfiles".into(), json!(tag_profiles));
             object.insert("providerBackoff".into(), json!(backoff));
             object.insert("hook".into(), hook.unwrap_or(Value::Null));
+            object.insert("languageMappings".into(), json!(language_mappings));
+            object.insert("processing".into(), json!(processing));
+            object.insert("antiCaptcha".into(), anti_captcha);
             object.insert("languagesAvailable".into(), json!({}));
             object.insert("languageCatalogSource".into(), Value::Null);
             object.insert("languageCatalogRefreshed".into(), json!(false));
@@ -262,6 +278,255 @@ pub async fn save_settings(
             }
             Err(error) => write_error(error),
         }
+    })
+    .await
+}
+
+/// `GET /api/admin/subtitles/language-mappings`.
+pub async fn language_mappings_get(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match subtitles::language_mappings(&conn) {
+            Ok(rows) => Json(json!({"languageMappings": rows})).into_response(),
+            Err(error) => subtitle_error(error),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/subtitles/language-mappings` — replace provider code aliases.
+pub async fn language_mappings_save(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let mut payload = parse_body(&body);
+    if let Some(object) = payload.as_object_mut() {
+        if object.len() == 1 && object.contains_key("languageMappings") {
+            payload = object["languageMappings"].clone();
+        }
+    }
+    if !payload.is_object() {
+        return json_error(StatusCode::BAD_REQUEST, "Choose provider language mappings.");
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            subtitles::save_language_mappings(conn, &payload).map_err(map_subtitle)
+        });
+        match result {
+            Ok(rows) => Json(json!({
+                "languageMappings": rows,
+                "message": "Language mappings saved."
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/subtitles/processing` — file layout and subtitle cleanup settings.
+pub async fn processing_get(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match subtitles::output_settings(&conn) {
+            Ok(processing) => Json(json!({"processing": processing})).into_response(),
+            Err(error) => subtitle_error(error),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/subtitles/processing`.
+pub async fn processing_save(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let raw = payload
+        .as_object()
+        .and_then(|object| {
+            if object.len() == 1 && object.contains_key("processing") {
+                object.get("processing").cloned()
+            } else {
+                Some(payload.clone())
+            }
+        })
+        .unwrap_or(Value::Null);
+    let settings: SubtitleOutputSettings = match serde_json::from_value(raw) {
+        Ok(settings) => settings,
+        Err(_) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "Check the subtitle processing settings.",
+            );
+        }
+    };
+    let db = state.db.clone();
+    blocking(move || {
+        let saved = settings.clone();
+        let result = db.write(|conn| {
+            subtitles::save_output_settings(conn, &settings).map_err(map_subtitle)
+        });
+        match result {
+            Ok(()) => Json(json!({
+                "processing": saved,
+                "message": "Subtitle file layout and processing settings saved. Existing subtitles are kept."
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/subtitles/anti-captcha`.
+pub async fn anti_captcha_get(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match subtitles::anti_captcha_settings(&conn) {
+            Ok(value) => Json(json!({"antiCaptcha": value})).into_response(),
+            Err(error) => subtitle_error(error),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/subtitles/anti-captcha` — validates provider passthrough
+/// configuration and keeps the API key in the named environment variable.
+pub async fn anti_captcha_save(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let mut payload = parse_body(&body);
+    if let Some(object) = payload.as_object_mut() {
+        if object.len() == 1 && object.contains_key("antiCaptcha") {
+            payload = object["antiCaptcha"].clone();
+        }
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let result = db.write(|conn| {
+            subtitles::save_anti_captcha_settings(conn, &payload).map_err(map_subtitle)
+        });
+        match result {
+            Ok(value) => Json(json!({
+                "antiCaptcha": value,
+                "message": "Anti-captcha configuration saved."
+            }))
+            .into_response(),
+            Err(error) => write_error(error),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/subtitles/wanted` — subtitle jobs still awaiting a file.
+pub async fn wanted(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        if let Err(error) = subtitles::initialize(&conn) {
+            return subtitle_error(error);
+        }
+        let mut statement = match conn.prepare(
+            "SELECT j.id,COALESCE(c.title,''),j.media,j.state,j.message,j.policy,j.updated
+             FROM subtitle_job j LEFT JOIN catalog c ON c.id=j.catalog_id
+             WHERE j.state NOT IN ('available','skipped','cancelled')
+             ORDER BY j.updated DESC,j.id LIMIT 500",
+        ) {
+            Ok(statement) => statement,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let rows = match statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, f64>(6)?,
+            ))
+        }) {
+            Ok(rows) => rows,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        let mut items = Vec::new();
+        for row in rows.flatten() {
+            let (id, title, media, state, message, policy, updated) = row;
+            let policy: SubtitlePolicy = serde_json::from_str(&policy).unwrap_or(SubtitlePolicy {
+                language: "en".into(),
+                hearing: Hearing::Any,
+                forced: false,
+                upgrade: false,
+                automatic_upgrade: false,
+            });
+            items.push(json!({
+                "id": id,
+                "title": title,
+                "filename": FilePath::new(&media).file_name().and_then(|v| v.to_str()).unwrap_or(""),
+                "state": state,
+                "message": message,
+                "language": policy.language,
+                "hearing": serde_json::to_value(policy.hearing).unwrap_or(json!("any")),
+                "forced": policy.forced,
+                "updated": updated,
+            }));
+        }
+        let total = items.len();
+        Json(json!({"items": items, "total": total})).into_response()
     })
     .await
 }
@@ -1459,6 +1724,23 @@ fn write_subtitle_beside_video(
     policy: &SubtitlePolicy,
     candidate: &Candidate,
     content: &[u8],
+    settings: &SubtitleOutputSettings,
+) -> Result<String, Response> {
+    write_subtitle_with_hearing(
+        media,
+        policy,
+        candidate.hearing_impaired,
+        content,
+        settings,
+    )
+}
+
+fn write_subtitle_with_hearing(
+    media: &str,
+    policy: &SubtitlePolicy,
+    hearing_impaired: bool,
+    content: &[u8],
+    settings: &SubtitleOutputSettings,
 ) -> Result<String, Response> {
     let video = FilePath::new(media);
     let metadata = std::fs::symlink_metadata(video).map_err(|_| {
@@ -1489,7 +1771,12 @@ fn write_subtitle_beside_video(
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "The video filename is invalid."))?;
-    let name = subtitles::target_filename(video_name, policy, candidate.hearing_impaired);
+    let name = subtitles::target_filename_with_suffix(
+        video_name,
+        policy,
+        hearing_impaired,
+        &settings.hearing_suffix,
+    );
     if name.contains('/') || name.contains('\\') || name.contains('\0') || name.starts_with('.') {
         return Err(json_error(
             StatusCode::BAD_REQUEST,
@@ -1509,6 +1796,12 @@ fn write_subtitle_beside_video(
             "A matching subtitle already exists. Existing subtitles are kept.",
         ));
     }
+    let processed = subtitles::process_subtitle_bytes(content, settings).map_err(|error| {
+        match error {
+            SubtitleError::Invalid(message) => json_error(StatusCode::BAD_REQUEST, &message),
+            _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })?;
     let pending = parent.join(format!(
         ".{}.{}.pending",
         name,
@@ -1519,7 +1812,7 @@ fn write_subtitle_beside_video(
             .write(true)
             .create_new(true)
             .open(&pending)?;
-        file.write_all(content)?;
+        file.write_all(&processed)?;
         file.sync_all()?;
         Ok(())
     })();
@@ -1554,7 +1847,69 @@ fn write_subtitle_beside_video(
     };
     let _ = std::fs::remove_file(&pending);
     published?;
+    if let Err(error) = subtitles::set_subtitle_permissions(&target, settings.chmod) {
+        return Err(subtitle_error(error));
+    }
+    if settings.audio_sync {
+        let _ = subtitles::run_audio_sync(&canonical, &target, settings);
+    }
     Ok(name)
+}
+
+/// Refresh connected Plex/Jellyfin/Emby libraries after a subtitle is saved
+/// when the administrator enabled media-server refresh. Failures are ignored so
+/// a media-server outage never rolls back an already saved subtitle.
+pub(crate) fn refresh_media_servers(config: &Value) {
+    for key in ["plex", "jellyfin", "emby"] {
+        let Some(service) = config.pointer(&format!("/services/{key}")) else {
+            continue;
+        };
+        let Some(url) = service
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let token = if key == "plex" {
+            config
+                .pointer("/user_directory/plex/token")
+                .and_then(Value::as_str)
+                .or_else(|| service.get("token").and_then(Value::as_str))
+                .or_else(|| service.get("api_key").and_then(Value::as_str))
+        } else {
+            config
+                .pointer(&format!("/user_directory/{key}/api_key"))
+                .and_then(Value::as_str)
+                .or_else(|| service.get("api_key").and_then(Value::as_str))
+        }
+        .unwrap_or("");
+        let endpoint = if key == "plex" {
+            format!("{}/library/refresh", url.trim_end_matches('/'))
+        } else {
+            format!("{}/Library/Refresh", url.trim_end_matches('/'))
+        };
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(Duration::from_secs(5))
+            .build();
+        let mut request = agent.post(&endpoint);
+        if !token.is_empty() {
+            request = if key == "plex" {
+                request.set("X-Plex-Token", token)
+            } else {
+                request.set("X-Emby-Token", token)
+            };
+        }
+        let _ = request.send_string("");
+    }
+}
+
+fn maybe_refresh_media_servers(config: &Value, settings: &SubtitleOutputSettings) {
+    if settings.refresh_media_server {
+        refresh_media_servers(config);
+    }
 }
 
 fn cleaned_download(
@@ -1597,7 +1952,7 @@ fn choose_subtitle(
     identity: &str,
     candidate_id: &str,
 ) -> Result<Response, Response> {
-    let (job, candidate) = {
+    let (job, candidate, settings) = {
         let conn = db
             .read()
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
@@ -1608,11 +1963,13 @@ fn choose_subtitle(
             ));
         };
         let candidate = require_candidate(&job, candidate_id)?.clone();
-        (job, candidate)
+        let settings = subtitles::output_settings(&conn).map_err(subtitle_error)?;
+        (job, candidate, settings)
     };
     let credentials = ProviderCredentials::load_raw(config);
     let content = cleaned_download(&credentials, &candidate)?;
-    let filename = write_subtitle_beside_video(&job.media, &job.policy, &candidate, &content)?;
+    let filename =
+        write_subtitle_beside_video(&job.media, &job.policy, &candidate, &content, &settings)?;
     let now = crate::app::now_unix() as f64;
     let file_id = candidate_file_id(&candidate);
     db.write(|conn| {
@@ -1625,6 +1982,7 @@ fn choose_subtitle(
     })
     .map_err(write_error)?;
     run_hook_after_save(db, identity, &job.media, &filename, &job.policy.language);
+    maybe_refresh_media_servers(config, &settings);
     Ok(Json(json!({
         "ok": true,
         "message": "Subtitle saved.",
@@ -1711,12 +2069,12 @@ fn preview_subtitle(
 }
 
 fn confirm_subtitle(
-    _state_config: &Value,
+    config: &Value,
     db: &soh_core::Db,
     identity: &str,
 ) -> Result<Response, Response> {
     let now = crate::app::now_unix() as f64;
-    let (job, candidate, preview) = {
+    let (job, candidate, preview, settings) = {
         let conn = db
             .read()
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
@@ -1759,9 +2117,16 @@ fn confirm_subtitle(
                 "These subtitle choices expired. Search again.",
             ));
         };
-        (job, candidate, preview)
+        let settings = subtitles::output_settings(&conn).map_err(subtitle_error)?;
+        (job, candidate, preview, settings)
     };
-    let filename = write_subtitle_beside_video(&job.media, &job.policy, &candidate, &preview.content)?;
+    let filename = write_subtitle_beside_video(
+        &job.media,
+        &job.policy,
+        &candidate,
+        &preview.content,
+        &settings,
+    )?;
     let file_id = candidate_file_id(&candidate);
     db.write(|conn| {
         conn.execute("DELETE FROM subtitle_preview WHERE job_id=?", [identity])?;
@@ -1773,12 +2138,124 @@ fn confirm_subtitle(
     })
     .map_err(write_error)?;
     run_hook_after_save(db, identity, &job.media, &filename, &job.policy.language);
+    maybe_refresh_media_servers(config, &settings);
     Ok(Json(json!({
         "ok": true,
         "message": "Subtitle saved.",
         "filename": filename,
     }))
     .into_response())
+}
+
+async fn upload_action(
+    state: Arc<AppState>,
+    user: soh_core::auth::User,
+    identity: String,
+    body: Bytes,
+) -> Response {
+    let payload = parse_body(&body);
+    let Some(object) = payload.as_object() else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a subtitle file to upload.");
+    };
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "content" | "contentBase64" | "filename"))
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a subtitle file to upload.");
+    }
+    let content = if let Some(raw) = object.get("content").and_then(Value::as_str) {
+        raw.as_bytes().to_vec()
+    } else if let Some(raw) = object.get("contentBase64").and_then(Value::as_str) {
+        match base64::engine::general_purpose::STANDARD.decode(raw.trim()) {
+            Ok(bytes) => bytes,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, "The subtitle file is not valid base64."),
+        }
+    } else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a subtitle file to upload.");
+    };
+    if content.is_empty() || content.len() > 4_000_000 {
+        return json_error(StatusCode::BAD_REQUEST, "The subtitle file is empty or too large.");
+    }
+    let normalized = match subtitles::normalize_subtitle_bytes(&content) {
+        Ok(bytes) => bytes,
+        Err(error) => return subtitle_error(error),
+    };
+    if !String::from_utf8_lossy(&normalized).contains("-->") {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Upload an SRT subtitle with cue timings.",
+        );
+    }
+    let mut hearing = false;
+    if let Some(filename) = object.get("filename").and_then(Value::as_str) {
+        let trimmed = filename.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 255
+            || trimmed.starts_with('.')
+            || trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.chars().any(char::is_control)
+        {
+            return json_error(StatusCode::BAD_REQUEST, "Check the subtitle filename.");
+        }
+        let lower = trimmed.to_lowercase();
+        hearing = lower.ends_with(".sdh.srt")
+            || lower.ends_with(".hi.srt")
+            || lower.ends_with(".cc.srt");
+    }
+    let config = state.connections.lock().await.raw_config();
+    let db = state.db.clone();
+    let actor_id = user.id;
+    blocking(move || {
+        let (job, settings) = {
+            let conn = match db.read() {
+                Ok(conn) => conn,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            };
+            let Some(job) = (match subtitles::load_job(&conn, &identity) {
+                Ok(value) => value,
+                Err(error) => return subtitle_error(error),
+            }) else {
+                return json_error(StatusCode::BAD_REQUEST, "This subtitle job is unavailable.");
+            };
+            let settings = match subtitles::output_settings(&conn) {
+                Ok(value) => value,
+                Err(error) => return subtitle_error(error),
+            };
+            (job, settings)
+        };
+        let filename = match write_subtitle_with_hearing(
+            &job.media,
+            &job.policy,
+            hearing,
+            &normalized,
+            &settings,
+        ) {
+            Ok(name) => name,
+            Err(response) => return response,
+        };
+        let now = crate::app::now_unix() as f64;
+        let result = db.write(|conn| {
+            conn.execute("DELETE FROM subtitle_preview WHERE job_id=?", [&identity])?;
+            conn.execute(
+                "UPDATE subtitle_job SET actor_id=?,state='available',message=?,selected=?,attempts=0,due=?,updated=? WHERE id=?",
+                params![actor_id, "Subtitle uploaded.", "manual", now, now, identity],
+            )?;
+            Ok(())
+        });
+        if let Err(error) = result {
+            return write_error(error);
+        }
+        run_hook_after_save(&db, &identity, &job.media, &filename, &job.policy.language);
+        maybe_refresh_media_servers(&config, &settings);
+        Json(json!({
+            "ok": true,
+            "message": "Subtitle uploaded.",
+            "filename": filename,
+        }))
+        .into_response()
+    })
+    .await
 }
 
 /// `POST /api/admin/subtitles/{identity}/{action}`.
@@ -1801,6 +2278,9 @@ pub async fn action(
             .all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase())
     {
         return json_error(StatusCode::BAD_REQUEST, "Choose an existing subtitle job.");
+    }
+    if action == "upload" {
+        return upload_action(state, user, identity, body).await;
     }
     if matches!(action.as_str(), "choose" | "preview" | "confirm") {
         let body = parse_body(&body);

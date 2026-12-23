@@ -224,6 +224,17 @@ pub async fn install(
             if let Err(message) = store(&db, "update-install-state", &record) {
                 return json_error(StatusCode::INTERNAL_SERVER_ERROR, &message);
             }
+            let _ = db.write(|conn| {
+                soh_core::notifications::automation_event(
+                    conn,
+                    "update",
+                    "Application update installed",
+                    &format!("Stories on Hand {target} was installed; restart to use it."),
+                    None,
+                    &format!("update:{target}:{}", now_epoch()),
+                )
+                .map_err(soh_core::Error::Invalid)
+            });
             Json(json!({
                 "ok": true,
                 "installed": target,

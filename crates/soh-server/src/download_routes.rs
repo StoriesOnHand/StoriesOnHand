@@ -70,7 +70,7 @@ pub async fn save_controls(
         }) {
             Ok(()) => Json(json!({
                 "controls": controls,
-                "message": "Downloader categories and priority saved. The next submissions use them."
+                "message": "Downloader categories, priority and torrent retention saved. The next submissions use them."
             }))
             .into_response(),
             Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),

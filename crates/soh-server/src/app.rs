@@ -1058,6 +1058,25 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(crate::subtitle_routes::hook_settings_get)
                 .post(crate::subtitle_routes::save_hook_settings),
         )
+        .route(
+            "/api/admin/subtitles/language-mappings",
+            get(crate::subtitle_routes::language_mappings_get)
+                .post(crate::subtitle_routes::language_mappings_save),
+        )
+        .route(
+            "/api/admin/subtitles/processing",
+            get(crate::subtitle_routes::processing_get)
+                .post(crate::subtitle_routes::processing_save),
+        )
+        .route(
+            "/api/admin/subtitles/anti-captcha",
+            get(crate::subtitle_routes::anti_captcha_get)
+                .post(crate::subtitle_routes::anti_captcha_save),
+        )
+        .route(
+            "/api/admin/subtitles/wanted",
+            get(crate::subtitle_routes::wanted),
+        )
         .route("/api/admin/subtitles", get(crate::subtitle_routes::jobs))
         .route(
             "/api/admin/catalog/{identity}/subtitles/scan",
@@ -1591,7 +1610,46 @@ pub fn router(state: Arc<AppState>) -> Router {
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
-    Json(json!({"ok": true, "mode": state.config.health_mode()}))
+    let healthy = state.db.read().is_ok();
+    let current = if healthy { "ok" } else { "degraded" };
+    let previous: Option<String> = state
+        .db
+        .read()
+        .ok()
+        .and_then(|conn| {
+            conn.query_row(
+                "SELECT value FROM engine_setting WHERE key='health-state'",
+                [],
+                |row| row.get(0),
+            )
+            .ok()
+        });
+    if previous.as_deref() != Some(current) {
+        // Record the transition so health_issue / health_restored automation
+        // events fire once per state change, not on every poll.
+        let _ = state.db.write(|conn| {
+            let category = if healthy { "health_restored" } else { "health_issue" };
+            let message = if healthy {
+                "Stories on Hand health checks are passing."
+            } else {
+                "Stories on Hand health checks are failing."
+            };
+            let _ = soh_core::notifications::automation_event(
+                conn,
+                category,
+                "Health check",
+                message,
+                None,
+                &format!("health:{current}:{}", now_unix()),
+            );
+            let _ = conn.execute(
+                "INSERT INTO engine_setting(key,value) VALUES('health-state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [current],
+            );
+            Ok(())
+        });
+    }
+    Json(json!({"ok": healthy, "mode": state.config.health_mode()}))
 }
 
 /// OpenAPI 3.1 document for every `/api/v1` route, embedded at build time so

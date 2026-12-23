@@ -1377,13 +1377,27 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let preferred_protocol = if matches!(controls_protocol.as_str(), "torrent" | "usenet") {
+    let mut preferred_protocol = if matches!(controls_protocol.as_str(), "torrent" | "usenet") {
         controls_protocol.as_str()
     } else if preference == "torrent-first" {
         "torrent"
     } else {
         "usenet"
-    };
+    }
+    .to_string();
+    // A tag-scoped downloader route for the job's title overrides the global
+    // protocol preference and may pin a client category. Evaluated from the
+    // current tags, so removing the tag drops the route on the next attempt.
+    let mut submit_controls = engine_clients::download_controls(conn);
+    let job_tags = crate::user_tags::tags_for_catalog_event(conn, job.catalog_id);
+    if let Some((protocol, category)) = crate::tag_scopes::download_route_for_tags(conn, &job_tags) {
+        preferred_protocol = protocol.clone();
+        submit_controls["preferredProtocol"] = json!(protocol);
+        if let Some(category) = category {
+            let key = if protocol == "torrent" { "qbCategory" } else { "sabCategory" };
+            submit_controls[key] = json!(category);
+        }
+    }
     let mut eligible: Vec<(i64, Value)> = Vec::new();
     let mut saw_candidate = false;
     let mut timing_held = false;
@@ -1464,7 +1478,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
                 .unwrap_or("")
                 .to_string()
         };
-        let pref = |release: &Value| if protocol(release) == preferred_protocol { 0 } else { 1 };
+        let pref = |release: &Value| if protocol(release) == preferred_protocol.as_str() { 0 } else { 1 };
         let rank = |release: &Value| {
             release
                 .pointer("/assessment/qualityRank")
@@ -1561,7 +1575,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
             ..Default::default()
         },
     )?;
-    match engine_clients::submit_with_controls(config, &release, job.id, &engine_clients::download_controls(conn)) {
+    match engine_clients::submit_with_controls(config, &release, job.id, &submit_controls) {
         Ok(client) => {
             engine::transition(
                 conn,

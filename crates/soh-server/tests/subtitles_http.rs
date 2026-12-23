@@ -677,3 +677,130 @@ async fn subtitle_provider_keys_save_without_a_connections_card_or_echo() {
         .unwrap();
     assert_eq!(opensubtitles["configured"], false);
 }
+
+#[tokio::test]
+async fn subtitle_processing_language_mappings_and_wanted_support_upload() {
+    let h = harness();
+    let id = "abcdefabcdefabcdefabcdefabcdefab";
+    let media = h.root().join("Film.mkv");
+    std::fs::write(&media, b"video").unwrap();
+    insert_candidate_job(&h, id, &media, opensubtitles_candidate());
+
+    let (_, settings) = send(&h, "GET", "/api/admin/subtitles/settings", None).await;
+    assert_eq!(settings["languageMappings"], json!({}));
+    assert_eq!(settings["processing"]["hearingSuffix"], "sdh");
+    assert_eq!(settings["antiCaptcha"]["configured"], false);
+
+    let (status, saved) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/language-mappings",
+        Some(json!({"brazilian": "pt-br"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["languageMappings"]["brazilian"], "pt-br");
+    let (status, _) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/language-mappings",
+        Some(json!({"bad code!": "en"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, captcha) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/anti-captcha",
+        Some(json!({"provider":"capsolver","endpoint":"https://api.capsolver.test","apiKeyEnv":"SOH_ANTICAPTCHA_KEY"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{captcha}");
+    assert_eq!(captcha["antiCaptcha"]["provider"], "capsolver");
+    assert!(captcha["antiCaptcha"].get("apiKey").is_none());
+
+    let (status, processing) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/processing",
+        Some(json!({
+            "hearingSuffix": "cc",
+            "chmod": 420,
+            "reencodeUtf8": true,
+            "stripHiTags": true,
+            "fixCasing": true,
+            "audioSync": false,
+            "audioSyncCommand": "",
+            "refreshMediaServer": false
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{processing}");
+    assert_eq!(processing["processing"]["hearingSuffix"], "cc");
+
+    let (status, wanted) = send(&h, "GET", "/api/admin/subtitles/wanted", None).await;
+    assert_eq!(status, StatusCode::OK, "{wanted}");
+    assert_eq!(wanted["total"], 1);
+    assert_eq!(wanted["items"][0]["id"], id);
+    assert_eq!(wanted["items"][0]["title"], "Example Film");
+
+    let upload = json!({
+        "filename": "Film.en.cc.srt",
+        "content": "1\n00:00:01,000 --> 00:00:02,000\n<font color=\"red\">[MUSIC]</font> HELLO WORLD\n"
+    });
+    let (status, uploaded) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/upload"),
+        Some(upload),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{uploaded}");
+    assert_eq!(uploaded["message"], "Subtitle uploaded.");
+    assert_eq!(uploaded["filename"], "Film.en.cc.srt");
+    let saved = std::fs::read_to_string(media.with_file_name("Film.en.cc.srt")).unwrap();
+    assert!(saved.contains("Hello world"), "{saved}");
+    assert!(!saved.contains("MUSIC"), "{saved}");
+    assert!(!saved.contains("<font"), "{saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(media.with_file_name("Film.en.cc.srt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o644);
+    }
+    let (_, wanted) = send(&h, "GET", "/api/admin/subtitles/wanted", None).await;
+    assert_eq!(wanted["total"], 0);
+    let job = h
+        .db()
+        .read()
+        .unwrap()
+        .query_row("SELECT state,selected,message FROM subtitle_job WHERE id=?", [id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?))
+        })
+        .unwrap();
+    assert_eq!(job.0, "available");
+    assert_eq!(job.1.as_deref(), Some("manual"));
+    assert_eq!(job.2, "Subtitle uploaded.");
+
+    let (status, reject) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/upload"),
+        Some(json!({"content":"not a subtitle"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reject}");
+    let (status, reject) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/upload"),
+        Some(json!({"filename":"../evil.srt","content":"1\n00:00:01,000 --> 00:00:02,000\nHi\n"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reject}");
+}

@@ -15,7 +15,7 @@ use crate::paths::{self, valid_url};
 /// External services that Stories on Hand connects to. Everything else
 /// (metadata providers, subtitles, reading, playback and notifications) is
 /// handled internally by the application.
-pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 10] = [
+pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 11] = [
     ("prowlarr", "Prowlarr", "Search", Some("api_key")),
     ("sabnzbd", "SABnzbd", "Downloads", Some("api_key")),
     ("nzbget", "NZBGet", "Downloads", Some("password")),
@@ -23,6 +23,7 @@ pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 10] = [
     ("transmission", "Transmission", "Downloads", Some("password")),
     ("deluge", "Deluge", "Downloads", Some("password")),
     ("rtorrent", "rTorrent", "Downloads", Some("password")),
+    ("blackhole", "Blackhole", "Downloads", None),
     ("plex", "Plex", "Accounts & libraries", Some("api_key")),
     ("emby", "Emby", "Accounts & libraries", Some("api_key")),
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
@@ -125,7 +126,7 @@ impl ConnectionSettings {
         let clone_map = |value: Option<&Value>| value.and_then(Value::as_object).cloned().unwrap_or_default();
         Ok(match key {
             "prowlarr" => clone_map(self.config.get("indexer_connector")),
-            "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent" => clone_map(
+            "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent" | "blackhole" => clone_map(
                 object(&self.config, "download_clients").and_then(|clients| clients.get(key)),
             ),
             "tmdb" => {
@@ -211,6 +212,11 @@ impl ConnectionSettings {
                     "model".into(),
                     current.get("model").cloned().unwrap_or(json!("whisper-1")),
                 );
+                fields.insert("command".into(), get("command"));
+            }
+            if key == "blackhole" {
+                fields.insert("watch_dir".into(), get("watch_dir"));
+                fields.insert("save_path".into(), get("save_path"));
             }
             if key == "grimmory" {
                 fields.insert("username".into(), get("username"));
@@ -299,6 +305,10 @@ impl ConnectionSettings {
         }
         if key == "speech" {
             allowed.push("model");
+            allowed.push("command");
+        }
+        if key == "blackhole" {
+            allowed = vec!["watch_dir", "save_path"];
         }
         if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
             allowed.extend(["remote_download_root", "local_download_root"]);
@@ -308,10 +318,49 @@ impl ConnectionSettings {
         }
         let body_str = |field: &str| body.get(field).and_then(Value::as_str);
         let current_str = |field: &str| current.get(field).and_then(Value::as_str);
+        if key == "blackhole" {
+            let watch = body_str("watch_dir")
+                .or_else(|| current_str("watch_dir"))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let save = body_str("save_path")
+                .or_else(|| current_str("save_path"))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if watch.is_empty()
+                || watch.chars().count() > 1024
+                || watch.contains(['\n', '\r', '\0'])
+            {
+                return Err(invalid("Enter a Blackhole watch folder path."));
+            }
+            if save.chars().count() > 1024 || save.contains(['\n', '\r', '\0']) {
+                return Err(invalid("Check the Blackhole completed folder path."));
+            }
+            let mut candidate = current.clone();
+            candidate.insert("watch_dir".into(), json!(watch));
+            candidate.insert("save_path".into(), json!(save));
+            candidate.insert("name".into(), json!("Blackhole"));
+            return Ok(candidate);
+        }
+        let speech_command = if key == "speech" {
+            body_str("command")
+                .or_else(|| current_str("command"))
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
         let raw_url = body_str("url")
             .or_else(|| current_str("url"))
             .unwrap_or("");
-        let url = valid_url(raw_url)?;
+        let url = if key == "speech" && raw_url.trim().is_empty() && !speech_command.is_empty() {
+            String::new()
+        } else {
+            valid_url(raw_url)?
+        };
         let official = match key {
             "opensubtitles" => Some(("https://api.opensubtitles.com", "OpenSubtitles uses its official API address.")),
             "subdl" => Some(("https://api.subdl.com", "SubDL uses its official API address.")),
@@ -378,6 +427,16 @@ impl ConnectionSettings {
                 return Err(invalid("Enter a supported speech model ID."));
             }
             candidate.insert("model".into(), json!(model));
+            if !speech_command.is_empty() {
+                if speech_command.chars().count() > 500
+                    || speech_command.chars().any(char::is_control)
+                {
+                    return Err(invalid("Check the Whisper command."));
+                }
+                candidate.insert("command".into(), json!(speech_command));
+            } else {
+                candidate.remove("command");
+            }
         }
         if key == "hardcover" {
             let cleaned = candidate
@@ -678,7 +737,7 @@ impl ConnectionSettings {
         }
         if key == "prowlarr" {
             updated.insert("indexer_connector".into(), Value::Object(candidate));
-        } else if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent") {
+        } else if matches!(key, "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "rtorrent" | "blackhole") {
             let entry = updated
                 .entry("download_clients".to_string())
                 .or_insert_with(|| json!({}));
@@ -1419,7 +1478,40 @@ fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value>
         grimmory_libraries(url, text("username"), text("password"))?;
         return Ok(json!({}));
     }
+    if key == "speech" && url.trim().is_empty() {
+        let command = text("command").trim();
+        let program = command.split_whitespace().next().unwrap_or("");
+        if program.is_empty() {
+            return Err(service());
+        }
+        let exists = if program.contains('/') {
+            Path::new(program).is_file()
+        } else {
+            std::env::var_os("PATH")
+                .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+                .unwrap_or(false)
+        };
+        if !exists {
+            return Err(invalid("The configured Whisper command was not found."));
+        }
+        return Ok(json!({}));
+    }
     match key {
+        "blackhole" => {
+            let watch = text("watch_dir").trim();
+            if watch.is_empty() {
+                return Err(invalid("Enter a Blackhole watch folder path."));
+            }
+            std::fs::create_dir_all(watch).map_err(|_| invalid("The Blackhole watch folder could not be created."))?;
+            if !Path::new(watch).is_dir() {
+                return Err(invalid("The Blackhole watch folder is not a directory."));
+            }
+            let save = text("save_path").trim();
+            if !save.is_empty() && !Path::new(save).exists() {
+                std::fs::create_dir_all(save).map_err(|_| invalid("The Blackhole completed folder could not be created."))?;
+            }
+            Ok(json!({}))
+        }
         "prowlarr" => {
             let reply = Request::new("GET", &format!("{url}/api/v1/system/status"))
                 .header("X-Api-Key", text("api_key"))
@@ -1799,7 +1891,7 @@ mod tests {
         assert!(describe.iter().all(|row| row["id"] != "tmdb"));
         assert!(describe.iter().all(|row| row["id"] != "kavita"));
         let ids: Vec<&str> = describe.iter().filter_map(|row| row["id"].as_str()).collect();
-        assert_eq!(ids, ["prowlarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "rtorrent", "plex", "emby", "jellyfin"]);
+        assert_eq!(ids, ["prowlarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "rtorrent", "blackhole", "plex", "emby", "jellyfin"]);
     }
 
     #[test]
