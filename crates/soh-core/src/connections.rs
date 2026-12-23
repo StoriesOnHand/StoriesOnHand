@@ -15,8 +15,10 @@ use crate::paths::{self, valid_url};
 /// External services that Stories on Hand connects to. Everything else
 /// (metadata providers, subtitles, reading, playback and notifications) is
 /// handled internally by the application.
-pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 11] = [
+pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 13] = [
     ("prowlarr", "Prowlarr", "Search", Some("api_key")),
+    ("tmdb", "TMDB", "Metadata", Some("api_key")),
+    ("hardcover", "Hardcover", "Metadata", Some("api_key")),
     ("sabnzbd", "SABnzbd", "Downloads", Some("api_key")),
     ("nzbget", "NZBGet", "Downloads", Some("password")),
     ("qbittorrent", "qBittorrent", "Downloads", Some("password")),
@@ -60,6 +62,7 @@ impl ConnectionSettings {
             .ok_or_else(|| Error::Config("session_secret is required".into()))?;
         let path = data.join("connections.enc");
         let cipher = StoreCipher::new(secret, Store::Connections);
+        let base = config.clone();
         let mut config = config.clone();
         let mut overrides = Map::new();
         if path.exists() {
@@ -77,10 +80,60 @@ impl ConnectionSettings {
             }
             if let Some(target) = config.as_object_mut() {
                 for (key, value) in &parsed {
+                    // Never let an empty stored override mask a real value that
+                    // is still present in the settings file. Older builds wrote
+                    // blank connection entries, which made configured services
+                    // (TMDB in particular) look unconfigured.
+                    let stored_empty = match value {
+                        Value::Null => true,
+                        Value::String(text) => text.trim().is_empty(),
+                        Value::Object(map) => map.is_empty(),
+                        _ => false,
+                    };
+                    let base_present = base.get(key).is_some_and(|value| match value {
+                        Value::Null => false,
+                        Value::String(text) => !text.trim().is_empty(),
+                        Value::Object(map) => !map.is_empty(),
+                        _ => true,
+                    });
+                    if stored_empty && base_present {
+                        continue;
+                    }
                     target.insert(key.clone(), value.clone());
                 }
             }
             overrides = parsed;
+        }
+        // One-time migration: a valid metadata key that only exists in the
+        // settings file (or was stored blank by an older build) is written into
+        // the encrypted connection store so Settings → Connections shows it and
+        // the value survives later connection saves.
+        let non_empty = |value: &Value| match value {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Object(map) => !map.is_empty(),
+            _ => true,
+        };
+        let mut migrated = false;
+        for key in ["tmdb_key", "hardcover_key"] {
+            let Some(base_value) = base.get(key).filter(|value| non_empty(value)).cloned() else {
+                continue;
+            };
+            let stored_missing = overrides.get(key).is_none_or(|value| !non_empty(value));
+            if stored_missing {
+                overrides.insert(key.to_string(), base_value);
+                migrated = true;
+            }
+        }
+        if migrated {
+            let encrypted = cipher.encrypt_json(&Value::Object(overrides.clone()));
+            if fs::write(&path, encrypted.as_bytes()).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+                }
+            }
         }
         Ok(ConnectionSettings {
             config,
@@ -1888,10 +1941,12 @@ mod tests {
         assert_eq!(settings.config["tmdb_key"], json!("py-key"));
         assert_eq!(settings.config["services"]["kavita"]["url"], json!("http://k.local"));
         let describe = settings.describe().unwrap();
-        assert!(describe.iter().all(|row| row["id"] != "tmdb"));
-        assert!(describe.iter().all(|row| row["id"] != "kavita"));
+        let tmdb = describe.iter().find(|row| row["id"] == "tmdb").unwrap();
+        assert_eq!(tmdb["name"], "TMDB");
+        assert_eq!(tmdb["credentialConfigured"], true);
+        assert_eq!(tmdb["configured"], true);
         let ids: Vec<&str> = describe.iter().filter_map(|row| row["id"].as_str()).collect();
-        assert_eq!(ids, ["prowlarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "rtorrent", "blackhole", "plex", "emby", "jellyfin"]);
+        assert_eq!(ids, ["prowlarr", "tmdb", "hardcover", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "rtorrent", "blackhole", "plex", "emby", "jellyfin"]);
     }
 
     #[test]
@@ -1911,6 +1966,29 @@ mod tests {
         assert_eq!(prowlarr["credentialField"], "api_key");
         assert_eq!(prowlarr["credentialConfigured"], true);
         assert_eq!(prowlarr["configured"], true);
+    }
+
+    #[test]
+    fn empty_stored_override_does_not_mask_configured_settings_file_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = json!({
+            "session_secret": "test-session-secret-for-parity",
+            "public_url": "https://example.test",
+            "tmdb_key": "settings-file-key"
+        });
+        let mut settings = ConnectionSettings::load(&config, dir.path()).unwrap();
+        assert_eq!(
+            settings.current("tmdb").unwrap()["api_key"],
+            json!("settings-file-key")
+        );
+        let mut blank = Map::new();
+        blank.insert("api_key".into(), json!(""));
+        settings.store("tmdb", blank, json!({})).unwrap();
+        let reloaded = ConnectionSettings::load(&config, dir.path()).unwrap();
+        assert_eq!(
+            reloaded.current("tmdb").unwrap()["api_key"],
+            json!("settings-file-key")
+        );
     }
 
     #[test]

@@ -230,7 +230,7 @@ function showApp() {
 }
 
 function navLink(view, label, glyph) {
-  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups'];
+  const settingsViews=['account','server','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
   const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
   const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
   const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
@@ -262,7 +262,7 @@ function renderNavigation() {
     `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
   const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
   $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups'].includes(state.view));
+    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view));
     return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
   }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
   const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
@@ -280,7 +280,7 @@ function navigate(view, options = {}) {
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
   let url = state.view==='home' ? '/' : state.view==='browse' ? '/?kind='+state.kind : '/'+state.view;
-  if (['account','profiles','server','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup'].includes(state.view)) url='/settings/'+state.view;
+  if (['account','profiles','server','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view)) url='/settings/'+state.view;
   if (['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.kind!=='all')url+='?kind='+state.kind;
   if(['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.requestPage>1)url+=(url.includes('?')?'&':'?')+'page='+state.requestPage;
   if (state.view==='search') url += '?q='+encodeURIComponent(state.query)+'&kind='+state.kind;
@@ -507,7 +507,7 @@ async function render() {
   const main = $('#main');
   try{const media=await api('/api/media-types');if(id!==state.renderId)return;state.visibleMediaKinds=media.visibleKinds;renderNavigation();}catch(error){if(id===state.renderId)sectionError(main,error);return;}
   if ((['browse','charts','search'].includes(state.view)&&state.kind!=='all'&&!availableKinds().includes(state.kind))||(state.view==='free'&&!hasFree())||(state.view==='explore'&&!availableKinds().some(kind=>['movie','tv','anime'].includes(kind)))){main.innerHTML=intro('Media type unavailable','The administrator controls which types are shown, alongside your content access settings.')+'<button class="secondary" data-nav="home">Back to Discover</button>';return;}
-  if (['server','profiles','libraries','recycle-bin','subtitles','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notifications-admin','instance','setup'].includes(state.view) && !state.user.admin) { navigate('settings',{replace:true}); return; }
+  if (['server','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notifications-admin','instance','setup','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view) && !state.user.admin) { navigate('settings',{replace:true}); return; }
   if(state.view==='free'){
     main.innerHTML=intro(freeLabel(),'Public-domain and openly licensed stories. No ads or subscriptions.')+`<form id="free-filter" class="free-filter" role="search"><label><span class="sr-only">Search titles or authors</span><input id="free-query" type="search" maxlength="150" placeholder="Search titles or authors" autocomplete="off"></label><label><span class="sr-only">Catalog</span><select id="free-kind">${state.demo?'<option value="featured">Featured sources</option>':(availableKinds().includes('book')?'<option value="standard">Books · Standard Ebooks</option><option value="gutenberg">Books · Project Gutenberg</option>':'')+(availableKinds().includes('movie')?'<option value="archive">Films · Internet Archive</option>':'')+'<option value="featured">Featured sources</option>'}</select></label></form><p id="free-catalog-status" class="free-catalog-status" aria-live="polite"></p><div id="free-results" class="free-shelf" aria-live="polite"></div><div id="free-more" class="browse-more"></div><details class="free-source-note"><summary>About these sources</summary><p>Only public-domain and openly licensed catalogs are included. A source’s copyright declaration can require checking for your country. Open a title for its source and license; books and films are not automatically downloaded to your server.</p><p>Project Gutenberg catalog metadata is provided by Gutendex. If a catalog is unavailable, you can use the others.</p><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a></details>`;
     state.freeOffers=new Map();let version=0,timer,controller,page=1,hasMore=false;
@@ -1272,13 +1272,17 @@ function settingsSections(){
     ['Setup & services',[
       ['setup','Setup guide','cloud','Walk through the initial configuration.'],
       ['server','Connections','cloud','Catalogs, downloads, subtitles and media servers.'],
+      ['indexers','Indexer health','cloud','Per-indexer status and failures from Prowlarr.'],
       ['libraries','Library folders','library','Scan existing folders or configure new imports.'],
       ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
       ['migration','Import from Seerr','requests','Bring over existing request history.'],
       ['arr-migration','Import from Sonarr / Radarr','requests','Compare naming and apply or undo selected settings.']]],
     ['Media',[
       ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
+      ['metadata-profiles','Metadata profiles','book','Rules that gate which titles can be added.'],
+      ['metadata-tools','Metadata & sidecars','book','Import metadata, Calibre and sidecar writes.'],
       ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
+      ['subtitle-tools','Subtitle processing','tv','Output layout, captcha, hooks and translation.'],
       ['audiobooks','Audiobooks','audiobook','Connect and sync audiobook libraries.'],
       ['blocklist','Blocklists & release history','shield','Review grabs and manage blocked releases or titles.']]],
     ['People & requests',[
@@ -1286,11 +1290,14 @@ function settingsSections(){
       ['policies','Request policies','shield','Approvals and request limits.'],
       ['tags','Tags','requests','Label requests and filter your lists.'],
       ['api-keys','API keys','shield','Keys for integrations and the /api/v1 API.'],
-      ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.']]],
+      ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.'],
+      ['webhooks','Inbound webhooks','requests','Trigger actions from Plex or other tools.']]],
     ['System',[
       ['instance','Instance & diagnostics','settings','Media types, general settings and recent errors.'],
       ['activity','Activity & maintenance','settings','Jobs, maintenance and troubleshooting.'],
       ['lists','Import lists','requests','Monitor lists for new requests.'],
+      ['automation','Automation & monitoring','requests','Monitor policies, list exclusions and bulk grabs.'],
+      ['library-maintenance','Library maintenance','library','Unmapped files and reviewed bulk renames.'],
       ['backups','Backups','cloud','Manage application backup settings.']]]);
   return groups;
 }

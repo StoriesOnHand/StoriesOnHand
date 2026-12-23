@@ -1792,6 +1792,15 @@ fn is_page_route(path: &str) -> bool {
         "/settings/activity",
         "/settings/blocklist",
         "/settings/instance",
+        "/settings/metadata-profiles",
+        "/settings/metadata-tools",
+        "/settings/webhooks",
+        "/settings/indexers",
+        "/settings/subtitle-tools",
+        "/settings/library-maintenance",
+        "/settings/automation",
+        "/settings/tags",
+        "/settings/api-keys",
         "/offline-audiobooks/",
     ];
     let trimmed = path.trim_end_matches('/');
