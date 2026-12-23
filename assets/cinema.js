@@ -635,5 +635,14 @@
     if (signedIn()) { onRender(); pinRail(); queue.refresh(); }
   }
 
+  // Short search placeholder on narrow phones so the field never reads blank.
+  const searchInput = document.getElementById('search-input');
+  if (searchInput) {
+    const narrow = matchMedia('(max-width: 480px)');
+    const syncPlaceholder = () => { searchInput.placeholder = narrow.matches ? 'Search' : 'Search everything'; };
+    syncPlaceholder();
+    narrow.addEventListener?.('change', syncPlaceholder);
+  }
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
