@@ -1442,6 +1442,10 @@ pub struct SubtitleOutputSettings {
     pub strip_hi_tags: bool,
     /// Convert all-uppercase caption lines to sentence case.
     pub fix_casing: bool,
+    /// Apply conservative OCR-artefact corrections (bar glyphs, lone `l` pronoun, spaced punctuation).
+    pub fix_ocr_artefacts: bool,
+    /// Strip colour override tags such as `{\\c&H00FFFF&}` independently of other styling.
+    pub strip_colour_tags: bool,
     /// Run ffsubsync (or the configured command) after saving when available.
     pub audio_sync: bool,
     pub audio_sync_command: String,
@@ -1457,6 +1461,8 @@ impl Default for SubtitleOutputSettings {
             reencode_utf8: true,
             strip_hi_tags: true,
             fix_casing: false,
+            fix_ocr_artefacts: false,
+            strip_colour_tags: true,
             audio_sync: false,
             audio_sync_command: String::new(),
             refresh_media_server: false,
@@ -1689,16 +1695,43 @@ pub fn apply_content_rules(
     strip_hi_tags: bool,
     fix_casing: bool,
 ) -> Result<Vec<u8>, SubtitleError> {
+    apply_content_rules_with(content, strip_hi_tags, fix_casing, false, true)
+}
+
+/// Conservative OCR-artefact corrections for subtitle lines: bar glyphs stand
+/// in for `I`, a lone lowercase `l` is the pronoun `I`, and spaces before
+/// punctuation are removed.
+pub fn fix_ocr_line(line: &str) -> String {
+    static PUNCT: OnceLock<Regex> = OnceLock::new();
+    static LONE_L: OnceLock<Regex> = OnceLock::new();
+    let punct = PUNCT.get_or_init(|| Regex::new(r"[ \t]+([,.;:!?])").unwrap());
+    let lone_l = LONE_L.get_or_init(|| Regex::new(r"(^|[ \t])l([ \t]|$)").unwrap());
+    let mut clean = line.replace('|', "I");
+    clean = lone_l.replace_all(&clean, "${1}I${2}").to_string();
+    clean = punct.replace_all(&clean, "$1").to_string();
+    clean
+}
+
+/// Full content-cleanup pipeline with explicit colour-tag and OCR controls.
+pub fn apply_content_rules_with(
+    content: &[u8],
+    strip_hi_tags: bool,
+    fix_casing: bool,
+    fix_ocr_artefacts: bool,
+    strip_colour_tags: bool,
+) -> Result<Vec<u8>, SubtitleError> {
     let text = String::from_utf8(normalize_subtitle_bytes(content)?)
         .map_err(|_| SubtitleError::Invalid("The subtitle is not valid UTF-8.".into()))?;
-    if !strip_hi_tags && !fix_casing {
+    if !strip_hi_tags && !fix_casing && !fix_ocr_artefacts && !strip_colour_tags {
         return Ok(text.into_bytes());
     }
     static ASS: OnceLock<Regex> = OnceLock::new();
+    static COLOUR: OnceLock<Regex> = OnceLock::new();
     static HTML: OnceLock<Regex> = OnceLock::new();
     static HI: OnceLock<Regex> = OnceLock::new();
     static SPACES: OnceLock<Regex> = OnceLock::new();
     let ass = ASS.get_or_init(|| Regex::new(r"\{\\[^}]*\}").unwrap());
+    let colour = COLOUR.get_or_init(|| Regex::new(r"\{\\[^}]*c[^}]*\}").unwrap());
     let html = HTML.get_or_init(|| Regex::new(r"</?[^<>]+>").unwrap());
     let hi = HI.get_or_init(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)").unwrap());
     let spaces = SPACES.get_or_init(|| Regex::new(r"[ \t]+").unwrap());
@@ -1719,9 +1752,14 @@ pub fn apply_content_rules(
             clean = hi.replace_all(&clean, "").to_string();
             clean = spaces.replace_all(&clean, " ").trim().to_string();
         } else {
-            // Styling is still stripped when only casing cleanup is enabled.
-            clean = ass.replace_all(&clean, "").to_string();
+            // Styling is still stripped when only casing/colour cleanup is enabled.
+            if strip_colour_tags {
+                clean = colour.replace_all(&clean, "").to_string();
+            }
             clean = html.replace_all(&clean, "").to_string();
+        }
+        if fix_ocr_artefacts {
+            clean = fix_ocr_line(&clean);
         }
         if fix_casing {
             clean = fix_all_caps_casing(&clean);
@@ -1741,8 +1779,18 @@ pub fn process_subtitle_bytes(
     } else {
         content.to_vec()
     };
-    if settings.strip_hi_tags || settings.fix_casing {
-        apply_content_rules(&normalized, settings.strip_hi_tags, settings.fix_casing)
+    if settings.strip_hi_tags
+        || settings.fix_casing
+        || settings.fix_ocr_artefacts
+        || settings.strip_colour_tags
+    {
+        apply_content_rules_with(
+            &normalized,
+            settings.strip_hi_tags,
+            settings.fix_casing,
+            settings.fix_ocr_artefacts,
+            settings.strip_colour_tags,
+        )
     } else {
         Ok(normalized)
     }
@@ -2685,5 +2733,26 @@ mod tests {
         good.language_mode = "all".into();
         good.cutoff = Some("fr".into());
         assert!(validate_preferences(&good).is_ok());
+    }
+
+    #[test]
+    fn ocr_artefact_and_colour_tag_cleanup_are_configurable() {
+        let raw = "{\\c&H00FFFF&}Hello| world .\nI saw l here\n";
+        let cleaned = apply_content_rules_with(raw.as_bytes(), false, false, true, true).unwrap();
+        let text = String::from_utf8(cleaned).unwrap();
+        assert_eq!(text, "HelloI world.\nI saw I here\n");
+        // Colour tags stay when both colour and HI stripping are disabled.
+        let kept = apply_content_rules_with(raw.as_bytes(), false, false, false, false).unwrap();
+        assert!(String::from_utf8(kept).unwrap().contains("{\\c&H00FFFF&}"));
+        let mut settings = SubtitleOutputSettings::default();
+        settings.strip_hi_tags = false;
+        settings.fix_ocr_artefacts = true;
+        let processed = process_subtitle_bytes(raw.as_bytes(), &settings).unwrap();
+        let processed = String::from_utf8(processed).unwrap();
+        assert!(!processed.contains("&H00FFFF&"));
+        assert!(processed.contains("HelloI world."));
+        let saved = serde_json::to_value(SubtitleOutputSettings::default()).unwrap();
+        assert_eq!(saved["stripColourTags"], json!(true));
+        assert_eq!(saved["fixOcrArtefacts"], json!(false));
     }
 }
