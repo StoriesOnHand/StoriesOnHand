@@ -55,7 +55,7 @@ fn catalog_item(conn: &rusqlite::Connection, identity: i64) -> Result<Option<Val
         .transpose()
 }
 
-fn roots(state: &AppState) -> Result<(PathBuf, Vec<PathBuf>), Response> {
+pub(crate) fn roots(state: &AppState) -> Result<(PathBuf, Vec<PathBuf>), Response> {
     let root = state
         .config
         .raw
@@ -105,7 +105,7 @@ fn imported_library_paths(
     Ok(paths.into_iter().collect())
 }
 
-fn verified_media_paths(
+pub(crate) fn verified_media_paths(
     conn: &rusqlite::Connection,
     catalog_id: i64,
     root: &FsPath,

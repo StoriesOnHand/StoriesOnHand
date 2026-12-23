@@ -145,6 +145,10 @@ pub async fn settings(
         let settings = state.connections.lock().await;
         settings.subtitle_providers().unwrap_or_default()
     };
+    let provider_accounts = {
+        let settings = state.connections.lock().await;
+        settings.subtitle_accounts().unwrap_or_default()
+    };
     let db = state.db.clone();
     blocking(move || {
         let conn = match db.read() {
@@ -196,6 +200,7 @@ pub async fn settings(
             object.insert("languageCatalogSource".into(), Value::Null);
             object.insert("languageCatalogRefreshed".into(), json!(false));
             object.insert("providers".into(), json!(provider_rows));
+            object.insert("providerAccounts".into(), json!(provider_accounts));
             object.insert(
                 "acquisitionPaused".into(),
                 json!(!soh_core::engine::downloads_enabled(&conn).unwrap_or(false)),
@@ -244,6 +249,122 @@ pub async fn save_provider(
         }
         Ok(Err(soh_core::error::Error::Service(message))) => {
             json_error(StatusCode::UNPROCESSABLE_ENTITY, &message)
+        }
+        Ok(Err(_)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `POST /api/admin/subtitles/provider-accounts` — create another named
+/// provider account (several accounts per provider are allowed). The response
+/// never echoes the credential.
+pub async fn save_provider_account(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let mut settings = state.connections.lock().await;
+    let cloned = settings.clone_for_blocking();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut working = cloned;
+        let id = working.save_subtitle_account("new", &payload)?;
+        Ok::<_, soh_core::error::Error>((working, id))
+    })
+    .await;
+    match result {
+        Ok(Ok((updated, id))) => {
+            let accounts = updated.subtitle_accounts().unwrap_or_default();
+            *settings = updated;
+            Json(json!({
+                "ok": true,
+                "message": "Subtitle provider account saved.",
+                "id": id,
+                "accounts": accounts,
+            }))
+            .into_response()
+        }
+        Ok(Err(soh_core::error::Error::Invalid(message))) => {
+            json_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Ok(Err(_)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `POST /api/admin/subtitles/provider-accounts/{account_id}` — update or
+/// disable one saved account.
+pub async fn update_provider_account(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(account_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let mut settings = state.connections.lock().await;
+    let cloned = settings.clone_for_blocking();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut working = cloned;
+        let id = working.save_subtitle_account(&account_id, &payload)?;
+        Ok::<_, soh_core::error::Error>((working, id))
+    })
+    .await;
+    match result {
+        Ok(Ok((updated, id))) => {
+            let accounts = updated.subtitle_accounts().unwrap_or_default();
+            *settings = updated;
+            Json(json!({
+                "ok": true,
+                "message": "Subtitle provider account saved.",
+                "id": id,
+                "accounts": accounts,
+            }))
+            .into_response()
+        }
+        Ok(Err(soh_core::error::Error::Invalid(message))) => {
+            json_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Ok(Err(_)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `DELETE /api/admin/subtitles/provider-accounts/{account_id}`.
+pub async fn delete_provider_account(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(account_id): Path<String>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let mut settings = state.connections.lock().await;
+    let cloned = settings.clone_for_blocking();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut working = cloned;
+        working.delete_subtitle_account(&account_id)?;
+        Ok::<_, soh_core::error::Error>(working)
+    })
+    .await;
+    match result {
+        Ok(Ok(updated)) => {
+            let accounts = updated.subtitle_accounts().unwrap_or_default();
+            *settings = updated;
+            Json(json!({
+                "ok": true,
+                "message": "Subtitle provider account removed.",
+                "accounts": accounts,
+            }))
+            .into_response()
+        }
+        Ok(Err(soh_core::error::Error::Invalid(message))) => {
+            json_error(StatusCode::BAD_REQUEST, &message)
         }
         Ok(Err(_)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
@@ -1014,16 +1135,25 @@ struct ProviderService {
     download_base: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct ProviderAccount {
+    /// Account id: the provider kind for the legacy single-key entry
+    /// (`opensubtitles`, `subdl`) or a saved account id (`opensubtitles-2`).
+    id: String,
+    kind: String,
+    service: ProviderService,
+}
+
 #[derive(Debug, Clone, Default)]
 struct ProviderCredentials {
-    opensubtitles: Option<ProviderService>,
-    subdl: Option<ProviderService>,
+    accounts: Vec<ProviderAccount>,
+    /// Embedded-subtitle extractor: read subtitle streams out of the video.
+    embedded: bool,
 }
 
 impl ProviderCredentials {
     fn load_raw(raw: &Value) -> Self {
-        fn service(raw: &Value, key: &str, default_base: &str) -> Option<ProviderService> {
-            let raw = raw.pointer(&format!("/services/{key}"))?;
+        fn service(raw: &Value, default_base: &str) -> Option<ProviderService> {
             let api_key = raw
                 .get("api_key")
                 .and_then(Value::as_str)
@@ -1052,18 +1182,79 @@ impl ProviderCredentials {
                 download_base,
             })
         }
+        let defaults = [
+            ("opensubtitles", "https://api.opensubtitles.com/api/v1"),
+            ("subdl", "https://api.subdl.com"),
+        ];
+        let mut accounts: Vec<ProviderAccount> = Vec::new();
+        // Saved multi-accounts first, then the legacy single-key entries so an
+        // account id never collides with the plain provider id.
+        if let Some(saved) = raw.get("subtitle_accounts").and_then(Value::as_object) {
+            let mut rows: Vec<(&String, &Value)> = saved.iter().collect();
+            rows.sort_by(|a, b| a.0.cmp(b.0));
+            for (id, entry) in rows {
+                let Some(kind) = entry.get("kind").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !soh_core::connections::SUBTITLE_ACCOUNT_KINDS.contains(&kind) {
+                    continue;
+                }
+                if entry.get("enabled").and_then(Value::as_bool) == Some(false) {
+                    continue;
+                }
+                let default_base = defaults
+                    .iter()
+                    .find(|(name, _)| *name == kind)
+                    .map(|(_, base)| *base)
+                    .unwrap_or("https://api.subdl.com");
+                if let Some(service) = service(entry, default_base) {
+                    accounts.push(ProviderAccount {
+                        id: id.clone(),
+                        kind: kind.to_string(),
+                        service,
+                    });
+                }
+            }
+        }
+        for (kind, default_base) in defaults {
+            let Some(entry) = raw.pointer(&format!("/services/{kind}")) else {
+                continue;
+            };
+            if accounts.iter().any(|account| account.id == kind) {
+                continue;
+            }
+            if let Some(service) = service(entry, default_base) {
+                accounts.push(ProviderAccount {
+                    id: kind.to_string(),
+                    kind: kind.to_string(),
+                    service,
+                });
+            }
+        }
+        let embedded = raw
+            .pointer("/services/embedded/enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         Self {
-            opensubtitles: service(
-                raw,
-                "opensubtitles",
-                "https://api.opensubtitles.com/api/v1",
-            ),
-            subdl: service(raw, "subdl", "https://api.subdl.com"),
+            accounts,
+            embedded,
         }
     }
 
     fn any(&self) -> bool {
-        self.opensubtitles.is_some() || self.subdl.is_some()
+        !self.accounts.is_empty() || self.embedded
+    }
+
+    fn has_kind(&self, kind: &str) -> bool {
+        self.accounts.iter().any(|account| account.kind == kind)
+    }
+
+    /// Resolve the account that produced a candidate, falling back to any
+    /// account of the same provider kind.
+    fn account_for(&self, kind: &str, account_id: Option<&str>) -> Option<&ProviderAccount> {
+        account_id
+            .and_then(|id| self.accounts.iter().find(|account| account.id == id))
+            .or_else(|| self.accounts.iter().find(|account| account.kind == kind))
     }
 }
 
@@ -1253,11 +1444,12 @@ fn provider_language_codes(
     codes
 }
 
-fn normalize_provider_rows(rows: Vec<Value>, language: &str) -> Vec<Value> {
+fn normalize_provider_rows(rows: Vec<Value>, language: &str, account: &str) -> Vec<Value> {
     rows.into_iter()
         .map(|mut row| {
             if let Some(object) = row.as_object_mut() {
                 object.insert("language".into(), json!(language));
+                object.insert("account".into(), json!(account));
             }
             row
         })
@@ -1294,44 +1486,32 @@ fn search_providers(
             continue;
         }
         let codes = provider_language_codes(language, mappings);
-        let opensubtitles_key = ("opensubtitles".to_string(), language.clone());
-        if let Some(service) = &credentials.opensubtitles {
-            if skip.contains(&opensubtitles_key) {
-                // Backed off after repeated misses; skip without a provider call.
-            } else {
-                let mut found_any = false;
-                for code in &codes {
-                    match search_opensubtitles(service, identity, code, hearing, policy.forced) {
-                        Ok(found) => {
-                            responded = true;
-                            found_any |= !found.is_empty();
-                            rows.extend(normalize_provider_rows(found, language));
-                        }
-                        Err(error) => errors.push(error.message().to_string()),
-                    }
-                }
-                attempts.push(("opensubtitles".into(), language.clone(), found_any));
+        for account in &credentials.accounts {
+            // Backoff is tracked per provider kind and language.
+            if skip.contains(&(account.kind.clone(), language.clone())) {
+                continue;
             }
-        }
-        if let Some(service) = &credentials.subdl {
-            if policy.forced {
+            if account.kind == "subdl" && policy.forced {
                 // SubDL does not identify forced-only releases; skip rather than failing the search.
-            } else if skip.contains(&("subdl".to_string(), language.clone())) {
-                // Backed off after repeated misses.
-            } else {
-                let mut found_any = false;
-                for code in &codes {
-                    match search_subdl(service, identity, code, hearing, policy.forced) {
-                        Ok(found) => {
-                            responded = true;
-                            found_any |= !found.is_empty();
-                            rows.extend(normalize_provider_rows(found, language));
-                        }
-                        Err(error) => errors.push(error.message().to_string()),
-                    }
-                }
-                attempts.push(("subdl".into(), language.clone(), found_any));
+                continue;
             }
+            let mut found_any = false;
+            for code in &codes {
+                let found = if account.kind == "opensubtitles" {
+                    search_opensubtitles(&account.service, identity, code, hearing, policy.forced)
+                } else {
+                    search_subdl(&account.service, identity, code, hearing, policy.forced)
+                };
+                match found {
+                    Ok(found) => {
+                        responded = true;
+                        found_any |= !found.is_empty();
+                        rows.extend(normalize_provider_rows(found, language, &account.id));
+                    }
+                    Err(error) => errors.push(error.message().to_string()),
+                }
+            }
+            attempts.push((account.kind.clone(), language.clone(), found_any));
         }
     }
     if !responded {
@@ -1469,26 +1649,177 @@ fn download_candidate(
     credentials: &ProviderCredentials,
     candidate: &Candidate,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
-    match candidate.provider.as_str() {
-        "opensubtitles" => match &credentials.opensubtitles {
-            Some(service) => download_opensubtitles(service, candidate),
-            None => Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Connect OpenSubtitles in Connections before downloading this subtitle.".into(),
-            )),
-        },
-        "subdl" => match &credentials.subdl {
-            Some(service) => download_subdl(service, candidate),
-            None => Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Connect SubDL in Connections before downloading this subtitle.".into(),
-            )),
-        },
-        _ => Err((
+    let kind = candidate.provider.as_str();
+    if !matches!(kind, "opensubtitles" | "subdl") {
+        return Err((
             StatusCode::BAD_REQUEST,
             "This subtitle provider is not supported.".into(),
-        )),
+        ));
     }
+    let account_id = candidate
+        .extra
+        .get("account")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let Some(account) = credentials.account_for(kind, account_id.as_deref()) else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            if kind == "opensubtitles" {
+                "Connect OpenSubtitles in Connections before downloading this subtitle.".into()
+            } else {
+                "Connect SubDL in Connections before downloading this subtitle.".into()
+            },
+        ));
+    };
+    if kind == "opensubtitles" {
+        download_opensubtitles(&account.service, candidate)
+    } else {
+        download_subdl(&account.service, candidate)
+    }
+}
+
+/// Embedded-subtitle extractor: list text subtitle streams inside a title's
+/// verified video files as provider candidates (provider `embedded`).
+fn embedded_provider_rows(
+    conn: &rusqlite::Connection,
+    catalog_id: i64,
+    root: &std::path::Path,
+    language: &str,
+) -> Vec<Value> {
+    let Ok(paths) =
+        crate::catalog_actions_routes::verified_media_paths(conn, catalog_id, root)
+    else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for (relative, path) in paths.into_iter().take(60) {
+        let probe = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "s",
+                "-show_entries",
+                "stream=index,codec_name:stream_tags=language:stream_disposition=forced,hearing_impaired",
+                "-of",
+                "json",
+            ])
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
+        let Ok(probe) = probe else {
+            continue;
+        };
+        if !probe.status.success() || probe.stdout.len() > 192_000 {
+            continue;
+        }
+        let Ok(tracks) = soh_core::audio_subtitle_web::parse_embedded_tracks(&probe.stdout)
+        else {
+            continue;
+        };
+        let release = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_string();
+        for track in tracks.into_iter().filter(|track| track.exportable) {
+            rows.push(json!({
+                "provider": "embedded",
+                "fileId": format!("{relative}:{}", track.index),
+                "release": release,
+                "language": track
+                    .language
+                    .clone()
+                    .unwrap_or_else(|| language.to_string()),
+                "hearingImpaired": track.hearing_impaired,
+                "forced": track.forced,
+                "exact": true,
+                "hashMatch": false,
+                "downloads": 0,
+                "account": "embedded",
+                "media": path.to_string_lossy(),
+                "track": track.index,
+            }));
+        }
+    }
+    rows
+}
+
+fn embedded_extract(candidate: &Candidate) -> Result<Vec<u8>, (StatusCode, String)> {
+    let media = candidate
+        .extra
+        .get("media")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "These subtitle choices expired. Search again.".to_string(),
+            )
+        })?;
+    let track = candidate
+        .extra
+        .get("track")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            candidate_file_id(candidate)
+                .rsplit(':')
+                .next()
+                .and_then(|value| value.parse::<u64>().ok())
+        })
+        .filter(|track| *track < 1024)
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "These subtitle choices expired. Search again.".to_string(),
+            )
+        })?;
+    let path = std::path::Path::new(media);
+    if !path.is_file() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "The video file is no longer available.".to_string(),
+        ));
+    }
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-threads", "1", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            &format!("0:{track}"),
+            "-vn",
+            "-an",
+            "-dn",
+            "-map_metadata",
+            "-1",
+            "-c:s",
+            "srt",
+            "-fs",
+            "4194305",
+            "-f",
+            "srt",
+            "pipe:1",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ffmpeg is required for embedded subtitle extraction.".to_string(),
+            )
+        })?;
+    if !output.status.success()
+        || output.stdout.is_empty()
+        || output.stdout.len() > 4_194_305
+        || !String::from_utf8_lossy(&output.stdout).contains("-->")
+    {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The embedded subtitle track could not be extracted.".to_string(),
+        ));
+    }
+    Ok(output.stdout)
 }
 
 fn title_identity(metadata: &Value) -> Value {
@@ -1614,8 +1945,8 @@ fn backoff_skip(
     };
     for language in languages {
         for (name, present) in [
-            ("opensubtitles", credentials.opensubtitles.is_some()),
-            ("subdl", credentials.subdl.is_some()),
+            ("opensubtitles", credentials.has_kind("opensubtitles")),
+            ("subdl", credentials.has_kind("subdl")),
         ] {
             if present
                 && !subtitles::provider_ready(&conn, name, language, now).unwrap_or(true)
@@ -1727,6 +2058,9 @@ pub async fn scan(
     }
     let upgrade = body.get("upgrade").and_then(Value::as_bool).unwrap_or(false);
     let config = state.connections.lock().await.raw_config();
+    let library_root = crate::catalog_actions_routes::roots(&state)
+        .ok()
+        .map(|(root, _)| root);
     let db = state.db.clone();
     blocking(move || {
         let conn = match db.read() {
@@ -1747,12 +2081,43 @@ pub async fn scan(
             Err(response) => return response,
         };
         let mappings = subtitles::language_mappings(&conn).unwrap_or_default();
-        drop(conn);
         let credentials = ProviderCredentials::load_raw(&config);
+        let embedded_rows = if credentials.embedded {
+            library_root
+                .as_deref()
+                .map(|root| {
+                    embedded_provider_rows(
+                        &conn,
+                        identity,
+                        root,
+                        languages.first().map(String::as_str).unwrap_or("en"),
+                    )
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        drop(conn);
         let policy = policy_from_preferences(&preferences);
         let now = crate::app::now_unix() as f64;
         let skip = backoff_skip(&db, &credentials, &languages, now);
-        match search_providers(&credentials, &catalog.identity, &languages, &policy, &skip, &mappings, &preferences.language_mode, preferences.cutoff.as_deref()) {
+        let outcome = search_providers(
+            &credentials,
+            &catalog.identity,
+            &languages,
+            &policy,
+            &skip,
+            &mappings,
+            &preferences.language_mode,
+            preferences.cutoff.as_deref(),
+        );
+        match merge_embedded(
+            outcome,
+            embedded_rows,
+            &languages,
+            &policy,
+            credentials.embedded,
+        ) {
             Ok(outcome) => {
                 record_attempts(&db, &outcome.attempts, now);
                 Json(search_response(outcome, Some(&catalog.title), upgrade, None)).into_response()
@@ -1761,6 +2126,59 @@ pub async fn scan(
         }
     })
     .await
+}
+
+/// Folds embedded-subtitle extractor candidates into a provider search result.
+fn merge_embedded(
+    outcome: Result<SearchOutcome, (StatusCode, String)>,
+    embedded_rows: Vec<Value>,
+    languages: &[String],
+    policy: &SubtitlePolicy,
+    embedded: bool,
+) -> Result<SearchOutcome, (StatusCode, String)> {
+    let ranking_policy = SubtitlePolicy {
+        language: languages
+            .first()
+            .cloned()
+            .unwrap_or_else(|| policy.language.clone()),
+        ..policy.clone()
+    };
+    match outcome {
+        Ok(mut outcome) => {
+            if !embedded_rows.is_empty() {
+                let mut candidates = outcome.candidates;
+                candidates.extend(subtitles::candidates_from_rows(&embedded_rows));
+                outcome.candidates = subtitles::rank_candidates(candidates, &ranking_policy)
+                    .map_err(|error| {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            match error {
+                                SubtitleError::Invalid(message) => message,
+                                _ => GENERIC.into(),
+                            },
+                        )
+                    })?;
+            }
+            Ok(outcome)
+        }
+        Err(error) => {
+            if embedded && !embedded_rows.is_empty() {
+                let candidates = subtitles::rank_candidates(
+                    subtitles::candidates_from_rows(&embedded_rows),
+                    &ranking_policy,
+                )
+                .map_err(|_| (StatusCode::BAD_REQUEST, GENERIC.to_string()))?;
+                Ok(SearchOutcome {
+                    candidates,
+                    partial: false,
+                    errors: Vec::new(),
+                    attempts: Vec::new(),
+                })
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 // --- Safe subtitle publishing ----------------------------------------------
@@ -1959,12 +2377,66 @@ fn maybe_refresh_media_servers(config: &Value, settings: &SubtitleOutputSettings
 }
 
 fn cleaned_download(
+    db: &soh_core::Db,
     credentials: &ProviderCredentials,
     candidate: &Candidate,
 ) -> Result<Vec<u8>, Response> {
-    let raw = download_candidate(credentials, candidate)
-        .map_err(|(status, message)| json_error(status, &message))?;
+    let raw = if candidate.provider == "embedded" {
+        embedded_download(db, candidate)?
+    } else {
+        download_candidate(credentials, candidate)
+            .map_err(|(status, message)| json_error(status, &message))?
+    };
     clean_srt(&raw).map_err(typed_error)
+}
+
+/// Extracts an embedded track, refusing any path that is not inside a
+/// configured library folder.
+fn embedded_download(
+    db: &soh_core::Db,
+    candidate: &Candidate,
+) -> Result<Vec<u8>, Response> {
+    let media = candidate
+        .extra
+        .get("media")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            json_error(
+                StatusCode::BAD_REQUEST,
+                "These subtitle choices expired. Search again.",
+            )
+        })?;
+    let canonical = std::fs::canonicalize(media).map_err(|_| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "The video file is no longer available.",
+        )
+    })?;
+    let allowed = {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let mut statement = conn
+            .prepare("SELECT path FROM library_folder")
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let mut roots = Vec::new();
+        for row in rows.flatten() {
+            if let Ok(root) = std::fs::canonicalize(row) {
+                roots.push(root);
+            }
+        }
+        roots
+    };
+    if !allowed.iter().any(|root| canonical.starts_with(root)) {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "The video file is no longer available.",
+        ));
+    }
+    embedded_extract(candidate).map_err(|(status, message)| json_error(status, &message))
 }
 
 fn subtitle_timing_error(
@@ -2013,7 +2485,7 @@ fn choose_subtitle(
         (job, candidate, settings)
     };
     let credentials = ProviderCredentials::load_raw(config);
-    let content = cleaned_download(&credentials, &candidate)?;
+    let content = cleaned_download(db, &credentials, &candidate)?;
     let filename =
         write_subtitle_beside_video(&job.media, &job.policy, &candidate, &content, &settings)?;
     let now = crate::app::now_unix() as f64;
@@ -2060,7 +2532,7 @@ fn preview_subtitle(
         (job, candidate)
     };
     let credentials = ProviderCredentials::load_raw(state_config);
-    let clean = cleaned_download(&credentials, &candidate)?;
+    let clean = cleaned_download(db, &credentials, &candidate)?;
     let adjusted = match timing.filter(|value| !value.is_null()) {
         Some(value) => soh_core::audio_subtitle_web::adjust_subtitle_timing(&clean, value)
             .map_err(subtitle_timing_error)?,

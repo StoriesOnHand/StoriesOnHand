@@ -1036,6 +1036,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::subtitle_routes::save_provider),
         )
         .route(
+            "/api/admin/subtitles/provider-accounts",
+            axum::routing::post(crate::subtitle_routes::save_provider_account),
+        )
+        .route(
+            "/api/admin/subtitles/provider-accounts/{account_id}",
+            axum::routing::post(crate::subtitle_routes::update_provider_account)
+                .delete(crate::subtitle_routes::delete_provider_account),
+        )
+        .route(
             "/api/admin/catalog/{identity}/subtitles/preferences",
             get(crate::subtitle_routes::title_preferences)
                 .post(crate::subtitle_routes::save_title_preferences),

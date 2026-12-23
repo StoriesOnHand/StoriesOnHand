@@ -31,7 +31,7 @@ pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 13] = [
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
 ];
 
-pub const OVERRIDE_KEYS: [&str; 8] = [
+pub const OVERRIDE_KEYS: [&str; 9] = [
     "indexer_connector",
     "download_clients",
     "tmdb_key",
@@ -40,7 +40,13 @@ pub const OVERRIDE_KEYS: [&str; 8] = [
     "media_providers",
     "user_directory",
     "illustrated_sources",
+    "subtitle_accounts",
 ];
+
+/// Subtitle provider kinds that can be saved as multiple named accounts. The
+/// embedded extractor needs no account and is toggled through
+/// `save_subtitle_provider("embedded", …)`.
+pub const SUBTITLE_ACCOUNT_KINDS: [&str; 2] = ["opensubtitles", "subdl"];
 
 #[derive(Clone)]
 pub struct ConnectionSettings {
@@ -171,7 +177,7 @@ impl ConnectionSettings {
         if !CONNECTIONS.iter().any(|c| c.0 == key)
             && !matches!(
                 key,
-                "opensubtitles" | "subdl" | "libretranslate" | "openai" | "gemini" | "google"
+                "opensubtitles" | "subdl" | "embedded" | "libretranslate" | "openai" | "gemini" | "google"
             )
         {
             return Err(invalid("Choose a supported connection."));
@@ -606,9 +612,190 @@ impl ConnectionSettings {
                 "name": name,
                 "configured": configured,
                 "url": current.get("url").and_then(Value::as_str).unwrap_or(default_url),
+                "accounts": self.subtitle_accounts()?.iter().filter(|row| row["kind"] == json!(key)).count(),
             }));
         }
+        let embedded = self.current("embedded")?;
+        rows.push(json!({
+            "id": "embedded",
+            "name": "Embedded subtitles",
+            "configured": embedded
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            "url": Value::Null,
+            "accounts": 0,
+        }));
         Ok(rows)
+    }
+
+    /// Sanitized list of saved subtitle provider accounts. Several accounts
+    /// may exist per provider kind; credentials are never returned.
+    pub fn subtitle_accounts(&self) -> Result<Vec<Value>> {
+        let accounts = object(&self.config, "subtitle_accounts")
+            .cloned()
+            .unwrap_or_default();
+        let mut rows: Vec<Value> = accounts
+            .into_iter()
+            .map(|(id, value)| {
+                let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
+                let configured = value
+                    .get("api_key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.trim().is_empty());
+                json!({
+                    "id": id,
+                    "kind": kind,
+                    "name": value.get("name").cloned().unwrap_or(json!(kind)),
+                    "configured": configured,
+                    "enabled": value.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                    "url": value.get("url").cloned().unwrap_or(Value::Null),
+                    "username": value.get("username").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        Ok(rows)
+    }
+
+    /// Save one named subtitle provider account. `id` empty or `new` creates an
+    /// account under a generated id; otherwise the existing account is updated.
+    /// A blank credential keeps the saved key and `clear: true` removes it.
+    pub fn save_subtitle_account(&mut self, id: &str, body: &Value) -> Result<String> {
+        let object = body
+            .as_object()
+            .ok_or_else(|| invalid("Check the subtitle provider account fields."))?;
+        if object.keys().any(|name| {
+            !matches!(
+                name.as_str(),
+                "kind" | "name" | "url" | "api_key" | "credential" | "enabled" | "clear"
+            )
+        }) {
+            return Err(invalid("Check the subtitle provider account fields."));
+        }
+        let mut updated = Map::new();
+        for name in OVERRIDE_KEYS {
+            if let Some(value) = self.config.get(name) {
+                updated.insert(name.to_string(), value.clone());
+            }
+        }
+        let entry = updated
+            .entry("subtitle_accounts".to_string())
+            .or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        let accounts = entry.as_object_mut().expect("subtitle accounts object");
+        let id = id.trim();
+        let existing_id = if id.is_empty() || id == "new" {
+            None
+        } else if accounts.contains_key(id) {
+            Some(id.to_string())
+        } else {
+            return Err(invalid("Choose an existing subtitle provider account."));
+        };
+        let mut candidate = existing_id
+            .as_deref()
+            .and_then(|key| accounts.get(key))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let cleared = object.get("clear").and_then(Value::as_bool) == Some(true);
+        if cleared {
+            candidate.remove("api_key");
+        }
+        if let Some(kind) = object.get("kind").and_then(Value::as_str).map(str::trim) {
+            if !SUBTITLE_ACCOUNT_KINDS.contains(&kind) {
+                return Err(invalid("Choose OpenSubtitles or SubDL for the account."));
+            }
+            candidate.insert("kind".into(), json!(kind));
+        }
+        let kind = candidate
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("Choose OpenSubtitles or SubDL for the account."))?
+            .to_string();
+        if let Some(name) = object.get("name").and_then(Value::as_str).map(str::trim) {
+            if name.chars().count() > 80 || name.chars().any(char::is_control) {
+                return Err(invalid("Check the account name."));
+            }
+            if !name.is_empty() {
+                candidate.insert("name".into(), json!(name));
+            }
+        }
+        if !candidate.contains_key("name") {
+            candidate.insert(
+                "name".into(),
+                json!(if kind == "opensubtitles" { "OpenSubtitles" } else { "SubDL" }),
+            );
+        }
+        if let Some(enabled) = object.get("enabled") {
+            let enabled = enabled
+                .as_bool()
+                .ok_or_else(|| invalid("Check the account fields."))?;
+            candidate.insert("enabled".into(), json!(enabled));
+        }
+        if let Some(secret) = object
+            .get("api_key")
+            .or_else(|| object.get("credential"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if secret.chars().count() > 500 || secret.chars().any(char::is_control) {
+                return Err(invalid("Check the subtitle provider API key."));
+            }
+            candidate.insert("api_key".into(), json!(secret));
+        }
+        if let Some(url) = object
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            candidate.insert("url".into(), json!(valid_url(url)?));
+        }
+        if !cleared
+            && !candidate
+                .get("api_key")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+        {
+            return Err(invalid("Enter a subtitle provider API key."));
+        }
+        let account_id = existing_id.clone().unwrap_or_else(|| {
+            let mut index = accounts.len() + 1;
+            loop {
+                let candidate_id = format!("{kind}-{index}");
+                if !accounts.contains_key(&candidate_id) {
+                    break candidate_id;
+                }
+                index += 1;
+            }
+        });
+        accounts.insert(account_id.clone(), Value::Object(candidate));
+        self.persist(updated)?;
+        Ok(account_id)
+    }
+
+    /// Remove a named subtitle provider account.
+    pub fn delete_subtitle_account(&mut self, id: &str) -> Result<()> {
+        let mut updated = Map::new();
+        for name in OVERRIDE_KEYS {
+            if let Some(value) = self.config.get(name) {
+                updated.insert(name.to_string(), value.clone());
+            }
+        }
+        let Some(accounts) = updated
+            .get_mut("subtitle_accounts")
+            .and_then(Value::as_object_mut)
+        else {
+            return Err(invalid("Choose an existing subtitle provider account."));
+        };
+        if accounts.remove(id).is_none() {
+            return Err(invalid("Choose an existing subtitle provider account."));
+        }
+        self.persist(updated)
     }
 
     /// Save a LibreTranslate, OpenAI-compatible, Gemini or Google Cloud
@@ -729,8 +916,22 @@ impl ConnectionSettings {
     /// store without adding either provider as a Connections card. Blank input
     /// keeps the saved key; `clear: true` removes it.
     pub fn save_subtitle_provider(&mut self, key: &str, body: &Value) -> Result<()> {
+        if key == "embedded" {
+            let object = body
+                .as_object()
+                .ok_or_else(|| invalid("Check the embedded subtitle settings."))?;
+            if object.keys().any(|name| name != "enabled" && name != "clear") {
+                return Err(invalid("Check the embedded subtitle settings."));
+            }
+            let mut candidate = self.current("embedded")?;
+            let enabled = object.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+                && object.get("clear").and_then(Value::as_bool) != Some(true);
+            candidate.insert("enabled".into(), json!(enabled));
+            candidate.insert("name".into(), json!("Embedded subtitles"));
+            return self.store("embedded", candidate, json!({}));
+        }
         if !matches!(key, "opensubtitles" | "subdl") {
-            return Err(invalid("Choose OpenSubtitles or SubDL."));
+            return Err(invalid("Choose OpenSubtitles, SubDL or embedded subtitles."));
         }
         let object = body
             .as_object()
@@ -879,6 +1080,12 @@ impl ConnectionSettings {
                 }
             }
         }
+        self.persist(updated)
+    }
+
+    /// Encrypt and write the full override map, then refresh the in-memory
+    /// effective configuration.
+    fn persist(&mut self, updated: Map<String, Value>) -> Result<()> {
         let encrypted = self.cipher.encrypt_json(&Value::Object(updated.clone()));
         let temporary = self.path.with_extension("pending");
         let write = (|| -> std::io::Result<()> {
@@ -2042,6 +2249,105 @@ mod tests {
             cleared.subtitle_providers().unwrap().iter().find(|row| row["id"] == "opensubtitles").unwrap()["configured"],
             false
         );
+    }
+
+    #[test]
+    fn subtitle_accounts_allow_multiple_per_provider_and_stay_encrypted() {
+        let config = json!({
+            "session_secret": "s",
+            "public_url": "https://example.test"
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ConnectionSettings::load(&config, dir.path()).unwrap();
+        let first = settings
+            .save_subtitle_account(
+                "new",
+                &json!({"kind": "opensubtitles", "name": "Primary", "api_key": "test-account-key-1"}),
+            )
+            .unwrap();
+        let second = settings
+            .save_subtitle_account(
+                "new",
+                &json!({"kind": "opensubtitles", "name": "Backup", "api_key": "test-account-key-2"}),
+            )
+            .unwrap();
+        let third = settings
+            .save_subtitle_account(
+                "new",
+                &json!({"kind": "subdl", "api_key": "test-subdl-key"}),
+            )
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(second, "opensubtitles-2");
+        assert_eq!(third, "subdl-3");
+        let stored = fs::read_to_string(dir.path().join("connections.enc")).unwrap();
+        assert!(!stored.contains("test-account-key-1"));
+        assert!(!stored.contains("test-subdl-key"));
+
+        let reloaded = ConnectionSettings::load(&config, dir.path()).unwrap();
+        let accounts = reloaded.subtitle_accounts().unwrap();
+        assert_eq!(accounts.len(), 3);
+        assert_eq!(
+            accounts.iter().find(|row| row["id"] == second).unwrap()["name"],
+            json!("Backup")
+        );
+        assert!(accounts.iter().all(|row| row.get("api_key").is_none()));
+        assert_eq!(
+            accounts.iter().filter(|row| row["kind"] == "opensubtitles").count(),
+            2
+        );
+        let providers = reloaded.subtitle_providers().unwrap();
+        assert_eq!(
+            providers.iter().find(|row| row["id"] == "opensubtitles").unwrap()["accounts"],
+            json!(2)
+        );
+        assert_eq!(
+            providers.iter().find(|row| row["id"] == "embedded").unwrap()["configured"],
+            json!(false)
+        );
+
+        let mut reloaded = reloaded;
+        reloaded
+            .save_subtitle_account(&second, &json!({"enabled": false}))
+            .unwrap();
+        let disabled = ConnectionSettings::load(&config, dir.path()).unwrap();
+        assert_eq!(
+            disabled
+                .subtitle_accounts()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == second)
+                .unwrap()["enabled"],
+            json!(false)
+        );
+        let mut disabled = disabled;
+        assert!(disabled.save_subtitle_account("missing", &json!({"enabled": false})).is_err());
+        assert!(disabled
+            .save_subtitle_account("new", &json!({"kind": "bogus", "api_key": "x"}))
+            .is_err());
+        assert!(disabled
+            .save_subtitle_account("new", &json!({"kind": "opensubtitles"}))
+            .is_err());
+        disabled.delete_subtitle_account(&second).unwrap();
+        assert_eq!(
+            ConnectionSettings::load(&config, dir.path())
+                .unwrap()
+                .subtitle_accounts()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let mut embedded = disabled;
+        embedded
+            .save_subtitle_provider("embedded", &json!({"enabled": true}))
+            .unwrap();
+        let rows = embedded.subtitle_providers().unwrap();
+        assert_eq!(
+            rows.iter().find(|row| row["id"] == "embedded").unwrap()["configured"],
+            json!(true)
+        );
+        assert_eq!(embedded.current("embedded").unwrap()["enabled"], json!(true));
     }
 
     #[test]

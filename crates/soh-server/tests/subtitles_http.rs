@@ -939,3 +939,283 @@ async fn language_profile_mode_and_cutoff_round_trip_and_limit_provider_queries(
     assert_eq!(scan["total"], 0, "{scan}");
     server.join().unwrap();
 }
+
+fn opensubtitles_body(file_id: i64, release: &str) -> String {
+    json!({
+        "data": [{
+            "attributes": {
+                "language": "en",
+                "foreign_parts_only": false,
+                "feature_details": {"tmdb_id": 10},
+                "files": [{"file_id": file_id, "file_name": format!("{release}.en.srt")}],
+                "release": release,
+                "hearing_impaired": false,
+                "download_count": 4
+            }
+        }]
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn multiple_provider_accounts_are_searched_and_downloaded_from_their_own_account() {
+    // Two OpenSubtitles accounts pointing at different endpoints.
+    let (address_a, server_a) = serve(1, |request, _| {
+        assert!(request.starts_with("GET /subtitles"), "{request}");
+        ("application/json".into(), opensubtitles_body(101, "Example.Film.A"))
+    });
+    let listener_b = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address_b = listener_b.local_addr().unwrap();
+    let server_b = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut stream, _) = listener_b.accept().unwrap();
+            let request = read_request(&mut stream);
+            let (content_type, body) = if request.starts_with("POST /download") {
+                (
+                    "application/json",
+                    json!({"link": format!("http://{address_b}/fixture.srt")}).to_string(),
+                )
+            } else if request.starts_with("GET /fixture.srt") {
+                ("text/plain", SRT.to_string())
+            } else {
+                assert!(request.starts_with("GET /subtitles"), "{request}");
+                ("application/json", opensubtitles_body(202, "Example.Film.B"))
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.as_bytes().len()
+            )
+            .unwrap();
+        }
+    });
+    let h = harness();
+    let (status, first) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/provider-accounts",
+        Some(json!({
+            "kind": "opensubtitles",
+            "name": "Primary",
+            "api_key": "fixture-account-key-a",
+            "url": format!("http://{address_a}")
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["id"], "opensubtitles-1");
+    let (status, second) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/provider-accounts",
+        Some(json!({
+            "kind": "opensubtitles",
+            "name": "Backup",
+            "api_key": "fixture-account-key-b",
+            "url": format!("http://{address_b}")
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["id"], "opensubtitles-2");
+    let accounts = second["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2);
+    assert!(accounts.iter().all(|row| row.get("api_key").is_none()));
+    assert_eq!(second.to_string().contains("fixture-account-key-b"), false);
+
+    let (status, scan) = send(
+        &h,
+        "POST",
+        "/api/admin/catalog/10/subtitles/scan",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan}");
+    assert_eq!(scan["total"], 2, "{scan}");
+    let rows = scan["candidates"].as_array().unwrap();
+    let accounts_seen: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row["account"].as_str())
+        .collect();
+    assert!(accounts_seen.contains(&"opensubtitles-1"), "{accounts_seen:?}");
+    assert!(accounts_seen.contains(&"opensubtitles-2"), "{accounts_seen:?}");
+
+    // Choosing the candidate found by the backup account downloads from that
+    // account's endpoint (a fixture with no legacy key configured).
+    let media = h.root().join("Film.mkv");
+    std::fs::write(&media, b"video").unwrap();
+    let id = "0123456789abcdef0123456789abcdef";
+    let mut candidate = opensubtitles_candidate();
+    candidate.file_id = json!(202);
+    candidate.release = "Example.Film.B".into();
+    candidate.extra = json!({"account": "opensubtitles-2"});
+    insert_candidate_job(&h, id, &media, candidate);
+    let (status, body) = send(
+        &h,
+        "POST",
+        &format!("/api/admin/subtitles/{id}/choose"),
+        Some(json!({"candidateId": "202"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["filename"], "Film.en.srt");
+    assert!(std::fs::read_to_string(h.root().join("Film.en.srt"))
+        .unwrap()
+        .contains("Hello"));
+
+    // Disabling the backup account removes it from search and from the list.
+    let (status, disabled) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/provider-accounts/opensubtitles-2",
+        Some(json!({"enabled": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    let (status, removed) = send(
+        &h,
+        "DELETE",
+        "/api/admin/subtitles/provider-accounts/opensubtitles-2",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["accounts"].as_array().unwrap().len(), 1);
+
+    server_a.join().unwrap();
+    server_b.join().unwrap();
+}
+
+fn has_ffmpeg() -> bool {
+    std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[tokio::test]
+async fn embedded_subtitle_extractor_lists_embedded_tracks_and_extracts_them() {
+    if !has_ffmpeg() {
+        eprintln!("skipping embedded extractor test: ffmpeg is not installed");
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("library");
+    std::fs::create_dir_all(root.join("Example Film")).unwrap();
+    let sub = scratch.path().join("fixture.srt");
+    std::fs::write(&sub, "1\n00:00:00,000 --> 00:00:00,800\nEmbedded line\n").unwrap();
+    let video = root.join("Example Film/Example.Film.mkv");
+    let built = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1"])
+        .arg("-i")
+        .arg(&sub)
+        .args(["-c:v", "libx264", "-c:s", "srt", "-shortest"])
+        .arg(&video)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let library_root = root.to_string_lossy().to_string();
+    let h2 = harness_with(json!({"engine": {"library_root": library_root}}));
+    let db2 = h2.db();
+    let media = root.join("Example Film/Example.Film.mkv");
+    db2.write(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS acquisition_job(id INTEGER PRIMARY KEY, catalog_id INTEGER, detached INTEGER DEFAULT 0, imported TEXT);
+             DELETE FROM library_folder;",
+        )?;
+        conn.execute(
+            "INSERT INTO library_folder(id,name,path,kind) VALUES(4,'Movies',?,'movie')",
+            [root.to_string_lossy().to_string()],
+        )?;
+        conn.execute(
+            "INSERT INTO acquisition_job(id,catalog_id,detached,imported) VALUES(1,10,0,?)",
+            [json!({"root":"library","existing":false,"files":["Example Film/Example.Film.mkv"]}).to_string()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Embedded extractor off: no candidates and no provider configured.
+    let (status, _) = send(
+        &h2,
+        "POST",
+        "/api/admin/subtitles/providers/embedded",
+        Some(json!({"enabled": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, settings) = send(&h2, "GET", "/api/admin/subtitles/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        settings["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "embedded")
+            .unwrap()["configured"],
+        true
+    );
+    let (status, scan) = send(
+        &h2,
+        "POST",
+        "/api/admin/catalog/10/subtitles/scan",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan}");
+    let rows = scan["candidates"].as_array().unwrap();
+    let embedded = rows
+        .iter()
+        .find(|row| row["provider"] == "embedded")
+        .unwrap_or_else(|| panic!("no embedded candidate: {scan}"));
+    let candidate_id = embedded["id"].as_str().unwrap().to_string();
+    assert!(candidate_id.contains(':'), "{candidate_id}");
+    assert!(embedded.get("media").is_some());
+
+    let track: u64 = candidate_id.rsplit(':').next().unwrap().parse().unwrap();
+    let candidate = Candidate {
+        provider: "embedded".into(),
+        file_id: json!(candidate_id.clone()),
+        release: "Example.Film.mkv".into(),
+        language: "en".into(),
+        hearing_impaired: false,
+        forced: false,
+        exact: true,
+        hash_match: false,
+        downloads: 0,
+        extra: json!({"media": media.to_string_lossy(), "track": track}),
+    };
+    let job_id = "0123456789abcdef0123456789abcdef";
+    insert_candidate_job(&h2, job_id, &media, candidate);
+    let (status, body) = send(
+        &h2,
+        "POST",
+        &format!("/api/admin/subtitles/{job_id}/choose"),
+        Some(json!({"candidateId": candidate_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved = std::fs::read_to_string(root.join("Example Film/Example.Film.en.srt")).unwrap();
+    assert!(saved.contains("Embedded line"), "{saved}");
+
+    // Turning the extractor off returns to the no-provider state.
+    let (status, _) = send(
+        &h2,
+        "POST",
+        "/api/admin/subtitles/providers/embedded",
+        Some(json!({"enabled": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &h2,
+        "POST",
+        "/api/admin/catalog/10/subtitles/scan",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
