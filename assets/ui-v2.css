@@ -1654,3 +1654,23 @@ body.cine .help-context-button .icon { width: 15px; height: 15px; }
     transition-duration: .001ms !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Requests: the "More" menu overlays the row instead of widening the actions
+   column. In-flow it grew to 32rem on desktop and squeezed .request-copy to
+   0 px around 1000-1400 px viewports. Mobile keeps the in-flow wrap below.
+   -------------------------------------------------------------------------- */
+@media (min-width: 761px) {
+  body.cine .request-row { position: relative; overflow: visible; }
+  body.cine .request-row:has(.request-menu[open]) { z-index: 4; }
+  body.cine .request-menu { position: relative; }
+  body.cine .request-menu > div {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 20;
+    width: max-content;
+    max-width: min(32rem, calc(100vw - 48px));
+  }
+  body.cine .request-menu > div .text-button { text-align: left; white-space: nowrap; }
+}
