@@ -1,7 +1,8 @@
 //! Administrative catalog and library-operation HTTP adapters.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::body::Bytes;
@@ -404,6 +405,12 @@ pub async fn duplicates(
             );
         }
     };
+    if !(1..=200).contains(&limit) || offset > 1_000_000 {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Choose a page size between 1 and 200.",
+        );
+    }
     let setup = soh_core::library_setup::LibrarySetup::new((*state.config).clone());
     let roots = setup.roots();
     let db = state.db.clone();
@@ -421,17 +428,68 @@ pub async fn duplicates(
                     .collect::<Result<Vec<_>, _>>()
                 })
                 .unwrap_or_default();
-            match soh_core::bulk_files::duplicate_report(&conn, &roots, &folders, limit, offset) {
-                Ok(value) => {
-                    Json(serde_json::to_value(value).unwrap_or(Value::Null)).into_response()
-                }
-                Err(error) => typed_error(error.status(), error.message()),
-            }
+            let fingerprint: String = conn
+                .query_row(
+                    "SELECT (SELECT count(*) FROM inventory_item) || ':' || (SELECT count(*) FROM catalog) || ':' || (SELECT count(*) FROM acquisition_job)",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or_else(|_| "unknown".into());
+            let cached = {
+                let guard = DUPLICATES_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .as_ref()
+                    .filter(|entry| {
+                        entry.fingerprint == fingerprint && entry.at.elapsed() < DUPLICATES_TTL
+                    })
+                    .map(|entry| Arc::clone(&entry.groups))
+            };
+            let groups = match cached {
+                Some(groups) => groups,
+                None => match soh_core::bulk_files::duplicate_groups(&conn, &roots, &folders) {
+                    Ok(groups) => {
+                        let groups = Arc::new(groups);
+                        let mut guard =
+                            DUPLICATES_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+                        *guard = Some(DuplicatesCache {
+                            at: Instant::now(),
+                            fingerprint,
+                            groups: Arc::clone(&groups),
+                        });
+                        groups
+                    }
+                    Err(error) => return typed_error(error.status(), error.message()),
+                },
+            };
+            let total = groups.len();
+            let page: Vec<_> = groups.iter().skip(offset).take(limit).cloned().collect();
+            Json(json!({
+                "groups": page,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "hasMore": offset + limit < total,
+                "readOnly": true,
+                "deletedFiles": 0,
+                "message": "This report only lists paths. It does not delete, merge or rename files.",
+            }))
+            .into_response()
         }
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     })
     .await
 }
+
+const DUPLICATES_TTL: Duration = Duration::from_secs(60);
+
+struct DuplicatesCache {
+    at: Instant,
+    fingerprint: String,
+    groups: Arc<Vec<soh_core::bulk_files::DuplicateGroup>>,
+}
+
+static DUPLICATES_CACHE: LazyLock<Mutex<Option<DuplicatesCache>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 /// Metadata-only catalog seasons route; enriches missing TMDB seasons on demand.
 pub async fn seasons(

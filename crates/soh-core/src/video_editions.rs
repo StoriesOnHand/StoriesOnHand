@@ -39,6 +39,13 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     .collect()
 });
 
+static LABEL_WORDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    ["remastered", "restored", "criterion"]
+        .into_iter()
+        .map(|word| Regex::new(&format!(r"\b{word}\b")).unwrap())
+        .collect()
+});
+
 static MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\{edition-([^{}\r\n]{1,100})\}").unwrap());
 
@@ -98,8 +105,8 @@ pub fn info(name: &str, item: Option<&Value>, declared: Option<&str>) -> Value {
         .map(|(k, _)| *k)
         .collect();
     let mut labels: Vec<String> = cuts.iter().map(|k| label(k)).collect();
-    for word in ["remastered", "restored", "criterion"] {
-        if Regex::new(&format!(r"\b{word}\b")).unwrap().is_match(&text) {
+    for (word, re) in ["remastered", "restored", "criterion"].into_iter().zip(LABEL_WORDS.iter()) {
+        if re.is_match(&text) {
             labels.push(word.to_string());
         }
     }

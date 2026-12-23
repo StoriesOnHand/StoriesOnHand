@@ -844,7 +844,8 @@ fn compact(value: &str) -> String {
         .collect()
 }
 pub fn classify_imports(paths: &[String], jobs: &[ImportJob]) -> Vec<ImportMatch> {
-    let episode = Regex::new(r"^s\d{2,}e\d{2,}$").unwrap();
+    static EPISODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^s\d{2,}e\d{2,}$").unwrap());
+    let episode = &*EPISODE;
     let isbn_re = Regex::new(r"(?i)isbn[-:\s]*([0-9X][0-9X-]{8,20})").unwrap();
     let hits: Vec<Vec<&ImportJob>> = paths
         .iter()
@@ -1088,6 +1089,28 @@ pub fn duplicate_report(
             "Choose a page size between 1 and 200.".into(),
         ));
     }
+    let all = duplicate_groups(db, roots, folders)?;
+    let total = all.len();
+    let page = all.into_iter().skip(offset).take(limit).collect();
+    Ok(DuplicateReport {
+        groups: page,
+        total,
+        limit,
+        offset,
+        has_more: offset + limit < total,
+        read_only: true,
+        deleted_files: 0,
+        message: "This report only lists paths. It does not delete, merge or rename files.".into(),
+    })
+}
+
+/// Collect every duplicate group (unpaginated) from DB evidence and approved
+/// folders. Callers that page or cache results should slice this list.
+pub fn duplicate_groups(
+    db: &Connection,
+    roots: &[PathBuf],
+    folders: &[(String, PathBuf)],
+) -> Result<Vec<DuplicateGroup>> {
     let roots = canonical_roots(roots)?;
     let mut groups = DuplicateMap::new();
     if table_exists(db, "inventory_item")? {
@@ -1169,8 +1192,16 @@ pub fn duplicate_report(
             }
         }
     }
-    let provider_re=Regex::new(r"(?i)(?:^|[^a-z0-9])(tmdb|tvdb|imdb|anidb|tvmaze)[\s._:-]*((?:tt)?\d{2,12})(?:$|[^a-z0-9])").unwrap();
-    let isbn_re = Regex::new(r"(?i)isbn[-:\s]*([0-9X][0-9X-]{8,20})").unwrap();
+    static PROVIDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[^a-z0-9])(tmdb|tvdb|imdb|anidb|tvmaze)[\s._:-]*((?:tt)?\d{2,12})(?:$|[^a-z0-9])").unwrap());
+    static ISBN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)isbn[-:\s]*([0-9X][0-9X-]{8,20})").unwrap());
+    static NFO_IDS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
+        ["tmdb", "tvdb", "imdb"]
+            .into_iter()
+            .map(|provider| (provider, Regex::new(&format!(r"(?is)<{provider}id>\s*([^<\s]+)")).unwrap()))
+            .collect()
+    });
+    let provider_re=&*PROVIDER;
+    let isbn_re = &*ISBN;
     fn scan(
         folder: &Path,
         kind: &str,
@@ -1223,8 +1254,8 @@ pub fn duplicate_report(
                     .is_some_and(|v| v.eq_ignore_ascii_case("nfo"))
                 {
                     let text = fs::read_to_string(&path).unwrap_or_default();
-                    for provider in ["tmdb", "tvdb", "imdb"] {
-                        let re = Regex::new(&format!(r"(?is)<{provider}id>\s*([^<\s]+)")).unwrap();
+                    for (provider, re) in NFO_IDS.iter() {
+                        let provider: &str = provider;
                         for c in re.captures_iter(&text) {
                             let target = ["mkv", "mp4", "m4v", "avi"]
                                 .iter()
@@ -1277,18 +1308,7 @@ pub fn duplicate_report(
             paths,
         });
     }
-    let total = all.len();
-    let page = all.into_iter().skip(offset).take(limit).collect();
-    Ok(DuplicateReport {
-        groups: page,
-        total,
-        limit,
-        offset,
-        has_more: offset + limit < total,
-        read_only: true,
-        deleted_files: 0,
-        message: "This report only lists paths. It does not delete, merge or rename files.".into(),
-    })
+    Ok(all)
 }
 
 #[cfg(test)]

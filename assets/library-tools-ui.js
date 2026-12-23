@@ -65,9 +65,13 @@ window.mountLibraryTools=async function(main,renderId){
   function duplicateHtml(report){
     if(!report.groups.length)return `<p>${escape(report.message||'No shared provider ids or ISBNs were found.')}</p><p class="subtle">Nothing is deleted or merged by this report.</p>`;
     const groups=Number(report.total);
-    return `<p class="subtle">${groups.toLocaleString()} ${groups===1?'group':'groups'} · read only</p>`+report.groups.map(group=>`<article class="library-tool-group"><header><span class="cine-pill">${escape(group.provider.toUpperCase())} ${escape(group.providerId)}</span><strong>${Number(group.pathCount)} ${group.pathCount===1?'path':'paths'}</strong></header><ul>${group.paths.map(file=>`<li><code class="library-tool-path">${escape(file.path)}</code><span>${escape(file.title||'')}</span>${file.edition?`<span class="cine-pill">${escape(file.edition)}</span>`:''}${file.quality?`<span class="cine-pill">${escape(file.quality)}</span>`:''}</li>`).join('')}</ul></article>`).join('');
+    const shown=report.groups.length;
+    return `<p class="subtle">${groups.toLocaleString()} ${groups===1?'group':'groups'} · read only${report.hasMore?` · showing ${shown.toLocaleString()} of ${groups.toLocaleString()}`:''}</p>`+report.groups.map(group=>`<article class="library-tool-group"><header><span class="cine-pill">${escape(group.provider.toUpperCase())} ${escape(group.providerId)}</span><strong>${Number(group.pathCount)} ${group.pathCount===1?'path':'paths'}</strong></header><ul>${group.paths.map(file=>`<li><code class="library-tool-path">${escape(file.path)}</code><span>${escape(file.title||'')}</span>${file.edition?`<span class="cine-pill">${escape(file.edition)}</span>`:''}${file.quality?`<span class="cine-pill">${escape(file.quality)}</span>`:''}</li>`).join('')}</ul></article>`).join('')+(report.hasMore?`<div class="library-tool-actions"><button type="button" class="secondary" data-duplicate-more data-duplicate-offset="${Number(report.offset||0)+shown}">Load more duplicates</button></div>`:'');
   }
-  root.querySelector('[data-duplicate-result]').innerHTML=duplicateHtml(duplicates);
+  function renderDuplicates(message){
+    root.querySelector('[data-duplicate-result]').innerHTML=duplicateHtml(duplicates)+(message?`<p role="alert">${escape(message)}</p>`:'');
+  }
+  renderDuplicates();
   paintFolders();
   function selectedMount(){return root.querySelector('[data-import-mount] [aria-checked="true"]')?.dataset.mount||'downloads';}
   root.addEventListener('click',async event=>{
@@ -85,6 +89,7 @@ window.mountLibraryTools=async function(main,renderId){
       root.querySelector('[data-move-result]').replaceChildren();
       return;
     }
+    if(event.target.closest('[data-duplicate-more]'))return loadMoreDuplicates(event.target.closest('[data-duplicate-more]'));
     if(event.target.closest('[data-move-preview]'))return previewMove(0);
     if(event.target.closest('[data-move-page]'))return previewMove(Number(event.target.closest('[data-move-page]').dataset.movePage));
     if(event.target.closest('[data-move-queue]'))return queueMove(event.target.closest('[data-move-queue]'));
@@ -97,6 +102,17 @@ window.mountLibraryTools=async function(main,renderId){
     }
     if(event.target.closest('[data-import-run]'))return runImport(event.target.closest('[data-import-run]'));
   });
+  async function loadMoreDuplicates(button){
+    button.disabled=true;
+    try{
+      const next=await api('/api/admin/library/duplicates?limit=50&offset='+Number(button.dataset.duplicateOffset||0));
+      if(!current())return;
+      const seen=new Set(duplicates.groups.map(group=>group.provider+'|'+group.kind+'|'+group.providerId));
+      const added=(next.groups||[]).filter(group=>!seen.has(group.provider+'|'+group.kind+'|'+group.providerId));
+      duplicates={...duplicates,groups:duplicates.groups.concat(added),hasMore:next.hasMore,total:next.total,offset:next.offset};
+      renderDuplicates();
+    }catch(error){if(current())renderDuplicates(error.message);}
+  }
   async function previewMove(offset){
     if(state.demo)return;
     const button=root.querySelector('[data-move-preview]'),result=root.querySelector('[data-move-result]');

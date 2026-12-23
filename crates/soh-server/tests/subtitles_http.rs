@@ -495,6 +495,54 @@ async fn scan_and_title_search_return_real_opensubtitles_and_subdl_candidates() 
 }
 
 #[tokio::test]
+async fn refresh_languages_fetches_opensubtitles_catalog_and_persists_it() {
+    let body = json!({
+        "data": [
+            {"language_code": "en", "language_name": "English"},
+            {"language_code": "es", "language_name": "Spanish"},
+            {"language_code": "pb", "language_name": "Portuguese (BR)"}
+        ]
+    })
+    .to_string();
+    let (address, server) = serve(1, move |request, _| {
+        assert!(
+            request.starts_with("GET /api/v1/infos/languages HTTP/1.1"),
+            "{request}"
+        );
+        assert!(
+            request.to_ascii_lowercase().contains("api-key: fixtur"),
+            "{request}"
+        );
+        ("application/json".into(), body.clone())
+    });
+    let h = harness_with(json!({
+        "services": {
+            "opensubtitles": {"api_key": "fixture-opensubtitles", "url": format!("http://{address}/api/v1")}
+        }
+    }));
+
+    let (status, refreshed) = send(
+        &h,
+        "GET",
+        "/api/admin/subtitles/settings?refreshLanguages=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(refreshed["languageCatalogSource"], "OpenSubtitles");
+    assert_eq!(refreshed["languageCatalogRefreshed"], true);
+    assert!(refreshed["languageCatalogRefreshedAt"].as_i64().is_some());
+    assert_eq!(refreshed["languagesAvailable"]["pb"], "Portuguese (BR)");
+    server.join().unwrap();
+
+    let (status, cached) = send(&h, "GET", "/api/admin/subtitles/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cached["languageCatalogSource"], "OpenSubtitles");
+    assert_eq!(cached["languageCatalogRefreshed"], true);
+    assert_eq!(cached["languagesAvailable"]["es"], "Spanish");
+}
+
+#[tokio::test]
 async fn choose_downloads_candidate_and_writes_cleaned_srt_beside_video() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
