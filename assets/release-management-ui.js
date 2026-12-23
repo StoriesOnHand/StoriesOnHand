@@ -25,7 +25,7 @@ async function mountReleaseManagement(root){
   root.querySelector('[data-release-event]').onchange=({target})=>{event=target.value;page=1;load();};
   root.addEventListener('click',async click=>{
     const history=click.target.closest('[data-release-block-history]');
-    if(history){await reviewReleaseBlock({historyId:Number(history.dataset.releaseBlockHistory)},load);return;}
+    if(history){await reviewReleaseBlock(['history',Number(history.dataset.releaseBlockHistory)],load);return;}
     const jump=click.target.closest('[data-release-page]');
     if(jump){page=Number(jump.dataset.releasePage);load();return;}
     const unblock=click.target.closest('[data-release-unblock]');if(!unblock)return;
@@ -43,14 +43,15 @@ async function reviewReleaseBlock(source,refresh){
   const panel=host.firstElementChild,notice=panel.querySelector('[role=status]'),button=panel.querySelector('[data-confirm-release-block]');
   const current=()=>panel.isConnected&&version===dialogVersion&&epoch===state.authEpoch;
   try{
-    const result=await api('/api/admin/releases/block',{method:'POST',body:source});if(!current())return;
-    notice.textContent=`${result.release.title}${result.release.provider?' · '+result.release.provider:''}. Blocks future grabs of this exact result, not the title. Existing files and downloads are kept.`;
-    button.hidden=false;
+    const result=await api('/api/admin/releases/block',{method:'POST',body:{source}});if(!current())return;
+    const review=result.review||{};
+    notice.textContent=`${review.title||'This release'}${review.provider?' · '+review.provider:''}. Blocks future grabs of this exact result, not the title. Existing files and downloads are kept.`;
+    button.hidden=!review.fingerprint;
     button.onclick=async()=>{
       button.disabled=true;
       try{
-        const saved=await api('/api/admin/releases/block',{method:'POST',body:{...source,preview:result.preview}});
-        if(current()){if(source.historyId)$('#detail-dialog').close();toast(saved.message);refresh();}
+        const saved=await api('/api/admin/releases/block',{method:'POST',body:{source,fingerprint:review.fingerprint}});
+        if(current()){if(source[0]==='history')$('#detail-dialog').close();toast(saved.message);refresh();}
       }catch(error){if(current()){notice.textContent=error.message;button.disabled=false;}}
     };
   }catch(error){if(current())notice.textContent=error.message;}
