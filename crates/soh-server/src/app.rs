@@ -1100,6 +1100,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::subtitle_routes::scan),
         )
         .route(
+            "/api/admin/media-servers/libraries",
+            axum::routing::get(crate::subtitle_routes::media_server_libraries_route),
+        )
+        .route(
             "/api/admin/catalog/{identity}/subtitles/queue",
             axum::routing::post(crate::subtitle_routes::queue_title_subtitles),
         )

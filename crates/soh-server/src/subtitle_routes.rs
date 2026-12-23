@@ -2326,60 +2326,214 @@ fn write_subtitle_with_hearing(
     Ok(name)
 }
 
-/// Refresh connected Plex/Jellyfin/Emby libraries after a subtitle is saved
-/// when the administrator enabled media-server refresh. Failures are ignored so
-/// a media-server outage never rolls back an already saved subtitle.
-pub(crate) fn refresh_media_servers(config: &Value) {
-    for key in ["plex", "jellyfin", "emby"] {
-        let Some(service) = config.pointer(&format!("/services/{key}")) else {
-            continue;
-        };
-        let Some(url) = service
-            .get("url")
+/// Identify a media server connection: (base url, token) when configured.
+fn media_server_connection(config: &Value, key: &str) -> (Option<String>, String) {
+    let Some(service) = config.pointer(&format!("/services/{key}")) else {
+        return (None, String::new());
+    };
+    let Some(url) = service
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return (None, String::new());
+    };
+    let token = if key == "plex" {
+        config
+            .pointer("/user_directory/plex/token")
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
+            .or_else(|| service.get("token").and_then(Value::as_str))
+            .or_else(|| service.get("api_key").and_then(Value::as_str))
+    } else {
+        config
+            .pointer(&format!("/user_directory/{key}/api_key"))
+            .and_then(Value::as_str)
+            .or_else(|| service.get("api_key").and_then(Value::as_str))
+    }
+    .unwrap_or("");
+    (Some(url.trim_end_matches('/').to_string()), token.to_string())
+}
+
+/// Refresh connected Plex/Jellyfin/Emby libraries after a subtitle is saved
+/// when the administrator enabled media-server refresh. When library ids are
+/// chosen only those libraries refresh; otherwise the whole server refreshes.
+/// Failures are ignored so a media-server outage never rolls back an already
+/// saved subtitle.
+pub(crate) fn refresh_media_servers(config: &Value, libraries: &Map<String, Value>) {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(5))
+        .build();
+    for key in ["plex", "jellyfin", "emby"] {
+        let (Some(url), token) = media_server_connection(config, key) else {
             continue;
         };
-        let token = if key == "plex" {
-            config
-                .pointer("/user_directory/plex/token")
-                .and_then(Value::as_str)
-                .or_else(|| service.get("token").and_then(Value::as_str))
-                .or_else(|| service.get("api_key").and_then(Value::as_str))
-        } else {
-            config
-                .pointer(&format!("/user_directory/{key}/api_key"))
-                .and_then(Value::as_str)
-                .or_else(|| service.get("api_key").and_then(Value::as_str))
-        }
-        .unwrap_or("");
-        let endpoint = if key == "plex" {
-            format!("{}/library/refresh", url.trim_end_matches('/'))
-        } else {
-            format!("{}/Library/Refresh", url.trim_end_matches('/'))
-        };
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(Duration::from_secs(5))
-            .build();
-        let mut request = agent.post(&endpoint);
-        if !token.is_empty() {
-            request = if key == "plex" {
-                request.set("X-Plex-Token", token)
+        let chosen: Vec<String> = libraries
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|id| {
+                        !id.is_empty()
+                            && id.len() <= 80
+                            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    })
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let endpoints: Vec<String> = if chosen.is_empty() {
+            vec![if key == "plex" {
+                format!("{url}/library/refresh")
             } else {
-                request.set("X-Emby-Token", token)
-            };
+                format!("{url}/Library/Refresh")
+            }]
+        } else {
+            chosen
+                .iter()
+                .map(|id| {
+                    if key == "plex" {
+                        format!("{url}/library/sections/{id}/refresh")
+                    } else {
+                        format!("{url}/Items/{id}/Refresh")
+                    }
+                })
+                .collect()
+        };
+        for endpoint in endpoints {
+            let mut request = agent.post(&endpoint);
+            if !token.is_empty() {
+                request = if key == "plex" {
+                    request.set("X-Plex-Token", &token)
+                } else {
+                    request.set("X-Emby-Token", &token)
+                };
+            }
+            let _ = request.send_string("");
         }
-        let _ = request.send_string("");
     }
 }
 
 fn maybe_refresh_media_servers(config: &Value, settings: &SubtitleOutputSettings) {
     if settings.refresh_media_server {
-        refresh_media_servers(config);
+        refresh_media_servers(config, &settings.refresh_libraries);
     }
+}
+
+/// Attribute value inside a single XML tag.
+fn xml_attribute(tag: &str, name: &str) -> Option<String> {
+    let marker = format!("{name}=\"");
+    let start = tag.find(&marker)? + marker.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// Libraries offered by one configured media server for the refresh picker.
+fn media_server_libraries(config: &Value, key: &str) -> Value {
+    let (Some(url), token) = media_server_connection(config, key) else {
+        return json!({
+            "kind": key,
+            "configured": false,
+            "online": false,
+            "libraries": [],
+            "message": "Connect this server under Connections first."
+        });
+    };
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(8))
+        .build();
+    let endpoint = if key == "plex" {
+        format!("{url}/library/sections")
+    } else {
+        format!("{url}/Library/VirtualFolders")
+    };
+    let mut request = agent.get(&endpoint);
+    if !token.is_empty() {
+        request = if key == "plex" {
+            request.set("X-Plex-Token", &token)
+        } else {
+            request.set("X-Emby-Token", &token)
+        };
+    }
+    let response = match request.call() {
+        Ok(response) => response,
+        Err(_) => {
+            return json!({
+                "kind": key,
+                "configured": true,
+                "online": false,
+                "libraries": [],
+                "message": "The server did not answer. Check the URL and key under Connections."
+            });
+        }
+    };
+    if response.status() != 200 {
+        return json!({
+            "kind": key,
+            "configured": true,
+            "online": false,
+            "libraries": [],
+            "message": "The server refused the library list. Check its key under Connections."
+        });
+    }
+    let body = response.into_string().unwrap_or_default();
+    let libraries: Vec<Value> = if key == "plex" {
+        body.split("<Directory")
+            .skip(1)
+            .filter_map(|chunk| {
+                let tag = chunk.split('>').next().unwrap_or("");
+                let id = xml_attribute(tag, "key")?;
+                let name = xml_attribute(tag, "title").unwrap_or_else(|| id.clone());
+                Some(json!({"id": id, "name": name}))
+            })
+            .collect()
+    } else {
+        serde_json::from_str::<Vec<Value>>(&body)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| {
+                let id = item
+                    .get("ItemId")
+                    .or_else(|| item.get("Id"))
+                    .and_then(Value::as_str)?;
+                let name = item
+                    .get("Name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(id);
+                Some(json!({"id": id, "name": name}))
+            })
+            .collect()
+    };
+    json!({
+        "kind": key,
+        "configured": true,
+        "online": true,
+        "libraries": libraries
+    })
+}
+
+/// `GET /api/admin/media-servers/libraries` — libraries per configured media
+/// server, used to choose which ones refresh after a subtitle is saved.
+pub async fn media_server_libraries_route(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let config = state.connections.lock().await.raw_config();
+    blocking(move || {
+        let servers: Vec<Value> = ["plex", "jellyfin", "emby"]
+            .into_iter()
+            .map(|key| media_server_libraries(&config, key))
+            .collect();
+        Json(json!({"servers": servers})).into_response()
+    })
+    .await
 }
 
 fn cleaned_download(
@@ -3274,6 +3428,138 @@ pub async fn blacklist_remove(
     .await
 }
 
+/// Imported video files for a title, optionally limited to one season.
+pub(crate) fn title_media(
+    conn: &rusqlite::Connection,
+    root: &std::path::Path,
+    catalog_id: i64,
+    season: Option<i64>,
+) -> Result<Vec<(std::path::PathBuf, Option<(i64, i64)>)>, Response> {
+    let mut statement = conn
+        .prepare("SELECT unit,imported FROM acquisition_job WHERE catalog_id=? AND state='available' AND imported IS NOT NULL")
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let rows = statement
+        .query_map([catalog_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let mut media: Vec<(std::path::PathBuf, Option<(i64, i64)>)> = Vec::new();
+    for row in rows.flatten() {
+        let (unit_raw, imported_raw) = row;
+        let unit: Value = serde_json::from_str(&unit_raw).unwrap_or_else(|_| json!({}));
+        let imported: Value = serde_json::from_str(&imported_raw).unwrap_or_else(|_| json!({}));
+        let known = match (
+            unit.get("season").and_then(Value::as_i64),
+            unit.get("episode").and_then(Value::as_i64),
+        ) {
+            (Some(season), Some(episode)) => Some((season, episode)),
+            _ => None,
+        };
+        for file in imported["files"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            let Some(relative) = file.as_str() else { continue };
+            let path = root.join(relative);
+            let episode = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .and_then(subtitles::episode_from_name)
+                .or(known);
+            if let Some(wanted) = season {
+                if episode.map(|(value, _)| value) != Some(wanted) {
+                    continue;
+                }
+            }
+            media.push((path, episode));
+        }
+    }
+    Ok(media)
+}
+
+/// Queue subtitle searches from an inbound webhook payload that announces new
+/// media. The catalog is taken from `catalogId` (payload or webhook) or found
+/// from `tmdbId`, `tvdbId`, `imdbId` or the exact `title` in the payload.
+pub(crate) fn webhook_subtitle_search(
+    conn: &rusqlite::Connection,
+    root: &std::path::Path,
+    actor_id: i64,
+    payload: &Value,
+    webhook: &Value,
+    now: f64,
+) -> Result<Value, String> {
+    let mut catalog_id = payload
+        .get("catalogId")
+        .and_then(Value::as_i64)
+        .or_else(|| webhook.get("catalogId").and_then(Value::as_i64));
+    if catalog_id.is_none() {
+        let mut lookup_ids: Vec<(String, String)> = Vec::new();
+        for (key, candidates) in [
+            ("tmdbId", &["tmdbId", "tmdb_id", "themoviedb", "tmdb"][..]),
+            ("tvdbId", &["tvdbId", "tvdb_id", "tvdb"][..]),
+            ("imdbId", &["imdbId", "imdb_id", "imdb"][..]),
+        ] {
+            for name in candidates.iter() {
+                if let Some(id) = payload.get(*name) {
+                    if let Some(number) = id.as_i64() {
+                        lookup_ids.push((key.to_string(), number.to_string()));
+                    } else if let Some(text) = id.as_str().map(str::trim).filter(|v| !v.is_empty()) {
+                        lookup_ids.push((key.to_string(), text.to_string()));
+                    }
+                    break;
+                }
+            }
+        }
+        for (key, value) in &lookup_ids {
+            let pattern = format!("%\"{key}\":{value}%");
+            let pattern_spaced = format!("%\"{key}\": {value}%");
+            if let Ok(id) = conn.query_row(
+                "SELECT id FROM catalog WHERE kind IN ('movie','tv','anime') AND (metadata LIKE ? OR metadata LIKE ?) LIMIT 1",
+                params![pattern, pattern_spaced],
+                |row| row.get::<_, i64>(0),
+            ) {
+                catalog_id = Some(id);
+                break;
+            }
+        }
+        if catalog_id.is_none() {
+            let title = ["title", "Title"]
+                .iter()
+                .find_map(|key| payload.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            if let Some(title) = title {
+                let year = ["year", "Year"]
+                    .iter()
+                    .find_map(|key| payload.get(*key).and_then(Value::as_i64));
+                let id: Option<i64> = conn
+                    .query_row(
+                        "SELECT id FROM catalog WHERE kind IN ('movie','tv','anime') AND lower(title)=lower(?1) ORDER BY (metadata LIKE ?2) DESC LIMIT 1",
+                        params![title, format!("%{title}%")],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|_| "The catalog could not be searched.".to_string())?;
+                let _ = year;
+                catalog_id = id;
+            }
+        }
+    }
+    let Some(catalog_id) = catalog_id.filter(|id| *id > 0) else {
+        return Err("Subtitle search skipped: include catalogId, tmdbId, tvdbId, imdbId or an exact title in the payload.".to_string());
+    };
+    let season = payload
+        .get("season")
+        .or_else(|| payload.get("SeasonNumber"))
+        .and_then(Value::as_i64)
+        .filter(|value| (0..=99).contains(value));
+    let media = title_media(conn, root, catalog_id, season)
+        .map_err(|_| "The imported videos could not be listed.".to_string())?;
+    if media.is_empty() {
+        return Err("Subtitle search skipped: this title has no imported videos yet.".to_string());
+    }
+    let queued = subtitles::queue_media_jobs(conn, catalog_id, actor_id, &media, now)
+        .map_err(|_| "Subtitle search skipped: turn on automatic subtitle search in Subtitles settings first.".to_string())?;
+    Ok(json!({"queued": queued.len(), "catalogId": catalog_id}))
+}
+
 /// `POST /api/admin/catalog/{identity}/subtitles/queue` — queue automatic
 /// subtitle searches for the title's imported videos, optionally one season.
 pub async fn queue_title_subtitles(
@@ -3328,46 +3614,10 @@ pub async fn queue_title_subtitles(
             if let Err(error) = subtitles::initialize(&conn) {
                 return subtitle_error(error);
             }
-            let mut statement = match conn.prepare(
-                "SELECT unit,imported FROM acquisition_job WHERE catalog_id=? AND state='available' AND imported IS NOT NULL",
-            ) {
-                Ok(statement) => statement,
-                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+            let media = match title_media(&conn, &root, identity, season) {
+                Ok(media) => media,
+                Err(response) => return response,
             };
-            let rows = match statement.query_map([identity], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            }) {
-                Ok(rows) => rows,
-                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
-            };
-            let mut media: Vec<(std::path::PathBuf, Option<(i64, i64)>)> = Vec::new();
-            for row in rows.flatten() {
-                let (unit_raw, imported_raw) = row;
-                let unit: Value = serde_json::from_str(&unit_raw).unwrap_or_else(|_| json!({}));
-                let imported: Value = serde_json::from_str(&imported_raw).unwrap_or_else(|_| json!({}));
-                let known = match (
-                    unit.get("season").and_then(Value::as_i64),
-                    unit.get("episode").and_then(Value::as_i64),
-                ) {
-                    (Some(season), Some(episode)) => Some((season, episode)),
-                    _ => None,
-                };
-                for file in imported["files"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-                    let Some(relative) = file.as_str() else { continue };
-                    let path = root.join(relative);
-                    let episode = path
-                        .file_name()
-                        .and_then(|value| value.to_str())
-                        .and_then(subtitles::episode_from_name)
-                        .or(known);
-                    if let Some(wanted) = season {
-                        if episode.map(|(value, _)| value) != Some(wanted) {
-                            continue;
-                        }
-                    }
-                    media.push((path, episode));
-                }
-            }
             media
         };
         if media.is_empty() {

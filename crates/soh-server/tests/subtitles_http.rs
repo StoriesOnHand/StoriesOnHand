@@ -1396,3 +1396,42 @@ async fn title_queue_action_creates_jobs_per_episode_and_filters_a_season() {
     assert_eq!(empty["message"], "No imported videos were found for that season yet.");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn processing_settings_store_refresh_libraries_and_libraries_route_reports_servers() {
+    let h = harness();
+    let (status, libraries) = send(&h, "GET", "/api/admin/media-servers/libraries", None).await;
+    assert_eq!(status, StatusCode::OK, "{libraries:?}");
+    let servers = libraries["servers"].as_array().unwrap();
+    assert_eq!(servers.len(), 3);
+    for server in servers {
+        assert_eq!(server["configured"], false);
+        assert_eq!(server["online"], false);
+        assert!(server["libraries"].as_array().unwrap().is_empty());
+    }
+
+    let (status, saved) = send(
+        &h,
+        "POST",
+        "/api/admin/subtitles/processing",
+        Some(json!({"refreshMediaServer": true, "refreshLibraries": {"plex": ["1", "3"], "jellyfin": []}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved:?}");
+    assert_eq!(saved["processing"]["refreshLibraries"]["plex"], json!(["1", "3"]));
+    let (status, fetched) = send(&h, "GET", "/api/admin/subtitles/processing", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["processing"]["refreshLibraries"]["plex"], json!(["1", "3"]));
+
+    // Unknown servers and path-like ids are refused.
+    for bad in [
+        json!({"refreshLibraries": {"jellyfin": ["1/../../etc"]}}),
+        json!({"refreshLibraries": {"bazarr": ["1"]}}),
+        json!({"refreshLibraries": {"plex": [1]}}),
+    ] {
+        let (status, _) = send(&h, "POST", "/api/admin/subtitles/processing", Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    let _ = h;
+}
+

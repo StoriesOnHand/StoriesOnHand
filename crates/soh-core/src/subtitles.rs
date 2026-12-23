@@ -1682,6 +1682,9 @@ pub struct SubtitleOutputSettings {
     pub audio_sync_command: String,
     /// Ask connected Plex/Jellyfin servers to refresh their libraries.
     pub refresh_media_server: bool,
+    /// Library ids per media server to refresh; empty means the whole server.
+    #[serde(default)]
+    pub refresh_libraries: Map<String, Value>,
 }
 
 impl Default for SubtitleOutputSettings {
@@ -1697,6 +1700,7 @@ impl Default for SubtitleOutputSettings {
             audio_sync: false,
             audio_sync_command: String::new(),
             refresh_media_server: false,
+            refresh_libraries: Map::new(),
         }
     }
 }
@@ -1707,6 +1711,19 @@ pub fn validate_output_settings(value: &SubtitleOutputSettings) -> Result<(), Su
         || value.chmod != 0 && value.chmod < 0o400
         || value.audio_sync_command.chars().count() > 1000
         || value.audio_sync_command.chars().any(char::is_control)
+        || value.refresh_libraries.keys().any(|key| !matches!(key.as_str(), "plex" | "jellyfin" | "emby"))
+        || value.refresh_libraries.values().any(|ids| {
+            ids.as_array().map_or(true, |rows| {
+                rows.len() > 100
+                    || rows.iter().any(|id| {
+                        id.as_str().map_or(true, |id| {
+                            id.is_empty()
+                                || id.len() > 80
+                                || id.chars().any(|c| c.is_control() || c == '/' || c == '?' || c == '#')
+                        })
+                    })
+            })
+        })
     {
         return Err(SubtitleError::Invalid(
             "Check the subtitle layout and processing options.".into(),

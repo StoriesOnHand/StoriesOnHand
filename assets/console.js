@@ -400,7 +400,7 @@
             submitLabel: 'Create webhook',
             body: `<div class="soh-form">
               <label class="soh-field"><span><strong>Name</strong></span><input name="name" maxlength="80" required placeholder="e.g. Plex movie added"></label>
-              <div class="soh-field"><span><strong>Allowed actions</strong></span><div class="soh-check-grid">${(data.actions || []).map((action) => `<label class="soh-check"><input type="checkbox" name="action" value="${escape(action)}" ${action === 'audit' || action === 'rescan' ? 'checked' : ''}><span>${escape(action === 'searchMissing' ? 'Search missing (searchMissing)' : action[0].toUpperCase() + action.slice(1))}<small>${escape(action === 'audit' ? 'Record the call in the audit log.' : action === 'rescan' ? 'Refresh library inventory and matches.' : 'Queue searches for wanted titles.')}</small></span></label>`).join('')}</div></div>
+              <div class="soh-field"><span><strong>Allowed actions</strong></span><div class="soh-check-grid">${(data.actions || []).map((action) => `<label class="soh-check"><input type="checkbox" name="action" value="${escape(action)}" ${action === 'audit' || action === 'rescan' ? 'checked' : ''}><span>${escape(action === 'searchMissing' ? 'Search missing (searchMissing)' : action === 'subtitleSearch' ? 'Search subtitles (subtitleSearch)' : action[0].toUpperCase() + action.slice(1))}<small>${escape(action === 'audit' ? 'Record the call in the audit log.' : action === 'rescan' ? 'Refresh library inventory and matches.' : action === 'subtitleSearch' ? 'Queue subtitle searches for the imported videos named in the payload (catalogId, tmdbId, tvdbId, imdbId or title).' : 'Queue searches for wanted titles.')}</small></span></label>`).join('')}</div></div>
               <div class="soh-form-grid">
                 <label class="soh-field"><span>Limit to title ID (optional)</span><input name="catalogId" type="number" min="1" step="1" placeholder="All titles"></label>
               </div>
@@ -551,10 +551,24 @@
           <label class="soh-check"><input type="checkbox" name="audioSync" ${p.audioSync ? 'checked' : ''}><span>Sync timing with audio<small>Runs the audio sync command after saving when available.</small></span></label>
           <label class="soh-check"><input type="checkbox" name="refreshMediaServer" ${p.refreshMediaServer ? 'checked' : ''}><span>Refresh Plex / Jellyfin after saving</span></label>
         </div>
+        <details class="soh-details" data-st-libraries><summary>Choose which libraries to refresh (optional)</summary><div data-st-libraries-body><p class="soh-hint">Loading media servers…</p></div></details>
         <p class="soh-notice" data-st-status hidden></p>
         <div class="soh-form-actions"><button type="submit" class="primary">Save output settings</button></div>
       </form></div></div>`;
       const form = panel.querySelector('#st-output-form');
+      (async () => {
+        const host = form.querySelector('[data-st-libraries-body]');
+        try {
+          const data = await api('/api/admin/media-servers/libraries');
+          if (!host.isConnected) return;
+          const chosen = p.refreshLibraries || {};
+          const servers = data.servers || [];
+          if (!servers.some((server) => server.configured)) { host.innerHTML = '<p class="soh-hint">Connect Plex, Jellyfin or Emby under Connections to pick libraries. With none chosen the whole server refreshes.</p>'; return; }
+          host.innerHTML = servers.map((server) => `<div class="soh-library-group" data-library-server="${escape(server.kind)}"><strong>${escape(server.kind === 'plex' ? 'Plex' : server.kind === 'jellyfin' ? 'Jellyfin' : 'Emby')}</strong>${server.online ? `<div class="soh-check-grid">${server.libraries.map((lib) => `<label class="soh-check"><input type="checkbox" data-library-id value="${escape(lib.id)}" ${(chosen[server.kind] || []).includes(lib.id) ? 'checked' : ''}><span>${escape(lib.name)}<small>Library ${escape(lib.id)}</small></span></label>`).join('') || '<p class="soh-hint">This server lists no libraries.</p>'}</div>` : `<p class="soh-hint">${escape(server.message || 'Not connected.')}</p>`}</div>`).join('');
+        } catch (error) {
+          if (host.isConnected) host.innerHTML = `<p class="soh-hint">${escape(error.message)}</p>`;
+        }
+      })();
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const rawBits = form.elements.chmod.value.trim().replace(/^0o/i, '');
@@ -567,7 +581,8 @@
           fixCasing: form.elements.fixCasing.checked,
           audioSync: form.elements.audioSync.checked,
           audioSyncCommand: form.elements.audioSyncCommand.value.trim(),
-          refreshMediaServer: form.elements.refreshMediaServer.checked
+          refreshMediaServer: form.elements.refreshMediaServer.checked,
+          refreshLibraries: (() => { const out = {}; form.querySelectorAll('[data-library-server]').forEach((group) => { const ids = [...group.querySelectorAll('input[data-library-id]:checked')].map((input) => input.value); if (ids.length) out[group.dataset.libraryServer] = ids; }); return out; })()
         };
         const button = form.querySelector('button[type=submit]'); button.disabled = true;
         try { const result = await api('/api/admin/subtitles/processing', {method: 'POST', body}); statusLine(panel, result.message || 'Saved.'); toast(result.message || 'Subtitle processing saved.'); }

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_NAME: usize = 60;
 pub const PREFIX_LEN: usize = 15;
-pub const ACTIONS: [&str; 3] = ["audit", "rescan", "searchMissing"];
+pub const ACTIONS: [&str; 4] = ["audit", "rescan", "searchMissing", "subtitleSearch"];
 
 pub const SCHEMA: &str = "\
 CREATE TABLE IF NOT EXISTS inbound_webhook(

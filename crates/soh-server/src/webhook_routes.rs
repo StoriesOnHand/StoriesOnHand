@@ -244,6 +244,7 @@ pub async fn inbound(
         .filter(|value| !value.is_empty())
         .unwrap_or("webhook")
         .to_string();
+    let library_root = crate::catalog_actions_routes::library_root_of(&state.config);
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let outcome = db.write(|conn| -> Result<Value, soh_core::Error> {
@@ -321,6 +322,33 @@ pub async fn inbound(
                                 })),
                                 Err(message) => notices.push(format!("Missing search failed: {message}")),
                             }
+                        }
+                    }
+                    "subtitleSearch" => {
+                        match library_root.clone() {
+                            Some(root) => match crate::subtitle_routes::webhook_subtitle_search(
+                                conn,
+                                &root,
+                                actor.id,
+                                &payload,
+                                &webhook,
+                                crate::app::now_unix() as f64,
+                            ) {
+                                Ok(result) => {
+                                    let queued = result.get("queued").and_then(Value::as_u64).unwrap_or(0);
+                                    results.push(json!({
+                                        "action": "subtitleSearch",
+                                        "catalogId": result.get("catalogId"),
+                                        "queued": queued,
+                                        "ok": true
+                                    }));
+                                }
+                                Err(message) => notices.push(message),
+                            },
+                            None => notices.push(
+                                "Subtitle search skipped: configure the video library root first."
+                                    .to_string(),
+                            ),
                         }
                     }
                     other => notices.push(format!("Unsupported action: {other}")),

@@ -903,7 +903,10 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
         })
         .map_err(|e| e.to_string())?;
         if output_settings.refresh_media_server {
-            crate::subtitle_routes::refresh_media_servers(&effective);
+            crate::subtitle_routes::refresh_media_servers(
+                &effective,
+                &output_settings.refresh_libraries,
+            );
         }
         Ok(())
     })();

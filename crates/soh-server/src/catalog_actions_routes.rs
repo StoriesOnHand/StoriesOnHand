@@ -55,6 +55,17 @@ fn catalog_item(conn: &rusqlite::Connection, identity: i64) -> Result<Option<Val
         .transpose()
 }
 
+/// Library root from the running configuration, when configured.
+pub(crate) fn library_root_of(config: &soh_core::config::Config) -> Option<PathBuf> {
+    config
+        .raw
+        .pointer("/engine/library_root")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 pub(crate) fn roots(state: &AppState) -> Result<(PathBuf, Vec<PathBuf>), Response> {
     let root = state
         .config
