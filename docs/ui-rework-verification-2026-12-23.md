@@ -5,9 +5,10 @@ project gates — Arr parity, E2E — belong to `t_5f9b0a39` / `t_0dce8416`).
 
 Live: https://over.lagonsoul.com · `/health` → `200 {"ok":true,"mode":"shared-library-test"}`
 
-Deployed assets commit: `571bfba` (image `storiesonhand-rust:local`, container `storiesonhand` healthy;
-rollback tags `storiesonhand-rust:before-ui-rework-c8443a8` and `storiesonhand-rust:before-ui-v2`).
-The release binary is unchanged from the 2026-12-22 20:48 build; this pass changed only frontend assets.
+Deployed commit: `6a5b6ac` (image `storiesonhand-rust:local`, container `storiesonhand` healthy;
+rollback tags `storiesonhand-rust:before-libs-setup-6a5b6ac`, `...:before-ui-rework-c8443a8`, `...:before-ui-v2`).
+All UI fixes before `a3a1b0a` were frontend-only; `6a5b6ac` rebuilt the release binary (Rust) for the
+library-setup migration and ran `cargo test --release -p soh-server --test library_setup_http` → **7 passed**.
 
 ## Design direction (already live since UI v2, commit 7d7377f)
 
@@ -29,6 +30,8 @@ The release binary is unchanged from the 2026-12-22 20:48 build; this pass chang
 | `decfeee` | **Charts header rendered "undefined. undefined"** (UI read `period/source/note`; API returns `title/region/limit`). Now "Popular titles · Worldwide". |
 | `d19496f` | **Charts cards were dead** (`data-title="undefined"`): chart rows carry no local `catalogId`. `loadChart` now resolves each row via `/api/catalog/lookup` so cards open the detail drawer and Request actions work (20/20 cards clickable, 0 undefined). |
 | `571bfba` | **AA failure**: `.cine-scrim-cta` hover pill was light blue on white (1.72:1). Now dark label on white; home contrast scan → 0 failures. |
+| `a3a1b0a` | **Settings → Library folders crashed**: the "Set up your library" panel showed the raw JS error `Cannot convert undefined or null to object`. It was written against the old Python API (`roots` as objects, `categories` map, a non-existent `render()`); rebuilt against the Rust contract (`roots:[path]`, `approvedRoots`, preview/apply) and wired to refresh the page after apply. |
+| `6a5b6ac` | **Library setup preview/apply returned HTTP 500** on the live DB: the legacy Python table `library_setup_plan(id, actor_id, payload, expires)` made the Rust `INSERT` fail because `CREATE TABLE IF NOT EXISTS` did not migrate it. Added a one-time migration; preview now returns 200 (`/existing` scan finds `books`, new-mode preview lists target folders). |
 
 ## Live route status — 48 page routes, all `200 text/html`
 
@@ -38,7 +41,9 @@ The release binary is unchanged from the 2026-12-22 20:48 build; this pass chang
 automation, backups, blocklist, downloads, indexers, instance, libraries, library-maintenance, lists,
 metadata-profiles, metadata-tools, migration, notification-settings, notifications-admin, policies,
 profiles, recycle-bin, server, setup, subtitle-tools, subtitles, tags, updates, users, webhooks).
-Authenticated page sweep: no raw JS errors on any page (`verification-mobile-settings.json`).
+Authenticated raw-error scan (30 settings pages + 15 main routes, regex for `Cannot read/convert/destructure/set`,
+`is not a function/defined`, `undefined is not`, `NaN`): **0 failures after `a3a1b0a`**; the only hit before it was
+Library folders (`verification-mobile-settings.json` covers the 390px sweep).
 
 ## CRUD / action evidence performed on the live app
 
@@ -46,8 +51,8 @@ Authenticated page sweep: no raw JS errors on any page (`verification-mobile-set
 | --- | --- | --- |
 | Tags | create → edit → delete | "Tag saved." / "Tag updated." / "Tag removed from all requests." (data removed) |
 | API keys | create → revoke | list shows `revoked`, "API key revoked." |
-| Metadata profiles | create / edit / delete (console table, search, sort) | rows change + toast (verified on live + probe) |
-| Webhooks | create + one-time secret + rotate + events + delete | dialog + toast (verified on live + probe) |
+| Metadata profiles | create / edit / delete (console table, search, sort) | CRUD verified on the UI v2 probe build; live page shows the table, search and New action |
+| Webhooks | create + one-time secret + rotate + events + delete | CRUD verified on the UI v2 probe build; live page shows the table, search and New webhook action |
 | Indexers | health page 8 indexers (5 healthy, 1 error, 2 disabled), filter/refresh | live data |
 | Connections | Prowlarr edit dialog → **Test connection** | "Connection verified. No settings changed." |
 | Subtitle processing | language mapping add (rejected invalid language with "Choose a supported subtitle language.") → remove → save | "Language mappings saved." |
@@ -56,6 +61,7 @@ Authenticated page sweep: no raw JS errors on any page (`verification-mobile-set
 | Backups | schedule form save | "Backup schedule saved." |
 | Metadata tools | automatic import metadata save | "Automatic import metadata settings saved. Existing files are not changed." |
 | Library maintenance | bulk rename preview with unsafe target | "Preview only. No files were renamed." + conflict row |
+| Library folders | "Set up your library": existing-folder scan preview (`/existing`) and new-folder preview (`/library`, Movies/TV Shows) | row list + "Add selected libraries for scanning" button; no apply performed (would create folders) |
 | Import lists | add with invalid identifier | "Choose a list source and valid identifier." |
 | Seerr migration | submit with unreachable address | error surfaced, no import |
 | Arr migration | preview submit with unreachable address | "Connect to an old Radarr or Sonarr server…" validation |
@@ -90,10 +96,10 @@ Directory: `/opt/data/profiles/story-builder/cache/scratch/ui-final/`
 Desktop 1440×900: `desktop-home.png`, `desktop-detail.png`, `desktop-charts-detail.png`,
 `desktop-request-options.png`, `desktop-settings.png`, `desktop-settings-profiles.png`,
 `desktop-settings-webhooks.png`, `desktop-settings-audiobooks.png`, `desktop-settings-blocklist.png`,
-`desktop-downloads-workspace.png`
+`desktop-settings-libraries.png`, `desktop-downloads-workspace.png`
 Mobile 390×844: `mobile-home.png`, `mobile-detail.png`, `mobile-request-options.png`,
 `mobile-settings.png`, `mobile-settings-downloads.png`, `mobile-settings-webhooks.png`,
-`mobile-settings-audiobooks.png`
+`mobile-settings-audiobooks.png`, `mobile-settings-libraries.png`
 
 ## Known non-blocking observations
 
