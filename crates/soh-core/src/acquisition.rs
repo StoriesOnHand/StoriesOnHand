@@ -400,7 +400,11 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
                 reasons.push("The selected guide profile has not been reviewed and activated".into());
                 safe = false;
             } else {
-                match evaluate(&profile, release, item, 0.08) {
+                // Imported TRaSH/Profilarr profiles carry dozens of custom
+                // formats with hundreds of regexes; the 80 ms native budget
+                // rejects every one of them, so give guide profiles a
+                // bounded larger window.
+                match evaluate(&profile, release, item, 0.5) {
                     Ok(details) => {
                         quality_details = match details.as_object() {
                             Some(o) => o.clone(),

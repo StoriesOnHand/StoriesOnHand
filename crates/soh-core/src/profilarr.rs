@@ -2936,6 +2936,31 @@ mod tests {
     }
 
     #[test]
+    fn imported_profiles_fit_the_acquisition_budget() {
+        let conn = memory();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/data/trash-guides.json");
+        let snapshot = Snapshot::from_path(&path).unwrap();
+        import(&conn, &snapshot, true).unwrap();
+        // The largest imported profile: 78 custom formats.
+        let def_text: String = conn
+            .query_row(
+                "SELECT definition FROM quality_profile WHERE definition LIKE '%\"name\":\"UHD Bluray + WEB\"%' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let def: Value = serde_json::from_str(&def_text).unwrap();
+        let evaluated = crate::custom_formats::evaluate(
+            &def,
+            &json!({"title":"Movie.2024.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD.7.1.Atmos-GROUP","size":50.0*1024.0*1024.0*1024.0,"indexerFlags":0}),
+            &json!({"title":"Movie (2024)","kind":"movie","language":"en"}),
+            0.5,
+        );
+        assert!(evaluated.is_ok(), "imported profile must fit the acquisition budget: {evaluated:?}");
+    }
+
+    #[test]
     fn imports_full_packaged_snapshot_and_scores_a_release() {
         let conn = memory();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
