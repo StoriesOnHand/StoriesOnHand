@@ -166,3 +166,65 @@ pub async fn health(
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
     }
 }
+
+
+/// `GET /api/admin/connections/legacy-import` — dry-run report of the
+/// credentials that already exist in the old *arr stack. Reads files only,
+/// performs no probes and no writes, and never returns secret values.
+pub async fn legacy_import_preview(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let (config, settings) = {
+        let settings = state.connections.lock().await;
+        (state.config.raw.clone(), settings.clone_for_blocking())
+    };
+    let root = soh_core::legacy_import::legacy_root(&config).unwrap_or_else(|| {
+        std::path::PathBuf::from(soh_core::legacy_import::DEFAULT_LEGACY_ROOT)
+    });
+    match tokio::task::spawn_blocking(move || {
+        soh_core::legacy_import::preview(&config, &settings, &root)
+    })
+    .await
+    {
+        Ok(report) => Json(report).into_response(),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// `POST /api/admin/connections/legacy-import` — import the legacy
+/// credentials that Stories on Hand does not have yet. Each candidate is
+/// verified through the normal connection save path; existing values are
+/// kept, so the action is safe to repeat.
+pub async fn legacy_import_apply(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let mut settings = state.connections.lock().await;
+    let cloned = settings.clone_for_blocking();
+    let config = state.config.raw.clone();
+    let root = soh_core::legacy_import::legacy_root(&config).unwrap_or_else(|| {
+        std::path::PathBuf::from(soh_core::legacy_import::DEFAULT_LEGACY_ROOT)
+    });
+    let result = tokio::task::spawn_blocking(move || {
+        let mut working = cloned;
+        let report = soh_core::legacy_import::apply(&config, &mut working, &root);
+        (report, working)
+    })
+    .await;
+    match result {
+        Ok((report, updated)) => {
+            *settings = updated;
+            // Health probes are cached; let the next view re-check everything.
+            *state.health_cache.lock().await = None;
+            Json(report).into_response()
+        }
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}

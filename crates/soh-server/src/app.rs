@@ -1576,6 +1576,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::connections_routes::save),
         )
         .route(
+            "/api/admin/connections/legacy-import",
+            get(crate::connections_routes::legacy_import_preview)
+                .post(crate::connections_routes::legacy_import_apply),
+        )
+        .route(
             "/api/admin/local-invitations",
             get(crate::local_invitation_routes::list).post(crate::local_invitation_routes::invite),
         )

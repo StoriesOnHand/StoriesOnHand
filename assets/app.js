@@ -1015,7 +1015,7 @@ async function connectionSettings(main,id){
       <form id="movie-window-form"><label>Start automatic movie downloads<select name="window">
         ${[['announced','As soon as a copy qualifies'],['cinema','After theatrical or home release'],['home','After digital or physical release']].map(([k,v])=>`<option value="${k}" ${result.movieWindow?.window===k?'selected':''}>${v}</option>`).join('')}</select></label>
       <label>Release country<input name="country" required pattern="[A-Za-z]{2}" maxlength="2" value="${escape(result.movieWindow?.country||'US')}"></label>
-      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><section class="automation-settings" id="download-controls-section"><h3>Download routing &amp; queue</h3><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission'],['deluge','Deluge'],['rtorrent','rTorrent']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent retention (seed ratio)<input name="seedRatio" type="number" min="0" max="100" step="0.1" value="${Number(dc.seedRatio||0)}"></label><label>Remove completed from client<select name="removeCompleted"><option value="false" ${!dc.removeCompleted?'selected':''}>Keep entry</option><option value="true" ${dc.removeCompleted?'selected':''}>Remove after import</option></select></label></div><p class="subtle">New downloads use these categories, Usenet priority and client overrides. Automatic prefers SABnzbd then NZBGet and qBittorrent then Transmission. Jobs already in the queue keep their own settings.</p><button type="submit" class="secondary">Save download routing</button></form><div class="automation-heading"><div><h3>Download queue</h3><p class="subtle">Jobs Stories on Hand started in SABnzbd, NZBGet, qBittorrent and Transmission. Only its own jobs are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
+      <button type="submit">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section><section class="automation-settings" id="download-controls-section"><h3>Download routing &amp; queue</h3><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission'],['deluge','Deluge'],['rtorrent','rTorrent']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent retention (seed ratio)<input name="seedRatio" type="number" min="0" max="100" step="0.1" value="${Number(dc.seedRatio||0)}"></label><label>Remove completed from client<select name="removeCompleted"><option value="false" ${!dc.removeCompleted?'selected':''}>Keep entry</option><option value="true" ${dc.removeCompleted?'selected':''}>Remove after import</option></select></label></div><p class="subtle">New downloads use these categories, Usenet priority and client overrides. Automatic prefers SABnzbd then NZBGet and qBittorrent then Transmission. Jobs already in the queue keep their own settings.</p><button type="submit" class="secondary">Save download routing</button></form><div class="automation-heading"><div><h3>Download queue</h3><p class="subtle">Jobs Stories on Hand started in SABnzbd, NZBGet, qBittorrent and Transmission. Only its own jobs are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section><div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div><section class="automation-settings" id="legacy-import-section"><div class="automation-heading"><div><h3>Import from old stack</h3><p>Read Prowlarr, download clients, media servers and subtitle settings from the old stack already on this server. Existing values in Stories on Hand are kept.</p></div><button type="button" class="secondary" id="legacy-import-check">Check old stack</button></div><div id="legacy-import-report"><p class="subtle">Nothing checked yet. Existing connections are never overwritten.</p></div></section>`;
     for(const [selector,endpoint] of [['#movie-window-form','movie-window'],['#release-delay-form','release-delays']]){
       const form=$(selector);
       form.onsubmit=async event=>{
@@ -1042,6 +1042,7 @@ async function connectionSettings(main,id){
       }catch(error){if(id===state.renderId)toast(error.message);}finally{button.disabled=false;}
     };
     $('#refresh-download-queue').onclick=()=>loadDownloadQueue(id);
+    $('#legacy-import-check').onclick=()=>loadLegacyImport(id);
     await Promise.all([loadConnections(id),readerSettings.defaults($('#reader-account-defaults'),id),nativeReadingSettings($('#native-source-settings'),id),loadDownloadQueue(id)]);
   }catch(error){if(id===state.renderId)sectionError($('#settings-content'),error);}
 }
@@ -1069,6 +1070,49 @@ async function loadConnections(id){
       const note=card.querySelector('.connection-error');note.hidden=health.status!=='error';note.textContent=health.status==='error'?health.message||'Check this connection.':'';
     }
   }catch(error){if(id===state.renderId&&$('#connection-health'))sectionError($('#connection-health'),error);}
+}
+function legacyImportStatus(value){
+  const map={imported:['connected','Imported'],would_import:['configured','Ready to import'],unchanged:['configured','Kept'],skipped:['missing','Skipped'],failed:['error','Needs attention'],reported:['unsupported','Reported']};
+  return map[value]||['configured',value];
+}
+function legacyImportReport(result){
+  if(!result||!result.available)return `<p class="subtle">${escape(result?.message||'The old stack is not mounted at the expected path.')}</p>`;
+  const summary=result.summary||{};
+  const items=result.items||[];
+  const cards=items.map(item=>{
+    const [cls,label]=legacyImportStatus(item.status);
+    const fields=(item.fields||[]).map(field=>`<small><strong>${escape(field.field)}</strong> · ${escape(field.detail)}</small>`).join('');
+    const notes=(item.notes||[]).filter(note=>!String(fieldDetail(item)).includes(note)).map(note=>`<small>${escape(note)}</small>`).join('');
+    return `<article class="connection-card" data-legacy-item="${escape(item.id)}"><div class="connection-summary"><div><strong>${escape(item.service||item.id)}</strong><p>${escape(item.source||'')}</p></div><span class="connection-status ${cls}">${escape(label)}</span></div>${fields}${notes}<small>${escape(item.message||'')}</small></article>`;
+  }).join('');
+  const action=!result.applied&&Number(summary.wouldImport||0)>0?`<div class="dialog-actions"><button type="button" class="primary" id="run-legacy-import">Import ${Number(summary.wouldImport)} connection${Number(summary.wouldImport)===1?'':'s'}</button></div>`:'';
+  return `<p class="subtle">${escape(result.message||'')}${result.applied?'':' Nothing is changed until you import.'}</p><div class="connection-grid legacy-import-grid">${cards}</div>${action}`;
+}
+function fieldDetail(item){return (item.fields||[]).map(field=>field.detail||'').join(' ');}
+async function loadLegacyImport(id){
+  const report=$('#legacy-import-report');if(!report)return;
+  const button=$('#legacy-import-check');if(button)button.disabled=true;
+  report.innerHTML='<p class="subtle">Reading the old stack configuration…</p>';
+  try{
+    const result=await api('/api/admin/connections/legacy-import');
+    if(id!==state.renderId||!$('#legacy-import-report'))return;
+    report.innerHTML=legacyImportReport(result);
+    const run=$('#run-legacy-import');
+    if(run)run.onclick=()=>applyLegacyImport(id,run);
+  }catch(error){if(id===state.renderId&&$('#legacy-import-report'))report.innerHTML=`<p class="source-notice">${escape(error.message)}</p>`;}
+  finally{if(button&&button.isConnected)button.disabled=false;}
+}
+async function applyLegacyImport(id){
+  const report=$('#legacy-import-report');const run=$('#run-legacy-import');if(!report)return;
+  if(run)run.disabled=true;
+  report.insertAdjacentHTML('beforeend','<p class="subtle" id="legacy-import-progress">Verifying each legacy connection…</p>');
+  try{
+    const result=await api('/api/admin/connections/legacy-import',{method:'POST',body:{}});
+    if(id!==state.renderId||!$('#legacy-import-report'))return;
+    report.innerHTML=legacyImportReport(result);
+    toast(result.message||'Old-stack import finished.');
+    await loadConnections(id);
+  }catch(error){if(id===state.renderId&&$('#legacy-import-report'))report.innerHTML=`<p class="source-notice">${escape(error.message)}</p>`;}
 }
 function editConnection(key){
   const item=state.connectionConfiguration?.find(row=>row.id===key);if(!item)return;

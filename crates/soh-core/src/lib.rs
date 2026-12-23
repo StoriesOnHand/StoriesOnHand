@@ -83,6 +83,7 @@ pub mod native_reading;
 pub mod reader_accounts;
 pub mod password;
 pub mod connections;
+pub mod legacy_import;
 pub mod paths;
 pub mod arr_identity;
 pub mod quality_policy;
