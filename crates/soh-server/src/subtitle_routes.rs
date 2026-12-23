@@ -137,6 +137,7 @@ fn folder_profiles(conn: &rusqlite::Connection) -> Result<Vec<Value>, SubtitleEr
 pub async fn settings(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     if let Err(response) = administrator(&state, &ctx).await {
         return response;
@@ -149,6 +150,13 @@ pub async fn settings(
         let settings = state.connections.lock().await;
         settings.subtitle_accounts().unwrap_or_default()
     };
+    let opensubtitles = {
+        let settings = state.connections.lock().await;
+        settings.current("opensubtitles").ok()
+    };
+    let refresh_languages = query
+        .get("refreshLanguages")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
     let db = state.db.clone();
     blocking(move || {
         let conn = match db.read() {
@@ -196,9 +204,11 @@ pub async fn settings(
             object.insert("languageMappings".into(), json!(language_mappings));
             object.insert("processing".into(), json!(processing));
             object.insert("antiCaptcha".into(), anti_captcha);
-            object.insert("languagesAvailable".into(), json!({}));
-            object.insert("languageCatalogSource".into(), Value::Null);
-            object.insert("languageCatalogRefreshed".into(), json!(false));
+            let catalog = language_catalog(&conn, refresh_languages, opensubtitles.as_ref());
+            object.insert("languagesAvailable".into(), catalog.get("languages").cloned().unwrap_or_else(|| json!({})));
+            object.insert("languageCatalogSource".into(), catalog.get("source").cloned().unwrap_or(Value::Null));
+            object.insert("languageCatalogRefreshed".into(), catalog.get("refreshed").cloned().unwrap_or(json!(false)));
+            object.insert("languageCatalogRefreshedAt".into(), catalog.get("refreshedAt").cloned().unwrap_or(Value::Null));
             object.insert("providers".into(), json!(provider_rows));
             object.insert("providerAccounts".into(), json!(provider_accounts));
             object.insert(
@@ -209,6 +219,148 @@ pub async fn settings(
         Json(value).into_response()
     })
     .await
+}
+
+/// Built-in fallback so the language picker is usable before the first
+/// provider refresh.
+const FALLBACK_LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"),
+    ("it", "Italian"), ("pt", "Portuguese"), ("pt-br", "Portuguese (Brazil)"),
+    ("nl", "Dutch"), ("pl", "Polish"), ("ru", "Russian"), ("uk", "Ukrainian"),
+    ("tr", "Turkish"), ("ar", "Arabic"), ("he", "Hebrew"), ("fa", "Persian"),
+    ("hi", "Hindi"), ("bn", "Bengali"), ("ta", "Tamil"), ("te", "Telugu"),
+    ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese (simplified)"),
+    ("zh-hant", "Chinese (traditional)"), ("vi", "Vietnamese"), ("th", "Thai"),
+    ("id", "Indonesian"), ("ms", "Malay"), ("sv", "Swedish"), ("no", "Norwegian"),
+    ("da", "Danish"), ("fi", "Finnish"), ("cs", "Czech"), ("sk", "Slovak"),
+    ("hu", "Hungarian"), ("ro", "Romanian"), ("bg", "Bulgarian"), ("el", "Greek"),
+    ("sr", "Serbian"), ("hr", "Croatian"), ("sl", "Slovenian"), ("et", "Estonian"),
+    ("lv", "Latvian"), ("lt", "Lithuanian"), ("is", "Icelandic"), ("ca", "Catalan"),
+    ("eu", "Basque"), ("gl", "Galician"), ("af", "Afrikaans"), ("sw", "Swahili"),
+];
+
+const LANGUAGE_CACHE_KEY: &str = "subtitle-language-catalog";
+
+fn fallback_catalog() -> Value {
+    let mut map = Map::new();
+    for (code, name) in FALLBACK_LANGUAGES {
+        map.insert((*code).to_string(), json!(name));
+    }
+    Value::Object(map)
+}
+
+/// Return the subtitle language catalog. Refreshes from OpenSubtitles when
+/// requested (or when no provider catalog has been cached yet) using the
+/// stored API key, and persists the result in `engine_setting`.
+fn language_catalog(
+    conn: &rusqlite::Connection,
+    refresh: bool,
+    opensubtitles: Option<&Map<String, Value>>,
+) -> Value {
+    let cached: Option<Value> = conn
+        .query_row(
+            "SELECT value FROM engine_setting WHERE key=?",
+            [LANGUAGE_CACHE_KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let cached_languages = cached
+        .as_ref()
+        .and_then(|value| value.get("languages"))
+        .and_then(Value::as_object)
+        .filter(|map| !map.is_empty());
+    let mut source = cached
+        .as_ref()
+        .and_then(|value| value.get("source"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut refreshed_at = cached
+        .as_ref()
+        .and_then(|value| value.get("refreshedAt"))
+        .cloned();
+
+
+    let api_key = opensubtitles
+        .and_then(|row| row.get("api_key"))
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if (refresh || cached_languages.is_none()) && api_key.is_some() {
+        let base = opensubtitles
+            .and_then(|row| row.get("url"))
+            .and_then(Value::as_str)
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "https://api.opensubtitles.com".to_string());
+        let endpoint = if base.ends_with("/api/v1") {
+            format!("{base}/languages")
+        } else {
+            format!("{base}/api/v1/languages")
+        };
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(8))
+            .timeout(Duration::from_secs(15))
+            .build();
+        let response = agent
+            .get(&endpoint)
+            .set("Api-Key", api_key.as_deref().unwrap_or(""))
+            .set("User-Agent", "StoriesOnHand/1.0")
+            .set("Accept", "application/json")
+            .call();
+        if let Ok(response) = response {
+            if let Ok(body) = response.into_json::<Value>() {
+                let mut map = Map::new();
+                if let Some(items) = body.get("data").and_then(Value::as_array) {
+                    for item in items {
+                        if let (Some(code), Some(name)) = (
+                            item.get("language_code").and_then(Value::as_str),
+                            item.get("language_name").and_then(Value::as_str),
+                        ) {
+                            let code = code.trim();
+                            if !code.is_empty() {
+                                map.insert(code.to_lowercase(), json!(name));
+                            }
+                        }
+                    }
+                }
+                if !map.is_empty() {
+                    let now = soh_core::auth::now_secs() as i64;
+                    let value = json!({
+                        "languages": Value::Object(map.clone()),
+                        "source": "OpenSubtitles",
+                        "refreshedAt": now,
+                    });
+                    let _ = conn.execute(
+                        "INSERT INTO engine_setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        rusqlite::params![LANGUAGE_CACHE_KEY, value.to_string()],
+                    );
+                    return json!({
+                        "languages": Value::Object(map),
+                        "source": "OpenSubtitles",
+                        "refreshed": true,
+                        "refreshedAt": now,
+                    });
+                }
+            }
+        }
+    }
+    if let Some(languages) = cached_languages {
+        return json!({
+            "languages": Value::Object(languages.clone()),
+            "source": source.take().unwrap_or_else(|| "OpenSubtitles".into()),
+            "refreshed": refreshed_at.is_some(),
+            "refreshedAt": refreshed_at.take().unwrap_or(Value::Null),
+        });
+    }
+    json!({
+        "languages": Value::Object(fallback_catalog().as_object().cloned().unwrap_or_default()),
+        "source": "built-in",
+        "refreshed": false,
+        "refreshedAt": Value::Null,
+    })
 }
 
 /// `POST /api/admin/subtitles/providers/{key}` — save an OpenSubtitles or

@@ -240,22 +240,26 @@ pub async fn save_media_types(
 // --- instance + version ----------------------------------------------------
 
 fn release_info() -> Value {
-    let raw = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| "development".into());
+    let raw = std::env::var("STORIESONHAND_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
     let version = if !raw.is_empty()
         && raw.len() <= 80
         && raw.chars().all(|c| c.is_ascii_alphanumeric() || ".+_-".contains(c))
     {
         raw
     } else {
-        "development".into()
+        env!("CARGO_PKG_VERSION").to_string()
     };
-    let revision_raw = std::env::var("STORIESONHAND_REVISION").unwrap_or_else(|_| "unknown".into());
-    let revision = if (7..=64).contains(&revision_raw.len())
-        && revision_raw.chars().all(|c| c.is_ascii_hexdigit())
-    {
-        revision_raw
+    let valid_revision = |value: &str| {
+        (7..=64).contains(&value.len()) && value.chars().all(|c| c.is_ascii_hexdigit())
+    };
+    let runtime_revision = std::env::var("STORIESONHAND_REVISION").unwrap_or_default();
+    let compiled_revision = option_env!("SOH_BUILD_REVISION").unwrap_or("unknown");
+    let revision = if valid_revision(&runtime_revision) {
+        runtime_revision
+    } else if valid_revision(compiled_revision) {
+        compiled_revision.to_string()
     } else {
-        "unknown".into()
+        "unknown".to_string()
     };
     json!({
         "version": version,
@@ -659,6 +663,41 @@ pub async fn bulk_delegated_access(
 }
 
 /// `POST /api/admin/engine`.
+/// `GET /api/admin/engine` — report whether downloads are running.
+pub async fn get_engine(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let configured = state
+        .config
+        .raw
+        .get("engine")
+        .and_then(|e| e.get("configured"))
+        .map(|v| match v {
+            Value::Bool(b) => *b,
+            Value::Null => false,
+            _ => true,
+        })
+        .unwrap_or(false);
+    let enabled = {
+        let conn = match state.db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "The requested page or operation is unavailable."),
+        };
+        soh_core::engine::downloads_enabled(&conn).unwrap_or(false)
+    };
+    Json(json!({
+        "enabled": enabled,
+        "downloadsEnabled": enabled,
+        "configured": configured,
+        "message": if enabled { "Downloads are running." } else { "Downloads are paused." }
+    }))
+    .into_response()
+}
+
 pub async fn set_engine(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<SessionCtx>,

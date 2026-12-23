@@ -1353,7 +1353,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         0.0,
         "Searching connected indexers",
     )?;
-    let releases = match engine_clients::prowlarr_search(config, &item, &job.unit) {
+    let releases = match engine_clients::search_releases(config, &item, &job.unit) {
         Ok(v) => v,
         Err(error) => {
             if upgrading {

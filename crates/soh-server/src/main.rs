@@ -168,6 +168,15 @@ async fn run() -> Result<(), String> {
     }
     let tables = db.table_names().map_err(|e| e.to_string())?;
     tracing::info!(schema_version = version, tables = tables.len(), "database opened");
+    if let Ok(retired) = db.write(|conn| {
+        soh_core::diagnostics::Diagnostics
+            .retire_legacy(conn)
+            .map_err(|error| soh_core::Error::Invalid(error.to_string()))
+    }) {
+        if retired > 0 {
+            tracing::info!(problems = retired, "retired legacy Python-era problems");
+        }
+    }
     tracing::info!(
         public_url = %config.public_url,
         health_mode = config.health_mode(),

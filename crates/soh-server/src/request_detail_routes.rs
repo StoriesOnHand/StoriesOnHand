@@ -292,7 +292,7 @@ pub async fn start(
         let mut item: Value = match serde_json::from_str(&metadata) { Ok(v) => v, Err(_) => return internal() };
         item["catalogId"] = json!(catalog_id);
         if soh_core::engine::enqueue(&conn, identity, &item, &soh_core::engine::EnqueueOptions::default()).is_err() { return internal() }
-        let mut statement = match conn.prepare("SELECT j.id,j.unit,j.state,j.client_id,j.selected_release FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state IN ('waiting','blocked','failed','paused','manual') AND j.detached=0") { Ok(v) => v, Err(_) => return internal() };
+        let mut statement = match conn.prepare("SELECT j.id,j.unit,j.state,j.client_id,j.selected_release FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.state IN ('waiting','blocked','failed','paused','manual','retrying') AND j.detached=0") { Ok(v) => v, Err(_) => return internal() };
         let rows = match statement.query_map([identity], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?,row.get::<_,Option<i64>>(4)?))) { Ok(v) => v, Err(_) => return internal() };
         for row in rows {
             let Ok((job_id, text, state, client_id, selected_release)) = row else { return internal() };
@@ -315,6 +315,98 @@ pub async fn start(
             if changed.is_err() { return internal() }
         }
         Json(json!({"ok":true,"message":"Request queued for a fresh search."})).into_response()
+    })
+    .await
+}
+
+/// `POST /api/requests/{identity}/remediate` — retry, manual search or
+/// remove-and-blocklist for a failing request row (Radarr/Sonarr parity).
+pub async fn remediate(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let user = match principal(&state, &ctx).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let body = parse_body(&body);
+    let Some(action) = body.get("action").and_then(Value::as_str) else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose retry, search or remove and blocklist.");
+    };
+    if !matches!(action, "retry" | "search" | "remove-blocklist") {
+        return json_error(StatusCode::BAD_REQUEST, "Choose retry, search or remove and blocklist.");
+    }
+    let action = action.to_string();
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = match db.lock_writer() { Ok(conn) => conn, Err(_) => return internal() };
+        let catalog_id = match request_access(&conn, &user, identity, true) { Ok(v) => v, Err(r) => return r };
+        let enabled = soh_core::engine::downloads_enabled(&conn).unwrap_or(false);
+        if matches!(action.as_str(), "retry" | "search") && !enabled {
+            return json_error(StatusCode::BAD_REQUEST, "Requests are paused. Ask an administrator to resume them.");
+        }
+        let mut statement = match conn.prepare("SELECT j.id,j.state,j.unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 ORDER BY j.id") {
+            Ok(v) => v, Err(_) => return internal()
+        };
+        let jobs: Vec<(i64, String, String)> = match statement.query_map([identity], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))) {
+            Ok(rows) => match rows.collect::<Result<Vec<_>, _>>() { Ok(v) => v, Err(_) => return internal() },
+            Err(_) => return internal(),
+        };
+        let now = soh_core::acquisition::now();
+        match action.as_str() {
+            "retry" => {
+                let mut changed = 0usize;
+                for (job_id, state_name, unit_text) in &jobs {
+                    if matches!(state_name.as_str(), "retrying" | "waiting" | "blocked" | "failed" | "paused" | "manual" | "queued") {
+                        let mut unit: Value = serde_json::from_str(unit_text).unwrap_or_else(|_| json!({}));
+                        if let Some(object) = unit.as_object_mut() {
+                            object.remove("_pickedManually"); object.remove("_submissionReviewHold"); object.remove("_retryAfter"); object.remove("_retryCount"); object.insert("manual".into(), json!(false));
+                        }
+                        let result = conn.execute("UPDATE acquisition_job SET state='queued',message='Manual retry requested.',client_id=NULL,selected_release=NULL,progress=0,unit=?,updated=? WHERE id=?", params![unit.to_string(), now, job_id]);
+                        if result.is_err() { return internal() }
+                        changed += 1;
+                    }
+                }
+                if jobs.is_empty() {
+                    let metadata: String = match conn.query_row("SELECT metadata FROM catalog WHERE id=?", [catalog_id], |row| row.get(0)) { Ok(v) => v, Err(_) => return internal() };
+                    let mut item: Value = match serde_json::from_str(&metadata) { Ok(v) => v, Err(_) => return internal() };
+                    item["catalogId"] = json!(catalog_id);
+                    if soh_core::engine::enqueue(&conn, identity, &item, &soh_core::engine::EnqueueOptions::default()).is_err() { return internal() }
+                    changed = 1;
+                }
+                Json(json!({"ok":true,"count":changed,"message":"Request queued for another search."})).into_response()
+            }
+            "search" => {
+                let mut changed = 0usize;
+                for (job_id, state_name, _) in &jobs {
+                    if matches!(state_name.as_str(), "retrying" | "waiting" | "blocked" | "failed" | "paused" | "manual" | "queued" | "searching") {
+                        let result = conn.execute("UPDATE acquisition_job SET state='queued',message='Manual search requested.',client_id=NULL,selected_release=NULL,progress=0,updated=? WHERE id=?", params![now, job_id]);
+                        if result.is_err() { return internal() }
+                        changed += 1;
+                    }
+                }
+                Json(json!({"ok":true,"count":changed,"message":format!("Manual search queued for {changed} job(s).")})).into_response()
+            }
+            _ => {
+                let mut blocked = 0usize;
+                for (job_id, _, _) in &jobs {
+                    if let Ok(release_id) = conn.query_row("SELECT id FROM acquisition_release WHERE job_id=? ORDER BY id DESC LIMIT 1", [job_id], |row| row.get::<_, i64>(0)) {
+                        if soh_core::release_management::auto_block(&conn, *job_id, release_id).unwrap_or(false) { blocked += 1; }
+                    }
+                    let _ = soh_core::engine::remove(&conn, *job_id);
+                }
+                let has_state = conn
+                    .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_state'", [], |_| Ok(()))
+                    .is_ok();
+                if has_state {
+                    let _ = conn.execute("DELETE FROM request_state WHERE request_id=?", [identity]);
+                }
+                if conn.execute("DELETE FROM request WHERE id=?", [identity]).is_err() { return internal() }
+                Json(json!({"ok":true,"blocked":blocked,"message":if blocked > 0 { format!("Request removed and {blocked} release(s) blocklisted. Existing library files were kept.") } else { "Request removed. No release was available to blocklist.".to_string() }})).into_response()
+            }
+        }
     })
     .await
 }

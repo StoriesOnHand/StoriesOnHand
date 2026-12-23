@@ -1138,10 +1138,20 @@ pub async fn manual_import(
         Ok(entries) => entries.flatten().filter_map(|entry| {
             let metadata = std::fs::symlink_metadata(entry.path()).ok()?;
             if metadata.file_type().is_symlink() { return None; }
-            Some(json!({"name":entry.file_name().to_string_lossy(),"path":if path.is_empty(){entry.file_name().to_string_lossy().into_owned()}else{format!("{path}/{}",entry.file_name().to_string_lossy())},"directory":metadata.is_dir(),"bytes":if metadata.is_file(){metadata.len()}else{0}}))
+            let directory = metadata.is_dir();
+            let bytes = if metadata.is_file() { metadata.len() } else { 0 };
+            Some(json!({
+                "name": entry.file_name().to_string_lossy(),
+                "path": if path.is_empty() { entry.file_name().to_string_lossy().into_owned() } else { format!("{path}/{}", entry.file_name().to_string_lossy()) },
+                "type": if directory { "folder" } else { "file" },
+                "directory": directory,
+                "size": bytes,
+                "bytes": bytes
+            }))
         }).collect::<Vec<_>>(),
         Err(_) => return json_error(StatusCode::BAD_REQUEST, "The import folder could not be read."),
     };
     items.sort_by_key(|item| item["name"].as_str().unwrap_or("").to_ascii_lowercase());
-    Json(json!({"items":items,"path":path,"mount":mount,"mounts":mounts.keys().collect::<Vec<_>>(),"readOnly":true})).into_response()
+    let parent = if path.is_empty() { Value::Null } else { Value::String(path.rsplit_once('/').map(|(parent, _)| parent.to_string()).unwrap_or_default()) };
+    Json(json!({"items":items,"path":path,"parent":parent,"mount":mount,"mounts":mounts.keys().collect::<Vec<_>>(),"readOnly":true})).into_response()
 }

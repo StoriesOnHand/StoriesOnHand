@@ -31,8 +31,9 @@ pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 13] = [
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
 ];
 
-pub const OVERRIDE_KEYS: [&str; 9] = [
+pub const OVERRIDE_KEYS: [&str; 10] = [
     "indexer_connector",
+    "native_indexers",
     "download_clients",
     "tmdb_key",
     "hardcover_key",
@@ -1081,6 +1082,97 @@ impl ConnectionSettings {
             }
         }
         self.persist(updated)
+    }
+
+    /// Sanitized native indexer list (API keys are never returned).
+    pub fn native_indexer_rows(&self) -> Result<Vec<Value>> {
+        let rows = self
+            .config
+            .get("native_indexers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(rows.iter().map(crate::native_indexers::public_row).collect())
+    }
+
+    fn raw_native_indexers(&self) -> Vec<Value> {
+        self.config
+            .get("native_indexers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Create or update a native Newznab/Torznab indexer.
+    pub fn save_native_indexer(&mut self, payload: &Value) -> Result<Value> {
+        let id = payload.get("id").and_then(Value::as_i64).filter(|value| *value > 0);
+        let mut rows = self.raw_native_indexers();
+        let existing = id.and_then(|id| {
+            rows.iter()
+                .find(|row| row.get("id").and_then(Value::as_i64) == Some(id))
+                .cloned()
+        });
+        if id.is_some() && existing.is_none() {
+            return Err(invalid("Choose an existing indexer."));
+        }
+        let checked = crate::native_indexers::validate(payload, existing.as_ref())
+            .map_err(invalid)?;
+        let mut next = checked;
+        if let Some(object) = next.as_object_mut() {
+            object.insert("id".into(), json!(id.unwrap_or_else(|| {
+                rows.iter().filter_map(|row| row.get("id").and_then(Value::as_i64)).max().unwrap_or(0) + 1
+            })));
+        }
+        if let Some(id) = id {
+            rows = rows
+                .into_iter()
+                .map(|row| if row.get("id").and_then(Value::as_i64) == Some(id) { next.clone() } else { row })
+                .collect();
+        } else {
+            rows.push(next.clone());
+        }
+        let mut updated = self.overrides.clone();
+        updated.insert("native_indexers".into(), Value::Array(rows));
+        self.persist(updated)?;
+        Ok(crate::native_indexers::public_row(&next))
+    }
+
+    /// Delete a native indexer by id.
+    pub fn delete_native_indexer(&mut self, id: i64) -> Result<()> {
+        let mut rows = self.raw_native_indexers();
+        let before = rows.len();
+        rows.retain(|row| row.get("id").and_then(Value::as_i64) != Some(id));
+        if rows.len() == before {
+            return Err(invalid("Choose an existing indexer."));
+        }
+        let mut updated = self.overrides.clone();
+        updated.insert("native_indexers".into(), Value::Array(rows));
+        self.persist(updated)
+    }
+
+    /// Raw (secret-bearing) indexer row for a connection test.
+    pub fn native_indexer_for_test(&self, payload: &Value) -> Result<Value> {
+        if let Some(id) = payload.get("id").and_then(Value::as_i64) {
+            let rows = self.raw_native_indexers();
+            let existing = rows
+                .iter()
+                .find(|row| row.get("id").and_then(Value::as_i64) == Some(id))
+                .ok_or_else(|| invalid("Choose an existing indexer."))?;
+            let checked = crate::native_indexers::validate(payload, Some(existing)).map_err(invalid)?;
+            let mut merged = checked;
+            if let Some(object) = merged.as_object_mut() {
+                object.insert("id".into(), json!(id));
+            }
+            return Ok(merged);
+        }
+        let toggled = json!({"enabled": true, "kind": "newznab", "url": payload.get("url").cloned().unwrap_or(Value::Null), "name": payload.get("name").cloned().unwrap_or(json!("Indexer")), "apiKey": payload.get("apiKey").cloned().unwrap_or(Value::Null), "categories": payload.get("categories").cloned().unwrap_or(json!(""))});
+        let mut merged = toggled;
+        if let (Some(base), Some(object)) = (payload.as_object(), merged.as_object_mut()) {
+            for (key, value) in base {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        crate::native_indexers::validate(&merged, None).map_err(invalid)
     }
 
     /// Encrypt and write the full override map, then refresh the in-memory

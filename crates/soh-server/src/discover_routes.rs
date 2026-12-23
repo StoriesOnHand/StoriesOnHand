@@ -445,8 +445,9 @@ pub async fn calendar(
     };
     let start = query
         .get("start")
+        .filter(|value| !value.trim().is_empty())
         .cloned()
-        .unwrap_or_else(|| "1970-01-01".into());
+        .unwrap_or_else(soh_core::calendar::today_utc);
     if !valid_date(&start) {
         return json_error(StatusCode::BAD_REQUEST, "Choose a valid start date.");
     }

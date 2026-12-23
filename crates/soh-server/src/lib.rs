@@ -5,6 +5,7 @@ pub mod auth_routes;
 pub mod admin_routes;
 pub mod connections_routes;
 pub mod local_invitation_routes;
+pub mod native_indexer_routes;
 pub mod policy_routes;
 pub mod custom_format_routes;
 pub mod tag_routes;

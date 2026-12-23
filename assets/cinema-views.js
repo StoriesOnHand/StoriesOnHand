@@ -125,9 +125,14 @@
     $('#detail-content').innerHTML = `<section class="cine-manual"><button class="close-dialog" data-close aria-label="Close">${icon('close')}</button><h2>Import a file</h2><p class="subtle">Choose a source file for <strong>${escape(label)}</strong>. It is checked against this title and copied into the library; the source file is kept.</p><div id="manual-list"><div class="skeleton cine-skeleton-row"></div></div></section>`;
     try {
       const data = await api('/api/admin/manual-import?' + new URLSearchParams({path,mount}));
-      const row = (entry) => entry.type === 'folder'
-        ? `<li><button type="button" class="cine-file" data-manual-folder="${escape(entry.path)}"><span aria-hidden="true">📁</span><strong>${escape(entry.name)}</strong></button></li>`
-        : `<li><button type="button" class="cine-file" data-manual-file="${escape(entry.path)}"><span aria-hidden="true">🎞</span><strong>${escape(entry.name)}</strong><small>${(entry.size / 1048576).toFixed(1)} MB</small></button></li>`;
+      const sizeLabel = (entry) => {
+        const bytes = Number(entry.size ?? entry.bytes);
+        if (!Number.isFinite(bytes) || bytes <= 0) return '';
+        return `<small>${(bytes / 1048576).toFixed(1)} MB</small>`;
+      };
+      const row = (entry) => (entry.type === 'folder' || entry.directory)
+        ? `<li><button type="button" class="cine-file" data-manual-folder="${escape(entry.path)}"><span aria-hidden="true">📁</span><strong>${escape(entry.name)}</strong><small>Folder</small></button></li>`
+        : `<li><button type="button" class="cine-file" data-manual-file="${escape(entry.path)}"><span aria-hidden="true">🎞</span><strong>${escape(entry.name)}</strong>${sizeLabel(entry)}</button></li>`;
       const folderLabels={downloads:'Downloads',staging:'Import staging'};
       const sourceButtons=(data.mounts||[]).length>1?`<nav class="dialog-actions" aria-label="Import sources">${data.mounts.map(choice=>`<button type="button" class="secondary" data-manual-mount="${escape(choice)}" ${choice===mount?'disabled':''}>${escape(folderLabels[choice])}</button>`).join('')}</nav>`:'';
       $('#manual-list').innerHTML = `${sourceButtons}<p class="cine-crumb">${escape(folderLabels[mount])}/${escape(data.path)}</p><ul class="cine-file-list">${data.parent !== null ? `<li><button type="button" class="cine-file" data-manual-folder="${escape(data.parent)}"><span aria-hidden="true">↩</span><strong>Up one folder</strong></button></li>` : ''}${data.items.map(row).join('') || '<li class="subtle">No supported files here.</li>'}</ul>`;

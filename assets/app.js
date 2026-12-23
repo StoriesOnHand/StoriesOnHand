@@ -704,7 +704,7 @@ function requestTimestamp(value){
 function requestPagination(data){
   const page=data.page||1,pages=Number.isInteger(data.totalPages)?Math.max(1,data.totalPages):null,total=Number.isInteger(data.total)?data.total:null;
   const picker=pages&&pages<=200?`<select data-request-page-select aria-label="Choose page">${Array.from({length:pages},(_,i)=>`<option value="${i+1}" ${page===i+1?'selected':''}>Page ${i+1} of ${pages}</option>`).join('')}</select>`:`<span>Page ${page}${pages?' of '+pages:''}</span>`;
-  return page>1||data.hasMore||total!==null?`<nav class="request-pagination" aria-label="${state.view==='library'?'Library':'Request'} pages"><div class="pagination-controls"><button class="secondary" data-request-page="${page-1}" ${page===1?'disabled':''}>Previous</button>${picker}<button class="secondary" data-request-page="${page+1}" ${!data.hasMore?'disabled':''}>Next</button></div>${total!==null?`<p class="subtle pagination-count">${total?'Showing '+((page-1)*data.perPage+1).toLocaleString()+'–'+Math.min(page*data.perPage,total).toLocaleString()+' of '+total.toLocaleString()+' entries':'No entries'}</p>`:''}</nav>`:'';
+  return page>1||data.hasMore||total!==null?`<nav class="request-pagination" aria-label="${state.view==='library'?'Library':'Request'} pages"><div class="pagination-controls"><button class="secondary" data-request-page="${page-1}" ${page===1?'disabled':''}>Previous</button>${picker}<button class="secondary" data-request-page="${page+1}" ${!data.hasMore?'disabled':''}>Next</button></div>${total!==null?`<p class="subtle pagination-count">${total?'Showing '+((page-1)*data.perPage+1).toLocaleString()+'–'+Math.min(page*data.perPage,total).toLocaleString()+' of '+total.toLocaleString()+' '+(state.view==='requests'?('request'+(total===1?'':'s')+(state.user?.admin&&(state.requestScope||'shared')!=='mine'?' from all users':'')):'entries'):(state.view==='requests'?'No requests':'No entries')}</p>`:''}</nav>`:'';
 }
 document.addEventListener('change',event=>{if(event.target.matches('[data-request-page-select]'))navigate(state.view,{kind:state.kind,page:Number(event.target.value)});});
 function requestTransfer(item) {
@@ -719,10 +719,13 @@ function requestRowActions(item, opened) {
     canManage('requests.approve')&&item.state==='pending'?`<button class="secondary request-inline" data-request-decision="${item.id}" data-decision="approved">Approve</button><button class="text-button request-inline" data-request-decision="${item.id}" data-decision="declined">Decline</button>`:'',
     item.canDelete!==false&&item.canManage!==false?`<button class="remove-request request-inline" data-delete-request="${item.id}" data-request-name="${escape(item.title)}" aria-label="Delete request for ${escape(item.title)}">${icon('close')}<span>Delete</span></button>`:''
   ].join('');
+  const failing=['failed','blocked','retrying','waiting','paused','manual','uncertain'].includes(item.state)||item.retryImport;
   const secondary=[
+    item.canManage!==false&&failing?`<button class="text-button" data-request-remediate="${item.id}" data-remediate-action="retry">Retry now</button><button class="text-button" data-request-remediate="${item.id}" data-remediate-action="search">Manual search</button>`:'',
     item.canOpenFiles!==false&&item.canManage!==false&&['available','partial'].includes(item.state)?`<button class="text-button" data-request-files="${item.id}">Open files</button>`:'',
     canManage('requests.manage')?`<button class="text-button" data-releases="${item.id}">Choose version</button>`:'',
     item.canManage!==false&&['movie','tv','anime'].includes(item.kind)?`<button class="text-button" data-request-options="${item.catalogId||item.catalog_id||''}" data-request-identity="${item.id}">Request options</button>`:'',
+    item.canManage!==false&&failing?`<button class="text-button" data-request-remediate="${item.id}" data-remediate-action="remove-blocklist">Remove &amp; blocklist</button>`:'',
     item.canManage!==false?`<button class="text-button" data-edit-request-tags="${item.id}">Tags</button>`:'',
     !(item.canDelete!==false&&item.canManage!==false)?`<button class="text-button" data-title="${item.catalogId}">View title</button>`:''
   ].join('');
@@ -1337,7 +1340,7 @@ function settingsSections(){
     ['Connections',[
       ['setup','Setup guide','cloud','Walk through the first-run configuration.'],
       ['server','Connections','cloud','Services, indexers, download clients and media servers.'],
-      ['indexers','Indexer health','cloud','Per-indexer status and recent failures from Prowlarr.']]],
+      ['indexers','Indexers','cloud','Add, edit, test and delete Newznab/Torznab indexers.']]],
     ['Downloads',[
       ['downloads','Download automation','requests','Queue, routing, waiting periods and release monitoring.'],
       ['lists','Import lists','requests','Monitor lists and turn new entries into requests.'],
@@ -2277,6 +2280,15 @@ document.addEventListener('click',async event=>{
   if(confirmed){confirmed.disabled=true;try{const result=await api('/api/requests/'+confirmed.dataset.confirmDelete,{method:'DELETE',body:{}});$('#detail-dialog').close();toast(result.message);render();}catch(error){toast(error.message);confirmed.disabled=false;}return;}
   const start=event.target.closest('[data-start-request]');
   if(start){start.disabled=true;try{const result=await api('/api/requests/'+start.dataset.startRequest+'/start',{method:'POST',body:{}});toast(result.message);render();}catch(error){toast(error.message);start.disabled=false;}return;}
+  const remediate=event.target.closest('[data-request-remediate]');
+  if(remediate){
+    const action=remediate.dataset.remediateAction;
+    if(action==='remove-blocklist'&&!window.confirm('Remove this request and blocklist its failed release? Existing library files are kept.'))return;
+    remediate.disabled=true;
+    try{const result=await api('/api/requests/'+Number(remediate.dataset.requestRemediate)+'/remediate',{method:'POST',body:{action}});toast(result.message);render();}
+    catch(error){toast(error.message);remediate.disabled=false;}
+    return;
+  }
   const releases=event.target.closest('[data-releases]');
   if(releases){showReleases(Number(releases.dataset.releases));return;}
   if(event.target.closest('#search-releases')){await searchVersions();return;}
@@ -2354,7 +2366,11 @@ document.addEventListener('click',async event=>{
       if(!definition.acquisitionReady)panel.lastElementChild.textContent='Review-only draft. Unsupported rules are not used to download.';
       panel.insertAdjacentHTML('beforeend',`<details class="arr-quality-preview"><summary>Imported quality order and scores</summary>${arrProfileRules({tiers:definition.profile.items,scores:definition.arrFormatScores,issues:definition.arrIssues,cutoff:definition.profile.cutoff,minimumScore:definition.profile.minFormatScore})}</details>`);
     }
-    if(!definition.arrMigration||definition.acquisitionReady)panel.insertAdjacentHTML('beforeend',videoPolicyForm(profile)+profileDelaysForm(profile)+profileFormatsForm(profile));
+    if(!definition.arrMigration||definition.acquisitionReady){
+      if(!definition.arrMigration)panel.insertAdjacentHTML('beforeend',profileQualityEditor(profile));
+      panel.insertAdjacentHTML('beforeend',videoPolicyForm(profile)+profileDelaysForm(profile)+profileFormatsForm(profile));
+      mountProfileQualityEditor(panel);
+    }
     $('#detail-dialog').showModal();return;
   }
   const guideFilter=event.target.closest('[data-guide-filter]');
@@ -2570,10 +2586,77 @@ initialize();
 document.addEventListener('keydown',event=>{const menu=$('#detail-more-menu');if(!menu||menu.hidden)return;const buttons=[...menu.querySelectorAll('button')];if(event.key==='Escape'){event.preventDefault();event.stopPropagation();menu.hidden=true;$('#detail-more-toggle').setAttribute('aria-expanded','false');$('#detail-more-toggle').focus();}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();let i=buttons.indexOf(document.activeElement);i=event.key==='Home'?0:event.key==='End'?buttons.length-1:(i+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[i]?.focus();}});
 
 
+function profileQualityEditor(profile){
+  const d=profile.definition||{};
+  const tierNames=['UHD-2160p','HD-1080p','HD-720p','SD-480p'];
+  const resolutions={'UHD-2160p':2160,'HD-1080p':1080,'HD-720p':720,'SD-480p':480};
+  const existing=(d.profile?.items||[]).map(item=>({name:item.name,allowed:!!item.allowed})).filter(item=>tierNames.includes(item.name));
+  let rows=existing.slice();
+  for(const name of tierNames)if(!rows.some(row=>row.name===name))rows.push({name,allowed:false});
+  if(!existing.length){
+    const allowedRes=(d.allowedResolutions||[]).map(Number);
+    const preferred=Number(d.preferredResolution||0);
+    for(const row of rows){
+      const res=resolutions[row.name];
+      row.allowed=allowedRes.length?allowedRes.includes(res):(d.application==='radarr'&&res===2160?preferred>=2160:(res<=Math.max(preferred||1080,1080)));
+    }
+  }
+  const allowedRows=rows.filter(row=>row.allowed);
+  const cutoff=d.profile?.cutoff||(allowedRows.find(row=>resolutions[row.name]===Number(d.preferredResolution))?.name)||allowedRows[0]?.name||'HD-1080p';
+  const formats=(d.formats||[]).filter(item=>item&&item.name);
+  const moveButtons=(i,len)=>`<button type="button" class="text-button" data-tier-move="up" ${i===0?'disabled':''} aria-label="Move tier up">↑</button><button type="button" class="text-button" data-tier-move="down" ${i===len-1?'disabled':''} aria-label="Move tier down">↓</button>`;
+  return `<form data-profile-quality="${profile.id}" class="profile-quality-form"><h3>Quality order &amp; upgrades</h3>
+    <label>Profile name<input name="name" value="${escape(profile.name)}" required maxlength="80"></label>
+    <label>Description<input name="description" value="${escape(profile.description||'')}" maxlength="500"></label>
+    <p class="subtle">Most preferred first. Check each quality tier you allow; the cutoff marks the tier where upgrades stop.</p>
+    <div class="quality-order" data-tier-list>${rows.map((row,i)=>`<div class="quality-tier-row" data-tier="${escape(row.name)}"><label class="inline-check"><input type="checkbox" data-tier-allowed ${row.allowed?'checked':''}><span>${escape(row.name)}</span></label><span class="tier-moves">${moveButtons(i,rows.length)}</span></div>`).join('')}</div>
+    <div class="default-grid">
+      <label>Cutoff quality<select name="cutoff" data-tier-cutoff>${allowedRows.map(row=>`<option value="${escape(row.name)}" ${row.name===cutoff?'selected':''}>${escape(row.name)}</option>`).join('')}</select></label>
+      <label>Minimum custom format score<input name="minFormatScore" type="number" min="-10000" max="10000" step="1" value="${Number(d.profile?.minFormatScore||0)}"></label>
+      <label>Cutoff custom format score<input name="cutoffFormatScore" type="number" min="-10000" max="10000" step="1" value="${Number(d.profile?.cutoffFormatScore||0)}"></label>
+    </div>
+    <label class="inline-check"><input type="checkbox" name="upgradeAllowed" ${(d.profile?.upgradeAllowed??d.videoPolicy?.upgrades)?'checked':''}><span>Monitor better copies (allow quality upgrades)</span></label>
+    ${formats.length?`<details class="profile-format-scores"><summary>Custom format scores</summary>${formats.map((row,i)=>`<label><span>${escape(row.name)}</span><input aria-label="Score for ${escape(row.name)}" type="number" name="format-${i}" data-format-name="${escape(row.name)}" min="-10000" max="10000" step="1" value="${Number(row.score||0)}"></label>`).join('')}</details>`:'<p class="subtle">No custom formats are assigned to this profile yet. Add them below, then score them here.</p>'}
+    <div class="dialog-actions"><button type="submit" class="primary">Save quality profile</button></div>
+  </form>`;
+}
+function refreshCutoffOptions(form){
+  const select=form.querySelector('[data-tier-cutoff]');if(!select)return;
+  const allowed=[...form.querySelectorAll('.quality-tier-row')].filter(row=>row.querySelector('[data-tier-allowed]').checked).map(row=>row.dataset.tier);
+  const current=select.value;
+  select.innerHTML=allowed.length?allowed.map(name=>`<option value="${escape(name)}" ${name===current?'selected':''}>${escape(name)}</option>`).join(''):'<option value="">Allow at least one tier</option>';
+}
+function mountProfileQualityEditor(panel){
+  const form=panel.querySelector('form[data-profile-quality]');if(!form)return;
+  form.addEventListener('change',event=>{
+    if(event.target.matches('[data-tier-allowed]'))refreshCutoffOptions(form);
+  });
+  form.addEventListener('click',event=>{
+    const move=event.target.closest('[data-tier-move]');if(!move)return;
+    const row=move.closest('.quality-tier-row'),list=form.querySelector('[data-tier-list]');
+    if(move.dataset.tierMove==='up'&&row.previousElementSibling)list.insertBefore(row,row.previousElementSibling);
+    if(move.dataset.tierMove==='down'&&row.nextElementSibling)list.insertBefore(row.nextElementSibling,row);
+    [...list.children].forEach((child,index)=>{
+      const buttons=child.querySelectorAll('[data-tier-move]');
+      if(buttons[0])buttons[0].disabled=index===0;
+      if(buttons[1])buttons[1].disabled=index===list.children.length-1;
+    });
+  });
+}
+function profileQualityPayload(form){
+  const rows=[...form.querySelectorAll('.quality-tier-row')].map(row=>({name:row.dataset.tier,allowed:row.querySelector('[data-tier-allowed]').checked}));
+  const payload={qualities:rows,cutoff:form.elements.cutoff.value,upgradeAllowed:!!form.elements.upgradeAllowed?.checked,minFormatScore:Number(form.elements.minFormatScore.value||0),cutoffFormatScore:Number(form.elements.cutoffFormatScore.value||0)};
+  if(form.elements.name)payload.name=form.elements.name.value;
+  if(form.elements.description)payload.description=form.elements.description.value;
+  const formatInputs=[...form.querySelectorAll('[data-format-name]')];
+  if(formatInputs.length)payload.formats=formatInputs.map(input=>({name:input.dataset.formatName,score:Number(input.value||0)}));
+  return payload;
+}
+
 function videoPolicyForm(profile){
   const d=profile.definition,p=d.videoPolicy||{},rows=p.sizes||[];
   const qualities=d.profile?.items?.filter(t=>t.allowed).flatMap(t=>t.items||[t.name])||[];
-  return `<form data-video-policy="${profile.id}"><h3>Video policy</h3><label class="inline-check"><input type="checkbox" name="upgrades" ${p.upgrades?'checked':''} ${d.acquisitionReady&&d.profile?.upgradeAllowed?'':'disabled'}>Monitor better copies</label><p class="subtle">Checks copies downloaded by this app every six hours, stopping at your guide’s quality and score targets. Previous files are kept. Copies with unknown quality are skipped.</p>${profile.mediaTypes.some(k=>['tv','anime'].includes(k))?`<label class="inline-check"><input type="checkbox" name="seasonPacks" ${p.seasonPacks?'checked':''}>Try complete season packs before individual episodes</label><p class="subtle">For closed, fully aired seasons. Every file must match a requested episode. Failed or incomplete packs fall back to individual searches.</p>`:''}<label>Corrected releases<select name="corrections">${[['ignore','Use normal scoring'],['prefer','Prefer for new downloads'],['upgrade','Prefer and monitor for corrections']].map(([key,label])=>`<option value="${key}" ${(p.corrections||'ignore')===key?'selected':''}>${label}</option>`).join('')}</select></label><p class="subtle">A PROPER or REPACK can win a tie. Monitoring also requires upgrades to be enabled and a verified earlier release of the same quality.</p><details><summary>Size limits by runtime</summary><p class="subtle">MB per minute. Empty rows keep the profile’s file limit. A configured row requires a verified catalog runtime.</p>${qualities.map(q=>{const r=rows.find(r=>r.quality===q);return `<fieldset class="quality-size-row" data-quality="${escape(q)}"><legend>${escape(q)}</legend>${['minimum','preferred','maximum'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)}<input type="number" name="${k}" min="0" max="5000" step="0.1" value="${r?Number(r[k]):''}"></label>`).join('')}</fieldset>`;}).join('')}</details><button type="submit" class="secondary">Save video policy</button></form>`;
+  return `<form data-video-policy="${profile.id}"><h3>Video policy</h3><p class="subtle">Upgrade monitoring is controlled by “Monitor better copies” in Quality order &amp; upgrades above. Checks copies downloaded by this app every six hours, stopping at your profile’s cutoff and score targets. Previous files are kept.</p>${profile.mediaTypes.some(k=>['tv','anime'].includes(k))?`<label class="inline-check"><input type="checkbox" name="seasonPacks" ${p.seasonPacks?'checked':''}>Try complete season packs before individual episodes</label><p class="subtle">For closed, fully aired seasons. Every file must match a requested episode. Failed or incomplete packs fall back to individual searches.</p>`:''}<label>Corrected releases<select name="corrections">${[['ignore','Use normal scoring'],['prefer','Prefer for new downloads'],['upgrade','Prefer and monitor for corrections']].map(([key,label])=>`<option value="${key}" ${(p.corrections||'ignore')===key?'selected':''}>${label}</option>`).join('')}</select></label><p class="subtle">A PROPER or REPACK can win a tie. Monitoring also requires upgrades to be enabled and a verified earlier release of the same quality.</p><details><summary>Size limits by runtime</summary><p class="subtle">MB per minute. Empty rows keep the profile’s file limit. A configured row requires a verified catalog runtime.</p>${qualities.map(q=>{const r=rows.find(r=>r.quality===q);return `<fieldset class="quality-size-row" data-quality="${escape(q)}"><legend>${escape(q)}</legend>${['minimum','preferred','maximum'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)}<input type="number" name="${k}" min="0" max="5000" step="0.1" value="${r?Number(r[k]):''}"></label>`).join('')}</fieldset>`;}).join('')}</details><button type="submit" class="secondary">Save video policy</button></form>`;
 }
 
 const CF_TYPES=[['ReleaseTitleSpecification','Release title matches pattern'],['ReleaseGroupSpecification','Release group matches pattern'],['EditionSpecification','Edition matches pattern'],['ResolutionSpecification','Resolution (480, 576, 720, 1080, 2160)'],['SourceSpecification','Source (0–9 movies, 0–7 TV)'],['QualityModifierSpecification','Quality modifier (movies only, 0–5)'],['IndexerFlagSpecification','Indexer flag (power of two)'],['LanguageSpecification','Language id (1–25, or 0 / -2)'],['SizeSpecification','Size in GB between'],['ReleaseTypeSpecification','Release type (TV only, 0–4)']];
@@ -2679,12 +2762,21 @@ async function requestPolicySettings(main,id){
 
 document.addEventListener('submit',async event=>{
   const form=event.target;
-  if(!form.matches('[data-video-policy],[data-profile-delays],#request-policy-form'))return;
+  if(!form.matches('[data-profile-quality],[data-video-policy],[data-profile-delays],#request-policy-form'))return;
   event.preventDefault();const button=form.querySelector('button[type="submit"]');
   if(button.disabled)return;
   button.disabled=true;
   try{
     let result;
+    if(form.matches('[data-profile-quality]')){
+      const profileId=Number(form.dataset.profileQuality);
+      result=await api('/api/admin/profiles/'+profileId,{method:'POST',body:profileQualityPayload(form)});
+      const stored=state.profileData?.profiles?.find(p=>p.id===profileId);
+      if(stored&&result.profile)Object.assign(stored,result.profile);
+      toast(result.message);render();
+      if(button)button.disabled=false;
+      return;
+    }
     if(form.matches('[data-profile-delays]')){
       const usenet=form.elements.usenet.value,torrent=form.elements.torrent.value;
       const body=(usenet===''&&torrent==='')?{clear:true}:{usenet:Number(usenet||0),torrent:Number(torrent||0)};
@@ -2693,7 +2785,8 @@ document.addEventListener('submit',async event=>{
     }else if(form.matches('[data-video-policy]')){
       const sizes=[...form.querySelectorAll('[data-quality]')].map(row=>({quality:row.dataset.quality,...Object.fromEntries([...row.querySelectorAll('input')].map(i=>[i.name,i.value===''?null:Number(i.value)]))})).filter(r=>['minimum','preferred','maximum'].some(k=>r[k]!==null));
       if(sizes.some(r=>['minimum','preferred','maximum'].some(k=>r[k]===null)))throw new Error('Fill all three limits for each enabled quality.');
-      const policy={corrections:form.elements.corrections.value,upgrades:form.elements.upgrades.checked,seasonPacks:!!form.elements.seasonPacks?.checked,sizes};
+      const storedDefinition=state.profileData?.profiles?.find(p=>p.id===Number(form.dataset.videoPolicy))?.definition||{};
+      const policy={corrections:form.elements.corrections.value,upgrades:!!storedDefinition.videoPolicy?.upgrades,seasonPacks:!!form.elements.seasonPacks?.checked,sizes};
       result=await api('/api/admin/profiles/'+form.dataset.videoPolicy+'/video-policy',{method:'POST',body:policy});
       state.profileData.profiles.find(p=>p.id===Number(form.dataset.videoPolicy)).definition.videoPolicy=result.policy;
     }else{

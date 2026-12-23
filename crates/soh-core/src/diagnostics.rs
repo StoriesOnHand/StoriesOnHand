@@ -71,7 +71,7 @@ fn problem(code: &str) -> Option<Definition> {
             "engine",
             "A request could not contact a required service.",
             "The request is waiting and will retry automatically.",
-            "Check Connections and make sure Prowarr and the selected download client are running.",
+            "Check Connections and make sure Prowlarr and the selected download client are running.",
         ),
         "import.failed" => (
             "error",
@@ -241,6 +241,17 @@ impl Default for ListingFilter {
 #[derive(Default)]
 pub struct Diagnostics;
 impl Diagnostics {
+    /// Hide problems left behind by the retired Python service. Their stack
+    /// frames point at paths that no longer exist, so they are history rather
+    /// than current open issues.
+    pub fn retire_legacy(&self, c: &Connection) -> Result<usize, DiagnosticError> {
+        self.initialize(c)?;
+        let marked = c.execute(
+            "UPDATE diagnostic_problem SET reviewed=1 WHERE reviewed=0 AND (frames LIKE '%storiesonhand_web/%' OR (code='service.saved' AND frames='[]'))",
+            [],
+        )?;
+        Ok(marked)
+    }
     pub fn initialize(&self, c: &Connection) -> Result<(), DiagnosticError> {
         c.execute_batch(SCHEMA)?;
         Ok(())

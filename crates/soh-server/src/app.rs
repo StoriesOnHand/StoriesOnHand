@@ -714,6 +714,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::request_detail_routes::start),
         )
         .route(
+            "/api/requests/{identity}/remediate",
+            axum::routing::post(crate::request_detail_routes::remediate),
+        )
+        .route(
             "/api/admin/library/inventory/refresh",
             axum::routing::post(crate::library_action_routes::inventory_refresh),
         )
@@ -1242,6 +1246,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::policy_routes::preview_naming),
         )
         .route(
+            "/api/admin/profiles/{identity}",
+            axum::routing::post(crate::policy_routes::save_profile_full),
+        )
+        .route(
             "/api/admin/profiles/{identity}/video-policy",
             axum::routing::post(crate::policy_routes::save_video_policy),
         )
@@ -1361,6 +1369,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/indexers/health",
             get(crate::indexer_routes::health),
+        )
+        .route(
+            "/api/admin/indexers",
+            get(crate::native_indexer_routes::list)
+                .post(crate::native_indexer_routes::save),
+        )
+        .route(
+            "/api/admin/indexers/test",
+            axum::routing::post(crate::native_indexer_routes::test),
+        )
+        .route(
+            "/api/admin/indexers/{identity}",
+            axum::routing::delete(crate::native_indexer_routes::remove),
         )
         .route(
             "/api/v1/indexers/health",
@@ -1582,7 +1603,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/admin/engine",
-            axum::routing::post(crate::admin_routes::set_engine),
+            get(crate::admin_routes::get_engine)
+                .post(crate::admin_routes::set_engine),
         )
         .route(
             "/api/admin/connections",

@@ -451,50 +451,105 @@
      3. Indexer health
      ====================================================================== */
   async function indexersView(main, id) {
-    main.innerHTML = settingsPage('Indexer health', 'Per-indexer status reported by Prowlarr. Indexers themselves stay managed in Prowlarr.', `<div class="soh-console" id="ix-root"><div class="soh-loading-row">Checking indexer health…</div></div>`);
+    main.innerHTML = settingsPage('Indexers', 'Add and manage Newznab (Usenet) and Torznab (torrent) indexers directly in Stories on Hand. Prowlarr stays supported as an optional extra connector.', `<div class="soh-console" id="ix-root"><div class="soh-loading-row">Loading indexers…</div></div>`);
     const root = $('#ix-root');
+    let data = {items: [], prowlarrConfigured: false};
+    let editing = null;
+    const esc = (value) => escape(String(value ?? ''));
+    const formMarkup = (item) => {
+      const row = item || {name: '', kind: 'newznab', url: '', categories: '', priority: 50, enabled: true, apiKeySet: false};
+      return `<div class="soh-card"><div class="soh-card-head"><div><h2>${item ? 'Edit indexer' : 'Add an indexer'}</h2><p>Use the Newznab or Torznab endpoint URL and API key from your indexer account.</p></div></div><div class="soh-card-body"><form class="soh-form" id="ix-form">
+        <input type="hidden" name="id" value="${item ? Number(item.id) : ''}">
+        <div class="soh-form-grid">
+          <label class="soh-field"><span><strong>Name</strong></span><input name="name" required maxlength="80" value="${esc(row.name)}" placeholder="NZBgeek"></label>
+          <label class="soh-field"><span><strong>Type</strong></span><select name="kind"><option value="newznab" ${row.kind === 'newznab' ? 'selected' : ''}>Newznab · Usenet</option><option value="torznab" ${row.kind === 'torznab' ? 'selected' : ''}>Torznab · Torrents</option></select></label>
+          <label class="soh-field"><span><strong>URL</strong></span><input name="url" type="url" required value="${esc(row.url)}" placeholder="https://api.example.com/api"></label>
+          <label class="soh-field"><span><strong>API key</strong></span><input name="apiKey" type="password" autocomplete="off" ${item ? '' : 'required'} placeholder="${item && row.apiKeySet ? 'Saved — leave blank to keep' : 'Paste the API key'}"></label>
+          <label class="soh-field"><span><strong>Categories (optional)</strong></span><input name="categories" value="${esc(row.categories)}" placeholder="2000,5000"></label>
+          <label class="soh-field"><span><strong>Priority (0–100)</strong></span><input name="priority" type="number" min="0" max="100" step="1" value="${Number(row.priority ?? 50)}"></label>
+        </div>
+        <label class="soh-check"><input type="checkbox" name="enabled" ${row.enabled !== false ? 'checked' : ''}><span>Enabled for searches<small>Disabled indexers are kept but skipped.</small></span></label>
+        <p class="soh-notice" id="ix-form-status" hidden></p>
+        <div class="soh-form-actions"><button type="submit" class="primary">Save indexer</button><button type="button" class="secondary" id="ix-test-form">Test connection</button>${item ? '<button type="button" class="secondary" id="ix-cancel-edit">Cancel</button>' : ''}</div>
+      </form></div></div>`;
+    };
+    const render = () => {
+      const items = data.items || [];
+      root.innerHTML = `<div class="soh-stack">
+        <div class="soh-stat-row"><div class="soh-stat"><b>${items.length}</b><span>Indexers</span></div><div class="soh-stat"><b>${items.filter((row) => row.enabled !== false).length}</b><span>Enabled</span></div><div class="soh-stat"><b>${items.filter((row) => row.kind === 'torznab').length}</b><span>Torrent indexers</span></div><div class="soh-stat"><b>${items.filter((row) => row.kind !== 'torznab').length}</b><span>Usenet indexers</span></div></div>
+        <div class="soh-card"><div class="soh-card-head"><div><h2>Your indexers</h2><p>${data.prowlarrConfigured ? 'Prowlarr is also connected and searched alongside these indexers.' : 'No Prowlarr is required — these indexers power searches and grabs directly.'}</p></div></div><div class="soh-card-body soh-stack">
+          ${items.length ? items.map((row) => `<div class="soh-inline" style="justify-content:space-between;border-bottom:1px solid var(--soh-border,#2a2f3a);padding:10px 0"><div><strong>${esc(row.name)}</strong> ${row.enabled !== false ? badge('ok', 'Enabled') : badge('muted', 'Disabled')} ${badge('info', row.kind === 'torznab' ? 'Torznab' : 'Newznab')}<div class="soh-sub">${esc(row.url)}${row.categories ? ' · categories ' + esc(row.categories) : ''} · priority ${Number(row.priority ?? 50)} · API key ${row.apiKeySet ? 'saved' : 'missing'}</div></div><div class="soh-inline"><button type="button" class="secondary" data-ix-edit="${Number(row.id)}">Edit</button><button type="button" class="secondary" data-ix-test="${Number(row.id)}">Test</button><button type="button" class="secondary" data-ix-delete="${Number(row.id)}">Delete</button></div></div>`).join('') : '<div class="soh-empty"><strong>No indexers yet</strong><p>Add your first Newznab or Torznab indexer to search and grab releases without Prowlarr.</p></div>'}
+        </div></div>
+        <div id="ix-editor">${formMarkup(editing)}</div>
+      </div>`;
+      wireForm();
+    };
+    const wireForm = () => {
+      const form = root.querySelector('#ix-form');
+      if (!form) return;
+      const status = root.querySelector('#ix-form-status');
+      const setStatus = (message, ok) => { if (!status) return; status.hidden = false; status.textContent = message; status.dataset.ok = ok ? 'true' : 'false'; };
+      const payload = () => {
+        const body = {name: form.elements.name.value.trim(), kind: form.elements.kind.value, url: form.elements.url.value.trim(), categories: form.elements.categories.value.trim(), priority: Number(form.elements.priority.value || 50), enabled: !!form.elements.enabled.checked};
+        if (form.elements.id.value) body.id = Number(form.elements.id.value);
+        if (form.elements.apiKey.value.trim()) body.apiKey = form.elements.apiKey.value.trim();
+        return body;
+      };
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('[type="submit"]');
+        button.disabled = true;
+        try {
+          const result = await api('/api/admin/indexers', {method: 'POST', body: payload()});
+          toast(result.message);
+          editing = null;
+          await load();
+        } catch (error) { setStatus(error.message, false); button.disabled = false; }
+      });
+      root.querySelector('#ix-test-form')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        setStatus('Testing connection…', true);
+        try {
+          const body = payload();
+          if (!body.apiKey && form.elements.id.value) body.id = Number(form.elements.id.value);
+          const result = await api('/api/admin/indexers/test', {method: 'POST', body});
+          setStatus(result.message || 'Connection verified.', true);
+        } catch (error) { setStatus(error.message, false); }
+        finally { button.disabled = false; }
+      });
+      root.querySelector('#ix-cancel-edit')?.addEventListener('click', () => { editing = null; render(); });
+    };
     async function load() {
-      root.innerHTML = '<div class="soh-loading-row">Checking indexer health from Prowlarr…</div>';
       try {
-        const data = await api('/api/admin/indexers/health');
+        const result = await api('/api/admin/indexers');
         if (id !== state.renderId) return;
-        if (!data.configured) {
-          root.innerHTML = `<div class="soh-card"><div class="soh-empty"><strong>Prowlarr is not connected</strong><p>${escape(data.message || 'Connect Prowlarr in Connections to see indexer health.')}</p><a class="secondary" href="/settings/server" data-nav="server">Open Connections</a></div></div>`;
-          return;
-        }
-        const items = data.items || [];
-        const count = (stateName) => items.filter((row) => row.state === stateName).length;
-        root.innerHTML = `<div class="soh-stat-row"><div class="soh-stat"><b>${items.length}</b><span>Indexers</span></div><div class="soh-stat"><b>${count('ok')}</b><span>Healthy</span></div><div class="soh-stat"><b>${count('warning')}</b><span>Warnings</span></div><div class="soh-stat"><b>${count('error')}</b><span>Errors</span></div><div class="soh-stat"><b>${count('disabled')}</b><span>Disabled</span></div></div>` +
-          consoleToolbar(`${searchBox('ix-search', 'Search indexers')}${filterSelect('ix-state', [{value: '', label: 'All states'}, {value: 'ok', label: 'Healthy'}, {value: 'warning', label: 'Warnings'}, {value: 'error', label: 'Errors'}, {value: 'disabled', label: 'Disabled'}])}<span class="soh-spacer"></span><span class="soh-badge soh-badge-info soh-badge-plain">${escape(data.message || '')}</span><button type="button" class="secondary" id="ix-refresh">Refresh</button>`) + '<div id="ix-table"></div>';
-        const table = dataTable(root.querySelector('#ix-table'), {
-          columns: [
-            {key: 'name', label: 'Indexer', html: (row) => `<span class="soh-main">${escape(row.name)}</span><span class="soh-sub">${escape(row.protocol || '')}</span>`},
-            {key: 'state', label: 'State', sortValue: (row) => ({error: 0, warning: 1, ok: 2, disabled: 3}[row.state] ?? 9), html: (row) => ({ok: badge('ok', 'Healthy'), warning: badge('warn', 'Warning'), error: badge('danger', 'Error'), disabled: badge('muted', 'Disabled')}[row.state] || badge('muted', row.state || 'Unknown'))},
-            {key: 'successes', label: 'Successes', value: (row) => Number(row.successes || 0)},
-            {key: 'failures', label: 'Failures', value: (row) => Number(row.failures || 0)},
-            {key: 'lastFailureAt', label: 'Last failure', value: (row) => row.lastFailureAt ? fmtTime(row.lastFailureAt) : '—'},
-            {key: 'mostRecentFailure', label: 'Message', html: (row) => { const text = row.mostRecentFailure || (row.disabledTill ? 'Disabled until ' + row.disabledTill : ''); return text ? `<span class="soh-sub" style="margin:0">${escape(text)}</span>` : '<span class="soh-sub" style="margin:0">—</span>'; }}
-          ],
-          rowKey: (row) => row.id,
-          search: (row) => `${row.name} ${row.protocol} ${row.state} ${row.mostRecentFailure || ''}`,
-          filters: [{value: '', test: () => true}, {value: 'ok', test: (row) => row.state === 'ok'}, {value: 'warning', test: (row) => row.state === 'warning'}, {value: 'error', test: (row) => row.state === 'error'}, {value: 'disabled', test: (row) => row.state === 'disabled'}],
-          pageSize: 25,
-          emptyTitle: 'No indexers returned',
-          emptyText: 'Prowlarr reported no indexers. Add indexers in Prowlarr and refresh.'
-        });
-        table.setRows(items);
-        wireToolbar(root, table, {search: ['ix-search'], filter: ['ix-state']});
-        root.querySelector('#ix-refresh').addEventListener('click', load);
+        data = {items: result.items || [], prowlarrConfigured: !!result.prowlarrConfigured};
+        render();
       } catch (error) {
-        if (id !== state.renderId) return;
-        if (/prowlarr|unavailable|not configured/i.test(error.message || '')) {
-          root.innerHTML = `<div class="soh-card"><div class="soh-empty"><strong>Prowlarr is not reporting indexer health</strong><p>${escape(error.message)} Connect Prowlarr in Connections, then refresh this page.</p><div class="soh-inline" style="justify-content:center"><a class="secondary" href="/settings/server" data-nav="server">Open Connections</a><button type="button" class="secondary" data-ix-retry>Try again</button></div></div></div>`;
-        } else {
-          root.innerHTML = errorCard(error.message, 'data-ix-retry');
-        }
+        if (id === state.renderId) root.innerHTML = errorCard(error.message, 'data-ix-retry');
       }
     }
-    root.addEventListener('click', (event) => { if (event.target.closest('[data-ix-retry]')) load(); });
+    root.addEventListener('click', async (event) => {
+      if (event.target.closest('[data-ix-retry]')) { load(); return; }
+      const edit = event.target.closest('[data-ix-edit]');
+      if (edit) { editing = data.items.find((row) => Number(row.id) === Number(edit.dataset.ixEdit)) || null; render(); root.querySelector('#ix-form')?.scrollIntoView({block: 'start'}); return; }
+      const remove = event.target.closest('[data-ix-delete]');
+      if (remove) {
+        if (!window.confirm('Delete this indexer? Existing requests and files are kept.')) return;
+        remove.disabled = true;
+        try { const result = await api('/api/admin/indexers/' + Number(remove.dataset.ixDelete), {method: 'DELETE', body: {}}); toast(result.message); await load(); }
+        catch (error) { toast(error.message); remove.disabled = false; }
+        return;
+      }
+      const test = event.target.closest('[data-ix-test]');
+      if (test) {
+        test.disabled = true;
+        try { const result = await api('/api/admin/indexers/test', {method: 'POST', body: {id: Number(test.dataset.ixTest)}}); toast(result.message || 'Connection verified.'); }
+        catch (error) { toast(error.message); }
+        finally { test.disabled = false; }
+      }
+    });
     await load();
   }
 

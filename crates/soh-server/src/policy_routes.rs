@@ -681,11 +681,50 @@ pub async fn admin_profiles(
                 "defaults": defaults,
                 "folders": folders,
                 "downloadsEnabled": downloads,
+                "qualityTiers": ["UHD-2160p", "HD-1080p", "HD-720p", "SD-480p"],
                 "reading": reading
             }))
         });
         match outcome {
             Ok(value) => Ok(Json(value).into_response()),
+            Err(Error::Invalid(m)) if m.starts_with("__PF:") => {
+                let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid profile."));
+                let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);
+                Err(json_error(status, message))
+            }
+            Err(_) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable.")),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/profiles/<identity>` — full quality profile editor.
+pub async fn save_profile_full(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+    body: Bytes,
+) -> Response {
+    let admin = match administrator(&state, &ctx).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    wait(&state, move || {
+        let outcome = db.write(|conn| {
+            let profiles = soh_core::profiles::Profiles::new(conn)
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))?;
+            profiles
+                .save_full(&admin, identity, &body)
+                .map_err(|e| Error::Invalid(format!("__PF:{}:{}", e.status(), e.message())))
+        });
+        match outcome {
+            Ok(profile) => Ok(Json(json!({
+                "profile": profile,
+                "message": "Quality profile saved. Existing files are kept."
+            }))
+            .into_response()),
             Err(Error::Invalid(m)) if m.starts_with("__PF:") => {
                 let (status, message) = m[5..].split_once(':').unwrap_or(("400", "Invalid profile."));
                 let status = StatusCode::from_u16(status.parse().unwrap_or(400)).unwrap_or(StatusCode::BAD_REQUEST);

@@ -1,12 +1,14 @@
 # Rust Stories on Hand image.
 #
 # Build from the repository root after `cargo build --release -p soh-server`:
-#   docker build -f Dockerfile.rust -t storiesonhand-rust:local .
+#   docker build -f Dockerfile.rust --build-arg GIT_REVISION=$(git rev-parse HEAD) -t storiesonhand-rust:local .
 #
 # The runtime uses the same conventions as the Python image the compose stack
 # already runs: settings at /config/settings.json (read-only), data at /data,
 # libraries under /library, /existing, /downloads, non-root uid 1000, and a
 # read-only root filesystem with /tmp on tmpfs.
+ARG GIT_REVISION=unknown
+ARG APP_VERSION=0.1.0
 FROM debian:trixie-slim AS runtime
 
 RUN apt-get update \
@@ -24,7 +26,9 @@ RUN chmod 0755 /app/soh-server && chmod -R a+rX /app/assets
 
 ENV SOH_ASSETS_DIR=/app/assets \
     SOH_BIND=0.0.0.0:8080 \
-    STORIESONHAND_CONFIG=/config/settings.json
+    STORIESONHAND_CONFIG=/config/settings.json \
+    STORIESONHAND_REVISION=${GIT_REVISION} \
+    STORIESONHAND_VERSION=${APP_VERSION}
 
 USER 1000:1000
 EXPOSE 8080

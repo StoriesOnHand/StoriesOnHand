@@ -148,7 +148,33 @@ impl<'a> Inventory<'a> {
 
     /// Return inventory records matching provider identity or bounded reading
     /// metadata. Movie paths are narrowed to the requested edition.
+    /// Load every stored inventory record once. Callers that resolve many
+    /// catalog items can reuse this snapshot through `entries_from` instead of
+    /// decoding the whole table for every item.
+    pub fn all_entries(&self) -> Result<Vec<Value>, String> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT payload FROM inventory_item ORDER BY rowid")
+            .map_err(internal)?;
+        let encoded = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(internal)?;
+        let mut out = Vec::new();
+        for raw in encoded {
+            let entry: Value =
+                serde_json::from_str(&raw.map_err(internal)?).map_err(internal)?;
+            out.push(entry);
+        }
+        Ok(out)
+    }
+
     pub fn entries(&self, item: &Value, unit: Option<&Value>) -> Result<Vec<Value>, String> {
+        let all = self.all_entries()?;
+        Ok(self.entries_from(&all, item, unit))
+    }
+
+    /// Match against a preloaded snapshot from `all_entries`.
+    pub fn entries_from(&self, all: &[Value], item: &Value, unit: Option<&Value>) -> Vec<Value> {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
         let mut reference = item
             .get("ref")
@@ -177,17 +203,9 @@ impl<'a> Inventory<'a> {
             .collect();
         let illustrated = matches!(kind, "manga" | "manhwa" | "webtoon");
         let wanted_edition = item.get("wantedEdition").and_then(Value::as_object);
-        let mut stmt = self
-            .db
-            .prepare("SELECT payload FROM inventory_item ORDER BY rowid")
-            .map_err(internal)?;
-        let encoded = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(internal)?;
         let mut result = Vec::new();
-        for raw in encoded {
-            let mut entry: Value =
-                serde_json::from_str(&raw.map_err(internal)?).map_err(internal)?;
+        for stored in all {
+            let mut entry = stored.clone();
             let refs = strings(entry.get("refs"));
             let by_ref = !reference.is_empty() && refs.iter().any(|value| value == &reference);
             let stored_isbn: HashSet<String> = strings(entry.get("isbn"))
@@ -242,7 +260,7 @@ impl<'a> Inventory<'a> {
             }
             result.push(entry);
         }
-        Ok(result)
+        result
     }
 
     pub fn matching_paths<F>(

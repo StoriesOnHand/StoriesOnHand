@@ -91,17 +91,19 @@ fn permitted(conn: &Connection, user_id: i64, item: &Value) -> Result<bool, ()> 
     policies.permits(&policy, item).map_err(|_| ())
 }
 
-fn inventory_size(conn: &Connection, item: &Value) -> u64 {
-    if !table_exists(conn, "inventory_item").unwrap_or(false) {
-        return 0;
-    }
-    let Ok(inventory) = soh_core::inventory::Inventory::new(conn) else {
+fn inventory_size(
+    inventory: Option<&soh_core::inventory::Inventory>,
+    entries: &[Value],
+    sizes: &mut HashMap<String, u64>,
+    item: &Value,
+) -> u64 {
+    let Some(inventory) = inventory else {
         return 0;
     };
-    let entries = inventory.entries(item, None).unwrap_or_default();
+    let matched = inventory.entries_from(entries, item, None);
     let mut seen = HashSet::new();
     let mut total = 0u64;
-    for entry in entries {
+    for entry in matched {
         if let Some(paths) = entry.get("paths").and_then(Value::as_array) {
             for path in paths.iter().filter_map(Value::as_str) {
                 if path.replace('\\', "/").split('/').any(|part| part == ".storiesonhand-recycle") {
@@ -110,11 +112,18 @@ fn inventory_size(conn: &Connection, item: &Value) -> u64 {
                 if !seen.insert(path.to_string()) {
                     continue;
                 }
-                if let Ok(metadata) = std::fs::metadata(path) {
-                    if metadata.is_file() {
-                        total = total.saturating_add(metadata.len());
-                    }
-                }
+                let size = if let Some(cached) = sizes.get(path) {
+                    *cached
+                } else {
+                    let value = std::fs::metadata(path)
+                        .ok()
+                        .filter(|metadata| metadata.is_file())
+                        .map(|metadata| metadata.len())
+                        .unwrap_or(0);
+                    sizes.insert(path.to_string(), value);
+                    value
+                };
+                total = total.saturating_add(size);
             }
         }
     }
@@ -144,15 +153,40 @@ fn wanted_flag(conn: &Connection, catalog_id: i64) -> bool {
     .unwrap_or(false)
 }
 
+struct InventoryCache<'a> {
+    inventory: Option<soh_core::inventory::Inventory<'a>>,
+    entries: Vec<Value>,
+    sizes: HashMap<String, u64>,
+}
+
+impl<'a> InventoryCache<'a> {
+    fn load(conn: &'a Connection) -> Self {
+        if !table_exists(conn, "inventory_item").unwrap_or(false) {
+            return Self { inventory: None, entries: Vec::new(), sizes: HashMap::new() };
+        }
+        let Ok(inventory) = soh_core::inventory::Inventory::new(conn) else {
+            return Self { inventory: None, entries: Vec::new(), sizes: HashMap::new() };
+        };
+        let entries = inventory.all_entries().unwrap_or_default();
+        Self { inventory: Some(inventory), entries, sizes: HashMap::new() }
+    }
+
+    fn size(&mut self, item: &Value) -> u64 {
+        inventory_size(self.inventory.as_ref(), &self.entries, &mut self.sizes, item)
+    }
+}
+
 fn library_item(
     conn: &Connection,
-    user_id: i64,
+    policies: &ContentPolicies,
+    policy: &Value,
+    inventory: &mut InventoryCache,
     request_id: i64,
     catalog_id: i64,
     raw: &str,
 ) -> Result<Option<Value>, ()> {
     let mut item: Value = serde_json::from_str(raw).map_err(|_| ())?;
-    if !permitted(conn, user_id, &item)? {
+    if !policies.permits(policy, &item).map_err(|_| ())? {
         return Ok(None);
     }
     let summary = request_summary(conn, request_id).map_err(|_| ())?;
@@ -188,7 +222,7 @@ fn library_item(
         .flatten()
         .flatten()
         .unwrap_or_default();
-    let size = inventory_size(conn, &item);
+    let size = inventory.size(&item);
     let wanted = wanted_flag(conn, catalog_id);
     let object = item.as_object_mut().ok_or(())?;
     object.insert("catalogId".into(), json!(catalog_id));
@@ -362,10 +396,13 @@ fn collect_library_items(
     } else {
         HashSet::new()
     };
+    let policies = ContentPolicies::new(conn).map_err(|e| e.to_string())?;
+    let policy = policies.get(user_id).map_err(|e| e.to_string())?;
+    let mut inventory = InventoryCache::load(conn);
     let mut items = Vec::new();
     for row in rows {
         let (request_id, catalog_id, row_kind, raw) = row.map_err(|e| e.to_string())?;
-        let Some(mut item) = library_item(conn, user_id, request_id, catalog_id, &raw)
+        let Some(mut item) = library_item(conn, &policies, &policy, &mut inventory, request_id, catalog_id, &raw)
             .map_err(|_| "The requested page or operation is unavailable.".to_string())?
         else {
             continue;

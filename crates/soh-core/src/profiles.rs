@@ -520,6 +520,255 @@ impl<'a> Profiles<'a> {
             .map_err(internal)
     }
 
+    /// Save the full quality profile editor: ordered quality tiers, cutoff,
+    /// upgrade monitoring, score thresholds and custom-format scores.
+    /// Existing copies and unrelated profile settings are preserved.
+    pub fn save_full(
+        &self,
+        principal: &User,
+        profile_id: i64,
+        body: &Value,
+    ) -> Result<Value, ProfileError> {
+        Self::admin(principal)?;
+        let Some(object) = body.as_object() else {
+            return Err(ProfileError::Invalid("Check the quality profile fields.".into()));
+        };
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "name" | "description" | "qualities" | "cutoff" | "upgradeAllowed" | "minFormatScore" | "cutoffFormatScore" | "formats"))
+        {
+            return Err(ProfileError::Invalid("Check the quality profile fields.".into()));
+        }
+        let row = self
+            .db
+            .query_row(
+                "SELECT name,description,media_types,definition FROM quality_profile WHERE id=?",
+                params![profile_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some((name, description, media_types, stored)) = row else {
+            return Err(ProfileError::Invalid("Choose a quality profile.".into()));
+        };
+        let mut definition: Value = serde_json::from_str(&stored).unwrap_or(json!({}));
+        let media: Vec<String> = serde_json::from_str(&media_types).unwrap_or_default();
+        let application = definition
+            .get("application")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| if media.iter().any(|k| k == "movie") { "radarr".into() } else { "sonarr".into() });
+
+        let new_name = match object.get("name") {
+            Some(Value::String(value)) => {
+                let value = value.trim().to_string();
+                if value.is_empty() || value.chars().count() > 80 {
+                    return Err(ProfileError::Invalid("Use a profile name of 1–80 characters.".into()));
+                }
+                value
+            }
+            Some(_) => return Err(ProfileError::Invalid("Use a profile name of 1–80 characters.".into())),
+            None => name.clone(),
+        };
+        let new_description = match object.get("description") {
+            Some(Value::String(value)) => {
+                let value = value.trim().to_string();
+                if value.chars().count() > 500 {
+                    return Err(ProfileError::Invalid("Use a description up to 500 characters.".into()));
+                }
+                value
+            }
+            Some(_) => return Err(ProfileError::Invalid("Use a description up to 500 characters.".into())),
+            None => description.clone(),
+        };
+
+        let existing_items: Vec<Value> = definition
+            .get("profile")
+            .and_then(|p| p.get("items"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let items: Vec<Value> = if let Some(qualities) = object.get("qualities") {
+            let Some(rows) = qualities.as_array() else {
+                return Err(ProfileError::Invalid("Choose the quality order and allowed qualities.".into()));
+            };
+            if rows.is_empty() || rows.len() > 12 {
+                return Err(ProfileError::Invalid("Choose between 1 and 12 quality tiers.".into()));
+            }
+            let mut out: Vec<Value> = Vec::new();
+            let mut seen: Vec<String> = Vec::new();
+            for row in rows {
+                let Some(row) = row.as_object() else {
+                    return Err(ProfileError::Invalid("Choose the quality order and allowed qualities.".into()));
+                };
+                if row.keys().any(|key| !matches!(key.as_str(), "name" | "allowed")) {
+                    return Err(ProfileError::Invalid("Choose the quality order and allowed qualities.".into()));
+                }
+                let Some(tier) = row.get("name").and_then(Value::as_str).map(str::trim) else {
+                    return Err(ProfileError::Invalid("Choose the quality order and allowed qualities.".into()));
+                };
+                if tier.is_empty() || tier.chars().count() > 80 || seen.iter().any(|value| value == tier) {
+                    return Err(ProfileError::Invalid("Use each quality tier once.".into()));
+                }
+                let allowed = row.get("allowed").and_then(Value::as_bool).unwrap_or(false);
+                if !known_tier(tier) {
+                    return Err(ProfileError::Invalid("Choose a supported quality tier.".into()));
+                }
+                seen.push(tier.to_string());
+                out.push(json!({
+                    "name": tier,
+                    "allowed": allowed,
+                    "items": tier_items(tier, application.as_str())
+                }));
+            }
+            out
+        } else if existing_items.is_empty() {
+            let default_allowed: Vec<&str> = if application == "radarr" && media.iter().any(|k| k == "movie") {
+                vec!["UHD-2160p", "HD-1080p", "HD-720p", "SD-480p"]
+            } else {
+                vec!["HD-1080p", "HD-720p", "SD-480p"]
+            };
+            default_allowed
+                .iter()
+                .map(|tier| json!({"name": tier, "allowed": true, "items": tier_items(tier, application.as_str())}))
+                .collect()
+        } else {
+            existing_items
+        };
+        let allowed_tiers: Vec<String> = items
+            .iter()
+            .filter(|tier| tier.get("allowed").and_then(Value::as_bool) == Some(true))
+            .filter_map(|tier| tier.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        if allowed_tiers.is_empty() {
+            return Err(ProfileError::Invalid("Allow at least one quality tier.".into()));
+        }
+        let existing_cutoff = definition
+            .get("profile")
+            .and_then(|p| p.get("cutoff"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cutoff = match object.get("cutoff") {
+            Some(Value::String(value)) => value.clone(),
+            Some(Value::Null) | None => existing_cutoff.unwrap_or_else(|| allowed_tiers[0].clone()),
+            Some(_) => return Err(ProfileError::Invalid("Choose a cutoff quality that is allowed.".into())),
+        };
+        if !allowed_tiers.iter().any(|tier| tier == &cutoff) {
+            return Err(ProfileError::Invalid("Choose a cutoff quality that is allowed.".into()));
+        }
+        let upgrade_allowed = match object.get("upgradeAllowed") {
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err(ProfileError::Invalid("Choose whether to monitor better copies.".into())),
+            None => definition
+                .get("profile")
+                .and_then(|p| p.get("upgradeAllowed"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
+        let score = |key: &str, fallback: i64| -> Result<i64, ProfileError> {
+            match object.get(key) {
+                None | Some(Value::Null) => Ok(fallback),
+                Some(value) => value
+                    .as_i64()
+                    .filter(|n| (-10_000..=10_000).contains(n))
+                    .ok_or_else(|| ProfileError::Invalid("Use custom format scores between -10000 and 10000.".into())),
+            }
+        };
+        let min_score = score(
+            "minFormatScore",
+            definition.get("profile").and_then(|p| p.get("minFormatScore")).and_then(Value::as_i64).unwrap_or(0),
+        )?;
+        let cutoff_score = score(
+            "cutoffFormatScore",
+            definition.get("profile").and_then(|p| p.get("cutoffFormatScore")).and_then(Value::as_i64).unwrap_or(0),
+        )?;
+        let min_upgrade = definition
+            .get("profile")
+            .and_then(|p| p.get("minUpgradeFormatScore"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let mut formats: Vec<Value> = definition
+            .get("formats")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(updates) = object.get("formats") {
+            let Some(updates) = updates.as_array() else {
+                return Err(ProfileError::Invalid("Use custom format scores between -10000 and 10000.".into()));
+            };
+            for update in updates {
+                let Some(update) = update.as_object() else {
+                    return Err(ProfileError::Invalid("Use custom format scores between -10000 and 10000.".into()));
+                };
+                if update.keys().any(|key| !matches!(key.as_str(), "name" | "score")) {
+                    return Err(ProfileError::Invalid("Check the custom format scores.".into()));
+                }
+                let Some(format_name) = update.get("name").and_then(Value::as_str) else {
+                    return Err(ProfileError::Invalid("Check the custom format scores.".into()));
+                };
+                let new_score = update
+                    .get("score")
+                    .and_then(Value::as_i64)
+                    .filter(|n| (-10_000..=10_000).contains(n))
+                    .ok_or_else(|| ProfileError::Invalid("Use custom format scores between -10000 and 10000.".into()))?;
+                let Some(found) = formats
+                    .iter_mut()
+                    .find(|value| value.get("name").and_then(Value::as_str) == Some(format_name))
+                else {
+                    return Err(ProfileError::Invalid("Choose a custom format that exists.".into()));
+                };
+                if let Some(found) = found.as_object_mut() {
+                    found.insert("score".into(), json!(new_score));
+                }
+            }
+        }
+        let has_source = definition
+            .get("source")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty());
+        let max_size = definition
+            .get("maxSizeGB")
+            .cloned()
+            .unwrap_or(json!(100));
+        if let Some(obj) = definition.as_object_mut() {
+            obj.insert("application".into(), json!(application));
+            if !has_source {
+                obj.insert("source".into(), json!("stories-on-hand:profile-editor"));
+            }
+            obj.insert("implementationStatus".into(), json!("custom-formats-v1"));
+            obj.insert("acquisitionReady".into(), json!(true));
+            obj.insert("maxSizeGB".into(), max_size);
+            obj.insert("profile".into(), json!({
+                "cutoff": cutoff,
+                "upgradeAllowed": upgrade_allowed,
+                "minFormatScore": min_score,
+                "cutoffFormatScore": cutoff_score,
+                "minUpgradeFormatScore": min_upgrade,
+                "items": items
+            }));
+            obj.insert("formats".into(), Value::Array(formats));
+            let video = obj
+                .entry("videoPolicy".to_string())
+                .or_insert_with(|| json!({"sizes": [], "upgrades": upgrade_allowed, "seasonPacks": false, "corrections": "ignore"}));
+            if let Some(video) = video.as_object_mut() {
+                video.insert("upgrades".into(), json!(upgrade_allowed));
+            }
+        }
+        self.db
+            .execute(
+                "UPDATE quality_profile SET name=?,description=?,definition=? WHERE id=?",
+                params![new_name, new_description, definition.to_string(), profile_id],
+            )
+            .map_err(internal)?;
+        Ok(json!({
+            "id": profile_id,
+            "name": new_name,
+            "description": new_description,
+            "mediaTypes": media,
+            "definition": definition
+        }))
+    }
+
     pub fn validate(&self, kind: &str, profile_id: Option<i64>) -> Result<(), ProfileError> {
         let Some(profile_id) = profile_id else {
             return Err(ProfileError::Invalid(
@@ -787,6 +1036,28 @@ impl<'a> Profiles<'a> {
     }
 }
 
+
+fn known_tier(tier: &str) -> bool {
+    matches!(tier, "UHD-2160p" | "HD-1080p" | "HD-720p" | "SD-480p")
+}
+
+fn tier_items(tier: &str, application: &str) -> Vec<&'static str> {
+    match tier {
+        "UHD-2160p" => if application == "radarr" {
+            vec!["Remux-2160p", "Bluray-2160p", "WEBDL-2160p", "WEBRip-2160p", "HDTV-2160p"]
+        } else {
+            vec!["Bluray-2160p Remux", "Remux-2160p", "Bluray-2160p", "WEBDL-2160p", "WEBRip-2160p", "HDTV-2160p"]
+        },
+        "HD-1080p" => if application == "radarr" {
+            vec!["Remux-1080p", "Bluray-1080p", "WEBDL-1080p", "WEBRip-1080p", "HDTV-1080p", "Raw-HD"]
+        } else {
+            vec!["Bluray-1080p Remux", "Remux-1080p", "Bluray-1080p", "WEBDL-1080p", "WEBRip-1080p", "HDTV-1080p", "Raw-HD"]
+        },
+        "HD-720p" => vec!["Bluray-720p", "WEBDL-720p", "WEBRip-720p", "HDTV-720p"],
+        "SD-480p" => vec!["DVD", "WEBDL-480p", "WEBRip-480p", "HDTV-480p", "SDTV"],
+        _ => vec![],
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

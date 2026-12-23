@@ -195,6 +195,64 @@ pub fn prowlarr_search_with(
     Ok(rows)
 }
 
+/// Search every configured indexer source: the optional Prowlarr connector
+/// plus any in-app Newznab/Torznab indexers. Results keep the same release
+/// shape so assessment, dedupe and grabbing are shared.
+pub fn search_releases(config: &Value, item: &Value, unit: &Value) -> ServiceResult<Vec<Value>> {
+    let mut releases: Vec<Value> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut attempted = false;
+    if let Some(connector) = config.get("indexer_connector") {
+        let url_ok = connector
+            .get("url")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty());
+        let key_ok = connector
+            .get("api_key")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty());
+        if url_ok && key_ok {
+            attempted = true;
+            match prowlarr_search(config, item, unit) {
+                Ok(rows) => releases.extend(rows),
+                Err(error) => errors.push(format!("Prowlarr: {error}")),
+            }
+        }
+    }
+    let native = config
+        .get("native_indexers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if native.iter().any(|row| row.get("enabled").and_then(Value::as_bool).unwrap_or(true)) {
+        attempted = true;
+        match crate::native_indexers::search_all(&native, item, unit) {
+            Ok(rows) => releases.extend(rows),
+            Err(message) => errors.push(message),
+        }
+    }
+    if releases.is_empty() {
+        return if attempted {
+            Err(ServiceError::Rejected(format!(
+                "No indexer returned usable results. {}",
+                errors.join(" · ")
+            )))
+        } else {
+            Err(ServiceError::Rejected(
+                "Connect Prowlarr or add a Newznab/Torznab indexer first.".into(),
+            ))
+        };
+    }
+    releases.sort_by_key(|row| {
+        (
+            !row.pointer("/assessment/eligible").and_then(Value::as_bool).unwrap_or(false),
+            row.get("protocol").and_then(Value::as_str) != Some("usenet"),
+            -row.pointer("/assessment/score").and_then(Value::as_i64).unwrap_or(0),
+        )
+    });
+    Ok(releases)
+}
+
 fn qb_login(cfg: &Value) -> ServiceResult<(ureq::Agent, String, String)> {
     let base = base(cfg)?.to_string();
     let a = agent(15);
