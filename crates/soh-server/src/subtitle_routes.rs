@@ -1178,7 +1178,7 @@ fn search_opensubtitles(
     let request = opensubtitles_request(identity, language, hearing, forced)?;
     let url = opensubtitles_search_url(&service.base);
     let agent = ureq::AgentBuilder::new()
-        .redirects(0)
+        .redirects(3)
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(15))
         .build();
@@ -1205,7 +1205,7 @@ fn search_subdl(
     let request = subdl_request(identity, language, hearing, forced)?;
     let url = subdl_search_url(&service.base);
     let agent = ureq::AgentBuilder::new()
-        .redirects(0)
+        .redirects(3)
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(15))
         .build();
@@ -1386,7 +1386,7 @@ fn download_opensubtitles(
         })?;
     let url = opensubtitles_download_url(&service.base);
     let agent = ureq::AgentBuilder::new()
-        .redirects(0)
+        .redirects(3)
         .timeout_connect(Duration::from_secs(4))
         .timeout(Duration::from_secs(20))
         .build();
@@ -2681,4 +2681,46 @@ async fn search_action(
         Json(search_response(outcome, title.as_deref(), upgrade, media.as_deref())).into_response()
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn opensubtitles_search_follows_canonical_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                let request = String::from_utf8_lossy(&buf);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                if path.starts_with("/subtitles") {
+                    let location = format!("/api/v1/subtitles?{}", path.split_once('?').map(|(_, q)| q).unwrap_or(""));
+                    let _ = stream.write_all(
+                        format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+                    );
+                } else {
+                    let body = r#"{"data":[{"attributes":{"language":"en","foreign_parts_only":false,"feature_details":{"tmdb_id":10},"files":[{"file_id":9,"file_name":"Example.en.srt"}],"release":"Example","hearing_impaired":false,"download_count":1}}]}"#;
+                    let _ = stream.write_all(
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                    );
+                }
+            }
+        });
+        let service = ProviderService {
+            api_key: "fixture-key".into(),
+            base,
+            download_base: None,
+        };
+        let rows = search_opensubtitles(&service, &json!({"tmdbId": 10}), "en", "any", false).unwrap();
+        assert_eq!(rows.len(), 1, "search did not follow the provider redirect: {rows:?}");
+        assert_eq!(rows[0]["fileId"], json!(9));
+    }
 }
