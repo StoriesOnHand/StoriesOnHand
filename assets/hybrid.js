@@ -114,8 +114,10 @@
     event.stopPropagation();
     const id = Number(action.dataset.hxRequest);
     const item = state.cards.get(id) || state.cards.get(String(id));
-    if (item && ['tv', 'anime'].includes(item.kind)) { showDetails(id); return; }
     if (action.getAttribute('aria-disabled') === 'true') return;
+    /* One sheet, ready defaults, one Confirm (request-sheet.js). */
+    if (typeof openRequestSheet === 'function') { openRequestSheet(id); return; }
+    if (item && ['tv', 'anime'].includes(item.kind)) { showDetails(id); return; }
     action.setAttribute('aria-disabled', 'true');
     action.textContent = 'Requesting…';
     try {

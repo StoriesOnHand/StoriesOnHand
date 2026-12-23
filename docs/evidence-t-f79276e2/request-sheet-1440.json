@@ -1,0 +1,64 @@
+{
+ "id": "detail-dialog",
+ "cls": "",
+ "headline": "Request Proxies",
+ "body": "← Back ✕ REQUEST Request Proxies 2026 · movie · Defaults are filled in. Change anything you like, then confirm. Quality profile 4K Balanced Version HD 4K Cut Any cut Theatrical Extended Edition Director's Cut Unrated Uncut IMAX Ultimate Edition Final Cut Redux Special Edition Destination folder Movies Asian Movies Kids Movies Confirm request",
+ "controls": [
+  {
+   "tag": "BUTTON",
+   "type": "button",
+   "name": "",
+   "label": "",
+   "value": "",
+   "text": "←\nBack"
+  },
+  {
+   "tag": "BUTTON",
+   "type": "submit",
+   "name": "",
+   "label": "",
+   "value": "",
+   "text": "✕"
+  },
+  {
+   "tag": "SELECT",
+   "type": "select-one",
+   "name": "profileId",
+   "label": "Quality profile 4K Balanced",
+   "value": "1",
+   "text": "4K Balanced"
+  },
+  {
+   "tag": "SELECT",
+   "type": "select-one",
+   "name": "variant",
+   "label": "Version HD 4K",
+   "value": "standard",
+   "text": "HD\n4K"
+  },
+  {
+   "tag": "SELECT",
+   "type": "select-one",
+   "name": "edition",
+   "label": "Cut Any cut Theatrical Extended Edition Director's",
+   "value": "any",
+   "text": "Any cut\nTheatrical\nExten"
+  },
+  {
+   "tag": "SELECT",
+   "type": "select-one",
+   "name": "folderId",
+   "label": "Destination folder Movies Asian Movies Kids Movies",
+   "value": "1",
+   "text": "Movies\nAsian Movies\nKids"
+  },
+  {
+   "tag": "BUTTON",
+   "type": "submit",
+   "name": "",
+   "label": "",
+   "value": "",
+   "text": "Confirm request"
+  }
+ ]
+}

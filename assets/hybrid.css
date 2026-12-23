@@ -986,3 +986,37 @@ html body.hybrid.cine-view-home .card-row .media-card:focus-within .hx-tile-requ
 html body.hybrid.cine-view-home .card-row .hx-tile-request:focus-visible { opacity: 1; }
 html body.hybrid.cine-view-home .card-row .media-card .hx-tile-request:hover { background: var(--hx-accent-hover); }
 html body.hybrid.cine-view-home .card-row .media-card .hx-tile-request[aria-disabled="true"] { opacity: 1; background: var(--hx-surface-2); color: var(--hx-ink-2); }
+
+/* ---------------------------------------------------------------------------
+   Label containment (button + compact row hardening).
+   1. Controls release their minimum width so flex rows can shrink.
+   2. Action labels wrap inside the control instead of spilling out of it.
+   3. Compact rows that must stay one line truncate with an ellipsis.
+   4. Small calendar cells and the queue message wrap rather than clip.
+   Selectors use :is() so they outrank the component rules that set
+   white-space:nowrap on the same elements.
+   --------------------------------------------------------------------------- */
+html body.hybrid :is(.primary, .secondary, .text-button, .chip, .hx-chip, .hx-link, .status,
+  .hx-tile-request, .media-login, .cine-wanted-main, .cine-agenda-row,
+  button, [role="button"], td, th, label, summary, .q-item, .cal-daynum) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+html body.hybrid :is(.primary, .secondary, .dialog-actions > button, .detail-primary-actions > button,
+  .hx-tile-request, .cine-wanted-main, .cine-agenda-row, .cine-pill, .q-more) {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+html body.hybrid :is(.hx-row-title, .hx-row-sub, .q-item, .status, .card-title) {
+  text-overflow: ellipsis;
+}
+html body .dialog-actions { min-width: 0; }
+html body .dialog-actions > button { flex: 1 1 auto; }
+html body .cal-daynum { flex-wrap: wrap; }
+html body .cal-daynum em { max-width: 100%; }
+html body .cine-wanted-main > *, html body .cine-agenda-row > * { min-width: 0; }
+@media (max-width: 760px) {
+  html body .queue-strip .q-item { white-space: normal; }
+}
