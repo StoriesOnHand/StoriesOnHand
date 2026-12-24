@@ -124,14 +124,19 @@ try {
       ];
     });
   }
-  await check("12 queue", () => {
-    const el = $(".cine-queue-label");
-    el.textContent = "1 active";
-    return [
-      el.offsetWidth > 0 && $("#cine-queue").offsetWidth >= 44,
-      el.offsetWidth,
-    ];
-  });
+  for (const width of [320, 760, 761, 768, 820, 900, 901, 1024, 1040, 1041, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    await check(`12 queue ${width}`, () => {
+      const el = $(".cine-queue-label");
+      el.textContent = "1 active";
+      const button = $("#cine-queue");
+      const r = button.getBoundingClientRect();
+      return [el.offsetWidth > 0 && r.width >= 44 && r.height >= 44 &&
+        button.contains(document.elementFromPoint(r.left + 4, r.top + r.height / 2)) &&
+        document.documentElement.scrollWidth <= innerWidth, r.width, r.height, el.offsetWidth];
+    });
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
   await check("15 counts", () => {
     state.view = "search";
     SohSearchPage.mount(main, state.renderId);

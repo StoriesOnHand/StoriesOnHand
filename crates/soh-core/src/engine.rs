@@ -191,7 +191,11 @@ pub fn enqueue(
         .get("catalogId")
         .and_then(Value::as_i64)
         .ok_or_else(|| "Choose a catalog item to schedule.".to_string())?;
-    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    // Some scheduling paths pass only the raw metadata and catalog id.
+    let catalog_kind: String = conn
+        .query_row("SELECT kind FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+        .optional().map_err(|e| e.to_string())?.unwrap_or_default();
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or(&catalog_kind);
     if matches!(kind, "book" | "audiobook")
         && crate::calendar::book_release_date(item).is_none()
     {
@@ -216,12 +220,22 @@ pub fn enqueue(
     // seasons, so approving or starting a single-season request queued every
     // season of the show.
     if matches!(kind, "tv" | "anime") && !unit.contains_key("_tvScope") {
-        if let Ok(seasons) = crate::seasons::SeasonRequests::new(conn) {
-            if let Some(policy) = seasons.get(request_id).ok().flatten() {
-                if !policy.is_null() {
-                    unit.insert("_tvScope".into(), policy);
-                }
-            }
+        if let Some(policy) = crate::seasons::SeasonRequests::new(conn)?.get(request_id)? {
+            unit.insert("_tvScope".into(), policy);
+        }
+    }
+    // Use the same persisted choices for matching, placement and deduplication.
+    let mut scope_key = options.scope_key.clone();
+    if matches!(kind, "movie" | "tv" | "anime") {
+        let video = crate::request_options::RequestOptions::new(conn)
+            .map_err(|e| e.message().to_string())?;
+        if let Some(snapshot) = video.snapshot(request_id).map_err(|e| e.message().to_string())? {
+            unit.insert("_requestOptions".into(), snapshot);
+            scope_key = video.scope(request_id, &scope_key).map_err(|e| e.message().to_string())?;
+        }
+        if let Some(policy) = unit.get("_tvScope") {
+            scope_key.push_str("|seasons:");
+            scope_key.push_str(&crate::seasons::fingerprint(Some(policy)));
         }
     }
     let unit_text = Value::Object(unit).to_string();
@@ -250,7 +264,7 @@ pub fn enqueue(
                     request_id,
                     catalog_id,
                     unit_key,
-                    options.scope_key,
+                    scope_key,
                     options.language_key
                 ],
                 |row| row.get(0),
@@ -264,7 +278,7 @@ pub fn enqueue(
             .query_row(
                 "SELECT id FROM acquisition_job WHERE catalog_id=? AND unit_key=? AND language_key=?
                  AND scope_key=? AND detached=0 ORDER BY id LIMIT 1",
-                params![catalog_id, unit_key, options.language_key, options.scope_key],
+                params![catalog_id, unit_key, options.language_key, scope_key],
                 |row| row.get(0),
             )
             .optional()
@@ -276,7 +290,7 @@ pub fn enqueue(
             conn.query_row(
                 "INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,updated,language_key,scope_key)
                  VALUES(?,?,?,?,?,?,?) RETURNING id",
-                params![request_id, catalog_id, unit_key, unit_text, crate::acquisition::now(), options.language_key, options.scope_key],
+                params![request_id, catalog_id, unit_key, unit_text, crate::acquisition::now(), options.language_key, scope_key],
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?
@@ -287,6 +301,18 @@ pub fn enqueue(
         )
         .map_err(|e| e.to_string())?;
         if unit_key == "title" {
+            // A compatible subscriber may arrive after expansion has finished.
+            if !created && matches!(kind, "tv" | "anime") {
+                conn.execute(
+                    "INSERT OR IGNORE INTO job_subscription(request_id,job_id)
+                     SELECT ?,child.id FROM acquisition_job parent JOIN acquisition_job child
+                       ON child.catalog_id=parent.catalog_id AND child.scope_key=parent.scope_key
+                       AND child.language_key=parent.language_key
+                     WHERE parent.id=? AND parent.state='expanded' AND child.detached=0
+                       AND child.unit_key GLOB 's[0-9]*e[0-9]*'",
+                    params![request_id, identity],
+                ).map_err(|e| e.to_string())?;
+            }
             conn.execute(
                 "DELETE FROM job_subscription WHERE request_id=? AND job_id IN
                  (SELECT id FROM acquisition_job WHERE unit_key='title' AND id<>?)",
@@ -856,6 +882,50 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&row.5).unwrap(),
             json!({"manual": false})
         );
+    }
+
+    #[test]
+    fn video_jobs_share_only_compatible_versions() {
+        let conn = db(true);
+        conn.execute_batch("ALTER TABLE request ADD COLUMN variant TEXT DEFAULT 'standard';
+            ALTER TABLE request ADD COLUMN edition TEXT DEFAULT 'any';
+            UPDATE request SET edition='extended' WHERE id=11;
+            INSERT INTO request VALUES(13,7,1,'4k','any'),(14,8,1,'standard','extended');").unwrap();
+        let schedule = |id| enqueue(&conn, id, &item(1, "movie"), &EnqueueOptions::default()).unwrap().unwrap();
+        let first = schedule(10);
+        let extended = schedule(11);
+        assert_ne!(extended, first);
+        assert_eq!(extended, schedule(14));
+        let uhd = schedule(13);
+        assert_ne!(uhd, first);
+        assert_ne!(uhd, extended);
+        let unit = |id| conn.query_row("SELECT unit FROM acquisition_job WHERE id=?", [id], |row| row.get::<_,String>(0)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&unit(extended)).unwrap()["_requestOptions"]["edition"], "extended");
+        assert_eq!(serde_json::from_str::<Value>(&unit(uhd)).unwrap()["_requestOptions"]["variant"], "4k");
+    }
+
+    #[test]
+    fn distinct_season_selections_do_not_share_title_jobs() {
+        let conn = db(true);
+        conn.execute_batch("INSERT INTO request VALUES(13,6,2),(14,7,2);").unwrap();
+        let seasons = crate::seasons::SeasonRequests::new(&conn).unwrap();
+        let schedule = |id, season| {
+            seasons.store(id, &json!({"mode":"selected","seasons":[season],"futureSeasons":false})).unwrap();
+            enqueue(&conn, id, &item(2, "tv"), &EnqueueOptions::default()).unwrap().unwrap()
+        };
+        let first = schedule(12, 1);
+        assert_ne!(first, schedule(13, 2));
+        assert_eq!(first, schedule(14, 1));
+        crate::engine_runtime::tick(&conn, &json!({})).unwrap();
+        let episodes = |id| conn.query_row(
+            "SELECT count(*) FROM job_subscription s JOIN acquisition_job j ON j.id=s.job_id
+             WHERE s.request_id=? AND j.unit_key='s01e01'", [id], |r| r.get::<_,i64>(0)).unwrap();
+        assert_eq!(episodes(12), 1);
+        assert_eq!(episodes(13), 0);
+        assert_eq!(episodes(14), 1);
+        conn.execute("INSERT INTO request VALUES(15,8,2)", []).unwrap();
+        assert_eq!(first, schedule(15, 1));
+        assert_eq!(episodes(15), 1);
     }
 
     #[test]

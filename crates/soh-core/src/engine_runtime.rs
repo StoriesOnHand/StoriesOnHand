@@ -2005,8 +2005,10 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
                     .map_err(|e| e.to_string())?
                 };
                 conn.execute(
-                    "INSERT INTO job_subscription(request_id,job_id) VALUES(?,?) ON CONFLICT DO NOTHING",
-                    params![request_id, child_id],
+                    "INSERT OR IGNORE INTO job_subscription(request_id,job_id)
+                     SELECT request_id,? FROM job_subscription WHERE job_id=?
+                     UNION SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM job_subscription WHERE job_id=?)",
+                    params![child_id, job_id, request_id, child_id, job_id],
                 )
                 .map_err(|e| e.to_string())?;
                 created_count += 1;

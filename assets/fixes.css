@@ -317,9 +317,12 @@ html body.hybrid .hx-library select.compact-facet { display: none; }
 @media (min-width: 761px) and (max-width: 1040px) {
   html body.hybrid.cine-view-home .carousel { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
-@media (max-width: 760px) {
+html body.hybrid .topbar #cine-queue { min-width: 44px; min-height: 44px; }
+@media (max-width: 1024px) {
   html body.hybrid .topbar #cine-queue { width: auto; padding-inline: 8px; gap: 5px; }
   html body.hybrid .topbar #cine-queue .cine-queue-label { display: inline; white-space: nowrap; font-size: 12px; }
+}
+@media (max-width: 760px) {
   html body.hybrid #queue-strip { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 6px; }
   html body.hybrid #queue-strip[hidden] { display: none; }
   html body.hybrid #queue-strip .q-more { grid-area: 1 / 2 / 3; white-space: nowrap; }

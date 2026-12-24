@@ -417,6 +417,29 @@ fn member_approval_to_library_without_manual_start() {
     }
 }
 
+#[tokio::test]
+async fn declined_member_retry_preserves_decision() {
+    let case = cases().into_iter().find(|c| c.kind == "movie").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let h = harness(&case, "http://127.0.0.1:1", dir.path(), true);
+    let mut session = Map::new();
+    session.insert("user_id".into(), json!(2));
+    session.insert("local_session".into(), json!(soh_core::auth::mint_local_session(&h.db, 2).unwrap()));
+    session.insert("csrf".into(), json!("csrf-token"));
+    let member = format!("{COOKIE_NAME}={}", h.codec.encode(&session, now_unix()));
+    let simple = json!({"catalogId":10});
+    assert_eq!(h.send_as(&member,"POST","/api/requests",Some(simple.clone())).await.0, StatusCode::CREATED);
+    assert_eq!(h.send("POST","/api/admin/requests/1/decision",Some(json!({"decision":"declined"}))).await.0, StatusCode::OK);
+    let decision = || h.raw.query_row("SELECT state,decided_by,decided_at FROM request_approval WHERE request_id=1", [], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,f64>(2)?))).unwrap();
+    let before = decision();
+    assert_eq!(before.0, "declined");
+    for payload in [simple, json!({"catalogId":10,"variant":"standard","options":{}})] {
+        let (status, body) = h.send_as(&member,"POST","/api/requests",Some(payload)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(decision(), before);
+    }
+}
+
 fn run_flow(case: &MediaCase, approval: bool) {
     let temp = tempfile::tempdir().unwrap();
     let staging = temp.path().join("downloads");

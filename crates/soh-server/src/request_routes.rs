@@ -444,15 +444,22 @@ pub async fn create(
             let conn = db
                 .lock_writer()
                 .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-            let existing: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?)",
+            let existing: Option<i64> = conn.query_row(
+                "SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?",
                 params![actor.id, catalog_id, variant, edition],
                 |row| row.get(0),
-            ).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            ).optional().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            if let Some(id) = existing {
+                let decision = soh_core::request_policy::state(&conn, id)
+                    .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+                if decision == "declined" {
+                    return Err(json_error(StatusCode::CONFLICT, "A declined request for this title exists — remove it first."));
+                }
+            }
             let id = Library::new(&conn)
                 .request_with_options(&actor, catalog_id, &variant, &edition, options.as_ref(), chapter_selection.as_ref())
                 .map_err(library_response)?;
-            (id, existing)
+            (id, existing.is_some())
         };
         if let Some(policy) = validated_season {
             let storage = db

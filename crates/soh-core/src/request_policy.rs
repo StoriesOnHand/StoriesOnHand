@@ -326,18 +326,8 @@ pub fn register(conn: &Connection, request_id: i64, pending: bool) -> Result<(),
             params![request_id, state],
         )
         .map_err(internal)?;
-    // A previously declined request can be requested again. Reopen the
-    // decision instead of silently echoing the stale declined row as pending.
-    let reopened = if inserted == 0 {
-        conn.execute(
-            "UPDATE request_approval SET state=?,decided_by=NULL,decided_at=NULL WHERE request_id=? AND state='declined'",
-            params![state, request_id],
-        )
-        .map_err(internal)?
-    } else {
-        0
-    };
-    if inserted > 0 || reopened > 0 {
+    // Registration must never overwrite an administrator's decision.
+    if inserted > 0 {
         let (category, message) = if pending {
             ("approval", "Waiting for administrator approval.")
         } else {
