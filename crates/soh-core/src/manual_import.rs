@@ -44,19 +44,21 @@ fn copy_atomic(source: &Path, destination: &Path, nonce: &str) -> crate::Result<
     result
 }
 
-fn collect_source(path: &Path) -> crate::Result<Vec<PathBuf>> {
+/// Returns `(path, extra category)` pairs. Files inside recognised extras
+/// subfolders (featurettes, behind the scenes, …) carry their category.
+fn collect_source(path: &Path) -> crate::Result<Vec<(PathBuf, Option<&'static str>)>> {
     let metadata = fs::symlink_metadata(path).map_err(|_| invalid("Choose an entry inside the mounted import source."))?;
     if metadata.file_type().is_symlink() { return Err(invalid("Linked entries cannot be imported.")); }
     if metadata.is_file() {
         if !MEDIA.contains(&extension(path).as_str()) { return Err(invalid("Choose a supported media file or folder.")); }
-        let mut files = vec![path.to_path_buf()];
+        let mut files = vec![(path.to_path_buf(), None)];
         let stem = path.file_stem().and_then(|v| v.to_str()).unwrap_or("");
         if let Some(parent) = path.parent() {
             for entry in fs::read_dir(parent)? {
                 let candidate = entry?.path();
                 let name = candidate.file_stem().and_then(|v| v.to_str()).unwrap_or("");
                 if name.starts_with(&format!("{stem}.")) && SUBTITLES.contains(&extension(&candidate).as_str())
-                    && fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()) { files.push(candidate); }
+                    && fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()) { files.push((candidate, None)); }
             }
         }
         files.sort(); return Ok(files);
@@ -67,11 +69,72 @@ fn collect_source(path: &Path) -> crate::Result<Vec<PathBuf>> {
         let candidate = entry?.path();
         let metadata = fs::symlink_metadata(&candidate)?;
         if metadata.file_type().is_symlink() { return Err(invalid("Linked entries cannot be imported.")); }
-        if metadata.is_file() && (MEDIA.contains(&extension(&candidate).as_str()) || SUBTITLES.contains(&extension(&candidate).as_str())) { files.push(candidate); }
+        if metadata.is_file() && (MEDIA.contains(&extension(&candidate).as_str()) || SUBTITLES.contains(&extension(&candidate).as_str())) {
+            files.push((candidate, None));
+        } else if metadata.is_dir() {
+            let Some(category) = candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(crate::media_placement::extra_folder_for_dir)
+            else { continue };
+            for child in fs::read_dir(&candidate)? {
+                let file = child?.path();
+                let meta = fs::symlink_metadata(&file)?;
+                if meta.file_type().is_symlink() { return Err(invalid("Linked entries cannot be imported.")); }
+                if meta.is_file() && MEDIA.contains(&extension(&file).as_str()) {
+                    files.push((file, Some(category)));
+                }
+            }
+        }
     }
     files.sort();
-    if !files.iter().any(|path| MEDIA.contains(&extension(path).as_str())) { return Err(invalid("Choose a supported media file or folder.")); }
+    if !files.iter().any(|(path, category)| category.is_none() && MEDIA.contains(&extension(path).as_str())) {
+        return Err(invalid("Choose a supported media file or folder."));
+    }
     Ok(files)
+}
+
+fn destination_root(db: &Connection, config: &crate::Config, item: &Value, unit: &Value, kind: &str, library_root: &Path) -> PathBuf {
+    let mut lookup = item.clone();
+    if lookup.get("_requestOptions").is_none() {
+        if let Some(options) = unit.get("_requestOptions").filter(|v| v.is_object()) {
+            lookup["_requestOptions"] = options.clone();
+        }
+    }
+    if let Ok(Some(folder)) = crate::profiles::library_folder(db, &lookup) {
+        let path = PathBuf::from(folder.path);
+        if path.is_absolute() && path.starts_with(library_root) {
+            return path;
+        }
+    }
+    let _ = config;
+    if table(db, "library_folder") {
+        let by_name: Option<String> = item
+            .get("destination")
+            .and_then(Value::as_str)
+            .and_then(|name| {
+                db.query_row(
+                    "SELECT path FROM library_folder WHERE kind=? AND name=? ORDER BY id LIMIT 1",
+                    [kind, name],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+            });
+        let by_kind: Option<String> = db
+            .query_row("SELECT path FROM library_folder WHERE kind=? ORDER BY id LIMIT 1", [&kind], |r| r.get::<_, String>(0))
+            .optional()
+            .ok()
+            .flatten();
+        if let Some(path) = by_name.or(by_kind) {
+            let path = PathBuf::from(path);
+            if path.starts_with(library_root) {
+                return path;
+            }
+        }
+    }
+    library_root.to_path_buf()
 }
 
 pub fn run(db: &Connection, config: &crate::Config, job_id: i64, source: &Path) -> crate::Result<Vec<String>> {
@@ -85,35 +148,82 @@ pub fn run(db: &Connection, config: &crate::Config, job_id: i64, source: &Path) 
     }
     if state == "manual" && previous_message.contains("import") { return Err(invalid("This item is already being imported.")); }
     let files = collect_source(source)?;
-    let item: Value = serde_json::from_str(&metadata_raw).map_err(|_| invalid("The Wanted item metadata is invalid."))?;
+    let mut item: Value = serde_json::from_str(&metadata_raw).map_err(|_| invalid("The Wanted item metadata is invalid."))?;
+    if let Some(kind_value) = item.as_object_mut() {
+        kind_value.entry("kind".to_string()).or_insert_with(|| json!(kind));
+    }
     let unit: Value = serde_json::from_str(&unit_raw).unwrap_or_else(|_| json!({}));
     let library_root = config.raw.pointer("/engine/library_root").and_then(Value::as_str).map(PathBuf::from)
         .ok_or_else(|| invalid("Configure a library destination first."))?;
-    let destination_root: PathBuf = if table(db, "library_folder") {
-        db.query_row("SELECT path FROM library_folder WHERE kind=? ORDER BY id LIMIT 1", [&kind], |r| r.get::<_,String>(0)).optional()?.map(PathBuf::from).unwrap_or(library_root.clone())
-    } else { library_root.clone() };
-    let settings = crate::naming::defaults();
-    let values = crate::naming::values(&item, &unit, source.file_stem().and_then(|v| v.to_str()));
-    let folder_template = if kind == "movie" { "movieFolder" } else if matches!(kind.as_str(), "tv"|"anime") { "seriesFolder" } else { "movieFolder" };
-    let file_template = if kind == "movie" || !matches!(kind.as_str(), "tv"|"anime") { "movieFile" } else if kind == "anime" { "animeFile" } else { "episodeFile" };
-    let folder = crate::naming::render(settings[folder_template].as_str().unwrap(), &values, &settings).map_err(|e| invalid(&e))?.0;
-    let filename = crate::naming::render(settings[file_template].as_str().unwrap(), &values, &settings).map_err(|e| invalid(&e))?.0;
+    let destination_root = destination_root(db, config, &item, &unit, &kind, &library_root);
+    let is_video = matches!(kind.as_str(), "movie" | "tv" | "anime");
+    let settings = crate::naming::Naming::new(db).map(|naming| naming.get()).unwrap_or_else(|_| Ok(crate::naming::defaults())).unwrap_or_else(|_| crate::naming::defaults());
     if unit_key != "title" && matches!(kind.as_str(), "tv"|"anime") && unit.get("season").and_then(Value::as_i64).is_none() {
         return Err(invalid("The Wanted episode does not have verified numbering."));
     }
-    let destination_dir = destination_root.join(folder);
-    let primary_stem = source.file_stem().and_then(|v| v.to_str()).unwrap_or("");
+    let primary_stem = files
+        .iter()
+        .find(|(path, category)| category.is_none() && MEDIA.contains(&extension(path).as_str()))
+        .and_then(|(path, _)| path.file_stem())
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_string();
+    let (naming_item, quality) = if is_video {
+        let mut value = item.clone();
+        let quality = crate::media_placement::quality_label(None, &primary_stem, &kind);
+        if !quality.is_empty() {
+            value["_release"] = json!({"qualityFull": quality, "qualityTitle": quality});
+        }
+        (value, quality)
+    } else {
+        (item.clone(), String::new())
+    };
+    let values = crate::naming::values(&naming_item, &unit, Some(&primary_stem));
+    let folder_template = if kind == "movie" || !is_video { "movieFolder" } else { "seriesFolder" };
+    let file_template = if kind == "movie" || !is_video { "movieFile" } else if kind == "anime" { "animeFile" } else if unit.get("dateUnique").and_then(Value::as_bool) == Some(true) { "dailyFile" } else { "episodeFile" };
+    let folder_name = crate::naming::render(settings[folder_template].as_str().unwrap(), &values, &settings).map_err(|e| invalid(&e))?.0;
+    let mut destination_dir = crate::media_placement::stable_folder(&destination_root, &folder_name, Some(&item));
+    if is_video && matches!(kind.as_str(), "tv" | "anime") {
+        let season_template = if unit.get("season").and_then(Value::as_i64) == Some(0) { "specialsFolder" } else { "seasonFolder" };
+        let season = crate::naming::render(settings[season_template].as_str().unwrap(), &values, &settings).map_err(|e| invalid(&e))?.0;
+        destination_dir = crate::media_placement::stable_child(&destination_dir, &season);
+    }
+    let filename = crate::naming::render(settings[file_template].as_str().unwrap(), &values, &settings).map_err(|e| invalid(&e))?.0;
+    let version = crate::media_placement::version_label(&item, &unit);
     let stamp = crate::auth::now_secs();
     db.execute("UPDATE acquisition_job SET state='manual',message='Importing a verified local file.',updated=? WHERE id=? AND state=? AND client_id IS NULL AND detached=0", params![stamp.to_string(),job_id,state])?;
-    let mut created = Vec::new();
+    let mut created: Vec<(PathBuf, String)> = Vec::new();
     let work = (|| -> crate::Result<Vec<String>> {
-        for (index, path) in files.iter().enumerate() {
+        for (index, (path, category)) in files.iter().enumerate() {
             let ext = extension(path);
             let stem = path.file_stem().and_then(|v| v.to_str()).unwrap_or("");
-            let name = if MEDIA.contains(&ext.as_str()) { format!("{filename}.{ext}") }
-                else { format!("{filename}{}.{}", stem.strip_prefix(primary_stem).unwrap_or(""), ext) };
-            let destination = destination_dir.join(name);
-            copy_atomic(path, &destination, &format!("{job_id}-{index}"))?;
+            let destination = if let Some(category) = category {
+                crate::media_placement::extra_destination(&destination_dir, path, category)
+            } else if MEDIA.contains(&ext.as_str()) && is_video {
+                crate::media_placement::video_destination(
+                    &destination_dir,
+                    &filename,
+                    &ext,
+                    version.as_deref(),
+                    Some(quality.as_str()),
+                    Some(&item),
+                )
+            } else if MEDIA.contains(&ext.as_str()) {
+                destination_dir.join(format!("{filename}.{ext}"))
+            } else {
+                let suffix = stem.strip_prefix(primary_stem.as_str()).unwrap_or("");
+                destination_dir.join(format!("{filename}{suffix}.{ext}"))
+            };
+            if destination.exists() {
+                // Re-importing the same verified file is a no-op, never a duplicate.
+                if fs::metadata(&destination).map(|m| m.len()).unwrap_or(u64::MAX)
+                    != fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MIN)
+                {
+                    return Err(invalid("A different file already exists at the destination name. Nothing was overwritten."));
+                }
+            } else {
+                copy_atomic(path, &destination, &format!("{job_id}-{index}"))?;
+            }
             let relative = destination.strip_prefix(&library_root).unwrap_or(&destination).to_string_lossy().replace('\\', "/");
             created.push((destination, relative));
         }

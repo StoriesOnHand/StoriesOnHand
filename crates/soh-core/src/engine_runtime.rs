@@ -574,14 +574,11 @@ fn collect_files(kind: &str, source: &Path, depth: usize, out: &mut Vec<PathBuf>
         }
     }
 }
-fn files(kind: &str, source: &Path, allow_multi: bool) -> Result<Vec<PathBuf>, String> {
+fn videos(kind: &str, source: &Path) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     collect_files(kind, source, 0, &mut out);
     if out.is_empty() {
         return Err("No supported files were found.".into());
-    }
-    if matches!(kind, "movie" | "tv" | "anime") && out.len() != 1 && !allow_multi {
-        return Err("This download contains multiple videos and needs manual review.".into());
     }
     Ok(out)
 }
@@ -615,8 +612,22 @@ fn target_folder(
     // library folder (for example Movies -> /library/video/movies), not in a
     // newly guessed directory under the library root. The root mount is
     // read-only in production; only the configured folder paths are writable.
-    let configured: Option<String> = conn
-        .query_row(
+    // Routing (request folder id, routing tags, Asian/Kids folders, destination
+    // name) is resolved by the same profiles helper used for delivery checks.
+    let mut lookup = item.clone();
+    if lookup.get("_requestOptions").is_none() {
+        if let Some(options) = unit.get("_requestOptions").filter(|v| v.is_object()) {
+            lookup["_requestOptions"] = options.clone();
+        }
+    }
+    // Legacy/minimal library_folder schemas may not support routing; fall back
+    // to the destination-name lookup below rather than failing the import.
+    let routed = crate::profiles::library_folder(conn, &lookup)
+        .ok()
+        .flatten()
+        .map(|folder| PathBuf::from(folder.path));
+    let configured: Option<String> = if routed.is_none() {
+        conn.query_row(
             "SELECT path FROM library_folder WHERE kind=? AND name=?",
             rusqlite::params![item["kind"].as_str().unwrap_or(""), destination],
             |row| row.get(0),
@@ -629,10 +640,12 @@ fn target_folder(
                 Err(error)
             }
         })
-        .map_err(|e| e.to_string())?;
-    let destination_root = match configured {
+        .map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+    let destination_root = match routed.or_else(|| configured.map(PathBuf::from)) {
         Some(path) => {
-            let path = PathBuf::from(path);
             if !path.is_absolute() || !path.starts_with(&root) {
                 return Err("The configured library folder is outside the library root.".into());
             }
@@ -653,26 +666,58 @@ fn target_folder(
         &naming,
     )?
     .0;
-    let mut path = destination_root.join(folder);
+    // Reuse an existing item folder so later imports and upgrades land in the
+    // same place even if the template or decorations change.
+    let mut path = crate::media_placement::stable_folder(&destination_root, &folder, Some(item));
     if matches!(item["kind"].as_str(), Some("tv" | "anime")) {
         let field = if unit.get("season").and_then(Value::as_i64) == Some(0) {
             "specialsFolder"
         } else {
             "seasonFolder"
         };
-        path.push(
-            crate::naming::render(
-                naming[field].as_str().unwrap_or("Season {season:00}"),
-                &vals,
-                &naming,
-            )?
-            .0,
-        )
+        let season = crate::naming::render(
+            naming[field].as_str().unwrap_or("Season {season:00}"),
+            &vals,
+            &naming,
+        )?
+        .0;
+        path = crate::media_placement::stable_child(&path, &season);
     }
     if !path.starts_with(&root) {
         return Err("The import destination is outside the configured library.".into());
     }
     Ok(path)
+}
+
+/// Stored release payload for the job's selected release, when available.
+fn selected_release(conn: &Connection, job_id: i64, release_id: i64) -> Option<Value> {
+    let text: Option<String> = conn
+        .query_row(
+            "SELECT payload FROM acquisition_release WHERE id=? AND job_id=?",
+            params![release_id, job_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    text.and_then(|body| serde_json::from_str(&body).ok())
+}
+
+/// Attach the quality label to the naming values so `{Quality Full}` renders
+/// the actual imported quality (for example `WEBDL-1080p`).
+fn naming_item(item: &Value, release: Option<&Value>, source_stem: &str) -> (Value, String) {
+    let mut value = item.clone();
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    let quality = crate::media_placement::quality_label(release, source_stem, kind);
+    if !quality.is_empty() {
+        if value.get("_release").and_then(|r| r.get("qualityFull")).is_none() {
+            value["_release"] = serde_json::json!({
+                "qualityFull": quality,
+                "qualityTitle": quality,
+            });
+        }
+    }
+    (value, quality)
 }
 fn target_name(
     conn: &Connection,
@@ -717,6 +762,33 @@ fn target_name(
             ext
         ))
     }
+}
+
+/// Rendered filename stem (no extension) for a video import.
+fn target_stem(
+    conn: &Connection,
+    item: &Value,
+    unit: &Value,
+    source: &Path,
+) -> Result<String, String> {
+    let naming = crate::naming::Naming::new(conn)?.get()?;
+    let kind = item["kind"].as_str().unwrap_or("");
+    let field = if kind == "movie" {
+        "movieFile"
+    } else if kind == "anime" {
+        "animeFile"
+    } else if unit.get("dateUnique").and_then(Value::as_bool) == Some(true) {
+        "dailyFile"
+    } else {
+        "episodeFile"
+    };
+    let vals = crate::naming::values(item, unit, source.file_stem().and_then(|v| v.to_str()));
+    Ok(crate::naming::render(
+        naming[field].as_str().unwrap_or("{Original Filename}"),
+        &vals,
+        &naming,
+    )?
+    .0)
 }
 /// Stage an imported file at `temp`. In hardlink mode the source inode is
 /// linked directly (falling back to a copy when the filesystem refuses, for
@@ -773,7 +845,17 @@ fn publish(
         .get("_pack")
         .and_then(Value::as_array)
         .filter(|entries| !entries.is_empty() && matches!(kind, "tv" | "anime"));
-    let inputs = files(kind, &source, pack.is_some())?;
+    let is_video = matches!(kind, "movie" | "tv" | "anime");
+    // Extras (featurettes, behind the scenes, trailers, …) are separated from
+    // the main feature(s) before count checks and pack matching.
+    let (inputs, extras) = if is_video {
+        crate::media_placement::split_main_and_extras(&source, videos(kind, &source)?)
+    } else {
+        (videos(kind, &source)?, Vec::new())
+    };
+    if is_video && pack.is_none() && inputs.len() != 1 {
+        return Err("This download contains multiple videos and needs manual review.".into());
+    }
     let mut base_unit = unit.clone();
     if let Some(entries) = pack {
         if base_unit.get("season").and_then(Value::as_i64).is_none() {
@@ -786,7 +868,14 @@ fn publish(
             }
         }
     }
-    let folder = target_folder(conn, config, &item, &base_unit)?;
+    let release = selected_release(conn, job_id, release_id);
+    let first_stem = inputs
+        .first()
+        .and_then(|path| path.file_stem().and_then(|value| value.to_str()))
+        .unwrap_or("");
+    let (naming_source, quality) = naming_item(&item, release.as_ref(), first_stem);
+    let version = crate::media_placement::version_label(&item, &base_unit);
+    let folder = target_folder(conn, config, &naming_source, &base_unit)?;
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let root = import_root(config)?.0;
     let import_settings = crate::import_metadata::load(conn);
@@ -844,7 +933,24 @@ fn publish(
         } else {
             base_unit.clone()
         };
-        let target = folder.join(target_name(conn, &item, &file_unit, &input)?);
+        let target = if is_video {
+            let stem = target_stem(conn, &naming_source, &file_unit, &input)?;
+            let ext = input
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("mkv")
+                .to_ascii_lowercase();
+            crate::media_placement::video_destination(
+                &folder,
+                &stem,
+                &ext,
+                version.as_deref(),
+                Some(quality.as_str()),
+                Some(&item),
+            )
+        } else {
+            folder.join(target_name(conn, &item, &file_unit, &input)?)
+        };
         let upgrade_replaces_target = target.exists()
             && unit.get("_upgrade").and_then(Value::as_bool) == Some(true)
             && upgrade_owned_target(conn, job_id, &root, &target)?;
@@ -925,6 +1031,55 @@ fn publish(
                     .replace('\\', "/"),
             );
         }
+    }
+    // Extras land in recognised subfolders inside the item folder and are
+    // never placed in the library root or treated as separate library items.
+    for (extra_source, category) in &extras {
+        let destination = crate::media_placement::extra_destination(&folder, extra_source, category);
+        if !destination.exists() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let temp = destination.with_file_name(format!(
+                ".stories-extra-{job_id}-{}",
+                destination
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("tmp")
+            ));
+            if let Some(notice) = stage_import_file(extra_source, &temp, hardlink)? {
+                metadata_notices.push(json!(notice));
+            }
+            fs::rename(&temp, &destination).map_err(|e| {
+                let _ = fs::remove_file(&temp);
+                e.to_string()
+            })?;
+        }
+        #[cfg(unix)]
+        if let Some(bits) = permission_bits {
+            fs::set_permissions(&destination, fs::Permissions::from_mode(bits)).map_err(|error| {
+                format!(
+                    "Could not set permissions on {}: {error}",
+                    destination.display()
+                )
+            })?;
+        }
+        #[cfg(unix)]
+        if owner_uid.is_some() || owner_gid.is_some() {
+            if let Err(error) = apply_import_ownership(&destination, owner_uid, owner_gid) {
+                metadata_notices.push(json!(format!(
+                    "Could not change ownership on {}: {error}",
+                    destination.display()
+                )));
+            }
+        }
+        imported.push(
+            destination
+                .strip_prefix(&root)
+                .map_err(|_| "The import target left the library root.")?
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
     }
     release_management::record(conn, job_id, Some(release_id), "imported");
     let metadata = json!({
@@ -2213,5 +2368,67 @@ mod tests {
         // The parked job is no longer polled, so it cannot starve active slots.
         let (transitioned, _) = poll_active(&conn, &config).unwrap();
         assert!(!transitioned);
+    }
+
+    #[test]
+    fn placement_uses_configured_root_per_media_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let root_for = |name: &str| {
+            let path = base.join(name);
+            fs::create_dir_all(&path).unwrap();
+            path.to_string_lossy().to_string()
+        };
+        let roots = [
+            ("Movies", root_for("movies"), "movie"),
+            ("Kids Movies", root_for("movies-kids"), "movie"),
+            ("Asian Movies", root_for("movies-asian"), "movie"),
+            ("TV Shows", root_for("tv"), "tv"),
+            ("Anime", root_for("anime"), "anime"),
+            ("Asian TV", root_for("asian-tv"), "tv"),
+        ];
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE library_folder(id INTEGER PRIMARY KEY,name TEXT,path TEXT,kind TEXT,profile_id INTEGER,routing_tags TEXT NOT NULL DEFAULT '[]');").unwrap();
+        for (index, (name, path, kind)) in roots.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO library_folder(id,name,path,kind,profile_id,routing_tags) VALUES(?,?,?,?,NULL,'[]')",
+                params![index as i64 + 1, name, path, kind],
+            )
+            .unwrap();
+        }
+        // Asian Movies carries a routing rule; a generic destination still routes there.
+        conn.execute("UPDATE library_folder SET routing_tags='[\"origin:KR\"]' WHERE name='Asian Movies'", []).unwrap();
+        let config = json!({"engine": {"configured": true, "import_mode": "shared-library", "library_root": base}});
+
+        let movie = json!({"kind": "movie", "title": "The Odyssey", "year": 2026, "imdbId": "tt33764258", "destination": "Movies", "catalogId": 1});
+        let path = target_folder(&conn, &config, &movie, &json!({})).unwrap();
+        assert_eq!(path, base.join("movies/The Odyssey (2026)"), "movie root");
+
+        let kids = json!({"kind": "movie", "title": "A Family Film", "year": 2024, "destination": "Kids Movies", "catalogId": 2});
+        let path = target_folder(&conn, &config, &kids, &json!({})).unwrap();
+        assert_eq!(path, base.join("movies-kids/A Family Film (2024)"), "movies-kids root");
+
+        let asian = json!({"kind": "movie", "title": "Asian Film", "year": 2022, "destination": "Movies", "provider": "tmdb",
+            "originCountries": ["KR"], "language": "ko", "spokenLanguages": ["ko"], "catalogId": 3});
+        let path = target_folder(&conn, &config, &asian, &json!({})).unwrap();
+        assert_eq!(path, base.join("movies-asian/Asian Film (2022)"), "routing-tagged movies-asian root");
+
+        let show = json!({"kind": "tv", "title": "Example Show", "year": 2010, "destination": "TV Shows", "catalogId": 4});
+        let path = target_folder(&conn, &config, &show, &json!({"season": 2, "episode": 1})).unwrap();
+        assert_eq!(path, base.join("tv/Example Show (2010)/Season 02"), "tv root and season folder");
+
+        let anime = json!({"kind": "anime", "title": "Example Show", "year": 2010, "destination": "Anime", "catalogId": 5});
+        let path = target_folder(&conn, &config, &anime, &json!({"season": 2, "episode": 1})).unwrap();
+        assert_eq!(path, base.join("anime/Example Show (2010)/Season 02"), "anime root");
+
+        let regional = json!({"kind": "tv", "title": "Regional Show", "year": 2019, "destination": "Asian TV", "catalogId": 6});
+        let path = target_folder(&conn, &config, &regional, &json!({"season": 1, "episode": 3})).unwrap();
+        assert_eq!(path, base.join("asian-tv/Regional Show (2019)/Season 01"), "asian tv root");
+
+        // An existing folder (e.g. from an earlier import with decorations) is reused.
+        fs::create_dir_all(base.join("movies/The Odyssey (2026) {imdb-tt33764258}")).unwrap();
+        let renamed = json!({"kind": "movie", "title": "The Odyssey", "year": 2026, "imdbId": "tt33764258", "destination": "Movies", "catalogId": 1});
+        let path = target_folder(&conn, &config, &renamed, &json!({})).unwrap();
+        assert_eq!(path, base.join("movies/The Odyssey (2026) {imdb-tt33764258}"), "existing folder reused");
     }
 }

@@ -84,7 +84,7 @@ pub fn defaults() -> Value {
         "createMissingFolders": true, "multiEpisodeStyle": "prefixed-range",
         "tvFormat": "standard",
         "movieFolder": "{Movie Title} ({Release Year})",
-        "movieFile": "{Movie Title} ({Release Year})",
+        "movieFile": "{Movie Title} ({Release Year}) {imdb-{ImdbId}} [{Quality Full}]",
         "seriesFolder": "{Series TitleYear}",
         "seasonFolder": "Season {season:00}",
         "specialsFolder": "Season {season:00}",
@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn defaults_validate_and_preview() {
         let settings = validate(&json!({})).unwrap();
-        assert_eq!(settings["movieFile"], "{Movie Title} ({Release Year})");
+        assert_eq!(settings["movieFile"], "{Movie Title} ({Release Year}) {imdb-{ImdbId}} [{Quality Full}]");
         assert!(validate(&json!({"bogus": 1})).is_err());
         assert!(validate(&json!({"renameMovies": "yes"})).is_err());
         assert!(validate(&json!({"colonReplacement": "x"})).is_err());
@@ -747,7 +747,7 @@ mod tests {
         assert!(validate(&json!({"movieFile": "{Bogus}"})).is_err());
         assert!(validate(&json!({"seasonFolder": "S{season:0000}"})).is_err());
         let preview = preview(None).unwrap();
-        assert_eq!(preview["paths"]["movie"], "Example Movie (2010)/Example Movie (2010).mkv");
+        assert_eq!(preview["paths"]["movie"], "Example Movie (2010)/Example Movie (2010) {imdb-tt0000001} [Bluray-1080p].mkv");
         assert_eq!(preview["paths"]["episode"], "Example Series (2010)/Season 01/Example Series (2010) - S01E01 - A new beginning.mkv");
         assert_eq!(preview["paths"]["multiple"], "Example Series (2010)/Season 01/Example Series (2010) - S01E01-E03 - A longer story.mkv");
         assert_eq!(preview["paths"]["daily"], "Example Series (2010)/Season 01/Example Series (2010) - 2026-11-28 - S01E02 - The daily edition.mkv");

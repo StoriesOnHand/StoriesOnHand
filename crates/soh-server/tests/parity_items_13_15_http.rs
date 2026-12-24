@@ -304,3 +304,54 @@ async fn instance_ui_preferences_persist() {
     let (_, loaded) = get(&h, "/api/admin/instance").await;
     assert_eq!(loaded["settings"]["pageSize"], json!(50));
 }
+
+#[tokio::test]
+async fn placement_repair_previews_and_applies_only_with_approval() {
+    let h = harness();
+    let root = h.dir.path().join("movies");
+    let folder = root.join("The Odyssey (2026)");
+    std::fs::create_dir_all(&folder).unwrap();
+    let main = folder.join("The Odyssey (2026) {imdb-tt33764258} [WEBDL-1080p].mkv");
+    std::fs::write(&main, vec![1u8; 512]).unwrap();
+    let wrong = folder.join("The Odyssey (2026).soh-4k.mkv");
+    std::fs::write(&wrong, vec![2u8; 1024]).unwrap();
+    let db = h.db();
+    db.write(|conn| {
+        conn.execute(
+            "INSERT INTO library_folder VALUES(1,'Movies',?,'movie')",
+            [root.to_string_lossy().to_string()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let (status, preview) = get(&h, "/api/admin/library/placement/repair").await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["applied"], json!(false));
+    let items = preview["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{preview}");
+    assert_eq!(items[0]["state"], json!("ok"));
+    assert!(items[0]["target"].as_str().unwrap().ends_with(" - 2160p.mkv"));
+    assert!(!items[0]["target"].as_str().unwrap().contains("soh-"));
+    assert!(wrong.is_file(), "preview must not rename files");
+
+    let (status, refused) = post(&h, "/api/admin/library/placement/repair", json!({"apply": true})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(wrong.is_file(), "apply without approval must not rename files");
+
+    let (status, applied) = post(
+        &h,
+        "/api/admin/library/placement/repair",
+        json!({"apply": true, "approve": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(applied["done"], json!(1));
+    assert!(!wrong.exists());
+    assert!(main.is_file(), "nothing may be deleted");
+    let target = folder.join("The Odyssey (2026) {imdb-tt33764258} [WEBDL-1080p] - 2160p.mkv");
+    assert!(target.is_file(), "{}", applied);
+    assert_eq!(std::fs::read(&target).unwrap(), vec![2u8; 1024]);
+    let (_, again) = get(&h, "/api/admin/library/placement/repair").await;
+    assert!(again["items"].as_array().unwrap().is_empty(), "{again}");
+}

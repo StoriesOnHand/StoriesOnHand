@@ -467,6 +467,91 @@ pub async fn rename_apply(
     }
 }
 
+/// `GET /api/admin/library/placement/repair` — preview a repair plan for files
+/// placed wrongly by older imports (`.soh-4k`-style duplicate versions, extras
+/// at an item or library root). Never modifies the filesystem.
+pub async fn placement_repair_preview(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    let config = state.config.clone();
+    match blocking(move || {
+        let conn = db.read()?;
+        let rows = soh_core::media_placement::repair_plan(&conn, &config.raw);
+        Ok(json!(rows))
+    })
+    .await
+    {
+        Ok(rows) => Json(json!({
+            "ok": true,
+            "applied": false,
+            "items": rows,
+            "message": "Preview only. No files were renamed; apply requires approval.",
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/admin/library/placement/repair` — apply the previewed repair
+/// plan. Requires `{"apply": true, "approve": true}`; never deletes a file and
+/// never overwrites an existing target.
+pub async fn placement_repair_apply(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let payload = parse_body(&body);
+    let approved = payload.get("apply").and_then(Value::as_bool) == Some(true)
+        && payload.get("approve").and_then(Value::as_bool) == Some(true);
+    if !approved {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Nothing was renamed. Confirm the proposed changes with apply and approve set to true.",
+        );
+    }
+    let db = state.db.clone();
+    let config = state.config.clone();
+    match blocking(move || {
+        let rows = {
+            let conn = db.read()?;
+            soh_core::media_placement::repair_plan(&conn, &config.raw)
+        };
+        let applied = soh_core::media_placement::apply_repair(&rows);
+        let done = applied.iter().filter(|row| row.state == "done").count();
+        if let Ok(conn) = db.read() {
+            let _ = soh_core::ops_log::write(
+                &conn,
+                "info",
+                "library",
+                &format!("Placement repair renamed or moved {done} file(s)."),
+                json!({"done": done}),
+                crate::app::now_unix() as f64,
+            );
+        }
+        Ok(json!({"items": applied, "done": done}))
+    })
+    .await
+    {
+        Ok(value) => Json(json!({
+            "ok": true,
+            "applied": true,
+            "items": value["items"],
+            "done": value["done"],
+            "message": "Placement repair finished. Nothing was deleted.",
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
 /// `GET /api/admin/library/unmapped` — files in library folders not tracked
 /// by inventory, import jobs or a reviewed match.
 pub async fn library_unmapped(

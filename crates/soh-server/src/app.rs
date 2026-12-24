@@ -1618,6 +1618,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::admin_routes::rename_apply),
         )
         .route(
+            "/api/admin/library/placement/repair",
+            get(crate::admin_routes::placement_repair_preview)
+                .post(crate::admin_routes::placement_repair_apply),
+        )
+        .route(
             "/api/admin/library/unmapped",
             get(crate::admin_routes::library_unmapped),
         )

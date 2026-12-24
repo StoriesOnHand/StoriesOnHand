@@ -29,6 +29,7 @@ pub mod catalog_tags;
 pub mod community;
 pub mod profiles;
 pub mod naming;
+pub mod media_placement;
 pub mod series_identity;
 pub mod episode_numbering;
 pub mod request_options;

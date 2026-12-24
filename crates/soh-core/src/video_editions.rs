@@ -49,7 +49,7 @@ static LABEL_WORDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 static MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\{edition-([^{}\r\n]{1,100})\}").unwrap());
 
-fn label(key: &str) -> String {
+pub fn label(key: &str) -> String {
     EDITIONS
         .iter()
         .find(|(k, _)| *k == key)
