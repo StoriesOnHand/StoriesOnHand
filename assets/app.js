@@ -820,7 +820,7 @@ async function render() {
   } else if (state.view==='library') {
     await renderLibrary(main,id);
   } else if (state.view==='requests') {
-    main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+(!state.user.admin?'<label class="request-owner-filter">Show<select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter">Requested by<select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<label class="request-owner-filter">Tag<select id="request-tag" aria-label="Filter by tag"><option value="">All tags</option></select></label>'+'<div id="request-results"><p class="subtle">Loading requests…</p></div>';
+    main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+'<div class="request-toolbar" id="request-toolbar">'+(!state.user.admin?'<label class="request-owner-filter"><span>Show</span><select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter"><span>Requested by</span><select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<label class="request-owner-filter"><span>Tag</span><select id="request-tag" aria-label="Filter by tag"><option value="">All tags</option></select></label><span class="request-count" id="request-count" role="status" aria-live="polite"></span></div>'+'<div id="request-results"><p class="subtle">Loading requests…</p></div>';
     await refreshRequests(id);
     await loadRequestTags(id);
   } else if (state.view==='updates') {
@@ -932,11 +932,11 @@ function requestRowActions(item, opened) {
   const retry=item.canManage!==false&&(item.retryImport||['saved','waiting','blocked','failed','paused'].includes(item.state));
   const retryLabel=item.retryImport?'Retry import':item.state==='saved'?'Start request':'Retry search';
   const primary=[
-    retry?`<button class="secondary request-inline" data-start-request="${item.id}">${retryLabel}</button>`:'',
-    canManage('requests.approve')&&item.state==='pending'?`<button class="secondary request-inline" data-request-decision="${item.id}" data-decision="approved">Approve</button><button class="text-button request-inline" data-request-decision="${item.id}" data-decision="declined">Decline</button>`:'',
-    item.canDelete!==false&&item.canManage!==false?`<button class="remove-request request-inline" data-delete-request="${item.id}" data-request-name="${escape(item.title)}" aria-label="Delete request for ${escape(item.title)}">${icon('close')}<span>Delete</span></button>`:''
+    retry?`<button class="primary request-start" data-start-request="${item.id}">${retryLabel}</button>`:'',
+    canManage('requests.approve')&&item.state==='pending'?`<button class="primary request-start" data-request-decision="${item.id}" data-decision="approved">Approve</button><button class="text-button request-inline" data-request-decision="${item.id}" data-decision="declined">Decline</button>`:''
   ].join('');
   const failing=['failed','blocked','retrying','waiting','paused','manual','uncertain'].includes(item.state)||item.retryImport;
+  const remove=item.canDelete!==false&&item.canManage!==false?`<button class="remove-request request-menu-danger" data-delete-request="${item.id}" data-request-name="${escape(item.title)}" aria-label="Delete request for ${escape(item.title)}">${icon('close')}<span>Delete request</span></button>`:'';
   const secondary=[
     item.canManage!==false&&failing?`<button class="text-button" data-request-remediate="${item.id}" data-remediate-action="retry">Retry now</button><button class="text-button" data-request-remediate="${item.id}" data-remediate-action="search">Manual search</button>`:'',
     item.canOpenFiles!==false&&item.canManage!==false&&['available','partial'].includes(item.state)?`<button class="text-button" data-request-files="${item.id}">Open files</button>`:'',
@@ -944,10 +944,43 @@ function requestRowActions(item, opened) {
     item.canManage!==false&&['movie','tv','anime'].includes(item.kind)?`<button class="text-button" data-request-options="${item.catalogId||item.catalog_id||''}" data-request-identity="${item.id}">Request options</button>`:'',
     item.canManage!==false&&failing?`<button class="text-button" data-request-remediate="${item.id}" data-remediate-action="remove-blocklist">Remove &amp; blocklist</button>`:'',
     item.canManage!==false?`<button class="text-button" data-edit-request-tags="${item.id}">Tags</button>`:'',
-    !(item.canDelete!==false&&item.canManage!==false)?`<button class="text-button" data-title="${item.catalogId}">View title</button>`:''
+    !(item.canDelete!==false&&item.canManage!==false)?`<button class="text-button" data-title="${item.catalogId}">View title</button>`:'',
+    remove
   ].join('');
   const menu=secondary?`<details class="request-menu" data-request-menu="${key}" ${opened.has(key)?'open':''}><summary>More</summary><div>${secondary}</div></details>`:'';
-  return `<div class="request-actions"><span class="status request-status" data-tone="${requestTone(item.state)}">${escape(requestStates[item.state]||item.state)}</span>${primary?`<div class="request-primary-actions">${primary}</div>`:''}${menu}</div>`;
+  return `<div class="request-actions"><span class="status request-status" data-tone="${requestTone(item.state)}">${escape(requestStates[item.state]||item.state)}</span><div class="request-action-row">${primary?`<div class="request-primary-actions">${primary}</div>`:''}${menu}</div></div>`;
+}
+function requestCollectionCard(group){
+  const poster=group.cover?`<img class="request-cover" src="${escape(group.cover)}" alt="" loading="lazy">`:`<div class="request-cover request-cover-empty" aria-hidden="true">${icon(group.kind||'movie')}</div>`;
+  const meta=[labels[group.kind]||'', 'Collection'];
+  if(state.user.admin&&group.owner)meta.push('Requested by '+group.owner);
+  const approve=canManage('requests.approve')&&group.state==='pending'?`<button class="primary request-start" data-group-decision="${group.id}" data-decision="approved">Approve</button><button class="text-button request-inline" data-group-decision="${group.id}" data-decision="declined">Decline</button>`:'';
+  const menuEntries=[
+    `<button class="text-button" data-view-collection="${group.id}">View titles</button>`,
+    group.canDelete!==false?`<button class="remove-request request-menu-danger" data-delete-collection="${group.id}">${icon('close')}<span>Delete collection request</span></button>`:''
+  ].join('');
+  return `<article class="request-row">${poster}<div class="request-copy"><h3>${escape(group.title)}</h3><p class="request-meta">${escape(meta.filter(Boolean).join(' · '))}</p>${group.message?`<small class="request-message">${escape(group.message)}</small>`:''}${requestTimestamp(group.created_at)}</div><div class="request-actions"><span class="status request-status" data-tone="${requestTone(group.state)}">${escape(requestStates[group.state]||group.state)}</span><div class="request-action-row">${approve?`<div class="request-primary-actions">${approve}</div>`:''}<details class="request-menu"><summary>More</summary><div>${menuEntries}</div></details></div></div></article>`;
+}
+function requestPoster(item){
+  return item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:`<div class="request-cover request-cover-empty" aria-hidden="true">${icon(item.kind||'movie')}</div>`;
+}
+function requestMetaLine(item){
+  const parts=[item.destination||labels[item.kind]||''];
+  if(state.user.admin&&item.owner)parts.push('Requested by '+item.owner);
+  const quality=item.variant?(item.variant==='4k'?'4K':'HD'):'';
+  const chips=(quality?`<span class="request-chip">${quality}</span>`:'')+(item.editionName?`<span class="request-chip">${escape(item.editionName)}</span>`:'');
+  return `<p class="request-meta">${escape(parts.filter(Boolean).join(' · '))}${chips}</p>`;
+}
+function requestStatusCopy(item){
+  const message=item.message||'';
+  // Status is already carried by the pill and the action button; drop the
+  // redundant "Not started yet. Use Start request to begin." instruction line.
+  if(item.state==='saved'&&/^Not started yet/i.test(message))return '';
+  return message;
+}
+function requestCard(item, opened){
+  const message=requestStatusCopy(item);
+  return `<article class="request-row${item.transfers?.length?' has-transfers':''}">${requestPoster(item)}<div class="request-copy"><h3>${escape(item.title)}</h3>${requestMetaLine(item)}${(item.tags||[]).length?`<span class="request-tags">${item.tags.map(tag=>`<span class="tag-chip">${escape(tag)}</span>`).join('')}</span>`:''}${message?`<small class="request-message">${escape(message)}</small>`:''}${releaseLine(item.release)}${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?.length?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${Number(item.progress)>0&&!['available','saved','pending','declined'].includes(item.state)?`<div class="request-transfer"><small>${Math.round(Number(item.progress))}% complete</small><progress max="100" value="${Math.round(Number(item.progress))}" aria-label="Request progress"></progress></div>`:''}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`;
 }
 function renderTransferBar(transfer) {
   const percent=Math.min(100,Math.max(0,Math.round(Number(transfer.percent)||0)));
@@ -981,8 +1014,11 @@ async function refreshRequests(id) {
     const opened=new Set([...document.querySelectorAll('#request-results .request-menu[open]')].map(menu=>menu.dataset.requestMenu));
     const activeItems=result.items.filter(item=>item.transfers?.length);
     const orderedItems=activeItems.length ? [...activeItems,...result.items.filter(item=>!item.transfers?.length)] : result.items;
-    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>`<article class="request-row${item.transfers?.length?' has-transfers':''}">${item.cover?`<img class="request-cover" src="${escape(item.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(item.title)}${item.variant?' · '+(item.variant==='4k'?'4K':'HD'):''}${item.editionName?' · '+escape(item.editionName):''}</h3>${(item.tags||[]).length?`<span class="request-tags">${item.tags.map(tag=>`<span class="tag-chip">${escape(tag)}</span>`).join('')}</span>`:''}<p>${escape(item.destination||labels[item.kind])}${state.user.admin&&item.owner?' · Requested by '+escape(item.owner):''}</p><small>${escape(item.message||'')}</small>${releaseLine(item.release)}${item.seasonSelection?`<small class="request-season-scope">${item.seasonSelection.mode==='all'?'All seasons'+(item.seasonSelection.includeSpecials?' + specials':''):'Seasons '+item.seasonSelection.seasons.map(n=>n===0?'Specials':n).join(', ')+(item.seasonSelection.futureSeasons?' + future seasons':'')}</small>`:''}${item.chapterRanges?.length?`<small>Chapters ${escape(item.chapterRanges.map(([first,last])=>first===last?String(first):first+'–'+last).join(', '))}</small>`:''}${requestTimestamp(item.requested_at||item.created_at)}${Number(item.progress)>0&&!['available','saved','pending','declined'].includes(item.state)?`<div class="request-transfer"><small>${Math.round(Number(item.progress))}% complete</small><progress max="100" value="${Math.round(Number(item.progress))}" aria-label="Request progress"></progress></div>`:''}${requestTransfer(item)}</div>${requestRowActions(item,opened)}</article>`).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
-    if(state.requestCollections.length){if(!result.items.length)$('#request-results').innerHTML='';$('#request-results').insertAdjacentHTML('afterbegin','<div class="request-list collection-request-list">'+state.requestCollections.map(group=>`<article class="request-row">${group.cover?`<img class="request-cover" src="${escape(group.cover)}" alt="">`:'<div class="request-cover"></div>'}<div class="request-copy"><h3>${escape(group.title)}</h3><p>${labels[group.kind]} · Collection${state.user.admin&&group.owner?' · Requested by '+escape(group.owner):''}</p><small>${escape(group.message)}</small>${requestTimestamp(group.created_at)}</div><div class="request-actions"><span class="status ${group.state==='available'?'ready':''}">${requestStates[group.state]||group.state}</span><div>${canManage('requests.approve')&&group.state==='pending'?`<button class="secondary" data-group-decision="${group.id}" data-decision="approved">Approve pending</button><button class="text-button" data-group-decision="${group.id}" data-decision="declined">Decline pending</button>`:''}<button class="text-button" data-view-collection="${group.id}">View titles</button>${group.canDelete!==false?`<button class="remove-request" data-delete-collection="${group.id}">${icon('close')}Delete</button>`:''}</div></div></article>`).join('')+'</div>');}
+    $('#request-results').innerHTML=result.items.length?`<div class="request-list">${orderedItems.map(item=>requestCard(item,opened)).join('')}</div>`:`<div class="empty">${icon('requests')}<h2>Nothing requested yet</h2><p>Find a movie, show, or book and choose Request.</p><button class="primary" data-nav="search">Find something</button></div>`;
+    const totalCount=(Number.isInteger(result.total)?result.total:result.items.length)+(state.requestCollections.length||0);
+    const countNode=$('#request-count');
+    if(countNode)countNode.textContent=totalCount?`${totalCount.toLocaleString()} ${totalCount===1?'request':'requests'}${state.kind!=='all'?' in '+labels[state.kind]:''}`:'No requests yet';
+    if(state.requestCollections.length){if(!result.items.length)$('#request-results').innerHTML='';$('#request-results').insertAdjacentHTML('afterbegin','<div class="request-list collection-request-list">'+state.requestCollections.map(group=>requestCollectionCard(group)).join('')+'</div>');}
     if(focusPrimary){
       [...document.querySelectorAll('#request-results .request-primary-actions button')].find(node=>JSON.stringify(node.dataset)===focusPrimary)?.focus({preventScroll:true});
     }else if(focusAction){
@@ -3253,9 +3289,18 @@ document.addEventListener('click',async event=>{
 
 /* ---------------- Release dates ---------------- */
 const releaseWindowLabels = {announced:'Announced', cinema:'Theatrical or home release', home:'Digital or physical release', override:'Per-title override', air:'Air date', book:'Publication date'};
+function formatReleaseText(text){
+  // One date style across the card: ISO "YYYY-MM-DD" becomes "Nov 16, 1990" so
+  // the release line matches the "Requested Dec 23, 2026" timestamp format.
+  return String(text||'').replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,(whole,y,m,d)=>{
+    const date=new Date(Date.UTC(Number(y),Number(m)-1,Number(d)));
+    if(Number.isNaN(date.getTime()))return whole;
+    return new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}).format(date);
+  });
+}
 function releaseLine(release) {
   if (!release) return '';
-  const text = release.summary || '';
+  const text = formatReleaseText(release.summary || '');
   if (!text) return '';
   const cls = release.state === 'unreleased' || release.state === 'unknown' ? ' release-pending' : '';
   return `<small class="request-release${cls}">${escape(text)}</small>`;
