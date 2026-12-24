@@ -172,6 +172,12 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
     align-items: center;
     min-height: 44px;
   }
+  /* The 44px row ⋯ button must fit inside the actions cell at 320px. */
+  html body.hybrid #main .hx-table :is(td, th).hx-col-actions {
+    width: 52px;
+    padding-left: 0;
+    padding-right: 4px;
+  }
   html body.hybrid #main details > summary { display: flex; align-items: center; min-height: 44px; }
   html body.hybrid #main table summary,
   html body.hybrid #main .hx-row-more > summary {
