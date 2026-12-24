@@ -42,7 +42,14 @@
       <span class="cine-agenda-copy"><strong>${escape(entry.title)}</strong><small>${escape(secondary || labels[entry.kind] || '')}</small></span>${pill(kind, label)}</button>`;
   }
   function calendarChip(entry) {
-    return `<button type="button" class="cal-chip cal-chip-${escape(entry.state || 'released')}" data-title="${Number(entry.catalogId)}" title="${escape(entry.title)} · ${escape(statusPill[entry.state]?.[1] || entry.state || '')} · ${escape(entry.date || '')}"><span class="cal-chip-dot" aria-hidden="true"></span><span class="cal-chip-text">${escape(entry.title)}</span></button>`;
+    const cls = `cal-chip cal-chip-${escape(entry.state || 'released')}`;
+    const title = `${escape(entry.title)} · ${escape(statusPill[entry.state]?.[1] || entry.state || '')} · ${escape(entry.date || '')}`;
+    const inner = `<span class="cal-chip-dot" aria-hidden="true"></span><span class="cal-chip-text">${escape(entry.title)}</span>`;
+    /* Phones/tablets: the day cell is the tap target (>=44 px tall) and the
+       agenda below lists the day's titles, so the tiny grid chips are
+       indicators only — not sub-44 px buttons. */
+    if (window.matchMedia('(max-width: 900px)').matches) return `<span class="${cls}" title="${title}">${inner}</span>`;
+    return `<button type="button" class="${cls}" data-title="${Number(entry.catalogId)}" title="${title}">${inner}</button>`;
   }
   async function calendarView(main, id) {
     ui.calendarStart = ui.calendarStart || today();
