@@ -136,7 +136,7 @@ pub async fn search(
 
 /// Extract a provider + ID from explicit `type`/`provider` + `id` keys or from
 /// any provider-named key such as `{"isbn": "..."}` / `?imdbId=...`.
-fn lookup_params(body: &Value, query: &HashMap<String, String>) -> Option<(String, String)> {
+pub(crate) fn lookup_params(body: &Value, query: &HashMap<String, String>) -> Option<(String, String)> {
     let body_get = |key: &str| {
         body.get(key)
             .and_then(Value::as_str)
@@ -191,7 +191,7 @@ fn lookup_params(body: &Value, query: &HashMap<String, String>) -> Option<(Strin
     None
 }
 
-async fn typed_lookup(
+pub(crate) async fn typed_lookup(
     state: &Arc<AppState>,
     user_id: i64,
     provider: &str,

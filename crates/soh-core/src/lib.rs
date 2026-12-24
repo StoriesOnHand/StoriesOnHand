@@ -59,6 +59,7 @@ pub mod book_annotations;
 pub mod library;
 pub mod catalog;
 pub mod catalog_store;
+pub mod search;
 pub mod discover;
 pub mod library_setup;
 pub mod migration;

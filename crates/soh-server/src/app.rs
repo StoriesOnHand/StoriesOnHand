@@ -51,6 +51,7 @@ pub struct AppState {
     pub audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
     pub plex_pins: tokio::sync::Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
     pub oidc_flows: tokio::sync::Mutex<std::collections::HashMap<String, crate::oidc_routes::OidcFlow>>,
+    pub search_sessions: tokio::sync::Mutex<std::collections::HashMap<String, crate::search_routes::SearchSession>>,
     pub restart_notify: Arc<tokio::sync::Notify>,
     owner_override: std::sync::RwLock<soh_core::config::Owner>,
     setup_required_flag: std::sync::atomic::AtomicBool,
@@ -116,6 +117,7 @@ impl AppState {
             audience_transport,
             plex_pins: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             oidc_flows: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            search_sessions: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             restart_notify: Arc::new(tokio::sync::Notify::new()),
             owner_override: std::sync::RwLock::new(owner_override),
             setup_required_flag,
@@ -219,7 +221,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/instance",
             get(crate::admin_routes::get_instance).post(crate::admin_routes::save_instance),
         )
-        .route("/api/search", get(crate::catalog_routes::search))
+        .route("/api/search", get(crate::search_routes::search))
         .route(
             "/api/search/id",
             get(crate::catalog_routes::typed_search)

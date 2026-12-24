@@ -65,7 +65,7 @@ function cancelSearch() {
   clearTimeout(searchTimer);
   searchController?.abort();
   searchController=null;
-  $('#search-form').removeAttribute('aria-busy');
+  $('#search-form')?.removeAttribute('aria-busy');
 }
 
 async function api(path, options = {}) {
@@ -147,6 +147,7 @@ function updateLabel(info=state.updateInfo) {
 }
 function paintUpdateStatus() {
   const button=$('#app-release'),info=state.updateInfo;
+  if(!button)return; /* the version chip lives in the account menu and Settings now */
   button.dataset.updateStatus=info?.status||'unknown';button.dataset.updateSeverity=info?.severity||'';
   button.title=appVersionText()+' · '+updateLabel(info);button.setAttribute('aria-label',button.title+'. Open version and updates');
 }
@@ -219,7 +220,15 @@ function showApp() {
   window.dispatchEvent(new CustomEvent('storiesonhand:account-changed'));
   loadAppVersion();
   checkUpdates();
-  $('#account-button').textContent = state.user.name.slice(0,1).toUpperCase();
+  const accountButton=$('#account-button');
+  if(accountButton){
+    const initial=state.user.name.slice(0,1).toUpperCase();
+    const avatar=accountButton.querySelector('.account-avatar'),nameField=accountButton.querySelector('[data-account-name]');
+    if(avatar)avatar.textContent=initial;else accountButton.textContent=initial;
+    if(nameField){nameField.textContent=state.user.name;nameField.hidden=false;}
+    accountButton.setAttribute('aria-label','Account menu for '+state.user.name);
+    accountButton.title=state.user.name;
+  }
   $('#account-menu').innerHTML=`<div class="account-menu-identity" role="presentation"><strong>${escape(state.user.name)}</strong><small>${state.user.admin?'Administrator':'Member'}</small></div><button type="button" role="menuitem" data-account-action="settings">${icon('settings')}Settings</button>${state.user.admin?`<button type="button" role="menuitem" data-account-action="admin">${icon('shield')}Admin settings</button>`:''}<button type="button" role="menuitem" data-account-action="requests">${icon('requests')}My requests</button><button type="button" role="menuitem" data-account-action="notifications">${icon('requests')}Notifications <span id="notification-count" class="notification-count" hidden></span></button><div class="account-menu-divider" role="separator"></div><button type="button" role="menuitem" data-account-action="logout" class="account-signout">Sign out</button>`;
   $('#account-menu').insertAdjacentHTML('beforeend',`<button type="button" class="account-menu-release" data-account-action="updates" data-app-version>${escape(appVersionText())}</button>`);
   if(typeof OfflineAudioUI!=='undefined')OfflineAudioUI.menu();
@@ -312,8 +321,9 @@ function navigate(view, options = {}) {
   if (state.view==='charts') url+='?kind='+state.kind+'&region='+encodeURIComponent(state.region);
   if (options.replace) history.replaceState(null,'',url);
   else if (options.push !== false) history.pushState(null,'',url);
-  if (!options.keepSearchInput) $('#search-input').value = state.query;
-  $('#search-clear').hidden = !$('#search-input').value;
+  const inlineSearchField=$('#search-input'),inlineSearchClear=$('#search-clear');
+  if (inlineSearchField && !options.keepSearchInput) inlineSearchField.value = state.query;
+  if (inlineSearchClear) inlineSearchClear.hidden = !(inlineSearchField ? inlineSearchField.value : state.query);
   renderNavigation();
   render();
   window.scrollTo({top:0,behavior:'instant'});
@@ -685,13 +695,15 @@ async function render() {
     main.innerHTML=intro('Top 50 · '+(labels[state.kind]||'Movies'),'Community charts, with clear sources and rankings.')+chips(state.kind,'chart')+`<div class="charts-controls"><label>Country of origin<select id="chart-region" aria-label="Country of origin"><option value="world">Worldwide</option></select></label><button class="text-button" data-nav="${state.kind}">Back to ${labels[state.kind]}</button></div><p id="chart-source" class="chart-source" role="status">Loading the chart…</p><div class="grid" id="results">${skeleton(12)}</div><div id="chart-footer" class="browse-footer"></div>`;
     await loadChart(id);
   } else if (state.view==='search') {
-    main.innerHTML = intro('Search','Find a title, author or series. Results update as you type.') + (availableKinds().some(kind=>['movie','tv','anime'].includes(kind))?'<a class="free-discover-link" href="/explore" data-nav="explore">Explore video filters</a>':'') + (hasReading()&&state.nativeReadingSources?.length?'<button class="secondary" type="button" data-native-series-link>Add a series link</button>':'') + chips(state.kind) + '<p id="search-status" class="search-status" role="status" aria-live="polite"></p><div id="provider-status"></div>' + `<div class="grid" id="results" aria-busy="${state.query.length>=2}">${state.query.length>=2?skeleton(12):''}</div>` + '<form id="external-id-form" class="external-id-form"><label>Add by external ID<select name="provider" aria-label="External ID provider"><option value="isbn">ISBN</option><option value="asin">ASIN</option><option value="goodreads">Goodreads</option><option value="tmdb">TMDb</option><option value="imdb">IMDb</option><option value="tvdb">TVDb</option><option value="anilist">AniList</option><option value="musicbrainz">MusicBrainz</option></select><input name="externalId" placeholder="e.g. isbn:9780140328721 or tmdb:603" maxlength="160" autocomplete="off"></label><button class="secondary" type="submit">Look up</button><p id="external-id-status" class="subtle" role="status" aria-live="polite"></p></form><div class="grid" id="external-id-results"></div>';
+    if (window.SohSearchPage) { await SohSearchPage.mount(main, id); }
+    else {
+    main.innerHTML = intro('Search','Find a title, author or series. Open the search overlay with Ctrl-K (⌘K) or the search icon; the filters below refine the results.') + `<p class="search-refine"><button class="secondary" type="button" data-open-search>${icon('search')}Search everything</button></p>` + (availableKinds().some(kind=>['movie','tv','anime'].includes(kind))?'<a class="free-discover-link" href="/explore" data-nav="explore">Explore video filters</a>':'') + (hasReading()&&state.nativeReadingSources?.length?'<button class="secondary" type="button" data-native-series-link>Add a series link</button>':'') + chips(state.kind) + '<p id="search-status" class="search-status" role="status" aria-live="polite"></p><div id="provider-status"></div>' + `<div class="grid" id="results" aria-busy="${state.query.length>=2}">${state.query.length>=2?skeleton(12):''}</div>` + '<form id="external-id-form" class="external-id-form"><label>Add by external ID<select name="provider" aria-label="External ID provider"><option value="isbn">ISBN</option><option value="asin">ASIN</option><option value="goodreads">Goodreads</option><option value="tmdb">TMDb</option><option value="imdb">IMDb</option><option value="tvdb">TVDb</option><option value="anilist">AniList</option><option value="musicbrainz">MusicBrainz</option></select><input name="externalId" placeholder="e.g. isbn:9780140328721 or tmdb:603" maxlength="160" autocomplete="off"></label><button class="secondary" type="submit">Look up</button><p id="external-id-status" class="subtle" role="status" aria-live="polite"></p></form><div class="grid" id="external-id-results"></div>';
     if (state.query.length < 2) {
-      $('#results').outerHTML = `<div id="results" class="empty">${icon('search')}<h2>${state.query?'Keep typing':'What are you looking for?'}</h2><p>Enter at least two letters. No need to press Enter.</p></div>`;
-      $('#search-input').focus(); return;
+      $('#results').outerHTML = `<div id="results" class="empty">${icon('search')}<h2>${state.query?'Keep typing':'What are you looking for?'}</h2><p>Open the search overlay (Ctrl-K) and type at least two letters — results appear as you type.</p></div>`;
+      $('#search-input')?.focus({preventScroll:true}); return;
     }
     const controller = new AbortController();searchController=controller;
-    $('#search-form').setAttribute('aria-busy','true');
+    $('#search-form')?.setAttribute('aria-busy','true');
     $('#search-status').textContent='Searching for “'+state.query+'”…';
     let revision=null, signature='', shown=0, providers=[];
     try {
@@ -722,6 +734,7 @@ async function render() {
       }while(id===state.renderId&&!controller.signal.aborted);
     } catch(error) { if (id===state.renderId&&error.name!=='AbortError'){ $('#results').setAttribute('aria-busy','false');$('#search-status').textContent=shown?'Some sources did not finish. Your results are ready to use.':'Search could not finish.';if(!shown)sectionError($('#results'),error); } }
     finally { if(searchController===controller){searchController=null;$('#search-form').removeAttribute('aria-busy');} }
+    }
   } else if(['watchlist','issues','activity','blocklist'].includes(state.view)){
     await communityPage(main,id);
   } else if (state.view==='library') {
@@ -2613,18 +2626,29 @@ $('#login-form').addEventListener('submit',async event=>{
   finally { button.disabled=false; }
 });
 function searchAsTyped() {
-  const query=$('#search-input').value.trim();
+  const field=$('#search-input');
+  const query=(field?field.value:state.query).trim();
   navigate('search',{query,kind:state.view==='search'?state.kind:'all',replace:state.view==='search',keepSearchInput:true});
 }
-$('#search-input').addEventListener('input',event=>{
-  cancelSearch();$('#search-clear').hidden=!event.target.value;
-  if(state.view==='search')++state.renderId;
-  if(event.isComposing)return;
-  searchTimer=setTimeout(searchAsTyped,event.target.value.trim().length<2?0:300);
+(() => {
+  const field=$('#search-input'),form=$('#search-form'),clear=$('#search-clear');
+  if(!field)return; // the inline field is gone: the search overlay owns typing
+  field.addEventListener('input',event=>{
+    cancelSearch();if(clear)clear.hidden=!event.target.value;
+    if(state.view==='search')++state.renderId;
+    if(event.isComposing)return;
+    searchTimer=setTimeout(searchAsTyped,event.target.value.trim().length<2?0:300);
+  });
+  field.addEventListener('compositionstart',cancelSearch);
+  field.addEventListener('compositionend',()=>{cancelSearch();searchTimer=setTimeout(searchAsTyped,300);});
+  form?.addEventListener('submit',event=>{event.preventDefault();searchAsTyped();});
+  clear?.addEventListener('click',()=>{field.value='';searchAsTyped();field.focus();});
+})();
+document.addEventListener('click',event=>{
+  if(!event.target.closest('[data-open-search]'))return;
+  event.preventDefault();
+  if(window.SOHSearchOverlay)window.SOHSearchOverlay.open(state.query||'');
 });
-$('#search-input').addEventListener('compositionstart',cancelSearch);
-$('#search-input').addEventListener('compositionend',()=>{cancelSearch();searchTimer=setTimeout(searchAsTyped,300);});
-$('#search-form').addEventListener('submit',event=>{event.preventDefault();searchAsTyped();});
 document.addEventListener('submit',async event=>{
   if(event.target.id!=='external-id-form')return;
   event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]'),status=$('#external-id-status'),results=$('#external-id-results');
@@ -2641,7 +2665,6 @@ document.addEventListener('submit',async event=>{
   }catch(error){status.textContent=error.message||'Lookup failed.';}
   finally{button.disabled=false;}
 });
-$('#search-clear').addEventListener('click',()=>{$('#search-input').value='';searchAsTyped();$('#search-input').focus();});
 function closeAccountMenu(focus=false){$('#account-menu').hidden=true;$('#account-button').setAttribute('aria-expanded','false');if(focus)$('#account-button').focus();}
 function openAccountMenu(focus=false){$('#account-menu').hidden=false;$('#account-button').setAttribute('aria-expanded','true');if(focus)$('#account-menu [role=menuitem]')?.focus();}
 $('#account-button').addEventListener('click',()=>{$('#account-menu').hidden?openAccountMenu():closeAccountMenu();});
@@ -2695,7 +2718,6 @@ document.addEventListener('scroll',event=>{if(event.target.matches?.('.card-row'
 window.addEventListener('resize',()=>document.querySelectorAll('.carousel .card-row').forEach(updateCarousel));
 document.addEventListener('keydown',event=>{if(event.target.matches('.carousel .card-row')&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();event.target.scrollBy({left:(event.key==='ArrowLeft'?-1:1)*event.target.clientWidth*.8,behavior:'smooth'});}});
 window.addEventListener('popstate',readLocation);
-document.addEventListener('keydown',event=>{if(event.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&!$('#application').hidden){event.preventDefault();$('#search-input').focus();}});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=$('.settings-menu.open');if(menu){menu.classList.remove('open');const button=menu.querySelector('button');button.setAttribute('aria-expanded','false');button.focus();}}});
 async function initialize(){
   try{

@@ -16,7 +16,7 @@ body.cine #application::before{content:'';position:fixed;inset:0 0 auto 0;height
 body.cine button:focus-visible,body.cine a:focus-visible,body.cine input:focus-visible,body.cine select:focus-visible{outline:2px solid #7dd3fc;outline-offset:3px}
 
 /* ---------- Top utility bar ---------- */
-body.cine .topbar{left:var(--cine-rail);height:var(--cine-top);padding:0 28px;gap:14px;border:0;box-shadow:none;
+body.cine .topbar{height:var(--cine-top);padding:0 28px;gap:14px;border:0;box-shadow:none;
   background:linear-gradient(180deg,rgba(9,10,15,.94),rgba(9,10,15,.72) 70%,rgba(9,10,15,0));backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:left .3s ease}
 body.cine .topbar .brand{display:none}
 .cine-rail-brand{position:absolute;top:14px;left:12px;width:48px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:14px}
@@ -95,9 +95,8 @@ body.cine .sidebar .cine-has-activity::after{content:'';position:absolute;left:3
 .cine-rail-pin{display:flex;align-items:center;gap:14px;min-height:40px;padding:0 14px;margin-top:auto;border-radius:12px;color:#ffffff73;font-size:12px;white-space:nowrap;border-top:1px solid var(--cine-line)}
 .cine-rail-pin:hover{color:#fff;background:var(--cine-glass)}
 .cine-rail-pin .icon{width:18px;height:18px}
-body.cine main{position:relative;z-index:1;margin-left:var(--cine-rail);padding:calc(var(--cine-top) + 18px) clamp(18px,3vw,40px) 64px;transition:margin-left .28s cubic-bezier(.2,.8,.2,1)}
-body.cine.cine-rail-pinned main{margin-left:var(--cine-rail-open)}
-body.cine.cine-rail-pinned .topbar{left:var(--cine-rail-open)}
+body.cine main{position:relative;z-index:1;padding:calc(var(--cine-top) + 18px) clamp(18px,3vw,40px) 64px}
+/* The rail is retired by the full-width top bar (hybrid.css), so nothing offsets for it. */
 body.cine .page-intro h1{font-size:clamp(28px,3.2vw,40px);font-weight:700;letter-spacing:-.03em}
 body.cine .page-intro p{color:var(--cine-text-2)}
 

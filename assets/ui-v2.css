@@ -1439,7 +1439,7 @@ body.cine .demo-banner { background: #14161a; border-bottom: 1px solid rgba(255,
     pointer-events: none;
   }
   body.cine #cine-queue { gap: 6px; padding: 0 10px; }
-  body.cine #cine-queue .cine-queue-label { display: inline !important; font-size: 11.5px; white-space: nowrap; }
+  /* Phone bar stays a compact icon + count dot; the label is hidden by hybrid.css. */
   body.cine .mobile-nav a, body.cine .mobile-nav button {
     display: flex;
     flex-direction: column;
