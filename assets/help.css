@@ -26,3 +26,6 @@
 .help-site-header{align-items:center;flex-wrap:wrap}.help-site-footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px}.help-site-footer>span{max-width:80ch}.help-site-header .soh-brand-wordmark{min-height:36px}
 
 .help-site{background:radial-gradient(ellipse 65% 420px at 55% 0,#38bdf80c,transparent 80%),#090a0f}
+@media(max-width:760px){
+  .help-article a, #help-dialog .help-content a {display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;max-width:100%;overflow-wrap:anywhere;vertical-align:middle}
+}

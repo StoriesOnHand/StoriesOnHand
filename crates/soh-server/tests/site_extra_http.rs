@@ -220,6 +220,11 @@ async fn help_and_legal_routes_negotiate_html_text_and_downloads() {
             .contains("Stories on Hand help")
     );
 
+    for route in ["/license", "/disclaimer"] {
+        let (status, _, body) = h.request("GET", route, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(String::from_utf8(body).unwrap().contains("min-height:44px"), "{route}");
+    }
     let (_, headers, body) = h.request("GET", "/license?format=text", None).await;
     assert!(
         headers[header::CONTENT_TYPE]

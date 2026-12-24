@@ -309,7 +309,8 @@ html body.hybrid .soh-result-cover {
   display: grid; place-items: center;
 }
 html body.hybrid .soh-result-cover img { width: 100%; height: 100%; object-fit: cover; }
-html body.hybrid .soh-result-cover-fallback { color: var(--hx-ink-2); font-weight: 600; }
+html body.hybrid .soh-result-cover-fallback { color: var(--hx-ink-2); font-weight: 600; display: grid; place-items: center; height: 100%; }
+html body.hybrid .soh-result-cover img + .soh-result-cover-fallback { display: none; }
 html body.hybrid .soh-result-copy { display: grid; gap: 3px; min-width: 0; }
 html body.hybrid .soh-result-copy strong { color: var(--hx-ink); font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html body.hybrid .soh-result-copy small { color: var(--hx-ink-2); font-size: 12px; }
@@ -1010,6 +1011,8 @@ html body.hybrid .hx-detail-footer {
   margin-top: 8px;
 }
 html body.hybrid .hx-detail-footer .detail-sources { display: flex; gap: 8px; flex-wrap: wrap; }
+/* The facts column already lists destination and language. Keep any extra context. */
+html body.hybrid .hx-detail-book .hx-detail-footer:has(> .detail-sources:empty:first-child + .detail-destination:last-child) { display: none; }
 html body.hybrid .hx-detail-footer .detail-sources span {
   font-size: 11.5px;
   color: var(--hx-ink-3);

@@ -2440,7 +2440,7 @@ async function showDetails(identity,nested=false) {
       languageName ? ['Language', languageName] : null,
       (item.sourceBindings||[]).length ? ['Sources', (item.sourceBindings||[]).map(source=>source.name).join(', ')] : null,
     ].filter(Boolean);
-    $('#detail-content').innerHTML = `<article class="detail hx-detail ${item.backdrop?'with-backdrop':''}">
+    $('#detail-content').innerHTML = `<article class="detail hx-detail ${item.kind==='book'?'hx-detail-book':''} ${item.backdrop?'with-backdrop':''}">
       <div class="hx-masthead" aria-hidden="true">${item.backdrop?`<img src="${escape(item.backdrop)}" alt="" referrerpolicy="no-referrer">`:''}<div class="hx-masthead-scrim"></div></div>
       <button class="detail-save" data-watch-title="${identity}" data-watch-enabled="${!result.watchlisted}" aria-label="${result.watchlisted?'Remove from saved titles':'Save for later'}" title="${result.watchlisted?'Saved':'Save for later'}">${result.watchlisted?'✓':icon('book')}</button><button class="close-dialog" data-close aria-label="Close details">${icon('close')}</button>
       <div class="hx-detail-grid">

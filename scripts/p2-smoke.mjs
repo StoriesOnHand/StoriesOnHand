@@ -227,6 +227,36 @@ try {
     );
   }
   await (await import("./p2-views.mjs")).views(page, check);
+  await check('18 failed search cover', async () => {
+    main.innerHTML = SOHSearch.posterMarkup({title:'Spider',cover:'https://fixture.invalid/broken'});
+    const img = main.querySelector('img');
+    img.dispatchEvent(new Event('error'));
+    return [!main.querySelector('img') && main.innerText.trim()==='S',main.innerHTML];
+  });
+  await check('Bulk library canonical route', async () => {
+    api=async()=>({groups:[],moveFolders:[]});
+    history.pushState(null,'',navHref('library-tools'));
+    readLocation();
+    await pause(100);
+    return [location.pathname==='/library-tools' && !!$('#library-tools-root'),location.href,main.innerText.slice(0,60)];
+  });
+  await page.setViewportSize({width:320,height:640});
+  await check('19 help touch links', () => {
+    main.innerHTML='<section class="help-article"><p>See <a href="/">guide</a> here</p></section>';
+    const {width,height}=main.querySelector('a').getBoundingClientRect();
+    return [height>=44&&width>=44,height,width];
+  });
+  await page.setViewportSize({width:1440,height:900});
+  await check('20 book footer follows release', async () => {
+    const item={title:'Test Book',kind:'book',catalogId:901,destination:'Books',description:'Short synopsis.',year:2011};
+    state.cards.set(901,item);
+    state.downloadsEnabled=true;
+    api=async()=>({item,requestLanguage:{language:'English'},release:{status:{state:'released',date:'2011-01-01'}}});
+    await showDetails(901);
+    await pause(300);
+    const gap=$('.hx-detail').getBoundingClientRect().bottom-$('.detail-release').getBoundingClientRect().bottom;
+    return [gap>=0&&gap<=64 && $('.hx-facts').innerText.includes('English') && !$('.detail-destination')?.offsetHeight,gap];
+  });
 } finally {
   await browser.close();
 }

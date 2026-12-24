@@ -254,14 +254,14 @@ struct Harness {
     app: axum::Router,
     db: Db,
     raw: rusqlite::Connection,
-    db_path: PathBuf,
+
     config: Value,
     codec: SessionCodec,
     root: PathBuf,
     _dir: tempfile::TempDir,
 }
 
-fn harness(case: &MediaCase, fixture_base: &str, staging: &std::path::Path) -> Harness {
+fn harness(case: &MediaCase, fixture_base: &str, staging: &std::path::Path, approval: bool) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     std::fs::create_dir_all(&assets).unwrap();
@@ -285,7 +285,7 @@ fn harness(case: &MediaCase, fixture_base: &str, staging: &std::path::Path) -> H
             "INSERT INTO catalog(id,kind,title,provider,provider_id,metadata) VALUES(10,?,?,'fixture','10',?)",
             rusqlite::params![case.kind, case.title, case.metadata.to_string()],
         )?;
-        conn.execute("INSERT INTO request(id,owner_id,catalog_id,variant,edition,created_at) VALUES(1,1,10,'standard','any',strftime('%s','now'))", [])?;
+
         conn.execute(
             "INSERT INTO library_folder(name,path,kind) VALUES(?,?,?)",
             rusqlite::params![case.destination, folder.to_string_lossy().into_owned(), case.folder_kind],
@@ -293,6 +293,13 @@ fn harness(case: &MediaCase, fixture_base: &str, staging: &std::path::Path) -> H
         soh_core::engine::initialize(conn).map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
         soh_core::subtitles::initialize(conn).map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
         soh_core::engine::set_downloads_enabled(conn, true).map_err(|e| soh_core::Error::Invalid(e.to_string()))?;
+        if approval {
+            conn.execute_batch(soh_core::request_policy::SCHEMA)?;
+            conn.execute("INSERT INTO gather_user(id,username,display_name,is_admin,can_request) VALUES(2,'member','Member',0,1)", [])?;
+            conn.execute("INSERT INTO request_policy(scope,settings) VALUES(2,?)", [json!({"approvalRequired":true}).to_string()])?;
+            return Ok(());
+        }
+        conn.execute("INSERT INTO request(id,owner_id,catalog_id,variant,edition,created_at) VALUES(1,1,10,'standard','any',strftime('%s','now'))", [])?;
         conn.execute(
             "INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,state,updated) VALUES(1,10,'title','{}','queued','0')",
             [],
@@ -335,7 +342,7 @@ fn harness(case: &MediaCase, fixture_base: &str, staging: &std::path::Path) -> H
         app: router(AppState::new(config.clone(), api_db, assets)),
         db,
         raw,
-        db_path,
+
         config: config.raw.clone(),
         codec: SessionCodec::new(SECRET),
         root: library,
@@ -353,11 +360,15 @@ impl Harness {
     }
 
     async fn send(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        self.send_as(&self.cookie(), method, uri, body).await
+    }
+
+    async fn send_as(&self, cookie: &str, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
             .header(header::HOST, "stories.example.test")
-            .header(header::COOKIE, self.cookie());
+            .header(header::COOKIE, cookie);
         if body.is_some() {
             builder = builder
                 .header(header::CONTENT_TYPE, "application/json")
@@ -386,6 +397,27 @@ impl Harness {
 }
 
 fn run_chain(case: &MediaCase) {
+    run_flow(case, false);
+}
+
+#[test]
+fn member_approval_to_library_without_manual_start() {
+    for mut case in cases().into_iter().filter(|case| case.video) {
+        if case.kind != "movie" {
+            case.metadata["seasonList"].as_array_mut().unwrap().push(json!({
+                "number": 2, "episodeCount": 1, "airDate": "2020-02-01"
+            }));
+            (case.release_title, case.file_name) = match case.kind {
+                "tv" => ("Example.Show.S02E01.1080p.WEB-DL", "Example.Show.S02E01.1080p.mkv"),
+                "anime" => ("Example.Anime.S02E01.1080p.WEB-DL", "Example.Anime.S02E01.1080p.mkv"),
+                _ => unreachable!(),
+            };
+        }
+        run_flow(&case, true);
+    }
+}
+
+fn run_flow(case: &MediaCase, approval: bool) {
     let temp = tempfile::tempdir().unwrap();
     let staging = temp.path().join("downloads");
     std::fs::create_dir_all(&staging).unwrap();
@@ -396,7 +428,32 @@ fn run_chain(case: &MediaCase) {
         std::fs::write(&source, vec![b'E'; 4096]).unwrap();
     }
     let fixtures = spawn_fixtures(case, source.to_string_lossy().into_owned());
-    let h = harness(case, &fixtures.base, &staging);
+    let h = harness(case, &fixtures.base, &staging, approval);
+    let mut reader = h.cookie();
+    if approval {
+        let mut session = Map::new();
+        session.insert("user_id".into(), json!(2));
+        session.insert("local_session".into(), json!(soh_core::auth::mint_local_session(&h.db, 2).unwrap()));
+        session.insert("csrf".into(), json!("csrf-token"));
+        reader = format!("{COOKIE_NAME}={}", h.codec.encode(&session, now_unix()));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let uri = format!("/api/search?q=example&kind={}&progressive=1&flow=approval-{}", case.kind, case.kind);
+        let (status, search) = runtime.block_on(h.send_as(&reader, "GET", &uri, None));
+        assert_eq!(status, StatusCode::OK, "{search}");
+        assert_eq!(search["items"][0]["catalogId"], 10, "{search}");
+        let mut body = json!({"catalogId":search["items"][0]["catalogId"]});
+        if case.kind != "movie" {
+            body["seasonSelection"] = json!({"seasons":[2], "futureSeasons":false});
+        }
+        let (status, value) = runtime.block_on(h.send_as(&reader, "POST", "/api/requests", Some(body)));
+        assert_eq!(status, StatusCode::CREATED, "{value}");
+        assert_eq!(soh_core::request_policy::state(&h.raw, 1).unwrap(), "pending");
+        let jobs = || h.raw.query_row("SELECT count(*) FROM acquisition_job", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(jobs(), 0);
+        let (status, value) = runtime.block_on(h.send("POST", "/api/admin/requests/1/decision", Some(json!({"decision":"approved"}))));
+        assert_eq!(status, StatusCode::OK, "{value}");
+        assert_eq!(jobs(), 1);
+    }
 
     // Tick the real acquisition engine until the job leaves the download.
     let mut log = Vec::new();
@@ -451,9 +508,25 @@ fn run_chain(case: &MediaCase) {
     // The library API lists the title as available.
     let (status, library) = tokio::runtime::Runtime::new()
         .unwrap()
-        .block_on(h.send("GET", &format!("/api/library?kind={}&per_page=40", case.kind), None));
+        .block_on(h.send_as(&reader, "GET", &format!("/api/library?kind={}&per_page=40", case.kind), None));
     assert_eq!(status, StatusCode::OK, "kind {} library {:?}", case.kind, library);
     let listed = serde_json::to_string(&library).unwrap();
+    if approval {
+        let keys = h.raw.prepare("SELECT unit_key FROM acquisition_job ORDER BY id").unwrap()
+            .query_map([], |row| row.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        let expected = if case.kind == "movie" { vec!["title"] } else { vec!["title", "s02e01"] };
+        assert_eq!(keys, expected);
+        assert!(source.is_file());
+        let item = &library["items"][0];
+        assert_eq!(item["state"], "available", "{listed}");
+        assert_eq!(item["ready"], 1);
+        assert_eq!(item["total"], 1);
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&imported_path).unwrap());
+        if case.kind != "movie" {
+            assert!(files[0].contains("S02E01"));
+        }
+        eprintln!("{} {keys:?} {events:?} {files:?} member available 1/1", case.kind);
+    }
     assert!(
         listed.contains(case.title),
         "kind {}: library did not list title: {}",

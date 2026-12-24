@@ -79,9 +79,15 @@
     return `<span class="soh-status soh-status-${status.key}"><span class="soh-status-dot" aria-hidden="true"></span>${escape(compact ? status.compact : status.label)}</span>`;
   }
 
+  // Capture non-bubbling image failures in both tiles and list results.
+  document.addEventListener('error', ({target}) => {
+    if (target.matches?.('.soh-result-cover > img')) target.remove();
+  }, true);
+
   function posterMarkup(item) {
     const cover = typeof item.cover === 'string' && (/^https:\/\//.test(item.cover) || /^\/api\/catalog\/\d+\/cover$/.test(item.cover)) ? item.cover : '';
-    return `<span class="soh-result-cover">${cover ? `<img src="${escape(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="soh-result-cover-fallback" aria-hidden="true">${escape((item.title || '?').slice(0, 1).toUpperCase())}</span>`}</span>`;
+    const fallback = `<span class="soh-result-cover-fallback" aria-hidden="true">${escape((item.title || '?').slice(0, 1).toUpperCase())}</span>`;
+    return `<span class="soh-result-cover">${cover ? `<img src="${escape(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}${fallback}</span>`;
   }
 
   /* -------------------------------------------------------------- grouping */
