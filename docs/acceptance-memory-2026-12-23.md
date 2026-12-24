@@ -17,9 +17,10 @@ back to 512m with this card, and the operator flagged that 512m is the exact
 ceiling that OOM-killed `soh-server` 8× earlier on 2026-12-23. The repo
 `compose.yaml` and the deployed compose are now both back at `mem_limit: 2g`
 (`cpus: 1`) and committed, so a repo deploy cannot revert it. Design target:
-steady state **84–88 MB** (measured), observed warm-up transient peak **162 MB**
-(custom-format regex compile on an upgrade check), so 2 GiB gives ~12× headroom
-over the observed peak and still leaves room for a large scan/import burst.
+steady state **82–88 MB** idle (30-min isolated soak: 62.6 → 83.9 MB, peak 83.9 MB,
+16 threads constant), warm-up/regex-compile transient peak **162 MB**, and
+**~200–220 MB** during a heavy browser/request burst. 2 GiB gives ~10× headroom
+over the worst observed peak and still leaves room for a large scan/import burst.
 
 ## Symptom
 
@@ -79,7 +80,9 @@ Soak files are in `docs/evidence-t_740df7f3/`.
 | Isolated, d23b881 + arena cap 2 | new, 2 arenas | 11.5 min | 90 → 94 MB | 94 MB | 16 | flat |
 | Isolated, d23b881, no arena cap | new, default | 11.5 min | 138 → 142 MB | 142 MB | 16 | flat |
 | Live after `d23b881` (running `02dc4f1`) | 2 arenas | 25.2 min | 121 → 126 MB | 162 MB warm-up transient | 16–19 | ~0 (plateau) |
-| **Live final `8f251eb` (30 min soak)** | 2 arenas | 30 min | **see `soak-live-final.csv`** | see CSV | 16 | see CSV |
+| **Isolated, current image (2326293), 30 min soak** (`soak-isolated-final.csv`) | 2 arenas | 29.7 min | 62.6 → **83.9 MB** | **83.9 MB** | 16 constant | **+0.12 MB/min** (82.0 at min 3, 83.9 at min 30) |
+| Live `8f251eb` clean window | 2 arenas | 16.0 min | 85.6 → 88.8 MB | 88.8 MB | 16–18 | flat (+0.2 MB/min) |
+| Live during a QA browser burst (`e6c5e0b`, `soak-live-after-redeploy.csv`) | 2 arenas | 30 min across 2 other-card redeploys | 82 → 198 MB | 219 MB under request burst | 16–38 | **+0.02 MB/min** second half, flat 197.8 MB when quiet |
 
 The persistent threads alone removed the climb in isolation; the arena cap
 gives ~50 MB more headroom and a hard bound on fragmentation. smaps after the
