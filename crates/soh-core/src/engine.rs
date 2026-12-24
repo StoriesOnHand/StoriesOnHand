@@ -211,6 +211,19 @@ pub fn enqueue(
     if let Some(policy) = &options.language_policy {
         unit.insert("_language".into(), policy.clone());
     }
+    // The request's persisted season selection must travel with the job:
+    // episodic expansion reads unit._tvScope and otherwise defaults to ALL
+    // seasons, so approving or starting a single-season request queued every
+    // season of the show.
+    if matches!(kind, "tv" | "anime") && !unit.contains_key("_tvScope") {
+        if let Ok(seasons) = crate::seasons::SeasonRequests::new(conn) {
+            if let Some(policy) = seasons.get(request_id).ok().flatten() {
+                if !policy.is_null() {
+                    unit.insert("_tvScope".into(), policy);
+                }
+            }
+        }
+    }
     let unit_text = Value::Object(unit).to_string();
 
     conn.execute_batch("BEGIN IMMEDIATE")

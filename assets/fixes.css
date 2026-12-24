@@ -58,4 +58,58 @@
   body.cine #request-toolbar .request-owner-filter select { min-height: 40px; height: 40px; }
   body.cine #request-results .request-start,
   body.cine #request-results .request-menu > summary { min-height: 44px; }
+
+  /* Top-bar queue button: a real 36px touch target like the search button
+     instead of a 14px dot sliver. */
+  body.cine .topbar #cine-queue {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+
+  /* Request pagination: never break "Previous"/"Next" into two lines. */
+  body.cine #request-results .pagination-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    max-width: 100%;
+  }
+  body.cine #request-results .pagination-controls button,
+  body.cine #request-results .pagination-controls .secondary {
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  body.cine #request-results .pagination-controls select {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 140px;
+  }
+}
+
+.request-clock,
+body.cine #request-results .request-clock { white-space: nowrap; }
+
+/* The request "More" panel flips above its button when it would fall under
+   the bottom navigation (see the toggle listener in app.js). */
+body.cine #request-results .request-menu[data-placement="up"] > div {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+@media (max-width: 760px) {
+  body.cine #request-results .request-row { position: relative; overflow: visible; }
+  body.cine #request-results .request-row:has(.request-menu[open]) { z-index: 6; }
+  body.cine #request-results .request-menu { position: relative; }
+  body.cine #request-results .request-menu[data-placement="up"] > div {
+    position: absolute;
+    top: auto;
+    bottom: calc(100% + 6px);
+    right: 0;
+    left: auto;
+    width: max-content;
+    min-width: 190px;
+    max-width: calc(100vw - 32px);
+    z-index: 30;
+  }
 }

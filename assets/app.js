@@ -916,7 +916,11 @@ function requestTimestamp(value){
   if(!value)return '';
   const date=new Date(value);if(Number.isNaN(date.getTime()))return '';
   const label=new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true,timeZoneName:'short'}).format(date);
-  return `<time class="request-timestamp" datetime="${escape(date.toISOString())}">Requested ${escape(label)}</time>`;
+  // Keep the clock and timezone together so a narrow card never wraps "CST"
+  // onto its own line: "Requested Dec 23, 2026, 9:48 PM CST".
+  const match=/^(.*?\d{4}),\s*(.+)$/.exec(label);
+  const body=match?`${escape(match[1])}, <span class="request-clock">${escape(match[2])}</span>`:escape(label);
+  return `<time class="request-timestamp" datetime="${escape(date.toISOString())}">Requested ${body}</time>`;
 }
 function requestPagination(data){
   const page=data.page||1,pages=Number.isInteger(data.totalPages)?Math.max(1,data.totalPages):null,total=Number.isInteger(data.total)?data.total:null;
@@ -924,6 +928,25 @@ function requestPagination(data){
   return page>1||data.hasMore||total!==null?`<nav class="request-pagination" aria-label="${state.view==='library'?'Library':'Request'} pages"><div class="pagination-controls"><button class="secondary" data-request-page="${page-1}" ${page===1?'disabled':''}>Previous</button>${picker}<button class="secondary" data-request-page="${page+1}" ${!data.hasMore?'disabled':''}>Next</button></div>${total!==null?`<p class="subtle pagination-count">${total?'Showing '+((page-1)*data.perPage+1).toLocaleString()+'–'+Math.min(page*data.perPage,total).toLocaleString()+' of '+total.toLocaleString()+' '+(state.view==='requests'?('request'+(total===1?'':'s')+(state.user?.admin&&(state.requestScope||'shared')!=='mine'?' from all users':'')):'entries'):(state.view==='requests'?'No requests':'No entries')}</p>`:''}</nav>`:'';
 }
 document.addEventListener('change',event=>{if(event.target.matches('[data-request-page-select]'))navigate(state.view,{kind:state.kind,page:Number(event.target.value)});});
+// Request card "More" menu: when the row sits low on a phone screen, open the
+// panel upward so its actions stay above the sticky bottom navigation.
+document.addEventListener('toggle',event=>{
+  const menu=event.target;
+  if(!(menu instanceof HTMLDetailsElement)||!menu.matches('.request-menu'))return;
+  if(!menu.open){delete menu.dataset.placement;return;}
+  const summary=menu.querySelector(':scope > summary');
+  const panel=menu.querySelector(':scope > div');
+  if(!summary||!panel)return;
+  menu.dataset.placement='down';
+  const rect=summary.getBoundingClientRect();
+  const panelHeight=panel.getBoundingClientRect().height||panel.scrollHeight||200;
+  const nav=document.querySelector('.mobile-nav');
+  const navStyle=nav?getComputedStyle(nav):null;
+  const navTop=nav&&navStyle&&navStyle.display!=='none'&&navStyle.visibility!=='hidden'?nav.getBoundingClientRect().top:window.innerHeight;
+  const boundary=Math.min(navTop,window.innerHeight);
+  const roomBelow=boundary-rect.bottom;
+  if(roomBelow<panelHeight+16&&rect.top>panelHeight+16)menu.dataset.placement='up';
+},true);
 function requestTransfer(item) {
   return (item.transfers || []).map(renderTransferBar).join('');
 }

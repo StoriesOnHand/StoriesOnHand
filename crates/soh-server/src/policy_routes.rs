@@ -396,6 +396,10 @@ pub async fn decide_request(
     let decision = body.get("decision").and_then(Value::as_str).unwrap_or("").to_string();
     let db = state.db.clone();
     wait(&state, move || {
+        // Keep the decision transaction separate from engine::enqueue: enqueue
+        // opens its own BEGIN IMMEDIATE, so nesting it inside Db::write failed
+        // with "cannot start a transaction within a transaction" and the error
+        // was discarded, leaving an approved request with no acquisition job.
         let outcome = db.write(|conn| {
             let exists: Option<i64> = conn
                 .query_row(
@@ -411,30 +415,41 @@ pub async fn decide_request(
             if let Err(e) = request_policy::decide(conn, &user, identity, &decision) {
                 return Err(Error::Invalid(format!("__RQ:{}:{}", e.status(), e.message())));
             }
-            if decision == "approved" {
-                if let Ok(Some(metadata)) = conn
-                    .query_row(
-                        "SELECT c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id=?",
-                        rusqlite::params![identity],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .optional()
-                {
-                    if let Ok(mut item) = serde_json::from_str::<Value>(&metadata) {
-                        if let Some(obj) = item.as_object_mut() {
-                            obj.insert("catalogId".into(), json!(exists));
-                        }
-                        let _ = soh_core::engine::enqueue(
-                            conn,
-                            identity,
-                            &item,
-                            &soh_core::engine::EnqueueOptions::default(),
-                        );
-                    }
-                }
-            }
             Ok(())
         });
+        let scheduled: Result<(), String> = match &outcome {
+            Ok(()) if decision == "approved" => (|| {
+                let conn = db.lock_writer().map_err(|_| "writer unavailable".to_string())?;
+                let row = conn
+                    .query_row(
+                        "SELECT r.catalog_id, c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id=?",
+                        rusqlite::params![identity],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                let Some((catalog_id, metadata)) = row else { return Ok(()) };
+                let mut item: Value = serde_json::from_str(&metadata).unwrap_or_else(|_| json!({}));
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("catalogId".into(), json!(catalog_id));
+                }
+                soh_core::engine::enqueue(
+                    &conn,
+                    identity,
+                    &item,
+                    &soh_core::engine::EnqueueOptions::default(),
+                )
+                .map(|_| ())
+            })(),
+            _ => Ok(()),
+        };
+        if let Err(error) = scheduled {
+            tracing::warn!(request = identity, %error, "approved request could not be scheduled");
+            return Err(json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The request was saved but could not be queued for download.",
+            ));
+        }
         match outcome {
             Ok(()) => Ok(Json(json!({"message": if decision == "approved" { "Request approved." } else if decision == "declined" { "Request declined." } else { "Request updated." }})).into_response()),
             Err(Error::Invalid(m)) if m.starts_with("__RQ:") => {
