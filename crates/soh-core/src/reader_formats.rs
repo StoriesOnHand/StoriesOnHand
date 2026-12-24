@@ -652,8 +652,7 @@ fn render_body(v: &str) -> String {
     }
     out
 }
-pub fn help_guide(path: &Path) -> Result<HelpGuide, ReaderFormatError> {
-    let source = fs::read_to_string(path).map_err(internal)?;
+fn help_sections(source: &str) -> Result<HelpGuide, ReaderFormatError> {
     if source.len() > 256_000 {
         return Err(unreadable("Packaged help exceeds its size limit"));
     }
@@ -701,6 +700,56 @@ pub fn help_guide(path: &Path) -> Result<HelpGuide, ReaderFormatError> {
         sections,
         revision: digest(&source),
     })
+}
+
+pub fn help_guide(path: &Path) -> Result<HelpGuide, ReaderFormatError> {
+    let source = fs::read_to_string(path).map_err(internal)?;
+    help_sections(&source)
+}
+
+/// Render the packaged help Markdown as a complete, responsive documentation page.
+///
+/// The page keeps the section renderer used by the in-app Help dialog so the
+/// standalone /help route and the dialog never drift apart.
+pub fn help_page(source: &str) -> Result<String, ReaderFormatError> {
+    let guide = help_sections(source)?;
+    let mut intro = String::new();
+    for line in source.lines() {
+        if line.starts_with("## ") {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" {
+            continue;
+        }
+        if !intro.is_empty() {
+            intro.push(' ');
+        }
+        intro.push_str(trimmed);
+    }
+    let intro_html = if intro.is_empty() {
+        String::new()
+    } else {
+        format!("<p>{}</p>", inline(&intro))
+    };
+    let mut toc = String::new();
+    let mut options = String::new();
+    let mut articles = String::new();
+    for section in &guide.sections {
+        let id = html_escape(&section.id);
+        let title = html_escape(&section.title);
+        toc.push_str(&format!(
+            "<a href=\"#{id}\" data-help-toc=\"{id}\">{title}</a>"
+        ));
+        options.push_str(&format!("<option value=\"#{id}\">{title}</option>"));
+        articles.push_str(&format!(
+            "<section class=\"help-article\" id=\"{id}\" data-help-article><h2>{title}</h2>{}</section>",
+            section.html
+        ));
+    }
+    Ok(format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Help · Stories on Hand</title><link rel=\"stylesheet\" href=\"/help-assets/help.css\"><script src=\"/help-assets/help-ui.js?v=2\" defer></script></head><body class=\"help-site\"><a class=\"help-skip\" href=\"#help-topics\">Skip to topics</a><header class=\"help-site-header\"><a href=\"/\" class=\"soh-brand-wordmark\">Stories on Hand</a><nav aria-label=\"Stories on Hand\"><a href=\"/\">Open the app</a><a href=\"/disclaimer\">Responsible use</a><a href=\"/license\">License</a></nav></header><main class=\"help-site-main\" id=\"help-topics\"><div class=\"help-intro\"><p class=\"help-eyebrow\">HELP &amp; DOCUMENTATION</p><h1>Help &amp; documentation</h1>{intro_html}<label for=\"help-page-search\">Search these topics</label><input id=\"help-page-search\" type=\"search\" autocomplete=\"off\" placeholder=\"Folders, language, chapters or a request status\"><p class=\"help-status\" id=\"help-page-status\" role=\"status\" aria-live=\"polite\"></p><select class=\"help-page-topics\" data-help-page-topics aria-label=\"Jump to a topic\"><option value=\"\">Jump to a topic…</option>{options}</select></div><div class=\"help-guide-layout\"><nav class=\"help-toc\" aria-label=\"Topics\">{toc}</nav><div class=\"help-articles\"><p class=\"help-status\" id=\"help-page-empty\" hidden>No matching topics. Try folders, language, chapters or a request status.</p>{articles}</div></div></main><footer class=\"help-site-footer\"><span>Stories on Hand help guide. Only access and copy material you are authorized to use.</span><a href=\"/help/guide.md\">Download the guide as Markdown</a><a href=\"/disclaimer\">Responsible use</a><a href=\"/license\">License</a></footer></body></html>"
+    ))
 }
 
 pub fn allowed_public_url(value: &str, hosts: &[&str]) -> bool {
@@ -826,6 +875,22 @@ mod tests {
     use serde_json::json;
     use std::io::Write;
     use tempfile::tempdir;
+
+    #[test]
+    fn packaged_help_page_renders_markdown_structure() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/HELP.md");
+        let source = fs::read_to_string(path).unwrap();
+        let page = help_page(&source).unwrap();
+        assert!(page.contains("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"));
+        assert!(page.contains("<ul><li>"));
+        assert!(page.contains("<a href=\"/help#sign-in\">Sign in</a>"));
+        assert!(page.contains("data-help-article"));
+        assert!(page.contains("id=\"getting-started\""));
+        assert!(!page.contains("**"), "raw markdown bold leaked");
+        assert!(!page.contains("\n- "), "raw markdown bullets leaked");
+        assert!(!page.contains("]("), "raw markdown links leaked");
+        assert!(!page.contains("<p>- "), "bullets collapsed into paragraphs");
+    }
 
     #[test]
     fn cbl_json_and_xml_are_bounded() {

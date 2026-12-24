@@ -65,7 +65,7 @@
     const link=event.target.closest('a');if(link&&article.contains(link)&&link.getAttribute('href')?.startsWith('/help#')){event.preventDefault();select(link.hash.slice(1));article.querySelector('h3')?.focus({preventScroll:true});}
   });
   search.addEventListener('input',results);
-  picker.addEventListener('change',()=>{select(picker.value);article.querySelector('h3')?.focus({preventScroll:true});});
+  picker.addEventListener('change',()=>{if(!picker.value)return;select(picker.value.replace(/^#/,'')||picker.value);article.querySelector('h3')?.focus({preventScroll:true});});
   dialog.addEventListener('keydown',event=>event.stopPropagation());
   dialog.addEventListener('close',()=>{opener?.setAttribute('aria-expanded','false');const target=returnTo?.isConnected&&returnTo.getClientRects().length?returnTo:document.querySelector('#detail-dialog[open] #detail-more-toggle')||opener;target?.focus({preventScroll:true});});
 })();

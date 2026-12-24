@@ -129,48 +129,19 @@ fn html_escape(value: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn markdown_help(source: &str) -> String {
-    let mut sections = String::new();
-    let mut current = None::<String>;
-    let mut body = Vec::new();
-    let flush = |current: &mut Option<String>, body: &mut Vec<String>, out: &mut String| {
-        if let Some(title) = current.take() {
-            let id = title
-                .to_ascii_lowercase()
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                .collect::<String>();
-            let id = id.trim_matches('-').replace("--", "-");
-            out.push_str(&format!(
-                "<section class=\"help-article\" id=\"{}\"><h2>{}</h2><p>{}</p></section>",
-                html_escape(&id),
-                html_escape(&title),
-                html_escape(&body.join(" "))
-            ));
-            body.clear();
-        }
-    };
-    for line in source.lines() {
-        if let Some(title) = line.strip_prefix("## ") {
-            flush(&mut current, &mut body, &mut sections);
-            current = Some(title.to_string());
-        } else if current.is_some() && !line.trim().is_empty() {
-            body.push(line.trim().to_string());
-        }
-    }
-    flush(&mut current, &mut body, &mut sections);
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Help · Stories on Hand</title><link rel=\"stylesheet\" href=\"/help-assets/help.css\"><script src=\"/help-assets/help-ui.js\" defer></script></head><body class=\"help-site\"><main><h1>Help & documentation</h1>{sections}</main></body></html>"
-    )
+fn render_help(source: &str) -> Option<String> {
+    soh_core::reader_formats::help_page(source).ok()
 }
 
 pub async fn help(State(state): State<Arc<AppState>>) -> Response {
-    match tokio::fs::read_to_string(state.assets_dir.join("HELP.md")).await {
-        Ok(source) => response(
-            StatusCode::OK,
-            "text/html; charset=utf-8",
-            markdown_help(&source),
-        ),
+    let installed = state.config.data_dir.join("HELP.md");
+    let packaged = state.assets_dir.join("HELP.md");
+    let path = if installed.is_file() { installed } else { packaged };
+    match tokio::fs::read_to_string(&path).await {
+        Ok(source) => match render_help(&source) {
+            Some(page) => response(StatusCode::OK, "text/html; charset=utf-8", page),
+            None => json_error(StatusCode::NOT_FOUND, GENERIC),
+        },
         Err(_) => json_error(StatusCode::NOT_FOUND, GENERIC),
     }
 }

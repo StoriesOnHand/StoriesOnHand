@@ -49,7 +49,7 @@ fn harness(user_directory: bool) -> Harness {
     std::fs::write(assets.join("help-ui.js"), "console.log('help')").unwrap();
     std::fs::write(
         assets.join("HELP.md"),
-        "# Stories on Hand help\n\n## Getting started\n\nWelcome to Stories on Hand.\n",
+        "# Stories on Hand help\n\nRead the guide. Start with [Getting started](#getting-started).\n\n## Getting started\n\nWelcome to Stories on Hand.\n\n- First **bullet** with `code`.\n- Second bullet.\n\n1. First step.\n2. Second step.\n",
     )
     .unwrap();
     std::fs::write(assets.join("LICENSE"), "GNU AFFERO GENERAL PUBLIC LICENSE").unwrap();
@@ -193,6 +193,19 @@ async fn help_and_legal_routes_negotiate_html_text_and_downloads() {
             .starts_with("text/html")
     );
     assert!(String::from_utf8(body).unwrap().contains("Getting started"));
+
+    let (_, _, body) = h.request("GET", "/help", None).await;
+    let page = String::from_utf8(body).unwrap();
+    assert!(
+        page.contains("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"),
+        "help page needs a mobile viewport"
+    );
+    assert!(page.contains("<ul><li>First <strong>bullet</strong> with <code>code</code>.</li>"));
+    assert!(page.contains("<ol><li>First step.</li>"));
+    assert!(page.contains("<a href=\"/help#getting-started\">Getting started</a>"));
+    assert!(page.contains("data-help-toc=\"getting-started\""));
+    assert!(!page.contains("**"), "help page leaks raw markdown");
+    assert!(!page.contains("]("), "help page leaks raw markdown links");
 
     let (_, headers, body) = h.request("GET", "/help/guide.md", None).await;
     assert!(
