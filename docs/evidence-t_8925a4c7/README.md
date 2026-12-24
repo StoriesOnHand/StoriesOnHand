@@ -100,3 +100,23 @@ the file was not produced by an existing SOH naming template. The new
 placement rules make a 4K request variant import as an Emby version
 (` - 2160p`), and the repair endpoint proposes the same correction for
 already-misplaced files.
+
+## Deployment and live verification
+
+- Code commit: `a49fc60` (placement, version naming, extras, repair endpoint).
+- Deployed image: `storiesonhand-rust:t-8925a4c7` = `storiesonhand-rust:local`
+  sha256 `d80645b068f7f52f47f974596be1efd62c909be0d92a7617b10311532105ef5f`,
+  built from clean worktree at `e6c5e0b3e5dca53b98f2d3e36754f63ad516c34e`
+  (which contains `a49fc60`). Rollback tag: `storiesonhand-rust:rollback-before-t_8925a4c7`
+  (previous revision `8f251eb`).
+- Container `storiesonhand`: recreated, status `Up (healthy)`, env
+  `STORIESONHAND_REVISION=e6c5e0b3…`, `STORIESONHAND_DIRTY=0`,
+  `STORIESONHAND_IMAGE` running `storiesonhand-rust:local`.
+- `/health` via `Host: over.lagonsoul.com`: 200 `{"ok":true,"mode":"shared-library-test",…}`.
+- New route live: `GET /api/admin/library/placement/repair` → 401 and
+  `POST` → 403 unauthenticated (registered, admin-gated; not 404).
+- Workers started after recreation (acquisition, notifications, release-feed,
+  subtitles, list-sync logged within the first 6 s).
+- No existing library file was renamed or deleted by this card; the
+  `The Odyssey (2026)` repair remains a proposal via the new endpoint for
+  Eric's approval, coordinated with stack-operator card `t_cfb7f934`.
