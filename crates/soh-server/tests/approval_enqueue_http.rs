@@ -37,6 +37,7 @@ fn harness() -> Harness {
     let db_path = dir.path().join("gather.sqlite3");
     let db = Db::open(db_path.clone()).unwrap();
     db.write(|conn| {
+        conn.execute_batch(soh_core::request_policy::SCHEMA)?;
         conn.execute_batch(
             "CREATE TABLE gather_user(id INTEGER PRIMARY KEY,username TEXT,display_name TEXT,is_admin INTEGER,can_request INTEGER,disabled INTEGER,merged_into INTEGER);
              CREATE TABLE owner_session(token_hash TEXT PRIMARY KEY,created REAL,seen REAL);
@@ -44,10 +45,11 @@ fn harness() -> Harness {
              CREATE TABLE user_content_policy(user_id INTEGER PRIMARY KEY,settings TEXT NOT NULL);
              CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);
              CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,provider TEXT,provider_id TEXT,title TEXT,metadata TEXT,UNIQUE(kind,provider,provider_id));
-             CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER,catalog_id INTEGER,created_at TEXT,variant TEXT DEFAULT 'standard',edition TEXT DEFAULT 'any');
+             CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER,catalog_id INTEGER,created_at TEXT,variant TEXT DEFAULT 'standard',edition TEXT DEFAULT 'any',UNIQUE(owner_id,catalog_id,variant,edition));
              CREATE TABLE IF NOT EXISTS request_approval(request_id INTEGER PRIMARY KEY,state TEXT NOT NULL DEFAULT 'approved',decided_by INTEGER,decided_at TEXT);
              CREATE TABLE IF NOT EXISTS request_tv_scope(request_id INTEGER PRIMARY KEY,policy TEXT NOT NULL);
              INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);
+             INSERT INTO gather_user VALUES(2,'member','Member',0,1,0,NULL);
              INSERT INTO engine_setting VALUES('enabled','true');",
         )?;
         conn.execute(
@@ -84,6 +86,23 @@ fn harness() -> Harness {
             [],
         )?;
         conn.execute("INSERT INTO request_approval(request_id,state) VALUES(1,'pending'),(2,'pending')", [])?;
+        conn.execute(
+            "INSERT INTO catalog VALUES(11,'movie','tmdb','11','Declined Film',?)",
+            [json!({
+                "kind": "movie", "provider": "tmdb", "providerId": "11",
+                "ref": "tmdb:movie:11", "title": "Declined Film",
+                "releaseDate": "1995-05-05", "status": "Released"
+            })
+            .to_string()],
+        )?;
+        conn.execute(
+            "INSERT INTO request VALUES(3,2,11,'2026-12-20T20:00:00Z','standard','any')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO request_approval(request_id,state,decided_by,decided_at) VALUES(3,'declined',1,'2026-12-21T00:00:00Z')",
+            [],
+        )?;
         conn.execute(
             "INSERT INTO request_tv_scope VALUES(2,?)",
             [json!({"mode": "selected", "seasons": [2], "futureSeasons": false}).to_string()],
@@ -210,4 +229,26 @@ async fn approving_a_pending_request_enqueues_job_and_honours_season_scope() {
             .collect()
     };
     assert_eq!(keys, vec!["s02e01"], "only the requested season may be queued");
+}
+
+#[tokio::test]
+async fn requesting_again_for_a_member_after_a_decline_reopens_the_request() {
+    let h = harness();
+    let (status, _, text) = h
+        .raw(
+            "POST",
+            "/api/admin/catalog/11/request-for",
+            Body::from(json!({"memberId": 2}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    assert_ne!(body["status"], json!("declined"), "declined row must not be echoed: {text}");
+    assert_eq!(body["status"], json!("approved"), "{text}");
+
+    let conn = rusqlite::Connection::open(&h.db_path).unwrap();
+    let state: String = conn
+        .query_row("SELECT state FROM request_approval WHERE request_id=3", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(state, "approved");
 }

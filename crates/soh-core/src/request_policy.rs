@@ -319,13 +319,25 @@ pub fn reserve(
 }
 
 pub fn register(conn: &Connection, request_id: i64, pending: bool) -> Result<(), RpError> {
+    let state = if pending { "pending" } else { "approved" };
     let inserted = conn
         .execute(
             "INSERT OR IGNORE INTO request_approval(request_id,state) VALUES(?,?)",
-            params![request_id, if pending { "pending" } else { "approved" }],
+            params![request_id, state],
         )
         .map_err(internal)?;
-    if inserted > 0 {
+    // A previously declined request can be requested again. Reopen the
+    // decision instead of silently echoing the stale declined row as pending.
+    let reopened = if inserted == 0 {
+        conn.execute(
+            "UPDATE request_approval SET state=?,decided_by=NULL,decided_at=NULL WHERE request_id=? AND state='declined'",
+            params![state, request_id],
+        )
+        .map_err(internal)?
+    } else {
+        0
+    };
+    if inserted > 0 || reopened > 0 {
         let (category, message) = if pending {
             ("approval", "Waiting for administrator approval.")
         } else {
