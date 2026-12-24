@@ -625,15 +625,17 @@ body.cine .grid .card-title { white-space: normal; display: -webkit-box; -webkit
 /* --------------------------------------------------------------------------
    Detail drawer (floating chrome)
    -------------------------------------------------------------------------- */
+/* Base chrome for legacy dialogs only; component rules (hybrid.css) win on
+   specificity, so no !important here. */
 body.cine dialog {
-  background: rgba(13, 15, 19, .96) !important;
-  border: 1px solid rgba(255, 255, 255, .1) !important;
-  border-radius: 12px !important;
-  box-shadow: 0 28px 80px rgba(0, 0, 0, .6) !important;
+  background: rgba(13, 15, 19, .96);
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 12px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, .6);
   color: var(--soh-ink);
 }
 body.cine dialog::backdrop {
-  background: rgba(4, 5, 7, .66) !important;
+  background: rgba(4, 5, 7, .66);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
@@ -805,13 +807,13 @@ body.cine .connection-editor h2 { font-size: 22px; margin-right: 34px; line-heig
 /* Account menu and popovers */
 body.cine .account-menu,
 body.cine .cine-queue-pop {
-  background: rgba(17, 19, 24, .92) !important;
-  border: 1px solid rgba(255, 255, 255, .11) !important;
-  border-radius: 10px !important;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, .55) !important;
+  background: rgba(17, 19, 24, .92);
+  border: 1px solid rgba(255, 255, 255, .11);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
-  padding: 5px !important;
+  padding: 5px;
 }
 body.cine .account-menu button {
   border-radius: 6px;

@@ -264,7 +264,13 @@ html body.hybrid .cine-palette {
   box-shadow: 0 30px 90px -18px rgba(0, 0, 0, .8);
   color: var(--hx-ink);
 }
-html body.hybrid .cine-palette::backdrop { background: rgba(6, 7, 12, .62); backdrop-filter: blur(9px); }
+html body.hybrid .cine-palette::backdrop {
+  background: rgba(6, 7, 12, .62);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+}
+html body.hybrid .cine-palette-field,
+html body.hybrid .cine-palette-footer { background: transparent; border-color: var(--hx-glass-line); }
 html body.hybrid .cine-palette-field { border-bottom: 1px solid var(--hx-glass-line); }
 html body.hybrid .cine-palette-field input { color: #ffffff; font-size: 16px; }
 html body.hybrid .cine-palette-field kbd,
@@ -567,18 +573,19 @@ html body.hybrid .text-button {
   transition: border-color var(--hx-t), color var(--hx-t), background var(--hx-t) !important;
 }
 
-/* ---------- Dialog / popover chrome: glass, scrim behind for legibility ---------- */
-html body.hybrid .cine-palette,
+/* ---------- Popover chrome: glass, scrim behind for legibility ----------
+   The search palette is NOT here: it has its own token-based component block
+   in "Search surfaces" above, and wins on specificity without !important. */
 html body.hybrid #cine-queue-pop,
 html body.hybrid .account-menu,
 html body.hybrid .detail-poster,
 html body.hybrid #detail-more-menu {
-  background: var(--hx-glass) !important;
-  -webkit-backdrop-filter: var(--hx-blur) !important;
-  backdrop-filter: var(--hx-blur) !important;
-  border: 1px solid var(--hx-glass-line) !important;
-  border-radius: var(--hx-r-lg) !important;
-  box-shadow: 0 1px 0 var(--hx-glass-line) inset, var(--hx-glass-shadow) !important;
+  background: var(--hx-glass);
+  -webkit-backdrop-filter: var(--hx-blur);
+  backdrop-filter: var(--hx-blur);
+  border: 1px solid var(--hx-glass-line);
+  border-radius: var(--hx-r-lg);
+  box-shadow: 0 1px 0 var(--hx-glass-line) inset, var(--hx-glass-shadow);
 }
 
 /* ---------- Phone ---------- */

@@ -1236,11 +1236,8 @@ body.cine #detail-dialog.title-view {
   color: var(--soh-ink);
   box-shadow: 0 32px 90px -34px #000;
 }
-body.cine dialog.title-view::backdrop,
-body.cine dialog::backdrop {
+body.cine dialog.title-view::backdrop {
   background: rgba(6, 5, 4, .72);
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 body.cine .title-view .dialog-back,
 body.cine .title-view .close-dialog {
@@ -1536,9 +1533,8 @@ body.cine .cine-palette {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-body.cine .cine-palette::backdrop { background: rgba(6, 5, 4, .72); backdrop-filter: none; }
-body.cine .cine-palette-field,
-body.cine .cine-palette-footer { border-color: #2f2a24; background: #171512; }
+/* The palette is a hybrid component (see hybrid.css "Search surfaces");
+   its backdrop, panel and field/footer surfaces are owned there. */
 body.cine .cine-palette-field input { background: transparent; border: 0; box-shadow: none; }
 body.cine .cine-palette-heading,
 body.cine .cine-palette-footer,
