@@ -1959,6 +1959,16 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
         let today = crate::calendar::today_utc();
         conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
         let result = (|| -> Result<usize, String> {
+            // The season set identifies the plan, not an individual episode.
+            // Replace only this plan's subscribers' links, atomically, leaving
+            // their jobs available for reuse until the new links are in place.
+            let scope_key = scope_key.split("|seasons:").next().unwrap_or_default();
+            conn.execute(
+                "DELETE FROM job_subscription WHERE request_id IN
+                 (SELECT request_id FROM job_subscription WHERE job_id=?) AND job_id IN
+                 (SELECT id FROM acquisition_job WHERE catalog_id=? AND unit_key GLOB 's[0-9]*e[0-9]*')",
+                params![job_id, catalog_id],
+            ).map_err(|e| e.to_string())?;
             let mut created_count = 0usize;
             for (season, episode) in &planned {
                 let unit_key = format!("s{:02}e{:02}", season, episode);
@@ -1972,7 +1982,10 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
                 }
                 let existing: Option<i64> = conn
                     .query_row(
-                        "SELECT id FROM acquisition_job WHERE catalog_id=? AND unit_key=? AND language_key=? AND scope_key=? AND detached=0 ORDER BY id LIMIT 1",
+                        "SELECT id FROM acquisition_job WHERE catalog_id=?1 AND unit_key=?2
+                         AND language_key=?3 AND detached=0 AND (scope_key=?4 OR
+                         instr(scope_key,?4 || '|seasons:')=1)
+                         ORDER BY (state='available') DESC,id LIMIT 1",
                         params![catalog_id, unit_key, language_key, scope_key],
                         |row| row.get(0),
                     )
@@ -2013,6 +2026,11 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
                 .map_err(|e| e.to_string())?;
                 created_count += 1;
             }
+            conn.execute(
+                "UPDATE acquisition_job SET detached=1 WHERE catalog_id=? AND unit_key GLOB 's[0-9]*e[0-9]*'
+                 AND NOT EXISTS (SELECT 1 FROM job_subscription WHERE job_id=acquisition_job.id)",
+                [catalog_id],
+            ).map_err(|e| e.to_string())?;
             let mut expanded_unit = unit.clone();
             if let Some(object) = expanded_unit.as_object_mut() {
                 object.insert("seasons".into(), json!([]));

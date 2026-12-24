@@ -547,6 +547,30 @@ fn run_flow(case: &MediaCase, approval: bool) {
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&imported_path).unwrap());
         if case.kind != "movie" {
             assert!(files[0].contains("S02E01"));
+            // Simulate an import made before child scopes became season-independent.
+            h.raw.execute("UPDATE acquisition_job SET scope_key=(SELECT scope_key FROM acquisition_job WHERE unit_key='title') WHERE unit_key='s02e01'", []).unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let select = |season| {
+                let body = json!({"catalogId":10,"seasonSelection":{"seasons":[season],"futureSeasons":false}});
+                let (status, value) = runtime.block_on(h.send("POST", "/api/requests", Some(body)));
+                assert_eq!(status, StatusCode::CREATED, "{value}");
+                value
+            };
+            let shared = select(2);
+            assert_eq!(shared["status"], "available");
+            let extended = select(1);
+            assert_eq!(extended["id"], shared["id"]);
+            assert_eq!(extended["status"], "queued", "{extended}");
+            soh_core::engine_runtime::tick(&h.raw, &h.config).unwrap();
+            let summary = |id| soh_core::acquisition_jobs::summary(&h.raw, id).unwrap();
+            let admin = extended["id"].as_i64().unwrap();
+            let partial = summary(admin);
+            assert_eq!(partial["total"], 2, "{partial}");
+            assert_eq!(partial["ready"], 1);
+            assert_eq!(partial["state"], "partial");
+            assert_eq!(summary(1)["total"], 1);
+            assert_eq!(summary(1)["state"], "available");
+            assert_eq!(h.raw.query_row("SELECT count(*) FROM acquisition_job WHERE unit_key='s02e01'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         }
         eprintln!("{} {keys:?} {events:?} {files:?} member available 1/1", case.kind);
     }

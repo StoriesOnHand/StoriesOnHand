@@ -625,7 +625,13 @@ pub fn summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value> {
         )
     });
     let has_unit_rows = !unit_rows.is_empty();
-    let (units, pack_active) = if has_unit_rows {
+    // While a broader season selection awaits expansion the existing episodes
+    // describe only the previous selection, not a completed new request.
+    let pending_expansion = title_rows.iter().any(|row| row.0 == "queued")
+        && unit_rows.iter().any(|row| row.3.starts_with('s') && row.3.contains('e'));
+    let (units, pack_active) = if pending_expansion {
+        (title_rows, None)
+    } else if has_unit_rows {
         (unit_rows, active_pack)
     } else if !pack_rows.is_empty() {
         (pack_rows, None)

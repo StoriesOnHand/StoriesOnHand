@@ -302,15 +302,27 @@ pub fn enqueue(
         .map_err(|e| e.to_string())?;
         if unit_key == "title" {
             // A compatible subscriber may arrive after expansion has finished.
-            if !created && matches!(kind, "tv" | "anime") {
+            if !created && matches!(kind, "tv" | "anime") && conn.query_row(
+                "SELECT state='expanded' FROM acquisition_job WHERE id=?", [identity], |r| r.get::<_, bool>(0),
+            ).map_err(|e| e.to_string())? {
+                // Copy the actual plan from its peers: individual episodes can
+                // be shared across season sets, so scope equality is insufficient.
+                conn.execute(
+                    "DELETE FROM job_subscription WHERE request_id=? AND job_id IN
+                     (SELECT id FROM acquisition_job WHERE unit_key GLOB 's[0-9]*e[0-9]*')",
+                    [request_id],
+                ).map_err(|e| e.to_string())?;
                 conn.execute(
                     "INSERT OR IGNORE INTO job_subscription(request_id,job_id)
-                     SELECT ?,child.id FROM acquisition_job parent JOIN acquisition_job child
-                       ON child.catalog_id=parent.catalog_id AND child.scope_key=parent.scope_key
-                       AND child.language_key=parent.language_key
-                     WHERE parent.id=? AND parent.state='expanded' AND child.detached=0
-                       AND child.unit_key GLOB 's[0-9]*e[0-9]*'",
-                    params![request_id, identity],
+                     SELECT ?1,id FROM (SELECT child.id, row_number() OVER
+                       (PARTITION BY child.unit_key ORDER BY (child.state='available') DESC,child.id) AS preference
+                     FROM job_subscription peer
+                     JOIN job_subscription link ON link.request_id=peer.request_id
+                     JOIN acquisition_job child ON child.id=link.job_id
+                     WHERE peer.job_id=?2 AND peer.request_id<>?1 AND child.detached=0
+                       AND child.language_key=?3 AND child.catalog_id=?4
+                       AND child.unit_key GLOB 's[0-9]*e[0-9]*') WHERE preference=1",
+                    params![request_id, identity, options.language_key, catalog_id],
                 ).map_err(|e| e.to_string())?;
             }
             conn.execute(
@@ -902,6 +914,27 @@ mod tests {
         let unit = |id| conn.query_row("SELECT unit FROM acquisition_job WHERE id=?", [id], |row| row.get::<_,String>(0)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&unit(extended)).unwrap()["_requestOptions"]["edition"], "extended");
         assert_eq!(serde_json::from_str::<Value>(&unit(uhd)).unwrap()["_requestOptions"]["variant"], "4k");
+    }
+
+    #[test]
+    fn episode_sharing_preserves_language_and_version() {
+        let conn = db(true);
+        conn.execute_batch("INSERT INTO request VALUES(13,6,2),(14,7,2),(15,8,2);").unwrap();
+        for (id, version, lang) in [(12,"hd","en"),(13,"hd","fr"),(14,"uhd","en"),(15,"hd","en")] {
+            let options = EnqueueOptions {
+                language_key: lang.into(),
+                scope_key: version.into(),
+                ..Default::default()
+            };
+            enqueue(&conn, id, &item(2, "tv"), &options).unwrap().unwrap();
+            crate::engine_runtime::tick(&conn, &json!({})).unwrap();
+        }
+        let child = |id| conn.query_row(
+            "SELECT j.id FROM job_subscription s JOIN acquisition_job j ON j.id=s.job_id
+             WHERE s.request_id=? AND j.unit_key='s01e01'", [id], |r| r.get::<_,i64>(0)).unwrap();
+        assert_ne!(child(12), child(13));
+        assert_ne!(child(12), child(14));
+        assert_eq!(child(12), child(15));
     }
 
     #[test]
