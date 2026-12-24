@@ -31,7 +31,7 @@ Notes: Project Gutenberg (Gutendex) returned "This catalog is unavailable right 
 ## Tests
 
 - `cargo test -p soh-core --offline --lib free_catalog` → 5 passed / 0 failed.
-- `cargo test --workspace --offline --no-fail-fast` → all suites ok (0 failed); run before the final asset-only commits (`aa1f66f`, `a4316b8` changed only `assets/app.js` and the `app.js` query string).
+- `cargo test --workspace --offline --no-fail-fast` (via `/opt/data/workspace/soh-build-tools/cargo-locked`) → 56 suites, **753 passed / 0 failed / 1 ignored**; run after the final code commit (`447982c`); later commits only touch `assets/app.js`, `assets/index.html` and evidence docs.
 - `node --check assets/app.js` → ok.
 
 ## Not verified
