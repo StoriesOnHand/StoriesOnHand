@@ -262,10 +262,13 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
   html body.hybrid #main .cal-chip { min-height: 22px; padding: 4px 7px; }
 
   /* ---- Dialogs and overlays: detail drawer, request sheet, pickers, search ---- */
-  html body.hybrid dialog :is(button, a[href], select, summary),
-  html body.hybrid dialog input:not([type=checkbox]):not([type=radio]):not([type=file]) {
+  html body.hybrid dialog[open] :is(button, a[href], select, summary),
+  html body.hybrid dialog[open] input:not([type=checkbox]):not([type=radio]):not([type=file]) {
     min-height: 44px;
   }
+  html body.hybrid dialog[open] .detail-more-menu :is(button, a),
+  html body.hybrid dialog[open] .detail-more-menu > button { min-height: 44px !important; }
+  html body.hybrid dialog[open] .sx-field input { height: 44px !important; min-height: 44px !important; }
   html body.hybrid dialog :is(.close-dialog, .detail-save) {
     width: 44px !important;
     height: 44px !important;
