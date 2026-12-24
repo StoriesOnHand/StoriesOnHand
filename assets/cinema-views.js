@@ -15,7 +15,7 @@
   const cover = (url, kind) => (typeof url === 'string' && (/^https:\/\//.test(url) || /^\/api\/catalog\/\d+\/cover$/.test(url)))
     ? `<img src="${escape(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : icon(kind === 'anime' ? 'spark' : kind);
   const statusPill = {available: ['available', 'Available'], requested: ['requested', 'Requested'], monitored: ['partial', 'Monitored'], unreleased: ['pending', 'Unreleased'], released: ['requested', 'Released'], downloaded: ['available', 'Downloaded'], missing: ['downloading', 'Missing'], upcoming: ['requested', 'Upcoming']};
-  const releaseNote = (release) => (release && release.summary ? `<small class="request-release${release.state === 'released' ? '' : ' release-pending'}">${escape(release.summary)}</small>` : '');
+  const releaseNote = (release) => (release && release.summary ? `<small class="request-release${release.state === 'released' ? '' : ' release-pending'}">${escape(typeof formatReleaseText === 'function' ? formatReleaseText(release.summary) : release.summary)}</small>` : '');
   const shiftMonth = (iso, delta) => { const d = new Date(iso + 'T12:00:00Z'); const day = Number(iso.slice(8, 10)); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + delta); const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(day, last)); return d.toISOString().slice(0, 10); };
   const weekStart = (iso) => shift(iso, -new Date(iso + 'T12:00:00Z').getUTCDay());
   const monthLabel = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString(undefined, {month: 'long', year: 'numeric'});

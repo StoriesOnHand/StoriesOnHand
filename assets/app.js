@@ -2374,7 +2374,7 @@ async function showDetails(identity,nested=false) {
     const factStatus = result.requested ? (reqState==='saved'&&item.requestedGlobally ? 'Requested' : (requestStates[reqState] || (reqState==='available' ? 'In library' : 'Requested'))) : (item.inLibrary ? 'In library' : 'Not requested');
     const factRows = [
       ['Status', factStatus],
-      result.release?.status ? ['Released', result.release.status.summary || '—'] : null,
+      result.release?.status ? ['Released', formatReleaseText(result.release.status.summary || '') || '—'] : null,
       item.destination ? ['Destination', item.destination] : null,
       languageName ? ['Language', languageName] : null,
       (item.sourceBindings||[]).length ? ['Sources', (item.sourceBindings||[]).map(source=>source.name).join(', ')] : null,

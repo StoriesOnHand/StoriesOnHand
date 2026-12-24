@@ -1,0 +1,61 @@
+/* Cross-page layout corrections (t_7dbe9e8c) */
+
+@media (max-width: 760px) {
+  /* Wanted rows: the copy column collapsed to 0 px because the status pill
+     could not wrap next to the cover. Give the row its own grid and let the
+     pill drop below the title. */
+  body.cine .cine-wanted-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 10px;
+    align-items: start;
+  }
+  body.cine .cine-wanted-row > .cine-check {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 28px;
+  }
+  body.cine .cine-wanted-row > .cine-wanted-main {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    align-items: start;
+    text-align: left;
+  }
+  body.cine .cine-wanted-row > .cine-wanted-main .cine-agenda-copy {
+    flex: 1 1 120px;
+    min-width: 0;
+    text-align: left;
+  }
+  body.cine .cine-wanted-row > .cine-wanted-main .cine-agenda-copy strong,
+  body.cine .cine-wanted-row > .cine-wanted-main .cine-agenda-copy small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  body.cine .cine-wanted-row > .cine-wanted-main .cine-pill {
+    order: 3;
+    margin-left: 54px;
+    flex: 0 1 auto;
+    white-space: normal;
+  }
+  body.cine .cine-wanted-row > .cine-row-action {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    min-height: 40px;
+  }
+
+  /* Calendar month arrows: 44px tap target */
+  body.cine #main button[data-cal-move] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 760px) {
+  body.cine #request-toolbar .request-owner-filter select { min-height: 40px; height: 40px; }
+  body.cine #request-results .request-start,
+  body.cine #request-results .request-menu > summary { min-height: 44px; }
+}
