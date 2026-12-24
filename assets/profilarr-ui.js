@@ -55,7 +55,7 @@
   }
   function when(ts) {
     if (!ts) return '—';
-    try { return new Date(ts * 1000).toLocaleString(); } catch { return '—'; }
+    try { return humanClock.format(new Date(ts * 1000)); } catch { return '—'; }
   }
   function call(path, options) {
     return window.api(path, options);
@@ -84,6 +84,10 @@
     .pl-row{display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;border-bottom:1px solid rgba(127,127,127,.18);padding:.5rem 0}
     .pl-row:last-child{border-bottom:0}
     .pl-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+    .pl-row{flex-wrap:wrap}
+    .pl-row > :first-child{flex:1 1 16rem;min-width:0;overflow-wrap:anywhere}
+    .pl-row > .pl-actions{flex:0 1 auto;max-width:100%}
+    #profilarr-mount .pl-row button{flex:none;white-space:nowrap;min-width:44px;min-height:44px}
     .pl-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;word-break:break-all;background:rgba(127,127,127,.12);padding:.05rem .3rem;border-radius:4px}
     .pl-table{width:100%;border-collapse:collapse;font-size:.82rem}
     .pl-table th,.pl-table td{text-align:left;padding:.3rem .4rem;border-bottom:1px solid rgba(127,127,127,.18);vertical-align:top}
@@ -480,16 +484,24 @@
 
   function render() {
     if (!root) return;
-    root.innerHTML = `${styles}
+    // Preserve the mobile disclosure across updates; the shell is static.
+    if (!root.querySelector('#profilarr-section')) {
+      root.innerHTML = `${styles}
       <section class="setup-panel" id="profilarr-section">
         <div class="panel-heading"><div><h2>Profilarr database</h2><p>Native Profilarr-compatible database: regex patterns → custom formats → quality profiles, imported from the offline TRaSH Guides snapshot with provenance, guarded deltas and protected local edits.</p></div></div>
+      </section>`;
+    }
+    const panel = root.querySelector('#profilarr-section');
+    panel.replaceChildren(panel.firstElementChild);
+    // Markup helpers escape dynamic text with esc().
+    panel.insertAdjacentHTML('beforeend', `
         ${statusMarkup()}
         ${profilesMarkup()}
         ${testerMarkup()}
         ${profileSimMarkup()}
         <details ${S.regexSearch.rows.length || S.regexDraft ? 'open' : ''}><summary style="cursor:pointer;padding:.5rem 0"><strong>Regular expressions (${num((S.status || {}).counts?.regexPatterns)})</strong></summary>${regexMarkup()}</details>
         <details ${S.formatDraft || S.formatSearch.rows.length ? 'open' : ''}><summary style="cursor:pointer;padding:.5rem 0"><strong>Guide custom formats (${num((S.status || {}).counts?.guideCustomFormats)})</strong></summary>${formatsMarkup()}</details>
-      </section>`;
+      `);
   }
 
   // ---------------------------------------------------------------- actions

@@ -284,6 +284,52 @@ try {
     const gap=$('.hx-detail').getBoundingClientRect().bottom-$('.detail-release').getBoundingClientRect().bottom;
     return [gap>=0&&gap<=64 && $('.hx-facts').innerText.includes('English') && !$('.detail-destination')?.offsetHeight,gap];
   });
+  await page.keyboard.press('Escape');
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({width, height: 700});
+    await page.evaluate(async () => {
+      state.view = 'settings';
+      // Static fixture shell only; the real component renders the profile data.
+      main.innerHTML = '<div class="settings-body"><div id="profilarr-mount"></div></div>';
+      const profiles = Array.from({length: 10}, (_, id) => ({
+        id: id + 1, name: `[Anime] Remux-1080p ${id}`, application: 'sonarr',
+        description: 'Anime quality profile with SDTV, DVD, HDTV 720p, WEB 1080p and Bluray Remux 1080p.',
+        formatCount: 31, cutoff: 'Remux 1080p', revision: '246d7a82c141',
+      }));
+      api = async () => ({profiles, profile: profiles.at(-1), database: {revision: 'test', lastSyncAt: 1735689600},
+        lastRun: {mode: 'apply', status: 'done', finished: 1735689660}});
+      await ProfilarrUI.mount($('#profilarr-mount'));
+    });
+    const panel = page.locator('#profilarr-mount > details');
+    await panel.waitFor({state:'attached', timeout:3000});
+    if (width <= 760) await panel.locator(':scope > summary').click({timeout: 3000});
+    await check(`Profilarr dates ${width}`, () => {
+      const text = $('#profilarr-mount').textContent;
+      return [['synced ', 'Last import: apply · done · '].every((prefix, i) =>
+        text.includes(prefix + humanClock.format(new Date((1735689600 + 60*i)*1000))))];
+    });
+    await check(`Profilarr controls ${width}`, () => {
+      const list = $('[data-pl="profile-open"]').closest('.pl-scroll');
+      const buttons = [...list.querySelectorAll('.pl-actions button')];
+      const fits = buttons.every(b => {
+        const text = document.createRange();
+        text.selectNodeContents(b);
+        return b.offsetWidth >= 44 && b.offsetHeight >= 44 && text.getClientRects().length === 1 && b.scrollWidth <= b.clientWidth;
+      });
+      const last = buttons.at(-1);
+      last.scrollIntoView({block: 'center', behavior: 'instant'});
+      const r = last.getBoundingClientRect();
+      const hit = last.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+      return [buttons.length === 20 && fits && hit && list.scrollTop > 0 && list.scrollWidth <= list.clientWidth,
+        buttons[0].offsetWidth, buttons[0].offsetHeight, list.scrollTop, hit];
+    });
+    await page.locator('[data-pl=profile-open]').last().click({timeout:3000});
+    await page.locator('[data-pl=profile-close]').waitFor({state:'attached', timeout:3000});
+    await check(`Profilarr editor stays expanded ${width}`, async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [$('#profilarr-mount > details').open && $('[data-pl=profile-close]').offsetHeight > 0];
+    });
+  }
 } finally {
   await browser.close();
 }
