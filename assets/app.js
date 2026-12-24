@@ -280,13 +280,19 @@ const navKinds=()=>NAV_MODEL.kinds.filter(kind=>availableKinds().includes(kind))
 function navPaletteEntries(){
   return ['primary','more','admin'].flatMap(group=>navEntries(group).map(item=>[item.view,navLabel(item)]));
 }
-function rememberedLibraryKind(){
-  let stored=null;try{stored=localStorage.getItem('soh-library-kind');}catch{/* storage may be unavailable */}
-  const kinds=navKinds();
-  if(stored&&kinds.includes(stored))return stored;
-  return kinds[0]||'movie';
+function rememberLibraryKind(kind){
+  try{
+    if(kind&&kind!=='all')localStorage.setItem('soh-library-kind',kind);
+    else localStorage.removeItem('soh-library-kind');
+  }catch{/* storage may be unavailable */}
 }
-function rememberLibraryKind(kind){try{if(kind&&kind!=='all')localStorage.setItem('soh-library-kind',kind);}catch{/* keep the default */}}
+/* Keep the selected tab visible in the horizontally scrolling tab strip. */
+function revealActiveLibraryTab(){
+  const strip=document.querySelector('.library-tabs');if(!strip)return;
+  const active=strip.querySelector('.library-tab.active');if(!active)return;
+  const stripRect=strip.getBoundingClientRect(),activeRect=active.getBoundingClientRect();
+  strip.scrollLeft+=activeRect.left-stripRect.left-(strip.clientWidth-activeRect.width)/2;
+}
 /* One canonical URL per destination. */
 function navHref(view, kind){
   if(view==='home')return '/';
@@ -311,7 +317,8 @@ function navLink(item, href){
 /* Media kinds are tabs inside Library, never separate navigation items. */
 function libraryKindTabs(){
   const kinds=navKinds()||[];
-  return `<nav class="library-tabs" aria-label="Library by media type">${kinds.map(kind=>{const active=state.kind===kind;return `<a class="library-tab${active?' active':''}" href="${navHref('library',kind)}" data-library-kind="${kind}" ${active?'aria-current="page"':''}>${escape(labels[kind])}</a>`;}).join('')}</nav>`;
+  const tab=(kind,label)=>{const active=state.kind===kind;return `<a class="library-tab${active?' active':''}" href="${navHref('library',kind)}" data-library-kind="${kind}" ${active?'aria-current="page"':''}>${escape(label)}</a>`;};
+  return `<nav class="library-tabs" aria-label="Library by media type">${tab('all','All')}${kinds.map(kind=>tab(kind,labels[kind])).join('')}</nav>`;
 }
 function navSettingsTitle(view){
   for(const [,sections] of settingsSections()){const found=sections.find(([id])=>id===view);if(found)return found[1];}
@@ -320,7 +327,7 @@ function navSettingsTitle(view){
 function navBreadcrumb(){
   const link=(label,href)=>`<a href="${href}" data-nav="${href.replace(/^\//,'').split('/')[0]||'home'}">${escape(label)}</a>`;
   const parts=[];
-  if(state.view==='library')parts.push(link('Library','/library'),labels[state.kind]?`<span>${escape(labels[state.kind])}</span>`:'');
+  if(state.view==='library')parts.push(link('Library','/library'),labels[state.kind]&&state.kind!=='all'?`<span>${escape(labels[state.kind])}</span>`:'');
   else if(state.view==='browse'||state.view==='charts')parts.push(link('Discover','/'),labels[state.kind]?`<span>${escape(labels[state.kind])}</span>`:'');
   else if(state.view==='settings')parts.push('<span>Settings</span>');
   else if(SETTINGS_VIEWS.includes(state.view))parts.push(link('Settings','/settings'),`<span>${escape(navSettingsTitle(state.view)||state.view)}</span>`);
@@ -361,7 +368,7 @@ function navigate(view, options = {}) {
   state.requestPage=Math.max(1,Number(options.page)||1);
   let target=view, kind=options.kind;
   if(labels[target]&&target!=='all'&&!['library','browse','search'].includes(target)){kind=target;target='browse';}
-  if(target==='library'){kind=(labels[kind]&&kind!=='all')?kind:rememberedLibraryKind();rememberLibraryKind(kind);}
+  if(target==='library'){kind=(labels[kind]&&kind!=='all')?kind:'all';rememberLibraryKind(kind);}
   if(target==='browse')kind=(labels[kind]&&kind!=='all')?kind:'movie';
   state.kind = kind || (labels[view] && view !== 'all' ? view : 'all');
   state.query = options.query ?? state.query;
@@ -407,7 +414,7 @@ function readLocation() {
   let view='home', kind='all';
   if(/^\/(?:login|discover)(?:\/|$)/.test(url.pathname))view='home';
   else if(segments[0]==='settings')view=segments[1]||'settings';
-  else if(segments[0]==='library'){view='library';kind=kindOf(segments[1])||rememberedLibraryKind();}
+  else if(segments[0]==='library'){view='library';kind=kindOf(segments[1])||'all';}
   else if(segments[0]==='browse'){view='browse';kind=kindOf(segments[1])||kindOf(kindParam)||'movie';}
   else if(!segments.length){view=kindOf(kindParam)?'browse':'home';if(view==='browse')kind=kindOf(kindParam);}
   else if(segments.length===1&&kindOf(segments[0])){view='browse';kind=segments[0];}
@@ -506,6 +513,7 @@ async function renderLibrary(main,id){
         <div id="library-content"><p class="subtle">Loading your library…</p></div>
       </div>
     </div>`;
+  revealActiveLibraryTab();
   try{
     const data=await api('/api/library?'+libraryFilterQuery().toString());if(id!==state.renderId)return;
     state.requestCollections=data.collections||[];
