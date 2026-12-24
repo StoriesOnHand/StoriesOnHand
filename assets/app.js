@@ -969,7 +969,14 @@ document.addEventListener('toggle',event=>{
   const navTop=nav&&navStyle&&navStyle.display!=='none'&&navStyle.visibility!=='hidden'?nav.getBoundingClientRect().top:window.innerHeight;
   const boundary=Math.min(navTop,window.innerHeight);
   const roomBelow=boundary-rect.bottom;
-  if(roomBelow<panelHeight+16&&rect.top>panelHeight+16)menu.dataset.placement='up';
+  panel.style.removeProperty('translate');
+  if(roomBelow<panelHeight+16&&rect.top>panelHeight+16){
+    menu.dataset.placement='up';
+    // More can wrap to the start of a new row on narrow cards. A panel
+    // aligned to its right edge would then extend past the left viewport.
+    const left=panel.getBoundingClientRect().left;
+    if(left<8)panel.style.translate=`${8-left}px 0`;
+  }
 },true);
 function requestTransfer(item) {
   return (item.transfers || []).map(renderTransferBar).join('');

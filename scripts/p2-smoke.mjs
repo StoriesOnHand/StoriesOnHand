@@ -246,6 +246,28 @@ try {
     const {width,height}=main.querySelector('a').getBoundingClientRect();
     return [height>=44&&width>=44,height,width];
   });
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:width===320?640:844});
+    await page.evaluate(() => {
+      state.view='requests';
+      // Static fixture data, rendered by the same escaping helpers as the list.
+      main.innerHTML='<div id="request-results"><div class="request-list">'+
+        Array.from({length:8},(_,id)=>requestCard({id,kind:'movie',title:'Example',state:'pending'},new Set())).join('')+
+        '</div>'+requestPagination({page:2,total:52,totalPages:5,hasMore:true,perPage:12})+'</div>';
+      scrollTo({top:document.body.scrollHeight,behavior:'instant'});
+    });
+    await page.locator('.request-menu summary').last().click({timeout:2000});
+    await check('Last More fits '+width,async()=>{
+      await pause(250);
+      const panel=$('.request-menu[open] > div');
+      const {left,right}=panel.getBoundingClientRect();
+      const hit=[...panel.querySelectorAll('button')].every(button=>{
+        const r=button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+      return [hit&&left>=0&&right<=innerWidth,left,right,hit];
+    });
+  }
   await page.setViewportSize({width:1440,height:900});
   await check('20 book footer follows release', async () => {
     const item={title:'Test Book',kind:'book',catalogId:901,destination:'Books',description:'Short synopsis.',year:2011};
