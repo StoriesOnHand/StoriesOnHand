@@ -269,9 +269,13 @@
     }
   }
 
+  function persistView() {
+    try { localStorage.setItem('soh-search-view', pg.filters.view === 'list' ? 'list' : 'grid'); } catch { /* optional */ }
+  }
   function setFilter(key, value, push = true) {
     pg.filters[key] = value;
     if (!value || (key === 'kind' && value === 'all')) delete pg.filters[key];
+    if (key === 'view') persistView();
     writeUrl(push);
     paint();
   }
@@ -356,7 +360,7 @@
     if (!pg.filters.view) {
       try { if (localStorage.getItem('soh-search-view') === 'list') pg.filters.view = 'list'; } catch { /* optional */ }
     } else {
-      try { localStorage.setItem('soh-search-view', pg.filters.view); } catch { /* optional */ }
+      persistView();
     }
     pg.allItems = [];
     pg.pending = false;
