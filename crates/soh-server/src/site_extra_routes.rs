@@ -228,11 +228,15 @@ async fn legal_document(
     let mut result = if plain {
         response(StatusCode::OK, "text/plain; charset=utf-8", text)
     } else {
+        const DOC_HEAD: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>";
+        const DOC_STYLE: &str = " · Stories on Hand</title><style>html{color-scheme:dark}body{margin:0;background:#0d0f14;color:#e8e6e0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}main{max-width:920px;margin:0 auto;padding:32px 22px 64px}h1{font-size:28px;letter-spacing:-.02em;margin:8px 0 18px}pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;background:#121418;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:22px;font:13.5px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;color:#d8d6d0;margin:0}a{color:#9db8ff;text-decoration:none;font-size:13px}</style></head><body class=\"soh-document\"><main><p><a href=\"/\">← Stories on Hand</a></p><h1>";
+        const DOC_AFTER_HEADING: &str = "</h1><pre>";
+        const DOC_FOOT: &str = "</pre></main></body></html>";
         response(
             StatusCode::OK,
             "text/html; charset=utf-8",
             format!(
-                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{heading} · Stories on Hand</title></head><body class=\"soh-document\"><main><h1>{heading}</h1><pre>{}</pre></main></body></html>",
+                "{DOC_HEAD}{heading}{DOC_STYLE}{heading}{DOC_AFTER_HEADING}{}{DOC_FOOT}",
                 html_escape(&text)
             ),
         )
