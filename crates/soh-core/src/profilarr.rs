@@ -1565,14 +1565,17 @@ pub fn list_formats(conn: &Connection, query: Option<&str>, source: Option<&str>
     let q = query.unwrap_or("").trim();
     let mut rows: Vec<Value> = Vec::new();
     let like = format!("%{q}%");
+    // An exact name match always ranks first: callers asking for one format
+    // by its full name must not lose it to a longer name that merely contains
+    // the query (for example "FR HD Bluray Tier 01" before "HD Bluray Tier 01").
     let mut stmt = conn
         .prepare(
-            "SELECT id FROM custom_format WHERE (?='' OR name LIKE ? OR external_id LIKE ?) AND (?='' OR source=?) ORDER BY name COLLATE NOCASE, application LIMIT ?",
+            "SELECT id FROM custom_format WHERE (?='' OR name LIKE ? OR external_id LIKE ?) AND (?='' OR source=?) ORDER BY CASE WHEN name = ? COLLATE NOCASE THEN 0 ELSE 1 END, name COLLATE NOCASE, application LIMIT ?",
         )
         .map_err(internal)?;
     let source_filter = source.unwrap_or("");
     let ids: Vec<i64> = stmt
-        .query_map(params![q, like, like, source_filter, source_filter, limit], |row| row.get(0))
+        .query_map(params![q, like, like, source_filter, source_filter, q, limit], |row| row.get(0))
         .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
         .map_err(internal)?;
     for id in ids {
@@ -2909,6 +2912,27 @@ mod tests {
         decide_change(&conn, change_id, "apply").unwrap();
         let after = get_profile(&conn, guide_id).unwrap();
         assert_eq!(after["userOwned"], false);
+    }
+
+    #[test]
+    fn exact_format_name_ranks_first_for_typed_lookups() {
+        let conn = memory();
+        let rule = json!({"implementation": "ReleaseTitleSpecification", "negate": false, "required": false, "fields": {"value": "x"}});
+        for name in ["FR HD Bluray Tier 01", "HD Bluray Tier 01", "HD Bluray Tier 01 Extra"] {
+            crate::custom_formats::store_create(
+                &conn,
+                &json!({"name": name, "application": "radarr", "specifications": [rule]}),
+            )
+            .unwrap();
+        }
+        // A one-row lookup for the exact name must not return the French
+        // format that sorts before it.
+        let rows = list_formats(&conn, Some("HD Bluray Tier 01"), None, 1).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["name"], "HD Bluray Tier 01");
+        let wide = list_formats(&conn, Some("HD Bluray Tier 01"), None, 50).unwrap();
+        assert_eq!(wide[0]["name"], "HD Bluray Tier 01");
+        assert!(wide.iter().any(|row| row["name"] == "FR HD Bluray Tier 01"));
     }
 
     #[test]

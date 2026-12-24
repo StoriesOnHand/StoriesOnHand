@@ -3,7 +3,66 @@ use std::time::Duration;
 
 use serde_json::json;
 use soh_core::{Config, Db};
-use soh_server::workers::{Supervisor, WORKER_NAMES, WorkerOptions};
+use soh_server::workers::{Supervisor, WORKER_NAMES, WorkerOptions, WorkerStatus};
+
+/// Wait until every worker has recorded at least one tick. Fixed sleeps are
+/// not enough when the whole workspace runs in parallel: a slow first tick
+/// (SQLite contention, scheduler pressure) left the status table empty and
+/// the old test panicked on `.find(..).unwrap()`.
+async fn wait_for_all_workers(supervisor: &Supervisor, timeout: Duration) -> Vec<WorkerStatus> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let status = supervisor.status().unwrap();
+        let ready = WORKER_NAMES
+            .iter()
+            .all(|name| status.iter().any(|row| row.name == *name && row.ticks > 0));
+        if ready {
+            return status;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let seen: Vec<String> = status
+                .iter()
+                .map(|row| format!("{}={}", row.name, row.ticks))
+                .collect();
+            panic!("workers did not tick within {timeout:?}; seen: {seen:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// Poll until every worker's tick count is strictly above `baseline`.
+async fn wait_for_more_ticks(
+    supervisor: &Supervisor,
+    baseline: &[WorkerStatus],
+    timeout: Duration,
+) -> Vec<WorkerStatus> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let status = supervisor.status().unwrap();
+        let progressed = WORKER_NAMES.iter().all(|name| {
+            let initial = baseline
+                .iter()
+                .find(|row| row.name == *name)
+                .map(|row| row.ticks)
+                .unwrap_or(0);
+            status
+                .iter()
+                .find(|row| row.name == *name)
+                .is_some_and(|row| row.ticks > initial)
+        });
+        if progressed {
+            return status;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let seen: Vec<String> = status
+                .iter()
+                .map(|row| format!("{}={}", row.name, row.ticks))
+                .collect();
+            panic!("workers stopped ticking within {timeout:?}; seen: {seen:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
 
 fn fixture() -> (tempfile::TempDir, Arc<Config>, Arc<Db>) {
     let dir = tempfile::tempdir().unwrap();
@@ -36,8 +95,7 @@ fn fast() -> WorkerOptions {
 async fn supervisor_runs_all_scheduled_ticks() {
     let (_dir, config, db) = fixture();
     let supervisor = Supervisor::start(config, db.clone(), fast()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(140)).await;
-    let status = supervisor.status().unwrap();
+    let status = wait_for_all_workers(&supervisor, Duration::from_secs(15)).await;
     for name in WORKER_NAMES {
         let row = status.iter().find(|row| row.name == name).unwrap();
         assert!(row.ticks > 0, "{name} did not tick");
@@ -51,11 +109,9 @@ async fn lease_prevents_a_second_supervisor_from_ticking() {
     let first = Supervisor::start(config.clone(), db.clone(), fast())
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    let before = first.status().unwrap();
+    let before = wait_for_all_workers(&first, Duration::from_secs(15)).await;
     let second = Supervisor::start(config, db, fast()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    let second_status = second.status().unwrap();
+    let second_status = wait_for_more_ticks(&second, &before, Duration::from_secs(15)).await;
     for name in WORKER_NAMES {
         let initial = before.iter().find(|row| row.name == name).unwrap().ticks;
         let later = second_status
@@ -64,7 +120,25 @@ async fn lease_prevents_a_second_supervisor_from_ticking() {
             .unwrap()
             .ticks;
         assert!(later > initial, "first supervisor stopped ticking {name}");
-        assert_eq!(second.owned(name), Some(false));
+    }
+    // The second supervisor records its ownership attempt on its first loop;
+    // wait for that instead of assuming it already ran.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        if WORKER_NAMES
+            .iter()
+            .all(|name| second.owned(name) == Some(false))
+        {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let owned: Vec<String> = WORKER_NAMES
+                .iter()
+                .map(|name| format!("{name}={:?}", second.owned(name)))
+                .collect();
+            panic!("second supervisor did not settle its ownership: {owned:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
     second.shutdown().await;
     first.shutdown().await;
@@ -91,7 +165,7 @@ async fn shutdown_releases_leases_and_stops_ticks() {
     let supervisor = Supervisor::start(config.clone(), db.clone(), fast())
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    wait_for_all_workers(&supervisor, Duration::from_secs(15)).await;
     supervisor.shutdown().await;
     let stopped: i64 = db
         .read()

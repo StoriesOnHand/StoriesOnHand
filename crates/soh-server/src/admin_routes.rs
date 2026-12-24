@@ -261,9 +261,11 @@ fn release_info() -> Value {
     } else {
         "unknown".to_string()
     };
+    let dirty = option_env!("SOH_BUILD_DIRTY") == Some("1");
     json!({
         "version": version,
         "revision": revision,
+        "dirty": dirty,
         "stage": "beta",
         "source": "/api/source",
         "license": "/license",

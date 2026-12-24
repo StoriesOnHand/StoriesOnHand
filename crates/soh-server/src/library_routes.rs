@@ -60,14 +60,19 @@ pub(crate) fn request_summary(conn: &Connection, request_id: i64) -> rusqlite::R
         }
     }
     if !table_exists(conn, "acquisition_job")? || !table_exists(conn, "job_subscription")? {
-        return Ok(saved_summary());
+        return Ok(saved_summary(conn));
     }
     let summary = soh_core::acquisition_jobs::summary(conn, request_id)?;
     Ok(summary)
 }
 
-fn saved_summary() -> Value {
-    json!({"state":"saved","progress":0,"message":"Saved before downloads were enabled. Use Start request to begin.","total":0,"ready":0})
+fn saved_summary(conn: &Connection) -> Value {
+    let message = if soh_core::auth::jobs_enabled(conn).unwrap_or(false) {
+        "Not started yet. Use Start request to begin."
+    } else {
+        "Saved before downloads were enabled. Use Start request to begin."
+    };
+    json!({"state":"saved","progress":0,"message":message,"total":0,"ready":0})
 }
 
 fn availability(summary: &Value) -> (&'static str, bool) {

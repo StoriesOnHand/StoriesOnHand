@@ -597,7 +597,15 @@ pub fn summary(conn: &Connection, request_id: i64) -> rusqlite::Result<Value> {
         })?
         .collect::<Result<_, _>>()?;
     if rows.is_empty() {
-        return Ok(json!({"state":"saved","progress":0,"message":"Saved before downloads were enabled. Use Start request to begin.","total":0,"ready":0}));
+        // Downloads can be enabled while a request has no job yet (for example
+        // one saved before this build started scheduling on confirm). Say that
+        // plainly instead of blaming disabled downloads.
+        let message = if crate::auth::jobs_enabled(conn).unwrap_or(false) {
+            "Not started yet. Use Start request to begin."
+        } else {
+            "Saved before downloads were enabled. Use Start request to begin."
+        };
+        return Ok(json!({"state":"saved","progress":0,"message":message,"total":0,"ready":0}));
     }
     let is_pack = |key: &str| key.starts_with("season-pack:");
     let unit_rows: Vec<&(String, f64, String, String)> = rows

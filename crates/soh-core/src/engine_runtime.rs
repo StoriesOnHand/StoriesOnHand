@@ -1270,6 +1270,20 @@ fn poll_active(conn: &Connection, config: &Value) -> Result<(bool, String), Stri
     Ok((transitioned, notes.join("; ")))
 }
 
+/// Waiting copy for a search that only saw rejected candidates. The real
+/// rejection reason (identity, year, size…) is carried through so the job
+/// does not blame the selected profile for a different mismatch.
+fn rejected_release_message(reasons: &[String]) -> String {
+    if reasons.is_empty() {
+        "Matching copies did not meet the selected profile. Stories on Hand checks again automatically.".to_string()
+    } else {
+        format!(
+            "Matching copies were rejected: {}. Stories on Hand checks again automatically.",
+            reasons.join("; ")
+        )
+    }
+}
+
 fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, String> {
     if config
         .get("indexer_connector")
@@ -1443,6 +1457,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
     let mut saw_candidate = false;
     let mut timing_held = false;
     let mut missing_client = false;
+    let mut rejection_reasons: Vec<String> = Vec::new();
     {
         let mut statement = conn
             .prepare("SELECT id,payload FROM acquisition_release WHERE job_id=? AND rejected=0 ORDER BY id")
@@ -1507,6 +1522,19 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
             // This copy does not meet the selected profile. Reject it so the
             // next search can consider the rest of the candidate list instead
             // of picking the same ineligible release forever.
+            // Remember why it was rejected so the waiting message can name the
+            // real reason (identity, year, size…) instead of blaming the profile.
+            if let Some(reasons) = release.pointer("/assessment/reasons").and_then(Value::as_array) {
+                for reason in reasons.iter().filter_map(Value::as_str) {
+                    let reason = reason.trim();
+                    if !reason.is_empty()
+                        && rejection_reasons.len() < 3
+                        && !rejection_reasons.iter().any(|existing| existing == reason)
+                    {
+                        rejection_reasons.push(reason.to_string());
+                    }
+                }
+            }
             conn.execute("UPDATE acquisition_release SET rejected=1 WHERE id=?", [release_id])
                 .map_err(|e| e.to_string())?;
         }
@@ -1574,13 +1602,8 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
             return Ok(Some(format!("missing download client for job {}", job.id)));
         }
         if saw_candidate {
-            set_job(
-                conn,
-                job.id,
-                "waiting",
-                0.0,
-                "Matching copies did not meet the selected profile. Stories on Hand checks again automatically.",
-            )?;
+            let message = rejected_release_message(&rejection_reasons);
+            set_job(conn, job.id, "waiting", 0.0, &message)?;
             return Ok(Some(format!("no eligible release for job {}", job.id)));
         }
         // Every candidate from the latest search is already rejected (for
@@ -2021,6 +2044,29 @@ pub fn tick(conn: &Connection, config: &Value) -> Result<String, String> {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+
+    #[test]
+    fn rejection_message_names_the_actual_reason() {
+        let reasons = vec!["Movie year is missing or different".to_string()];
+        let message = rejected_release_message(&reasons);
+        assert!(
+            message.contains("Movie year is missing or different"),
+            "{message}"
+        );
+        assert!(!message.contains("profile"), "{message}");
+        assert_eq!(
+            rejected_release_message(&[]),
+            "Matching copies did not meet the selected profile. Stories on Hand checks again automatically."
+        );
+        let multiple = rejected_release_message(&[
+            "Movie year is missing or different".into(),
+            "Outside the 100 GB movie limit".into(),
+        ]);
+        assert!(
+            multiple.contains("Movie year is missing or different; Outside the 100 GB movie limit"),
+            "{multiple}"
+        );
+    }
 
     #[test]
     fn tv_title_job_expands_into_episode_jobs() {

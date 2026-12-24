@@ -31,6 +31,12 @@ Healthcheck uses `soh-server --healthcheck` (raw TCP GET /health).
 
 ## Verification sequence
 
+0. Commit first. The image must be built from a clean committed tree:
+   `git status --porcelain --untracked-files=no` must be empty. `/api/version`
+   reports `revision` (the compiled `HEAD`) and `dirty`; a binary built while
+   tracked files are modified reports `"dirty": true` and must not be
+   deployed. Pass `--build-arg GIT_REVISION=$(git rev-parse HEAD)` so the
+   runtime revision matches the commit.
 1. Build the image on the NAS and tag it separately (`storiesonhand-rust:local`).
 2. Start a candidate container on a spare port (`<nas-host>:18188:8080`)
    with the production `/config` read-only and a **temporary copy** of `/data`,

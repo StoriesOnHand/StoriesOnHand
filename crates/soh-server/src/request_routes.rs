@@ -14,6 +14,7 @@ use soh_core::error::Error;
 use soh_core::library::{Library, LibraryError, Principal};
 
 use crate::admin_routes::{json_error, parse_body, principal};
+use crate::library_routes::request_summary;
 use crate::app::{AppState, SessionCtx};
 
 const GENERIC: &str = "The requested page or operation is unavailable.";
@@ -476,16 +477,62 @@ pub async fn create(
             Ok(())
         })
         .map_err(write_response)?;
-        let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-        let enabled = downloads_enabled(&conn);
-        let approval = soh_core::request_policy::state(&conn, request_id)
-            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let (enabled, approval) = {
+            let conn = db
+                .read()
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let approval = soh_core::request_policy::state(&conn, request_id)
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            (downloads_enabled(&conn), approval)
+        };
         let (status, message) = if approval != "approved" {
-            (approval.clone(), if approval == "pending" { "Waiting for administrator approval." } else { "This request was declined by an administrator." })
+            (approval.clone(), if approval == "pending" { "Waiting for administrator approval." } else { "This request was declined by an administrator." }.to_string())
         } else if enabled {
-            ("queued".to_string(), "Request queued. Stories on Hand will search your providers and choose a matching copy.")
+            // Schedule the search now so the confirmation describes what really
+            // happened: a queued job (or a release-date hold) rather than a
+            // saved request the user still has to start by hand.
+            // enqueue opens its own BEGIN IMMEDIATE, so it must run on the
+            // writer connection directly (not inside Db::write's transaction).
+            let scheduled: Result<(), String> = (|| {
+                let conn = db.lock_writer().map_err(|_| "writer unavailable".to_string())?;
+                let metadata: String = conn
+                    .query_row(
+                        "SELECT metadata FROM catalog WHERE id=?",
+                        [catalog_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| error.to_string())?;
+                let mut item: Value = serde_json::from_str(&metadata).unwrap_or_else(|_| json!({}));
+                if let Some(object) = item.as_object_mut() {
+                    object.insert("catalogId".into(), json!(catalog_id));
+                }
+                soh_core::engine::enqueue(
+                    &conn,
+                    request_id,
+                    &item,
+                    &soh_core::engine::EnqueueOptions::default(),
+                )
+                .map(|_| ())
+            })();
+            if scheduled.is_err() {
+                return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC));
+            }
+            let conn = db
+                .read()
+                .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            let summary = request_summary(&conn, request_id).unwrap_or(Value::Null);
+            let state = summary.get("state").and_then(Value::as_str).unwrap_or("queued").to_string();
+            let detail = summary.get("message").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let message = if state == "queued" {
+                "Request queued. Stories on Hand will search your providers and choose a matching copy.".to_string()
+            } else if !detail.is_empty() {
+                detail
+            } else {
+                "Request saved. Use Start request to begin.".to_string()
+            };
+            (state, message)
         } else {
-            ("saved".to_string(), "Saved to Stories on Hand. Requests are currently paused.")
+            ("saved".to_string(), "Saved to Stories on Hand. Requests are currently paused.".to_string())
         };
         Ok((StatusCode::CREATED, Json(json!({
             "id": request_id, "status": status, "downloadsEnabled": enabled, "message": message

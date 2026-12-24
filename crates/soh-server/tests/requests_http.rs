@@ -346,3 +346,103 @@ async fn tags_crud_assignment_and_request_filter_round_trip() {
     let (status, _) = send(&h, "POST", "/api/admin/tags", Some(json!({"name": ""}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn confirm_schedules_the_job_and_reports_its_real_state() {
+    let h = harness();
+    {
+        let db = h.db();
+        db.write(|conn| {
+            soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
+            soh_core::engine::set_downloads_enabled(conn, true)
+                .map_err(soh_core::Error::Invalid)?;
+            // A released movie, so the job is queued instead of release-gated.
+            let mut item: Value = serde_json::from_str(
+                &conn
+                    .query_row("SELECT metadata FROM catalog WHERE id=1", [], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .unwrap(),
+            )
+            .unwrap();
+            item["releaseDate"] = json!("2020-01-01");
+            conn.execute(
+                "UPDATE catalog SET metadata=? WHERE id=1",
+                [item.to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    let (status, body) = send(&h, "POST", "/api/requests", Some(json!({"catalogId": 1}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["status"], "queued", "{body}");
+    assert_eq!(body["downloadsEnabled"], true);
+    assert_eq!(
+        body["message"],
+        "Request queued. Stories on Hand will search your providers and choose a matching copy."
+    );
+
+    // The request really has a queued job attached, so the Requests page and
+    // the confirmation toast describe the same state.
+    let (status, body) = send(&h, "GET", "/api/requests/1", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["item"]["state"], "queued", "{body}");
+    let db = h.db();
+    let conn = db.read().unwrap();
+    let jobs: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=1 AND j.state='queued'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(jobs, 1);
+
+    // A saved request with downloads enabled (an older row, or one whose job
+    // was never created) must not claim downloads were disabled.
+    drop(conn);
+    {
+        let db = h.db();
+        db.write(|conn| {
+            conn.execute("DELETE FROM job_subscription WHERE request_id=1", [])?;
+            conn.execute("DELETE FROM acquisition_job WHERE request_id=1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    let (status, body) = send(&h, "GET", "/api/requests/1", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["item"]["state"], "saved", "{body}");
+    assert_eq!(
+        body["item"]["message"],
+        "Not started yet. Use Start request to begin.",
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn release_gated_confirm_does_not_promise_a_search() {
+    let h = harness();
+    {
+        let db = h.db();
+        db.write(|conn| {
+            soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
+            soh_core::engine::set_downloads_enabled(conn, true)
+                .map_err(soh_core::Error::Invalid)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    // The fixture movie has no release date, so it is held rather than queued.
+    let (status, body) = send(&h, "POST", "/api/requests", Some(json!({"catalogId": 1}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_ne!(body["status"], "queued", "{body}");
+    assert_ne!(body["status"], "saved", "{body}");
+    let message = body["message"].as_str().unwrap_or("");
+    assert!(!message.contains("will search your providers"), "{body}");
+    let (status, body) = send(&h, "GET", "/api/requests/1", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["item"]["state"], "unreleased", "{body}");
+}

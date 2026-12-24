@@ -789,16 +789,36 @@
           });
         } else if (form.id === 'pl-test-format-form') {
           const typedName = form.elements.formatName.value.trim();
-          let formatId = form.elements.formatId.value ? Number(form.elements.formatId.value) : S.tester.formatId;
-          const nameMatch = (S.formatSearch.rows || []).find((f) => f.name === typedName);
-          if (nameMatch) formatId = nameMatch.id;
-          if (!formatId && typedName) {
-            const data = await call(`/api/admin/profilarr/formats?limit=1&q=${encodeURIComponent(typedName)}`);
-            const exact = (data.formats || []).find((f) => f.name.toLowerCase() === typedName.toLowerCase());
-            if (exact) { formatId = exact.id; S.tester.formatId = exact.id; }
+          const pickedName = (S.tester.formatName || '').trim();
+          const pickedId = form.elements.formatId.value ? Number(form.elements.formatId.value) : S.tester.formatId;
+          const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+          let formatId = null;
+          if (typedName) {
+            // A typed name wins over a previously picked row: resolve it to the
+            // exact (case-insensitive) format instead of testing the old choice.
+            const findExact = (rows) => (rows || []).find((f) => sameName(f.name, typedName));
+            let exact = findExact(S.formatSearch.rows);
+            if (!exact && pickedId && sameName(pickedName, typedName)) {
+              exact = { id: pickedId, name: pickedName };
+            }
+            if (!exact) {
+              // Search wider than one row: substring matches sort around the
+              // exact name (e.g. "FR HD Bluray Tier 01" before "HD Bluray Tier 01").
+              const data = await call(`/api/admin/profilarr/formats?limit=50&q=${encodeURIComponent(typedName)}`);
+              const rows = data.formats || [];
+              exact = findExact(rows);
+              if (!exact && rows.length === 1 && sameName(rows[0].name, typedName)) exact = rows[0];
+            }
+            if (exact) {
+              formatId = exact.id;
+              S.tester.formatId = exact.id;
+              S.tester.formatName = exact.name;
+            }
+          } else if (pickedId) {
+            formatId = pickedId;
           }
           S.tester.release = form.elements.release.value.trim();
-          if (!formatId) { S.tester.error = 'Choose a custom format from the search results or datalist.'; S.tester.result = null; render(); return; }
+          if (!formatId) { S.tester.error = 'Choose a custom format from the search results or type its exact name.'; S.tester.result = null; render(); return; }
           await guardBusy(form.querySelector('button[type=submit]'), async () => {
             try {
               const result = await call('/api/admin/profilarr/formats/test', {
