@@ -232,8 +232,14 @@ async fn approving_a_pending_request_enqueues_job_and_honours_season_scope() {
 }
 
 #[tokio::test]
-async fn requesting_again_for_a_member_after_a_decline_reopens_the_request() {
+async fn requesting_again_for_a_member_after_a_decline_preserves_the_decision() {
     let h = harness();
+    let conn = rusqlite::Connection::open(&h.db_path).unwrap();
+    conn.execute(
+        "INSERT INTO request_policy(scope,settings) VALUES(2,?)",
+        [json!({"approvalRequired":true}).to_string()],
+    )
+    .unwrap();
     let (status, _, text) = h
         .raw(
             "POST",
@@ -241,14 +247,44 @@ async fn requesting_again_for_a_member_after_a_decline_reopens_the_request() {
             Body::from(json!({"memberId": 2}).to_string()),
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED, "{text}");
-    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    assert_ne!(body["status"], json!("declined"), "declined row must not be echoed: {text}");
-    assert_eq!(body["status"], json!("approved"), "{text}");
-
-    let conn = rusqlite::Connection::open(&h.db_path).unwrap();
-    let state: String = conn
-        .query_row("SELECT state FROM request_approval WHERE request_id=3", [], |r| r.get(0))
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["message"], "A declined request for this title exists — remove it first.");
+    let unchanged: bool = conn
+        .query_row(
+            "SELECT state='declined' AND decided_by=1 AND decided_at='2026-12-21T00:00:00Z' FROM request_approval WHERE request_id=3",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
-    assert_eq!(state, "approved");
+    assert!(unchanged);
+}
+
+#[tokio::test]
+async fn member_request_then_decline_then_retry_returns_conflict() {
+    let h = harness();
+    let conn = rusqlite::Connection::open(&h.db_path).unwrap();
+    conn.execute(
+        "INSERT INTO request_policy(scope,settings) VALUES(2,?)",
+        [json!({"approvalRequired":true}).to_string()],
+    )
+    .unwrap();
+    let path = "/api/admin/catalog/10/request-for";
+    let member = || Body::from(json!({"memberId": 2}).to_string());
+    let (status, _, text) = h.raw("POST", path, member()).await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["status"], "pending");
+    let id = body["id"].as_i64().unwrap();
+    let (status, _, text) = h
+        .raw(
+            "POST",
+            &format!("/api/admin/requests/{id}/decision"),
+            Body::from(json!({"decision":"declined"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (status, _, text) = h.raw("POST", path, member()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    assert_eq!(soh_core::request_policy::state(&conn, id).unwrap(), "declined");
 }

@@ -1920,10 +1920,28 @@ pub async fn request_for(
             Ok(value) => value,
             Err(error) => return typed_error(error.status(), error.message()),
         };
+        // Check under the same writer lock before registration can reopen a decision.
+        const DECLINED: &str = "A declined request for this title exists — remove it first.";
+        match conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM request r JOIN request_approval a ON a.request_id=r.id
+             WHERE r.owner_id=? AND r.catalog_id=? AND r.variant='standard' AND r.edition='any'
+             AND a.state='declined')",
+            [member_id, identity],
+            |row| row.get::<_, bool>(0),
+        ) {
+            Ok(true) => return json_error(StatusCode::CONFLICT, DECLINED),
+            Ok(false) => {}
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
         match soh_core::library::Library::new(&conn).request(&principal, identity, "standard", "any", None, None) {
             Ok(request_id) => {
-                let status = soh_core::request_policy::state(&conn, request_id).unwrap_or_else(|_| "pending".into());
-                (StatusCode::CREATED, Json(json!({"id":request_id,"status":status,"message":if status == "approved" { "Request saved for this member." } else { "Request is pending." }}))).into_response()
+                let (status, message) = match soh_core::request_policy::state(&conn, request_id).as_deref() {
+                    Ok("approved") => ("approved", "Request saved for this member."),
+                    Ok("pending") => ("pending", "Request is pending."),
+                    Ok("declined") => return json_error(StatusCode::CONFLICT, DECLINED),
+                    _ => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+                };
+                (StatusCode::CREATED, Json(json!({"id":request_id,"status":status,"message":message}))).into_response()
             }
             Err(error) => typed_error(error.status(), error.message()),
         }
