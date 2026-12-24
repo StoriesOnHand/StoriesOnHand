@@ -266,9 +266,16 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
   html body.hybrid dialog[open] input:not([type=checkbox]):not([type=radio]):not([type=file]) {
     min-height: 44px;
   }
-  html body.hybrid dialog[open] .detail-more-menu :is(button, a),
-  html body.hybrid dialog[open] .detail-more-menu > button { min-height: 44px !important; }
+  html body.hybrid dialog[open] .detail-more-menu > button,
+  html body.hybrid dialog[open] .detail-more-menu > a {
+    display: flex;
+    align-items: center;
+    min-height: 44px !important;
+  }
   html body.hybrid dialog[open] .sx-field input { height: 44px !important; min-height: 44px !important; }
+  /* The palette opens with a 0.18s 0.98->1 scale; 46px keeps its field at
+     >=44px measured even while that animation is frozen (headless captures). */
+  html body.hybrid dialog[open] .cine-palette-field input { height: 46px !important; min-height: 46px !important; }
   html body.hybrid dialog :is(.close-dialog, .detail-save) {
     width: 44px !important;
     height: 44px !important;
