@@ -857,6 +857,21 @@ html body.hybrid .hx-detail {
   overflow-y: auto;
   background: transparent !important;
 }
+@media (min-width: 761px) {
+  /* Title detail drawer fits its content instead of stretching to full height
+     and clipping the footer; long content still scrolls inside max-height. */
+  html body.hybrid #detail-dialog {
+    height: auto !important;
+    max-height: calc(100dvh - 24px) !important;
+    top: 0 !important;
+    bottom: auto !important;
+  }
+  html body.hybrid .hx-detail {
+    height: auto !important;
+    max-height: calc(100dvh - 24px);
+    box-sizing: border-box;
+  }
+}
 html body.hybrid .hx-detail.with-backdrop::before { display: none !important; }
 html body.hybrid .hx-masthead {
   position: relative;
@@ -910,6 +925,11 @@ html body.hybrid .hx-detail-head .eyebrow {
   text-transform: uppercase;
   color: var(--hx-ink-3);
   font-weight: 600;
+}
+html body.hybrid .hx-detail-head .detail-requested.detail-library {
+  color: #9fe6c4;
+  border-color: rgba(120, 220, 170, .35);
+  background: rgba(120, 220, 170, .10);
 }
 html body.hybrid .hx-detail-head h2 {
   font-size: 30px !important;
