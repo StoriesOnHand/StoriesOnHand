@@ -113,7 +113,7 @@
   }
 
   function facet(key, title, options, current) {
-    return `<fieldset class="hx-facet sx-facet"><legend>${esc(title)}</legend>${options.map(([value, label, count]) => `<label class="hx-opt${current === value ? ' on' : ''}"><input type="radio" name="sx-${key}" value="${esc(value)}" data-sx-filter="${key}"${current === value ? ' checked' : ''}><span>${esc(label)}</span>${count != null ? `<small class="sx-count-badge">${count}</small>` : ''}</label>`).join('')}</fieldset>`;
+    return `<fieldset class="hx-facet sx-facet"><legend>${esc(title)}</legend>${options.map(([value, label, count]) => `<label class="hx-opt${current === value ? ' on' : ''}"><input type="radio" name="sx-${key}" value="${esc(value)}" data-sx-filter="${key}"${current === value ? ' checked' : ''}><span>${esc(label)}</span>${pg.query.trim() && count != null ? `<small class="sx-count-badge">${count}</small>` : ''}</label>`).join('')}</fieldset>`;
   }
 
   function paintRail() {

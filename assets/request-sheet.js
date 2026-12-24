@@ -29,23 +29,49 @@
     }
   }
 
+  // Share only an in-flight read with the next click, never cached permissions.
+  let pending;
+  function choices(id, requestId) {
+    const url = requestId ? '/api/requests/' + requestId + '/options' : '/api/request-options?catalogId=' + id;
+    if (pending?.url === url && pending.epoch === state.authEpoch) return pending.read;
+    const read = api(url).finally(() => { if (pending?.read === read) pending = null; });
+    pending = {url, epoch: state.authEpoch, read};
+    return read;
+  }
+  function prepare(event) {
+    const target = event.target.closest?.('[data-request-options]');
+    if (target && !target.disabled) choices(target.dataset.requestOptions, target.dataset.requestIdentity).catch(() => {});
+  }
+  document.addEventListener('pointerdown', prepare);
+  // Focus also fires on dialog close; only prefetch on deliberate activation.
+  document.addEventListener('keydown', event => {
+    if (!event.repeat && ['Enter', ' '].includes(event.key)) prepare(event);
+  });
+
   async function openRequestSheet(catalogId, requestId = null) {
     if (typeof beginDialog !== 'function' || !$('#detail-dialog')) return;
     const version = beginDialog({push: true});
-    $('#detail-content').innerHTML = '<section class="release-picker request-sheet"><button class="close-dialog" data-close aria-label="Close request">✕</button><p>Loading request options…</p></section>';
+    $('#detail-content').innerHTML = `<section class="release-picker request-sheet" aria-busy="true">
+      <button class="close-dialog" data-close aria-label="Close request">✕</button>
+      <header class="rs-head"><span class="eyebrow">${requestId ? 'Request options' : 'Request'}</span><h2></h2></header>
+      <p role="status">Loading request options…</p><div class="skeleton cine-skeleton-row"></div></section>`;
+    const heading = resolveTitle(catalogId);
+    const loadingTitle = $('.rs-head h2');
+    heading.then(info => { if (loadingTitle.isConnected) loadingTitle.textContent = info.title; });
+    const loadSeasons = () => api('/api/catalog/' + catalogId + '/seasons').catch(() => null);
+    const known = state.cards?.get(catalogId) || state.cards?.get(String(catalogId));
+    const earlySeasons = !requestId && SERIES_KINDS.includes(known?.kind) ? loadSeasons() : null;
     let data;
     try {
-      data = await api(requestId ? '/api/requests/' + requestId + '/options' : '/api/request-options?catalogId=' + catalogId);
+      data = await choices(catalogId, requestId);
     } catch (error) {
       if (version === dialogVersion) $('#detail-content').innerHTML = '<section class="release-picker request-sheet"><button class="close-dialog" data-close aria-label="Close request">✕</button><p>' + escape(error.message) + '</p></section>';
       return;
     }
     const series = SERIES_KINDS.includes(data.kind);
-    const [seasons, head] = await Promise.all([
-      !requestId && series ? api('/api/catalog/' + catalogId + '/seasons').catch(() => null) : Promise.resolve(null),
-      resolveTitle(catalogId),
-    ]);
     if (version !== dialogVersion || !$('#detail-dialog').open) return;
+    const seasonRead = !requestId && series ? earlySeasons || loadSeasons() : null;
+    const head = known?.title ? await heading : {title:'Loading title…', meta:''};
 
     const value = data.options || {};
     const canConfigure = !!data.canConfigure;
@@ -79,9 +105,9 @@
     if (canConfigure && metadataProfiles.length) advanced.push(field('Metadata profile', 'metadataProfileId', metadataProfiles, value.metadataProfileId ?? ''));
     if (tags.length) advanced.push(`<label class="rs-field"><span>Tags</span><select name="tags" multiple size="${Math.min(4, Math.max(2, tags.length))}">${tags.map(row => `<option value="${escape(row.name)}" ${selectedTags.includes(row.name) ? 'selected' : ''}>${escape(row.name)}</option>`).join('')}</select><small>Hold Ctrl or ⌘ to pick more than one.</small></label>`);
 
-    let seasonBlock = '';
-    if (seasons && (seasons.items || []).some(row => row.episodeCount > 0)) {
-      seasonBlock = '<fieldset class="rs-seasons"><legend>Seasons</legend><div class="rs-season-list">' +
+    function seasonFields(seasons) {
+      if (!seasons?.items?.some(row => row.episodeCount > 0)) return '';
+      return '<fieldset class="rs-seasons"><legend>Seasons</legend><div class="rs-season-list">' +
         seasons.items.filter(row => row.episodeCount > 0).map(row => `<label class="inline-check"><input type="checkbox" name="requestedSeason" value="${Number(row.number)}" ${row.number > 0 ? 'checked' : ''}><span>${escape(row.name)}</span></label>`).join('') +
         (seasons.ongoing ? '<label class="inline-check"><input type="checkbox" name="futureSeasons" checked><span>Include future seasons</span></label>' : '') +
         '</div></fieldset>';
@@ -102,16 +128,32 @@
         </header>
         <form id="request-options-form" class="notification-form rs-form" novalidate>
           ${core.length ? `<div class="rs-fields">${core.join('')}</div>` : `<p class="subtle">The administrator chooses the profile and destination for this request.</p>`}
-          ${seasonBlock}
+          ${seasonRead ? '<p class="rs-pending" role="status">Loading seasons…</p>' : ''}
           ${advanced.length ? `<details class="rs-more" ${requestId ? 'open' : ''}><summary>More options</summary><div class="rs-fields">${advanced.join('')}</div></details>` : ''}
           <div class="rs-actions">
-            <button type="submit" class="primary rs-confirm" ${blocked ? 'disabled' : ''}>${escape(confirmLabel)}</button>
+            <button type="submit" class="primary rs-confirm" disabled>${escape(confirmLabel)}</button>
           </div>
           <p id="request-options-status" class="rs-status" role="status"></p>
         </form>
       </section>`;
 
     const form = $('#request-options-form');
+    form.onsubmit = event => event.preventDefault();
+    const current = () => version === dialogVersion && $('#detail-dialog').open && form.isConnected;
+    const titleRead = heading.then(info => {
+      if (current()) $('.rs-head h2').textContent = (requestId ? '' : 'Request ') + info.title;
+    });
+    const seasons = await seasonRead;
+    if (!current()) return;
+    if (seasonRead) {
+      const slot = form.querySelector('.rs-pending');
+      if (!seasons) { slot.textContent = 'Could not load seasons. Close and retry.'; return; }
+      // Only numeric season IDs and escaped episode labels enter this template.
+      slot.outerHTML = seasonFields(seasons);
+    }
+    await titleRead;
+    if (!current()) return;
+    form.querySelector('.rs-confirm').disabled = blocked;
     form.onsubmit = async event => {
       event.preventDefault();
       const button = form.querySelector('.rs-confirm');

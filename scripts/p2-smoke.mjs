@@ -1,0 +1,232 @@
+// Run from repo root with playwright installed. No server or external network.
+import { chromium } from "playwright";
+import { readFile } from "node:fs/promises";
+const launch = {};
+if (process.env.SERVERLESS) {
+  const { default: c } = await import("@sparticuz/chromium");
+  Object.assign(launch, {
+    args: c.args,
+    executablePath: await c.executablePath(),
+  });
+}
+const browser = await chromium.launch(launch);
+try {
+  const page = await browser.newPage({
+    timezoneId: "America/Chicago",
+    viewport: { width: 320, height: 700 },
+  });
+  page.on("pageerror", (err) => {
+    console.error(err.stack);
+    process.exitCode = 1;
+  });
+  await page.route("**/*", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") return route.fulfill({ path: "assets/index.html" });
+    if (path === "/assets/app.js")
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: (await readFile("assets/app.js", "utf8")).replace(
+          "\ninitialize();",
+          "\n",
+        ),
+      });
+    if (path === "/brand-assets/stories-icon.png")
+      return route.fulfill({ path: "assets/stories-icon.png" });
+    if (path.startsWith("/assets/"))
+      return route.fulfill({ path: path.slice(1) }).catch(() => route.abort());
+    return route.abort();
+  });
+  await page.goto("http://localhost/");
+  const check = async (name, fn, arg) => {
+    const [ok, ...details] = await page.evaluate(fn, arg);
+    console.log(ok ? "PASS" : "FAIL", name, ...details);
+    if (!ok) process.exitCode = 1;
+  };
+  await page.evaluate(() => {
+    Object.assign(state, {
+      user: { name: "Test", admin: true },
+      view: "notifications",
+      kind: "comic",
+    });
+    document.body.classList.add("cine");
+    $("#application").hidden = false;
+    $("#account-button").textContent = "T";
+    window.main = $("#main");
+    window.pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    api = async () => ({
+      items: [],
+      total: 0,
+      visibleKinds: ["movie", "tv", "comic"],
+    });
+  });
+  await check("02 breadcrumb", () => [
+    navBreadcrumb().includes("Notifications"),
+    navBreadcrumb(),
+  ]);
+  await page.click("#account-button", { timeout: 2000 });
+  await page.keyboard.press("Escape");
+  await check("03 account", () => [
+    $("#account-menu").hidden && document.activeElement.id === "account-button",
+  ]);
+  await page.evaluate(() => {
+    main.innerHTML =
+      '<details class="request-menu" open><summary>More</summary></details>';
+  });
+  await page.keyboard.press("Escape");
+  await check("03 row closed", () => [!$("details.request-menu").open]);
+  await check("06 status", () => {
+    const values = [
+      "Waiting for administrator approval.",
+      "This request was declined by an administrator.",
+      "Waiting for a confirmed release date in US.",
+      "Waiting for a match",
+      "Trying another copy",
+    ].map((message, i) =>
+      requestStatusCopy({
+        message,
+        state: ["pending", "declined", "unreleased", "waiting", "retrying"][i],
+      }),
+    );
+    return [values.every((x) => !x), values];
+  });
+  await check("07 empty", () => [
+    libraryTableContents({ items: [] }).toLowerCase().includes("no comics yet"),
+  ]);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    await check("11 filters " + width, async () => {
+      state.view = "library";
+      await renderLibrary(main, state.renderId);
+      const rail = $(".hx-library .hx-rail");
+      return [
+        rail.scrollWidth <= rail.clientWidth &&
+          rail.querySelector("select").offsetHeight >= 44 &&
+          !rail.querySelector(".hx-opt").offsetHeight,
+        rail.scrollWidth,
+        rail.clientWidth,
+        rail.querySelector("select").offsetHeight,
+        rail.querySelector(".hx-opt").offsetHeight,
+      ];
+    });
+    await check("10 values", async () => {
+      main.innerHTML =
+        '<div class="settings-body"><section class="setup-panel"><h2>Language</h2><select><option>English</option><option>French</option></select></section></div>';
+      await pause(100);
+      const a = $("summary").innerText;
+      const s = $("main select");
+      s.selectedIndex = 1;
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+      await pause(80);
+      return [
+        a.includes("English") && $("summary").innerText.includes("French"),
+        a,
+        $("summary").innerText,
+      ];
+    });
+  }
+  await check("12 queue", () => {
+    const el = $(".cine-queue-label");
+    el.textContent = "1 active";
+    return [
+      el.offsetWidth > 0 && $("#cine-queue").offsetWidth >= 44,
+      el.offsetWidth,
+    ];
+  });
+  await check("15 counts", () => {
+    state.view = "search";
+    SohSearchPage.mount(main, state.renderId);
+    return [
+      !$(".sx-count-badge"),
+      document.querySelectorAll(".sx-count-badge").length,
+    ];
+  });
+  await page.setViewportSize({ width: 768, height: 900 });
+  await check("08 shelf", () => {
+    document.body.classList.add("cine-view-home");
+    main.innerHTML =
+      '<section class="row-section"><div class="carousel"><button class="carousel-arrow" data-carousel-direction="-1"></button><button class="carousel-arrow" data-carousel-direction="1"></button><div class="card-row">' +
+      Array.from({ length: 6 }, (_, i) =>
+        card({ catalogId: i + 1, title: "Sample", kind: "movie" }),
+      ).join("") +
+      "</div></div></section>";
+    const w = $(".card-row").firstElementChild.offsetWidth;
+    return [
+      getComputedStyle($(".carousel")).gridTemplateColumns.split(" ").length ===
+        4 && w >= 150,
+      w,
+    ];
+  });
+  for (const id of [null, 23])
+    await check(
+      "04 sheet " + id,
+      async (id) => {
+        api = async (path) => {
+          if (path.includes("/catalog/")) await pause(800);
+          return {
+            kind: "tv",
+            canConfigure: true,
+            item: { title: "Example" },
+            items: [{ number: 1, episodeCount: 2, name: "One" }],
+          };
+        };
+
+        openRequestSheet(88, id);
+        await pause(150);
+        const ready = !!$(".rs-form");
+        const gated = $(".rs-confirm")?.disabled;
+        await pause(850);
+        const ok =
+          $(".rs-confirm")?.disabled === false &&
+          (id !== null || $("[name=requestedSeason]")?.checked);
+        $("#detail-dialog").close();
+        await pause(40);
+        return [!!(ready && gated && ok), { ready, gated, ok }];
+      },
+      id,
+    );
+  for (const id of [null, 23]) {
+    await page.evaluate((id) => {
+      window.reads = [];
+      state.cards.set(91, { title: "Fixture", kind: "movie" });
+      api = async (path) => {
+        reads.push(path);
+        await pause(450);
+        return { kind: "movie", canConfigure: true };
+      };
+      const action = document.createElement("button");
+      action.dataset.requestOptions = "91";
+      if (id) action.dataset.requestIdentity = String(id);
+      action.textContent = "Request";
+      main.replaceChildren(action);
+    }, id);
+    await page.locator("main [data-request-options]").click({ timeout: 2000 });
+    await check(
+      "04 pending choices " + id,
+      async (id) => {
+        const early =
+          $(".rs-head h2")?.textContent === "Fixture" &&
+          !!$(".request-sheet[aria-busy]");
+        await pause(550);
+        const ready = $(".rs-confirm")?.disabled === false;
+        $("#detail-dialog").close();
+        await pause(50);
+        return [
+          early &&
+            ready &&
+            reads.length === 1 &&
+            reads[0] ===
+              (id
+                ? "/api/requests/23/options"
+                : "/api/request-options?catalogId=91"),
+          reads,
+          early,
+          ready,
+        ];
+      },
+      id,
+    );
+  }
+  await (await import("./p2-views.mjs")).views(page, check);
+} finally {
+  await browser.close();
+}

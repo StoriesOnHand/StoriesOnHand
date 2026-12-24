@@ -304,3 +304,37 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
   html body.hybrid dialog .confirm-dialog .close-dialog,
   html body.hybrid dialog .release-picker .close-dialog { right: 12px !important; top: 12px !important; }
 }
+
+/* QA polish: keep controls aligned even with localized or wrapped copy. */
+html body.hybrid .default-grid:has([data-default-profile]) { align-items: stretch; }
+html body.hybrid .default-grid label:has([data-default-profile]) { display: flex; flex-direction: column; }
+html body.hybrid .default-grid [data-default-profile] { margin-top: auto; }
+html body.hybrid .cine-backup-list li { background: var(--hx-surface); flex-wrap: wrap; }
+html body.hybrid .cine-backup-list span { min-width: 0; overflow-wrap: anywhere; }
+html body.hybrid .cine-backup-list .cine-backup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.wanted-why, .wanted-reason:empty { display: none; }
+html body.hybrid .hx-library select.compact-facet { display: none; }
+@media (min-width: 761px) and (max-width: 1040px) {
+  html body.hybrid.cine-view-home .carousel { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media (max-width: 760px) {
+  html body.hybrid .topbar #cine-queue { width: auto; padding-inline: 8px; gap: 5px; }
+  html body.hybrid .topbar #cine-queue .cine-queue-label { display: inline; white-space: nowrap; font-size: 12px; }
+  html body.hybrid #queue-strip { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 6px; }
+  html body.hybrid #queue-strip[hidden] { display: none; }
+  html body.hybrid #queue-strip .q-more { grid-area: 1 / 2 / 3; white-space: nowrap; }
+  html body.hybrid #queue-strip .q-item { white-space: nowrap; }
+  .mobile-settings-section > summary span { min-width: 0; }
+  .mobile-settings-section > summary small { display: block; margin-top: 3px; color: var(--hx-ink-2); font-weight: 400; overflow-wrap: anywhere; }
+  html body.hybrid .hx-library .hx-rail { display: grid; grid-template-columns: minmax(0,1fr); overflow: visible; }
+  html body.hybrid .hx-library .hx-facet { flex-wrap: wrap; min-width: 0; }
+  html body.hybrid #main .hx-library .hx-facet .compact-facet ~ label.hx-opt { display: none; }
+  html body.hybrid .hx-library select.compact-facet { display: block; min-width: 0; width: 100%; min-height: 44px; }
+  html body.hybrid #wanted-list .cine-wanted-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  html body.hybrid #wanted-list .cine-wanted-main { flex: 1 1 calc(100% - 54px); display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px; padding: 8px; }
+  html body.hybrid #wanted-list .cine-wanted-main > :last-child { grid-column: 1 / -1; justify-self: start; }
+  html body.hybrid #wanted-list .cine-wanted-row:has(.wanted-why) .wanted-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; }
+  html body.hybrid #wanted-list .wanted-why { display: block; min-width: 44px; overflow-wrap: anywhere; }
+  .wanted-why summary { cursor: pointer; color: var(--hx-accent); }
+  .wanted-why[open] { flex-basis: 100%; }
+}

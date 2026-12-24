@@ -332,6 +332,7 @@ function navBreadcrumb(){
   else if(state.view==='settings')parts.push('<span>Settings</span>');
   else if(SETTINGS_VIEWS.includes(state.view))parts.push(link('Settings','/settings'),`<span>${escape(navSettingsTitle(state.view)||state.view)}</span>`);
   else if(state.view==='search')parts.push('<span>Search</span>');
+  else if(state.view==='notifications')parts.push('<span>Notifications</span>');
   else if(state.view==='home')return '';
   else{const item=navItem(state.view);parts.push(`<span>${escape(item?navLabel(item):state.view)}</span>`);}
   return parts.filter(Boolean).join('<i aria-hidden="true">/</i>');
@@ -496,7 +497,9 @@ async function renderLibrary(main,id){
   const decades=[['','Any decade'],['2020s','2020s'],['2010s','2010s'],['2000s','2000s'],['1990s','1990s']];
   const runtimes=[['','Any length'],['under100','Under 100m'],['100-140','100–140m'],['over140','Over 140m']];
   const qualities=[['','Any quality'],...(state.qualityProfiles||[]).map(p=>[String(p.id),p.name])];
-  const facet=(key,title,options)=>`<fieldset class="hx-facet"><legend>${escape(title)}</legend>${options.map(([value,text])=>`<label class="hx-opt${facets[key]===value?' on':''}"><input type="radio" name="hx-${key}" value="${escape(value)}" data-library-facet="${key}"${facets[key]===value?' checked':''}><span>${escape(text)}</span></label>`).join('')}</fieldset>`;
+  const facet=(key,title,options)=>`<fieldset class="hx-facet"><legend>${escape(title)}</legend>
+    <select class="compact-facet" data-library-facet="${key}" aria-label="${escape(title)}">${options.map(([value,text])=>`<option value="${escape(value)}"${facets[key]===value?' selected':''}>${escape(text)}</option>`).join('')}</select>
+    ${options.map(([value,text])=>`<label class="hx-opt${facets[key]===value?' on':''}"><input type="radio" name="hx-${key}" value="${escape(value)}" data-library-facet="${key}"${facets[key]===value?' checked':''}><span>${escape(text)}</span></label>`).join('')}</fieldset>`;
   const mode=state.libraryViewMode==='poster'?'poster':'table';
   main.innerHTML=`<div class="hx-page-head"><div class="hx-title"><h1>Library</h1><span class="hx-sub" id="library-count"></span></div><div class="hx-head-actions"><div class="hx-view-toggle" role="group" aria-label="Library view"><button type="button" data-library-view="table" aria-pressed="${mode==='table'}"${mode==='table'?' class="on"':''}>Table</button><button type="button" data-library-view="poster" aria-pressed="${mode==='poster'}"${mode==='poster'?' class="on"':''}>Poster</button></div><button class="primary" type="button" data-nav="search">New request</button></div></div>
     ${libraryKindTabs()}
@@ -561,6 +564,7 @@ function libraryStatus(item){
 }
 
 function libraryTableContents(data){
+  if(!data.items.length&&!data.collections?.length)return libraryEmpty();
   const groups=data.collections||[];
   const rows=data.items.map(item=>{
     const [tone,label]=libraryStatus(item);
@@ -575,7 +579,7 @@ function libraryTableContents(data){
     </tr>`;
   }).join('');
   const collections=groups.length?`<section class="library-section" aria-label="Collections"><h2>Collections</h2><div class="library-collections">${groups.map(group=>`<button class="library-collection" data-view-collection="${Number(group.id)}"><span class="library-collection-icon">${icon(group.kind==='movie'?'movie':group.kind==='tv'?'tv':'book')}</span><span class="library-collection-copy"><strong>${escape(group.title)}</strong><small>${escape(group.message)}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`:'';
-  if(!data.items.length)return collections+`<div class="empty"><h2>Nothing matches these filters</h2><p>Clear a facet or choose another title in Search or Discover.</p><button class="primary" type="button" data-nav="search">Find a title</button></div>`;
+  if(!data.items.length)return collections;
   const sortHeader=(key,label,cls)=>`<th scope="col" class="${cls}" data-sort-col="${key}" aria-sort="none"><button type="button" class="hx-sort" data-library-sort="${key}">${label}<span class="hx-sort-arrow" aria-hidden="true">↕</span></button></th>`;
   return collections+`<div class="hx-table-wrap"><table class="hx-table"><thead><tr>${sortHeader('title','Title','hx-col-title')}${sortHeader('year','Year','hx-col-year')}${sortHeader('runtime','Runtime','hx-col-runtime')}${sortHeader('rating','Rating','hx-col-rating')}${sortHeader('status','Status','hx-col-status')}<th scope="col" class="hx-col-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -684,7 +688,14 @@ document.addEventListener('click',async event=>{
     rescanLibrary('filter',body).catch(()=>{});return;
   }
 });
+function libraryEmpty(){
+  const params=libraryFilterQuery();
+  const filtered=['filter','filterId','preset'].some(key=>params.has(key));
+  const kind=state.kind==='all'?'titles':(labels[state.kind]||'titles').toLowerCase();
+  return `<div class="empty"><h2>${filtered?'Nothing matches these filters':`No ${escape(kind)} yet`}</h2><p>${filtered?'Clear a facet or choose another title in Search or Discover.':'Choose a title in Search or Discover to add it to your library.'}</p><button class="primary" type="button" data-nav="search">Find a title</button></div>`;
+}
 function libraryContents(data) {
+  if(!data.items.length&&!data.collections?.length)return libraryEmpty();
   const groups=data.collections||[];
   const collections=groups.length?`<section class="library-section" aria-label="Collections"><h2>Collections</h2><div class="library-collections">${groups.map(group=>`<button class="library-collection" data-view-collection="${Number(group.id)}"><span class="library-collection-icon">${icon(group.kind==='movie'?'movie':group.kind==='tv'?'tv':'book')}</span><span class="library-collection-copy"><strong>${escape(group.title)}</strong><small>${escape(group.message)}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`:'';
   const titles=data.items.length?`<section class="library-section" aria-label="Individual titles">${groups.length?'<h2>Titles</h2>':''}<div class="grid library-grid library-view-${escape(state.libraryViewMode||'poster')}">${data.items.map(item=>`<div class="library-entry">${state.user?.admin?`<label class="library-select"><input type="checkbox" data-library-select="${Number(item.catalogId)}" ${state.librarySelection?.has(Number(item.catalogId))?'checked':''} aria-label="Select ${escape(item.title)}"></label>`:''}${card(item)}${item.ready?`<span class="library-progress">${escape(item.ready+' of '+item.total+' ready')}</span>`:''}</div>`).join('')}</div></section>`:!groups.length?'<div class="empty"><h2>Your library starts here</h2><p>Choose a title in Search or Discover and add it. Series stay together as their chapters arrive.</p><button class="primary" data-nav="search">Find a title</button></div>':'';
@@ -924,10 +935,11 @@ function requestTone(status){
   if(['failed','blocked','uncertain','declined'].includes(status))return 'attention';
   return ['pending','requested','queued','manual','waiting','monitoring'].includes(status)?'waiting':'quiet';
 }
+const humanClock=new Intl.DateTimeFormat('en-US',{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true,timeZoneName:'short'});
 function requestTimestamp(value){
   if(!value)return '';
   const date=new Date(value);if(Number.isNaN(date.getTime()))return '';
-  const label=new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true,timeZoneName:'short'}).format(date);
+  const label=humanClock.format(date);
   // Keep the clock and timezone together so a narrow card never wraps "CST"
   // onto its own line: "Requested Dec 23, 2026, 9:48 PM CST".
   const match=/^(.*?\d{4}),\s*(.+)$/.exec(label);
@@ -986,6 +998,7 @@ function requestRowActions(item, opened) {
   return `<div class="request-actions"><span class="status request-status" data-tone="${requestTone(item.state)}">${escape(requestStates[item.state]||item.state)}</span><div class="request-action-row">${primary?`<div class="request-primary-actions">${primary}</div>`:''}${menu}</div></div>`;
 }
 function requestCollectionCard(group){
+  group={...group,message:requestStatusCopy(group)};
   const poster=group.cover?`<img class="request-cover" src="${escape(group.cover)}" alt="" loading="lazy">`:`<div class="request-cover request-cover-empty" aria-hidden="true">${icon(group.kind||'movie')}</div>`;
   const meta=[labels[group.kind]||'', 'Collection'];
   if(state.user.admin&&group.owner)meta.push('Requested by '+group.owner);
@@ -1011,7 +1024,12 @@ function requestStatusCopy(item){
   // Status is already carried by the pill and the action button; drop the
   // redundant "Not started yet. Use Start request to begin." instruction line.
   if(item.state==='saved'&&/^Not started yet/i.test(message))return '';
-  return message;
+  if(message.trim().replace(/\.$/,'').toLowerCase()===requestStates[item.state]?.toLowerCase())return '';
+  if(item.state==='pending'&&/^Waiting for administrator approval\.?$/i.test(message))return '';
+  if(item.state==='declined'&&/^This request was declined by an administrator\.?$/i.test(message))return '';
+  if(item.state==='unreleased'&&(/^Waiting for a confirmed release date(?: in [A-Z]+)?\.?$/i.test(message)||(/^Not released yet — releases /.test(message)&&item.release?.summary)))return '';
+  if(['waiting','retrying'].includes(item.state)&&/^No new eligible release found\. Stories on Hand will retry automatically\.$/.test(message))return 'Retries automatically.';
+  return formatReleaseText(message);
 }
 function requestCard(item, opened){
   const message=requestStatusCopy(item);
@@ -2401,7 +2419,9 @@ async function showDetails(identity,nested=false) {
   try {
     const result = await api('/api/catalog/'+identity);
     if (!dialog.open||version!==dialogVersion) return;
-    const item = result.item;state.cards.set(identity,item);
+    const item = result.item;
+    if (typeof item.seasons === 'string' && /^\d+$/.test(item.seasons)) item.seasons=Number(item.seasons);
+    state.cards.set(identity,item);
     const requestLanguage=result.requestLanguage;
     const languageName=requestLanguage?(result.languageNames?.[requestLanguage.language]||requestLanguage.language):'';
     const video=['movie','tv','anime'].includes(item.kind);
@@ -2869,7 +2889,14 @@ $('#account-menu').addEventListener('click',async event=>{
   if(action==='logout')try{await signOut();}catch(error){toast(error.message);}
 });
 document.addEventListener('click',event=>{if(!event.target.closest('.account'))closeAccountMenu();});
-document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('#account-menu').hidden){event.preventDefault();closeAccountMenu(true);}});
+window.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=document.querySelector('details:is(.request-menu,.hx-row-more)[open]');
+  if(!$('#account-menu').hidden)closeAccountMenu(true);
+  else if(menu&&!$('dialog[open]')){menu.open=false;menu.querySelector('summary')?.focus();}
+  else return;
+  event.preventDefault();event.stopPropagation();
+},true);
 $('#detail-dialog').addEventListener('click',event=>{if(event.target===$('#detail-dialog'))$('#detail-dialog').close();});
 $('#dialog-back').addEventListener('click',backInDialog);
 $('#detail-dialog').addEventListener('cancel',event=>{if(dialogStack.length){event.preventDefault();backInDialog();}});
@@ -3115,7 +3142,7 @@ document.addEventListener('submit',async event=>{
 });
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-request-decision]');if(!button)return;button.disabled=true;
-  try{await api('/api/admin/requests/'+button.dataset.requestDecision+'/decision',{method:'POST',body:{decision:button.dataset.decision}});await refreshRequests(state.renderId);}catch(e){toast(e.message);}finally{button.disabled=false;}
+  try{await api('/api/admin/requests/'+button.dataset.requestDecision+'/decision',{method:'POST',body:{decision:button.dataset.decision}});toast(button.dataset.decision==='approved'?'Request approved.':'Request declined.');await refreshRequests(state.renderId);}catch(e){toast(e.message);}finally{button.disabled=false;}
 });
 
 
@@ -3337,11 +3364,11 @@ function formatReleaseText(text){
   return String(text||'').replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,(whole,y,m,d)=>{
     const date=new Date(Date.UTC(Number(y),Number(m)-1,Number(d)));
     if(Number.isNaN(date.getTime()))return whole;
-    return new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}).format(date);
+    return new Intl.DateTimeFormat('en-US',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}).format(date);
   });
 }
 function releaseLine(release) {
-  if (!release) return '';
+  if (!release || release.summary==='Not released yet') return '';
   const text = formatReleaseText(release.summary || '');
   if (!text) return '';
   const cls = release.state === 'unreleased' || release.state === 'unknown' ? ' release-pending' : '';
