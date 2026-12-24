@@ -736,10 +736,11 @@ async function render() {
     const freeFallback = item => `<div class="poster-fallback free-cover-fallback">${icon(item.kind==='book'?'book':'movie')}<span>${escape(item.title)}</span></div>`;
     const wireFreeCovers = root => root.querySelectorAll('img.free-cover-img').forEach(img => img.addEventListener('error', () => {
       const card = img.closest('[data-free-title]');
+      const holder = img.parentElement;
       const item = card && state.freeOffers.get(card.dataset.freeTitle);
-      if (!item || !img.parentElement) return;
+      if (!item || !holder) return;
       img.remove();
-      img.parentElement.insertAdjacentHTML('afterbegin', freeFallback(item));
+      holder.insertAdjacentHTML('afterbegin', freeFallback(item));
     }, { once: true }));
     const renderCards = rows => rows.map(item => {
       const status = item.inLibrary ? 'Ready' : item.requestedGlobally ? 'Requested' : '';
