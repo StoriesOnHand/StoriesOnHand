@@ -261,7 +261,10 @@ fn release_info() -> Value {
     } else {
         "unknown".to_string()
     };
-    let dirty = option_env!("SOH_BUILD_DIRTY") == Some("1");
+    let dirty = option_env!("SOH_BUILD_DIRTY") == Some("1")
+        || std::env::var("STORIESONHAND_DIRTY")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
     json!({
         "version": version,
         "revision": revision,

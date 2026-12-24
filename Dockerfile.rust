@@ -9,6 +9,7 @@
 # read-only root filesystem with /tmp on tmpfs.
 FROM debian:trixie-slim AS runtime
 ARG GIT_REVISION=unknown
+ARG BUILD_DIRTY=0
 ARG APP_VERSION=0.1.0
 
 RUN apt-get update \
@@ -31,6 +32,7 @@ ENV SOH_ASSETS_DIR=/app/assets \
     SOH_BIND=0.0.0.0:8080 \
     STORIESONHAND_CONFIG=/config/settings.json \
     STORIESONHAND_REVISION=${GIT_REVISION} \
+    STORIESONHAND_DIRTY=${BUILD_DIRTY} \
     STORIESONHAND_VERSION=${APP_VERSION} \
     MALLOC_ARENA_MAX=2
 

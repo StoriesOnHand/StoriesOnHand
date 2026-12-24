@@ -35,8 +35,9 @@ Healthcheck uses `soh-server --healthcheck` (raw TCP GET /health).
    `git status --porcelain --untracked-files=no` must be empty. `/api/version`
    reports `revision` (the compiled `HEAD`) and `dirty`; a binary built while
    tracked files are modified reports `"dirty": true` and must not be
-   deployed. Pass `--build-arg GIT_REVISION=$(git rev-parse HEAD)` so the
-   runtime revision matches the commit.
+   deployed. Pass `--build-arg GIT_REVISION=$(git rev-parse HEAD)` and
+   `--build-arg BUILD_DIRTY=<0 unless the tree is dirty>` so the reported
+   revision and dirty flag describe exactly what was built.
 1. Build the image on the NAS and tag it separately (`storiesonhand-rust:local`).
 2. Start a candidate container on a spare port (`<nas-host>:18188:8080`)
    with the production `/config` read-only and a **temporary copy** of `/data`,
