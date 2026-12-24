@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use soh_core::{Config, Db};
-use soh_server::workers::{Supervisor, WORKER_NAMES, WorkerOptions, WorkerStatus};
+use soh_server::workers::{Supervisor, WORKER_NAMES, WorkerOptions, WorkerStatus, worker_interval};
 
 /// Wait until every worker has recorded at least one tick. Fixed sleeps are
 /// not enough when the whole workspace runs in parallel: a slow first tick
@@ -64,6 +64,7 @@ async fn wait_for_more_ticks(
     }
 }
 
+
 fn fixture() -> (tempfile::TempDir, Arc<Config>, Arc<Db>) {
     let dir = tempfile::tempdir().unwrap();
     let db = Db::open(dir.path().join("gather.sqlite3")).unwrap();
@@ -84,11 +85,51 @@ fn fixture() -> (tempfile::TempDir, Arc<Config>, Arc<Db>) {
 }
 
 fn fast() -> WorkerOptions {
+    // Fast uniform cadence: every worker runs at `tick` with no stagger or
+    // skip-backoff so supervisor lifecycle tests finish quickly.
     WorkerOptions {
         enabled: true,
         tick: Duration::from_millis(20),
         backup_start_delay: Duration::ZERO,
+        max_concurrent: 2,
+        cadence: false,
+        stagger: false,
     }
+}
+
+#[test]
+fn production_cadence_keeps_queue_responsive_and_slows_pollers() {
+    let options = WorkerOptions {
+        enabled: true,
+        tick: Duration::from_secs(15),
+        backup_start_delay: Duration::from_secs(120),
+        max_concurrent: 2,
+        cadence: true,
+        stagger: true,
+    };
+    let expected = [
+        ("acquisition", 15),
+        ("notifications", 30),
+        ("subtitles", 30),
+        ("reader-accounts", 60),
+        ("plex-watchlist", 60),
+        ("release-feed", 300),
+        ("backups", 300),
+        ("list-sync", 600),
+        ("inventory", 900),
+        ("metadata-refresh", 3600),
+        ("updates", 3600),
+    ];
+    for (name, seconds) in expected {
+        assert_eq!(
+            worker_interval(name, &options),
+            Duration::from_secs(seconds),
+            "unexpected cadence for {name}"
+        );
+    }
+    // Slow workers are the ones that poll externally or rescan; acquisition
+    // must stay the fastest.
+    assert!(worker_interval("metadata-refresh", &options) > worker_interval("acquisition", &options));
 }
 
 #[tokio::test]

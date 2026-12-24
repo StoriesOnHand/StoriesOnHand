@@ -66,6 +66,12 @@ fn volatile_key(key: &str) -> bool {
             | "catalogTags"
             | "userTags"
             | "imported"
+            // Local freshness/verification markers stamped with the current
+            // time every time a title is hydrated. They are not upstream
+            // metadata, so including them made every refresh look changed.
+            | "routingCheckedAt"
+            | "usRatingCheckedAt"
+            | "releaseDatesCheckedAt"
     )
 }
 
@@ -216,6 +222,23 @@ pub fn reconcile(conn: &Connection, items: &[Value]) -> Result<Vec<RefreshOutcom
         }
         let before: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
         let fields = changed_fields(&before, &normalized(item));
+        if fields.is_empty() {
+            // Only local/volatile values differed. Adopt the new digest as the
+            // baseline without rewriting the catalog or recording a no-op
+            // change row.
+            conn.execute(
+                "UPDATE metadata_refresh SET digest=?,checked_at=? WHERE catalog_id=?",
+                params![fresh_digest, checked, catalog_id],
+            )
+            .map_err(|e| e.to_string())?;
+            outcomes.push(RefreshOutcome {
+                catalog_id,
+                created: false,
+                changed: false,
+                changed_fields: Vec::new(),
+            });
+            continue;
+        }
         let mut stored = item.clone();
         crate::catalog_store::store_item(conn, &mut stored).map_err(|e| e.to_string())?;
         let title: String = conn
@@ -254,6 +277,41 @@ pub fn reconcile(conn: &Connection, items: &[Value]) -> Result<Vec<RefreshOutcom
         });
     }
     Ok(outcomes)
+}
+
+/// Least-recently-checked TMDB video titles whose refresh has expired.
+///
+/// Titles that were never checked sort first, then the oldest `checked_at`.
+/// A title is only returned once its last successful check is older than
+/// `before` (an epoch timestamp), so a healthy catalog rotates instead of
+/// re-fetching the same first rows on every tick.
+pub fn due_candidates(
+    conn: &Connection,
+    before: f64,
+    limit: usize,
+) -> Result<Vec<(i64, String, String)>, String> {
+    initialize(conn)?;
+    let limit = limit.clamp(1, 500) as i64;
+    let mut statement = conn
+        .prepare(
+            "SELECT c.id,c.kind,c.provider_id FROM catalog c \
+             LEFT JOIN metadata_refresh r ON r.catalog_id=c.id \
+             WHERE c.provider='tmdb' AND c.kind IN ('movie','tv','anime') \
+               AND (r.catalog_id IS NULL OR r.checked_at='' OR CAST(r.checked_at AS REAL)<=?) \
+             ORDER BY COALESCE(CAST(NULLIF(r.checked_at,'') AS REAL),0), c.id \
+             LIMIT ?",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = statement
+        .query_map(params![before, limit], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
 /// Recent upstream metadata changes for the administrator view.
@@ -347,5 +405,87 @@ mod tests {
         let replay = reconcile(&conn, &second).unwrap();
         assert!(replay.iter().all(|row| !row.changed));
         assert_eq!(recent_changes(&conn, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hydration_timestamps_are_not_upstream_changes() {
+        let conn = fixture();
+        // provider records carry local freshness stamps that move on every fetch
+        let first = vec![json!({
+            "kind":"tv","provider":"tmdb","providerId":"10","title":"Show",
+            "status":"Continuing","usRatingChecked":true,"usRatingCheckedAt":1000.0,
+            "routingMetadataVerified":true,"routingCheckedAt":1000.0,
+            "releaseDatesCheckedAt":1000.0
+        })];
+        let initial = reconcile(&conn, &first).unwrap();
+        assert!(initial[0].created && !initial[0].changed);
+
+        let second = vec![json!({
+            "kind":"tv","provider":"tmdb","providerId":"10","title":"Show",
+            "status":"Continuing","usRatingChecked":true,"usRatingCheckedAt":2000.0,
+            "routingMetadataVerified":true,"routingCheckedAt":2000.0,
+            "releaseDatesCheckedAt":2000.0
+        })];
+        let rows = reconcile(&conn, &second).unwrap();
+        assert!(!rows[0].changed, "freshness stamps must not count as changes");
+        assert_eq!(recent_changes(&conn, 10).unwrap().len(), 0);
+        assert_eq!(
+            digest_item(&first[0]),
+            digest_item(&second[0]),
+            "digest must ignore local freshness stamps"
+        );
+
+        // A real upstream field still registers once the timestamp noise is gone.
+        let third = vec![json!({
+            "kind":"tv","provider":"tmdb","providerId":"10","title":"Show",
+            "status":"Ended","usRatingChecked":true,"usRatingCheckedAt":3000.0,
+            "routingMetadataVerified":true,"routingCheckedAt":3000.0
+        })];
+        let rows = reconcile(&conn, &third).unwrap();
+        assert!(rows[0].changed);
+        assert_eq!(rows[0].changed_fields, vec!["status".to_string()]);
+        assert_eq!(recent_changes(&conn, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn no_change_fields_means_no_change_row() {
+        let before = json!({"title":"Show","routingCheckedAt":1.0,"usRatingCheckedAt":1.0});
+        let after = json!({"title":"Show","routingCheckedAt":2.0,"usRatingCheckedAt":2.0});
+        assert!(changed_fields(&before, &after).is_empty());
+    }
+
+    #[test]
+    fn due_candidates_rotate_least_recently_checked_and_respect_expiry() {
+        let conn = fixture();
+        let seed = (1..=5)
+            .map(|id| {
+                json!({
+                    "kind":"tv","provider":"tmdb","providerId":id.to_string(),
+                    "title":format!("Show {id}"),"status":"Continuing"
+                })
+            })
+            .collect::<Vec<_>>();
+        reconcile(&conn, &seed).unwrap();
+        // Catalog row 6 has never been checked.
+        conn.execute(
+            "INSERT INTO catalog(kind,provider,provider_id,title,metadata) VALUES('movie','tmdb','99','Never','{}')",
+            [],
+        )
+        .unwrap();
+        // Pin two checked_at values so ordering/expiry are deterministic.
+        conn.execute("UPDATE metadata_refresh SET checked_at='100' WHERE catalog_id=1", []).unwrap();
+        conn.execute("UPDATE metadata_refresh SET checked_at='150' WHERE catalog_id=2", []).unwrap();
+        conn.execute("UPDATE metadata_refresh SET checked_at='500' WHERE catalog_id>2", []).unwrap();
+
+        let due = due_candidates(&conn, 120.0, 2).unwrap();
+        assert_eq!(due.len(), 2);
+        assert_eq!(due[0].0, 6, "never-checked title sorts first");
+        assert_eq!(due[1].0, 1, "oldest checked title next");
+        assert_eq!(due[1].1, "tv");
+        assert_eq!(due[1].2, "1");
+
+        // Only title 1 remains due; title 2 (150) is still inside its expiry.
+        let rest = due_candidates(&conn, 120.0, 10).unwrap();
+        assert_eq!(rest.iter().map(|row| row.0).collect::<Vec<_>>(), vec![6, 1]);
     }
 }

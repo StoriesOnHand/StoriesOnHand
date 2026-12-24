@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension, params};
@@ -76,6 +76,56 @@ fn sleep_unless_shutdown(
     }
 }
 
+/// Bounds how many worker threads execute a tick at once. Worker loops stay on
+/// their dedicated OS threads; this gate stops several slow ticks (release
+/// feed, inventory, metadata refresh) from piling external calls together. A
+/// waiting worker polls shutdown every 200 ms so stop stays responsive.
+struct TickGate {
+    active: Mutex<usize>,
+    available: Condvar,
+    permits: usize,
+}
+
+impl TickGate {
+    fn new(permits: usize) -> Self {
+        Self {
+            active: Mutex::new(0),
+            available: Condvar::new(),
+            permits: permits.max(1),
+        }
+    }
+
+    fn acquire(&self, shutdown: &watch::Receiver<bool>) -> bool {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            if *shutdown.borrow() {
+                return false;
+            }
+            if *active < self.permits {
+                *active += 1;
+                return true;
+            }
+            let (guard, _) = self
+                .available
+                .wait_timeout(active, Duration::from_millis(200))
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            active = guard;
+        }
+    }
+
+    fn release(&self) {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active = active.saturating_sub(1);
+        self.available.notify_one();
+    }
+}
+
 pub const WORKER_NAMES: [&str; 11] = [
     "acquisition",
     "notifications",
@@ -89,6 +139,8 @@ pub const WORKER_NAMES: [&str; 11] = [
     "plex-watchlist",
     "updates",
 ];
+
+const MAX_SKIP_BACKOFF: Duration = Duration::from_secs(900);
 
 const SUPERVISOR_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS worker_lock(
@@ -104,8 +156,62 @@ CREATE TABLE IF NOT EXISTS worker_status(
 #[derive(Debug, Clone)]
 pub struct WorkerOptions {
     pub enabled: bool,
+    /// Base cadence. Acquisition runs at this interval; other workers run at a
+    /// multiple of it (see [`worker_interval`]) unless individually overridden.
     pub tick: Duration,
     pub backup_start_delay: Duration,
+    /// Upper bound on worker ticks executing at once (each worker runs on its
+    /// own dedicated OS thread; see [`TickGate`]).
+    pub max_concurrent: usize,
+    /// Apply the per-worker cadence table (production). When false every worker
+    /// runs at `tick` (used by fast supervisor tests).
+    pub cadence: bool,
+    /// Spread first ticks across one base interval instead of firing together.
+    pub stagger: bool,
+}
+
+/// Per-worker cadence multipliers over the base tick (15 s by default).
+///
+/// Interactive queue/acquisition work stays responsive; feed, inventory,
+/// metadata and update polling run minutes-to-hourly. Disabled or
+/// unconfigured workers back off further dynamically in `worker_loop`.
+fn cadence_multiple(name: &str) -> u32 {
+    match name {
+        "acquisition" => 1,       // 15 s
+        "notifications" => 2,     // 30 s
+        "subtitles" => 2,         // 30 s
+        "reader-accounts" => 4,   // 60 s
+        "plex-watchlist" => 4,    // 60 s
+        "release-feed" => 20,     // 5 min
+        "backups" => 20,          // 5 min
+        "list-sync" => 40,        // 10 min
+        "inventory" => 60,        // 15 min
+        "metadata-refresh" => 240, // 1 hour
+        "updates" => 240,         // 1 hour
+        _ => 1,
+    }
+}
+
+fn env_interval(name: &str) -> Option<Duration> {
+    let key = format!(
+        "SOH_{}_TICK_SECONDS",
+        name.replace('-', "_").to_uppercase()
+    );
+    std::env::var(key)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(Duration::from_secs)
+}
+
+/// Effective cadence for one worker, including an explicit environment override.
+pub fn worker_interval(name: &str, options: &WorkerOptions) -> Duration {
+    let base = if options.cadence {
+        options.tick.saturating_mul(cadence_multiple(name))
+    } else {
+        options.tick
+    };
+    env_interval(name).unwrap_or(base)
 }
 
 impl WorkerOptions {
@@ -124,10 +230,18 @@ impl WorkerOptions {
             .and_then(|value| value.parse::<u64>().ok())
             .map(Duration::from_secs)
             .unwrap_or(Duration::from_secs(120));
+        let max_concurrent = std::env::var("SOH_WORKER_MAX_CONCURRENT")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(2)
+            .clamp(1, WORKER_NAMES.len());
         Self {
             enabled,
             tick,
             backup_start_delay,
+            max_concurrent,
+            cadence: true,
+            stagger: true,
         }
     }
 }
@@ -175,27 +289,31 @@ impl Supervisor {
         let owned = Arc::new(Mutex::new(HashMap::new()));
         let mut tasks = Vec::new();
         if options.enabled {
-            for name in WORKER_NAMES {
-                let interval = if name == "acquisition" {
-                    std::env::var("SOH_ACQUISITION_TICK_SECONDS")
-                        .ok()
-                        .and_then(|value| value.parse::<u64>().ok())
-                        .filter(|value| *value > 0)
-                        .map(Duration::from_secs)
-                        .unwrap_or(options.tick)
+            let gate = Arc::new(TickGate::new(options.max_concurrent.clamp(1, WORKER_NAMES.len())));
+            for (index, name) in WORKER_NAMES.into_iter().enumerate() {
+                let interval = worker_interval(name, &options);
+                let lease_seconds = interval.as_secs_f64().mul_add(4.0, 30.0).max(30.0);
+                // Stagger first ticks across the base interval so eleven workers
+                // do not all enter their first tick at the same instant.
+                let stagger = if options.stagger {
+                    options
+                        .tick
+                        .mul_f64(index as f64 / WORKER_NAMES.len() as f64)
                 } else {
-                    options.tick
+                    Duration::ZERO
                 };
                 let delay = if name == "backups" {
                     options.backup_start_delay
                 } else {
-                    Duration::ZERO
+                    stagger
                 };
                 let worker_config = config.clone();
                 let worker_db = db.clone();
                 let worker_shutdown = receiver.clone();
                 let worker_owned = owned.clone();
                 let worker_reader = reader_transport.clone();
+                let worker_gate = gate.clone();
+                let cadence_enabled = options.cadence;
                 tasks.push(tokio::task::spawn_blocking(move || {
                     worker_loop(
                         name,
@@ -203,6 +321,9 @@ impl Supervisor {
                         worker_db,
                         interval,
                         delay,
+                        lease_seconds,
+                        cadence_enabled,
+                        worker_gate,
                         worker_shutdown,
                         worker_owned,
                         worker_reader,
@@ -306,6 +427,9 @@ fn worker_loop(
     db: Arc<Db>,
     interval: Duration,
     initial_delay: Duration,
+    lease_seconds: f64,
+    cadence_enabled: bool,
+    gate: Arc<TickGate>,
     shutdown: watch::Receiver<bool>,
     owned: Arc<Mutex<HashMap<String, bool>>>,
     reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
@@ -314,7 +438,6 @@ fn worker_loop(
         return;
     }
     let owner = owner_token(name);
-    let lease_seconds = interval.as_secs_f64().mul_add(4.0, 30.0).max(30.0);
     let mut acquired = acquire_lease(&db, name, &owner, lease_seconds).unwrap_or_else(|error| {
         tracing::warn!(worker=name, %error, "worker lease failed");
         false
@@ -352,12 +475,20 @@ fn worker_loop(
             tracing::warn!(worker=name, %error, "worker recovery failed");
         }
     }
+    let mut skip_streak: u32 = 0;
     loop {
         if *shutdown.borrow() {
             break;
         }
+        // Bound concurrent ticks so several slow workers (release feed,
+        // inventory, metadata) do not multiply external work and memory spikes.
+        if !gate.acquire(&shutdown) {
+            break;
+        }
         let started = now();
         let result = tick(name, &config, &db, reader_transport.as_deref());
+        gate.release();
+        let skipped = matches!(result.as_ref(), Ok(message) if message.starts_with("skipped"));
         if let Err(error) = record_tick(
             &db,
             name,
@@ -367,7 +498,7 @@ fn worker_loop(
         ) {
             tracing::warn!(worker=name, %error, "worker status update failed");
         }
-        match result {
+        match &result {
             Ok(message) => {
                 let notable = name == "acquisition"
                     && !(message.starts_with("idle") || message.starts_with("skipped"));
@@ -379,8 +510,23 @@ fn worker_loop(
             }
             Err(error) => tracing::warn!(worker=name, %error, "worker tick failed"),
         }
+        // Unconfigured/disabled workers (release feed off, backups disabled,
+        // no reader service, ...) should not re-poll every base interval.
+        if skipped {
+            skip_streak = skip_streak.saturating_add(1);
+        } else {
+            skip_streak = 0;
+        }
+        let mut wait = interval;
+        if cadence_enabled && skip_streak > 0 {
+            let factor = 1u32 << skip_streak.min(4);
+            wait = wait
+                .saturating_mul(factor)
+                .min(MAX_SKIP_BACKOFF)
+                .max(interval);
+        }
         let _ = renew_lease(&db, name, &owner, lease_seconds);
-        if sleep_unless_shutdown(&shutdown, interval) {
+        if !sleep_with_renew(wait, &db, name, &owner, lease_seconds, &shutdown) {
             break;
         }
     }
@@ -388,6 +534,39 @@ fn worker_loop(
         tracing::warn!(worker=name, %error, "worker lease release failed");
     }
     tracing::info!(worker = name, "background worker stopped");
+}
+
+/// Sleep for `duration`, renewing the lease periodically so hour-long cadences
+/// never leave a worker holding an expired lock between ticks. Returns false
+/// when shutdown was requested.
+fn sleep_with_renew(
+    duration: Duration,
+    db: &Db,
+    name: &str,
+    owner: &str,
+    lease_seconds: f64,
+    shutdown: &watch::Receiver<bool>,
+) -> bool {
+    let deadline = std::time::Instant::now() + duration;
+    let chunk_cap = Duration::from_secs_f64((lease_seconds / 3.0).max(5.0));
+    loop {
+        if *shutdown.borrow() {
+            return false;
+        }
+        let current = std::time::Instant::now();
+        if current >= deadline {
+            return true;
+        }
+        let chunk = (deadline - current).min(chunk_cap);
+        if sleep_unless_shutdown(shutdown, chunk) {
+            return false;
+        }
+        if std::time::Instant::now() < deadline {
+            if let Err(error) = renew_lease(db, name, owner, lease_seconds) {
+                tracing::warn!(worker=name, %error, "worker lease renewal failed");
+            }
+        }
+    }
 }
 
 fn acquire_lease(db: &Db, name: &str, owner: &str, seconds: f64) -> Result<bool, String> {
@@ -1298,77 +1477,91 @@ fn tick_metadata_refresh(config: &Config, db: &Db) -> Result<String, String> {
     if tmdb_key.trim().is_empty() {
         return Ok("skipped: no metadata provider configured".into());
     }
+    // Expire-based rotation: only titles whose baseline check is older than the
+    // refresh window are due, oldest/never-checked first, in bounded batches.
+    let expire_hours = std::env::var("SOH_METADATA_REFRESH_EXPIRE_HOURS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(24) as f64;
+    let batch = std::env::var("SOH_METADATA_REFRESH_BATCH")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(25)
+        .clamp(1, 200);
     let rows: Vec<(i64, String, String)> = db
         .read()
         .ok()
         .and_then(|conn| {
-            let mut statement = conn
-                .prepare(
-                    "SELECT id,kind,provider_id FROM catalog \
-                     WHERE provider='tmdb' AND kind IN ('movie','tv','anime') \
-                     ORDER BY id LIMIT 5",
-                )
-                .ok()?;
-            let mapped = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .ok()?;
-            mapped.collect::<Result<Vec<_>, _>>().ok()
+            soh_core::metadata_refresh::due_candidates(&conn, now() - expire_hours * 3600.0, batch)
+                .ok()
         })
         .unwrap_or_default();
-    if rows.is_empty() {
-        return Ok("metadata refresh: 0 titles checked".into());
-    }
-    let catalog = soh_core::catalog::Catalog::new(tmdb_key);
-    let mut items = Vec::new();
+    let mut checked = 0usize;
+    let mut changed = 0usize;
     let mut failed = 0usize;
-    for (_id, kind, provider_id) in &rows {
-        let media = if kind == "movie" { "movie" } else { "tv" };
-        let Ok(identity) = provider_id.parse::<i64>() else {
-            continue;
-        };
-        match catalog.video_detail(media, identity) {
-            Ok(Some(mut item)) => {
-                if let Some(object) = item.as_object_mut() {
-                    object.insert("kind".into(), json!(kind));
-                    object.insert("provider".into(), json!("tmdb"));
-                    object.insert("providerId".into(), json!(provider_id));
-                    object
-                        .entry("ref")
-                        .or_insert_with(|| json!(format!("tmdb:{kind}:{provider_id}")));
-                }
-                items.push(item);
-            }
-            Ok(None) => {}
-            Err(_) => failed += 1,
-        }
-    }
-    let checked = items.len();
-    let changed = db
-        .write(|conn| {
-            let outcomes = soh_core::metadata_refresh::reconcile(conn, &items)
-                .map_err(soh_core::Error::Invalid)?;
-            let changed = outcomes.iter().filter(|row| row.changed).count();
+    if rows.is_empty() {
+        let _ = db.write(|conn| {
             let status = json!({
                 "checkedAt": now(),
-                "checked": checked,
-                "changed": changed,
-                "failed": failed,
-                "message": format!("Checked {checked} titles; {changed} changed upstream.")
+                "checked": 0,
+                "changed": 0,
+                "failed": 0,
+                "message": "No titles are due for metadata refresh."
             });
-            let _ = conn.execute(
+            conn.execute(
                 "INSERT INTO engine_setting(key,value) VALUES('metadata-refresh-status',?) \
                  ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 [status.to_string()],
-            );
-            Ok(changed)
-        })
-        .map_err(|error| error.to_string())?;
+            )?;
+            Ok(())
+        });
+    } else {
+        let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+        let mut items = Vec::new();
+        for (_id, kind, provider_id) in &rows {
+            let media = if kind == "movie" { "movie" } else { "tv" };
+            let Ok(identity) = provider_id.parse::<i64>() else {
+                continue;
+            };
+            match catalog.video_detail(media, identity) {
+                Ok(Some(mut item)) => {
+                    if let Some(object) = item.as_object_mut() {
+                        object.insert("kind".into(), json!(kind));
+                        object.insert("provider".into(), json!("tmdb"));
+                        object.insert("providerId".into(), json!(provider_id));
+                        object
+                            .entry("ref")
+                            .or_insert_with(|| json!(format!("tmdb:{kind}:{provider_id}")));
+                    }
+                    items.push(item);
+                }
+                Ok(None) => {}
+                Err(_) => failed += 1,
+            }
+        }
+        checked = items.len();
+        changed = db
+            .write(|conn| {
+                let outcomes = soh_core::metadata_refresh::reconcile(conn, &items)
+                    .map_err(soh_core::Error::Invalid)?;
+                let changed = outcomes.iter().filter(|row| row.changed).count();
+                let status = json!({
+                    "checkedAt": now(),
+                    "checked": checked,
+                    "changed": changed,
+                    "failed": failed,
+                    "message": format!("Checked {checked} titles; {changed} changed upstream.")
+                });
+                let _ = conn.execute(
+                    "INSERT INTO engine_setting(key,value) VALUES('metadata-refresh-status',?) \
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [status.to_string()],
+                );
+                Ok(changed)
+            })
+            .map_err(|error| error.to_string())?;
+    }
     let collections = soh_core::collections::Collections::new(
         soh_core::catalog::Catalog::new(
             config.raw.get("tmdb_key").and_then(Value::as_str).unwrap_or("").to_string(),
