@@ -15,6 +15,10 @@ const paths = {
   comic:'<path d="M3 4h18v13H10l-5 4v-4H3zM7 8h4M7 12h7M17 7v4M17 13v1"/>',
   webtoon:'<path d="M5 2h14v17H9l-4 3zM5 8h14M5 14h14M9 5h6M9 11h6M10 17h5"/>',
   requests:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M9 10h6M9 14h6M9 18h3"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  wanted:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  backups:'<path d="M4 7c0-2 4-3 8-3s8 1 8 3-4 3-8 3-8-1-8-3z"/><path d="M4 7v10c0 2 4 3 8 3s8-1 8-3V7M4 12c0 2 4 3 8 3s8-1 8-3"/>',
   settings:'<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2"/><circle cx="12" cy="12" r="5"/>',
   close:'<path d="m6 6 12 12M18 6 6 18"/>',
   shield:'<path d="M12 3 3 7v5c0 5 9 10 9 10s9-5 9-10V7z"/><path d="m8 12 3 3 5-6"/>',
@@ -229,7 +233,7 @@ function showApp() {
     accountButton.setAttribute('aria-label','Account menu for '+state.user.name);
     accountButton.title=state.user.name;
   }
-  $('#account-menu').innerHTML=`<div class="account-menu-identity" role="presentation"><strong>${escape(state.user.name)}</strong><small>${state.user.admin?'Administrator':'Member'}</small></div><button type="button" role="menuitem" data-account-action="settings">${icon('settings')}Settings</button>${state.user.admin?`<button type="button" role="menuitem" data-account-action="admin">${icon('shield')}Admin settings</button>`:''}<button type="button" role="menuitem" data-account-action="requests">${icon('requests')}My requests</button><button type="button" role="menuitem" data-account-action="notifications">${icon('requests')}Notifications <span id="notification-count" class="notification-count" hidden></span></button><div class="account-menu-divider" role="separator"></div><button type="button" role="menuitem" data-account-action="logout" class="account-signout">Sign out</button>`;
+  $('#account-menu').innerHTML=`<div class="account-menu-identity" role="presentation"><strong>${escape(state.user.name)}</strong><small>${state.user.admin?'Administrator':'Member'}</small></div>${state.user.admin?`<button type="button" role="menuitem" data-account-action="admin">${icon('shield')}Admin settings</button>`:''}<button type="button" role="menuitem" data-account-action="notifications">${icon('requests')}Notifications <span id="notification-count" class="notification-count" hidden></span></button><div class="account-menu-divider" role="separator"></div><button type="button" role="menuitem" data-account-action="logout" class="account-signout">Sign out</button>`;
   $('#account-menu').insertAdjacentHTML('beforeend',`<button type="button" class="account-menu-release" data-account-action="updates" data-app-version>${escape(appVersionText())}</button>`);
   if(typeof OfflineAudioUI!=='undefined')OfflineAudioUI.menu();
   paintAppVersion();
@@ -238,89 +242,136 @@ function showApp() {
   if(state.setupRequired&&state.user.admin)navigate('setup',{replace:true});else readLocation();
 }
 
-function navLink(view, label, glyph) {
-  const settingsViews=['account','server','downloads','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
-  const active = state.view === view || (['browse','charts'].includes(state.view) && state.kind === view) || (view==='settings' && settingsViews.includes(state.view));
-  const href = view === 'home' ? '/' : labels[view] ? '/?kind='+view : view==='activity' ? '/settings/activity' : '/'+view;
-  const count = view==='requests' ? '<span class="nav-count" data-request-count hidden></span>' : '';
-  return `<a class="nav-link ${active ? 'active' : ''}" href="${href}" data-nav="${view}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span>${count}</a>`;
+/* ---------------- One navigation model: sidebar, mobile bar, breadcrumb, top bar ---------------- */
+const SETTINGS_VIEWS=['account','server','downloads','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
+const NAV_MODEL={
+  primary:[
+    {view:'home',label:'Discover',glyph:'spark'},
+    {view:'library',label:'Library',glyph:'library'},
+    {view:'requests',label:'Requests',glyph:'requests'},
+    {view:'calendar',label:'Calendar',glyph:'calendar'},
+    {view:'wanted',label:'Wanted',glyph:'wanted'},
+    {view:'watchlist',label:'Watchlist',glyph:'book'},
+  ],
+  more:[
+    {view:'free',label:()=>freeLabel(),glyph:()=>availableKinds().includes('book')?'book':'movie',when:hasFree},
+    {view:'issues',label:'Issues',glyph:'shield'},
+  ],
+  admin:[
+    {view:'activity',label:'Activity',glyph:'cloud'},
+    {view:'library-tools',label:'Bulk library',glyph:'library'},
+    {view:'lists',label:'Import lists',glyph:'list'},
+    {view:'backups',label:'Backups',glyph:'backups'},
+    {view:'settings',label:'Settings',glyph:'settings'},
+  ],
+  kinds:['movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon'],
+  mobile:['home','library','requests','calendar'],
+};
+const navCanViewRequests=()=>typeof canManage==='function'?canManage('requests.view'):!!state.user?.admin;
+const navEntries=group=>{
+  if(group==='admin'&&!state.user?.admin)return [];
+  return (NAV_MODEL[group]||[]).filter(item=>(!item.when||item.when())&&(item.view!=='wanted'||navCanViewRequests()));
+};
+const navItem=view=>['primary','more','admin'].map(group=>NAV_MODEL[group].find(item=>item.view===view)).find(Boolean)||null;
+const navLabel=item=>typeof item.label==='function'?item.label():item.label;
+const navGlyph=item=>typeof item.glyph==='function'?item.glyph():item.glyph;
+const navKinds=()=>NAV_MODEL.kinds.filter(kind=>availableKinds().includes(kind));
+/* Search overlay shortcuts come from the same model, so labels never drift. */
+function navPaletteEntries(){
+  return ['primary','more','admin'].flatMap(group=>navEntries(group).map(item=>[item.view,navLabel(item)]));
 }
-
-function renderNavigation() {
-  const readerApps=hasReading()?(state.readingLibraries||[]).filter(r=>r.provider!=='audiobookshelf'):[];
-  const previousGroup=$('#sidebar .sidebar-group[open]')?.dataset.sidebarGroup;
-  const selectedGroup=['calendar','wanted','issues','lists','backups','library-tools'].includes(state.view)?'tools':['movie','tv','anime','book','audiobook','manga','manhwa','comic','webtoon'].includes(state.kind)&&['browse','charts'].includes(state.view)?'browse':previousGroup;
-  const readerLinks=readerApps.length?'<div class="sidebar-reader-links"><small>Reading apps</small>'+readerApps.map(r=>`<a class="nav-link reader-shortcut" aria-label="Open ${escape(r.name)}" title="Open ${escape(r.name)}" href="${escape(r.url)}" target="_blank" rel="noopener noreferrer">${icon('library')}<span>${escape(r.name)}</span><span aria-hidden="true">↗</span></a>`).join('')+'</div>':'';
-  const group=(key,title,glyph,body)=>!body&&key!=='tools'?'':`<details class="sidebar-group" name="sidebar-sections" data-sidebar-group="${key}" ${selectedGroup===key?'open':''}><summary>${icon(glyph)}<span>${title}</span><span class="sidebar-group-chevron" aria-hidden="true">›</span></summary><div class="sidebar-group-links ${key==='browse'?'sidebar-browse-grid':''}" ${key==='tools'?'data-sidebar-tools':''}>${body}</div></details>`;
-  const watchLinks=['movie','tv','anime'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind==='movie'?'movie':kind==='tv'?'tv':'spark')).join('');
-  const readLinks=['book','audiobook','manga','manhwa','comic','webtoon'].filter(kind=>availableKinds().includes(kind)).map(kind=>navLink(kind,labels[kind],kind)).join('');
-  $('#sidebar').innerHTML =
-    navLink('home','Discover','spark')+
-    navLink('requests','Requests','requests')+
-    navLink('library','My library','library')+
-    navLink('watchlist','Watchlist','book')+
-    (hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'')+
-    `<div class="nav-divider"></div>`+
-    group('browse','Browse all','movie',watchLinks+readLinks+readerLinks)+
-    `<div class="nav-divider"></div><p class="nav-section">Manage</p>`+
-    (state.user?.admin?navLink('activity','Activity','cloud'):'')+
-    navLink('issues','Issues','shield')+
-    group('tools','Library tools','settings','')+
-    `<div class="sidebar-footer">`+navLink('settings','Settings','settings')+
-    `<button type="button" class="nav-link sidebar-help" id="sidebar-help">${icon('help')}<span>Help</span></button>`+
-    `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
-  const primary = $('#primary-nav');
-  if (primary) {
-    const settingsViews=['account','server','downloads','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'];
-    const primaryHref = view => view === 'home' ? '/' : '/'+view;
-    const primaryLink = (view,label,count='') => {
-      const active = state.view === view;
-      return `<a class="pnav-link${active?' active':''}" href="${primaryHref(view)}" data-nav="${view}" ${active?'aria-current="page"':''}>${label}${count}</a>`;
-    };
-    const moreLinks = [
-      hasFree()?primaryLink('free',freeLabel()):'',
-      primaryLink('watchlist','Watchlist'),
-      primaryLink('issues','Issues'),
-      state.user?.admin?primaryLink('activity','Activity'):'',
-      state.user?.admin?primaryLink('library-tools','Bulk library'):'',
-      state.user?.admin?primaryLink('lists','Import lists'):'',
-      state.user?.admin?primaryLink('backups','Backups'):'',
-      primaryLink('settings','Settings'),
-      '<button type="button" class="pnav-item" data-hybrid-help>Help and guides</button>',
-    ].filter(Boolean).join('');
-    const moreActive = ['free','watchlist','issues','browse','charts','explore','activity','library-tools','lists','backups'].includes(state.view) || settingsViews.includes(state.view) || state.view === 'settings';
-    const count = state.requestActivity ? `<span class="pnav-dot" aria-hidden="true"></span>` : '';
-    primary.innerHTML = primaryLink('home','Discover') + primaryLink('library','Library') +
-      primaryLink('wanted','Wanted') + primaryLink('calendar','Calendar') + primaryLink('requests','Requests',count) +
-      `<details class="pnav-more"><summary class="pnav-link${moreActive?' active':''}">More<span class="pnav-chevron" aria-hidden="true">⌄</span></summary><div class="pnav-more-menu" role="menu">${moreLinks}</div></details>`;
+function rememberedLibraryKind(){
+  let stored=null;try{stored=localStorage.getItem('soh-library-kind');}catch{/* storage may be unavailable */}
+  const kinds=navKinds();
+  if(stored&&kinds.includes(stored))return stored;
+  return kinds[0]||'movie';
+}
+function rememberLibraryKind(kind){try{if(kind&&kind!=='all')localStorage.setItem('soh-library-kind',kind);}catch{/* keep the default */}}
+/* One canonical URL per destination. */
+function navHref(view, kind){
+  if(view==='home')return '/';
+  if(view==='library')return kind&&kind!=='all'?'/library/'+kind:'/library';
+  if(view==='browse')return '/browse/'+(kind&&kind!=='all'?kind:'movie');
+  if(view==='search')return '/search';
+  if(view==='settings')return '/settings';
+  if(SETTINGS_VIEWS.includes(view))return '/settings/'+view;
+  return '/'+view;
+}
+function navActive(view){
+  if(view==='home')return ['home','browse','charts','explore'].includes(state.view);
+  if(view==='requests')return state.view==='requests';
+  if(view==='settings')return state.view==='settings'||(SETTINGS_VIEWS.includes(state.view)&&!['activity','lists','backups'].includes(state.view));
+  return state.view===view;
+}
+function navLink(item, href){
+  const view=item.view, active=navActive(view), url=href||navHref(view);
+  const count=view==='requests'?'<span class="nav-count" data-request-count hidden></span>':'';
+  return `<a class="nav-link${active?' active':''}" href="${url}" data-nav="${view}" ${active?'aria-current="page"':''}>${icon(navGlyph(item))}<span>${escape(navLabel(item))}</span>${count}</a>`;
+}
+/* Media kinds are tabs inside Library, never separate navigation items. */
+function libraryKindTabs(){
+  const kinds=navKinds()||[];
+  return `<nav class="library-tabs" aria-label="Library by media type">${kinds.map(kind=>{const active=state.kind===kind;return `<a class="library-tab${active?' active':''}" href="${navHref('library',kind)}" data-library-kind="${kind}" ${active?'aria-current="page"':''}>${escape(labels[kind])}</a>`;}).join('')}</nav>`;
+}
+function navSettingsTitle(view){
+  for(const [,sections] of settingsSections()){const found=sections.find(([id])=>id===view);if(found)return found[1];}
+  return null;
+}
+function navBreadcrumb(){
+  const link=(label,href)=>`<a href="${href}" data-nav="${href.replace(/^\//,'').split('/')[0]||'home'}">${escape(label)}</a>`;
+  const parts=[];
+  if(state.view==='library')parts.push(link('Library','/library'),labels[state.kind]?`<span>${escape(labels[state.kind])}</span>`:'');
+  else if(state.view==='browse'||state.view==='charts')parts.push(link('Discover','/'),labels[state.kind]?`<span>${escape(labels[state.kind])}</span>`:'');
+  else if(state.view==='settings')parts.push('<span>Settings</span>');
+  else if(SETTINGS_VIEWS.includes(state.view))parts.push(link('Settings','/settings'),`<span>${escape(navSettingsTitle(state.view)||state.view)}</span>`);
+  else if(state.view==='search')parts.push('<span>Search</span>');
+  else if(state.view==='home')return '';
+  else{const item=navItem(state.view);parts.push(`<span>${escape(item?navLabel(item):state.view)}</span>`);}
+  return parts.filter(Boolean).join('<i aria-hidden="true">/</i>');
+}
+function renderNavigation(){
+  const primary=navEntries('primary'), more=navEntries('more'), admin=navEntries('admin');
+  $('#sidebar').innerHTML=
+    primary.map(item=>navLink(item)).join('')+
+    (more.length?`<div class="nav-divider"></div><p class="nav-section">More</p>`+more.map(item=>navLink(item)).join(''):'')+
+    (admin.length?`<div class="nav-divider"></div><p class="nav-section">Admin</p>`+admin.map(item=>navLink(item)).join(''):'')+
+    `<div class="sidebar-footer">`+
+      (state.user?.admin?'':`<a class="nav-link${navActive('settings')?' active':''}" href="/settings" data-nav="settings">${icon('settings')}<span>Settings</span></a>`)+
+      `<button type="button" class="nav-link sidebar-help" id="sidebar-help">${icon('help')}<span>Help</span></button>`+
+      `<p class="sidebar-note">${state.downloadsEnabled?'Requests enabled':'New downloads paused'}</p></div>`;
+  const crumb=$('#nav-breadcrumb');if(crumb){const html=navBreadcrumb();crumb.innerHTML=html;crumb.hidden=!html;}
+  const dock=NAV_MODEL.mobile.map(view=>primary.find(item=>item.view===view)).filter(Boolean);
+  const moreActive=more.concat(admin).some(item=>navActive(item.view))||(!state.user?.admin&&navActive('settings'));
+  $('#mobile-nav').innerHTML=dock.map(item=>{const active=navActive(item.view);return `<a href="${navHref(item.view)}" class="nav-link${active?' active':''}" data-nav="${item.view}" ${active?'aria-current="page"':''}>${icon(navGlyph(item))}<span>${escape(navLabel(item))}</span></a>`;}).join('')+
+    `<button type="button" id="mobile-more" class="mobile-more-button${moreActive?' active':''}" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
+  const sheet=$('#mobile-more-links');
+  if(sheet){
+    const rest=primary.filter(item=>!NAV_MODEL.mobile.includes(item.view));
+    sheet.innerHTML=`<nav aria-label="More places">`+
+      rest.map(item=>navLink(item)).join('')+
+      (more.length?`<p class="mobile-more-label">More</p>`+more.map(item=>navLink(item)).join(''):'')+
+      (admin.length?`<p class="mobile-more-label">Admin</p>`+admin.map(item=>navLink(item)).join(''):'')+
+      (state.user?.admin?'':`<p class="mobile-more-label">Account</p><a class="nav-link" href="/settings" data-nav="settings">${icon('settings')}<span>Settings</span></a>`)+
+      `<p class="mobile-more-label">Help</p><button type="button" class="nav-link" id="mobile-sheet-help">${icon('help')}<span>Help</span></button></nav>`;
   }
-  const moreActive=['free','watchlist','issues','browse','charts','explore'].includes(state.view);
-  $('#mobile-nav').innerHTML = [['home','Discover','home'],['search','Search','search'],['library','Library','library'],['requests','Requests','requests'],['settings','Settings','settings']].map(([view,label,glyph]) => {
-    const active = state.view === view || (view==='settings' && ['account','server','profiles','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','tags','api-keys','notifications-admin','notification-settings','instance','updates','setup','lists','backups','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view));
-    return `<a href="${view==='home' ? '/' : '/'+view}" data-nav="${view}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></a>`;
-  }).join('')+`<button type="button" id="mobile-more" class="mobile-more-button" aria-haspopup="dialog" aria-controls="mobile-more-sheet" aria-pressed="${moreActive?'true':'false'}">${icon('more')}<span>More</span></button>`;
-  const kindLinks=availableKinds().map(kind=>navLink(kind,labels[kind],kind==='anime'?'spark':kind)).join('');
-  const places=[hasFree()?navLink('free',freeLabel(),availableKinds().includes('book')?'book':'movie'):'',navLink('watchlist','Watchlist','book'),navLink('issues','Issues','shield'),state.user?.admin?navLink('activity','Activity','cloud'):'',state.user?.admin?navLink('library-tools','Bulk library','library'):''].join('');
-  const more=$('#mobile-more-links');
-  if(more) more.innerHTML=`<nav aria-label="More places">${places}${kindLinks?`<p class="mobile-more-label">Media types</p>${kindLinks}`:''}<p class="mobile-more-label">Manage</p><button type="button" class="nav-link" id="mobile-sheet-help">${icon('help')}<span>Help</span></button></nav>`;
 }
 
 function navigate(view, options = {}) {
   cancelSearch();
   state.requestPage=Math.max(1,Number(options.page)||1);
-  state.kind = options.kind || (labels[view] && view !== 'all' ? view : 'all');
+  let target=view, kind=options.kind;
+  if(labels[target]&&target!=='all'&&!['library','browse','search'].includes(target)){kind=target;target='browse';}
+  if(target==='library'){kind=(labels[kind]&&kind!=='all')?kind:rememberedLibraryKind();rememberLibraryKind(kind);}
+  if(target==='browse')kind=(labels[kind]&&kind!=='all')?kind:'movie';
+  state.kind = kind || (labels[view] && view !== 'all' ? view : 'all');
   state.query = options.query ?? state.query;
-  state.view = labels[view] && view !== 'all' ? 'browse' : view;
+  state.view = target;
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
-  let url = state.view==='home' ? '/' : state.view==='browse' ? '/?kind='+state.kind : '/'+state.view;
-  if (['account','profiles','server','downloads','libraries','recycle-bin','subtitles','subtitle-tools','audiobooks','users','migration','arr-migration','activity','blocklist','policies','notification-settings','notifications-admin','instance','updates','setup','metadata-profiles','metadata-tools','webhooks','indexers','library-maintenance','automation'].includes(state.view)) url='/settings/'+state.view;
-  if (['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.kind!=='all')url+='?kind='+state.kind;
-  if(['library','requests','watchlist','issues','notifications'].includes(state.view)&&state.requestPage>1)url+=(url.includes('?')?'&':'?')+'page='+state.requestPage;
-  if (state.view==='search') url += '?q='+encodeURIComponent(state.query)+'&kind='+state.kind;
-  if (state.view==='charts') url+='?kind='+state.kind+'&region='+encodeURIComponent(state.region);
-  if (options.replace) history.replaceState(null,'',url);
-  else if (options.push !== false) history.pushState(null,'',url);
+  const url=locationUrl();
+  if(options.replace) history.replaceState(null,'',url);
+  else if(options.push !== false) history.pushState(null,'',url);
+  else if(url!==location.pathname+location.search && !(state.view==='search'&&location.pathname==='/search')) history.replaceState(null,'',url);
   const inlineSearchField=$('#search-input'),inlineSearchClear=$('#search-clear');
   if (inlineSearchField && !options.keepSearchInput) inlineSearchField.value = state.query;
   if (inlineSearchClear) inlineSearchClear.hidden = !(inlineSearchField ? inlineSearchField.value : state.query);
@@ -329,11 +380,39 @@ function navigate(view, options = {}) {
   window.scrollTo({top:0,behavior:'instant'});
 }
 
+/* One canonical URL for every destination and browser history entry. */
+function locationUrl(){
+  const {view,kind,query,region}=state;
+  if(view==='home')return '/';
+  if(view==='library')return navHref('library',kind);
+  if(view==='browse')return navHref('browse',kind);
+  if(view==='charts')return '/charts?kind='+(kind&&kind!=='all'?kind:'movie')+'&region='+encodeURIComponent(region||'world');
+  if(view==='search')return '/search?q='+encodeURIComponent(query||'')+'&kind='+(kind||'all');
+  if(view==='settings'||SETTINGS_VIEWS.includes(view))return navHref(view);
+  if(['requests','watchlist','issues','notifications'].includes(view)){
+    const params=new URLSearchParams();
+    if(kind&&kind!=='all')params.set('kind',kind);
+    if(state.requestPage>1)params.set('page',String(state.requestPage));
+    const search=params.toString();return search?'/'+view+'?'+search:'/'+view;
+  }
+  return navHref(view);
+}
+
 function readLocation() {
   const url = new URL(location.href);
-  const legacy=/^\/(?:login|discover)(?:\/|$)/.test(url.pathname);
-  const view = legacy?'home':url.pathname.startsWith('/settings/') ? url.pathname.split('/')[2] : url.pathname.slice(1) || (url.searchParams.get('kind') ? url.searchParams.get('kind') : 'home');
-  navigate(view,{kind:url.searchParams.get('kind') || 'all',query:url.searchParams.get('q') || '',region:url.searchParams.get('region')||'world',page:url.searchParams.get('page'),push:false,replace:legacy});
+  const path=url.pathname.replace(/\/+$/,'')||'/';
+  const segments=path.split('/').filter(Boolean);
+  const kindParam=url.searchParams.get('kind');
+  const kindOf=value=>value&&value!=='all'&&labels[value]?value:null;
+  let view='home', kind='all';
+  if(/^\/(?:login|discover)(?:\/|$)/.test(url.pathname))view='home';
+  else if(segments[0]==='settings')view=segments[1]||'settings';
+  else if(segments[0]==='library'){view='library';kind=kindOf(segments[1])||rememberedLibraryKind();}
+  else if(segments[0]==='browse'){view='browse';kind=kindOf(segments[1])||kindOf(kindParam)||'movie';}
+  else if(!segments.length){view=kindOf(kindParam)?'browse':'home';if(view==='browse')kind=kindOf(kindParam);}
+  else if(segments.length===1&&kindOf(segments[0])){view='browse';kind=segments[0];}
+  else{view=segments[0];kind=kindOf(kindParam)||'all';}
+  navigate(view,{kind,query:url.searchParams.get('q')||'',region:url.searchParams.get('region')||'world',page:url.searchParams.get('page'),push:false});
 }
 
 function card(item) {
@@ -413,6 +492,7 @@ async function renderLibrary(main,id){
   const facet=(key,title,options)=>`<fieldset class="hx-facet"><legend>${escape(title)}</legend>${options.map(([value,text])=>`<label class="hx-opt${facets[key]===value?' on':''}"><input type="radio" name="hx-${key}" value="${escape(value)}" data-library-facet="${key}"${facets[key]===value?' checked':''}><span>${escape(text)}</span></label>`).join('')}</fieldset>`;
   const mode=state.libraryViewMode==='poster'?'poster':'table';
   main.innerHTML=`<div class="hx-page-head"><div class="hx-title"><h1>Library</h1><span class="hx-sub" id="library-count"></span></div><div class="hx-head-actions"><div class="hx-view-toggle" role="group" aria-label="Library view"><button type="button" data-library-view="table" aria-pressed="${mode==='table'}"${mode==='table'?' class="on"':''}>Table</button><button type="button" data-library-view="poster" aria-pressed="${mode==='poster'}"${mode==='poster'?' class="on"':''}>Poster</button></div><button class="primary" type="button" data-nav="search">New request</button></div></div>
+    ${libraryKindTabs()}
     <div class="hx-library">
       <aside class="hx-rail" aria-label="Filter library">
         ${facet('availability','Availability',availability)}
@@ -1471,53 +1551,52 @@ function editAccess(identity){
   beginDialog({push:true});$('#detail-content').innerHTML=`<section class="issue-dialog"><button class="close-dialog" data-close aria-label="Close account access">${icon('close')}</button><span class="eyebrow">Administration</span><h2>${escape(user.display_name)}</h2><form id="account-access-form" data-identity="${identity}"><label class="inline-check"><input type="checkbox" name="isAdmin" ${user.is_admin?'checked':''}>Stories on Hand administrator</label><p class="subtle">Administrators can manage users, private requests, settings and library connections.</p><label class="inline-check"><input type="checkbox" name="canRequest" ${user.can_request?'checked':''}>Allow requests</label><label class="inline-check"><input type="checkbox" name="disabled" ${user.disabled?'checked':''}>Disable this Stories on Hand account</label><p class="subtle">Server accounts, passwords, request history and library files are kept. Changes take effect on the next request.</p><button class="primary" type="submit">Save access</button></form></section>`;
 }
 
+/* Settings has five sections; the 30 views are grouped, never a flat list. */
 function settingsSections(){
-  const groups=[];
-  if(state.user?.admin)groups.push(
-    ['Connections',[
-      ['setup','Setup guide','cloud','Walk through the first-run configuration.'],
-      ['server','Connections','cloud','Services, indexers, download clients and media servers.'],
-      ['indexers','Indexers','cloud','Add, edit, test and delete Newznab/Torznab indexers.']]],
-    ['Downloads',[
-      ['downloads','Download automation','requests','Queue, routing, waiting periods and release monitoring.'],
-      ['lists','Import lists','requests','Monitor lists and turn new entries into requests.'],
-      ['automation','Automation & monitoring','requests','Policies, exclusions and bulk grabs.']]],
-    ['Quality',[
-      ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
-      ['metadata-profiles','Metadata profiles','book','Rules that gate which titles can be added.'],
-      ['metadata-tools','Metadata & sidecars','book','Import metadata, Calibre and sidecar writes.']]],
-    ['Subtitles',[
-      ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
-      ['subtitle-tools','Subtitle processing','tv','Output layout, captcha, hooks and translation.']]],
+  const sections=[
+    ['Account',[
+      ['account','Account & preferences','settings','Sign-ins, language and recommendations.'],
+      ['notification-settings','Notifications','requests','Choose the updates you receive.'],
+      ['users','Users & access','shield','Members, linked accounts and permissions.'],
+      ['api-keys','API keys','shield','Keys for integrations and the /api/v1 API.'],
+      ['webhooks','Inbound webhooks','requests','Trigger actions from Plex or other tools.']]],
     ['Library',[
       ['libraries','Library folders','library','Destinations, imports and folder overrides.'],
-      ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
-      ['audiobooks','Audiobooks','audiobook','Connect and sync audiobook libraries.'],
       ['library-maintenance','Library maintenance','library','Unmapped files and reviewed bulk renames.'],
-      ['blocklist','Blocklists & release history','shield','Review grabs and manage blocked releases or titles.']]],
-    ['Backups',[
+      ['audiobooks','Audiobooks','audiobook','Connect and sync audiobook libraries.'],
+      ['recycle-bin','Recycle bin','library','Restore files or choose deletion retention.'],
       ['backups','Backups','cloud','Schedules, location and retention for application backups.'],
       ['migration','Import from Seerr','requests','Bring over existing request history.'],
       ['arr-migration','Import from Sonarr / Radarr','requests','Compare naming, lists and quality profiles before applying.']]],
+    ['Downloads & Indexers',[
+      ['server','Connections','cloud','Services, download clients, media servers and subtitle providers.'],
+      ['indexers','Indexers','cloud','Add, edit, test and delete Newznab/Torznab indexers.'],
+      ['downloads','Download automation','requests','Queue, routing, waiting periods and release monitoring.'],
+      ['lists','Import lists','requests','Monitor lists and turn new entries into requests.'],
+      ['automation','Automation & monitoring','requests','Policies, exclusions and bulk grabs.']]],
+    ['Quality & Profiles',[
+      ['profiles','Quality profiles','movie','Formats, sizes and quality preferences.'],
+      ['metadata-profiles','Metadata profiles','book','Rules that gate which titles can be added.'],
+      ['metadata-tools','Metadata & sidecars','book','Import metadata, Calibre and sidecar writes.'],
+      ['subtitles','Subtitles','tv','Languages, providers and automatic subtitles.'],
+      ['subtitle-tools','Subtitle processing','tv','Output layout, captcha, hooks and translation.'],
+      ['policies','Request policies','shield','Approvals and request limits.'],
+      ['blocklist','Blocklists & release history','shield','Review grabs and manage blocked releases or titles.'],
+      ['tags','Tags','requests','Label requests and filter your lists.']]],
     ['System',[
       ['instance','Instance & diagnostics','settings','Media types, general settings and recent errors.'],
       ['activity','Activity & maintenance','settings','Jobs, maintenance and troubleshooting.'],
-      ['updates','Version & updates','cloud','Installed version, update status and changes.'],
-      ['users','Users & access','shield','Members, linked accounts and permissions.'],
-      ['policies','Request policies','shield','Approvals and request limits.'],
-      ['tags','Tags','requests','Label requests and filter your lists.'],
       ['notifications-admin','Administrator alerts','requests','Delivery settings for server alerts.'],
-      ['webhooks','Inbound webhooks','requests','Trigger actions from Plex or other tools.'],
-      ['api-keys','API keys','shield','Keys for integrations and the /api/v1 API.']]]);
-  groups.push(['Account',[
-    ['account','Account & preferences','settings','Sign-ins, language and recommendations.'],
-    ['notification-settings','Notifications','requests','Choose the updates you receive.']]]);
-  return groups;
+      ['updates','Version & updates','cloud','Installed version, update status and changes.'],
+      ['setup','Setup guide','cloud','Walk through the first-run configuration.']]],
+  ];
+  if(state.user?.admin)return sections;
+  return sections.slice(0,1);
 }
 function settingsTabs() {
   const groups=settingsSections();
-  const links=sections=>sections.map(([view,title,glyph])=>`<a href="/settings/${view}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${escape(title)}</span></a>`).join('');
-  return `<aside class="settings-menu"><div class="settings-menu-title">Settings</div><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><label class="settings-filter">${icon('search')}<input id="settings-filter" type="search" placeholder="Filter settings" aria-label="Filter settings" autocomplete="off"></label><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<details class="settings-nav-group" name="settings-groups" ${sections.some(([view])=>view===state.view)?'open':''}><summary data-settings-group="${escape(name)}">${escape(name)}<span aria-hidden="true">⌄</span></summary><div>${links(sections)}</div></details>`).join('')}</nav></aside>`;
+  const links=sections=>sections.map(([view,title,glyph])=>`<a href="${navHref(view)}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${escape(title)}</span></a>`).join('');
+  return `<aside class="settings-menu"><div class="settings-menu-title">Settings</div><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><label class="settings-filter">${icon('search')}<input id="settings-filter" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<div class="settings-nav-group" data-settings-group="${escape(name)}"><p class="settings-nav-title">${escape(name)}</p><div>${links(sections)}</div></div>`).join('')}</nav></aside>`;
 }
 function settingsPage(title,description,body) {
   const admin=!['settings','account','notification-settings','updates'].includes(state.view);
@@ -1525,13 +1604,11 @@ function settingsPage(title,description,body) {
 }
 function settingsOverview(main){
   const groups=settingsSections();
-  const descriptions={'Connections':'Services, indexers and connected applications.','Downloads':'How requests turn into files, and what happens after.','Quality':'Formats and size rules for video and reading.','Subtitles':'Languages, providers and processing.','Library':'Folders, imports, retention and cleanup.','Backups':'Backups, imports and migrations.','System':'Diagnostics, access, alerts and maintenance.','Account':'Your own sign-ins and preferences.'};
-  const row=([view,title,glyph,description])=>`<a href="/settings/${view}" data-nav="${view}" class="settings-row hx-srow" data-settings-label="${escape((title+' '+description).toLowerCase())}"><span class="settings-row-copy hx-srow-label"><strong>${escape(title)}</strong><small>${escape(description)}</small></span><span class="settings-row-meta hx-srow-value"><b class="settings-row-state" data-setting-value="${view}"></b><span class="settings-row-action hx-edit">Edit</span></span></a>`;
-  const sections=groups.map(([name,items])=>{
-    const primary=items.slice(0,3),advanced=items.slice(3);
-    return `<section class="hx-sgroup" aria-labelledby="hx-sgroup-${escape(name.toLowerCase())}"><header class="hx-sgroup-head"><h2 id="hx-sgroup-${escape(name.toLowerCase())}">${escape(name)}</h2><span>${escape(descriptions[name]||'')}</span></header><div class="settings-rows hx-srows">${primary.map(row).join('')}</div>${advanced.length?`<details class="hx-adv"><summary>Advanced — ${advanced.length} more ${advanced.length===1?'section':'sections'}</summary><div class="settings-rows hx-srows">${advanced.map(row).join('')}</div></details>`:''}</section>`;
-  }).join('');
-  main.innerHTML=settingsPage('Settings',state.user?.admin?'Grouped settings. Read the current value and choose Edit, or filter the menu to jump to a section.':'Manage your account and preferences.',`<div class="settings-overview v2-overview hx-settings">${sections}</div>`);
+  const descriptions={'Account':'Your sign-ins, access and integrations.','Library':'Folders, imports, retention and migration.','Downloads & Indexers':'How requests reach services and become files.','Quality & Profiles':'Formats, rules and size limits for video and reading.','System':'Diagnostics, updates, alerts and maintenance.'};
+  const row=([view,title,glyph,description])=>`<a href="${navHref(view)}" data-nav="${view}" class="settings-row hx-srow" data-settings-label="${escape((title+' '+description).toLowerCase())}"><span class="settings-row-copy hx-srow-label"><strong>${escape(title)}</strong><small>${escape(description)}</small></span><span class="settings-row-meta hx-srow-value"><b class="settings-row-state" data-setting-value="${view}"></b><span class="settings-row-action hx-edit">Edit</span></span></a>`;
+  const sections=groups.map(([name,items])=>
+    `<section class="hx-sgroup" aria-labelledby="hx-sgroup-${escape(name.toLowerCase().replace(/[^a-z]+/g,'-'))}"><header class="hx-sgroup-head"><h2 id="hx-sgroup-${escape(name.toLowerCase().replace(/[^a-z]+/g,'-'))}">${escape(name)}</h2><span>${escape(descriptions[name]||'')}</span></header><div class="settings-rows hx-srows">${items.map(row).join('')}</div></section>`).join('');
+  main.innerHTML=settingsPage('Settings',state.user?.admin?'Five sections. Search or choose a section.':'Manage your account and preferences.',`<div class="settings-overview v2-overview hx-settings">${sections}</div>`);
 }
 document.addEventListener('input',event=>{if(event.target.id==='settings-filter')filterSettingsMenu(event.target.value);});
 function filterSettingsMenu(value){
@@ -1544,19 +1621,23 @@ function filterSettingsMenu(value){
       if(match)hits++;
     });
     group.hidden=!!query&&!hits;
-    if(query&&hits)group.open=true;
   });
   const overview=document.querySelector('.v2-overview');
   if(overview){
     let visible=0;
-    overview.querySelectorAll('.settings-row').forEach(row=>{
-      const match=!query||(row.dataset.settingsLabel||row.textContent.toLowerCase()).includes(query);
-      row.hidden=!match;
-      if(match)visible++;
+    overview.querySelectorAll('.hx-sgroup').forEach(group=>{
+      let groupHits=0;
+      group.querySelectorAll('.settings-row').forEach(row=>{
+        const match=!query||(row.dataset.settingsLabel||row.textContent.toLowerCase()).includes(query);
+        row.hidden=!match;
+        if(match)groupHits++;
+      });
+      group.hidden=!!query&&!groupHits;
+      if(match)visible+=groupHits;
     });
     let empty=overview.querySelector('.settings-row-empty');
     if(query&&!visible){
-      if(!empty){empty=document.createElement('div');empty.className='settings-row-empty';empty.textContent='No matches in this group. Matching sections are listed in the menu.';overview.querySelector('.settings-rows').append(empty);}
+      if(!empty){empty=document.createElement('div');empty.className='settings-row-empty';empty.textContent='No settings match “'+query+'”. Try a different word.';overview.append(empty);}
     }else if(empty){empty.remove();}
   }
 }
@@ -2482,8 +2563,10 @@ document.addEventListener('click',async event=>{
   if(event.target.closest('#sidebar-help, #mobile-sheet-help')){$('#help-open')?.click();$('#mobile-more-sheet')?.close();return;}
   if(event.target.closest('#mobile-more')){const sheet=$('#mobile-more-sheet');if(sheet&&!sheet.open)sheet.showModal();return;}
   if(event.target.closest('[data-close-more]')){$('#mobile-more-sheet')?.close();return;}
+  const libraryTab=event.target.closest('[data-library-kind]');
+  if (libraryTab) { event.preventDefault(); navigate('library',{kind:libraryTab.dataset.libraryKind,query:''}); return; }
   const nav=event.target.closest('[data-nav]');
-  if (nav) { event.preventDefault(); $('#mobile-more-sheet')?.close(); navigate(nav.dataset.nav,{query:''}); return; }
+  if (nav) { event.preventDefault(); $('#mobile-more-sheet')?.close(); navigate(nav.dataset.nav,{query:'',...(nav.dataset.kind?{kind:nav.dataset.kind}:{})}); return; }
   const filter=event.target.closest('[data-filter]');
   if (filter) { navigate(state.view,{kind:filter.dataset.filter,query:state.query}); return; }
   const browse=event.target.closest('[data-browse]');

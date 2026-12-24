@@ -376,7 +376,7 @@
   }
 
   function renderSuggestions() {
-    const jumps = [['home', 'Discover'], ['requests', 'Requests'], ['calendar', 'Calendar'], ...(typeof canManage === 'function' && canManage('requests.view') ? [['wanted', 'Wanted']] : []), ['library', 'My library'], ['watchlist', 'Watchlist'], ...(hasFree()?[['free',freeLabel()]]:[]), ['settings', 'Settings'], ...(state.user?.admin ? [['lists', 'Import lists'], ['backups', 'Backups']] : [])];
+    const jumps = typeof navPaletteEntries === 'function' ? navPaletteEntries() : [['home', 'Discover'], ['library', 'Library'], ['requests', 'Requests'], ['calendar', 'Calendar'], ['wanted', 'Wanted'], ['watchlist', 'Watchlist']];
     const picks = hero.items.slice(0, 4);
     const recentQueries = (window.SOHSearch ? SOHSearch.recent.list() : []).slice(0, 4);
     palette.results = [
@@ -592,6 +592,8 @@
   }
   function pinRail() {
     const sidebar = $('#sidebar');
+    /* The hybrid shell keeps the top bar and the fixed sidebar; no rail pin or rail brand. */
+    if (document.body.classList.contains('hybrid')) return;
     if (!sidebar || sidebar.querySelector('.cine-rail-pin')) return;
     if(!sidebar.dataset.railMotion){
       sidebar.dataset.railMotion='true';

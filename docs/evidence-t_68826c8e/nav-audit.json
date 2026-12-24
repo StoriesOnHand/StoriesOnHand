@@ -1,0 +1,492 @@
+{
+  "sidebar": [
+    {
+      "label": "Discover",
+      "href": "/",
+      "nav": "home",
+      "active": true
+    },
+    {
+      "label": "Library",
+      "href": "/library",
+      "nav": "library",
+      "active": false
+    },
+    {
+      "label": "Requests",
+      "href": "/requests",
+      "nav": "requests",
+      "active": false
+    },
+    {
+      "label": "Calendar",
+      "href": "/calendar",
+      "nav": "calendar",
+      "active": false
+    },
+    {
+      "label": "Wanted",
+      "href": "/wanted",
+      "nav": "wanted",
+      "active": false
+    },
+    {
+      "label": "Watchlist",
+      "href": "/watchlist",
+      "nav": "watchlist",
+      "active": false
+    },
+    {
+      "label": "Free books & films",
+      "href": "/free",
+      "nav": "free",
+      "active": false
+    },
+    {
+      "label": "Issues",
+      "href": "/issues",
+      "nav": "issues",
+      "active": false
+    },
+    {
+      "label": "Activity",
+      "href": "/settings/activity",
+      "nav": "activity",
+      "active": false
+    },
+    {
+      "label": "Bulk library",
+      "href": "/library-tools",
+      "nav": "library-tools",
+      "active": false
+    },
+    {
+      "label": "Import lists",
+      "href": "/settings/lists",
+      "nav": "lists",
+      "active": false
+    },
+    {
+      "label": "Backups",
+      "href": "/settings/backups",
+      "nav": "backups",
+      "active": false
+    },
+    {
+      "label": "Settings",
+      "href": "/settings",
+      "nav": "settings",
+      "active": false
+    },
+    {
+      "label": "Help",
+      "href": null,
+      "active": false
+    }
+  ],
+  "dock": [
+    {
+      "label": "Discover",
+      "href": "/",
+      "nav": "home",
+      "active": true
+    },
+    {
+      "label": "Library",
+      "href": "/library",
+      "nav": "library",
+      "active": false
+    },
+    {
+      "label": "Requests",
+      "href": "/requests",
+      "nav": "requests",
+      "active": false
+    },
+    {
+      "label": "Calendar",
+      "href": "/calendar",
+      "nav": "calendar",
+      "active": false
+    }
+  ],
+  "sheet": [
+    {
+      "label": "Wanted",
+      "href": "/wanted",
+      "nav": "wanted",
+      "active": false
+    },
+    {
+      "label": "Watchlist",
+      "href": "/watchlist",
+      "nav": "watchlist",
+      "active": false
+    },
+    {
+      "label": "Free books & films",
+      "href": "/free",
+      "nav": "free",
+      "active": false
+    },
+    {
+      "label": "Issues",
+      "href": "/issues",
+      "nav": "issues",
+      "active": false
+    },
+    {
+      "label": "Activity",
+      "href": "/settings/activity",
+      "nav": "activity",
+      "active": false
+    },
+    {
+      "label": "Bulk library",
+      "href": "/library-tools",
+      "nav": "library-tools",
+      "active": false
+    },
+    {
+      "label": "Import lists",
+      "href": "/settings/lists",
+      "nav": "lists",
+      "active": false
+    },
+    {
+      "label": "Backups",
+      "href": "/settings/backups",
+      "nav": "backups",
+      "active": false
+    },
+    {
+      "label": "Settings",
+      "href": "/settings",
+      "nav": "settings",
+      "active": false
+    },
+    {
+      "label": "Help",
+      "href": null,
+      "active": false
+    }
+  ],
+  "sidebarLabelDuplicates": [],
+  "dockDuplicates": [],
+  "sheetDuplicates": [],
+  "dockMissingFromSidebar": [],
+  "sheetMissingFromSidebar": [],
+  "primaryLabels": [
+    "Discover",
+    "Library",
+    "Requests",
+    "Calendar",
+    "Wanted",
+    "Watchlist"
+  ],
+  "primaryCount": 6,
+  "reachMax": 2,
+  "reachTotal": 43,
+  "reach": [
+    {
+      "view": "home",
+      "label": "Discover",
+      "clicks": 1,
+      "href": "/"
+    },
+    {
+      "view": "library",
+      "label": "Library",
+      "clicks": 1,
+      "href": "/library"
+    },
+    {
+      "view": "requests",
+      "label": "Requests",
+      "clicks": 1,
+      "href": "/requests"
+    },
+    {
+      "view": "calendar",
+      "label": "Calendar",
+      "clicks": 1,
+      "href": "/calendar"
+    },
+    {
+      "view": "wanted",
+      "label": "Wanted",
+      "clicks": 1,
+      "href": "/wanted"
+    },
+    {
+      "view": "watchlist",
+      "label": "Watchlist",
+      "clicks": 1,
+      "href": "/watchlist"
+    },
+    {
+      "view": "free",
+      "label": "Free books & films",
+      "clicks": 1,
+      "href": "/free"
+    },
+    {
+      "view": "issues",
+      "label": "Issues",
+      "clicks": 1,
+      "href": "/issues"
+    },
+    {
+      "view": "activity",
+      "label": "Activity",
+      "clicks": 1,
+      "href": "/settings/activity"
+    },
+    {
+      "view": "library-tools",
+      "label": "Bulk library",
+      "clicks": 1,
+      "href": "/library-tools"
+    },
+    {
+      "view": "lists",
+      "label": "Import lists",
+      "clicks": 1,
+      "href": "/settings/lists"
+    },
+    {
+      "view": "backups",
+      "label": "Backups",
+      "clicks": 1,
+      "href": "/settings/backups"
+    },
+    {
+      "view": "settings",
+      "label": "Settings",
+      "clicks": 1,
+      "href": "/settings"
+    },
+    {
+      "view": "account",
+      "label": "Account & preferences",
+      "clicks": 2,
+      "via": "Settings \u2192 Account",
+      "href": "/settings/account"
+    },
+    {
+      "view": "notification-settings",
+      "label": "Notifications",
+      "clicks": 2,
+      "via": "Settings \u2192 Account",
+      "href": "/settings/notification-settings"
+    },
+    {
+      "view": "users",
+      "label": "Users & access",
+      "clicks": 2,
+      "via": "Settings \u2192 Account",
+      "href": "/settings/users"
+    },
+    {
+      "view": "api-keys",
+      "label": "API keys",
+      "clicks": 2,
+      "via": "Settings \u2192 Account",
+      "href": "/settings/api-keys"
+    },
+    {
+      "view": "webhooks",
+      "label": "Inbound webhooks",
+      "clicks": 2,
+      "via": "Settings \u2192 Account",
+      "href": "/settings/webhooks"
+    },
+    {
+      "view": "libraries",
+      "label": "Library folders",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/libraries"
+    },
+    {
+      "view": "library-maintenance",
+      "label": "Library maintenance",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/library-maintenance"
+    },
+    {
+      "view": "audiobooks",
+      "label": "Audiobooks",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/audiobooks"
+    },
+    {
+      "view": "recycle-bin",
+      "label": "Recycle bin",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/recycle-bin"
+    },
+    {
+      "view": "backups",
+      "label": "Backups",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/backups"
+    },
+    {
+      "view": "migration",
+      "label": "Import from Seerr",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/migration"
+    },
+    {
+      "view": "arr-migration",
+      "label": "Import from Sonarr / Radarr",
+      "clicks": 2,
+      "via": "Settings \u2192 Library",
+      "href": "/settings/arr-migration"
+    },
+    {
+      "view": "server",
+      "label": "Connections",
+      "clicks": 2,
+      "via": "Settings \u2192 Downloads & Indexers",
+      "href": "/settings/server"
+    },
+    {
+      "view": "indexers",
+      "label": "Indexers",
+      "clicks": 2,
+      "via": "Settings \u2192 Downloads & Indexers",
+      "href": "/settings/indexers"
+    },
+    {
+      "view": "downloads",
+      "label": "Download automation",
+      "clicks": 2,
+      "via": "Settings \u2192 Downloads & Indexers",
+      "href": "/settings/downloads"
+    },
+    {
+      "view": "lists",
+      "label": "Import lists",
+      "clicks": 2,
+      "via": "Settings \u2192 Downloads & Indexers",
+      "href": "/settings/lists"
+    },
+    {
+      "view": "automation",
+      "label": "Automation & monitoring",
+      "clicks": 2,
+      "via": "Settings \u2192 Downloads & Indexers",
+      "href": "/settings/automation"
+    },
+    {
+      "view": "profiles",
+      "label": "Quality profiles",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/profiles"
+    },
+    {
+      "view": "metadata-profiles",
+      "label": "Metadata profiles",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/metadata-profiles"
+    },
+    {
+      "view": "metadata-tools",
+      "label": "Metadata & sidecars",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/metadata-tools"
+    },
+    {
+      "view": "subtitles",
+      "label": "Subtitles",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/subtitles"
+    },
+    {
+      "view": "subtitle-tools",
+      "label": "Subtitle processing",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/subtitle-tools"
+    },
+    {
+      "view": "policies",
+      "label": "Request policies",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/policies"
+    },
+    {
+      "view": "blocklist",
+      "label": "Blocklists & release history",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/blocklist"
+    },
+    {
+      "view": "tags",
+      "label": "Tags",
+      "clicks": 2,
+      "via": "Settings \u2192 Quality & Profiles",
+      "href": "/settings/tags"
+    },
+    {
+      "view": "instance",
+      "label": "Instance & diagnostics",
+      "clicks": 2,
+      "via": "Settings \u2192 System",
+      "href": "/settings/instance"
+    },
+    {
+      "view": "activity",
+      "label": "Activity & maintenance",
+      "clicks": 2,
+      "via": "Settings \u2192 System",
+      "href": "/settings/activity"
+    },
+    {
+      "view": "notifications-admin",
+      "label": "Administrator alerts",
+      "clicks": 2,
+      "via": "Settings \u2192 System",
+      "href": "/settings/notifications-admin"
+    },
+    {
+      "view": "updates",
+      "label": "Version & updates",
+      "clicks": 2,
+      "via": "Settings \u2192 System",
+      "href": "/settings/updates"
+    },
+    {
+      "view": "setup",
+      "label": "Setup guide",
+      "clicks": 2,
+      "via": "Settings \u2192 System",
+      "href": "/settings/setup"
+    }
+  ],
+  "hasPrimaryNavRow": false,
+  "navDetailsCount": 0,
+  "settingsGroups": [
+    "Account",
+    "Library",
+    "Downloads & Indexers",
+    "Quality & Profiles",
+    "System"
+  ],
+  "settingsViewCount": 30,
+  "allSettingsViewsCovered": true,
+  "adminGroupForMember": null
+}

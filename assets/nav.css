@@ -1,0 +1,290 @@
+/* ==========================================================================
+   Stories on Hand — ONE navigation: fixed sidebar, top bar, mobile dock,
+   Library media tabs and the grouped Settings menu.
+   Loaded last so it wins over the legacy rail/hybrid declarations.
+   ========================================================================== */
+
+/* ---------- Desktop sidebar (the only link menu) ---------- */
+@media (min-width: 901px) {
+  html body.hybrid #sidebar,
+  html body.hybrid.cine-rail-pinned #sidebar {
+    display: flex !important;
+    flex-direction: column;
+    position: fixed !important;
+    top: var(--hx-nav-h, 56px) !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: 232px !important;
+    padding: 14px 12px 16px !important;
+    margin: 0 !important;
+    gap: 2px;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    background: var(--hx-surface) !important;
+    border: 0 !important;
+    border-right: 1px solid var(--hx-line-soft) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    z-index: 40 !important;
+    scrollbar-width: thin;
+  }
+  html body.hybrid.cine #sidebar:hover,
+  html body.hybrid.cine #sidebar:focus-within,
+  html body.hybrid.cine.cine-rail-pinned #sidebar {
+    width: 232px !important;
+    box-shadow: none !important;
+  }
+  html body.hybrid #main {
+    margin-left: 232px !important;
+  }
+  html body.hybrid.cine-view-home #main {
+    margin-left: 232px !important;
+  }
+  html body.hybrid #sidebar .cine-rail-brand,
+  html body.hybrid #sidebar .cine-rail-pin { display: none !important; }
+}
+
+/* ---------- Sidebar links ---------- */
+html body.hybrid #sidebar .nav-link,
+html body.hybrid #sidebar .sidebar-help {
+  display: flex !important;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 38px !important;
+  padding: 8px 12px !important;
+  margin: 0 !important;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  background: none !important;
+  color: var(--hx-ink-2) !important;
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.2;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--hx-t), color var(--hx-t);
+}
+html body.hybrid #sidebar .nav-link .icon { width: 18px; height: 18px; opacity: .8; }
+html body.hybrid #sidebar .nav-link span,
+html body.hybrid #sidebar .sidebar-help span {
+  opacity: 1 !important;
+  transition: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html body.hybrid #sidebar .nav-link:hover {
+  background: rgba(255, 255, 255, .06) !important;
+  color: var(--hx-ink) !important;
+}
+html body.hybrid #sidebar .nav-link.active {
+  background: var(--hx-accent-soft) !important;
+  border-color: var(--hx-accent-line) !important;
+  color: #ffffff !important;
+}
+html body.hybrid #sidebar .nav-link.active .icon { color: var(--hx-accent); opacity: 1; }
+html body.hybrid #sidebar .nav-link:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 1px; }
+html body.hybrid #sidebar .nav-section {
+  display: block !important;
+  height: auto !important;
+  margin: 4px 12px 4px !important;
+  padding: 0 !important;
+  font-size: 10.5px !important;
+  font-weight: 650;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--hx-ink-3) !important;
+  opacity: 1 !important;
+  white-space: nowrap;
+}
+html body.hybrid #sidebar .nav-divider {
+  height: 1px;
+  margin: 10px 4px !important;
+  background: var(--hx-line-soft) !important;
+  border: 0 !important;
+}
+html body.hybrid #sidebar .nav-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--hx-accent-soft);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+html body.hybrid #sidebar .sidebar-footer {
+  flex: none;
+  margin-top: auto !important;
+  padding-top: 10px !important;
+  border-top: 1px solid var(--hx-line-soft) !important;
+  position: static !important;
+}
+html body.hybrid #sidebar .sidebar-note {
+  margin: 8px 12px 0 !important;
+  padding: 0 !important;
+  color: var(--hx-ink-3) !important;
+  font-size: 11.5px !important;
+  opacity: 1 !important;
+  white-space: nowrap;
+}
+
+/* ---------- Top bar: brand · breadcrumb · queue · search · account ---------- */
+html body.hybrid .topbar .nav-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: 6px;
+  padding-left: 16px;
+  border-left: 1px solid var(--hx-glass-line);
+  font-size: 13px;
+  color: var(--hx-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html body.hybrid .topbar .nav-breadcrumb[hidden] { display: none !important; }
+html body.hybrid .topbar .nav-breadcrumb a { color: var(--hx-ink-2); text-decoration: none; }
+html body.hybrid .topbar .nav-breadcrumb a:hover { color: #ffffff; }
+html body.hybrid .topbar .nav-breadcrumb span { color: var(--hx-ink); font-weight: 550; }
+html body.hybrid .topbar .nav-breadcrumb i { font-style: normal; opacity: .45; }
+@media (max-width: 900px) {
+  html body.hybrid .topbar .nav-breadcrumb { display: none !important; }
+}
+
+/* ---------- Library media-kind tabs ---------- */
+html body.hybrid .library-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 auto 18px;
+  padding: 0 0 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html body.hybrid .library-tabs::-webkit-scrollbar { display: none; }
+html body.hybrid .library-tab {
+  flex: none;
+  padding: 7px 14px;
+  border: 1px solid var(--hx-line);
+  border-radius: 999px;
+  background: var(--hx-surface);
+  color: var(--hx-ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--hx-t), color var(--hx-t), border-color var(--hx-t);
+}
+html body.hybrid .library-tab:hover { background: var(--hx-surface-2); color: var(--hx-ink); }
+html body.hybrid .library-tab.active {
+  background: var(--hx-accent-soft);
+  border-color: var(--hx-accent-line);
+  color: #ffffff;
+}
+html body.hybrid .library-tab:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
+
+/* ---------- Settings: five grouped sections, never a flat list ---------- */
+html body.hybrid .settings-nav-group {
+  border: 0 !important;
+  border-top: 1px solid var(--hx-line-soft) !important;
+  padding: 8px 0 6px !important;
+  margin: 0 !important;
+}
+html body.hybrid .settings-nav-title {
+  margin: 6px 10px 4px;
+  padding: 0;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--hx-ink-3);
+}
+html body.hybrid .settings-nav-group a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--hx-ink-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+html body.hybrid .settings-nav-group a:hover { background: rgba(255, 255, 255, .06); color: var(--hx-ink); }
+html body.hybrid .settings-nav-group a.active {
+  background: var(--hx-accent-soft);
+  color: #ffffff;
+}
+html body.hybrid .hx-sgroup[hidden],
+html body.hybrid .settings-nav-group[hidden],
+html body.hybrid .settings-nav-group a[hidden] { display: none !important; }
+
+/* ---------- Mobile dock + More sheet ---------- */
+@media (max-width: 900px) {
+  html body.hybrid #sidebar { display: none !important; }
+  html body.hybrid main,
+  html body.hybrid.cine-view-home #main { margin-left: 0 !important; }
+}
+html body.hybrid .mobile-nav .nav-link,
+html body.hybrid .mobile-nav .mobile-more-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--hx-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+}
+html body.hybrid .mobile-nav .nav-link .icon,
+html body.hybrid .mobile-nav .mobile-more-button .icon { width: 20px; height: 20px; }
+html body.hybrid .mobile-nav .nav-link.active,
+html body.hybrid .mobile-nav .mobile-more-button[aria-pressed="true"] {
+  background: var(--hx-accent-soft);
+  color: #ffffff;
+}
+html body.hybrid .mobile-more-sheet .mobile-more-label {
+  margin: 12px 6px 4px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--hx-ink-3);
+}
+html body.hybrid .mobile-more-sheet #mobile-more-links > nav > .nav-link,
+html body.hybrid .mobile-more-sheet .nav-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: none;
+  color: var(--hx-ink-2);
+  font-size: 14px;
+  text-align: left;
+  text-decoration: none;
+}
+html body.hybrid .mobile-more-sheet .nav-link:hover { background: rgba(255, 255, 255, .06); color: var(--hx-ink); }
+html body.hybrid .mobile-more-sheet .nav-link.active {
+  background: var(--hx-accent-soft);
+  border-color: var(--hx-accent-line);
+  color: #ffffff;
+}

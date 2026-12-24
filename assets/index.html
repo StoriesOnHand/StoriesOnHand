@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="/assets/hybrid.css?v=23">
   <link rel="stylesheet" href="/assets/request-sheet.css?v=3">
   <link rel="stylesheet" href="/assets/search.css?v=1">
+  <link rel="stylesheet" href="/assets/nav.css?v=1">
   <script src="/assets/help-ui.js" defer></script>
   <script src="/assets/reader-settings.js" defer></script>
   <script src="/assets/notifications-ui.js" defer></script>
@@ -56,12 +57,12 @@
   <script src="/assets/profilarr-ui.js?v=1" defer></script>
   <script src="/assets/search-core.js?v=4" defer></script>
   <script src="/assets/search-page.js?v=6" defer></script>
-  <script src="/assets/app.js?v=13" defer></script>
-  <script src="/assets/cinema.js?v=6" defer></script>
-  <script src="/assets/cinema-views.js" defer></script>
+  <script src="/assets/app.js?v=14" defer></script>
+  <script src="/assets/cinema.js?v=7" defer></script>
+  <script src="/assets/cinema-views.js?v=2" defer></script>
   <script src="/assets/console.js?v=1" defer></script>
   <script src="/assets/refresh.js" defer></script>
-  <script src="/assets/hybrid.js?v=7" defer></script>
+  <script src="/assets/hybrid.js?v=8" defer></script>
   <script src="/assets/request-sheet.js?v=1" defer></script>
 </head>
 <body class="hybrid">
@@ -100,7 +101,7 @@
   <div id="application" hidden>
     <header class="topbar">
       <a class="brand" href="/" data-nav="home" aria-label="Stories on Hand — Discover"><img class="brand-symbol" src="/brand-assets/stories-icon.png" alt="Stories on Hand" width="34" height="34"></a>
-      <nav id="primary-nav" class="primary-nav" aria-label="Primary"></nav>
+      <nav id="nav-breadcrumb" class="nav-breadcrumb" aria-label="Breadcrumb"></nav>
       <div class="topbar-tools">
         <div class="cine-queue">
           <button id="cine-queue" class="cine-pillbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="cine-queue-pop" aria-label="Request queue"><span class="cine-dot-live" aria-hidden="true"></span><span class="cine-queue-label">Queue</span></button>
@@ -121,7 +122,7 @@
     <aside id="sidebar" class="sidebar" aria-label="Main navigation"></aside>
     <main id="main" tabindex="-1"></main>
     <nav id="mobile-nav" class="mobile-nav" aria-label="Main navigation"></nav>
-    <dialog id="mobile-more-sheet" class="mobile-more-sheet" aria-label="More places"><div class="mobile-more-head"><h2>Browse</h2><button type="button" data-close-more aria-label="Close menu">×</button></div><div id="mobile-more-links"></div></dialog>
+    <dialog id="mobile-more-sheet" class="mobile-more-sheet" aria-label="More places"><div class="mobile-more-head"><h2>More</h2><button type="button" data-close-more aria-label="Close menu">×</button></div><div id="mobile-more-links"></div></dialog>
     <dialog id="detail-dialog" aria-label="Title details"><button id="dialog-back" class="dialog-back" type="button" aria-label="Back" hidden><span aria-hidden="true">←</span> Back</button><div id="detail-content"></div></dialog>
     <div id="toast" class="toast" role="status" hidden></div>
   </div>

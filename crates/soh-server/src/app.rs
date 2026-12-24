@@ -1917,6 +1917,7 @@ fn is_page_route(path: &str) -> bool {
         "/library",
         "/watchlist",
         "/notifications",
+        "/activity",
         "/issues",
         "/calendar",
         "/wanted",
@@ -1962,10 +1963,17 @@ fn is_page_route(path: &str) -> bool {
     if PAGES.contains(&trimmed) {
         return true;
     }
-    for prefix in ["/login/", "/discover/"] {
+    for prefix in ["/login/", "/discover/", "/library/", "/browse/"] {
         if path.starts_with(prefix) {
             return true;
         }
+    }
+    // Legacy per-kind browse URLs (for example /movie) resolve to /browse/<kind> in the app.
+    const KINDS: &[&str] = &[
+        "movie", "tv", "anime", "book", "audiobook", "manga", "manhwa", "comic", "webtoon",
+    ];
+    if KINDS.contains(&trimmed.trim_start_matches('/')) && !trimmed[1..].contains('/') {
+        return true;
     }
     false
 }

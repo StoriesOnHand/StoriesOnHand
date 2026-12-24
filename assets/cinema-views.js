@@ -260,16 +260,7 @@
     await VIEWS[state.view]($('#main'), id);
   };
 
-  /* Navigation: rail links next to Requests, Backups for administrators. */
-  function railLinks() {
-    const sidebar = $('#sidebar'), requests = sidebar?.querySelector('[data-nav="requests"]');
-    if (!requests || sidebar.querySelector('[data-nav="calendar"]')) return;
-    const link = (view, label) => `<a class="nav-link ${state.view === view ? 'active' : ''}" href="/${view}" data-nav="${view}" ${state.view === view ? 'aria-current="page"' : ''}>${glyphs[view]}<span>${label}</span></a>`;
-    const tools=sidebar.querySelector('[data-sidebar-tools]')||requests.parentElement;
-    tools.insertAdjacentHTML('afterbegin', link('calendar', 'Calendar') + (can('requests.view') ? link('wanted', 'Wanted') : ''));
-    if (state.user?.admin) tools.insertAdjacentHTML('beforeend', link('library-tools', 'Bulk library') + link('lists', 'Import lists') + link('backups', 'Backups'));
-  }
-  new MutationObserver(railLinks).observe($('#sidebar'), {childList: true});
+  /* Navigation links come from the single nav model in app.js (NAV_MODEL); this file only renders views. */
 
   document.addEventListener('click', async (event) => {
     const modeButton = event.target.closest('[data-cal-mode]');

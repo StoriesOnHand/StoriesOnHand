@@ -16,17 +16,7 @@
   const html = document.documentElement;
   document.body.classList.add('hybrid');
 
-  /* ---------------- "More" overflow menu ---------------- */
-  document.addEventListener('click', (event) => {
-    const more = document.querySelector('#primary-nav .pnav-more');
-    if (more && !event.target.closest('#primary-nav .pnav-more')) more.open = false;
-    if (event.target.closest('#primary-nav [data-nav]') && more) more.open = false;
-    const help = event.target.closest('[data-hybrid-help]');
-    if (help) { if (more) more.open = false; const trigger = document.querySelector('#sidebar-help') || document.querySelector('#mobile-sheet-help'); trigger?.click(); }
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') { const more = document.querySelector('#primary-nav .pnav-more'); if (more) more.open = false; }
-  });
+  /* Navigation (sidebar, mobile dock, top-bar breadcrumb) comes from NAV_MODEL in app.js. */
 
   /* ---------------- Discover queue strip ---------------- */
   const ACTIVE = ['submitting', 'downloading', 'importing', 'searching', 'queued', 'retrying', 'expanding', 'uncertain'];
