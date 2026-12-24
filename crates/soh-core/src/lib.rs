@@ -137,6 +137,7 @@ pub mod text_reader_web;
 pub mod web_core_misc;
 pub mod schema;
 pub mod oidc;
+pub mod memory;
 
 pub use config::Config;
 pub use db::Db;

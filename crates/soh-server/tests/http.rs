@@ -80,7 +80,10 @@ async fn health_reports_ok_mode_and_headers() {
     let h = harness();
     let (status, headers, body) = send(&h.app, base("GET", "/health").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"ok": true, "mode": "isolated-test"}));
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["mode"], "isolated-test");
+    assert!(body["memory"]["rssMb"].as_f64().is_some());
+    assert!(body["memory"]["threads"].as_u64().unwrap_or(0) >= 1);
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(headers["x-frame-options"], "DENY");
     assert_eq!(headers["referrer-policy"], "same-origin");

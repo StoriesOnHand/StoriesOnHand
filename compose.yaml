@@ -30,6 +30,9 @@ services:
       STORIESONHAND_CONFIG: /config/settings.json
       SOH_SETUP_RESTART: "1"
       SOH_PUBLIC_URL: ${SOH_PUBLIC_URL:-http://localhost:18187}
+      # glibc keeps one malloc arena per thread; cap it so ephemeral threads
+      # cannot balloon RSS (see scripts/soak-memory.sh).
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - config:/config
       - data:/data

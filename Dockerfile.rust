@@ -24,11 +24,15 @@ COPY target/release/soh-server /app/soh-server
 COPY assets /app/assets
 RUN chmod 0755 /app/soh-server && chmod -R a+rX /app/assets
 
+# glibc creates one malloc arena per thread and keeps the pages after the
+# thread exits; worker/request threads would otherwise each retain tens of MB.
+# Two arenas is plenty for this workload and keeps RSS bounded.
 ENV SOH_ASSETS_DIR=/app/assets \
     SOH_BIND=0.0.0.0:8080 \
     STORIESONHAND_CONFIG=/config/settings.json \
     STORIESONHAND_REVISION=${GIT_REVISION} \
-    STORIESONHAND_VERSION=${APP_VERSION}
+    STORIESONHAND_VERSION=${APP_VERSION} \
+    MALLOC_ARENA_MAX=2
 
 USER 1000:1000
 EXPOSE 8080

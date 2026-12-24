@@ -229,6 +229,7 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|e| format!("cannot start background workers: {e}"))?;
+    spawn_memory_logger();
     let application: Router = router(state.clone());
     let restart_notify = state.restart_notify.clone();
     let serve_result = axum::serve(
@@ -241,6 +242,31 @@ async fn run() -> Result<(), String> {
     serve_result.map_err(|e| e.to_string())?;
     tracing::info!("shutdown complete");
     Ok(())
+}
+
+/// Log process RSS / peak RSS / thread count once at startup and every 60
+/// seconds, so memory regressions are visible in container logs and can be
+/// charted without waiting for an OOM kill.
+fn spawn_memory_logger() {
+    let log = || {
+        let memory = soh_core::memory::stats();
+        tracing::info!(
+            rss_mb = memory.rss_mb(),
+            peak_rss_mb = memory.peak_rss_mb(),
+            threads = memory.threads,
+            "process memory"
+        );
+    };
+    log();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await; // first tick fires immediately; already logged above
+        loop {
+            ticker.tick().await;
+            log();
+        }
+    });
 }
 
 /// Create the pre-configuration settings file and one-time setup code for a

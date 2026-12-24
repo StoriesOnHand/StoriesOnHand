@@ -50,6 +50,32 @@ impl soh_core::notification_settings::Transport for WorkerNotificationHttp {
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+/// Dedicated OS thread per worker.
+///
+/// The previous implementation called `tokio::task::spawn_blocking` for every
+/// tick. Tokio's blocking pool retires idle threads, so each tick created (and
+/// dropped) up to eleven OS threads. glibc gives every new thread its own
+/// malloc arena (64 MiB reservation, tens of MiB touched for our JSON and
+/// regex working sets) and keeps those arenas after the thread exits; RSS
+/// climbed steadily with no plateau. Keeping one long-lived thread per worker
+/// means a fixed, small set of arenas and no thread churn.
+fn sleep_unless_shutdown(
+    shutdown: &watch::Receiver<bool>,
+    duration: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + duration;
+    loop {
+        if *shutdown.borrow() {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(200)));
+    }
+}
+
 pub const WORKER_NAMES: [&str; 11] = [
     "acquisition",
     "notifications",
@@ -165,16 +191,23 @@ impl Supervisor {
                 } else {
                     Duration::ZERO
                 };
-                tasks.push(tokio::spawn(worker_loop(
-                    name,
-                    config.clone(),
-                    db.clone(),
-                    interval,
-                    delay,
-                    receiver.clone(),
-                    owned.clone(),
-                    reader_transport.clone(),
-                )));
+                let worker_config = config.clone();
+                let worker_db = db.clone();
+                let worker_shutdown = receiver.clone();
+                let worker_owned = owned.clone();
+                let worker_reader = reader_transport.clone();
+                tasks.push(tokio::task::spawn_blocking(move || {
+                    worker_loop(
+                        name,
+                        worker_config,
+                        worker_db,
+                        interval,
+                        delay,
+                        worker_shutdown,
+                        worker_owned,
+                        worker_reader,
+                    )
+                }));
             }
         } else {
             tracing::info!("background workers disabled by SOH_DISABLE_WORKERS");
@@ -267,21 +300,18 @@ fn owner_token(name: &str) -> String {
     )
 }
 
-async fn worker_loop(
+fn worker_loop(
     name: &'static str,
     config: Arc<Config>,
     db: Arc<Db>,
     interval: Duration,
     initial_delay: Duration,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
     owned: Arc<Mutex<HashMap<String, bool>>>,
     reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
 ) {
-    if !initial_delay.is_zero() {
-        tokio::select! {
-            _ = tokio::time::sleep(initial_delay) => {},
-            changed = shutdown.changed() => { if changed.is_ok() { return; } }
-        }
+    if !initial_delay.is_zero() && sleep_unless_shutdown(&shutdown, initial_delay) {
+        return;
     }
     let owner = owner_token(name);
     let lease_seconds = interval.as_secs_f64().mul_add(4.0, 30.0).max(30.0);
@@ -297,9 +327,8 @@ async fn worker_loop(
         // lease. Keep waiting instead of exiting forever, otherwise a restart
         // silently disables every worker until the next restart.
         tracing::debug!(worker = name, "waiting for another instance's worker lease");
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {},
-            changed = shutdown.changed() => { if changed.is_ok() { return; } }
+        if sleep_unless_shutdown(&shutdown, Duration::from_secs(2)) {
+            return;
         }
         acquired = acquire_lease(&db, name, &owner, lease_seconds).unwrap_or_else(|error| {
             tracing::warn!(worker=name, %error, "worker lease failed");
@@ -313,17 +342,13 @@ async fn worker_loop(
     }
     tracing::info!(worker = name, "background worker started");
     if name == "acquisition" {
-        let recovery_db = db.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            recovery_db
-                .write(|conn| {
-                    soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
-                    soh_core::engine::recover_worker(conn).map_err(soh_core::Error::Invalid)
-                })
-                .map_err(|error| error.to_string())
-        })
-        .await;
-        if let Ok(Err(error)) = result {
+        let result = db
+            .write(|conn| {
+                soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
+                soh_core::engine::recover_worker(conn).map_err(soh_core::Error::Invalid)
+            })
+            .map_err(|error| error.to_string());
+        if let Err(error) = result {
             tracing::warn!(worker=name, %error, "worker recovery failed");
         }
     }
@@ -332,14 +357,7 @@ async fn worker_loop(
             break;
         }
         let started = now();
-        let task_db = db.clone();
-        let task_config = config.clone();
-        let task_reader = reader_transport.clone();
-        let outcome = tokio::task::spawn_blocking(move || tick(name, &task_config, &task_db, task_reader.as_deref())).await;
-        let result = match outcome {
-            Ok(value) => value,
-            Err(error) => Err(format!("worker task join failed: {error}")),
-        };
+        let result = tick(name, &config, &db, reader_transport.as_deref());
         if let Err(error) = record_tick(
             &db,
             name,
@@ -362,9 +380,8 @@ async fn worker_loop(
             Err(error) => tracing::warn!(worker=name, %error, "worker tick failed"),
         }
         let _ = renew_lease(&db, name, &owner, lease_seconds);
-        tokio::select! {
-            _ = tokio::time::sleep(interval) => {},
-            changed = shutdown.changed() => { if changed.is_ok() { break; } }
+        if sleep_unless_shutdown(&shutdown, interval) {
+            break;
         }
     }
     if let Err(error) = release_lease(&db, name, &owner) {

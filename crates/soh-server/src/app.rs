@@ -1788,7 +1788,16 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
             Ok(())
         });
     }
-    Json(json!({"ok": healthy, "mode": state.config.health_mode()}))
+    let memory = soh_core::memory::stats();
+    Json(json!({
+        "ok": healthy,
+        "mode": state.config.health_mode(),
+        "memory": {
+            "rssMb": memory.rss_mb(),
+            "peakRssMb": memory.peak_rss_mb(),
+            "threads": memory.threads,
+        }
+    }))
 }
 
 /// OpenAPI 3.1 document for every `/api/v1` route, embedded at build time so
