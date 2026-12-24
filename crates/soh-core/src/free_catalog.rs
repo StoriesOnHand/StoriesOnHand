@@ -1,6 +1,7 @@
 //! Public-domain and open-license catalog browsing with persistent SQLite cache.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -86,6 +87,94 @@ impl FreeCatalogTransport for UreqFreeCatalogTransport {
         let body = response.into_string().map_err(|_| unavailable())?;
         Ok(HttpResponse { status, body })
     }
+}
+
+static COVER_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^https://(?:standardebooks\.org/images/covers/[a-z0-9_/-]+/[a-f0-9]{40}/cover(?:@2x)?\.jpg|archive\.org/services/img/[A-Za-z0-9][A-Za-z0-9_.-]{0,99})$").unwrap()
+});
+const MAX_COVER: u64 = 3_000_000;
+
+/// Only the two public cover origins are ever fetched server-side.
+fn cover_url_allowed(url: &str) -> bool {
+    COVER_URL.is_match(url)
+}
+
+/// Same-origin URL that serves a free-catalog cover through the app. Standard
+/// Ebooks rejects hotlinked browser image requests (403 on cross-site fetches),
+/// so the server fetches and re-serves covers itself.
+pub fn cover_proxy_path(url: &str) -> Option<String> {
+    if !cover_url_allowed(url) {
+        return None;
+    }
+    let encoded: String = url::form_urlencoded::byte_serialize(url.as_bytes()).collect();
+    Some(format!("/api/free-cover?u={encoded}"))
+}
+
+/// Rewrites every item cover in a catalog response to its same-origin proxy
+/// path. Covers that are missing or not from an allowed origin become null so
+/// the client renders the standard fallback placeholder.
+pub fn proxy_covers(data: &mut Value) {
+    if let Some(items) = data.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            if let Some(object) = item.as_object_mut() {
+                let proxied = object
+                    .get("cover")
+                    .and_then(Value::as_str)
+                    .and_then(cover_proxy_path);
+                object.insert(
+                    "cover".into(),
+                    proxied.map(Value::String).unwrap_or(Value::Null),
+                );
+            }
+        }
+    }
+}
+
+/// Fetches one allowed cover image server-side. Returns (content type, bytes).
+pub fn fetch_cover(url: &str) -> Result<(String, Vec<u8>), FreeCatalogError> {
+    if !cover_url_allowed(url) {
+        return Err(FreeCatalogError::Invalid("Choose a cover.".into()));
+    }
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(10))
+        .build();
+    let response = match agent
+        .get(url)
+        .set("User-Agent", "Stories on Hand/0.1 public-catalog browser")
+        .call()
+    {
+        Ok(v) => v,
+        Err(ureq::Error::Status(_, v)) => v,
+        Err(_) => return Err(unavailable()),
+    };
+    if response.status() != 200 {
+        return Err(unavailable());
+    }
+    let mime = response
+        .content_type()
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        mime.as_str(),
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+    ) {
+        return Err(unavailable());
+    }
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(MAX_COVER + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_COVER {
+        return Err(unavailable());
+    }
+    Ok((mime, bytes))
 }
 
 pub struct FreeCatalog<'a> {
@@ -865,5 +954,29 @@ mod tests {
             "https://gutenberg.pglaf.org/cache/epub/12/pg12-images.epub"
         );
         assert_eq!(transfer["maximum"], 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn cover_proxy_only_allows_source_origins_and_rewrites_items() {
+        assert!(cover_proxy_path(
+            "https://standardebooks.org/images/covers/j-j-connington/nemesis-at-raynham-parva/642656d136e1f51fd777863d4f2e7abeb0ddebe4/cover@2x.jpg"
+        )
+        .is_some());
+        assert!(cover_proxy_path("https://archive.org/services/img/BigBuckBunny_124").is_some());
+        assert!(cover_proxy_path("https://evil.example/x.jpg").is_none());
+        assert!(cover_proxy_path("http://standardebooks.org/images/covers/a/b/cover.jpg").is_none());
+        assert!(cover_proxy_path("javascript:alert(1)").is_none());
+        let mut data = json!({"items":[
+            {"cover":"https://standardebooks.org/images/covers/j-j-connington/nemesis/642656d136e1f51fd777863d4f2e7abeb0ddebe4/cover@2x.jpg"},
+            {"cover":null},
+            {"cover":"https://evil.example/x.jpg"}
+        ]});
+        proxy_covers(&mut data);
+        assert!(data["items"][0]["cover"]
+            .as_str()
+            .unwrap()
+            .starts_with("/api/free-cover?u=https%3A%2F%2Fstandardebooks.org%2F"));
+        assert!(data["items"][1]["cover"].is_null());
+        assert!(data["items"][2]["cover"].is_null());
     }
 }

@@ -733,11 +733,19 @@ async function render() {
   if(state.view==='free'){
     main.innerHTML=intro(freeLabel(),'Public-domain and openly licensed stories. No ads or subscriptions.')+`<form id="free-filter" class="free-filter" role="search"><label><span class="sr-only">Search titles or authors</span><input id="free-query" type="search" maxlength="150" placeholder="Search titles or authors" autocomplete="off"></label><label><span class="sr-only">Catalog</span><select id="free-kind">${state.demo?'<option value="featured">Featured sources</option>':(availableKinds().includes('book')?'<option value="standard">Books · Standard Ebooks</option><option value="gutenberg">Books · Project Gutenberg</option>':'')+(availableKinds().includes('movie')?'<option value="archive">Films · Internet Archive</option>':'')+'<option value="featured">Featured sources</option>'}</select></label></form><p id="free-catalog-status" class="free-catalog-status" aria-live="polite"></p><div id="free-results" class="free-shelf" aria-live="polite"></div><div id="free-more" class="browse-more"></div><details class="free-source-note"><summary>About these sources</summary><p>Only public-domain and openly licensed catalogs are included. A source’s copyright declaration can require checking for your country. Open a title for its source and license; books and films are not automatically downloaded to your server.</p><p>Project Gutenberg catalog metadata is provided by Gutendex. If a catalog is unavailable, you can use the others.</p><a href="/disclaimer" target="_blank" rel="noopener">Legal & responsible use</a></details>`;
     state.freeOffers=new Map();let version=0,timer,controller,page=1,hasMore=false;
+    const freeFallback = item => `<div class="poster-fallback free-cover-fallback">${icon(item.kind==='book'?'book':'movie')}<span>${escape(item.title)}</span></div>`;
+    const wireFreeCovers = root => root.querySelectorAll('img.free-cover-img').forEach(img => img.addEventListener('error', () => {
+      const card = img.closest('[data-free-title]');
+      const item = card && state.freeOffers.get(card.dataset.freeTitle);
+      if (!item || !img.parentElement) return;
+      img.remove();
+      img.parentElement.insertAdjacentHTML('afterbegin', freeFallback(item));
+    }, { once: true }));
     const renderCards = rows => rows.map(item => {
       const status = item.inLibrary ? 'Ready' : item.requestedGlobally ? 'Requested' : '';
-      const cover = item.cover && /^(?:\/assets\/free-covers\/|https:\/\/(?:standardebooks\.org|archive\.org)\/)/.test(item.cover)
-        ? `<img src="${escape(item.cover)}" alt="" loading="lazy" decoding="async">`
-        : `<div class="poster-fallback free-cover-fallback">${icon(item.kind==='book'?'book':'movie')}<span>${escape(item.title)}</span></div>`;
+      const cover = item.cover && /^(?:\/api\/free-cover\?|\/assets\/free-covers\/|https:\/\/(?:standardebooks\.org|archive\.org)\/)/.test(item.cover)
+        ? `<img class="free-cover-img" src="${escape(item.cover)}" alt="" loading="lazy" decoding="async">`
+        : freeFallback(item);
       return `<button class="media-card free-shelf-card" data-free-title="${escape(item.id)}" aria-label="View ${escape(item.title)}${status?' · '+status:''}"><div class="poster">${cover}<span class="free-cover-action">View title ${icon('arrow')}</span></div><span class="card-title">${escape(item.title)}</span><span class="cine-card-status">${status?`<span class="cine-pill cine-pill-${item.inLibrary?'available':'requested'}"><span class="cine-dot" aria-hidden="true"></span>${status}</span>`:''}</span><span class="card-meta">${escape(item.kind==='book'?item.authors[0]||'':item.year)}</span><span class="free-publisher">${escape(item.source)}</span></button>`;
     }).join('');
     const load=async(next=false)=>{
@@ -749,7 +757,7 @@ async function render() {
         const data=state.demo?await api('/api/free-sources?q='+encodeURIComponent(query)):await api('/api/free-catalog?'+new URLSearchParams({source,q:query,page:String(page)}),{signal:controller.signal});
         if(id!==state.renderId||generation!==version)return;
         const fresh=data.items.filter(item=>availableKinds().includes(item.kind)&&!state.freeOffers.has(item.id));fresh.forEach(item=>state.freeOffers.set(item.id,item));
-        if(!next)$('#free-results').innerHTML='';$('#free-results').insertAdjacentHTML('beforeend',renderCards(fresh));hasMore=!!data.hasMore;
+        if(!next)$('#free-results').innerHTML='';$('#free-results').insertAdjacentHTML('beforeend',renderCards(fresh));wireFreeCovers($('#free-results'));hasMore=!!data.hasMore;
         $('#free-catalog-status').textContent=(Number.isInteger(data.total)?Number(data.total).toLocaleString()+' source results · ':'')+(data.source||'Featured publishers')+(data.sourceId==='gutenberg'?' · public domain in the US':'')+' · '+state.freeOffers.size+' shown';
         if(!state.freeOffers.size)$('#free-results').innerHTML='<p class="subtle">No titles match this page and your content settings.</p>';
         if(hasMore)$('#free-more').innerHTML='<button type="button" class="secondary" id="load-more-free">Show more titles</button>';
@@ -3121,6 +3129,7 @@ document.addEventListener('click',event=>{
   beginDialog({reset:true});
   const action=item.kind==='book'?'Read ebook':item.source==='Internet Archive'?'Watch or download':'Watch film';
   $('#detail-content').innerHTML=`<article class="free-title-sheet"><button class="close-dialog" data-close aria-label="Close title">${icon('close')}</button><div class="free-title-top">${item.cover?`<img class="free-title-cover" src="${escape(item.cover)}" alt="">`:`<div class="free-title-cover free-cover-fallback">${icon('book')}</div>`}<div><div class="eyebrow">${item.kind==='book'?'Book':'Film'} · ${escape(item.source)}</div><h2>${escape(item.title)}</h2><p class="subtle">${escape(item.authors.join(', '))} · ${escape(item.year)}</p><p class="free-title-description">${escape(item.description)}</p>${!state.demo&&(/^(?:standard|archive):/.test(item.id)||item.importSupported===true)?`<button type="button" class="primary free-source-action" data-free-request="${escape(item.id)}">${item.inLibrary?'Add to my library':'Add to library'}</button>`:''}<a class="secondary free-source-action" href="${escape(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">${action}<span aria-hidden="true"> ↗</span></a><p class="free-source-caption">Opens ${escape(item.source)}</p></div></div><details class="free-title-rights"><summary>Source & usage rights</summary><p><a href="${escape(item.rightsUrl)}" target="_blank" rel="noopener noreferrer">${escape(item.rightsLabel)}</a></p><p>${escape(item.attribution)}</p><p>${escape(item.format)}</p><p>Public-domain status varies by country. Follow the publisher’s rights statement and keep required credits.</p></details></article>`;
+  const freeCoverImg=$('#detail-content img.free-title-cover');if(freeCoverImg)freeCoverImg.addEventListener('error',()=>{freeCoverImg.outerHTML=`<div class="free-title-cover free-cover-fallback">${icon('book')}</div>`;},{once:true});
 });
 
 document.addEventListener('click',async event=>{

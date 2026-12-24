@@ -747,6 +747,9 @@ pub async fn free_catalog(
                 visible_items(conn, user.id, rows)
                     .map_err(|_| soh_core::error::Error::Invalid("500:".into()))?
             );
+            // Covers are served same-origin through /api/free-cover because the
+            // source sites reject hotlinked browser image requests.
+            soh_core::free_catalog::proxy_covers(&mut data);
             Ok(data)
         });
         result.map_err(|e| match e {
@@ -763,6 +766,52 @@ pub async fn free_catalog(
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(v)) => v,
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+    }
+}
+
+/// GET /api/free-cover?u=<url>. Fetches an allowed free-catalog cover image
+/// server-side and serves it same-origin so the browser's hotlink-protected
+/// source requests (Standard Ebooks 403s cross-site images) succeed.
+pub async fn free_cover(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(v) = principal(&state, &ctx).await {
+        return v;
+    }
+    let Some(url) = query.get("u").cloned() else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a cover.");
+    };
+    match tokio::task::spawn_blocking(move || soh_core::free_catalog::fetch_cover(&url)).await {
+        Ok(Ok((mime, bytes))) => {
+            let value = header::HeaderValue::from_str(&mime)
+                .unwrap_or_else(|_| header::HeaderValue::from_static("image/jpeg"));
+            let mut response = Response::new(Body::from(bytes));
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, value);
+            headers.insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("private, max-age=86400"),
+            );
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                header::HeaderValue::from_static("nosniff"),
+            );
+            response
+        }
+        Ok(Err(soh_core::free_catalog::FreeCatalogError::Invalid(_))) => {
+            json_error(StatusCode::BAD_REQUEST, "Choose a cover.")
+        }
+        _ => {
+            let mut response =
+                json_error(StatusCode::NOT_FOUND, "Cover unavailable.").into_response();
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("no-store"),
+            );
+            response
+        }
     }
 }
 

@@ -668,6 +668,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/free-catalog",
             get(crate::discover_routes::free_catalog),
         )
+        .route("/api/free-cover", get(crate::discover_routes::free_cover))
         .route(
             "/api/free-catalog/request",
             axum::routing::post(crate::discover_routes::free_catalog_request),
