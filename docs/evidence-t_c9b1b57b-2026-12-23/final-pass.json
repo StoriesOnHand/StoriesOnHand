@@ -1,0 +1,72 @@
+{
+ "320 /library": {
+  "bad": [],
+  "total": 147,
+  "overflow": 0
+ },
+ "320 /requests": {
+  "bad": [],
+  "total": 48,
+  "overflow": 0
+ },
+ "320 /wanted": {
+  "bad": [],
+  "total": 94,
+  "overflow": 0
+ },
+ "320 /calendar": {
+  "bad": [],
+  "total": 14,
+  "overflow": 0
+ },
+ "320 /": {
+  "bad": [],
+  "total": 30,
+  "overflow": 0
+ },
+ "320 /settings": {
+  "bad": [],
+  "total": 41,
+  "overflow": 0
+ },
+ "320 /free": {
+  "bad": [],
+  "total": 25,
+  "overflow": 0
+ },
+ "390 /library": {
+  "bad": [],
+  "total": 147,
+  "overflow": 0
+ },
+ "390 /requests": {
+  "bad": [],
+  "total": 48,
+  "overflow": 0
+ },
+ "390 /wanted": {
+  "bad": [],
+  "total": 94,
+  "overflow": 0
+ },
+ "390 /calendar": {
+  "bad": [],
+  "total": 14,
+  "overflow": 0
+ },
+ "390 /": {
+  "bad": [],
+  "total": 30,
+  "overflow": 0
+ },
+ "390 /settings": {
+  "bad": [],
+  "total": 41,
+  "overflow": 0
+ },
+ "390 /free": {
+  "bad": [],
+  "total": 25,
+  "overflow": 0
+ }
+}
