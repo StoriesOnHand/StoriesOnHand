@@ -1,0 +1,229 @@
+{
+ "card": "t_53c2395a (top bar) + t_bc943f85 (search page)",
+ "verified_at": "2026-12-24T00:38:26+00:00",
+ "deployed_revision": "{\"ok\":true,\"mode\":\"shared-library-test\"}",
+ "asset_hashes": {
+  "index.html": {
+   "local": "64f63c6b2ac5",
+   "live": "64f63c6b2ac5",
+   "match": true
+  },
+  "search-core.js": {
+   "local": "2e22da0644a6",
+   "live": "2e22da0644a6",
+   "match": true
+  },
+  "search-page.js": {
+   "local": "0bf47b266e2e",
+   "live": "0bf47b266e2e",
+   "match": true
+  },
+  "search.css": {
+   "local": "b7290dbadbb4",
+   "live": "b7290dbadbb4",
+   "match": true
+  },
+  "cinema.js": {
+   "local": "cba3c78859c1",
+   "live": "cba3c78859c1",
+   "match": true
+  },
+  "app.js": {
+   "local": "7b717f68a0fc",
+   "live": "7b717f68a0fc",
+   "match": true
+  },
+  "hybrid.css": {
+   "local": "7cfa9f08ad38",
+   "live": "7cfa9f08ad38",
+   "match": true
+  },
+  "cinema.css": {
+   "local": "2ddb0c99c9ec",
+   "live": "2ddb0c99c9ec",
+   "match": true
+  },
+  "refresh.css": {
+   "local": "26a3793512d1",
+   "live": "26a3793512d1",
+   "match": true
+  },
+  "ui-v2.css": {
+   "local": "b468d45c06f3",
+   "live": "b468d45c06f3",
+   "match": true
+  }
+ },
+ "topbar": {
+  "structure": "logo \u00b7 primary nav \u00b7 queue/status \u00b7 search icon \u00b7 account (identity)",
+  "geometry": {
+   "1440": {
+    "bar": [
+     0,
+     1430
+    ],
+    "brand_w": 143,
+    "nav_w": 955,
+    "tools_w": 260,
+    "groups": [
+     "brand",
+     "primary-nav",
+     "topbar-tools"
+    ],
+    "horizontal_overflow": 0,
+    "last_tool_right": 1410
+   },
+   "1024": {
+    "bar": [
+     0,
+     1014
+    ],
+    "brand_w": 143,
+    "nav_w": 539,
+    "tools_w": 260,
+    "horizontal_overflow": 0,
+    "crowded": false
+   },
+   "768": {
+    "bar": [
+     0,
+     758
+    ],
+    "bar_h": 54,
+    "brand_w": 30,
+    "nav_display": "none",
+    "tools_w": 119,
+    "horizontal_overflow": 0
+   },
+   "390": {
+    "bar": [
+     0,
+     390
+    ],
+    "bar_h": 52,
+    "brand_w": 30,
+    "nav_display": "none",
+    "tools_w": 119,
+    "queue_label": "none",
+    "horizontal_overflow": 0,
+    "bottom_nav": true
+   }
+  },
+  "legacy_dom_removed": {
+   "cine-switch": false,
+   "cine-search-trigger": false,
+   "app-release": false,
+   "global-search": false,
+   "inline search field": false
+  },
+  "rail_offsets_removed_at_source": [
+   "cinema.css body.cine .topbar{left:var(--cine-rail)}",
+   "cinema.css body.cine.cine-rail-pinned .topbar{left:var(--cine-rail-open)}",
+   "cinema.css body.cine main{margin-left:...}",
+   "refresh.css body.cine.cine-rail-pinned .topbar{left:var(--soh-sidebar)}",
+   "refresh.css body.cine main{margin-left:var(--soh-sidebar)}",
+   "ui-v2.css #cine-queue .cine-queue-label{display:inline !important}"
+  ],
+  "contrast_computed": {
+   "nav_ink_#e9ebf1_vs_bar_over_bright_artwork": "6.69:1",
+   "nav_ink_vs_bar_over_app_background": "16.24:1",
+   "note": "computed from the 72%-opaque bar surface; not a pixel sample"
+  }
+ },
+ "overlay": {
+  "open_paths_verified": [
+   "search icon click",
+   "Ctrl/Cmd-K",
+   "/"
+  ],
+  "focus_lands_in_input": true,
+  "debounced_results_grouped_by_kind": {
+   "query": "dune",
+   "rows": 13,
+   "groups": [
+    "Movies",
+    "TVs"
+   ],
+   "heading": "9 movies \u00b7 4 tvs \u00b7 24 books"
+  },
+  "row_content": "poster (TMDB w342), title, year \u00b7 kind \u00b7 rating, status pill, Request action",
+  "arrow_keys_move_selection": "Dune (2021) -> Dune: Part Three (2026) on ArrowDown",
+  "enter_opens": "opened the Dune: Part Three detail dialog",
+  "esc_closes": true,
+  "tab_stays_in_palette": true,
+  "scroll_locked_while_open": true,
+  "shortcut_footer": [
+   "\u2191\u2193 move",
+   "\u21b5 open",
+   "esc close",
+   "ctrl k"
+  ],
+  "see_all_row": "See all results for \u201cdune\u201d \u2192 /search?q=dune&kind=all",
+  "recent_searches_when_empty": [
+   "dune"
+  ]
+ },
+ "search_page": {
+  "filters": [
+   "Type (Movie/TV/Book counts)",
+   "Genre (counts)",
+   "Decade",
+   "Rating",
+   "Availability",
+   "Sort (Relevance/\u2026)"
+  ],
+  "url_state": [
+   "/search?q=dune&kind=movie",
+   "/search?q=dune&kind=movie&view=list",
+   "/search?q=dune&kind=movie&decade=1900"
+  ],
+  "active_chips": [
+   "Movie \u00d7",
+   "1900s \u00d7"
+  ],
+  "count_line": [
+   "37 results for \u201cdune\u201d",
+   "9 results for \u201cdune\u201d \u00b7 1 filter",
+   "0 results for \u201cdune\u201d \u00b7 2 filters"
+  ],
+  "view_toggle": {
+   "grid": "6 columns @1440 (37 tiles, poster 174x260)",
+   "list": "9 rows (ul.soh-results.sx-list)",
+   "mobile": "2 columns @390"
+  },
+  "zero_result_state": {
+   "text": "No results for \u201cdune\u201d in Movie with the current filters \u2014 Check the spelling, try a shorter part of the title, or widen the filters.",
+   "actions": [
+    "Try all types",
+    "Clear filters"
+   ]
+  },
+  "shared_implementation": "search-core.js (SOHSearch.rowMarkup/gridMarkup/applyFilters/facetOptions/readQuery/writeQuery/search) serves both the overlay and the page; search-page.js renders the page from it"
+ },
+ "screenshots": [
+  "01-topbar-1440.png",
+  "02-overlay-results-1440.png",
+  "03-overlay-arrow-select-1440.png",
+  "04-overlay-empty-recents-1440.png",
+  "05-search-page-1440.png",
+  "06-search-filter-movie-1440.png",
+  "07-search-list-view-1440.png",
+  "08-search-zero-results-1440.png",
+  "09-search-page-390.png",
+  "10-overlay-390.png",
+  "11-bar-390.png",
+  "12-bar-768.png",
+  "13-bar-1024.png"
+ ],
+ "runtime": {
+  "container": "storiesonhand (192.168.50.96:18187 -> 8080)",
+  "image": "sha256:6d2fc13565ebc2b575e5d2b9ae78a14958bee0c00701c9411c8cd024179e8634 (storiesonhand-rust:local)",
+  "binary_revision": "bc943f85 (unchanged by this work \u2014 the frontend was shipped as an asset-only derived image FROM storiesonhand-rust:local)",
+  "rollback_tags": [
+   "storiesonhand-rust:before-t-53c2395a",
+   "storiesonhand-rust:before-t-53c2395a-2"
+  ],
+  "health": "{\"ok\":true,\"mode\":\"shared-library-test\"}",
+  "note": "another worker is also building/tagging storiesonhand-rust:local for the same container; the live assets above were re-hash-verified after the latest recreation and still match this working tree"
+ }
+}
