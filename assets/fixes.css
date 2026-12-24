@@ -55,15 +55,15 @@
 }
 
 @media (max-width: 760px) {
-  body.cine #request-toolbar .request-owner-filter select { min-height: 40px; height: 40px; }
+  body.cine #request-toolbar .request-owner-filter select { min-height: 44px; height: 44px; }
   body.cine #request-results .request-start,
   body.cine #request-results .request-menu > summary { min-height: 44px; }
 
   /* Top-bar queue button: a real 36px touch target like the search button
      instead of a 14px dot sliver. */
   body.cine .topbar #cine-queue {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
     justify-content: center;
     gap: 0;
@@ -111,5 +111,74 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
     min-width: 190px;
     max-width: calc(100vw - 32px);
     z-index: 30;
+  }
+}
+
+/* P1-07: mobile tap targets. Every interactive control at least 44x44 CSS px
+   on phone widths; hit area grows with min-height/min-width so the visual
+   rhythm only loosens slightly. */
+@media (max-width: 760px) {
+  html body.hybrid .topbar .brand,
+  html body.hybrid .topbar .topbar-icon,
+  html body.hybrid #cine-queue,
+  html body.hybrid .topbar .account-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  html body.hybrid .topbar { min-height: 56px; }
+
+  html body.hybrid #main :is(.chip, .text-button, .secondary, .primary, .cine-btn, .library-tab,
+    .card-size-control button, .card-size-control select, .segmented button, .hx-sort,
+    .hx-view-toggle button, .hx-row-menu button, .remove-request, .request-menu > div button,
+    .q-more, .view-toggle button) {
+    min-height: 44px;
+  }
+  html body.hybrid #main .cine-btn.cine-btn-icon { min-width: 44px; min-height: 44px; }
+  html body.hybrid #main .cine-segment button { min-height: 44px; }
+  html body.hybrid #main .cal-chip { min-height: 22px; padding: 4px 7px; }
+  html body.hybrid #main .settings-menu-toggle,
+  html body.hybrid #main .help-context-button { min-height: 44px; }
+  html body.hybrid #main .settings-breadcrumb a,
+  html body.hybrid #main .subtle a { display: inline-flex; align-items: center; min-height: 44px; }
+  html body.hybrid #request-results .request-menu > div button { min-height: 44px; }
+  html body.hybrid #main :is(.chip, .library-tab, .text-button, .q-more, .hx-sort) {
+    display: inline-flex;
+    align-items: center;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  html body.hybrid #main .hx-row-title {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  html body.hybrid #main table summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  html body.hybrid #main select,
+  html body.hybrid #request-toolbar select,
+  html body.hybrid #main input:not([type=checkbox]):not([type=radio]) {
+    min-height: 44px;
+    height: 44px;
+  }
+  html body.hybrid #main input[type=checkbox],
+  html body.hybrid #main input[type=radio],
+  html body.hybrid #main .hx-table input[type=checkbox],
+  html body.hybrid #main .library-select input[type=checkbox] {
+    width: 24px;
+    height: 24px;
+  }
+  html body.hybrid #main label:has(> input[type=checkbox]),
+  html body.hybrid #main label:has(> input[type=radio]) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 }
