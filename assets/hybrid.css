@@ -890,7 +890,8 @@ html body.hybrid .hx-detail {
 @media (min-width: 761px) {
   /* Title detail drawer fits its content instead of stretching to full height
      and clipping the footer; long content still scrolls inside max-height. */
-  html body.hybrid #detail-dialog {
+  /* Release and request sheets use their own centered layout in ui-v2.css. */
+  html body.hybrid #detail-dialog:not(:has(.release-picker)) {
     height: auto !important;
     max-height: calc(100dvh - 24px) !important;
     top: 0 !important;

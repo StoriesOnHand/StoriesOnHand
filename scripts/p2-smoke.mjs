@@ -59,6 +59,33 @@ try {
       visibleKinds: ["movie", "tv", "comic"],
     });
   });
+  for (const [width, height] of [[1440, 780], [761, 420], [760, 420], [390, 740], [320, 420]]) {
+    await page.setViewportSize({ width, height });
+    await check(`request dialog ${width}`, async () => {
+      const saved = api;
+      const dialog = $("#detail-dialog");
+      try {
+        api = async () => ({ kind: "movie", canConfigure: true, item: { title: "Example" },
+          profiles: [{ id: 1, name: "4K Balanced" }], folders: [{ id: 1, name: "Movies" }],
+          variants: [{ id: "hd", name: "HD" }, { id: "sd", name: "SD" }], editions: [{ id: "extended", name: "Extended" }] });
+        await openRequestSheet(97);
+        await pause(400);
+        const box = dialog.getBoundingClientRect();
+        const reachable = (selector) => {
+          const el = dialog.querySelector(selector);
+          el.scrollIntoView({ block: "center", behavior: "instant" });
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        };
+        const controls = [".close-dialog", "select[name=profileId]", "select[name=folderId]", ".rs-confirm"].map(reachable);
+        return [box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth && controls.every(Boolean), box.top, box.bottom, controls];
+      } finally {
+        dialog.close();
+        api = saved;
+      }
+    });
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
   await check("02 breadcrumb", () => [
     navBreadcrumb().includes("Notifications"),
     navBreadcrumb(),
