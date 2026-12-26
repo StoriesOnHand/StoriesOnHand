@@ -2417,8 +2417,8 @@ function reportIssue(identity){
 }
 
 async function showDetails(identity,nested=false) {
-  const known = state.cards.get(identity);
-  if (!known) return;
+  // Queue rows can reference titles outside the current view's card cache.
+  if (!Number.isSafeInteger(identity) || identity <= 0) return;
   const version=beginDialog({reset:!nested,push:nested,title:true});lastTitle=identity;
   const dialog = $('#detail-dialog');
   $('#detail-content').innerHTML = '<div class="detail"><p class="subtle">Loading title details…</p></div>';
