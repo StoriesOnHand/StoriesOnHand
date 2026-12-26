@@ -195,12 +195,23 @@ html body.hybrid .topbar .cine-pillbtn {
 }
 html body.hybrid .topbar .cine-pillbtn:hover { background: rgba(255, 255, 255, .12); color: #ffffff; }
 html body.hybrid .topbar #cine-queue.is-active { border-color: rgba(216, 163, 54, .55); }
-html body.hybrid .topbar .cine-queue-pop {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 10px);
-  width: min(360px, calc(100vw - 24px));
-  padding: 14px;
+html:has(#cine-queue-pop[open]) { overflow: hidden; }
+html body.hybrid .topbar #cine-queue-pop[open] {
+  --left-gap: max(12px, env(safe-area-inset-left, 0px));
+  --right-gap: max(12px, env(safe-area-inset-right, 0px));
+  --panel-width: min(360px, 100% - var(--left-gap) - var(--right-gap));
+  position: fixed;
+  inset: var(--queue-top) clamp(var(--right-gap), var(--queue-right), 100% - var(--panel-width) - var(--left-gap)) auto auto;
+  width: var(--panel-width);
+  max-width: none;
+  height: auto;
+  max-height: calc(100dvh - var(--queue-top) - max(12px, env(safe-area-inset-bottom, 0px)));
+  margin: 0;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: none;
   border-radius: 18px;
   border: 1px solid var(--hx-glass-line);
   background: var(--hx-glass-solid);
@@ -208,6 +219,21 @@ html body.hybrid .topbar .cine-queue-pop {
   backdrop-filter: var(--hx-blur);
   box-shadow: var(--hx-glass-shadow);
   z-index: 40;
+}
+#cine-queue-pop::backdrop { background: rgb(0 0 0 / 58%); }
+#cine-queue-pop .queue-close { flex: none; width: 44px; height: 44px; padding: 0; font-size: 24px; }
+#cine-queue-pop .cine-queue-head { flex: none; gap: 10px; }
+#cine-queue-pop .cine-queue-head a { margin-left: auto; }
+#cine-queue-pop :is(.cine-queue-list, .cine-queue-row) { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+#cine-queue-pop .cine-queue-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#cine-queue-pop .cine-queue-row { min-height: 44px; }
+#cine-queue-pop .cine-queue-top { flex-wrap: wrap; gap: 4px 10px; }
+#cine-queue-pop :is(.cine-queue-top strong, .cine-queue-row small) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* Search is an icon, not a field: the field lives in the ⌘K overlay. */
 html body.hybrid .topbar-icon {

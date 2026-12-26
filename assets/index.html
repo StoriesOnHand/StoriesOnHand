@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/assets/redesign.css?v=4">
   <link rel="stylesheet" href="/assets/console.css?v=2">
   <link rel="stylesheet" href="/assets/ui-v2.css?v=15">
-  <link rel="stylesheet" href="/assets/hybrid.css?v=25">
+  <link rel="stylesheet" href="/assets/hybrid.css?v=28">
   <link rel="stylesheet" href="/assets/request-sheet.css?v=3">
   <link rel="stylesheet" href="/assets/search.css?v=1">
   <link rel="stylesheet" href="/assets/nav.css?v=1">
@@ -61,7 +61,7 @@
   <script src="/assets/search-core.js?v=5" defer></script>
   <script src="/assets/search-page.js?v=7" defer></script>
   <script src="/assets/app.js?v=24" defer></script>
-  <script src="/assets/cinema.js?v=7" defer></script>
+  <script src="/assets/cinema.js?v=9" defer></script>
   <script src="/assets/cinema-views.js?v=5" defer></script>
   <script src="/assets/console.js?v=1" defer></script>
   <script src="/assets/refresh.js" defer></script>
@@ -108,10 +108,10 @@
       <div class="topbar-tools">
         <div class="cine-queue">
           <button id="cine-queue" class="cine-pillbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="cine-queue-pop" aria-label="Request queue"><span class="cine-dot-live" aria-hidden="true"></span><span class="cine-queue-label">Queue</span></button>
-          <div id="cine-queue-pop" class="cine-queue-pop" role="dialog" aria-label="Active requests" hidden>
-            <div class="cine-queue-head"><span>Live queue</span><a href="/requests" data-nav="requests">View all</a></div>
+          <dialog id="cine-queue-pop" class="cine-queue-pop" aria-label="Active requests" hidden>
+            <div class="cine-queue-head"><span>Live queue</span><a href="/requests" data-nav="requests">View all</a><button type="button" class="queue-close" aria-label="Close queue" autofocus>×</button></div>
             <ul id="cine-queue-list" class="cine-queue-list"></ul>
-          </div>
+          </dialog>
         </div>
         <button id="topbar-search" class="topbar-icon" type="button" aria-label="Search everything" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Search (Ctrl+K)">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>

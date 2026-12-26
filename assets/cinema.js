@@ -534,6 +534,7 @@
       button.querySelector('.cine-queue-label').textContent = count ? `${count} active` : enabled === false ? 'Paused' : 'Queue idle';
       button.setAttribute('aria-label', count ? `${count} active requests. Show queue` : 'Request queue. Show details');
       const list = $('#cine-queue-list');
+      const focusedTitle = list.contains(document.activeElement) ? document.activeElement.dataset.title : null;
       list.innerHTML = count ? this.items.slice(0, 8).map((row) => {
         const value = Math.max(0, Math.min(100, Number(row.progress) || 0));
         const individual=Array.isArray(row.transfers) && row.transfers.length>0;
@@ -544,6 +545,7 @@
           <small>${escape(row.message || labels[row.kind] || '')}</small></button></li>`;
       }).join('') : `<li class="cine-queue-empty">${enabled === false ? 'New downloads are paused by an administrator. Saved requests start when they resume.' : 'Nothing is downloading right now.'}</li>`;
       list.querySelectorAll('[data-progress]').forEach((bar) => bar.style.setProperty('--cine-progress', bar.dataset.progress + '%'));
+      if (focusedTitle) (list.querySelector(`[data-title="${CSS.escape(focusedTitle)}"]`) || $('#cine-queue-pop .queue-close')).focus();
       const rail = document.querySelector('#sidebar [data-nav="requests"]');
       rail?.classList.toggle('cine-has-activity', count > 0);
       const badge = rail?.querySelector('[data-request-count]');
@@ -551,11 +553,30 @@
     },
   };
 
+  function placeQueue() {
+    const rect = $('#cine-queue').getBoundingClientRect();
+    const pop = $('#cine-queue-pop');
+    pop.style.setProperty('--queue-top', `${rect.bottom + 10}px`);
+    pop.style.setProperty('--queue-right', `${document.documentElement.clientWidth - rect.right}px`);
+  }
+
   function toggleQueue(open) {
     const pop = $('#cine-queue-pop'), button = $('#cine-queue');
-    const next = open ?? pop.hidden;
-    pop.hidden = !next; button.setAttribute('aria-expanded', String(next));
-    if (next) queue.refresh();
+    const next = open ?? !pop.open;
+    if (next === pop.open) return;
+    if (next) {
+      placeQueue();
+      pop.hidden = false;
+      pop.showModal();
+      window.addEventListener('resize', placeQueue);
+      queue.refresh();
+    } else {
+      window.removeEventListener('resize', placeQueue);
+      pop.close();
+      pop.hidden = true;
+      button.focus({preventScroll: true});
+    }
+    button.setAttribute('aria-expanded', String(next));
   }
 
   /* ------------------------------------------------------------------ */
@@ -638,10 +659,17 @@
     document.getElementById('topbar-search')?.addEventListener('click', () => openPalette());
     $('#cine-group-select')?.addEventListener('change', event => { state.homeGroup = event.target.value; navigate('home'); });
     $('#cine-queue').addEventListener('click', (event) => { event.stopPropagation(); toggleQueue(); });
-    $('#cine-queue-pop').addEventListener('click', (event) => { if (event.target.closest('[data-title],[data-nav]')) toggleQueue(false); });
+    const queuePanel = $('#cine-queue-pop');
+    queuePanel.addEventListener('cancel', (event) => { event.preventDefault(); toggleQueue(false); });
+    queuePanel.addEventListener('click', (event) => {
+      if (event.target.closest('[data-title],[data-nav],.queue-close')) toggleQueue(false);
+      else if (event.target === queuePanel) {
+        const bounds = queuePanel.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) toggleQueue(false);
+      }
+    });
 
     document.addEventListener('click', async (event) => {
-      if (!$('#cine-queue-pop').hidden && !event.target.closest('#cine-queue-pop,#cine-queue')) toggleQueue(false);
       const group = event.target.closest('[data-cine-group]');
       if (group) {
         state.homeGroup = group.dataset.cineGroup;
@@ -673,6 +701,13 @@
     // Capture phase so "/" opens the palette instead of app.js's inline search focus.
     window.addEventListener('keydown', (event) => {
       if (!signedIn()) return;
+      if ($('#cine-queue-pop').open) {
+        if (event.key === '/' || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
       const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault(); event.stopImmediatePropagation();
@@ -680,8 +715,6 @@
       } else if (event.key === '/' && !typing && !palette.node.open) {
         event.preventDefault(); event.stopImmediatePropagation();
         openPalette(state.view === 'search' ? state.query : '');
-      } else if (event.key === 'Escape' && !$('#cine-queue-pop').hidden) {
-        toggleQueue(false); $('#cine-queue').focus();
       }
     }, true);
 
