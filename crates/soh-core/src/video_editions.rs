@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::acquisition::normalize;
 
-pub const EDITIONS: [(&str, &str); 11] = [
+pub const EDITIONS: [(&str, &str); 12] = [
     ("any", "Any edition"),
     ("theatrical", "Theatrical"),
     ("extended", "Extended Edition"),
@@ -18,6 +18,7 @@ pub const EDITIONS: [(&str, &str); 11] = [
     ("ultimate", "Ultimate Edition"),
     ("final", "Final Cut"),
     ("redux", "Redux"),
+    ("encore", "Encore"),
     ("special", "Special Edition"),
 ];
 
@@ -32,6 +33,7 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ("ultimate", r"\bultimate(?: cut| edition)?\b"),
         ("final", r"\bfinal cut\b"),
         ("redux", r"\bredux\b"),
+        ("encore", r"\bencore\b"),
         ("special", r"\bspecial edition\b"),
     ]
     .into_iter()
@@ -181,5 +183,38 @@ mod tests {
         assert!(matches("Movie.2020.1080p", &any, None));
         assert_eq!(marker(&item), " {edition-Theatrical}");
         assert_eq!(marker(&any), "");
+    }
+
+    #[test]
+    fn encore_edition_is_detected_and_required_by_request() {
+        let item = json!({"title": "Movie", "aliases": [], "_requestOptions": {"edition": "encore"}});
+        let found = info("Movie.2020.Encore.1080p", Some(&item), None);
+        assert_eq!(found["cuts"], json!(["encore"]));
+        assert_eq!(found["text"], json!("Encore"));
+        assert_eq!(label("encore"), "Encore");
+        assert_eq!(marker(&item), " {edition-Encore}");
+        assert!(matches("Movie.2020.Encore.1080p", &item, None));
+        assert!(!matches("Movie.2020.1080p", &item, None));
+        assert!(!matches("Movie.2020.Redux.1080p", &item, None));
+        // Catalog title words containing "Encore" are not cut evidence.
+        let titled = json!({"title": "Encore", "aliases": []});
+        let title_only = info("Encore.2020.1080p", Some(&titled), None);
+        assert_eq!(title_only["cuts"], json!([]));
+        assert_eq!(title_only["text"], json!(""));
+        let longer = json!({"title": "The Encore", "aliases": []});
+        assert_eq!(info("The.Encore.2020.1080p", Some(&longer), None)["cuts"], json!([]));
+        // A title that itself ends in "Encore" still leaves a real edition cut.
+        let repeated = json!({"title": "Encore", "aliases": []});
+        assert_eq!(info("Encore.2020.Encore.1080p", Some(&repeated), None)["cuts"], json!(["encore"]));
+    }
+
+    #[test]
+    fn redux_edition_request_still_matches() {
+        let item = json!({"title": "Movie", "aliases": [], "_requestOptions": {"edition": "redux"}});
+        assert_eq!(info("Movie.2020.Redux.1080p", Some(&item), None)["cuts"], json!(["redux"]));
+        assert_eq!(info("Movie.2020.Redux.1080p", Some(&item), None)["text"], json!("Redux"));
+        assert!(matches("Movie.2020.Redux.1080p", &item, None));
+        assert!(!matches("Movie.2020.Encore.1080p", &item, None));
+        assert!(!matches("Movie.2020.1080p", &item, None));
     }
 }

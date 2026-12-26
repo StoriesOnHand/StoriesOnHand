@@ -56,11 +56,9 @@ impl ProwlarrIndexerTransport {
 }
 impl IndexerTransport for ProwlarrIndexerTransport {
     fn get(&self, path: &str) -> Result<Vec<u8>, IndexerHealthError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(12))
-            .build();
+        let agent = crate::outbound::agent(0, Some(Duration::from_secs(12))).map_err(|_| {
+            IndexerHealthError::Service("Prowlarr indexer health is unavailable.".into())
+        })?;
         let response = agent
             .get(&format!("{}/{}", self.base, path.trim_start_matches('/')))
             .set("X-Api-Key", &self.api_key)

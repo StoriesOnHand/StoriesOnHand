@@ -431,6 +431,29 @@ fn text_value(value: Option<&Value>) -> String {
     }
 }
 
+/// Evaluated custom formats (`{name, score}` rows) and edition tags render as
+/// their names joined by a space, matching Radarr/Sonarr tokens.
+fn list_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                Value::Object(map) => map
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    }
+}
+
 fn safe_iso_date(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
@@ -511,9 +534,9 @@ pub fn values(item: &Value, unit: &Value, source_stem: Option<&str>) -> BTreeMap
     out.insert("tmdbid".into(), json!(valid(&ID, &tmdb_raw)));
     out.insert("tvdbid".into(), json!(valid(&ID, &tvdb_raw)));
     let edition = item.get("editionTags").filter(|v| !v.is_null()).or_else(|| release.get("editionTags"));
-    out.insert("editiontags".into(), json!(text_value(edition)));
+    out.insert("editiontags".into(), json!(list_text(edition)));
     let formats = item.get("customFormats").filter(|v| !v.is_null()).or_else(|| release.get("customFormats"));
-    out.insert("customformats".into(), json!(text_value(formats)));
+    out.insert("customformats".into(), json!(list_text(formats)));
     let quality = |key: &str| -> Value {
         release
             .get(key)
@@ -803,5 +826,36 @@ mod tests {
         assert!(validate(&json!({"bookFile": "{Release Year}"})).is_err());
         let preview = preview(None).unwrap();
         assert_eq!(preview["paths"]["book"], "Example Author - Example Series/Example Author - Example Book (2010).epub");
+    }
+
+    #[test]
+    fn evaluated_release_populates_group_custom_formats_and_edition_tokens() {
+        let options = defaults();
+        let item = json!({
+            "title": "Example Movie", "year": 2020, "kind": "movie",
+            "_release": {
+                "releaseGroup": "FLUX",
+                "editionTags": ["Extended Edition"],
+                "customFormats": [{"name": "WEB Tier 01", "score": 500}, {"name": "HDR", "score": 10}]
+            }
+        });
+        let data = values(&item, &json!({}), None);
+        let (text, missing) = render(
+            "{Movie Title} [{Release Group}] [{Custom Formats}] [{Edition Tags}]",
+            &data,
+            &options,
+        )
+        .unwrap();
+        assert_eq!(text, "Example Movie [FLUX] [WEB Tier 01 HDR] [Extended Edition]");
+        assert!(missing.is_empty());
+        // Evaluated names arrive as objects; plain string lists also render.
+        let plain = values(
+            &json!({"title": "Example Movie", "year": 2020, "kind": "movie",
+                "_release": {"customFormats": ["x265"], "editionTags": "Extended Edition"}}),
+            &json!({}),
+            None,
+        );
+        let (text, _) = render("[{Custom Formats}] [{Edition Tags}]", &plain, &options).unwrap();
+        assert_eq!(text, "[x265] [Extended Edition]");
     }
 }

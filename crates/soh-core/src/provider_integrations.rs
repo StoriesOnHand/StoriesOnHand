@@ -1157,11 +1157,8 @@ pub struct HttpCalibreWriteTransport;
 
 impl CalibreWriteTransport for HttpCalibreWriteTransport {
     fn send(&self, call: &CalibreWriteCall) -> Result<u16, TypedError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(std::time::Duration::from_secs(3))
-            .timeout(std::time::Duration::from_secs(10))
-            .build();
+        let agent = crate::outbound::agent(0, Some(std::time::Duration::from_secs(10)))
+            .map_err(|_| invalid("The Calibre service is unavailable."))?;
         let mut request = match call.method {
             "PUT" => agent.put(&call.url),
             "POST" => agent.post(&call.url),

@@ -451,11 +451,8 @@ impl SeerrHttp {
         })
     }
     fn get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(15))
-            .build();
+        let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(15)))
+            .map_err(|error| format!("The old app could not be reached: {error}"))?;
         let mut req = agent
             .get(&format!("{}/api/v1/{path}", self.base))
             .set("X-Api-Key", &self.key)
@@ -631,7 +628,7 @@ pub async fn seerr_start(
 struct HttpCutover;
 impl HttpCutover {
     fn bytes(url: &str) -> Result<Vec<u8>, OnboardingError> {
-        let response=ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(15)).build().get(url).set("Accept","application/json,text/html").call().map_err(|_|OnboardingError::Invalid("The connector or publisher could not verify this series. Check its connection and try again.".into()))?;
+        let response=soh_core::outbound::agent(0, Some(Duration::from_secs(15))).map_err(|_|OnboardingError::Invalid("The connector or publisher could not verify this series. Check its connection and try again.".into()))?.get(url).set("Accept","application/json,text/html").call().map_err(|_|OnboardingError::Invalid("The connector or publisher could not verify this series. Check its connection and try again.".into()))?;
         let mut raw = Vec::new();
         response
             .into_reader()

@@ -161,7 +161,8 @@ struct HttpArrSource {
 }
 impl HttpArrSource {
     fn get(&self, path: &str) -> Result<Value, ArrMigrationError> {
-        let response=ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(2)).timeout(Duration::from_secs(6)).build()
+        let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(6))).map_err(|_| ArrMigrationError::Invalid("Could not read those settings from the old app. Check its address, key and network access.".into()))?;
+        let response=agent
             .get(&format!("{}/api/v3/{path}",self.base)).set("X-Api-Key",&self.key).set("Accept","application/json").call()
             .map_err(|_|ArrMigrationError::Invalid("Could not read those settings from the old app. Check its address, key and network access.".into()))?;
         let mut bytes = Vec::new();

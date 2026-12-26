@@ -20,6 +20,10 @@ struct Harness {
 }
 
 fn harness() -> Harness {
+    harness_with("")
+}
+
+fn harness_with(extra_sql: &str) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     std::fs::create_dir_all(&assets).unwrap();
@@ -68,6 +72,9 @@ fn harness() -> Harness {
             "INSERT INTO owner_session VALUES(?,?,?)",
             rusqlite::params![owner_token_hash(OWNER_TOKEN), now_secs(), now_secs()],
         )?;
+        if !extra_sql.is_empty() {
+            conn.execute_batch(extra_sql)?;
+        }
         Ok(())
     }).unwrap();
     let config = Config::from_value(json!({
@@ -148,4 +155,62 @@ async fn catalog_detail_reports_policy_request_and_watchlist_state() {
     let (status, body) = get(&h, "/api/catalog/999").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["message"], "Search for this title again.");
+}
+
+/// t_d89bdc4d: a requested movie that is not out on physical or streaming in
+/// the configured region reports its evaluated release state, so the Library
+/// row reads waiting for release instead of "Requested". US cinema and a
+/// foreign digital date never count as home availability.
+#[tokio::test]
+async fn library_exposes_release_state_for_requested_movies() {
+    let h = harness_with(
+        "INSERT INTO catalog VALUES
+           (12,'movie','Dune: Part Three','tmdb','12','{\"kind\":\"movie\",\"title\":\"Dune: Part Three\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2026-12-18\"},\"GB\":{\"streaming\":\"2026-12-15\"}},\"releaseDatesCheckedAt\":1798000000}'),
+           (13,'movie','Future Physical','tmdb','13','{\"kind\":\"movie\",\"title\":\"Future Physical\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2090-02-10\"}}}'),
+           (14,'movie','Out Now','tmdb','14','{\"kind\":\"movie\",\"title\":\"Out Now\",\"regionalReleaseDates\":{\"US\":{\"streaming\":\"2020-01-01\"}}}');
+         INSERT INTO request VALUES
+           (22,1,12,'2026-12-20T00:00:00Z','standard','any'),
+           (23,1,13,'2026-12-19T00:00:00Z','standard','any'),
+           (24,1,14,'2026-12-18T00:00:00Z','standard','any');
+         INSERT INTO request_approval VALUES(22,'approved'),(23,'approved'),(24,'approved');
+         INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,progress,updated) VALUES
+           (40,22,12,'title','{}','retrying','No matching version yet.',0,'2026-12-20T01:00:00Z'),
+           (41,23,13,'title','{}','unreleased','Not released yet.',0,'2026-12-19T01:00:00Z'),
+           (42,24,14,'title','{}','queued','Released.',0,'2026-12-18T01:00:00Z');
+         INSERT INTO job_subscription VALUES(22,40),(23,41),(24,42);",
+    );
+    let (status, body) = get(&h, "/api/library?page=1&per_page=40").await;
+    assert_eq!(status, StatusCode::OK);
+    let item = |id: i64| {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["catalogId"] == id)
+            .cloned()
+            .unwrap()
+    };
+    // Dune: retrying job, US cinema only and a foreign streaming date.
+    let dune = item(12);
+    assert_eq!(dune["state"], "retrying");
+    assert_eq!(dune["release"]["status"]["state"], "unknown");
+    assert_eq!(dune["release"]["status"]["released"], false);
+    assert_eq!(dune["release"]["status"]["date"], Value::Null);
+    assert_eq!(dune["release"]["status"]["country"], "US");
+    assert_eq!(dune["release"]["dates"][0]["type"], "cinema");
+    assert_eq!(dune["release"]["dates"][0]["date"], "2026-12-18");
+    // Confirmed future US physical date.
+    let future = item(13);
+    assert_eq!(future["state"], "unreleased");
+    assert_eq!(future["release"]["status"]["state"], "unreleased");
+    assert_eq!(future["release"]["status"]["date"], "2090-02-10");
+    assert_eq!(future["release"]["status"]["window"], "physical");
+    assert!(future["release"]["status"]["daysUntil"].as_i64().unwrap() > 0);
+    // Already out in the US.
+    let out = item(14);
+    assert_eq!(out["release"]["status"]["state"], "released");
+    assert_eq!(out["release"]["status"]["released"], true);
+    // Books keep their existing payload without a movie release block.
+    let book = item(11);
+    assert!(book.get("release").is_none());
 }

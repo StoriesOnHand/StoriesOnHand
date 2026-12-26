@@ -2,7 +2,6 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
 
 use regex::Regex;
 use serde::Serialize;
@@ -93,11 +92,10 @@ pub struct UreqTransport;
 
 impl CatalogTransport for UreqTransport {
     fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(8))
-            .build();
+        let agent = match crate::outbound::agent(0, None) {
+            Ok(agent) => agent,
+            Err(_) => return Err(TransportError::Unreachable),
+        };
         let mut call = agent
             .get(&request.url)
             .set("User-Agent", "Stories on Hand/0.1 private-test catalog");
@@ -137,6 +135,8 @@ pub struct Catalog {
     metadata_language: String,
     metadata_region: String,
     transport: Arc<dyn CatalogTransport>,
+    /// SQLite database holding `web_metadata_cache` rows, when caching is on.
+    cache: Option<Arc<crate::db::Db>>,
 }
 
 impl Catalog {
@@ -152,7 +152,17 @@ impl Catalog {
             metadata_language: "en-US".to_string(),
             metadata_region: "US".to_string(),
             transport,
+            cache: None,
         }
+    }
+
+    /// Stores successful provider responses in the SQLite metadata cache so
+    /// repeated lookups reuse them until the configured `cacheSeconds` expires.
+    /// Only attach this when no write transaction on `db` is held open across
+    /// the catalog call.
+    pub fn with_cache(mut self, db: Arc<crate::db::Db>) -> Self {
+        self.cache = Some(db);
+        self
     }
 
     /// Override provider bases, primarily for a local HTTP test service.
@@ -194,6 +204,17 @@ impl Catalog {
             url: url.into(),
             headers,
         };
+        let now = now_secs() as i64;
+        let ttl = crate::outbound::current().cache_ttl();
+        let key = self
+            .cache
+            .as_ref()
+            .map(|_| cache_key(provider, &request.url, &request.headers));
+        if let (Some(db), Some(key)) = (&self.cache, &key) {
+            if let Some(value) = cache_get(db, key, now, ttl) {
+                return Ok(value);
+            }
+        }
         let response = self
             .transport
             .execute(&request)
@@ -208,7 +229,11 @@ impl Catalog {
         if response.body.len() > 4_000_000 {
             return Err(CatalogError::InvalidResponse);
         }
-        serde_json::from_str(&response.body).map_err(|_| CatalogError::InvalidResponse)
+        let value: Value = serde_json::from_str(&response.body).map_err(|_| CatalogError::InvalidResponse)?;
+        if let (Some(db), Some(key)) = (&self.cache, &key) {
+            cache_put(db, key, &value, now, ttl);
+        }
+        Ok(value)
     }
 
     pub(crate) fn tmdb(
@@ -481,7 +506,7 @@ impl Catalog {
             if media == "movie" {
                 if let Some(results) = row.pointer("/release_dates/results") {
                     let dates = crate::movie_availability::regional_dates(results);
-                    if dates.as_object().is_some_and(|windows| !windows.is_empty()) {
+                    if results.is_array() {
                         map.insert("regionalReleaseDates".into(), dates);
                         map.insert("releaseDatesCheckedAt".into(), json!(now_secs()));
                     }
@@ -729,6 +754,45 @@ impl Catalog {
             providers,
         })
     }
+}
+
+/// Stable cache key for one provider request. The URL and headers (which may
+/// carry credentials) are hashed so secrets never appear in the cache table.
+fn cache_key(provider: &str, url: &str, headers: &[(String, String)]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(provider.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(url.as_bytes());
+    for (name, value) in headers {
+        hasher.update(b"\n");
+        hasher.update(name.to_ascii_lowercase().as_bytes());
+        hasher.update(b":");
+        hasher.update(value.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+    format!("catalog:{provider}:{hex}")
+}
+
+fn cache_get(db: &crate::db::Db, key: &str, now: i64, ttl: i64) -> Option<Value> {
+    db.write(|conn| {
+        let value = crate::web_media::MetadataCache::new(conn)
+            .ok()
+            .and_then(|cache| cache.get(key, now, ttl).ok().flatten());
+        Ok(value)
+    })
+    .ok()
+    .flatten()
+}
+
+fn cache_put(db: &crate::db::Db, key: &str, value: &Value, now: i64, ttl: i64) {
+    let _ = db.write(|conn| {
+        if let Ok(cache) = crate::web_media::MetadataCache::new(conn) {
+            let _ = cache.put(key, value, now, ttl);
+        }
+        Ok(())
+    });
 }
 
 pub fn map_http_error(provider: &str, status: u16) -> CatalogError {
@@ -1229,5 +1293,106 @@ mod tests {
         assert_eq!(result.items[1]["kind"], "book");
         assert_eq!(result.providers.len(), 2);
         assert!(result.providers.iter().all(|provider| provider.available));
+    }
+
+    #[derive(Default)]
+    struct CountingTransport {
+        calls: std::sync::atomic::AtomicUsize,
+        fail_first: std::sync::atomic::AtomicBool,
+    }
+
+    impl CatalogTransport for CountingTransport {
+        fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if self.fail_first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err(TransportError::Unreachable);
+            }
+            Ok(HttpResponse {
+                status: 200,
+                body: json!({"results":[{"id":1,"media_type":"movie","title":format!("Dune {n}"),"adult":false}]}).to_string(),
+            })
+        }
+    }
+
+    fn cache_db() -> (tempfile::TempDir, Arc<crate::db::Db>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(dir.path().join("cache.sqlite3")).unwrap();
+        (dir, Arc::new(db))
+    }
+
+    fn cache_count(db: &crate::db::Db) -> i64 {
+        let conn = db.read().unwrap();
+        let ttl = crate::outbound::current().cache_ttl();
+        crate::web_media::MetadataCache::new(&conn)
+            .unwrap()
+            .count(now_secs() as i64, ttl)
+            .unwrap()
+    }
+
+    #[test]
+    fn catalog_cache_reuses_responses_until_cleared() {
+        let (_guard, _restore) = crate::outbound::lock_for_test();
+        crate::outbound::install(crate::outbound::Outbound::default());
+        let (_dir, db) = cache_db();
+        let transport = Arc::new(CountingTransport::default());
+        let catalog = Catalog::with_transport("tmdb-secret-token".into(), transport.clone())
+            .with_http_base("http://catalog.test/3")
+            .with_cache(db.clone());
+        let first = catalog.video_search("dune", "movie").unwrap();
+        let second = catalog.video_search("dune", "movie").unwrap();
+        assert_eq!(first[0]["title"], "Dune 1");
+        assert_eq!(second[0]["title"], "Dune 1");
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(cache_count(&db), 1);
+        let conn = db.read().unwrap();
+        let key: String = conn
+            .query_row("SELECT cache_key FROM web_metadata_cache LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert!(key.starts_with("catalog:tmdb:"));
+        assert!(!key.contains("tmdb-secret-token"));
+        assert_eq!(crate::web_media::MetadataCache::new(&conn).unwrap().clear().unwrap(), 1);
+        drop(conn);
+        assert_eq!(cache_count(&db), 0);
+        let third = catalog.video_search("dune", "movie").unwrap();
+        assert_eq!(third[0]["title"], "Dune 2");
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn catalog_cache_expires_after_the_configured_lifetime() {
+        let (_guard, _restore) = crate::outbound::lock_for_test();
+        crate::outbound::install(crate::outbound::Outbound {
+            cache_seconds: 1,
+            ..crate::outbound::Outbound::default()
+        });
+        let (_dir, db) = cache_db();
+        let transport = Arc::new(CountingTransport::default());
+        let catalog = Catalog::with_transport("token".into(), transport.clone())
+            .with_http_base("http://catalog.test/3")
+            .with_cache(db.clone());
+        catalog.video_search("dune", "movie").unwrap();
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let value = catalog.video_search("dune", "movie").unwrap();
+        assert_eq!(value[0]["title"], "Dune 2");
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn catalog_cache_does_not_store_failed_fetches() {
+        let (_guard, _restore) = crate::outbound::lock_for_test();
+        crate::outbound::install(crate::outbound::Outbound::default());
+        let (_dir, db) = cache_db();
+        let transport = Arc::new(CountingTransport {
+            calls: Default::default(),
+            fail_first: true.into(),
+        });
+        let catalog = Catalog::with_transport("token".into(), transport.clone())
+            .with_http_base("http://catalog.test/3")
+            .with_cache(db.clone());
+        assert!(catalog.video_search("dune", "movie").is_err());
+        assert_eq!(cache_count(&db), 0);
+        assert_eq!(catalog.video_search("dune", "movie").unwrap()[0]["title"], "Dune 2");
+        assert_eq!(cache_count(&db), 1);
     }
 }

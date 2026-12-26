@@ -18,7 +18,7 @@
   const releaseNote = release => releaseLine(release);
   const shiftMonth = (iso, delta) => { const d = new Date(iso + 'T12:00:00Z'); const day = Number(iso.slice(8, 10)); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + delta); const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(day, last)); return d.toISOString().slice(0, 10); };
   const weekStart = (iso) => shift(iso, -new Date(iso + 'T12:00:00Z').getUTCDay());
-  const monthLabel = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
+  const monthLabel = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString(undefined, {timeZone:'UTC', month: 'long', year: 'numeric'});
   const pill = (kind, label) => `<span class="cine-pill cine-pill-${kind}"><span class="cine-dot" aria-hidden="true"></span>${escape(label)}</span>`;
   const can = (capability) => typeof canManage === 'function' ? canManage(capability) : !!state.user?.admin;
   const ui = {calendarStart: null, calendarMode: 'month', calendarFilter: 'tracked', calendarScope: 'mine', calendarKind: '', calendarDay: null, wantedTab: 'missing', wantedKind: '', selected: new Set()};
@@ -32,10 +32,13 @@
 
   /* ---------------- Calendar ---------------- */
   function calendarEventRow(entry) {
-    const [kind, label] = statusPill[entry.state] || ['requested', entry.state || 'Upcoming'];
+    const [kind, label] = entry.state === 'unknown' ? ['pending','Waiting for date'] : statusPill[entry.state] || ['requested', entry.state || 'Upcoming'];
     const secondary = [
       entry.premiere && entry.season != null ? `Season ${entry.season} premiere` : (entry.unit && !entry.premiere ? entry.unit : ''),
       entry.episodeTitle,
+      entry.releaseType === 'physical' ? 'Physical (DVD / Blu-ray)' : entry.releaseType === 'streaming' ? 'Streaming' : '',
+      entry.country, entry.kind === 'movie' ? entry.date : '',
+      entry.postponedFrom ? `Postponed from ${entry.postponedFrom}` : '',
       entry.releaseSummary && entry.state !== 'available' ? entry.releaseSummary : '',
     ].filter(Boolean).join(' · ');
     return `<button type="button" class="cine-agenda-row" data-title="${Number(entry.catalogId)}"><span class="cine-agenda-cover">${cover(entry.cover, entry.kind)}</span>
@@ -89,7 +92,7 @@
       if (id !== state.renderId) return;
       $('#cal-range').textContent = mode === 'week' ? `${fmtDay(data.start)} – ${fmtDay(data.end)}` : monthLabel(anchor);
       const byDay = new Map();
-      ui.calendarEntries = ui.calendarEntries || new Map();
+      ui.calendarEntries = new Map();
       for (const entry of data.items) { if (!byDay.has(entry.date)) byDay.set(entry.date, []); byDay.get(entry.date).push(entry); if (!ui.calendarEntries.has(Number(entry.catalogId))) ui.calendarEntries.set(Number(entry.catalogId), entry); }
       const dayKeys = [...Array(Number(data.days)).keys()].map((i) => shift(data.start, i));
       const anchorMonth = anchor.slice(0, 7);
@@ -97,28 +100,34 @@
       const selectedDay = ui.calendarDay && dayKeys.includes(ui.calendarDay) ? ui.calendarDay
         : mode === 'week' ? (dayKeys.includes(today()) ? today() : anchor)
         : (dayKeys.includes(today()) && today().slice(0, 7) === anchorMonth ? today() : firstOfMonth);
-      const weekdayNames = dayKeys.slice(0, 7).map((day) => new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, {weekday: 'short'}));
+      const weekdayNames = dayKeys.slice(0, 7).map((day) => new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, {timeZone:'UTC', weekday: 'short'}));
       const cells = dayKeys.map((day) => {
         const entries = byDay.get(day) || [];
         const limit = mode === 'month' ? 3 : 50;
         const shown = entries.slice(0, limit);
         const more = entries.length - shown.length;
-        return `<div class="cal-cell${day === today() ? ' is-today' : ''}${day === selectedDay ? ' is-selected' : ''}${mode === 'month' && day.slice(0, 7) !== anchorMonth ? ' is-outside' : ''}" role="gridcell" tabindex="0" data-cal-day="${day}" aria-label="${escape(fmtDay(day))}: ${entries.length} item${entries.length === 1 ? '' : 's'}">
+        return `<div class="cal-cell${day === today() ? ' is-today' : ''}${day === selectedDay ? ' is-selected' : ''}${mode === 'month' && day.slice(0, 7) !== anchorMonth ? ' is-outside' : ''}" role="gridcell" aria-selected="${day === selectedDay}" tabindex="0" data-cal-day="${day}" aria-label="${escape(fmtDay(day))}: ${entries.length} item${entries.length === 1 ? '' : 's'}">
           <span class="cal-daynum">${Number(day.slice(8, 10))}${day === today() ? '<em>Today</em>' : ''}</span>
           <span class="cal-chips">${shown.map(calendarChip).join('')}${more > 0 ? `<span class="cal-more">+${more} more</span>` : ''}</span>
         </div>`;
-      }).join('');
+      });
+      // ARIA grids require rows between the grid and its columnheader/gridcell
+      // descendants; each week is one role="row" container (CSS lays out the 7
+      // cells per row).
+      const weekRows = [];
+      for (let i = 0; i < cells.length; i += 7) weekRows.push(`<div class="cal-row" role="row">${cells.slice(i, i + 7).join('')}</div>`);
       const selectedEntries = byDay.get(selectedDay) || [];
       $('#cal-body').innerHTML = `
         <div class="cal-grid cal-grid-${mode}" role="grid" aria-label="Release calendar">
-          ${weekdayNames.map((name) => `<div class="cal-head" role="columnheader">${escape(name)}</div>`).join('')}
-          ${cells}
+          <div class="cal-row cal-row-head" role="row">${weekdayNames.map((name) => `<div class="cal-head" role="columnheader">${escape(name)}</div>`).join('')}</div>
+          ${weekRows.join('')}
         </div>
         <section class="cal-agenda">
           <h2><span>${escape(fmtDay(selectedDay))}</span>${selectedDay === today() ? '<b>Today</b>' : ''}</h2>
           ${selectedEntries.length ? selectedEntries.map(calendarEventRow).join('') : '<p class="subtle">Nothing releases or airs on this day in the current filter. Pick another day or widen the filter.</p>'}
         </section>
-        ${data.items.length ? '' : '<div class="cine-empty"><strong>Nothing scheduled in this range</strong><p>Request a show or film to follow its episodes and releases here. Dates come from TMDB and the stored catalog metadata.</p></div>'}`;
+        ${data.unknown?.length ? `<section class="cal-agenda"><h2>Waiting for a physical or streaming date (${data.unknown.length})</h2>${data.unknown.map(calendarEventRow).join('')}</section>` : ''}
+        ${data.items.length || data.unknown?.length ? '' : '<div class="cine-empty"><strong>Nothing scheduled in this range</strong><p>Request a show or film to follow its episodes and releases here. Dates come from TMDB and the stored catalog metadata.</p></div>'}`;
     } catch (error) { if (id === state.renderId) sectionError($('#cal-body'), error); }
   }
 
@@ -346,6 +355,28 @@
       try { const result = await api('/api/admin/backups', {method: 'POST', body: {}}); toast(result.message); render(); }
       catch (error) { toast(error.message); event.target.disabled = false; }
     }
+  });
+  // Calendar grid keyboard support: arrow keys move focus between day cells,
+  // Enter/Space selects the focused day (same result as clicking it).
+  document.addEventListener('keydown', (event) => {
+    const cell = event.target.closest && event.target.closest('.cal-cell[data-cal-day]');
+    if (!cell || event.target.closest('.cal-chip')) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const day = cell.dataset.calDay;
+      ui.calendarDay = day;
+      Promise.resolve(render()).then(() => document.querySelector(`.cal-cell[data-cal-day="${day}"]`)?.focus());
+      return;
+    }
+    const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    if (!(event.key in moves) && event.key !== 'Home' && event.key !== 'End') return;
+    const cells = [...cell.closest('.cal-grid').querySelectorAll('[role=gridcell]')];
+    const i = cells.indexOf(cell);
+    const rowStart = i - (i % 7);
+    const next = event.key === 'Home' ? rowStart : event.key === 'End' ? rowStart + 6 : i + moves[event.key];
+    if (next < 0 || next >= cells.length || next === i) return;
+    event.preventDefault();
+    cells[next].focus();
   });
   document.addEventListener('change', (event) => {
     if (event.target.id === 'cal-scope') { ui.calendarScope = event.target.value; render(); }

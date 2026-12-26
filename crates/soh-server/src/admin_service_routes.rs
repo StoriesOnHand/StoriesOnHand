@@ -836,10 +836,8 @@ pub async fn save_list_settings(
 }
 
 fn fetch_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(22))
-        .redirects(0)
-        .build();
+    let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(22)))
+        .map_err(|_| "The service could not be reached.".to_string())?;
     let mut request = agent.get(url).set("Accept", "application/json");
     for (key, value) in headers {
         request = request.set(key, value);
@@ -1118,10 +1116,8 @@ impl soh_core::webpush::PushTransport for WebPushHttp {
         let token = format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()));
         let public =
             URL_SAFE_NO_PAD.encode(signing.verifying_key().to_encoded_point(false).as_bytes());
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(8))
-            .redirects(0)
-            .build();
+        let agent = soh_core::outbound::agent(0, None)
+            .map_err(|error| error.to_string())?;
         let response = agent
             .post(&subscription.endpoint)
             .set("TTL", "300")
@@ -1186,10 +1182,7 @@ impl soh_core::notification_settings::Transport for NotificationHttp {
         &self,
         request: &soh_core::notification_settings::DeliveryRequest,
     ) -> Result<u16, String> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(8))
-            .redirects(0)
-            .build();
+        let agent = soh_core::outbound::agent(0, None)?;
         let mut call = agent.post(&request.url);
         for (key, value) in &request.headers {
             call = call.set(key, value);
@@ -1555,7 +1548,10 @@ pub async fn translation_languages(
     let base = settings.get("url").and_then(Value::as_str).unwrap().trim_end_matches('/').to_string();
     let secret = state.config.session_secret.clone();
     blocking(move || {
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(22)).redirects(0).build();
+        let agent = match soh_core::outbound::agent(0, Some(Duration::from_secs(22))) {
+            Ok(agent) => agent,
+            Err(_) => return json_error(StatusCode::SERVICE_UNAVAILABLE, "The translator could not be reached before the timeout."),
+        };
         let response = match agent.get(&format!("{base}/languages")).set("Accept", "application/json").call() {
             Ok(value) => value,
             Err(ureq::Error::Status(code, _)) => return json_error(StatusCode::BAD_GATEWAY, &format!("The translator returned HTTP {code}.")),
@@ -1586,10 +1582,8 @@ impl soh_core::audio_subtitle_web::TranslationTransport for TranslationHttp {
         &self,
         request: &soh_core::audio_subtitle_web::TranslationRequest,
     ) -> Result<Value, soh_core::audio_subtitle_web::AudioSubtitleError> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(22))
-            .redirects(0)
-            .build();
+        let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(22)))
+            .map_err(soh_core::audio_subtitle_web::AudioSubtitleError::Unavailable)?;
         let mut call = agent.post(&request.url);
         for (key, value) in &request.headers {
             call = call.set(key, value);

@@ -40,7 +40,7 @@ fn harness() -> Harness {
           CREATE TABLE blocked_title(ref TEXT PRIMARY KEY,catalog_id INTEGER,created_at TEXT);
           INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);
           INSERT INTO engine_setting VALUES('visible-media-types','[\"movie\",\"manga\",\"manhwa\",\"webtoon\"]');
-          INSERT INTO catalog VALUES(10,'movie','tmdb','10','Future Film','{\"kind\":\"movie\",\"provider\":\"tmdb\",\"providerId\":\"10\",\"ref\":\"tmdb:movie:10\",\"title\":\"Future Film\",\"releaseDate\":\"2026-01-05\"}');
+          INSERT INTO catalog VALUES(10,'movie','tmdb','10','Future Film','{\"kind\":\"movie\",\"provider\":\"tmdb\",\"providerId\":\"10\",\"ref\":\"tmdb:movie:10\",\"title\":\"Future Film\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2026-01-05\"}}}');
           INSERT INTO catalog VALUES(11,'manga','anilist','11','Solanin','{\"kind\":\"manga\",\"provider\":\"anilist\",\"providerId\":\"11\",\"ref\":\"anilist:manga:11\",\"title\":\"Solanin\",\"rating\":8.4}');
           INSERT INTO catalog VALUES(12,'manhwa','anilist','12','Solo Leveling','{\"kind\":\"manhwa\",\"provider\":\"anilist\",\"providerId\":\"12\",\"ref\":\"anilist:manhwa:12\",\"title\":\"Solo Leveling\",\"aliases\":[\"Na Honjaman Level Up\"],\"rating\":8.7}');
           INSERT INTO catalog VALUES(13,'webtoon','suwayomi','13','Tower of God','{\"kind\":\"webtoon\",\"provider\":\"suwayomi\",\"providerId\":\"13\",\"ref\":\"suwayomi:webtoon:13\",\"title\":\"Tower of God\"}');

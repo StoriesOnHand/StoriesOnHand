@@ -207,6 +207,8 @@ async fn approving_a_pending_request_enqueues_job_and_honours_season_scope() {
     assert_eq!(jobs.len(), 2, "both approvals must create an acquisition job: {jobs:?}");
     assert_eq!(jobs[0].1, 10);
     assert_eq!(jobs[0].2, "title");
+    assert_eq!(conn.query_row("SELECT state FROM acquisition_job WHERE catalog_id=10",[],|r|r.get::<_,String>(0)).unwrap(),"unreleased",
+        "approval and a generic releaseDate are not evidence of home availability");
     let unit: Value = serde_json::from_str(&jobs[1].3).unwrap();
     assert_eq!(unit["_tvScope"]["mode"], json!("selected"), "{unit}");
     assert_eq!(unit["_tvScope"]["seasons"], json!([2]), "{unit}");

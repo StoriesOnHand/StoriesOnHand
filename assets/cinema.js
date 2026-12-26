@@ -545,7 +545,7 @@
           <small>${escape(row.message || labels[row.kind] || '')}</small></button></li>`;
       }).join('') : `<li class="cine-queue-empty">${enabled === false ? 'New downloads are paused by an administrator. Saved requests start when they resume.' : 'Nothing is downloading right now.'}</li>`;
       list.querySelectorAll('[data-progress]').forEach((bar) => bar.style.setProperty('--cine-progress', bar.dataset.progress + '%'));
-      if (focusedTitle) (list.querySelector(`[data-title="${CSS.escape(focusedTitle)}"]`) || $('#cine-queue-pop .queue-close')).focus();
+      if (focusedTitle) (list.querySelector(`[data-title="${CSS.escape(focusedTitle)}"]`) || $('#cine-queue-pop .panel-close')).focus();
       const rail = document.querySelector('#sidebar [data-nav="requests"]');
       rail?.classList.toggle('cine-has-activity', count > 0);
       const badge = rail?.querySelector('[data-request-count]');
@@ -553,30 +553,13 @@
     },
   };
 
-  function placeQueue() {
-    const rect = $('#cine-queue').getBoundingClientRect();
-    const pop = $('#cine-queue-pop');
-    pop.style.setProperty('--queue-top', `${rect.bottom + 10}px`);
-    pop.style.setProperty('--queue-right', `${document.documentElement.clientWidth - rect.right}px`);
-  }
-
   function toggleQueue(open) {
     const pop = $('#cine-queue-pop'), button = $('#cine-queue');
-    const next = open ?? !pop.open;
-    if (next === pop.open) return;
-    if (next) {
-      placeQueue();
-      pop.hidden = false;
-      pop.showModal();
-      window.addEventListener('resize', placeQueue);
-      queue.refresh();
-    } else {
-      window.removeEventListener('resize', placeQueue);
-      pop.close();
-      pop.hidden = true;
-      button.focus({preventScroll: true});
-    }
-    button.setAttribute('aria-expanded', String(next));
+    const next = open ?? pop.hidden;
+    if (next) pop.hidden = false;
+    setTopPanel(pop, button, next);
+    pop.hidden = !next;
+    if (next) queue.refresh();
   }
 
   /* ------------------------------------------------------------------ */
@@ -658,18 +641,12 @@
 
     document.getElementById('topbar-search')?.addEventListener('click', () => openPalette());
     $('#cine-group-select')?.addEventListener('change', event => { state.homeGroup = event.target.value; navigate('home'); });
+    bindTopPanel($('#cine-queue-pop'), () => toggleQueue(false));
     $('#cine-queue').addEventListener('click', (event) => { event.stopPropagation(); toggleQueue(); });
-    const queuePanel = $('#cine-queue-pop');
-    queuePanel.addEventListener('cancel', (event) => { event.preventDefault(); toggleQueue(false); });
-    queuePanel.addEventListener('click', (event) => {
-      if (event.target.closest('[data-title],[data-nav],.queue-close')) toggleQueue(false);
-      else if (event.target === queuePanel) {
-        const bounds = queuePanel.getBoundingClientRect();
-        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) toggleQueue(false);
-      }
-    });
+    $('#cine-queue-pop').addEventListener('click', (event) => { if (event.target.closest('[data-title],[data-nav]')) toggleQueue(false); });
 
     document.addEventListener('click', async (event) => {
+
       const group = event.target.closest('[data-cine-group]');
       if (group) {
         state.homeGroup = group.dataset.cineGroup;
@@ -701,10 +678,9 @@
     // Capture phase so "/" opens the palette instead of app.js's inline search focus.
     window.addEventListener('keydown', (event) => {
       if (!signedIn()) return;
-      if ($('#cine-queue-pop').open) {
+      if ($('.top-panel[open]')) {
         if (event.key === '/' || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
+          event.preventDefault(); event.stopImmediatePropagation();
         }
         return;
       }

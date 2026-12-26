@@ -345,11 +345,8 @@ impl ImportListProviders {
     }
 
     fn hardcover(&self, key: &str, query: &str, variables: Value) -> Result<Value, String> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(22))
-            .build();
+        let agent = crate::outbound::agent(0, Some(Duration::from_secs(22)))
+            .map_err(|_| "The Hardcover list service did not respond.".to_string())?;
         let payload = serde_json::to_vec(&json!({"query":query,"variables":variables}))
             .map_err(|_| "The Hardcover request could not be encoded.".to_string())?;
         let response = agent
@@ -392,11 +389,8 @@ impl ImportListProviders {
 
 fn get_text(url: &str, maximum: usize) -> Result<String, String> {
     Url::parse(url).map_err(|_| "The list service address is invalid.".to_string())?;
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(22))
-        .build();
+    let agent = crate::outbound::agent(0, Some(Duration::from_secs(22)))
+        .map_err(|_| "The list service did not respond.".to_string())?;
     let response = agent
         .get(url)
         .set("User-Agent", "Stories on Hand/0.1")

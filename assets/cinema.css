@@ -137,7 +137,7 @@ body.cine-view-home #main>.page-intro,body.cine-view-home #featured,body.cine-vi
 .cine-hero-skeleton span:last-child{width:24%;height:44px;border-radius:14px}
 @keyframes cine-shimmer{to{background-position:-200% 0}}
 @keyframes cine-fade{from{opacity:0}}
-@keyframes cine-rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes cine-rise{from{transform:translateY(10px)}}
 
 /* ---------- Rows & poster cards ---------- */
 body.cine .row-section{margin-bottom:38px}
@@ -362,6 +362,7 @@ body.cine .toast{border-radius:16px;background:rgba(20,23,36,.96);border:1px sol
 .cine-agenda-cover{width:40px;height:58px;flex:none;border-radius:9px;overflow:hidden;display:grid;place-items:center;background:#ffffff0a;color:#ffffff59}
 .cine-agenda-cover img{width:100%;height:100%;object-fit:cover}
 .cine-agenda-copy{display:grid;gap:3px;min-width:0;flex:1}
+#cal-body .cine-agenda-copy small{white-space:normal;overflow-wrap:anywhere}
 .cine-agenda-copy strong{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cine-agenda-copy strong em{font-style:normal;color:#7dd3fc;font-weight:600;margin-left:4px}
 .cine-agenda-copy small{font-size:12px;color:#ffffff73;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -563,13 +564,16 @@ body.cine #detail-dialog:has(.book-reader[data-reader-theme="paper"]){background
 /* Release calendar: month/week grid */
 .cal-toolbar{flex-wrap:wrap}
 .cal-view{display:grid;gap:20px}
-.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
-.cal-head{font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:#ffffff66;padding:0 4px}
+.cal-grid{display:grid;gap:8px}
+.cal-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.cal-head{font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--cine-text-2);padding:0 4px}
 .cal-cell{display:flex;flex-direction:column;gap:6px;min-height:104px;padding:8px;border-radius:14px;background:var(--cine-glass);border:1px solid var(--cine-line);text-align:left;cursor:pointer;transition:background .2s,border-color .2s}
 .cal-cell:hover{background:var(--cine-glass-strong);border-color:var(--cine-line-strong)}
 .cal-cell.is-today{border-color:#38bdf880;box-shadow:0 0 0 1px #38bdf840 inset}
 .cal-cell.is-selected{background:var(--cine-glass-strong);border-color:var(--cine-violet)}
-.cal-cell.is-outside{opacity:.52}
+.cal-cell.is-outside{background:transparent;border-color:transparent}
+.cal-cell.is-outside .cal-daynum{color:#95a1b3}
+.cal-cell.is-outside:hover{background:var(--cine-glass);border-color:var(--cine-line)}
 .cal-grid-week .cal-cell{min-height:220px}
 .cal-daynum{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:#ffffffb3}
 .cal-cell.is-today .cal-daynum{color:#fff}
@@ -584,7 +588,7 @@ body.cine #detail-dialog:has(.book-reader[data-reader-theme="paper"]){background
 .cal-chip-monitored{background:#38bdf81f;color:#bae6fd}.cal-chip-monitored .cal-chip-dot{background:#38bdf8}
 .cal-chip-unreleased{background:#f59e0b1f;color:#fde68a}.cal-chip-unreleased .cal-chip-dot{background:#fbbf24}
 .cal-chip-released{background:#ffffff0f;color:#ffffffcc}.cal-chip-released .cal-chip-dot{background:#94a3b8}
-.cal-more{font-size:10px;color:#ffffff66;padding-left:4px}
+.cal-more{font-size:10px;color:var(--cine-text-2);padding-left:4px}
 .cal-agenda{display:grid;gap:2px;margin-top:6px}
 .cal-agenda h2{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:13px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:#ffffff80}
 .cal-agenda h2 b{font-size:11px;padding:3px 9px;border-radius:999px;background:#38bdf826;color:#7dd3fc;border:1px solid #38bdf840;letter-spacing:0}

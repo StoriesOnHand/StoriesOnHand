@@ -147,6 +147,12 @@ fn release_feed_tick_fetches_rss_and_wakes_matching_job() {
     });
     let (_dir,config,db)=fixture(json!({"indexer_connector":{"url":format!("http://{address}"),"api_key":"fixture"}}));
     db.write(|conn|{conn.execute_batch("CREATE TABLE IF NOT EXISTS catalog(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,provider TEXT NOT NULL,provider_id TEXT NOT NULL,title TEXT NOT NULL,metadata TEXT NOT NULL DEFAULT '{}',UNIQUE(kind,provider,provider_id));")?;soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;conn.execute("INSERT INTO engine_setting(key,value) VALUES('release-feed-enabled','true')",[])?;conn.execute("INSERT INTO catalog(id,kind,provider,provider_id,title,metadata) VALUES(42,'movie','tmdb','42','Fixture Movie','{}')",[])?;conn.execute("INSERT INTO acquisition_job(id,catalog_id,unit_key,unit,state,updated) VALUES(9,42,'title','{}','waiting','0')",[])?;Ok(())}).unwrap();
+    assert_eq!(tick_once("release-feed",&config,&db).unwrap(),"skipped: no eligible feed requests");
+    db.write(|conn| {
+        conn.execute("UPDATE catalog SET metadata=? WHERE id=42",[json!({"regionalReleaseDates":{"US":{"streaming":"2020-01-01"}}}).to_string()])?;
+        assert_eq!(conn.execute("UPDATE acquisition_job SET state='waiting' WHERE id=9 AND state='unreleased'",[])?,1);
+        Ok(())
+    }).unwrap();
     let result=tick_once("release-feed",&config,&db).unwrap();assert!(result.contains("matched 1"),"{result}");
     let state:String=db.read().unwrap().query_row("SELECT state FROM acquisition_job WHERE id=9",[],|r|r.get(0)).unwrap();assert_eq!(state,"retrying");
     server.join().unwrap();

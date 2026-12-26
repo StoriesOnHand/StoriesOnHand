@@ -21,10 +21,7 @@ impl soh_core::notification_settings::Transport for WorkerNotificationHttp {
         &self,
         request: &soh_core::notification_settings::DeliveryRequest,
     ) -> Result<u16, String> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(8))
-            .redirects(0)
-            .build();
+        let agent = soh_core::outbound::agent(0, None)?;
         let mut call = agent.post(&request.url);
         for (key, value) in &request.headers {
             call = call.set(key, value);
@@ -126,7 +123,7 @@ impl TickGate {
     }
 }
 
-pub const WORKER_NAMES: [&str; 11] = [
+pub const WORKER_NAMES: [&str; 12] = [
     "acquisition",
     "notifications",
     "release-feed",
@@ -135,6 +132,7 @@ pub const WORKER_NAMES: [&str; 11] = [
     "backups",
     "inventory",
     "metadata-refresh",
+    "profilarr-sync",
     "reader-accounts",
     "plex-watchlist",
     "updates",
@@ -187,6 +185,7 @@ fn cadence_multiple(name: &str) -> u32 {
         "list-sync" => 40,        // 10 min
         "inventory" => 60,        // 15 min
         "metadata-refresh" => 240, // 1 hour
+        "profilarr-sync" => 240,   // 1 hour; the stored schedule decides whether a run is due
         "updates" => 240,         // 1 hour
         _ => 1,
     }
@@ -278,6 +277,18 @@ impl Supervisor {
         options: WorkerOptions,
         reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
     ) -> Result<Self, String> {
+        Self::start_with_events(config, db, options, reader_transport, None).await
+    }
+
+    /// Starts the workers and forwards acquisition imports as live-event feed
+    /// payloads on `library_events` (Bazarr library-sync analogue, row 151).
+    pub async fn start_with_events(
+        config: Arc<Config>,
+        db: Arc<Db>,
+        options: WorkerOptions,
+        reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
+        library_events: Option<tokio::sync::broadcast::Sender<Value>>,
+    ) -> Result<Self, String> {
         if options.enabled {
             db.write(|conn| {
                 conn.execute_batch(SUPERVISOR_SCHEMA)?;
@@ -313,6 +324,7 @@ impl Supervisor {
                 let worker_owned = owned.clone();
                 let worker_reader = reader_transport.clone();
                 let worker_gate = gate.clone();
+                let worker_events = library_events.clone();
                 let cadence_enabled = options.cadence;
                 tasks.push(tokio::task::spawn_blocking(move || {
                     worker_loop(
@@ -327,6 +339,7 @@ impl Supervisor {
                         worker_shutdown,
                         worker_owned,
                         worker_reader,
+                        worker_events,
                     )
                 }));
             }
@@ -351,6 +364,22 @@ impl Supervisor {
         reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
     ) -> Result<Self, String> {
         Self::start_with_reader(config, db, WorkerOptions::from_env(), Some(reader_transport)).await
+    }
+
+    pub async fn start_from_env_with_events(
+        config: Arc<Config>,
+        db: Arc<Db>,
+        reader_transport: Arc<dyn soh_core::reader_accounts::ReaderTransport>,
+        library_events: tokio::sync::broadcast::Sender<Value>,
+    ) -> Result<Self, String> {
+        Self::start_with_events(
+            config,
+            db,
+            WorkerOptions::from_env(),
+            Some(reader_transport),
+            Some(library_events),
+        )
+        .await
     }
 
     pub fn task_count(&self) -> usize {
@@ -433,6 +462,7 @@ fn worker_loop(
     shutdown: watch::Receiver<bool>,
     owned: Arc<Mutex<HashMap<String, bool>>>,
     reader_transport: Option<Arc<dyn soh_core::reader_accounts::ReaderTransport>>,
+    library_events: Option<tokio::sync::broadcast::Sender<Value>>,
 ) {
     if !initial_delay.is_zero() && sleep_unless_shutdown(&shutdown, initial_delay) {
         return;
@@ -486,7 +516,7 @@ fn worker_loop(
             break;
         }
         let started = now();
-        let result = tick(name, &config, &db, reader_transport.as_deref());
+        let result = tick(name, &config, &db, reader_transport.as_deref(), library_events.as_ref());
         gate.release();
         let skipped = matches!(result.as_ref(), Ok(message) if message.starts_with("skipped"));
         if let Err(error) = record_tick(
@@ -614,7 +644,7 @@ fn record_tick(db: &Db, name: &str, started: f64, result: &str, error: &str) -> 
 }
 
 pub fn tick_once(name: &str, config: &Config, db: &Db) -> Result<String, String> {
-    tick(name, config, db, None)
+    tick(name, config, db, None, None)
 }
 
 fn tick(
@@ -622,9 +652,10 @@ fn tick(
     config: &Config,
     db: &Db,
     reader_transport: Option<&dyn soh_core::reader_accounts::ReaderTransport>,
+    library_events: Option<&tokio::sync::broadcast::Sender<Value>>,
 ) -> Result<String, String> {
     match name {
-        "acquisition" => tick_acquisition(config, db),
+        "acquisition" => tick_acquisition(config, db, library_events),
         "notifications" => tick_notifications(config, db),
         "release-feed" => tick_release_feed(config, db),
         "subtitles" => tick_subtitles(config, db),
@@ -632,6 +663,7 @@ fn tick(
         "backups" => tick_backups(config, db),
         "inventory" => tick_inventory(config, db),
         "metadata-refresh" => tick_metadata_refresh(config, db),
+        "profilarr-sync" => tick_profilarr_sync(config, db),
         "reader-accounts" => tick_reader_accounts(config, db, reader_transport),
         "plex-watchlist" => tick_plex_watchlist(config, db),
         "updates" => tick_updates(config, db),
@@ -649,7 +681,11 @@ fn has_object(config: &Config, pointers: &[&str]) -> bool {
     })
 }
 
-fn tick_acquisition(config: &Config, db: &Db) -> Result<String, String> {
+fn tick_acquisition(
+    config: &Config,
+    db: &Db,
+    library_events: Option<&tokio::sync::broadcast::Sender<Value>>,
+) -> Result<String, String> {
     let effective = soh_core::connections::ConnectionSettings::load(&config.raw, &config.data_dir)
         .map(|settings| settings.raw_config())
         .unwrap_or_else(|_| config.raw.clone());
@@ -658,7 +694,13 @@ fn tick_acquisition(config: &Config, db: &Db) -> Result<String, String> {
     // for the whole tick. Database statements contend briefly via SQLite's
     // busy timeout instead; the worker retries on the next tick if needed.
     let conn = db.read().map_err(|error| error.to_string())?;
-    soh_core::engine_runtime::tick(&conn, &effective)
+    let (message, events) = soh_core::engine_runtime::tick_with_events(&conn, &effective)?;
+    if let Some(sender) = library_events {
+        for event in events {
+            let _ = sender.send(event);
+        }
+    }
+    Ok(message)
 }
 
 
@@ -756,6 +798,16 @@ fn tick_notifications(config: &Config, db: &Db) -> Result<String, String> {
 fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
     let enabled:Option<String>=db.read().map_err(|e|e.to_string())?.query_row("SELECT value FROM engine_setting WHERE key='release-feed-enabled'",[],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
     if enabled.as_deref()!=Some("true"){return Ok("skipped: release feed disabled".into());}
+    let eligible = db.write(|conn| {
+        soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
+        soh_core::release_dates::reclassify(conn,&soh_core::calendar::today_utc()).map_err(soh_core::Error::Invalid)?;
+        let mut stmt = conn.prepare("SELECT id FROM acquisition_job WHERE detached=0 AND client_id IS NULL AND state='waiting'")?;
+        for id in stmt.query_map([],|r|r.get::<_,i64>(0))? {
+            if soh_core::release_dates::approved(conn,id?).map_err(soh_core::Error::Invalid)? { return Ok(true); }
+        }
+        Ok(false)
+    }).map_err(|e|e.to_string())?;
+    if !eligible { return Ok("skipped: no eligible feed requests".into()); }
     let connections=soh_core::connections::ConnectionSettings::load(&config.raw,&config.data_dir).map_err(|e|e.to_string())?;
     let prowlarr=connections.current("prowlarr").map_err(|_|"Prowlarr unconfigured".to_string())?;
     let base=prowlarr.get("url").and_then(Value::as_str).unwrap_or("");
@@ -776,11 +828,13 @@ fn tick_release_feed(config: &Config, db: &Db) -> Result<String, String> {
     let Some(releases)=fetched else{return Err(if last_error.is_empty(){"Prowlarr release feeds are unavailable.".into()}else{last_error});};
     let matched=db.write(|conn|{
         soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
-        let mut statement=conn.prepare("SELECT j.id,j.catalog_id,c.title FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.detached=0 AND j.state='waiting' ORDER BY j.id LIMIT 20")?;
+        soh_core::release_dates::reclassify(conn,&soh_core::calendar::today_utc()).map_err(soh_core::Error::Invalid)?;
+        let mut statement=conn.prepare("SELECT j.id,j.catalog_id,c.title FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.detached=0 AND j.client_id IS NULL AND j.state='waiting' ORDER BY j.id LIMIT 20")?;
         let jobs=statement.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
         drop(statement);
         let mut matched=0usize;
         for (job,catalog_id,title) in jobs {
+            if !soh_core::release_dates::approved(conn,job).map_err(soh_core::Error::Invalid)? { continue; }
             // Tag-scoped feed rules: a configured tag selector only delivers
             // feed releases to titles carrying at least one selected tag.
             let tags=soh_core::user_tags::tags_for_catalog_event(conn,catalog_id);
@@ -984,10 +1038,8 @@ fn tick_subtitles(config: &Config, db: &Db) -> Result<String, String> {
                 q.append_pair("episode_number", &v.to_string());
             }
         }
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(Duration::from_secs(15))
-            .build();
+        let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(15)))
+            .map_err(|error| error.to_string())?;
         let search: Value = crate::subtitle_routes::provider_call(captcha.as_ref(), |token| {
             let req = agent
                 .get(url.as_str())
@@ -1340,7 +1392,7 @@ fn tick_inventory(config: &Config, db: &Db) -> Result<String, String> {
     if let Some(sources)=options.get("sources").and_then(Value::as_object) {
         for (name,source) in sources.iter().take(3) {
             let Some(url)=source.get("url").and_then(Value::as_str) else{continue};
-            let agent=ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(20)).build();
+            let agent=soh_core::outbound::agent_or_closed(0, Some(Duration::from_secs(20)));
             let mut request=agent.get(url).set("Accept","application/json");
             if let Some(token)=source.get("token").and_then(Value::as_str).filter(|v|!v.is_empty()){request=request.set("Authorization",&format!("Bearer {token}"));}
             let response=request.call().map_err(|e|e.to_string())?;
@@ -1414,7 +1466,7 @@ fn tick_plex_watchlist(config: &Config, db: &Db) -> Result<String, String> {
     let base=config.raw.get("plex_watchlist_base").and_then(Value::as_str).unwrap_or("https://discover.provider.plex.tv").trim_end_matches('/');
     let tmdb_base=config.raw.get("tmdb_base").and_then(Value::as_str).unwrap_or("https://api.themoviedb.org/3").trim_end_matches('/');
     let tmdb_key=config.raw.get("tmdb_key").and_then(Value::as_str).unwrap_or("");
-    let agent=ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(12)).build();
+    let agent=soh_core::outbound::agent_or_closed(0, Some(Duration::from_secs(12)));
     let mut checked=0usize;
     for (owner,mode,payload,offset) in due {
         let result=(||->Result<(usize,usize,i64),String>{
@@ -1597,15 +1649,52 @@ fn tick_metadata_refresh(config: &Config, db: &Db) -> Result<String, String> {
     ))
 }
 
+fn tick_profilarr_sync(config: &Config, db: &Db) -> Result<String, String> {
+    let raw = if let Some(value) = config.raw.get("guide_snapshot") {
+        value.clone()
+    } else {
+        let installed = config.data_dir.join("guide-snapshot.json");
+        if !installed.is_file() {
+            return Ok("skipped: no guide snapshot installed".into());
+        }
+        let bytes = std::fs::read(&installed).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
+    };
+    let snapshot = soh_core::profilarr::Snapshot::from_value(&raw)?;
+    db.write(|conn| {
+        let Some(interval) = soh_core::profilarr_lifecycle::due_interval_hours(conn)
+            .map_err(soh_core::Error::Invalid)?
+        else {
+            return Ok("skipped: schedule off or not due".to_string());
+        };
+        let result = soh_core::profilarr::import(conn, &snapshot, true)
+            .map_err(soh_core::Error::Invalid)?;
+        soh_core::profilarr_lifecycle::mark_scheduled_run(conn, interval)
+            .map_err(soh_core::Error::Invalid)?;
+        let _ = soh_core::profilarr_lifecycle::record_history(
+            conn,
+            "database",
+            0,
+            "TRaSH Guides",
+            "scheduled-sync",
+            "revision",
+            "",
+            &snapshot.revision,
+            result.get("runId").and_then(Value::as_i64),
+            json!({"intervalHours": interval, "counts": result.get("counts")}),
+        );
+        let counts = result.get("counts").cloned().unwrap_or(json!({}));
+        Ok(format!("scheduled guide sync applied: {counts}"))
+    })
+    .map_err(|error| error.to_string())
+}
+
 fn tick_updates(config: &Config, db: &Db) -> Result<String, String> {
     let Some(url) = config.raw.pointer("/updates/url").and_then(Value::as_str) else {
         return Ok("skipped: update service unconfigured".into());
     };
-    let response = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(8))
-        .build()
+    let response = soh_core::outbound::agent(0, None)
+        .map_err(|_| "The update service could not be reached.".to_string())?
         .get(url)
         .set("Accept", "application/json")
         .set("Accept-Encoding", "identity")

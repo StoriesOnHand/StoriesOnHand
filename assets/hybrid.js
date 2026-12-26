@@ -80,20 +80,28 @@
   function decorateCards() {
     if (state.view !== 'home') return;
     document.querySelectorAll('#main .card-row .media-card[data-title]').forEach((card) => {
-      if (card.querySelector('.hx-tile-request')) return;
+      if (card.closest('.hx-tile')) return;
       const id = Number(card.dataset.title);
       const item = state.cards.get(id) || state.cards.get(String(card.dataset.title));
       if (!item || item.inLibrary || item.requestedGlobally) return;
-      const poster = card.querySelector('.poster');
-      if (!poster) return;
-      const action = document.createElement('span');
+      if (!card.querySelector('.poster')) return;
+      /* The card is a <button>; a focusable child inside it is invalid
+         (nested-interactive). Put the Request control beside the card as a
+         real sibling button in an overlay that matches the poster box. */
+      const tile = document.createElement('div');
+      tile.className = 'hx-tile';
+      card.parentNode.insertBefore(tile, card);
+      tile.appendChild(card);
+      const layer = document.createElement('div');
+      layer.className = 'hx-tile-layer';
+      const action = document.createElement('button');
+      action.type = 'button';
       action.className = 'hx-tile-request';
-      action.setAttribute('role', 'button');
-      action.tabIndex = 0;
       action.dataset.hxRequest = String(id);
       action.setAttribute('aria-label', 'Request ' + item.title);
       action.textContent = 'Request';
-      poster.appendChild(action);
+      layer.appendChild(action);
+      tile.appendChild(layer);
     });
   }
 

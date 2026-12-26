@@ -50,11 +50,11 @@ fn harness() -> Harness {
         )?;
         let future_catalog = json!({
             "kind": "movie", "title": "Future Film", "year": 2027, "cover": "future.jpg",
-            "regionalReleaseDates": {"US": {"cinema": future}}
+            "regionalReleaseDates": {"US": {"physical": future}}
         });
         let released_catalog = json!({
             "kind": "movie", "title": "Old Film", "year": 2020,
-            "regionalReleaseDates": {"US": {"cinema": past}}
+            "regionalReleaseDates": {"US": {"streaming": past}}
         });
         let show = json!({
             "kind": "tv", "title": "Weekly Show",
@@ -65,7 +65,7 @@ fn harness() -> Harness {
         });
         let sneaky = json!({
             "kind": "movie", "title": "Sneaky Film",
-            "regionalReleaseDates": {"US": {"cinema": future}}
+            "regionalReleaseDates": {"US": {"physical": future}}
         });
         for (id, kind, title, metadata) in [
             (50, "movie", "Future Film", future_catalog),
@@ -172,8 +172,8 @@ async fn detail_shows_release_dates_status_and_unknown_dates() {
     assert!(body["release"]["status"]["daysUntil"].as_i64().unwrap() > 0);
     assert!(body["release"]["status"]["summary"].as_str().unwrap().contains("Releases in 30 days"));
     assert_eq!(body["release"]["override"], Value::Null);
-    assert_eq!(body["release"]["minimumAvailability"], "announced");
-    assert_eq!(body["release"]["dates"][0]["label"], "Theatrical release");
+    assert_eq!(body["release"]["minimumAvailability"], "home");
+    assert_eq!(body["release"]["dates"][0]["label"], "Physical release");
     assert_eq!(body["release"]["dates"][0]["date"], json!(h.future));
 
     let (status, body) = h.request("GET", "/api/catalog/51", Body::empty()).await;
@@ -276,6 +276,7 @@ async fn calendar_filters_tracked_titles_and_labels_state() {
         .find(|row| row["catalogId"] == 50)
         .expect("requested future film in calendar");
     assert_eq!(film["date"], json!(h.future));
+    assert_eq!(film["releaseType"], "physical");
     assert_eq!(film["state"], "requested");
     assert_eq!(film["status"]["state"], "unreleased");
     assert_eq!(film["cover"], "future.jpg");
@@ -326,7 +327,79 @@ async fn calendar_filters_tracked_titles_and_labels_state() {
 }
 
 #[tokio::test]
-async fn release_override_promotes_and_clear_parks_again() {
+async fn dune_retry_is_parked_until_one_concurrent_release_then_restart() {
+    use soh_core::{engine, engine_runtime, release_dates};
+    use std::sync::{Arc, Barrier};
+    let h = harness();
+    let path = h._dir.path().join("gather.sqlite3");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let mut meta = json!({"title":"Dune: Part Three","kind":"movie","year":"2026",
+        "regionalReleaseDates":{"US":{"cinema":"2026-12-18"},"BR":{"cinema":"2026-12-15"}}});
+    conn.execute("INSERT INTO catalog(id,kind,provider,provider_id,title,metadata,release_state,release_date,release_country,release_kind)
+        VALUES(87,'movie','tmdb','87','Dune: Part Three',?,'released','2026-12-15','US','announced')",[meta.to_string()]).unwrap();
+    conn.execute_batch(r#"UPDATE acquisition_job SET detached=1;
+        INSERT INTO request(id,owner_id,catalog_id,created_at,variant,edition) VALUES(976,1,87,1,'standard','any');
+        INSERT INTO request_approval(request_id,state) VALUES(976,'approved');
+        INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,updated) VALUES
+          (496,976,87,'title','{"_retryAfter":1798129822.1983235,"_retryCount":2,"manual":false}','retrying','No match','now');
+        INSERT INTO job_subscription(request_id,job_id) VALUES(976,496);
+        INSERT OR REPLACE INTO engine_setting(key,value) VALUES('enabled','true');"#).unwrap();
+    release_dates::sync_all(&conn).unwrap();
+    assert_eq!(release_dates::reclassify(&conn,"2026-12-24").unwrap().demoted,vec![496]);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let config = json!({"engine":{"configured":true},"indexer_connector":{"url":format!("http://{}",listener.local_addr().unwrap()),"api_key":"fixture"}});
+    for _ in 0..2 { engine_runtime::tick(&conn,&config).unwrap(); }
+    assert!(conn.query_row("SELECT j.state='unreleased' AND c.release_state='unknown' AND c.release_date IS NULL
+        AND json_extract(j.unit,'$._retryAfter') IS NULL AND json_extract(j.unit,'$._retryCount') IS NULL
+        AND json_extract(j.unit,'$.manual')=0 AND j.detached=0 AND j.client_id IS NULL
+        FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE j.id=496",[],|r|r.get::<_,bool>(0)).unwrap());
+    let calendar = "/api/calendar?start=2026-12-01&end=2026-12-31&filter=requested";
+    let (status, body) = h.request("GET",calendar,Body::empty()).await;
+    assert_eq!(status,StatusCode::OK);
+    assert!(body["items"].as_array().unwrap().iter().all(|r|r["catalogId"]!=87));
+    assert!(body["unknown"].as_array().unwrap().iter().any(|r|r["catalogId"]==87));
+    let (_, list) = h.request("GET","/api/requests",Body::empty()).await;
+    assert!(list["items"].as_array().unwrap().iter().any(|r| r["catalogId"]==87 && r["state"]=="unreleased"));
+    println!("Dune 87/976/496: announced Dec 15, US cinema Dec 18, retrying x2 -> unknown, no calendar date, no retries");
+    for day in ["2090-02-10","2090-02-20"] {
+        meta["regionalReleaseDates"]["US"]["streaming"] = json!(day);
+        conn.execute("UPDATE catalog SET metadata=? WHERE id=87",[meta.to_string()]).unwrap();
+        release_dates::refresh_catalog(&conn,87).unwrap();
+        engine_runtime::tick(&conn,&config).unwrap();
+    }
+    assert_eq!(listener.accept().unwrap_err().kind(),std::io::ErrorKind::WouldBlock);
+    let (_, changed) = h.request("GET","/api/calendar?start=2090-02-01&end=2090-02-28&filter=requested",Body::empty()).await;
+    let events: Vec<_> = changed["items"].as_array().unwrap().iter().filter(|v|v["catalogId"]==87).collect();
+    assert_eq!(events.len(),1);
+    assert_eq!(events[0]["date"],"2090-02-20");
+    assert_eq!(events[0]["releaseType"],"streaming");
+    assert_eq!(events[0]["postponedFrom"],"2090-02-10");
+    assert!(release_dates::reclassify(&conn,"2090-02-19").unwrap().promoted.is_empty());
+    drop(conn);
+    let gate = Arc::new(Barrier::new(4));
+    let threads: Vec<_> = (0..4).map(|_| {
+        let gate = gate.clone(); let path = path.clone();
+        std::thread::spawn(move || {
+            let db = rusqlite::Connection::open(path).unwrap();
+            gate.wait();
+            release_dates::reclassify(&db,"2090-02-20").unwrap().promoted
+        })
+    }).collect();
+    let ids: Vec<_> = threads.into_iter().flat_map(|t|t.join().unwrap()).collect();
+    assert_eq!(ids,vec![496]);
+    let conn = rusqlite::Connection::open(path).unwrap();
+    assert!(release_dates::reclassify(&conn,"2090-02-20").unwrap().promoted.is_empty());
+    assert_eq!(engine::next_job(&conn,&[]).unwrap().unwrap().id,496);
+    println!("0 indexer connections before release; postponed Feb 10 -> Feb 20; four concurrent polls + reopen: one eligible job 496");
+    release_dates::reclassify(&conn,"2090-02-19").unwrap();
+    assert!(engine::cancel(&conn,496).unwrap());
+    assert!(release_dates::reclassify(&conn,"2090-02-20").unwrap().promoted.is_empty());
+    assert!(engine::next_job(&conn,&[]).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn release_override_cannot_bypass_home_gate() {
     let h = harness();
     let (status, _) = h
         .request("POST", "/api/admin/releases/sync", Body::from("{}"))
@@ -341,13 +414,13 @@ async fn release_override_promotes_and_clear_parks_again() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    assert_eq!(saved["promoted"], 1);
+    assert_eq!(saved["promoted"], 0);
     assert_eq!(saved["override"]["date"], json!(h.past));
     assert_eq!(saved["override"]["note"], "Early screening");
 
     let (status, detail) = h.request("GET", "/api/catalog/50", Body::empty()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["release"]["status"]["state"], "released");
+    assert_eq!(detail["release"]["status"]["state"], "unreleased");
     assert_eq!(detail["release"]["override"]["date"], json!(h.past));
 
     let (status, audit) = h
@@ -355,7 +428,7 @@ async fn release_override_promotes_and_clear_parks_again() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(audit["audit"]["availableUnreleased"], 1, "the unrequested future film is still flagged");
-    assert_eq!(audit["audit"]["blockedJobs"], 0);
+    assert_eq!(audit["audit"]["blockedJobs"], 1);
 
     let (status, cleared) = h
         .request(
@@ -366,7 +439,7 @@ async fn release_override_promotes_and_clear_parks_again() {
         .await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert_eq!(cleared["override"], Value::Null);
-    assert_eq!(cleared["parked"], 1);
+    assert_eq!(cleared["parked"], 0);
     let (status, detail) = h.request("GET", "/api/catalog/50", Body::empty()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["release"]["status"]["state"], "unreleased");
@@ -393,14 +466,14 @@ async fn release_override_promotes_and_clear_parks_again() {
         .request(
             "POST",
             "/api/admin/movie-window",
-            Body::from("{\"window\":\"home\",\"country\":\"US\"}"),
+            Body::from("{\"window\":\"home\",\"country\":\"GB\"}"),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{policy}");
     let (status, detail) = h.request("GET", "/api/catalog/51", Body::empty()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["release"]["minimumAvailability"], "home");
-    // Old Film has no digital/physical date, so the home window parks it.
+    // No confirmed GB date; a US release must not count.
     assert_eq!(detail["release"]["status"]["state"], "unknown");
     let (status, audit) = h
         .request("GET", "/api/admin/releases/audit", Body::empty())
@@ -411,4 +484,78 @@ async fn release_override_promotes_and_clear_parks_again() {
         .unwrap()
         .iter()
         .any(|row| row["jobId"] == 102 && row["state"] == "unreleased"));
+}
+
+#[tokio::test]
+async fn cinema_preference_round_trips_but_never_bypasses_home_gate() {
+    let h = harness();
+    let (status, settings) = h.request("GET", "/api/admin/settings", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["movieWindow"], json!({"window": "home", "country": "US"}));
+
+    // Explicit cinema preference is accepted, stored, and reported back verbatim.
+    let (status, saved) = h
+        .request(
+            "POST",
+            "/api/admin/movie-window",
+            Body::from(json!({"window": "cinema", "country": "us"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, settings) = h.request("GET", "/api/admin/settings", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["movieWindow"], json!({"window": "cinema", "country": "US"}));
+
+    // A cinema-only title (no physical/streaming date) is never released, even
+    // with a cinema preference and a cinema release override in the past.
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    let cinema_only = json!({"kind": "movie", "title": "Cinema Only", "regionalReleaseDates": {"US": {"cinema": h.past}}});
+    db.execute(
+        "INSERT INTO catalog(id,kind,provider,provider_id,title,metadata) VALUES(56,'movie','tmdb','56','Cinema Only',?)",
+        [cinema_only.to_string()],
+    )
+    .unwrap();
+    let (status, detail) = h.request("GET", "/api/catalog/56", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["release"]["minimumAvailability"], "cinema");
+    assert_eq!(detail["release"]["status"]["state"], "unknown");
+
+    // The queued job for the future film is still parked behind the home gate.
+    let (status, synced) = h.request("POST", "/api/admin/releases/sync", Body::from("{}")).await;
+    assert_eq!(status, StatusCode::OK, "{synced}");
+    let (status, detail) = h.request("GET", "/api/catalog/50", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["release"]["status"]["state"], "unreleased");
+    let job: String = db
+        .query_row("SELECT state FROM acquisition_job WHERE id=101", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(job, "unreleased");
+
+    // Switching back to home keeps the same safety behaviour and default.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/admin/movie-window",
+            Body::from(json!({"window": "home", "country": "US"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn qa_home_calendar() {
+    let h = harness();
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    for days in [8, 15] {
+        let home = add_days(&h.today, days).unwrap();
+        let cinema = add_days(&h.today, 1).unwrap();
+        let meta = json!({"kind":"movie","title":"Future Film","regionalReleaseDates":{"US":{"cinema":cinema,"physical":home}}});
+        db.execute("UPDATE catalog SET metadata=? WHERE id=50", [meta.to_string()]).unwrap();
+        let url = format!("/api/calendar?start={}&end={}&filter=tracked", h.today, h.future);
+        let (code, body) = h.request("GET", &url, Body::empty()).await;
+        assert_eq!(code, StatusCode::OK);
+        let dates: Vec<_> = body["items"].as_array().unwrap().iter()
+            .filter(|item| item["catalogId"] == 50).map(|item| item["date"].clone()).collect();
+        assert_eq!(dates, vec![json!(home)]);
+    }
 }

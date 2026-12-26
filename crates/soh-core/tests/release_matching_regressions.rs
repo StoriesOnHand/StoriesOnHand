@@ -131,6 +131,60 @@ fn apostrophes_and_numeric_titles_match_real_names() {
     assert!(identity("9-1-1.S01E01.1080p.WEB-DL-GRP", &emergency, &unit2));
 }
 
+fn multi_season_manifest() -> Value {
+    let mut rows = Vec::new();
+    for season in 1..=3 {
+        for episode in 1..=10 {
+            rows.push(json!({"season": season, "episode": episode}));
+        }
+    }
+    json!({"season": 1, "_pack": rows})
+}
+
+#[test]
+fn multi_season_pack_matching_requires_full_manifest_coverage() {
+    let item = tv("Severance", 2022);
+    let multi = multi_season_manifest();
+    let reason = "Season pack does not match the requested season";
+    for release in [
+        "Severance.S01-S03.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01E01-S03E10.1080p.ATVP.WEB-DL-FLUX",
+        "Severance Season 1-3 Complete 1080p WEB-DL",
+    ] {
+        assert!(identity(release, &item, &multi), "should match multi-season pack: {release}");
+    }
+    for release in [
+        "Severance.S01.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S02.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01-S02.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01E01-S02E10.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01E01-S03E09.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01E01-S04E10.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01-S04.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.S01-S03.S02-S04.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.Complete.Series.1080p.ATVP.WEB-DL-FLUX",
+        "Severance.All.Seasons.1080p.ATVP.WEB-DL-FLUX",
+    ] {
+        let value = assess(
+            &json!({"title": release, "size": 2_000_000_000i64}),
+            &item,
+            &multi,
+            None,
+        );
+        assert!(!value["identityMatches"].as_bool().unwrap_or(true), "must reject: {release}");
+        assert!(
+            value["reasons"].as_array().unwrap().iter().any(|r| r == reason),
+            "missing explicit reason for {release}: {value}"
+        );
+    }
+    // Single-season manifest regression: S01 accepted, S01-S02 / S01E01-S02E10 rejected.
+    let single = json!({"season": 1, "_pack": (1..=10).map(|e| json!({"season": 1, "episode": e})).collect::<Vec<_>>()});
+    assert!(identity("Severance.S01.1080p.ATVP.WEB-DL-FLUX", &item, &single));
+    assert!(identity("Severance.S01E01-S01E10.1080p.ATVP.WEB-DL-FLUX", &item, &single));
+    assert!(!identity("Severance.S01-S02.1080p.ATVP.WEB-DL-FLUX", &item, &single));
+    assert!(!identity("Severance.S01E01-S02E10.1080p.ATVP.WEB-DL-FLUX", &item, &single));
+}
+
 #[test]
 fn episode_matching_does_not_accept_wrong_episode_or_multis() {
     let item = tv("Sweetpea", 2024);

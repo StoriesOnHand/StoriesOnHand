@@ -4,7 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use base64::Engine as _;
 use regex::Regex;
@@ -598,38 +597,11 @@ pub fn recover_qb_submission(
 }
 
 fn client() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(8))
-        .build()
+    crate::outbound::agent_or_closed(0, None)
 }
 
 fn trim_end(url: &str) -> &str {
     url.trim_end_matches('/')
-}
-
-fn sab_version(config: &Value) -> Result<(), ()> {
-    let cfg = config
-        .get("download_clients")
-        .and_then(|c| c.get("sabnzbd"))
-        .ok_or(())?;
-    let url = cfg.get("url").and_then(Value::as_str).ok_or(())?;
-    let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
-    let response = client()
-        .post(&format!("{}/api", trim_end(url)))
-        .send_form(&[("apikey", key), ("output", "json"), ("mode", "version")])
-        .map_err(|_| ())?;
-    if response.status() != 200 {
-        return Err(());
-    }
-    let text = response.into_string().map_err(|_| ())?;
-    let data: Value = serde_json::from_str(&text).map_err(|_| ())?;
-    data.get("version")
-        .and_then(Value::as_str)
-        .filter(|v| !v.is_empty())
-        .map(|_| ())
-        .ok_or(())
 }
 
 fn basic_auth(username: &str, password: &str) -> Option<String> {
@@ -792,103 +764,6 @@ fn transmission_version(config: &Value) -> Result<(), ()> {
     Err(())
 }
 
-fn qb_version(config: &Value) -> Result<(), ()> {
-    let cfg = config
-        .get("download_clients")
-        .and_then(|c| c.get("qbittorrent"))
-        .ok_or(())?;
-    let base = trim_end(cfg.get("url").and_then(Value::as_str).ok_or(())?);
-    let username = cfg.get("username").and_then(Value::as_str).unwrap_or("");
-    let password = cfg.get("password").and_then(Value::as_str).unwrap_or("");
-    let agent = client();
-    let response = agent
-        .post(&format!("{base}/api/v2/auth/login"))
-        .set("Origin", base)
-        .set("Referer", &format!("{base}/"))
-        .send_form(&[("username", username), ("password", password)])
-        .map_err(|_| ())?;
-    let status = response.status();
-    let cookie: Vec<String> = response
-        .headers_names()
-        .into_iter()
-        .filter(|name| name.eq_ignore_ascii_case("set-cookie"))
-        .filter_map(|name| response.header(&name).map(str::to_string))
-        .flat_map(|value| {
-            value
-                .split(';')
-                .next()
-                .map(|pair| pair.trim().to_string())
-                .into_iter()
-                .collect::<Vec<_>>()
-        })
-        .filter(|pair| {
-            let name = pair.split('=').next().unwrap_or("");
-            let value = pair.split_once('=').map(|(_, v)| v).unwrap_or("");
-            !value.is_empty()
-                && (name == "SID"
-                    || (name.starts_with("QBT_SID_")
-                        && name[8..].bytes().all(|b| b.is_ascii_digit())))
-        })
-        .collect();
-    let text = response.into_string().map_err(|_| ())?;
-    let authenticated = (status == 200 && text == "Ok.") || (status == 204 && !cookie.is_empty());
-    if !authenticated {
-        return Err(());
-    }
-    let response = agent
-        .get(&format!("{base}/api/v2/app/version"))
-        .set("Cookie", &cookie.join("; "))
-        .call()
-        .map_err(|_| ())?;
-    if response.status() == 200 {
-        Ok(())
-    } else {
-        Err(())
-    }
-}
-
-fn prowlarr_status(config: &Value) -> Result<(), ()> {
-    let cfg = config.get("indexer_connector").ok_or(())?;
-    let url = cfg.get("url").and_then(Value::as_str).ok_or(())?;
-    let key = cfg.get("api_key").and_then(Value::as_str).unwrap_or("");
-    let response = client()
-        .get(&format!("{}/api/v1/system/status", trim_end(url)))
-        .set("X-Api-Key", key)
-        .call()
-        .map_err(|_| ())?;
-    if response.status() == 200 {
-        Ok(())
-    } else {
-        Err(())
-    }
-}
-
-fn service_reachable(config: &Value, key: &str) -> Result<String, ()> {
-    let cfg = config.get("services").and_then(|s| s.get(key)).ok_or(())?;
-    let url = cfg.get("url").and_then(Value::as_str).ok_or(())?;
-    let path = cfg
-        .get("health_path")
-        .and_then(Value::as_str)
-        .unwrap_or("/");
-    let mut request = client().get(&format!("{}{}", trim_end(url), path));
-    if let Some(headers) = cfg.get("headers").and_then(Value::as_object) {
-        for (name, value) in headers {
-            if let Some(value) = value.as_str() {
-                request = request.set(name, value);
-            }
-        }
-    }
-    let response = request.call().map_err(|_| ())?;
-    if !matches!(response.status(), 200 | 301 | 302 | 303 | 307 | 308 | 401) {
-        return Err(());
-    }
-    Ok(cfg
-        .get("health_description")
-        .and_then(Value::as_str)
-        .unwrap_or("Service reachable; sign in there to use your library.")
-        .to_string())
-}
-
 struct Target {
     id: &'static str,
     name: &'static str,
@@ -960,6 +835,19 @@ fn targets(config: &Value) -> Vec<Target> {
                 "One connection for all your search providers. Manage indexers in Prowlarr.".into(),
         });
     }
+    for (id, name, field) in [
+        ("tmdb", "TMDB", "tmdb_key"),
+        ("hardcover", "Hardcover", "hardcover_key"),
+    ] {
+        if config[field].as_str().is_some_and(|v| !v.trim().is_empty()) {
+            rows.push(Target {
+                id,
+                name,
+                group: "Metadata",
+                description: "Catalog metadata provider.".into(),
+            });
+        }
+    }
     for (key, title) in [
         ("plex", "Plex"),
         ("emby", "Emby"),
@@ -987,14 +875,19 @@ fn targets(config: &Value) -> Vec<Target> {
 
 fn check(config: &Value, target: &Target) -> Value {
     let probe = match target.id {
-        "sabnzbd" => sab_version(config).map(|_| "Connection verified.".to_string()),
         "nzbget" => nzbget_version(config).map(|_| "Connection verified.".to_string()),
-        "qbittorrent" => qb_version(config).map(|_| "Connection verified.".to_string()),
         "transmission" => transmission_version(config).map(|_| "Connection verified.".to_string()),
         "deluge" => deluge_version(config).map(|_| "Connection verified.".to_string()),
         "rtorrent" => rtorrent_version(config).map(|_| "Connection verified.".to_string()),
-        "prowlarr" => prowlarr_status(config).map(|_| "Connection verified.".to_string()),
-        key => service_reachable(config, key),
+        // Use the same authenticated operations as Settings, never the save path.
+        key @ ("prowlarr" | "sabnzbd" | "qbittorrent" | "plex" | "emby" | "jellyfin"
+            | "tmdb" | "hardcover") => {
+            crate::connections::ConnectionSettings::empty(config)
+                .test(key, &json!({}))
+                .map(|_| "Connection verified.".to_string())
+                .map_err(|_| ())
+        }
+        _ => Err(()),
     };
     match probe {
         Ok(message) => json!({
@@ -1039,6 +932,13 @@ pub fn health(config: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_metadata_is_not_missing_from_health() {
+        let cfg = json!({"tmdb_key":"test", "hardcover_key":"test"});
+        assert_eq!(targets(&cfg).iter().map(|t| t.id).collect::<Vec<_>>(), ["tmdb", "hardcover"]);
+        assert!(targets(&json!({"tmdb_key":" ","hardcover_key":""})).is_empty());
+    }
 
     #[test]
     fn targets_match_python_order_and_defaults() {

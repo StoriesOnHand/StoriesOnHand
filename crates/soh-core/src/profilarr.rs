@@ -176,6 +176,7 @@ fn add_column(conn: &Connection, table: &str, column: &str, definition: &str) ->
 pub fn ensure(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(SCHEMA).map_err(internal)?;
     crate::custom_formats::ensure_store(conn)?;
+    crate::profilarr_lifecycle::ensure(conn)?;
     if conn
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='quality_definition'",
@@ -292,6 +293,7 @@ struct Counts {
     unchanged: i64,
     proposed: i64,
     skipped: i64,
+    kept: i64,
 }
 
 impl Counts {
@@ -301,7 +303,8 @@ impl Counts {
             "updated": self.updated,
             "unchanged": self.unchanged,
             "proposed": self.proposed,
-            "skipped": self.skipped
+            "skipped": self.skipped,
+            "kept": self.kept
         })
     }
 }
@@ -425,6 +428,15 @@ pub fn sync_conditions(
             regexes.insert(name, id);
         }
     }
+    let (format_name, format_application): (String, String) = conn
+        .query_row(
+            "SELECT name,application FROM custom_format WHERE id=?",
+            [format_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?
+        .unwrap_or_default();
     for (position, spec) in specs.iter().enumerate() {
         let implementation = spec
             .get("implementation")
@@ -457,7 +469,11 @@ pub fn sync_conditions(
             }),
             _ => json!({"value": fields.get("value").cloned().unwrap_or(Value::Null)}),
         };
-        let regex_id = regexes.get(&name).copied();
+        let regex_id = regexes.get(&name).copied().or_else(|| {
+            regexes
+                .get(&format!("{format_application} · {format_name} · {name}"))
+                .copied()
+        });
         conn.execute(
             "INSERT INTO custom_format_condition(format_id,position,name,type,negate,required,args,regex_id) VALUES(?,?,?,?,?,?,?,?)",
             params![
@@ -629,6 +645,10 @@ fn build_definition(
         format!("Unsupported custom format rules: {e}")
     })?;
     let max_size = if application == "radarr" { 20 } else { 3 };
+    let upgrades_allowed = profile
+        .get("upgradeAllowed")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     Ok(json!({
         "source": SOURCE,
         "revision": snapshot.revision,
@@ -639,6 +659,12 @@ fn build_definition(
         "maxSizeGB": max_size,
         "profile": profile,
         "formats": formats_value,
+        "videoPolicy": {
+            "sizes": [],
+            "upgrades": upgrades_allowed,
+            "seasonPacks": false,
+            "corrections": "ignore"
+        },
         "acquisitionReady": true,
         "implementationStatus": "custom-formats-v1",
         "profilarr": {
@@ -683,6 +709,11 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
     } else {
         None
     };
+    if let Some(rid) = run_id {
+        // Capture the full pre-import state so this run can be rolled back.
+        crate::profilarr_lifecycle::backup_run(conn, rid)?;
+    }
+    let strategy = crate::profilarr_lifecycle::conflict_strategy(conn)?;
 
     let mut regex_counts = Counts::default();
     let mut format_counts = Counts::default();
@@ -787,12 +818,29 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                                 params![DATABASE, name, pattern, description, SOURCE, snapshot.revision, SCHEMA_VERSION, now_epoch(), now_epoch()],
                             )
                             .map_err(internal)?;
+                            let _ = crate::profilarr_lifecycle::record_history(
+                                conn, "regular_expression", conn.last_insert_rowid(), &name, "created", "pattern",
+                                "", &pattern, run_id, json!({"revision": snapshot.revision}),
+                            );
                         }
                         regex_counts.inserted += 1;
                     }
                     Some((id, old_pattern, user_owned)) => {
                         if old_pattern == pattern {
                             regex_counts.unchanged += 1;
+                        } else if user_owned != 0 && strategy == "align" {
+                            if apply {
+                                conn.execute(
+                                    "UPDATE regular_expression SET pattern=?,description=?,revision=?,schema_version=?,user_owned=0,updated=? WHERE id=?",
+                                    params![pattern, description, snapshot.revision, SCHEMA_VERSION, now_epoch(), id],
+                                )
+                                .map_err(internal)?;
+                            }
+                            regex_counts.updated += 1;
+                            changes.push(json!({"type":"regular_expression","name":name,"action":"aligned"}));
+                        } else if user_owned != 0 && strategy == "override" {
+                            regex_counts.kept += 1;
+                            changes.push(json!({"type":"regular_expression","name":name,"action":"kept-local"}));
                         } else if user_owned != 0 {
                             record_pending(
                                 conn, apply, run_id, "regular_expression", id, &name, "pattern",
@@ -810,6 +858,14 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                             }
                             regex_counts.updated += 1;
                             changes.push(json!({"type":"regular_expression","name":name,"action":"updated"}));
+                        }
+                        if apply && old_pattern != pattern {
+                            let _ = crate::profilarr_lifecycle::record_history(
+                                conn, "regular_expression", id, &name,
+                                if user_owned != 0 && strategy == "override" { "import-kept-local" } else if user_owned != 0 && strategy == "ask" { "import-proposed" } else { "import-updated" },
+                                "pattern", &old_pattern, &pattern, run_id,
+                                json!({"revision": snapshot.revision}),
+                            );
                         }
                     }
                 }
@@ -863,6 +919,10 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                         let id = conn.last_insert_rowid();
                         sync_conditions(conn, id, &specs)?;
                         upsert_link(conn, "custom_format", "custom_format", id, external_id, name, &snapshot.revision)?;
+                        let _ = crate::profilarr_lifecycle::record_history(
+                            conn, "custom_format", id, &name, "created", "specifications",
+                            "", &specs.to_string(), run_id, json!({"revision": snapshot.revision}),
+                        );
                     }
                     format_counts.inserted += 1;
                 }
@@ -871,6 +931,8 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                     let same = canonical_specs(&stored_value) == canonical;
                     if same {
                         if apply && id > 0 {
+                            // Relink typed conditions (regex ids) without changing the format.
+                            sync_conditions(conn, id, &stored_value)?;
                             upsert_link(conn, "custom_format", "custom_format", id, external_id, name, &snapshot.revision)?;
                         }
                         format_counts.unchanged += 1;
@@ -878,12 +940,41 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                         format_counts.skipped += 1;
                         changes.push(json!({"type":"custom_format","name":name,"action":"skipped-unknown-source"}));
                     } else if source == "local" || user_owned != 0 {
-                        record_pending(
-                            conn, apply, run_id, "custom_format", id, name, "specifications",
-                            &canonical_specs(&stored_value).to_string(), &canonical.to_string(), &snapshot.revision,
-                        )?;
-                        format_counts.proposed += 1;
-                        changes.push(json!({"type":"custom_format","name":name,"action":"proposed"}));
+                        if strategy == "align" {
+                            if apply {
+                                conn.execute(
+                                    "UPDATE custom_format SET specifications=?,description=?,include_in_rename=?,external_id=?,trash_score_set=?,schema_version=?,revision=?,user_owned=0,updated=? WHERE id=?",
+                                    params![
+                                        specs.to_string(), description,
+                                        if include_rename { 1 } else { 0 },
+                                        external_id, score_set, SCHEMA_VERSION, snapshot.revision, now_epoch(), id
+                                    ],
+                                )
+                                .map_err(internal)?;
+                                sync_conditions(conn, id, &specs)?;
+                                upsert_link(conn, "custom_format", "custom_format", id, external_id, name, &snapshot.revision)?;
+                            }
+                            format_counts.updated += 1;
+                            changes.push(json!({"type":"custom_format","name":name,"action":"aligned"}));
+                        } else if strategy == "override" {
+                            format_counts.kept += 1;
+                            changes.push(json!({"type":"custom_format","name":name,"action":"kept-local"}));
+                        } else {
+                            record_pending(
+                                conn, apply, run_id, "custom_format", id, name, "specifications",
+                                &canonical_specs(&stored_value).to_string(), &canonical.to_string(), &snapshot.revision,
+                            )?;
+                            format_counts.proposed += 1;
+                            changes.push(json!({"type":"custom_format","name":name,"action":"proposed"}));
+                        }
+                        if apply {
+                            let _ = crate::profilarr_lifecycle::record_history(
+                                conn, "custom_format", id, name,
+                                if strategy == "align" { "import-aligned" } else if strategy == "override" { "import-kept-local" } else { "import-proposed" },
+                                "specifications", &canonical_specs(&stored_value).to_string(), &canonical.to_string(), run_id,
+                                json!({"revision": snapshot.revision}),
+                            );
+                        }
                     } else {
                         if apply {
                             conn.execute(
@@ -897,6 +988,11 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                             .map_err(internal)?;
                             sync_conditions(conn, id, &specs)?;
                             upsert_link(conn, "custom_format", "custom_format", id, external_id, name, &snapshot.revision)?;
+                            let _ = crate::profilarr_lifecycle::record_history(
+                                conn, "custom_format", id, name, "import-updated", "specifications",
+                                &canonical_specs(&stored_value).to_string(), &canonical.to_string(), run_id,
+                                json!({"revision": snapshot.revision}),
+                            );
                         }
                         format_counts.updated += 1;
                         changes.push(json!({"type":"custom_format","name":name,"action":"updated"}));
@@ -985,6 +1081,17 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                             && (opref - preferred).abs() < 1e-9
                             && (omax - maximum).abs() < 1e-9;
                         if same {
+                        } else if user_owned != 0 && strategy == "align" {
+                            if apply {
+                                conn.execute(
+                                    "UPDATE quality_definition SET minimum=?,preferred=?,maximum=?,updated=?,database=?,source=?,revision=?,schema_version=?,user_owned=0 WHERE rowid=?",
+                                    params![minimum, preferred, maximum, now_epoch(), DATABASE, SOURCE, snapshot.revision, SCHEMA_VERSION, rowid],
+                                )
+                                .map_err(internal)?;
+                            }
+                            definition_counts.updated += 1;
+                        } else if user_owned != 0 && strategy == "override" {
+                            definition_counts.kept += 1;
                         } else if user_owned != 0 {
                             record_pending(
                                 conn, apply, run_id, "quality_definition", rowid, quality, "limits",
@@ -992,12 +1099,16 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                                 &json!({"minimum":minimum,"preferred":preferred,"maximum":maximum}).to_string(),
                                 &snapshot.revision,
                             )?;
+                            definition_counts.proposed += 1;
                         } else if apply {
                             conn.execute(
                                 "UPDATE quality_definition SET minimum=?,preferred=?,maximum=?,updated=?,database=?,source=?,revision=?,schema_version=? WHERE rowid=?",
                                 params![minimum, preferred, maximum, now_epoch(), DATABASE, SOURCE, snapshot.revision, SCHEMA_VERSION, rowid],
                             )
                             .map_err(internal)?;
+                            definition_counts.updated += 1;
+                        } else {
+                            definition_counts.updated += 1;
                         }
                     }
                 }
@@ -1142,6 +1253,10 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                     .map_err(internal)?;
                     upsert_link(conn, "profile", "guide_profile", guide_id, external_id, name, &snapshot.revision)?;
                     upsert_link(conn, "quality_profile", "quality_profile", quality_id, external_id, name, &snapshot.revision)?;
+                    let _ = crate::profilarr_lifecycle::record_history(
+                        conn, "profile", guide_id, &name, "created", "definition",
+                        "", &definition.to_string(), run_id, json!({"revision": snapshot.revision}),
+                    );
                 }
                 profile_counts.inserted += 1;
                 changes.push(json!({"type":"profile","name":name,"application":application,"action":"inserted"}));
@@ -1151,24 +1266,62 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                 let same = definition_core(&stored_value) == definition_core(&definition);
                 if same {
                     if apply {
+                        // Heal definitions imported before the upgrade policy was stored.
+                        let missing_policy = stored_value.get("videoPolicy").is_none()
+                            && definition.get("videoPolicy").is_some();
+                        if missing_policy {
+                            let mut healed = stored_value.clone();
+                            if let Some(object) = healed.as_object_mut() {
+                                object.insert("videoPolicy".into(), definition["videoPolicy"].clone());
+                            }
+                            conn.execute(
+                                "UPDATE guide_profile SET definition=?,updated=? WHERE id=?",
+                                params![healed.to_string(), now_epoch(), id],
+                            )
+                            .map_err(internal)?;
+                            if let Some(qid) = quality_id {
+                                conn.execute(
+                                    "UPDATE quality_profile SET definition=? WHERE id=?",
+                                    params![healed.to_string(), qid],
+                                )
+                                .map_err(internal)?;
+                            }
+                        }
                         if let Some(qid) = quality_id {
                             upsert_link(conn, "profile", "guide_profile", id, external_id, name, &snapshot.revision)?;
                             upsert_link(conn, "quality_profile", "quality_profile", qid, external_id, name, &snapshot.revision)?;
                         }
                     }
                     profile_counts.unchanged += 1;
-                } else if user_owned != 0 {
+                } else if user_owned != 0 && strategy == "ask" {
                     record_pending(
                         conn, apply, run_id, "profile", id, name, "definition",
                         &stored_value.to_string(), &definition.to_string(), &snapshot.revision,
                     )?;
                     profile_counts.proposed += 1;
                     changes.push(json!({"type":"profile","name":name,"application":application,"action":"proposed"}));
+                    if apply {
+                        let _ = crate::profilarr_lifecycle::record_history(
+                            conn, "profile", id, name, "import-proposed", "definition",
+                            &stored_value.to_string(), &definition.to_string(), run_id,
+                            json!({"revision": snapshot.revision}),
+                        );
+                    }
+                } else if user_owned != 0 && strategy == "override" {
+                    profile_counts.kept += 1;
+                    changes.push(json!({"type":"profile","name":name,"application":application,"action":"kept-local"}));
+                    if apply {
+                        let _ = crate::profilarr_lifecycle::record_history(
+                            conn, "profile", id, name, "import-kept-local", "definition",
+                            &stored_value.to_string(), &definition.to_string(), run_id,
+                            json!({"revision": snapshot.revision}),
+                        );
+                    }
                 } else if apply {
                     conn.execute(
-                        "UPDATE guide_profile SET external_id=?,description=?,definition=?,trash_score_set=?,cutoff=?,cutoff_format_score=?,min_format_score=?,min_upgrade_format_score=?,upgrade_allowed=?,language=?,profile_group=?,revision=?,schema_version=?,stale=0,updated=? WHERE id=?",
+                        "UPDATE guide_profile SET external_id=?,name=?,description=?,definition=?,trash_score_set=?,cutoff=?,cutoff_format_score=?,min_format_score=?,min_upgrade_format_score=?,upgrade_allowed=?,language=?,profile_group=?,revision=?,schema_version=?,user_owned=0,stale=0,updated=? WHERE id=?",
                         params![
-                            external_id, description, definition.to_string(), score_set, cutoff,
+                            external_id, name, description, definition.to_string(), score_set, cutoff,
                             cutoff_format_score, min_format_score, min_upgrade_format_score,
                             if upgrade_allowed { 1 } else { 0 }, language, profile_group,
                             snapshot.revision, SCHEMA_VERSION, now_epoch(), id
@@ -1213,6 +1366,12 @@ pub fn import(conn: &Connection, snapshot: &Snapshot, apply: bool) -> Result<Val
                     }
                     upsert_link(conn, "profile", "guide_profile", id, external_id, name, &snapshot.revision)?;
                     upsert_link(conn, "quality_profile", "quality_profile", qid, external_id, name, &snapshot.revision)?;
+                    let _ = crate::profilarr_lifecycle::record_history(
+                        conn, "profile", id, name,
+                        if user_owned != 0 { "import-aligned" } else { "import-updated" },
+                        "definition", &stored_value.to_string(), &definition.to_string(), run_id,
+                        json!({"revision": snapshot.revision}),
+                    );
                     profile_counts.updated += 1;
                     changes.push(json!({"type":"profile","name":name,"application":application,"action":"updated"}));
                 } else {
@@ -1345,7 +1504,7 @@ pub fn status(conn: &Connection) -> Result<Value, String> {
         )
         .optional()
         .map_err(internal)?;
-    Ok(json!({
+    let mut out = json!({
         "database": database,
         "counts": {
             "regexPatterns": regexes,
@@ -1359,7 +1518,15 @@ pub fn status(conn: &Connection) -> Result<Value, String> {
             "pendingChanges": pending
         },
         "lastRun": last_run
-    }))
+    });
+    if let Ok(summary) = crate::profilarr_lifecycle::summary(conn) {
+        if let (Some(object), Some(extra)) = (out.as_object_mut(), summary.as_object()) {
+            for (key, value) in extra {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -1455,6 +1622,9 @@ pub fn create_regex(conn: &Connection, body: &Value) -> Result<Value, String> {
         }
     })?;
     let id = conn.last_insert_rowid();
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn, "regular_expression", id, &name, "created", "pattern", "", &pattern, None, json!({}),
+    );
     conn.query_row(&format!("{REGEX_SELECT} WHERE r.id=?"), [id], regex_row)
         .map_err(internal)
 }
@@ -1466,23 +1636,54 @@ pub fn update_regex(conn: &Connection, id: i64, body: &Value) -> Result<Value, S
         .optional()
         .map_err(internal)?
         .ok_or_else(|| "Regular expression not found.".to_string())?;
+    let old_name = existing["name"].as_str().unwrap_or("").to_string();
+    let old_pattern = existing["pattern"].as_str().unwrap_or("").to_string();
     let (name, pattern, description) = clean_regex_input(body, Some(&existing))?;
     conn.execute(
         "UPDATE regular_expression SET name=?,pattern=?,description=?,user_owned=1,updated=? WHERE id=?",
         params![name, pattern, description, now_epoch(), id],
     )
     .map_err(internal)?;
+    if pattern != old_pattern {
+        crate::profilarr_lifecycle::propagate_regex_update(conn, id, &old_pattern, &pattern)?;
+    }
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn, "regular_expression", id, &name, "updated", "pattern", &old_pattern, &pattern, None, json!({}),
+    );
+    if name != old_name {
+        let _ = crate::profilarr_lifecycle::record_history(
+            conn, "regular_expression", id, &name, "renamed", "name", &old_name, &name, None, json!({}),
+        );
+    }
     conn.query_row(&format!("{REGEX_SELECT} WHERE r.id=?"), [id], regex_row)
         .map_err(internal)
 }
 
 pub fn delete_regex(conn: &Connection, id: i64) -> Result<(), String> {
     ensure(conn)?;
+    let existing = conn
+        .query_row(&format!("{REGEX_SELECT} WHERE r.id=?"), [id], regex_row)
+        .optional()
+        .map_err(internal)?;
     let changed = conn
         .execute("DELETE FROM regular_expression WHERE id=?", [id])
         .map_err(internal)?;
     if changed == 0 {
         return Err("Regular expression not found.".to_string());
+    }
+    if let Some(existing) = existing {
+        let _ = crate::profilarr_lifecycle::record_history(
+            conn,
+            "regular_expression",
+            id,
+            existing["name"].as_str().unwrap_or(""),
+            "deleted",
+            "pattern",
+            existing["pattern"].as_str().unwrap_or(""),
+            "",
+            None,
+            json!({}),
+        );
     }
     Ok(())
 }
@@ -1672,19 +1873,58 @@ pub fn save_format(conn: &Connection, id: Option<i64>, body: &Value) -> Result<V
         let specs = typed_conditions_to_specs(conn, conditions)?;
         payload["specifications"] = Value::Array(specs);
     }
+    let previous = match id {
+        Some(id) => crate::custom_formats::store_get(conn, id).ok(),
+        None => None,
+    };
     let saved = match id {
         Some(id) => crate::custom_formats::store_update(conn, id, &payload)?,
         None => crate::custom_formats::store_create(conn, &payload)?,
     };
     let format_id = saved["id"].as_i64().unwrap_or(0);
     sync_conditions(conn, format_id, &saved["specifications"])?;
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn,
+        "custom_format",
+        format_id,
+        saved["name"].as_str().unwrap_or(""),
+        if id.is_some() { "updated" } else { "created" },
+        "specifications",
+        &previous
+            .as_ref()
+            .and_then(|value| value.get("specifications"))
+            .map(Value::to_string)
+            .unwrap_or_default(),
+        &saved["specifications"].to_string(),
+        None,
+        json!({}),
+    );
     let _ = id;
     Ok(format_detail(conn, &saved))
 }
 
 pub fn delete_format(conn: &Connection, id: i64) -> Result<(), String> {
     ensure(conn)?;
-    crate::custom_formats::store_delete(conn, id)
+    let previous = crate::custom_formats::store_get(conn, id).ok();
+    crate::custom_formats::store_delete(conn, id)?;
+    if let Some(previous) = previous {
+        let _ = crate::profilarr_lifecycle::record_history(
+            conn,
+            "custom_format",
+            id,
+            previous["name"].as_str().unwrap_or(""),
+            "deleted",
+            "specifications",
+            &previous
+                .get("specifications")
+                .map(Value::to_string)
+                .unwrap_or_default(),
+            "",
+            None,
+            json!({}),
+        );
+    }
+    Ok(())
 }
 
 pub fn test_format_by_id(
@@ -2091,7 +2331,12 @@ pub fn update_profile(conn: &Connection, id: i64, body: &Value) -> Result<Value,
         )
         .map_err(internal)?;
     }
-    get_profile(conn, id)
+    let saved = get_profile(conn, id)?;
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn, "profile", id, &new_name, "updated", "definition",
+        &old_definition, &definition.to_string(), None, json!({}),
+    );
+    Ok(saved)
 }
 
 pub fn create_profile(conn: &Connection, body: &Value) -> Result<Value, String> {
@@ -2204,7 +2449,12 @@ pub fn create_profile(conn: &Connection, body: &Value) -> Result<Value, String> 
     )
     .map_err(internal)?;
     let _ = source_key;
-    get_profile(conn, guide_id)
+    let saved = get_profile(conn, guide_id)?;
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn, "profile", guide_id, &name, "created", "definition",
+        "", &definition.to_string(), None, json!({}),
+    );
+    Ok(saved)
 }
 
 pub fn delete_profile(conn: &Connection, id: i64) -> Result<(), String> {
@@ -2257,8 +2507,17 @@ pub fn delete_profile(conn: &Connection, id: i64) -> Result<(), String> {
         )
         .map_err(internal)?;
     }
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn, "profile", id, &name, "deleted", "", "", "", None, json!({}),
+    );
     Ok(())
 }
+
+/// Wall-clock budget for one native profile simulation. Large imported
+/// TRaSH profiles (notably the German and anime score sets) need more than
+/// the 0.5s acquisition default; 5s keeps the route bounded while covering
+/// every packaged profile with release-build headroom.
+pub const SIMULATE_BUDGET_SECONDS: f64 = 5.0;
 
 /// Score a release against a profile with per-format detail.
 pub fn simulate(conn: &Connection, body: &Value) -> Result<Value, String> {
@@ -2357,19 +2616,45 @@ pub fn simulate(conn: &Connection, body: &Value) -> Result<Value, String> {
             if application == "radarr" { "movie".into() } else { "tv".into() },
         )
     };
-    let release = json!({
+    let requested_language = body
+        .get("language")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("en")
+        .to_string();
+    let mut release = json!({
         "title": release_title,
         "size": size_bytes,
         "indexerFlags": indexer_flags,
         "indexer": body.get("indexer").cloned().unwrap_or(Value::Null),
         "protocol": body.get("protocol").cloned().unwrap_or(Value::Null)
     });
+    // A pasted release is not backed by a catalog title, so leave the item
+    // title empty; otherwise language and edition parsing strips the release's
+    // own words as if they were the title. Year parsing already falls back to
+    // the release title when the item title is blank.
     let item = json!({
-        "title": catalog_title.clone().unwrap_or_else(|| release_title.clone()),
+        "title": catalog_title.clone().unwrap_or_default(),
         "kind": kind,
-        "language": body.get("language").and_then(Value::as_str).unwrap_or("en")
+        "language": requested_language
     });
-    let evaluation = crate::custom_formats::evaluate(&definition, &release, &item, 0.5)?;
+    if body.get("releaseId").and_then(Value::as_i64).is_none() {
+        // The simulator receives the release's language from the request. When
+        // the pasted title carries no language tag, use that explicit language
+        // so LanguageSpecification conditions can score the release instead of
+        // aborting the whole profile evaluation as unconfirmed.
+        let item_titles = vec![item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()];
+        let (audio, _) = crate::languages::release_languages(&release, &item_titles);
+        if audio.is_empty() {
+            release["language"] = json!(requested_language);
+        }
+    }
+    let evaluation = crate::custom_formats::evaluate(&definition, &release, &item, SIMULATE_BUDGET_SECONDS)?;
     let formats = definition
         .get("formats")
         .and_then(Value::as_array)
@@ -2381,7 +2666,7 @@ pub fn simulate(conn: &Connection, body: &Value) -> Result<Value, String> {
         if score == 0 && body.get("includeZero") != Some(&Value::Bool(true)) {
             continue;
         }
-        match crate::custom_formats::test_format(format, &release, &item, &application, 0.5) {
+        match crate::custom_formats::test_format(format, &release, &item, &application, SIMULATE_BUDGET_SECONDS) {
             Ok(result) => breakdown.push(json!({
                 "name": format.get("name").cloned().unwrap_or(Value::Null),
                 "score": score,
@@ -2536,15 +2821,20 @@ pub fn list_changes(conn: &Connection, status_filter: Option<&str>) -> Result<Ve
         .map_err(internal)?;
     let rows = stmt
         .query_map(params![status, status], |row| {
+            let entity_type: String = row.get(2)?;
+            let field: String = row.get(5)?;
+            let old_value: String = row.get(6)?;
+            let new_value: String = row.get(7)?;
             Ok(json!({
                 "id": row.get::<_, i64>(0)?,
                 "runId": row.get::<_, Option<i64>>(1)?,
-                "entityType": row.get::<_, String>(2)?,
+                "entityType": entity_type,
                 "localId": row.get::<_, i64>(3)?,
                 "entityName": row.get::<_, String>(4)?,
-                "field": row.get::<_, String>(5)?,
-                "oldValue": row.get::<_, String>(6)?,
-                "newValue": row.get::<_, String>(7)?,
+                "field": field,
+                "oldValue": old_value,
+                "newValue": new_value,
+                "diff": crate::profilarr_lifecycle::describe_change(&entity_type, &field, &old_value, &new_value),
                 "revision": row.get::<_, String>(8)?,
                 "status": row.get::<_, String>(9)?,
                 "created": row.get::<_, f64>(10)?,
@@ -2554,6 +2844,47 @@ pub fn list_changes(conn: &Connection, status_filter: Option<&str>) -> Result<Ve
         .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
         .map_err(internal)?;
     Ok(rows)
+}
+
+/// Apply or dismiss every pending upstream change (optionally a subset).
+pub fn resolve_changes(
+    conn: &Connection,
+    action: &str,
+    ids: Option<&[i64]>,
+) -> Result<Value, String> {
+    ensure(conn)?;
+    if !matches!(action, "apply" | "dismiss") {
+        return Err("Choose apply or dismiss.".to_string());
+    }
+    let pending: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM guide_pending_change WHERE status='pending' ORDER BY id")
+            .map_err(internal)?;
+        stmt.query_map([], |row| row.get(0))
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            .map_err(internal)?
+    };
+    let targets: Vec<i64> = match ids {
+        Some(ids) if !ids.is_empty() => pending
+            .into_iter()
+            .filter(|id| ids.contains(id))
+            .collect(),
+        _ => pending,
+    };
+    let mut resolved = 0i64;
+    let mut failed = 0i64;
+    for id in &targets {
+        match decide_change(conn, *id, action) {
+            Ok(_) => resolved += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "resolved": resolved,
+        "failed": failed,
+        "message": format!("{resolved} upstream change(s) {}.", if action == "apply" { "applied" } else { "dismissed" })
+    }))
 }
 
 pub fn decide_change(conn: &Connection, id: i64, action: &str) -> Result<Value, String> {
@@ -2566,7 +2897,7 @@ pub fn decide_change(conn: &Connection, id: i64, action: &str) -> Result<Value, 
         )
         .optional()
         .map_err(internal)?;
-    let Some((entity_type, local_id, entity_name, field, _old, new_value, status)) = row else {
+    let Some((entity_type, local_id, entity_name, field, old_value, new_value, status)) = row else {
         return Err("Pending change not found.".to_string());
     };
     if status != "pending" {
@@ -2578,6 +2909,10 @@ pub fn decide_change(conn: &Connection, id: i64, action: &str) -> Result<Value, 
             params![now_epoch(), id],
         )
         .map_err(internal)?;
+        let _ = crate::profilarr_lifecycle::record_history(
+            conn, &entity_type, local_id, &entity_name, "conflict-dismissed", &field,
+            &old_value, &new_value, None, json!({"changeId": id}),
+        );
         return Ok(json!({"ok": true, "message": "Upstream change dismissed. Local edit kept."}));
     }
     if action != "apply" {
@@ -2666,6 +3001,10 @@ pub fn decide_change(conn: &Connection, id: i64, action: &str) -> Result<Value, 
         params![now_epoch(), id],
     )
     .map_err(internal)?;
+    let _ = crate::profilarr_lifecycle::record_history(
+        conn, &entity_type, local_id, &entity_name, "conflict-applied", &field,
+        &old_value, &new_value, None, json!({"changeId": id}),
+    );
     Ok(json!({"ok": true, "message": format!("Applied upstream change to {entity_name} ({field}).")}))
 }
 
@@ -3040,4 +3379,145 @@ mod tests {
         delete_regex(&conn, created["id"].as_i64().unwrap()).unwrap();
         assert!(list_regexes(&conn, None, 10).unwrap().is_empty());
     }
+
+    fn release_for_tier(application: &str, tier: &str) -> Option<String> {
+        let prefix = if application == "radarr" { "Movie.2024" } else { "Show.S01E01" };
+        if tier == "DVD" || tier == "SDTV" {
+            return Some(format!("{prefix}.{tier}.x264-GRP"));
+        }
+        let (source, resolution) = if let Some(rest) = tier.strip_suffix(" Remux") {
+            ("Remux", rest)
+        } else {
+            tier.rsplit_once('-')?
+        };
+        let token = match source {
+            "Remux" => "BluRay.REMUX",
+            "Bluray" => "BluRay",
+            "WEBDL" => "WEB-DL",
+            "WEBRip" => "WEBRip",
+            "HDTV" => "HDTV",
+            _ => return None,
+        };
+        Some(format!("{prefix}.{resolution}.{token}.x264-GRP"))
+    }
+
+    #[test]
+    fn simulate_scores_every_imported_profile() {
+        let conn = memory();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/data/trash-guides.json");
+        let snapshot_started = std::time::Instant::now();
+        let snapshot = Snapshot::from_path(&path).unwrap();
+        let snapshot_elapsed = snapshot_started.elapsed();
+        let import_started = std::time::Instant::now();
+        let imported = import(&conn, &snapshot, true).unwrap();
+        let import_elapsed = import_started.elapsed();
+        assert_eq!(imported["counts"]["profiles"]["inserted"], 62);
+        let profiles = list_profiles(&conn, None).unwrap();
+        assert_eq!(profiles.len(), 62);
+        let mut simulated = 0;
+        let mut simulate_total = std::time::Duration::ZERO;
+        let mut slowest = (String::new(), std::time::Duration::ZERO);
+        for summary in &profiles {
+            let id = summary["id"].as_i64().unwrap();
+            let name = summary["name"].as_str().unwrap();
+            let application = summary["application"].as_str().unwrap();
+            let profile = get_profile(&conn, id).unwrap();
+            let tiers = profile["items"].as_array().cloned().unwrap_or_default();
+            let expected = tiers
+                .iter()
+                .filter(|tier| tier.get("allowed").and_then(Value::as_bool) == Some(true))
+                .flat_map(|tier| {
+                    tier.get("items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_else(|| vec![tier.get("name").cloned().unwrap_or(Value::Null)])
+                })
+                .filter_map(|quality| {
+                    let quality = quality.as_str()?;
+                    let release = release_for_tier(application, quality)?;
+                    Some((quality.to_string(), release))
+                })
+                .next()
+                .unwrap_or_else(|| panic!("no constructible allowed quality for {name}"));
+            let (quality, release) = expected;
+            let simulate_started = std::time::Instant::now();
+            let result = simulate(
+                &conn,
+                &json!({"profileId": id, "release": release, "sizeGB": 8.0}),
+            )
+            .unwrap_or_else(|error| panic!("{name} ({application}) failed to simulate {release}: {error}"));
+            let elapsed = simulate_started.elapsed();
+            simulate_total += elapsed;
+            if elapsed > slowest.1 {
+                slowest = (format!("{name} ({application})"), elapsed);
+            }
+            assert_eq!(result["quality"], json!(quality), "profile {name} quality");
+            assert_eq!(result["qualityAllowed"], json!(true), "profile {name} allows {quality}");
+            assert!(result["customFormatScore"].is_i64(), "profile {name} score");
+            // An unrecognized quality never scores as allowed.
+            let prefix = if application == "radarr" { "Movie.2024" } else { "Show.S01E01" };
+            let wrong_started = std::time::Instant::now();
+            let wrong = simulate(
+                &conn,
+                &json!({"profileId": id, "release": format!("{prefix}.Unknown-GRP"), "sizeGB": 8.0}),
+            )
+            .unwrap_or_else(|error| panic!("{name} ({application}) failed on incorrect title: {error}"));
+            simulate_total += wrong_started.elapsed();
+            assert_eq!(wrong["quality"], json!("Unknown"), "profile {name} wrong quality");
+            assert_eq!(wrong["qualityAllowed"], json!(false), "profile {name} rejects unknown quality");
+            assert_eq!(wrong["eligible"], json!(false), "profile {name} rejects unknown release");
+            simulated += 1;
+        }
+        assert_eq!(simulated, 62);
+        eprintln!(
+            "profilarr budget measurement: snapshot={snapshot_elapsed:?} import={import_elapsed:?} \
+             simulate_calls={} simulate_total={simulate_total:?} slowest={} in {:?} (budget {SIMULATE_BUDGET_SECONDS}s)",
+            simulated * 2,
+            slowest.0,
+            slowest.1
+        );
+    }
+
+    #[test]
+    fn simulate_reports_real_condition_and_budget_errors() {
+        let conn = memory();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/data/trash-guides.json");
+        let snapshot = Snapshot::from_path(&path).unwrap();
+        import(&conn, &snapshot, true).unwrap();
+        let anime = list_profiles(&conn, None)
+            .unwrap()
+            .into_iter()
+            .find(|p| p["name"] == "[Anime] Remux-1080p")
+            .unwrap();
+        let id = anime["id"].as_i64().unwrap();
+        // The reported 400: an anime profile must return a scoring result for a
+        // plain release title rather than a masked validation failure.
+        let scored = simulate(
+            &conn,
+            &json!({"profileId": id, "release": "Movie.2024.1080p.BluRay.x264-GRP", "sizeGB": 8.0}),
+        )
+        .unwrap();
+        assert_eq!(scored["quality"], json!("Bluray-1080p"));
+        // A genuinely unconfirmable language still fails with the real cause.
+        let error = simulate(
+            &conn,
+            &json!({"profileId": id, "release": "Movie.2024.1080p.BluRay.x264-GRP", "language": "not-a-language"}),
+        )
+        .unwrap_err();
+        assert_eq!(error, "Language tags required by this guide profile are not confirmed.");
+        // The deadline path keeps its own actionable message.
+        let profile = get_profile(&conn, id).unwrap();
+        let definition = profile["definition"].clone();
+        let deadline = crate::custom_formats::evaluate(
+            &definition,
+            &json!({"title": "Movie.2024.1080p.BluRay.x264-GRP"}),
+            &json!({"title": "", "language": "en"}),
+            0.0,
+        )
+        .unwrap_err();
+        assert_eq!(deadline, "Custom format evaluation exceeded its time limit.");
+    }
+
 }

@@ -328,12 +328,18 @@ pub async fn save_instance(
     };
     let body = parse_body(&body);
     let config = state.config.clone();
+    let applied = config.clone();
     match blocking(move || admin::save_instance(&config, &user, &body)).await {
-        Ok(settings) => Json(json!({
-            "settings": settings,
-            "message": "Instance preferences saved. New catalog requests use these preferences.",
-        }))
-        .into_response(),
+        Ok(settings) => {
+            // Re-apply the transport/cache settings so the new timeouts, proxy
+            // and cache lifetime govern requests from this point on.
+            soh_core::outbound::install_from_instance(&soh_core::auth::instance_document(&applied));
+            Json(json!({
+                "settings": settings,
+                "message": "Instance preferences saved. New catalog requests use these preferences.",
+            }))
+            .into_response()
+        }
         Err(response) => response,
     }
 }

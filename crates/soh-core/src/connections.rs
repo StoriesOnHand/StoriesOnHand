@@ -4,7 +4,6 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -31,12 +30,15 @@ pub const CONNECTIONS: [(&str, &str, &str, Option<&str>); 13] = [
     ("jellyfin", "Jellyfin", "Accounts & libraries", Some("api_key")),
 ];
 
-pub const OVERRIDE_KEYS: [&str; 10] = [
+pub const OVERRIDE_KEYS: [&str; 13] = [
     "indexer_connector",
     "native_indexers",
+    "indexer_profiles",
+    "indexer_apps",
     "download_clients",
     "tmdb_key",
     "hardcover_key",
+    "tvdb_api_key",
     "services",
     "media_providers",
     "user_directory",
@@ -1186,6 +1188,111 @@ impl ConnectionSettings {
         crate::native_indexers::validate(&merged, None).map_err(invalid)
     }
 
+    /// Raw indexer rows including secrets, for engine search and app sync.
+    pub fn raw_native_indexer_list(&self) -> Vec<Value> {
+        self.raw_native_indexers()
+    }
+
+    /// Saved sync profiles (non-secret behaviour presets).
+    pub fn indexer_profiles(&self) -> Result<Vec<Value>> {
+        Ok(self
+            .config
+            .get("indexer_profiles")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub fn save_indexer_profile(&mut self, payload: &Value, replaces: Option<&str>) -> Result<Value> {
+        let mut profiles = self.indexer_profiles()?;
+        let checked = crate::indexer_ops::validate_profile(payload, &mut profiles, replaces).map_err(invalid)?;
+        let mut updated = self.overrides.clone();
+        updated.insert("indexer_profiles".into(), Value::Array(profiles));
+        self.persist(updated)?;
+        Ok(checked)
+    }
+
+    pub fn delete_indexer_profile(&mut self, name: &str) -> Result<()> {
+        let mut profiles = self.indexer_profiles()?;
+        let before = profiles.len();
+        profiles.retain(|p| p.get("name").and_then(Value::as_str) != Some(name));
+        if profiles.len() == before {
+            return Err(invalid("Choose an existing sync profile."));
+        }
+        let mut updated = self.overrides.clone();
+        updated.insert("indexer_profiles".into(), Value::Array(profiles));
+        self.persist(updated)
+    }
+
+    fn raw_indexer_apps(&self) -> Vec<Value> {
+        self.config
+            .get("indexer_apps")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Sanitized app list (API keys are never returned).
+    pub fn indexer_apps(&self) -> Result<Vec<Value>> {
+        Ok(self.raw_indexer_apps().iter().map(crate::indexer_ops::public_app).collect())
+    }
+
+    /// Raw app rows including API keys, for connection tests and sync.
+    pub fn raw_indexer_app_rows(&self) -> Vec<Value> {
+        self.raw_indexer_apps()
+    }
+
+    pub fn save_indexer_app(&mut self, payload: &Value, id: Option<i64>) -> Result<Value> {
+        let mut apps = self.raw_indexer_apps();
+        if let Some(id) = id {
+            if !apps.iter().any(|app| app.get("id").and_then(Value::as_i64) == Some(id)) {
+                return Err(invalid("Choose an existing app."));
+            }
+        }
+        let checked = crate::indexer_ops::validate_app(payload, &mut apps, id).map_err(invalid)?;
+        let mut updated = self.overrides.clone();
+        updated.insert("indexer_apps".into(), Value::Array(apps));
+        self.persist(updated)?;
+        Ok(crate::indexer_ops::public_app(&checked))
+    }
+
+    pub fn delete_indexer_app(&mut self, id: i64) -> Result<()> {
+        let mut apps = self.raw_indexer_apps();
+        let before = apps.len();
+        apps.retain(|app| app.get("id").and_then(Value::as_i64) != Some(id));
+        if apps.len() == before {
+            return Err(invalid("Choose an existing app."));
+        }
+        let mut updated = self.overrides.clone();
+        updated.insert("indexer_apps".into(), Value::Array(apps));
+        self.persist(updated)
+    }
+
+    /// TVDB API key from settings or saved overrides.
+    pub fn tvdb_key(&self) -> Option<String> {
+        self.config
+            .get("tvdb_api_key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    }
+
+    pub fn save_tvdb_key(&mut self, key: &str) -> Result<()> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            let mut updated = self.overrides.clone();
+            updated.remove("tvdb_api_key");
+            return self.persist(updated);
+        }
+        if trimmed.len() > 512 || trimmed.chars().any(|c| c.is_control()) {
+            return Err(invalid("Enter a valid TVDB API key."));
+        }
+        let mut updated = self.overrides.clone();
+        updated.insert("tvdb_api_key".into(), json!(trimmed));
+        self.persist(updated)
+    }
+
     /// Encrypt and write the full override map, then refresh the in-memory
     /// effective configuration.
     fn persist(&mut self, updated: Map<String, Value>) -> Result<()> {
@@ -1214,6 +1321,9 @@ impl ConnectionSettings {
         }
         write?;
         if let Some(target) = self.config.as_object_mut() {
+            for removed in self.overrides.keys().filter(|name| !updated.contains_key(*name)) {
+                target.remove(removed);
+            }
             for (name, value) in &updated {
                 target.insert(name.clone(), value.clone());
             }
@@ -1288,11 +1398,7 @@ impl Reply {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(8))
-        .build()
+    crate::outbound::agent_or_closed(0, None)
 }
 
 struct Request<'a> {
@@ -1406,7 +1512,7 @@ impl<'a> Request<'a> {
     }
 }
 
-fn media_auth_headers(device_id: &str, token: Option<&str>) -> Vec<(String, String)> {
+pub fn media_auth_headers(device_id: &str, token: Option<&str>) -> Vec<(String, String)> {
     let mut auth = format!(
         "MediaBrowser Client=\"Stories on Hand\", Device=\"Stories on Hand Web\", DeviceId=\"{device_id}\", Version=\"0.1\""
     );
@@ -1506,6 +1612,8 @@ fn sab_request(url: &str, key: &str, extra: Vec<(String, String)>) -> Result<Val
 
 fn qb_login(url: &str, username: &str, password: &str) -> Result<(String, String)> {
     let reply = Request::new("POST", &format!("{url}/api/v2/auth/login"))
+        .header("Origin", url)
+        .header("Referer", format!("{url}/"))
         .form(vec![
             ("username".to_string(), username.to_string()),
             ("password".to_string(), password.to_string()),
@@ -1751,10 +1859,12 @@ fn media_server_probe(
     let endpoint = if key == "plex" {
         format!("{url}/library/sections")
     } else {
-        format!("{url}/Users")
+        format!("{url}/Library/VirtualFolders")
     };
     let request = if key == "plex" {
-        Request::new("GET", &endpoint).header("X-Plex-Token", api_key)
+        Request::new("GET", &endpoint)
+            .header("Accept", "application/json")
+            .header("X-Plex-Token", api_key)
     } else {
         let headers = media_auth_headers("storiesonhand-connection-test", Some(api_key));
         apply_headers(Request::new("GET", &endpoint), &headers)
@@ -1763,7 +1873,14 @@ fn media_server_probe(
     if reply.status != 200 {
         return Err(service());
     }
-    if key != "plex" && !reply.json()?.is_array() {
+    let data = reply.json()?;
+    let valid = if key == "plex" {
+        data.pointer("/MediaContainer/Directory").is_some_and(Value::is_array)
+            || data.pointer("/MediaContainer/size").and_then(Value::as_u64) == Some(0)
+    } else {
+        data.is_array()
+    };
+    if !valid {
         return Err(service());
     }
     Ok(json!({"server_id": server}))
@@ -1880,34 +1997,37 @@ fn probe(key: &str, value: &Map<String, Value>, config: &Value) -> Result<Value>
             Ok(json!({}))
         }
         "prowlarr" => {
-            let reply = Request::new("GET", &format!("{url}/api/v1/system/status"))
+            let reply = Request::new("GET", &format!("{url}/api/v1/indexer/categories"))
                 .header("X-Api-Key", text("api_key"))
                 .send()
                 .map_err(|_| service())?;
             if reply.status != 200 {
                 return Err(service());
             }
-            reply.json()?;
+            if !reply.json()?.as_array().is_some_and(|rows| {
+                rows.iter().any(|row| row["id"].as_u64().is_some())
+            }) {
+                return Err(service());
+            }
             Ok(json!({}))
         }
         "sabnzbd" => {
-            let data = sab_request(url, text("api_key"), vec![("mode".into(), "version".into())])?;
-            if data
-                .get("version")
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty)
-            {
+            let data = sab_request(url, text("api_key"), vec![
+                ("mode".into(), "queue".into()), ("limit".into(), "1".into()),
+            ])?;
+            if !data.pointer("/queue/slots").is_some_and(Value::is_array) {
                 return Err(service());
             }
             Ok(json!({}))
         }
         "qbittorrent" => {
             let (cookie, _) = qb_login(url, text("username"), text("password"))?;
-            let reply = Request::new("GET", &format!("{url}/api/v2/app/version"))
+            let reply = Request::new("GET", &format!("{url}/api/v2/torrents/info"))
+                .query("limit", "1")
                 .cookie(&cookie)
                 .send()
                 .map_err(|_| service())?;
-            if reply.status != 200 {
+            if reply.status != 200 || !reply.json()?.is_array() {
                 return Err(service());
             }
             Ok(json!({}))
@@ -2493,7 +2613,6 @@ mod roundtrip_probe {
     use super::*;
 
     #[test]
-    #[ignore]
     fn rust_encrypted_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let config = json!({
@@ -2507,6 +2626,6 @@ mod roundtrip_probe {
         fs::write(dir.path().join("connections.enc"), &key).unwrap();
         let reloaded = ConnectionSettings::load(&config, dir.path()).unwrap();
         assert_eq!(reloaded.config["tmdb_key"], json!("rust-key"));
-        fs::copy(dir.path().join("connections.enc"), "/tmp/rust_connections.enc").unwrap();
+        assert_eq!(reloaded.config["services"]["kavita"]["url"], json!("http://r.local"));
     }
 }

@@ -80,7 +80,19 @@ fn valid_date(y: i64, m: i64, d: i64) -> bool {
 }
 
 /// Return the exact range only when the rest of the name adds no episode evidence.
+/// Single-season ranges only; a range spanning seasons is returned by
+/// [`combined_range`].
 pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
+    let (season, first, end_season, last) = combined_range(name)?;
+    if end_season != season {
+        return None;
+    }
+    Some((season, first, last))
+}
+
+/// Exact release range, including a bounded multi-season range such as
+/// `S01E01-S03E10`. Returns `(start_season, start_episode, end_season, end_episode)`.
+pub fn combined_range(name: &str) -> Option<(i64, i64, i64, i64)> {
     let found: Vec<_> = RANGE.captures_iter(name).flatten().take(2).collect();
     if found.len() != 1 {
         return None;
@@ -88,22 +100,19 @@ pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
     let caps = &found[0];
     let mm = caps.get(0)?;
     let group = |n: &str| caps.name(n).map(|x| x.as_str().to_string());
-    let (season, first, last);
+    let (season, first, end_season, last);
     if group("x_season").is_some() {
         season = group("x_season")?.parse::<i64>().ok()?;
         first = group("x_first")?.parse::<i64>().ok()?;
-        if group("x_end_season")?.parse::<i64>().ok()? != season {
-            return None;
-        }
+        end_season = group("x_end_season")?.parse::<i64>().ok()?;
         last = group("x_last")?.parse::<i64>().ok()?;
     } else {
         season = group("season")?.parse::<i64>().ok()?;
         first = group("first")?.parse::<i64>().ok()?;
-        if let Some(end_season) = group("end_season") {
-            if end_season.parse::<i64>().ok()? != season {
-                return None;
-            }
-        }
+        end_season = match group("end_season") {
+            Some(value) => value.parse::<i64>().ok()?,
+            None => season,
+        };
         if let Some(value) = group("last") {
             last = value.parse::<i64>().ok()?;
         } else {
@@ -123,7 +132,14 @@ pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
             last = *listed.last()?;
         }
     }
-    if !(0 < first && first < last && last <= 10000 && last <= first + 299) {
+    if end_season < season {
+        return None;
+    }
+    if end_season == season {
+        if !(0 < first && first < last && last <= 10000 && last <= first + 299) {
+            return None;
+        }
+    } else if !(0 < first && 0 < last && end_season - season <= 100 && first <= 10000 && last <= 10000) {
         return None;
     }
     let tail = &name[mm.end()..];
@@ -138,7 +154,7 @@ pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
     if other.any() {
         return None;
     }
-    Some((season, first, last))
+    Some((season, first, end_season, last))
 }
 
 pub fn episode_count(unit: &Value) -> i64 {

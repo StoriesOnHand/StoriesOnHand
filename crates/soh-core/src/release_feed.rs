@@ -81,11 +81,8 @@ impl FeedTransport for ProwlarrTransport {
                 query.append_pair(k, v);
             }
         }
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(12))
-            .build();
+        let agent = crate::outbound::agent(0, Some(Duration::from_secs(12)))
+            .map_err(|_| service("Prowlarr release feeds are unavailable."))?;
         let response = agent
             .get(url.as_str())
             .set("X-Api-Key", &self.api_key)

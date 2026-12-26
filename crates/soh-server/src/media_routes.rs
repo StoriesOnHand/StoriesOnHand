@@ -686,7 +686,7 @@ pub async fn catalog_episodes(
                 .and_then(Value::as_str)
                 .and_then(|v| v.parse::<i64>().ok())
             {
-                let catalog = soh_core::catalog::Catalog::new(tmdb_key);
+                let catalog = soh_core::catalog::Catalog::new(tmdb_key).with_cache(db.clone());
                 match catalog.season_episodes(provider_id, season) {
                     Ok(found) => rows = found,
                     Err(_) => {
@@ -899,13 +899,14 @@ pub async fn reading_source_resolve(
         return json_error(StatusCode::BAD_REQUEST, "Choose a public series address.");
     };
     if v.get("document").is_none() {
-        let response = ureq::AgentBuilder::new()
-            .redirects(2)
-            .timeout(std::time::Duration::from_secs(15))
-            .build()
-            .get(&url)
-            .call();
-        let Ok(response) = response else {
+        let response = soh_core::outbound::agent(2, Some(std::time::Duration::from_secs(15)))
+            .ok()
+            .and_then(|agent| match agent.get(&url).call() {
+                Ok(response) => Some(response),
+                Err(ureq::Error::Status(_, response)) => Some(response),
+                Err(_) => None,
+            });
+        let Some(response) = response else {
             return json_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "This public series page could not be verified. Check that its native source is enabled; a source may reject direct access.",
@@ -955,10 +956,8 @@ impl soh_core::audiobookshelf::AudiobookshelfTransport for AbsHttp {
         params: &Value,
         body: &Value,
     ) -> Result<Value, soh_core::audiobookshelf::AudiobookshelfError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(std::time::Duration::from_secs(15))
-            .build();
+        let agent = soh_core::outbound::agent(0, Some(std::time::Duration::from_secs(15)))
+            .map_err(soh_core::audiobookshelf::AudiobookshelfError::Service)?;
         let url = format!("{}{}", self.base.trim_end_matches('/'), path);
         let mut req = match method {
             "GET" => agent.get(&url),

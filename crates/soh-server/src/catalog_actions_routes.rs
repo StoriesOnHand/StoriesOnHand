@@ -360,6 +360,7 @@ pub async fn remove_library(
         Err(response) => return response,
     };
     let db = state.db.clone();
+    let library_events = state.library_events.clone();
     blocking(move || {
         let conn = match db.lock_writer() {
             Ok(conn) => conn,
@@ -377,6 +378,7 @@ pub async fn remove_library(
         };
         let reference = item.get("ref").and_then(Value::as_str).unwrap_or("");
         let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+        let deletion_event = soh_core::arr_v3::library_event_for_catalog(&conn, identity, "deleted");
         let recycle = match soh_core::recycle_bin::RecycleBin::new(&conn, &root, approved) {
             Ok(recycle) => recycle,
             Err(error) => return typed_error(error.status(), error.message()),
@@ -418,6 +420,9 @@ pub async fn remove_library(
             },
         ) {
             Ok(value) => {
+                if let Some(event) = deletion_event {
+                    let _ = library_events.send(event);
+                }
                 let _ = soh_core::notifications::automation_event(
                     &conn,
                     "delete",
@@ -1499,11 +1504,8 @@ fn media_call(
     body: Option<&Value>,
     auth: bool,
 ) -> Result<Option<Value>, Response> {
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(12))
-        .build();
+    let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(12)))
+        .map_err(|error| json_error(StatusCode::SERVICE_UNAVAILABLE, &error))?;
     let mut req = agent
         .request(method, &format!("{}{}", p.base, path))
         .set("Accept", "application/json");

@@ -475,11 +475,8 @@ pub fn fetch_artwork_url(url: &str) -> Result<Vec<u8>, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("Artwork URLs must use http or https.".into());
     }
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(std::time::Duration::from_secs(3))
-        .timeout(std::time::Duration::from_secs(8))
-        .build();
+    let agent = crate::outbound::agent(0, None)
+        .map_err(|_| "Artwork could not be downloaded.".to_string())?;
     let response = agent
         .get(url)
         .set("Accept", "image/jpeg,image/png,image/*")

@@ -490,6 +490,15 @@ fn collect_library_items(
         if item.get("kind").is_none_or(Value::is_null) {
             item["kind"] = json!(row_kind);
         }
+        // The release gate parks a requested movie until a confirmed in-region
+        // physical or streaming release. Expose the same evaluated state the
+        // queue and request detail use so the Library row shows waiting
+        // instead of "Requested" (t_d89bdc4d).
+        if item.get("kind").and_then(Value::as_str) == Some("movie") {
+            let today = soh_core::calendar::today_utc();
+            let release = soh_core::release_dates::detail(conn, catalog_id, &item, "movie", &today);
+            item["release"] = release;
+        }
         item["cutoffUnmet"] = json!(cutoff_ids.contains(&catalog_id));
         let status = item
             .get("availability")

@@ -159,45 +159,7 @@ fn season_rows(metadata: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Release dates for a movie. Stored metadata carries `regionalReleaseDates`
-/// keyed by region with cinema/home/digital/physical dates. Prefer the US
-/// calendar when present, otherwise the first region alphabetically, so one
-/// premiere is shown instead of dozens of regional duplicates.
-fn movie_release_dates(metadata: &Value) -> Vec<(String, String)> {
-    let Some(regions) = metadata.get("regionalReleaseDates") else {
-        return Vec::new();
-    };
-    let Some(map) = regions.as_object() else {
-        return Vec::new();
-    };
-    let chosen = if map.contains_key("US") {
-        map.get("US")
-    } else {
-        map.iter().min_by(|a, b| a.0.cmp(b.0)).map(|(_, v)| v)
-    };
-    let Some(entries) = chosen.and_then(Value::as_object) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for key in ["digital", "physical", "home", "cinema"] {
-        if let Some(date) = entries.get(key).and_then(|v| date_field(Some(v))) {
-            if seen.insert(date.clone()) {
-                out.push((date, key.to_string()));
-            }
-        }
-    }
-    if out.is_empty() {
-        for (key, value) in entries {
-            if let Some(date) = date_field(Some(value)) {
-                if seen.insert(date.clone()) {
-                    out.push((date, key.clone()));
-                }
-            }
-        }
-    }
-    out
-}
+
 
 fn cancelled(metadata: &Value) -> bool {
     metadata
@@ -241,6 +203,18 @@ pub fn schedule_at(
             .to_string();
         let owner = row.get("ownerId").cloned();
         let is_cancelled = cancelled(&metadata);
+        if kind == "movie" {
+            let country = row["releaseCountry"].as_str().unwrap_or("US");
+            if let Some((date, source)) = crate::release_dates::home_release(&metadata,country) {
+                if !is_cancelled && start <= date && date <= end {
+                    let mut event = json!({"catalogId":catalog_id,"kind":kind,"title":title,
+                        "date":date,"releaseType":source,"country":country,"postponedFrom":row["postponedFrom"]});
+                    if let Some(owner) = owner { event["ownerId"] = owner; }
+                    events.push(event);
+                }
+            }
+            continue;
+        }
         let episodes = episode_rows(&metadata);
         let mut emitted_episode = false;
         for episode in &episodes {
@@ -357,23 +331,7 @@ pub fn schedule_at(
                 events.push(event);
                 continue;
             }
-            // Movies store regional release dates instead of one date field.
-            for (date, release_type) in movie_release_dates(&metadata) {
-                if date < start.to_string() || date > end.to_string() {
-                    continue;
-                }
-                let mut event = json!({
-                    "catalogId": catalog_id,
-                    "kind": kind,
-                    "title": title,
-                    "date": date,
-                    "releaseType": release_type,
-                });
-                if let Some(owner) = &owner {
-                    event["ownerId"] = owner.clone();
-                }
-                events.push(event);
-            }
+
         }
     }
     events.sort_by(|a, b| {
@@ -498,7 +456,7 @@ mod tests {
             }),
             json!({
                 "catalogId": 2, "kind": "movie", "title": "Film",
-                "metadata": {"kind": "movie", "title": "Film", "releaseDate": "2026-01-06"}
+                "metadata": {"kind": "movie", "title": "Film", "releaseDate": "2026-01-02", "regionalReleaseDates":{"US":{"physical":"2026-01-06"}}}
             }),
             json!({
                 "catalogId": 3, "kind": "tv", "title": "Cancelled",

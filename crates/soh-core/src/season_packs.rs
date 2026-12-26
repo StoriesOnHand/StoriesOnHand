@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 use serde_json::{json, Value};
 
-use crate::episode_identity::{combined, evidence, matches};
+use crate::episode_identity::{combined, combined_range, evidence, matches};
 
 static ALL_SEASONS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:all seasons|complete series)\b").unwrap());
@@ -131,6 +131,47 @@ pub fn mapped_range(span: (i64, i64, i64), pairs: &BTreeMap<(i64, i64), Vec<usiz
     rows
 }
 
+/// Map a release range onto manifest rows. Multi-season ranges must cover
+/// exactly the manifest's season scope: unique release-pair mapping, every
+/// season from start to end present, and release endpoints equal to the
+/// manifest's first and last episode.
+pub fn mapped_span(
+    span: (i64, i64, i64, i64),
+    pairs: &BTreeMap<(i64, i64), Vec<usize>>,
+) -> Vec<usize> {
+    let (season, first, end_season, last) = span;
+    if end_season == season {
+        return mapped_range((season, first, last), pairs);
+    }
+    if end_season < season || pairs.is_empty() {
+        return Vec::new();
+    }
+    let total: usize = pairs.values().map(Vec::len).sum();
+    if pairs.len() != total || pairs.values().any(|rows| rows.len() != 1) {
+        return Vec::new();
+    }
+    for number in season..=end_season {
+        if !pairs.keys().any(|(s, _)| *s == number) {
+            return Vec::new();
+        }
+    }
+    for ((s, e), _) in pairs {
+        if *s < season
+            || *s > end_season
+            || (*s == season && *e < first)
+            || (*s == end_season && *e > last)
+        {
+            return Vec::new();
+        }
+    }
+    let min = *pairs.keys().next().unwrap();
+    let max = *pairs.keys().next_back().unwrap();
+    if min != (season, first) || max != (end_season, last) {
+        return Vec::new();
+    }
+    pairs.values().map(|rows| rows[0]).collect()
+}
+
 fn has_alternate(rows: &[Value]) -> bool {
     rows.iter().any(|row| {
         row.get("scene").is_some_and(|s| !s.is_null() && s != &json!(false))
@@ -162,8 +203,8 @@ pub fn pack_identity(title: &str, unit: &Value) -> bool {
     if ALL_SEASONS.is_match(&name).unwrap_or(false) {
         return false;
     }
-    if let Some(span) = combined(title) {
-        return mapped_range(span, &release_pairs(&rows)).len() == rows.len();
+    if let Some(span) = combined_range(title) {
+        return mapped_span(span, &release_pairs(&rows)).len() == rows.len();
     }
     // A season label gives no end point in alternate numbering. The requested
     // canonical scope can cover only part of the named release season.
@@ -180,7 +221,10 @@ pub fn pack_identity(title: &str, unit: &Value) -> bool {
             return false;
         }
         for n in count_range(first, last) {
-            found.insert(n);
+            // Overlapping season labels are an ambiguous range.
+            if !found.insert(n) {
+                return false;
+            }
         }
     }
     if !found.is_empty() {
@@ -374,5 +418,30 @@ mod tests {
         assert!(reconcile(&overlap, &unit, |s| s).is_err());
         let missing = ["S01E01-E02"];
         assert!(reconcile(&missing, &unit, |s| s).unwrap_err().contains("missing"));
+    }
+
+    #[test]
+    fn multi_season_ranges_match_only_when_the_manifest_is_covered() {
+        let mut rows = Vec::new();
+        for season in 1..=3 {
+            for episode in 1..=10 {
+                rows.push(json!({"season": season, "episode": episode}));
+            }
+        }
+        let multi = json!({"season": 1, "_pack": rows});
+        assert!(pack_identity("Show.S01-S03.1080p", &multi));
+        assert!(pack_identity("Show.S01E01-S03E10.1080p", &multi));
+        assert!(!pack_identity("Show.S01.1080p", &multi));
+        assert!(!pack_identity("Show.S01-S02.1080p", &multi));
+        assert!(!pack_identity("Show.S01E01-S03E09.1080p", &multi));
+        assert!(!pack_identity("Show.S01E01-S04E10.1080p", &multi));
+        assert!(!pack_identity("Show.S01-S03.S02-S04.1080p", &multi));
+        assert!(!pack_identity("Show.Complete.Series.1080p", &multi));
+        let single = unit();
+        assert!(pack_identity("Show.S01.1080p", &single));
+        assert!(pack_identity("Show.S01E01-E03.1080p", &single));
+        assert!(!pack_identity("Show.S01-S02.1080p", &single));
+        assert!(!pack_identity("Show.S01E01-S02E03.1080p", &single));
+        assert!(!pack_identity("Show.1x01-2x03.1080p", &single));
     }
 }

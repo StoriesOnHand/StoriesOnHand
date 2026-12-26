@@ -123,7 +123,9 @@ pub fn recover_worker(conn: &Connection) -> Result<(), String> {
          UPDATE acquisition_job SET state='queued',client_id=NULL
           WHERE client_id LIKE 'native-chapter:%' AND state IN ('downloading','importing') AND detached=0;",
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    crate::release_dates::reclassify(conn, &crate::calendar::today_utc())?;
+    Ok(())
 }
 
 pub fn downloads_enabled(conn: &Connection) -> Result<bool, String> {
@@ -149,6 +151,7 @@ pub fn set_downloads_enabled(conn: &Connection, enabled: bool) -> Result<(), Str
             [],
         )
         .map_err(|e| e.to_string())?;
+        crate::release_dates::reclassify(conn, &crate::calendar::today_utc())?;
     }
     Ok(())
 }
@@ -450,9 +453,15 @@ pub fn transition(conn: &Connection, job_id: i64, change: JobChange<'_>) -> Resu
     fields.push("updated=?");
     values.push(crate::acquisition::now().into());
     values.push(job_id.into());
+    // A second worker may have selected the same eligible row before the first
+    // claimed it. Only the winner may contact the indexer.
+    let guard = match change.state {
+        Some("searching") => " AND detached=0 AND client_id IS NULL AND state IN ('queued','retrying')",
+        _ => "",
+    };
     let changed = conn
         .execute(
-            &format!("UPDATE acquisition_job SET {} WHERE id=?", fields.join(",")),
+            &format!("UPDATE acquisition_job SET {} WHERE id=?{guard}", fields.join(",")),
             rusqlite::params_from_iter(values),
         )
         .map_err(|e| e.to_string())?;
@@ -583,7 +592,7 @@ pub fn retry(conn: &Connection, job_id: i64) -> Result<bool, String> {
             params![unit_text, crate::acquisition::now(), job_id],
         )
         .map_err(|e| e.to_string())?;
-    if changed > 0 {
+    if changed > 0 && !crate::release_dates::reclassify(conn, &crate::calendar::today_utc())?.demoted.contains(&job_id) {
         crate::notifications::job_event(conn, job_id, "retrying")?;
     }
     Ok(changed > 0)
@@ -668,7 +677,7 @@ pub fn next_job(conn: &Connection, held_catalogs: &[i64]) -> Result<Option<Job>,
     let mut statement = conn
         .prepare(
             "SELECT id,request_id,catalog_id,unit_key,unit,state,scope_key,language_key
-         FROM acquisition_job WHERE detached=0 AND state IN ('queued','retrying')",
+         FROM acquisition_job WHERE detached=0 AND client_id IS NULL AND state IN ('queued','retrying')",
         )
         .map_err(|e| e.to_string())?;
     let rows = statement
@@ -687,7 +696,7 @@ pub fn next_job(conn: &Connection, held_catalogs: &[i64]) -> Result<Option<Job>,
         })
         .map_err(|e| e.to_string())?;
     let mut jobs: Vec<Job> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
-    jobs.retain(|job| !held.contains(&job.catalog_id));
+    jobs.retain(|job| !held.contains(&job.catalog_id) && crate::release_dates::approved(conn,job.id).unwrap_or(false));
     // Jobs with no eligible release are parked with `_retryAfter` so an
     // unreleased or unmatched title cannot starve every other retrying job.
     let now = std::time::SystemTime::now()
@@ -795,7 +804,7 @@ mod tests {
             "PRAGMA foreign_keys=ON;
              CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL DEFAULT '{}');
              CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE);
-             INSERT INTO catalog VALUES(1,'Film','movie','{\"kind\":\"movie\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2020-01-01\"}}}'),(2,'Show','tv','{\"kind\":\"tv\",\"seasonList\":[{\"number\":1,\"episodeCount\":1,\"airDate\":\"2020-01-01\"}]}');
+             INSERT INTO catalog VALUES(1,'Film','movie','{\"kind\":\"movie\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2020-01-01\"}}}'),(2,'Show','tv','{\"kind\":\"tv\",\"seasonList\":[{\"number\":1,\"episodeCount\":1,\"airDate\":\"2020-01-01\"}]}');
              INSERT INTO request VALUES(10,5,1),(11,6,1),(12,5,2);",
         ).unwrap();
         initialize(&conn).unwrap();

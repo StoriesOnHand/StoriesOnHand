@@ -49,7 +49,7 @@ fn harness() -> Harness {
         )?;
         conn.execute(
             "INSERT INTO catalog(kind,title,provider,provider_id,metadata) VALUES('movie','Example Film','tmdb','10',?)",
-            [json!({"kind":"movie","title":"Example Film","ref":"tmdb:movie:10","certification":"G"}).to_string()],
+            [json!({"kind":"movie","title":"Example Film","ref":"tmdb:movie:10","certification":"G","regionalReleaseDates":{"US":{"physical":"2020-01-01"}}}).to_string()],
         )?;
         conn.execute(
             "INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(1,1,'2026-01-01','standard','any')",
@@ -199,6 +199,14 @@ async fn files_releases_and_start_routes_match_request_state() {
             .unwrap(),
         "queued"
     );
+    // A retry after the date was withdrawn must not promise a new search.
+    db.read().unwrap().execute_batch("UPDATE catalog SET metadata=json_remove(metadata,'$.regionalReleaseDates') WHERE id=1;
+        UPDATE acquisition_job SET state='failed' WHERE id=30;").unwrap();
+    let (status, parked) = send(&h, "POST", "/api/requests/1/start", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(parked["status"], "unreleased");
+    assert_eq!(parked["count"], 0);
+    assert_eq!(db.read().unwrap().query_row("SELECT state FROM acquisition_job WHERE id=30", [], |r| r.get::<_,String>(0)).unwrap(), "unreleased");
 }
 
 #[tokio::test]

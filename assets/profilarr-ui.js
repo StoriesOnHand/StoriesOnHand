@@ -42,6 +42,10 @@
       regexValidation: null,
       releases: null,
       sim: { result: null, error: '', releaseId: '' },
+      lifecycle: null,
+      runs: [],
+      history: [],
+      diagnostics: null,
       busy: false,
     };
   }
@@ -65,14 +69,69 @@
   }
 
   async function refreshAll() {
-    const [status, profiles, changes] = await Promise.all([
+    const [status, profiles, changes, lifecycle, runs, history] = await Promise.all([
       call('/api/admin/profilarr/status'),
       call('/api/admin/profilarr/profiles'),
       call('/api/admin/profilarr/changes?status=pending').catch(() => ({ changes: [] })),
+      call('/api/admin/profilarr/settings').catch(() => null),
+      call('/api/admin/profilarr/runs?limit=10').catch(() => ({ runs: [] })),
+      call('/api/admin/profilarr/history?limit=12').catch(() => ({ history: [] })),
     ]);
     S.status = status;
     S.profiles = profiles.profiles || [];
     S.changes = changes.changes || [];
+    S.lifecycle = lifecycle;
+    S.runs = runs.runs || [];
+    S.history = history.history || [];
+  }
+
+  function lifecycleMarkup() {
+    const lc = S.lifecycle;
+    if (!lc) return '';
+    const schedule = lc.schedule || {};
+    const strategy = lc.conflictStrategy || 'ask';
+    const d = S.diagnostics;
+    const rollbackRun = (S.runs || []).find((run) => run.canRollback);
+    return `<details class="setup-panel" ${d || S.runs.length ? 'open' : ''}>
+      <summary style="cursor:pointer;padding:.5rem 0"><strong>Repository lifecycle, conflicts &amp; diagnostics</strong>
+        <span class="pl-small">strategy ${esc(strategy)} · sync ${schedule.enabled ? `every ${num(schedule.intervalHours)}h` : 'off'} · ${num(lc.historyCount)} history entr${num(lc.historyCount) === 1 ? 'y' : 'ies'}</span>
+      </summary>
+      <div class="panel-body">
+        <form id="pl-lifecycle-form" class="pl-inline">
+          <label>Upstream conflict strategy
+            <select name="conflictStrategy">
+              ${(lc.conflictStrategies || ['ask', 'align', 'override']).map((value) => `<option value="${esc(value)}" ${strategy === value ? 'selected' : ''}>${value === 'ask' ? 'Ask — keep local edit, propose upstream' : value === 'align' ? 'Align — upstream always wins' : 'Override — local edits always win'}</option>`).join('')}
+            </select>
+          </label>
+          <label><input type="checkbox" name="scheduleEnabled" ${schedule.enabled ? 'checked' : ''}> Scheduled sync</label>
+          <label>Interval (hours) <input type="number" name="intervalHours" min="0.25" max="720" step="0.25" value="${num(schedule.intervalHours, 24)}" style="width:6rem"></label>
+          <button type="submit" class="primary">Save settings</button>
+          <button type="button" class="secondary" data-pl="lifecycle-diagnostics">Run diagnostics</button>
+          <button type="button" class="secondary" data-pl="lifecycle-repair">Repair links</button>
+        </form>
+        <div class="pl-small">${schedule.lastRunAt ? `Last scheduled sync ${esc(when(schedule.lastRunAt))}` : 'Scheduled sync has not run yet'}${schedule.nextRunAt ? ` · next ${esc(when(schedule.nextRunAt))}` : ''} · ${(lc.repositories || []).length} repository${(lc.repositories || []).length === 1 ? '' : 'repositories'} (bundled snapshot)</div>
+        ${d ? `<div class="pl-preview">
+          <strong>Diagnostics</strong> <span class="pl-tag">${d.ok ? 'healthy' : `${num(d.errorCount)} error(s)`}</span> <span class="pl-small">${num(d.warningCount)} warning(s) · ${num(d.elapsedMs)} ms · revision ${esc(String(d.revision || '').slice(0, 12))}</span>
+          <table class="pl-table"><thead><tr><th>Check</th><th>Status</th><th>Count</th><th>Detail</th></tr></thead><tbody>
+            ${(d.checks || []).map((c) => `<tr><td>${esc(c.label)}</td><td class="${c.status === 'ok' ? 'pl-pass' : c.status === 'error' ? 'pl-fail' : ''}">${esc(c.status)}</td><td>${num(c.count)}</td><td>${esc(c.message)}${(c.items || []).length ? `<details><summary>${c.items.length} example(s)</summary><pre class="pl-code">${esc(JSON.stringify(c.items, null, 1))}</pre></details>` : ''}</td></tr>`).join('')}
+          </tbody></table>
+        </div>` : ''}
+        <div class="pl-preview">
+          <strong>Import runs</strong> <span class="pl-small">Rollback restores the exact pre-import Profilarr tables.</span>
+          ${(S.runs || []).map((run) => `<div class="pl-row">
+            <div><strong>#${num(run.id)}</strong> <span class="pl-tag">${esc(run.mode)}</span> <span class="pl-tag">${esc(run.status)}</span> ${run.rolledBack ? '<span class="pl-badge stale">rolled back</span>' : ''}
+              <div class="pl-small">${esc(when(run.finished || run.started))} · revision ${esc(String(run.revision || '').slice(0, 12))}${run.previousRevision ? ` from ${esc(String(run.previousRevision).slice(0, 12))}` : ''}</div>
+            </div>
+            <div class="pl-actions">${run.canRollback ? `<button type="button" class="secondary" data-pl="run-rollback" data-id="${num(run.id)}">Roll back to this import</button>` : ''}${run.rolledBack ? '<span class="pl-small">restored</span>' : ''}</div>
+          </div>`).join('') || '<p class="pl-small">No imports recorded yet.</p>'}
+          ${rollbackRun ? '' : '<p class="pl-small">No rollback is available until an import has run.</p>'}
+        </div>
+        <div class="pl-preview">
+          <strong>Change history</strong> <span class="pl-small">Created, edited, deleted, imported, conflict and rollback events.</span>
+          ${(S.history || []).map((h) => `<div class="pl-small" style="padding:.15rem 0"><span class="pl-tag">${esc(h.action)}</span> ${esc(h.entityType)} · <strong>${esc(h.entityName || '(unnamed)')}</strong>${h.field ? ` · ${esc(h.field)}` : ''} · ${esc(when(h.at))}</div>`).join('') || '<p class="pl-small">No history yet.</p>'}
+        </div>
+      </div>
+    </details>`;
   }
 
   // ---------------------------------------------------------------- rendering
@@ -496,6 +555,7 @@
     // Markup helpers escape dynamic text with esc().
     panel.insertAdjacentHTML('beforeend', `
         ${statusMarkup()}
+        ${lifecycleMarkup()}
         ${profilesMarkup()}
         ${testerMarkup()}
         ${profileSimMarkup()}
@@ -709,6 +769,27 @@
           const result = await call('/api/admin/profilarr/validate-regex', { method: 'POST', body: { pattern: S.regexDraft.pattern } });
           S.regexValidation = result;
           render();
+        } else if (action === 'lifecycle-diagnostics') {
+          await guardBusy(target, async () => {
+            S.diagnostics = await call('/api/admin/profilarr/diagnostics');
+            render();
+          });
+        } else if (action === 'lifecycle-repair') {
+          await guardBusy(target, async () => {
+            const result = await call('/api/admin/profilarr/repair', { method: 'POST' });
+            await refreshAll();
+            S.diagnostics = await call('/api/admin/profilarr/diagnostics');
+            render();
+            toastSafe(result.message || 'Links repaired.');
+          });
+        } else if (action === 'run-rollback') {
+          if (!window.confirm(`Roll back import run #${id}? This restores the Profilarr tables captured before that import.`)) return;
+          await guardBusy(target, async () => {
+            const result = await call(`/api/admin/profilarr/runs/${id}/rollback`, { method: 'POST' });
+            await refreshAll();
+            render();
+            toastSafe(result.message || 'Import rolled back.');
+          });
         }
       } catch (error) {
         toastSafe(error.message || 'The operation failed.');
@@ -864,6 +945,19 @@
               S.sim.result = null; S.sim.error = error.message || 'The simulation failed.';
             }
             render();
+          });
+        } else if (form.id === 'pl-lifecycle-form') {
+          const enabled = form.elements.scheduleEnabled.checked;
+          const hours = num(form.elements.intervalHours.value, 24);
+          const body = {
+            conflictStrategy: form.elements.conflictStrategy.value,
+            schedule: { enabled, intervalHours: hours },
+          };
+          await guardBusy(form.querySelector('button[type=submit]'), async () => {
+            await call('/api/admin/profilarr/settings', { method: 'PUT', body });
+            await refreshAll();
+            render();
+            toastSafe('Profilarr lifecycle settings saved.');
           });
         } else if (form.id === 'pl-regex-form') {
           readRegexForm();

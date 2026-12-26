@@ -1380,6 +1380,7 @@ pub fn set_engine_enabled(db: &Db, config: &Config, enabled: bool) -> Result<()>
                 "UPDATE acquisition_job SET state='queued' WHERE state='paused' AND detached=0",
                 [],
             )?;
+            crate::release_dates::reclassify(conn,&crate::calendar::today_utc()).map_err(Error::Invalid)?;
         }
         if has_table(conn, "engine_event")? {
             conn.execute(
