@@ -444,7 +444,8 @@ fn available_job_set(conn: &Connection, ids: &[i64]) -> HashMap<i64, &'static st
     let marks = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
     let Ok(mut stmt) = conn.prepare(&format!(
         "SELECT catalog_id, SUM(state='available'), COUNT(*) FROM acquisition_job
-         WHERE detached=0 AND catalog_id IN ({marks}) GROUP BY catalog_id HAVING SUM(state='available') > 0"
+         WHERE detached=0 AND state<>'expanded' AND catalog_id IN ({marks})
+         GROUP BY catalog_id HAVING SUM(state='available') > 0"
     )) else {
         return statuses;
     };
@@ -624,14 +625,14 @@ mod tests {
             "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,provider TEXT,provider_id TEXT,title TEXT,metadata TEXT,release_state TEXT,release_date TEXT);
              CREATE TABLE acquisition_job(catalog_id INTEGER,detached INTEGER,state TEXT);
              INSERT INTO catalog VALUES(1,'tv','tmdb','9','Example','{}','','');
-             INSERT INTO acquisition_job VALUES(1,0,'available'),(1,0,'queued'),(1,1,'failed');",
+             INSERT INTO acquisition_job VALUES(1,0,'available'),(1,0,'queued'),(1,1,'failed'),(1,0,'expanded');",
         ).unwrap();
         let mut hits = local_search(&conn, "Example", &["tv"], 20).unwrap();
         assert_eq!(hits[0]["availability"], "partial");
         assert_eq!(hits[0]["inLibrary"], true);
         annotate_items(&conn, &mut hits);
         assert_eq!(hits[0]["availability"], "partial");
-        conn.execute("UPDATE acquisition_job SET state='available' WHERE detached=0", []).unwrap();
+        conn.execute("UPDATE acquisition_job SET state='available' WHERE state='queued'", []).unwrap();
         annotate_items(&conn, &mut hits);
         assert_eq!(hits[0]["availability"], "available");
     }

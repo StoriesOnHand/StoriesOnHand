@@ -2178,7 +2178,17 @@ fn expand_title_jobs(conn: &Connection) -> Result<Option<String>, String> {
                 params![job_id, catalog_id],
             ).map_err(|e| e.to_string())?;
             let mut created_count = 0usize;
+            crate::episode_numbering::initialize(conn)?;
             for (season, episode) in &planned {
+                // A plan establishes coordinates, not verified provider IDs or aliases.
+                // Keep them atomic with the jobs and never overwrite a saved mapping.
+                conn.execute(
+                    "INSERT INTO episode_numbering(catalog_id,season,episode,payload) VALUES(?,?,?,?)
+                     ON CONFLICT(catalog_id,season,episode) DO NOTHING",
+                    params![catalog_id, season, episode, json!({
+                        "season": season, "episode": episode, "source": "plan"
+                    }).to_string()],
+                ).map_err(|e| e.to_string())?;
                 let unit_key = format!("s{:02}e{:02}", season, episode);
                 let mut child_unit = unit.clone();
                 if let Some(object) = child_unit.as_object_mut() {
@@ -2478,6 +2488,11 @@ mod tests {
         )
         .unwrap();
         engine::initialize(&conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE request ADD COLUMN created_at TEXT DEFAULT '';
+             CREATE TABLE IF NOT EXISTS request_state(request_id INTEGER PRIMARY KEY, state TEXT);",
+        ).unwrap();
+        crate::episode_numbering::initialize(&conn).unwrap();
         crate::notifications::initialize(&conn).unwrap();
         engine::set_downloads_enabled(&conn, true).unwrap();
         conn.execute(
@@ -2495,6 +2510,23 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state, "expanded");
+        let episodes = crate::arr_v3::episodes(&conn, Some(5), None);
+        assert_eq!(episodes.as_array().unwrap().len(), 3, "fresh expansion: {episodes}");
+        assert_eq!(episodes[0]["seasonNumber"], 1);
+        assert_eq!(episodes[0]["episodeNumber"], 1);
+        assert_eq!(episodes[2]["seasonNumber"], 2);
+        // A second expansion must not replace user mappings or duplicate episodes.
+        conn.execute(
+            "UPDATE episode_numbering SET payload=? WHERE catalog_id=2 AND season=1 AND episode=1",
+            [r#"{"canonicalId":111,"absolute":42}"#],
+        ).unwrap();
+        conn.execute("UPDATE acquisition_job SET state='queued' WHERE unit_key='title'", []).unwrap();
+        expand_title_jobs(&conn).unwrap();
+        assert_eq!(crate::arr_v3::episodes(&conn, Some(5), None), episodes);
+        let mapped = crate::episode_numbering::apply(&conn, 2, &json!({"season":1,"episode":1})).unwrap();
+        assert_eq!(mapped["absolute"], 42);
+        let unmapped = crate::episode_numbering::apply(&conn, 2, &json!({"season":1,"episode":2})).unwrap();
+        assert!(unmapped.get("episodeId").is_none());
         let count: i64 = conn
             .query_row(
                 "SELECT count(*) FROM acquisition_job WHERE catalog_id=2 AND unit_key IN ('s01e01','s01e02','s02e01')",
