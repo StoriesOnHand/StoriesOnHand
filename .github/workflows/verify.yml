@@ -1,0 +1,37 @@
+name: Verify
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the locked Rust workspace
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --workspace --locked
+      - name: Build and smoke-test a fresh Compose install
+        env:
+          COMPOSE_PROJECT_NAME: soh-ci
+        run: |
+          docker compose up --detach --build --wait --wait-timeout 120
+          curl --fail --silent --show-error http://127.0.0.1:18187/health | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("ok") is not True)'
+          curl --fail --silent --show-error http://127.0.0.1:18187/api/v1/openapi.json | cmp - docs/openapi.json
+          curl --fail --silent --show-error http://127.0.0.1:18187/assets/app.js | cmp - assets/app.js
+      - name: Remove the CI installation
+        if: always()
+        env:
+          COMPOSE_PROJECT_NAME: soh-ci
+        run: docker compose down --volumes
