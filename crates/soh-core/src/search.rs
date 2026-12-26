@@ -396,11 +396,9 @@ pub fn local_search(
             object.insert("releaseDate".into(), json!(release_date));
         }
         let reference = object.get("ref").and_then(Value::as_str).unwrap_or("").to_string();
-        let in_library = library_refs.iter().any(|stored| {
-            stored == &reference || reference.starts_with(&format!("{stored}:"))
-        }) || available_jobs.contains(&id);
-        object.insert("inLibrary".into(), json!(in_library));
-        object.insert("availability".into(), json!(if in_library { "available" } else { "missing" }));
+        let availability = library_status(&reference, &library_refs, available_jobs.get(&id));
+        object.insert("inLibrary".into(), json!(availability != "missing"));
+        object.insert("availability".into(), json!(availability));
         object.insert("requestedGlobally".into(), json!(requested.contains(&id)));
         ranked.push((score, item));
     }
@@ -438,23 +436,34 @@ fn requested_set(conn: &Connection, ids: &[i64]) -> HashSet<i64> {
     set
 }
 
-fn available_job_set(conn: &Connection, ids: &[i64]) -> HashSet<i64> {
-    let mut set = HashSet::new();
+fn available_job_set(conn: &Connection, ids: &[i64]) -> HashMap<i64, &'static str> {
+    let mut statuses = HashMap::new();
     if !table_exists(conn, "acquisition_job") || ids.is_empty() {
-        return set;
+        return statuses;
     }
     let marks = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
     let Ok(mut stmt) = conn.prepare(&format!(
-        "SELECT DISTINCT catalog_id FROM acquisition_job WHERE detached=0 AND state='available' AND catalog_id IN ({marks})"
+        "SELECT catalog_id, SUM(state='available'), COUNT(*) FROM acquisition_job
+         WHERE detached=0 AND catalog_id IN ({marks}) GROUP BY catalog_id HAVING SUM(state='available') > 0"
     )) else {
-        return set;
+        return statuses;
     };
-    if let Ok(rows) = stmt.query_map(params_from_iter(ids.iter()), |row| row.get::<_, i64>(0)) {
-        for id in rows.flatten() {
-            set.insert(id);
-        }
+    if let Ok(rows) = stmt.query_map(params_from_iter(ids.iter()), |row| {
+        let ready = row.get::<_, i64>(1)?;
+        let total = row.get::<_, i64>(2)?;
+        Ok((row.get::<_, i64>(0)?, if ready == total { "available" } else { "partial" }))
+    }) {
+        statuses.extend(rows.flatten());
     }
-    set
+    statuses
+}
+
+fn library_status(reference: &str, refs: &HashSet<String>, jobs: Option<&&'static str>) -> &'static str {
+    if let Some(status) = jobs {
+        return status;
+    }
+    let series = reference.split(':').take(3).collect::<Vec<_>>().join(":");
+    if refs.contains(&series) { "available" } else { "missing" }
 }
 
 fn library_refs(conn: &Connection) -> HashSet<String> {
@@ -526,15 +535,9 @@ pub fn annotate_items(conn: &Connection, items: &mut [Value]) {
         let Some(object) = item.as_object_mut() else { continue };
         let id = object.get("catalogId").and_then(Value::as_i64).unwrap_or(0);
         let reference = object.get("ref").and_then(Value::as_str).unwrap_or("").to_string();
-        let in_library = library_refs
-            .iter()
-            .any(|stored| stored == &reference || reference.starts_with(&format!("{stored}:")))
-            || available_jobs.contains(&id);
-        object.insert("inLibrary".into(), json!(in_library));
-        object.insert(
-            "availability".into(),
-            json!(if in_library { "available" } else { "missing" }),
-        );
+        let availability = library_status(&reference, &library_refs, available_jobs.get(&id));
+        object.insert("inLibrary".into(), json!(availability != "missing"));
+        object.insert("availability".into(), json!(availability));
         object.insert("requestedGlobally".into(), json!(requested.contains(&id)));
         if release_cols && id > 0 {
             if let Ok((state, date)) = conn.query_row(
@@ -612,6 +615,25 @@ mod tests {
         assert_eq!(ranked.len(), 2);
         assert!(ranked.iter().any(|item| item["kind"] == "movie"));
         assert!(ranked.iter().any(|item| item["kind"] == "book"));
+    }
+
+    #[test]
+    fn search_and_provider_results_preserve_partial_library_status() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,provider TEXT,provider_id TEXT,title TEXT,metadata TEXT,release_state TEXT,release_date TEXT);
+             CREATE TABLE acquisition_job(catalog_id INTEGER,detached INTEGER,state TEXT);
+             INSERT INTO catalog VALUES(1,'tv','tmdb','9','Example','{}','','');
+             INSERT INTO acquisition_job VALUES(1,0,'available'),(1,0,'queued'),(1,1,'failed');",
+        ).unwrap();
+        let mut hits = local_search(&conn, "Example", &["tv"], 20).unwrap();
+        assert_eq!(hits[0]["availability"], "partial");
+        assert_eq!(hits[0]["inLibrary"], true);
+        annotate_items(&conn, &mut hits);
+        assert_eq!(hits[0]["availability"], "partial");
+        conn.execute("UPDATE acquisition_job SET state='available' WHERE detached=0", []).unwrap();
+        annotate_items(&conn, &mut hits);
+        assert_eq!(hits[0]["availability"], "available");
     }
 
     #[test]

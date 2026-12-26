@@ -53,6 +53,18 @@ fn catalog_error(error: soh_core::catalog::CatalogError) -> Response {
     json_error(StatusCode::SERVICE_UNAVAILABLE, message)
 }
 
+// Visible provider cards need local IDs before we can attach ownership and requests.
+fn catalog_cards(db: &soh_core::db::Db, rows: Vec<Value>) -> Result<Vec<Value>, Response> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let mut items = soh_core::catalog_store::store_items(db, rows)
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+    soh_core::search::annotate_items(&conn, &mut items);
+    Ok(items)
+}
+
 fn visible_items(
     conn: &rusqlite::Connection,
     user_id: i64,
@@ -134,8 +146,7 @@ pub async fn discover(
             let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             visible_items(&conn, user.id, rows)?
         };
-        let rows = soh_core::catalog_store::store_items(&db, rows)
-            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+        let rows = catalog_cards(&db, rows)?;
         let labels = HashMap::from([("movie","movies"),("tv","shows"),("anime","anime"),("book","books"),("audiobook","audiobooks"),("manga","manga"),("manhwa","manhwa"),("comic","comics"),("webtoon","webtoons")]);
         let title = format!("Popular {}", labels.get(kind_owned.as_str()).unwrap_or(&"titles"));
         if paged {
@@ -225,7 +236,9 @@ pub async fn explore(
         let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
         let mut rows=visible_items(&conn,user.id,rows)?;
         if let Some(language)=query.get("language").filter(|v|!v.is_empty()) { rows.retain(|r|r.get("language").and_then(Value::as_str)==Some(language)); }
-        let total=rows.len(); let offset=((plan.page-1)*20) as usize; let items=rows.into_iter().skip(offset).take(20).collect::<Vec<_>>();
+        drop(conn);
+        let total=rows.len(); let offset=((plan.page-1)*20) as usize;
+        let items = catalog_cards(&db, rows.into_iter().skip(offset).take(20).collect())?;
         Ok(json!({"items":items,"page":plan.page,"pages":std::cmp::max(1,(total+19)/20),"totalPages":std::cmp::max(1,(total+19)/20),"perPage":20,"total":total,"hasNext":offset+20<total,"hasMore":offset+20<total,"pending":false,"providers":[],"source":"Catalog discovery","region":plan.region}))
     }).await { Ok(Ok(v))=>Json(v).into_response(),Ok(Err(v))=>v,Err(_)=>json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC) }
 }
@@ -277,7 +290,12 @@ pub async fn charts(
             let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
             visible_items(&conn,user.id,rows)?
         };
-        let items=rows.into_iter().take(50).enumerate().map(|(i,mut v)|{if let Some(o)=v.as_object_mut(){o.insert("chartRank".into(),json!(i+1));}v}).collect::<Vec<_>>();
+        let mut items = catalog_cards(&db, rows.into_iter().take(50).collect())?;
+        for (i, item) in items.iter_mut().enumerate() {
+            if let Some(object) = item.as_object_mut() {
+                object.insert("chartRank".into(), json!(i + 1));
+            }
+        }
         Ok(json!({"items":items,"kind":kind,"region":region,"title":"Popular titles","limit":50}))
     }).await{Ok(Ok(v))=>Json(v).into_response(),Ok(Err(v))=>v,Err(_)=>json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC)}
 }
@@ -1003,7 +1021,9 @@ pub async fn people(
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let mut out = value;
         let rows = out["items"].as_array().cloned().unwrap_or_default();
-        out["items"] = json!(visible_items(&conn, user.id, rows)?);
+        let rows = visible_items(&conn, user.id, rows)?;
+        drop(conn);
+        out["items"] = json!(catalog_cards(&db, rows)?);
         Ok(out)
     })
     .await
