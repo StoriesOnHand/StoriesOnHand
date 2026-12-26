@@ -115,8 +115,12 @@
     return `<span class="cine-pill cine-pill-${status.kind}"><span class="cine-dot" aria-hidden="true"></span>${escape(label)}</span>`;
   }
   function labelCard(button, item, status) {
-    const label = statusLabel(status, true);
+    const label = [item.inLibrary ? (item.availability === 'partial' ? 'Partly in library' : 'In library') : '', cardPill(status) ? statusLabel(status, true) : ''].filter(Boolean).join(' · ');
     button.setAttribute('aria-label', `View ${item.title}${label ? ' · ' + label : ''}`);
+  }
+
+  function cardPill(status) {
+    return status?.kind === 'available' || status?.kind === 'partial' ? '' : pill(status, true);
   }
 
   function enhanceCard(markup, item) {
@@ -126,11 +130,10 @@
     const poster = button?.querySelector('.poster');
     if (!poster) return markup;
     button.classList.add('cine-card');
-    poster.querySelector('.library-badge')?.remove();
     if (poster.querySelector('.destination')) poster.querySelector('.media-kind')?.remove();
     button.querySelector('.requested-badge')?.remove();
     const status = statusOf(item);
-    button.querySelector('.card-title').insertAdjacentHTML('afterend', `<span class="cine-card-status">${pill(status, true)}</span>`);
+    button.querySelector('.card-title').insertAdjacentHTML('afterend', `<span class="cine-card-status">${cardPill(status)}</span>`);
     labelCard(button, item, status);
     const match = matches.get(item.catalogId);
     const facts = [match ? `<b>${Number(match.score)}% match</b>` : '', item.rating ? `<span>★ ${Number(item.rating).toFixed(1)}</span>` : '', item.year ? `<span>${escape(item.year)}</span>` : ''].filter(Boolean).join('<i aria-hidden="true">·</i>');
@@ -147,8 +150,16 @@
       const item = state.cards.get(Number(node.dataset.title));
       const slot = node.querySelector('.cine-card-status');
       if (!item || !slot) return;
-      const status = statusOf(item), next = pill(status, true);
-      if (slot.innerHTML !== next) {
+      const status = statusOf(item), next = cardPill(status);
+      const poster = node.querySelector('.poster');
+      const badge = poster?.querySelector('.poster-ownership');
+      const ownershipChanged = !!badge !== !!item.inLibrary ||
+        (badge && badge.classList.contains('partial') !== (item.availability === 'partial'));
+      if (poster && ownershipChanged) {
+        badge?.remove();
+        poster.insertAdjacentHTML('beforeend', posterOwnership(item));
+      }
+      if (ownershipChanged || slot.innerHTML !== next) {
         slot.innerHTML = next;
         labelCard(node, item, status);
         const action = node.querySelector('.cine-scrim-cta');

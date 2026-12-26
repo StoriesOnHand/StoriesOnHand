@@ -423,6 +423,12 @@ function readLocation() {
   navigate(view,{kind,query:url.searchParams.get('q')||'',region:url.searchParams.get('region')||'world',page:url.searchParams.get('page'),push:false});
 }
 
+function posterOwnership(item) {
+  if (!item.inLibrary) return '';
+  const partial = item.availability === 'partial';
+  return `<span class="poster-ownership${partial ? ' partial' : ''}" aria-hidden="true">${partial ? 'Partly in library' : 'In library'}</span>`;
+}
+
 function card(item) {
   state.cards.set(item.catalogId,item);
   const recovery=['book','audiobook'].includes(item.kind)&&Number.isSafeInteger(Number(item.catalogId))?'/api/catalog/'+Number(item.catalogId)+'/cover':null;
@@ -430,7 +436,7 @@ function card(item) {
   const fallback=`<div class="poster-fallback" aria-hidden="true">${icon(item.kind==='anime'?'spark':item.kind)}<strong>${escape(item.title)}</strong>${item.authors?.length?`<small>${escape(item.authors[0])}</small>`:''}</div>`;
   const image = fallback+(cover && (/^https:\/\//.test(cover)||/^\/api\/catalog\/\d+\/cover$/.test(cover)) ? `<img src="${escape(cover)}" ${recovery?`data-cover-recovery="${escape(recovery)}"`:''} alt="" loading="lazy" referrerpolicy="no-referrer">` : '');
   return `<button class="media-card" data-title="${item.catalogId}" aria-label="View ${escape(item.title)}${item.inLibrary?item.availability==='partial'?' · Partly in library':' · In library':item.requestedGlobally?' · Requested':''}">
-    <div class="poster">${image}<span class="media-kind">${escape((item.categories?.length?item.categories.map(kind=>singular[kind]||kind).join(' · '):singular[item.kind]||item.kind).toUpperCase())}</span>${item.inLibrary?`<span class="library-badge ${item.availability==='partial'?'partial':''}" role="img" aria-label="${item.availability==='partial'?'Partly in library':'In library'}" title="${item.availability==='partial'?'Some episodes or chapters are in your library':'In your library'}">${item.availability==='partial'?'◐':'✓'}</span>`:''}${state.view==='charts'&&item.chartRank?`<span class="chart-rank">#${Number(item.chartRank)}</span>`:''}</div>
+    <div class="poster">${image}<span class="media-kind">${escape((item.categories?.length?item.categories.map(kind=>singular[kind]||kind).join(' · '):singular[item.kind]||item.kind).toUpperCase())}</span>${posterOwnership(item)}${state.view==='charts'&&item.chartRank?`<span class="chart-rank">#${Number(item.chartRank)}</span>`:''}</div>
     <div class="card-title">${escape(item.title)}</div><div class="card-meta">${escape(item.year || (item.authors || []).slice(0,1).join(''))}${item.rating ? ' · '+Number(item.rating).toFixed(1) : ''}${state.view==='library'&&labels[item.kind]?' · '+escape(labels[item.kind]):''}${item.requestedGlobally?'<span class="requested-badge">Requested</span>':''}</div></button>`;
 }
 
@@ -752,14 +758,14 @@ async function render() {
     state.freeOffers=new Map();let version=0,timer,controller,page=1,hasMore=false;
     const freeFallback = item => `<div class="poster-fallback free-cover-fallback">${icon(item.kind==='book'?'book':'movie')}<span>${escape(item.title)}</span></div>`;
     const renderCards = rows => rows.map(item => {
-      const status = item.inLibrary ? 'Ready' : item.requestedGlobally ? 'Requested' : '';
+      const status = item.inLibrary ? (item.availability === 'partial' ? 'Partly in library' : 'In library') : item.requestedGlobally ? 'Requested' : '';
       // The fallback always sits under the cover: the shared poster error handler
       // removes a failed image and leaves this placeholder visible.
       const fallback = freeFallback(item);
       const cover = item.cover && /^(?:\/api\/free-cover\?|\/assets\/free-covers\/|https:\/\/(?:standardebooks\.org|archive\.org)\/)/.test(item.cover)
         ? fallback + `<img class="free-cover-img" src="${escape(item.cover)}" alt="" loading="lazy" decoding="async">`
         : fallback;
-      return `<button class="media-card free-shelf-card" data-free-title="${escape(item.id)}" aria-label="View ${escape(item.title)}${status?' · '+status:''}"><div class="poster">${cover}<span class="free-cover-action">View title ${icon('arrow')}</span></div><span class="card-title">${escape(item.title)}</span><span class="cine-card-status">${status?`<span class="cine-pill cine-pill-${item.inLibrary?'available':'requested'}"><span class="cine-dot" aria-hidden="true"></span>${status}</span>`:''}</span><span class="card-meta">${escape(item.kind==='book'?item.authors[0]||'':item.year)}</span><span class="free-publisher">${escape(item.source)}</span></button>`;
+      return `<button class="media-card free-shelf-card" data-free-title="${escape(item.id)}" aria-label="View ${escape(item.title)}${status?' · '+status:''}"><div class="poster">${cover}${posterOwnership(item)}<span class="free-cover-action">View title ${icon('arrow')}</span></div><span class="card-title">${escape(item.title)}</span><span class="cine-card-status">${status && !item.inLibrary?`<span class="cine-pill cine-pill-${item.inLibrary?'available':'requested'}"><span class="cine-dot" aria-hidden="true"></span>${status}</span>`:''}</span><span class="card-meta">${escape(item.kind==='book'?item.authors[0]||'':item.year)}</span><span class="free-publisher">${escape(item.source)}</span></button>`;
     }).join('');
     const load=async(next=false)=>{
       const generation=++version;controller?.abort();controller=new AbortController();
