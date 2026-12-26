@@ -312,8 +312,8 @@ fn movie_item(
                 "status": if available { "released" } else { "announced" },
                 "overview": metadata.get("overview").and_then(Value::as_str).unwrap_or(""),
                 "inCinemas": metadata.get("releaseDate").and_then(Value::as_str).unwrap_or(""),
-                "physicalRelease": metadata.get("releaseDate").and_then(Value::as_str).unwrap_or(""),
-                "digitalRelease": metadata.get("releaseDate").and_then(Value::as_str).unwrap_or(""),
+                "physicalRelease": metadata.get("physicalReleaseDate").and_then(Value::as_str).unwrap_or(""),
+                "digitalRelease": metadata.get("digitalReleaseDate").or_else(|| metadata.get("streamingReleaseDate")).and_then(Value::as_str).unwrap_or(""),
                 "images": image_list(&metadata),
                 "year": year_of(&metadata),
                 "hasFile": available,
@@ -633,6 +633,7 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
         let mut item = movie_item(root.clone(), profile_id.clone(), request_id, catalog_id, title, metadata, state, created);
         if let Some(map) = item.as_object_mut() {
             map.insert("calendarReleaseType".to_string(), json!(release_type));
+            map.insert("monitored".into(), json!(monitored));
         }
         out.push(item);
     }

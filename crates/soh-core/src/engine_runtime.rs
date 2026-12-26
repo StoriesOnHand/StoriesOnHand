@@ -1584,6 +1584,20 @@ fn rejected_release_message(reasons: &[String]) -> String {
     }
 }
 
+fn skip_local_episode(conn: &Connection, job: &engine::Job) -> Result<bool, String> {
+    if job.unit["_upgrade"] == true { return Ok(false); }
+    let (Some(season), Some(episode)) = (job.unit["season"].as_i64(), job.unit["episode"].as_i64()) else {
+        return Ok(false);
+    };
+    let title = item(conn, job.catalog_id)?;
+    if !matches!(title["kind"].as_str(), Some("tv" | "anime"))
+        || !crate::inventory::local_episodes(conn, job.catalog_id, &title).contains(&(season, episode)) {
+        return Ok(false);
+    }
+    set_job(conn, job.id, "available", 100.0, "Episode already present in local inventory.")?;
+    Ok(true)
+}
+
 fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, String> {
     if config
         .get("indexer_connector")
@@ -1595,6 +1609,9 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
     let Some(job) = engine::next_job(conn, &[])? else {
         return Ok(None);
     };
+    if skip_local_episode(conn, &job)? {
+        return Ok(Some(format!("skipped local episode for job {}", job.id)));
+    }
     // Release-date awareness: a title that has not been released (or has no
     // confirmed date) must never trigger a provider search or grab.
     let today = crate::calendar::today_utc();
@@ -1967,6 +1984,9 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         )?;
         return Ok(Some(format!("no release for job {}", job.id)));
     };
+    if skip_local_episode(conn, &job)? {
+        return Ok(Some(format!("skipped local episode for job {}", job.id)));
+    }
     engine::transition(
         conn,
         job.id,
@@ -2486,11 +2506,11 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT);
-             CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER);
-             INSERT INTO request VALUES(5,2);",
+             CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER,owner_id INTEGER);
+             INSERT INTO request VALUES(5,2,1);",
         ).unwrap();
         let mut item = json!({"kind":"tv","ref":"tmdb:tv:77","catalogId":2,"seasonList":[
-            {"number":1,"episodeCount":13},{"number":2,"episodeCount":18},{"number":3,"episodeCount":9}]});
+            {"number":1,"episodeCount":13},{"number":2,"episodeCount":18},{"number":3,"episodeCount":9,"airDate":"2099-01-05"}]});
         conn.execute("INSERT INTO catalog VALUES(2,'tv','Example',?)", [item.to_string()]).unwrap();
         engine::initialize(&conn).unwrap();
         crate::notifications::initialize(&conn).unwrap();
@@ -2514,6 +2534,11 @@ mod tests {
         let detail = crate::library_breakdown::breakdown(&conn, 2).unwrap();
         assert_eq!(detail["summary"]["available"], 31);
         assert_eq!(detail["summary"]["total"], 40);
+        if std::env::var_os("SOH_VERIFY_RENDERER").is_some() {
+            let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/season-renderer.mjs");
+            let result = std::process::Command::new("node").arg(script).arg(detail.to_string()).status().unwrap();
+            assert!(result.success(), "season detail renderer did not match scanned inventory");
+        }
         for (index, count) in [13, 18, 0].into_iter().enumerate() {
             assert_eq!(detail["items"][index]["availableEpisodes"], count);
         }
@@ -2525,6 +2550,8 @@ mod tests {
             expand_title_jobs(&conn).unwrap().unwrap();
             let active: i64 = conn.query_row("SELECT COUNT(*) FROM acquisition_job WHERE detached=0 AND unit_key!='title'", [], |r| r.get(0)).unwrap();
             assert_eq!(active, 9);
+            let premature: i64 = conn.query_row("SELECT COUNT(*) FROM acquisition_job WHERE unit_key LIKE 's03%' AND state!='unreleased'", [], |r| r.get(0)).unwrap();
+            assert_eq!(premature, 0);
             let owned: i64 = conn.query_row("SELECT COUNT(*) FROM acquisition_job WHERE unit_key LIKE 's0_e%' AND unit_key NOT LIKE 's03%'", [], |r| r.get(0)).unwrap();
             assert_eq!(owned, 0);
         }
@@ -2532,6 +2559,22 @@ mod tests {
         let detail = crate::library_breakdown::breakdown(&conn, 2).unwrap();
         assert_eq!(detail["summary"]["available"], 31);
         assert_eq!(detail["items"][2]["missingEpisodes"], 9);
+        assert_eq!(detail["items"][2]["monitored"], false);
+        assert_eq!(detail["items"][2]["queuedEpisodes"], 0);
+        // A file arrives between planning and retry. No network client is configured.
+        conn.execute("UPDATE acquisition_job SET state='retrying' WHERE unit_key='s03e02'", []).unwrap();
+        conn.execute("UPDATE acquisition_job SET state='unreleased' WHERE unit_key LIKE 's03%' AND unit_key!='s03e02'", []).unwrap();
+        let path = dir.path().join("Example.s03e02.mkv");
+        std::fs::write(&path, b"fixture").unwrap();
+        manifest.push(json!({"kind":"tv","refs":["tmdb:tv:77:s03e02"],"paths":[path]}));
+        let refreshed = crate::inventory::validate_manifest(&serde_json::to_vec(&manifest).unwrap(), &[dir.path().canonicalize().unwrap()], |p| {
+            p.canonicalize().ok().filter(|path| path.is_file())
+        }).unwrap();
+        crate::inventory::Inventory::new(&conn).unwrap().refresh_source("manifest", &refreshed, true, false, "later", &[]).unwrap();
+        let outcome = search_submit(&conn, &json!({"indexer_connector":{}})).unwrap().unwrap();
+        assert!(outcome.contains("skipped local episode"), "{outcome}");
+        assert!(engine::next_job(&conn, &[]).unwrap().is_none());
+        assert_eq!(crate::library_breakdown::breakdown(&conn, 2).unwrap()["summary"]["available"], 32);
     }
 
     #[test]

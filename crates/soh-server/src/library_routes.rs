@@ -75,6 +75,15 @@ fn saved_summary(conn: &Connection) -> Value {
     json!({"state":"saved","progress":0,"message":message,"total":0,"ready":0})
 }
 
+fn series_availability(detail: Option<&Value>) -> Option<(&'static str, bool)> {
+    let detail = detail?;
+    if detail["breakdownType"] != "seasons" { return None; }
+    let ready = detail["summary"]["available"].as_i64()?;
+    let total = detail["summary"]["total"].as_i64()?;
+    if total == 0 { return None; }
+    Some(if ready == 0 { ("missing", false) } else if ready < total { ("partial", true) } else { ("available", true) })
+}
+
 fn availability(summary: &Value) -> (&'static str, bool) {
     let ready = summary.get("ready").and_then(Value::as_i64).unwrap_or(0);
     let total = summary.get("total").and_then(Value::as_i64).unwrap_or(0);
@@ -253,7 +262,9 @@ fn library_item(
         return Ok(None);
     }
     let summary = request_summary(conn, request_id).map_err(|_| ())?;
-    let (status, in_library) = availability(&summary);
+    let (status, in_library) = if matches!(item["kind"].as_str(), Some("tv" | "anime")) {
+        series_availability(soh_core::library_breakdown::breakdown(conn, catalog_id).ok().as_ref())
+    } else { None }.unwrap_or_else(|| availability(&summary));
     let tags = soh_core::user_tags::effective_request_tags(conn, request_id);
     let mut profile = None;
     let mut folder = None;
@@ -740,7 +751,9 @@ pub async fn detail(
             params![user.id, identity, variant], |row| row.get(0),
         ).optional().map_err(|_| ())?;
         let summary = existing.map(|id| request_summary(&conn, id)).transpose().map_err(|_| ())?;
-        let (status, in_library) = summary.as_ref().map(availability).unwrap_or(("missing", false));
+        let breakdown = soh_core::library_breakdown::breakdown(&conn, identity).ok();
+        let (status, in_library) = series_availability(breakdown.as_ref())
+            .or_else(|| summary.as_ref().map(availability)).unwrap_or(("missing", false));
         let object = item.as_object_mut().ok_or(())?;
         object.insert("catalogId".into(), json!(identity));
         object.insert("inLibrary".into(), json!(in_library));
@@ -764,7 +777,6 @@ pub async fn detail(
             conn.query_row("SELECT policy FROM request_tv_scope WHERE request_id=?", [rid], |row| row.get::<_, String>(0))
                 .optional().ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok())
         }).unwrap_or(Value::Null);
-        let breakdown = soh_core::library_breakdown::breakdown(&conn, identity).ok();
         let today = soh_core::calendar::today_utc();
         let release = soh_core::release_dates::detail(&conn, identity, &item, kind, &today);
         Ok(Some(json!({

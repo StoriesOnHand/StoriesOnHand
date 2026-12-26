@@ -482,12 +482,15 @@ fn library_status(reference: &str, refs: &(HashSet<String>, crate::inventory::Ep
 fn library_refs(conn: &Connection) -> (HashSet<String>, crate::inventory::EpisodeIndex) {
     let mut refs = HashSet::new();
     let mut episodes = crate::inventory::EpisodeIndex::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT payload FROM inventory_item") {
-        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
-            for raw in rows.flatten() {
+    let sql = if has_column(conn, "inventory_item", "source") {
+        "SELECT payload,lower(source)='jellyfin' FROM inventory_item"
+    } else { "SELECT payload,0 FROM inventory_item" };
+    if let Ok(mut stmt) = conn.prepare(sql) {
+        if let Ok(rows) = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))) {
+            for (raw, jellyfin) in rows.flatten() {
                 let Ok(entry) = serde_json::from_str::<Value>(&raw) else { continue };
                 if !entry["paths"].as_array().is_some_and(|v| !v.is_empty()) { continue; }
-                crate::inventory::index_episodes(&mut episodes, &entry);
+                crate::inventory::index_episodes(&mut episodes, &entry, jellyfin);
                 for reference in entry["refs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                     if reference.split(':').count() == 3 { refs.insert(reference.to_owned()); }
                 }

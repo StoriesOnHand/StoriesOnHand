@@ -25,6 +25,8 @@ jobs:
           ffmpeg -version
           ffprobe -version
       - name: Test the locked Rust workspace
+        env:
+          SOH_VERIFY_RENDERER: '1'
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable test --workspace --locked

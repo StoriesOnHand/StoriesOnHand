@@ -180,6 +180,24 @@ async fn calendar_rejects_bad_dates() {
 }
 
 #[tokio::test]
+async fn calendar_scopes_keep_movie_and_episode_clients_separate() {
+    let h = harness();
+    for (query, count, key) in [
+        ("&type=sonarr", 2, "seriesId"),
+        ("&type=sonarr&includeSeries=true", 2, "seriesId"),
+        ("&type=sonarr&unmonitored=true", 2, "seriesId"),
+        ("&type=radarr", 1, "tmdbId"),
+        ("&type=radarr&unmonitored=true", 2, "tmdbId"),
+    ] {
+        let (status, body) = get(&h, &calendar_uri(query)).await;
+        assert_eq!(status, StatusCode::OK);
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), count, "{query}");
+        assert!(rows.iter().all(|row| row.get(key).is_some()));
+    }
+}
+
+#[tokio::test]
 async fn calendar_returns_episodes_and_monitored_movies() {
     let h = harness();
     let (status, body) = get(&h, &calendar_uri("")).await;
