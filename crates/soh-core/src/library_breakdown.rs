@@ -131,16 +131,18 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
                     .iter()
                     .filter(|(s, _)| *s == season)
                     .count() as i64;
-                let total = total.max(ready);
+                // Owned files establish a numerator, never the catalog denominator.
+                let known = total > 0 && total >= ready;
                 let missing = (total - ready).max(0);
                 json!({
                     "season": season,
                     "name": if season == 0 { "Specials".to_string() } else { format!("Season {season}") },
-                    "episodeCount": total,
+                    "episodeCount": known.then_some(total),
                     "availableEpisodes": ready,
-                    "missingEpisodes": missing,
-                    "monitored": monitored && season != 0 || (season == 0 && ready > 0),
-                    "status": if total > 0 && missing == 0 { "complete" } else if ready > 0 { "partial" } else { "missing" },
+                    "missingEpisodes": known.then_some(missing),
+                    "monitored": monitored && season != 0,
+                    "queuedEpisodes": queued.difference(&available).filter(|(s, _)| *s == season).count(),
+                    "status": if known && missing == 0 { "complete" } else if ready > 0 { "partial" } else { "missing" },
                 })
             })
             .collect();
@@ -161,7 +163,7 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
             .unwrap_or(0);
         let ready = available.iter().filter(|(s, e)| *s == season && *e > 0 && (listed <= 0 || *e <= listed)).count() as i64;
         let pending = queued.difference(&available).filter(|(s, e)| *s == season && *e > 0 && (listed <= 0 || *e <= listed)).count();
-        let total = listed.max(ready);
+        let total = listed.max(0);
         let missing = (total - ready).max(0);
         let name = row
             .get("name")
@@ -177,9 +179,9 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
         out.push(json!({
             "season": season,
             "name": name,
-            "episodeCount": total,
+            "episodeCount": (total > 0).then_some(total),
             "availableEpisodes": ready,
-            "missingEpisodes": missing,
+            "missingEpisodes": (total > 0).then_some(missing),
             "monitored": monitored && season != 0,
             "queuedEpisodes": pending,
             "status": if total > 0 && missing == 0 { "complete" } else if ready > 0 { "partial" } else if total == 0 { "unknown" } else { "missing" },
@@ -367,6 +369,7 @@ pub fn breakdown(conn: &Connection, catalog_id: i64) -> Result<Value, String> {
     } else {
         ("", Vec::new())
     };
+    let known = breakdown_type != "seasons" || items.iter().all(|row| row["episodeCount"].is_number());
     let total: i64 = items
         .iter()
         .map(|row| {
@@ -390,9 +393,9 @@ pub fn breakdown(conn: &Connection, catalog_id: i64) -> Result<Value, String> {
         "breakdownType": if breakdown_type.is_empty() { Value::Null } else { json!(breakdown_type) },
         "items": items,
         "summary": {
-            "total": total,
+            "total": known.then_some(total),
             "available": available,
-            "missing": (total - available).max(0),
+            "missing": known.then_some((total - available).max(0)),
             "units": items.len(),
         },
     }))
@@ -413,6 +416,21 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn owned_episodes_do_not_define_unknown_season_totals() {
+        let conn = conn();
+        for metadata in [json!({}), json!({"seasonList":[{"number":1}]}),
+            json!({"seasonList":[{"number":1,"episodeCount":0},{"number":2,"episodeCount":2}]})] {
+            conn.execute("UPDATE catalog SET metadata=? WHERE id=1", [metadata.to_string()]).unwrap();
+            let detail = breakdown(&conn, 1).unwrap();
+            assert_eq!(detail["summary"]["available"], 2);
+            assert!(detail["summary"]["total"].is_null());
+            assert!(detail["summary"]["missing"].is_null());
+            assert_eq!(detail["items"][0]["status"], "partial");
+            assert!(detail["items"][0]["episodeCount"].is_null());
+        }
     }
 
     #[test]
