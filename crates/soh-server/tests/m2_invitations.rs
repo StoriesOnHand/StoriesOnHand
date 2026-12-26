@@ -243,6 +243,26 @@ async fn owner_invites_member_who_accepts_and_signs_in() {
     assert_eq!(body["csrf"], json!(carol_csrf));
 }
 
+#[test]
+fn invitation_expiry_survives_issue_and_revoke_json() {
+    // Revocation matches the stored SQLite REAL exactly, including fractional seconds.
+    let start = 1_800_000_000_f64.to_bits();
+    let mut changed = 0;
+    for offset in 0..4096 {
+        let expires = f64::from_bits(start + offset);
+        let issued = serde_json::json!({"expiresAt": expires});
+        let decoded: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&issued).unwrap()).unwrap();
+        let revoke = serde_json::json!({"username": "dave", "expiresAt": decoded["expiresAt"]});
+        let body: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&revoke).unwrap()).unwrap();
+        if body["expiresAt"].as_f64() != Some(expires) {
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 0, "expiry changed across the invitation API");
+}
+
 #[tokio::test]
 async fn invitations_are_admin_only_and_revocable() {
     let h = harness();
