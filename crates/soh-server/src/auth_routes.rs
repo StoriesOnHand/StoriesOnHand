@@ -149,6 +149,9 @@ pub async fn get_session(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<crate::app::SessionCtx>,
 ) -> Response {
+    if crate::app::demo_enabled(&state) {
+        return (StatusCode::OK, Json(crate::app::demo_session(&state))).into_response();
+    }
     let mut session = ctx.data.clone();
     let mut changed = false;
     let csrf_ok = session

@@ -157,6 +157,9 @@ pub async fn search(
     if kind != "all" && !soh_core::catalog::ALL_KINDS.contains(&kind.as_str()) {
         return bad_request("Choose a media type.");
     }
+    if crate::app::demo_enabled(&state) {
+        return demo_search(state, user.id, q, kind).await;
+    }
     let progressive = query.get("progressive").is_some_and(|value| value == "1" || value == "true");
     let flow = query.get("flow").cloned().unwrap_or_default();
     if progressive && !flow.is_empty() {
@@ -164,6 +167,26 @@ pub async fn search(
         return progressive_search(state, user.id, q, kind, flow, since).await;
     }
     synchronous_search(state, user.id, q, kind).await
+}
+
+async fn demo_search(state: Arc<AppState>, user_id: i64, q: String, kind: String) -> Response {
+    let db = state.db.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<Value, Response> {
+        let conn = db
+            .read()
+            .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
+        let enabled = visible_kinds(&conn);
+        let mut items = local_items(&conn, user_id, &q, &kind, &enabled);
+        local::annotate_items(&conn, &mut items);
+        let providers = local_providers(&items);
+        Ok(json!({"items": items, "providers": providers, "pending": false}))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(response)) => response,
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."),
+    }
 }
 
 async fn synchronous_search(
