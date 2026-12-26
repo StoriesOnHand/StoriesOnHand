@@ -37,6 +37,15 @@ fn error_response(error: Error) -> Response {
 }
 
 pub(crate) async fn principal(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
+    if crate::app::demo_enabled(state) {
+        return Ok(User {
+            id: 1,
+            username: "demo".into(),
+            display_name: "Demo Visitor".into(),
+            is_admin: false,
+            can_request: false,
+        });
+    }
     let db = state.db.clone();
     let config = state.config.clone();
     let data = ctx.data.clone();
@@ -52,7 +61,13 @@ pub(crate) async fn principal(state: &Arc<AppState>, ctx: &SessionCtx) -> Result
     }
 }
 
-pub(crate) async fn administrator(state: &Arc<AppState>, ctx: &SessionCtx) -> Result<User, Response> {
+pub(crate) async fn administrator(
+    state: &Arc<AppState>,
+    ctx: &SessionCtx,
+) -> Result<User, Response> {
+    if crate::app::demo_enabled(state) {
+        return Err(json_error(StatusCode::FORBIDDEN, ADMIN_REQUIRED));
+    }
     let user = principal(state, ctx).await?;
     let db = state.db.clone();
     let id = user.id;

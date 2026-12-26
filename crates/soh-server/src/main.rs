@@ -114,13 +114,26 @@ async fn verify_connections() -> Result<(), String> {
 }
 
 async fn run() -> Result<(), String> {
+    let demo = std::env::var("SOH_DEMO_MODE").ok().is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    });
     let config_path = std::env::var("SOH_CONFIG")
         .or_else(|_| std::env::var("STORIESONHAND_CONFIG"))
         .unwrap_or_else(|_| DEFAULT_CONFIG.to_string());
     if !std::path::Path::new(&config_path).is_file() {
-        bootstrap_first_run(&config_path)?;
+        if demo {
+            bootstrap_demo_first_run(&config_path)?;
+        } else {
+            bootstrap_first_run(&config_path)?;
+        }
     }
-    let config = Config::load(&config_path).map_err(|e| e.to_string())?;
+    let mut config = Config::load(&config_path).map_err(|e| e.to_string())?;
+    if demo && config.raw.get("demo").and_then(serde_json::Value::as_bool) != Some(true) {
+        return Err("SOH_DEMO_MODE requires a dedicated settings file marked demo=true; personal settings are refused".into());
+    }
     let assets_dir = std::env::var("SOH_ASSETS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -138,11 +151,16 @@ async fn run() -> Result<(), String> {
         ));
     }
 
-    let setup_required = config
-        .raw
-        .get("setup_required")
-        .and_then(serde_json::Value::as_bool)
-        == Some(true);
+    let setup_required = demo
+        || config
+            .raw
+            .get("setup_required")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+    if demo {
+        config.raw["demo"] = serde_json::json!(true);
+        config.raw["setup_required"] = serde_json::json!(false);
+    }
     let db_path = config.database_path();
     if !db_path.is_file() && !setup_required {
         return Err(format!(
@@ -155,10 +173,19 @@ async fn run() -> Result<(), String> {
     if version == 0 && setup_required {
         version = db
             .write(|conn| {
+                if demo {
+                    let owner = config
+                        .raw
+                        .get("owner")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({}));
+                    soh_core::accounts::ensure_schema(conn, &owner)
+                        .map_err(|error| soh_core::Error::Invalid(error.message().to_string()))?;
+                }
                 soh_core::schema::initialize_full(conn).map_err(soh_core::Error::from)
             })
             .map_err(|e| e.to_string())?;
-        tracing::info!(schema_version = version, "initialized fresh database for first-run setup");
+        tracing::info!(schema_version = version, demo, "initialized fresh database");
     }
     if version == 0 {
         return Err(format!(
@@ -203,6 +230,10 @@ async fn run() -> Result<(), String> {
             tracing::info!(problems = retired, "retired legacy Python-era problems");
         }
     }
+    if demo {
+        soh_server::app::seed_demo_data(&db)
+            .map_err(|error| format!("cannot seed isolated demo data: {error}"))?;
+    }
     tracing::info!(
         public_url = %config.public_url,
         health_mode = config.health_mode(),
@@ -222,12 +253,26 @@ async fn run() -> Result<(), String> {
     {
         worker_config.raw = settings.raw_config();
     }
-    let workers = soh_server::workers::Supervisor::start_from_env_with_reader(
-        std::sync::Arc::new(worker_config),
-        state.db.clone(),
-        state.reader_transport.clone(),
-    )
-    .await
+    let workers = if demo {
+        let options = soh_server::workers::WorkerOptions {
+            enabled: false,
+            ..soh_server::workers::WorkerOptions::from_env()
+        };
+        soh_server::workers::Supervisor::start_with_reader(
+            std::sync::Arc::new(worker_config),
+            state.db.clone(),
+            options,
+            Some(state.reader_transport.clone()),
+        )
+        .await
+    } else {
+        soh_server::workers::Supervisor::start_from_env_with_reader(
+            std::sync::Arc::new(worker_config),
+            state.db.clone(),
+            state.reader_transport.clone(),
+        )
+        .await
+    }
     .map_err(|e| format!("cannot start background workers: {e}"))?;
     spawn_memory_logger();
     let application: Router = router(state.clone());
@@ -267,6 +312,69 @@ fn spawn_memory_logger() {
             log();
         }
     });
+}
+
+/// Create a dedicated, synthetic-only settings file for the isolated preview.
+/// It refuses to reuse an existing data directory or database.
+fn bootstrap_demo_first_run(config_path: &str) -> Result<(), String> {
+    let data_dir = std::env::var("SOH_DATA_DIR")
+        .or_else(|_| std::env::var("STORIESONHAND_DATA_DIR"))
+        .unwrap_or_else(|_| "/data".to_string());
+    let data_dir_path = PathBuf::from(&data_dir);
+    if data_dir_path.join("settings.json").is_file()
+        || data_dir_path.join("gather.sqlite3").is_file()
+    {
+        return Err(format!(
+            "{} already contains application state; choose a new isolated SOH_DATA_DIR for the demo",
+            data_dir_path.display()
+        ));
+    }
+    std::fs::create_dir_all(&data_dir_path).map_err(|e| {
+        format!(
+            "cannot create demo data directory {}: {e}",
+            data_dir_path.display()
+        )
+    })?;
+    let public_url = std::env::var("SOH_PUBLIC_URL")
+        .or_else(|_| std::env::var("STORIESONHAND_PUBLIC_URL"))
+        .unwrap_or_else(|_| "http://localhost:18187".to_string());
+    let public_url = public_url.trim().trim_end_matches('/').to_string();
+    let parsed = url::Url::parse(&public_url)
+        .map_err(|_| "SOH_PUBLIC_URL must be a valid http(s) URL".to_string())?;
+    let local = parsed.scheme() == "http"
+        && matches!(
+            parsed.host_str(),
+            Some("localhost" | "127.0.0.1")
+        );
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || (parsed.scheme() != "https" && !local)
+    {
+        return Err("SOH_PUBLIC_URL must use HTTPS, or HTTP on localhost only".to_string());
+    }
+    let settings = serde_json::json!({
+        "public_url": public_url,
+        "data_dir": data_dir,
+        "session_secret": soh_core::auth::url_token(48),
+        "owner": {"username": "demo", "display_name": "Demo Visitor", "password_hash": "demo$only"},
+        "demo": true,
+        "setup_required": false,
+        "media_providers": {},
+        "user_directory": {},
+        "services": {},
+        "download_clients": {},
+        "planned_folders": [],
+        "engine": {"configured": false},
+        "library_inventory": {"enabled": false, "path_mappings": {}, "reading_roots": [], "interval_seconds": 600}
+    });
+    soh_core::web_core_misc::write_bootstrap_config(std::path::Path::new(config_path), &settings)
+        .map_err(|e| format!("cannot create isolated demo configuration at {config_path}: {e}"))?;
+    tracing::info!(config = %config_path, data_dir = %data_dir, "isolated demo configuration created");
+    Ok(())
 }
 
 /// Create the pre-configuration settings file and one-time setup code for a
