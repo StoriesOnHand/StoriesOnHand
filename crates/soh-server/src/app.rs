@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use percent_encoding::percent_decode_str;
+use rusqlite::params;
 use serde_json::{Map, Value, json};
 use soh_core::Db;
 use soh_core::config::{Config, hostname_only};
@@ -37,6 +38,67 @@ impl SessionCtx {
     pub fn str_value(&self, key: &str) -> Option<&str> {
         self.data.get(key).and_then(Value::as_str)
     }
+}
+
+/// Demo mode is deliberately opt-in and stored only in the dedicated demo
+/// settings document. It never enables a session for a normal installation.
+pub fn demo_enabled(state: &AppState) -> bool {
+    state
+        .config
+        .raw
+        .get("demo")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The session shape consumed by the live frontend. The synthetic administrator
+/// is used only for read routes; the guard rejects every mutating method before
+/// this identity can reach a handler.
+pub fn demo_session(state: &AppState) -> Value {
+    let capabilities = soh_core::auth::CAPABILITIES
+        .iter()
+        .map(|(name, _)| {
+            (
+                ((*name).to_string()),
+                json!(matches!(*name, "requests.view" | "issues.view")),
+            )
+        })
+        .collect::<Map<String, Value>>();
+    let kinds = soh_core::catalog::ALL_KINDS
+        .iter()
+        .map(|kind| json!(kind))
+        .collect::<Vec<Value>>();
+    json!({
+        "user": {
+            "id": 1,
+            "name": "Demo Visitor",
+            "username": "demo",
+            "admin": false,
+            "capabilities": capabilities,
+        },
+        "providers": [],
+        "csrf": "demo-no-mutations",
+        "demo": true,
+        "testing": false,
+        "downloadsEnabled": false,
+        "setupRequired": false,
+        "sharedLibrary": false,
+        "readingLibraries": soh_core::auth::public_readers(&state.config),
+        "nativeReadingSources": [],
+        "contentPolicy": {
+            "age": Value::Null,
+            "allowedKinds": kinds,
+            "movieRating": Value::Null,
+            "tvRating": Value::Null,
+            "matureSources": false,
+        },
+        "visibleMediaKinds": kinds,
+        "instance": soh_core::auth::instance_public(&state.config),
+        "authMethods": {
+            "singleSignOn": false,
+            "reverseProxy": false,
+        },
+    })
 }
 
 pub struct AppState {
@@ -2005,6 +2067,66 @@ pub fn json_error(status: StatusCode, message: &str) -> Response {
         .unwrap()
 }
 
+/// Idempotent synthetic catalog used only by the dedicated demo bootstrap.
+/// No personal rows, connected accounts, or external media are copied.
+pub fn seed_demo_data(db: &Db) -> Result<(), String> {
+    db.write(|conn| {
+        conn.execute(
+            "INSERT OR IGNORE INTO engine_setting(key,value) VALUES('visible-media-types',?)",
+            [json!(soh_core::catalog::ALL_KINDS).to_string()],
+        )?;
+        let rows = [
+            (9001, "movie", "Demo Movie"),
+            (9002, "tv", "Demo Series"),
+            (9003, "book", "Demo Book"),
+            (9004, "comic", "Demo Comic"),
+        ];
+        for (id, kind, title) in rows {
+            let metadata = json!({
+                "kind": kind,
+                "title": title,
+                "ref": format!("fixture:{kind}:{id}"),
+                "provider": "fixture",
+                "providerId": id.to_string(),
+                "overview": "Synthetic preview data. No personal or live catalog information is used.",
+            });
+            conn.execute(
+                "INSERT OR IGNORE INTO catalog(id,kind,title,provider,provider_id,metadata) VALUES(?,?,?,?,?,?)",
+                params![id, kind, title, "fixture", id.to_string(), metadata.to_string()],
+            )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO request(id,owner_id,catalog_id,created_at) VALUES(?,1,?,?)",
+                params![id, id, "2026-01-01T00:00:00Z"],
+            )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,progress,imported,updated,detached,scope_key,language_key) VALUES(?,?,?,'title','title','available','Synthetic sample',1.0,NULL,?,0,'','')",
+                params![id, id, id, "2026-01-01T00:00:00Z"],
+            )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO job_subscription(request_id,job_id) VALUES(?,?)",
+                params![id, id],
+            )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO inventory_item(source,identity,payload) VALUES('demo',?,?)",
+                params![id.to_string(), json!({"refs":[format!("fixture:{kind}:{id}")],"paths":[]}).to_string()],
+            )?;
+        }
+        for (id, name, path, kind) in [
+            (9001, "Movies", "/demo/movies", "movie"),
+            (9002, "TV Shows", "/demo/tv", "tv"),
+            (9003, "Books", "/demo/books", "book"),
+            (9004, "Comics", "/demo/comics", "comic"),
+        ] {
+            conn.execute(
+                "INSERT OR IGNORE INTO library_folder(id,name,path,kind) VALUES(?,?,?,?)",
+                params![id, name, path, kind],
+            )?;
+        }
+        Ok(())
+    })
+    .map_err(|error| error.to_string())
+}
+
 /// Request guard: trusted host, alias redirect, session parse, Origin + CSRF
 /// + JSON body enforcement for mutating requests.
 async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: Next) -> Response {
@@ -2092,18 +2214,52 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         }
     }
 
-    // Parse the Flask-compatible session cookie.
+    let demo = demo_enabled(&state);
+    if demo
+        && (request.headers().contains_key("x-api-key")
+            || request.headers().contains_key("apikey")
+            || request.uri().query().is_some_and(|query| {
+                query.contains("apikey=") || query.contains("api_key=")
+            }))
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "API keys are disabled in the read-only demo.",
+        );
+    }
+    if demo
+        && request.method() != Method::GET
+        && request.method() != Method::HEAD
+        && request.method() != Method::OPTIONS
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "This is a read-only demo. Changes are disabled.",
+        );
+    }
+
+    // Parse the Flask-compatible session cookie. Demo mode deliberately ignores
+    // any cookie presented by a browser or another installation.
     let mut ctx = SessionCtx::default();
-    let raw_cookie = request
-        .headers()
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|cookies| parse_cookie(cookies, COOKIE_NAME));
+    let raw_cookie = if demo {
+        None
+    } else {
+        request
+            .headers()
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|cookies| parse_cookie(cookies, COOKIE_NAME))
+    };
     if let Some(raw) = raw_cookie {
         match state.codec.decode(&raw, now_unix()) {
             Some(data) => ctx.data = data,
             None => ctx.invalid_cookie = true,
         }
+    }
+    if demo {
+        ctx.data.insert("user_id".into(), json!(1));
+        ctx.data.insert("csrf".into(), json!("demo-no-mutations"));
+        ctx.data.insert("demo".into(), json!(true));
     }
 
     // API key authentication: `X-Api-Key: soh_...` or `?apikey=soh_...`.

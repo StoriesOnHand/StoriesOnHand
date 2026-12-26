@@ -11,6 +11,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY assets ./assets
+COPY docs/openapi.json ./docs/openapi.json
 RUN cargo build --release --locked -p soh-server
 
 FROM debian:trixie-slim AS runtime
