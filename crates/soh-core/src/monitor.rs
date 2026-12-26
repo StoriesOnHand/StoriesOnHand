@@ -236,9 +236,10 @@ pub fn filter_units(
             }
         }
         "missing" | "existing" => {
+            let local = crate::inventory::local_episodes(conn, catalog_id, item);
             for (season, episode) in planned {
                 let key = format!("s{season:02}e{episode:02}");
-                let available = unit_available(conn, catalog_id, &key)?;
+                let available = local.contains(&(*season, *episode)) || unit_available(conn, catalog_id, &key)?;
                 if (policy == "missing" && !available) || (policy == "existing" && available) {
                     out.push((*season, *episode));
                 }

@@ -224,7 +224,18 @@ pub async fn calendar(
     let unmonitored = params.get("unmonitored").map(|value| matches!(value.as_str(), "true" | "1" | "yes")).unwrap_or(false);
     let include_series = params.get("includeSeries").map(|value| matches!(value.as_str(), "true" | "1" | "yes")).unwrap_or(false);
     match state.db.read() {
-        Ok(conn) => Json(soh_core::arr_v3::calendar(&conn, &start, &end, unmonitored, include_series)).into_response(),
+        Ok(conn) => {
+            // The shared endpoint stays mixed unless a client selects a media family.
+            let mut calendar = soh_core::arr_v3::calendar(&conn, &start, &end, unmonitored, include_series);
+            if let Some(rows) = calendar.as_array_mut() {
+                match params.get("type").map(String::as_str) {
+                    Some("sonarr" | "tv") => rows.retain(|row| row.get("seriesId").is_some()),
+                    Some("radarr" | "movie") => rows.retain(|row| row.get("calendarReleaseType").is_some()),
+                    _ => {}
+                }
+            }
+            Json(calendar).into_response()
+        }
         Err(_) => internal(),
     }
 }

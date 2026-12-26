@@ -44,6 +44,9 @@ fn harness() -> Harness {
           INSERT INTO catalog VALUES(11,'manga','anilist','11','Solanin','{\"kind\":\"manga\",\"provider\":\"anilist\",\"providerId\":\"11\",\"ref\":\"anilist:manga:11\",\"title\":\"Solanin\",\"rating\":8.4}');
           INSERT INTO catalog VALUES(12,'manhwa','anilist','12','Solo Leveling','{\"kind\":\"manhwa\",\"provider\":\"anilist\",\"providerId\":\"12\",\"ref\":\"anilist:manhwa:12\",\"title\":\"Solo Leveling\",\"aliases\":[\"Na Honjaman Level Up\"],\"rating\":8.7}');
           INSERT INTO catalog VALUES(13,'webtoon','suwayomi','13','Tower of God','{\"kind\":\"webtoon\",\"provider\":\"suwayomi\",\"providerId\":\"13\",\"ref\":\"suwayomi:webtoon:13\",\"title\":\"Tower of God\"}');
+          CREATE TABLE inventory_item(payload TEXT);
+          INSERT INTO inventory_item VALUES('{\"paths\":[\"/library/Solanin.cbz\"],\"refs\":[\"anilist:manga:11\"]}');
+          INSERT INTO request VALUES(21,1,12,'2026-01-01T00:00:00Z','standard','any');
           INSERT INTO request VALUES(20,1,10,'2026-01-01T00:00:00Z','standard','any');")?;
         conn.execute("INSERT INTO owner_session VALUES(?,?,?)", rusqlite::params![owner_token_hash(TOKEN), now_secs(), now_secs()])?;
         Ok(())
@@ -163,12 +166,15 @@ async fn illustrated_reading_discover_and_search_load_local_catalog() {
         assert_eq!(status, StatusCode::OK, "{kind}: {body}");
         assert_eq!(body["items"][0]["title"], title, "{kind}: {body}");
         assert!(body["items"][0]["catalogId"].is_i64(), "{kind}: {body}");
+        assert_eq!(body["items"][0]["inLibrary"], kind == "manga", "{kind}: {body}");
+        assert_eq!(body["items"][0]["requestedGlobally"], kind == "manhwa", "{kind}: {body}");
     }
     let (status, body) = h
         .request("GET", "/api/charts?kind=manga&region=world", Body::empty())
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"][0]["title"], "Solanin", "{body}");
+    assert_eq!(body["items"][0]["availability"], "available");
 
     let (status, body) = h
         .request("GET", "/api/explore/options?kind=movie&region=US", Body::empty())

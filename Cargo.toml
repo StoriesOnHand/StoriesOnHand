@@ -9,7 +9,7 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 thiserror = "2"
 tracing = "0.1"
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }

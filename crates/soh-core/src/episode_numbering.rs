@@ -68,7 +68,9 @@ pub fn apply(db: &Connection, catalog_id: i64, unit: &Value) -> Result<Value, St
         if let Some(raw) = raw {
             let mapping: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
             let canonical = value.get("episodeId");
-            if canonical.is_none() || canonical == mapping.get("canonicalId") {
+            if mapping.get("canonicalId").is_some_and(|id| !id.is_null())
+                && (canonical.is_none() || canonical == mapping.get("canonicalId"))
+            {
                 value.insert("episodeId".into(), mapping["canonicalId"].clone());
                 if mapping
                     .get("scene")
