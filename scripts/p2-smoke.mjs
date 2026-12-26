@@ -61,6 +61,28 @@ try {
   });
   for (const [width, height] of [[1440, 780], [761, 420], [760, 420], [390, 740], [320, 420]]) {
     await page.setViewportSize({ width, height });
+    await check(`poster ownership ${width}`, () => {
+      const fixture = document.createElement('div');
+      fixture.style.cssText = 'position:fixed;top:0;left:0;width:108px;z-index:5000';
+      document.body.append(fixture);
+      const checks = [];
+      try {
+        for (const [id, availability, label] of [[9101,'available','In library'], [9102,'partial','Partly in library'], [9103,'missing','']]) {
+          fixture.innerHTML = window.card({catalogId:id, title:'Example', kind:'tv', inLibrary:!!label, availability, requestedGlobally:true});
+          const poster = fixture.querySelector('.poster');
+          const badge = poster.querySelector('.poster-ownership');
+          if (!label || !badge) { checks.push(!label && !badge); continue; }
+          const b = badge.getBoundingClientRect(), box = poster.getBoundingClientRect();
+          checks.push(badge.innerText.trim() === label && b.width > 0 && b.height > 0 &&
+            b.left >= box.left && b.right <= box.right && b.top >= box.top && b.bottom <= box.bottom &&
+            badge.scrollWidth <= badge.clientWidth && !fixture.querySelector('.hx-tile-request'));
+        }
+        return [checks.every(Boolean), checks];
+      } finally {
+        fixture.remove();
+        for (const id of [9101,9102,9103]) state.cards.delete(id);
+      }
+    });
     await check(`request dialog ${width}`, async () => {
       const saved = api;
       const dialog = $("#detail-dialog");

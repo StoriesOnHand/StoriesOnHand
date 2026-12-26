@@ -153,6 +153,16 @@ body.cine .media-card:hover .poster,body.cine .media-card:focus-visible .poster{
 body.cine .media-card .media-kind{background:#090a0fb3;border:1px solid #ffffff1a;backdrop-filter:blur(10px);border-radius:999px;font-size:9px;letter-spacing:.12em;top:auto;bottom:10px;left:10px}
 .cine-card-status{display:block;min-block-size:25px;margin-block:4px 2px}
 .cine-card-status:empty{display:none}
+.media-card .poster > .poster-ownership {
+  position: absolute; z-index: 3; inset: 6px auto auto 6px;
+  max-width: calc(100% - 12px); box-sizing: border-box;
+  padding: 4px 7px; border-radius: 7px; border: 1px solid #428c76;
+  background: #0b332a; color: #c8ffe3; font: 700 12px/1.25 system-ui, sans-serif;
+  text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none;
+}
+.media-card .poster > .poster-ownership.partial {
+  background: #112f49; color: #d0f1ff; border-color: #5085a6;
+}
 .cine-card-status .cine-pill{
   max-width:100%;min-height:24px;padding:3px 7px;gap:5px;
   color:var(--card-status-text,#e1e4fc);background:var(--card-status-bg,#252b47);
