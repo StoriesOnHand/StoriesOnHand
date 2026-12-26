@@ -90,6 +90,40 @@ fn audiobook_edition_matches(entry: &Value, wanted: &Map<String, Value>) -> bool
     !matches!(wanted.get("production").and_then(Value::as_str), Some(value) if !value.is_empty() && value != "any")
 }
 
+pub(crate) type EpisodeIndex = std::collections::HashMap<String, HashSet<(i64, i64)>>;
+
+pub(crate) fn index_episodes(index: &mut EpisodeIndex, entry: &Value) {
+    let Some(paths) = entry["paths"].as_array() else { return };
+    for reference in entry["refs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let Some((series, key)) = reference.rsplit_once(':') else { continue };
+        let Some((s, e)) = key.strip_prefix('s').and_then(|v| v.split_once('e')) else { continue };
+        let (Ok(s), Ok(e)) = (s.parse::<i64>(), e.parse::<i64>()) else { continue };
+        if s >= 0 && e > 0 && !series.is_empty() && paths.iter().filter_map(Value::as_str)
+            .any(|path| std::path::Path::new(path).is_absolute() && !path_is_recycled(path) && std::path::Path::new(path).is_file()) {
+            index.entry(series.to_owned()).or_default().insert((s, e));
+        }
+    }
+}
+
+pub(crate) fn local_episodes(conn: &Connection, catalog_id: i64, item: &Value) -> HashSet<(i64, i64)> {
+    let reference = item["ref"].as_str().filter(|r| !r.is_empty()).map(str::to_owned).or_else(|| {
+        conn.query_row("SELECT provider || ':' || kind || ':' || provider_id FROM catalog WHERE id=?",
+            [catalog_id], |r| r.get::<_, String>(0)).ok()
+    });
+    let Some(reference) = reference else { return HashSet::new() };
+    let mut index = EpisodeIndex::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT payload FROM inventory_item WHERE instr(payload, ?) > 0") {
+        if let Ok(rows) = stmt.query_map([format!("{reference}:s")], |r| r.get::<_, String>(0)) {
+            for raw in rows.flatten() {
+                if let Ok(entry) = serde_json::from_str(&raw) {
+                    index_episodes(&mut index, &entry);
+                }
+            }
+        }
+    }
+    index.remove(&reference).unwrap_or_default()
+}
+
 impl<'a> Inventory<'a> {
     pub fn new(db: &'a Connection) -> Result<Self, String> {
         db.execute_batch(SCHEMA).map_err(internal)?;

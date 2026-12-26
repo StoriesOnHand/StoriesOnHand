@@ -73,9 +73,15 @@ fn job_season_episode(key: &str, unit: &Value) -> Option<(i64, i64)> {
 
 fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Value> {
     let rows = jobs(conn, catalog_id);
-    let mut available: HashSet<(i64, i64)> = HashSet::new();
+    let mut available = crate::inventory::local_episodes(conn, catalog_id, item);
+    let mut queued = HashSet::new();
     for (key, unit, state) in &rows {
-        if state == "available" || state == "importing" {
+        if state == "queued" {
+            if let Some(pair) = job_season_episode(key, unit) {
+                queued.insert(pair);
+            }
+        }
+        if state == "available" {
             if let Some(pair) = job_season_episode(key, unit) {
                 available.insert(pair);
             }
@@ -84,8 +90,7 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
     let monitored = crate::monitor::get(conn, catalog_id)
         .ok()
         .flatten()
-        .map(|(policy, _)| policy != "none")
-        .unwrap_or(true);
+        .is_some_and(|(policy, _)| policy != "none");
     let episodes = item
         .get("episodes")
         .and_then(Value::as_array)
@@ -154,7 +159,8 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
             .get("episodeCount")
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        let ready = available.iter().filter(|(s, _)| *s == season).count() as i64;
+        let ready = available.iter().filter(|(s, e)| *s == season && *e > 0 && (listed <= 0 || *e <= listed)).count() as i64;
+        let pending = queued.difference(&available).filter(|(s, e)| *s == season && *e > 0 && (listed <= 0 || *e <= listed)).count();
         let total = listed.max(ready);
         let missing = (total - ready).max(0);
         let name = row
@@ -174,7 +180,8 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
             "episodeCount": total,
             "availableEpisodes": ready,
             "missingEpisodes": missing,
-            "monitored": if season == 0 { ready > 0 } else { monitored },
+            "monitored": monitored && season != 0,
+            "queuedEpisodes": pending,
             "status": if total > 0 && missing == 0 { "complete" } else if ready > 0 { "partial" } else if total == 0 { "unknown" } else { "missing" },
         }));
     }

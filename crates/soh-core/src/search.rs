@@ -396,7 +396,7 @@ pub fn local_search(
             object.insert("releaseDate".into(), json!(release_date));
         }
         let reference = object.get("ref").and_then(Value::as_str).unwrap_or("").to_string();
-        let availability = library_status(&reference, &library_refs, available_jobs.get(&id));
+        let availability = library_status(&reference, &library_refs, available_jobs.get(&id), object.get("seasonList"));
         object.insert("inLibrary".into(), json!(availability != "missing"));
         object.insert("availability".into(), json!(availability));
         object.insert("requestedGlobally".into(), json!(requested.contains(&id)));
@@ -459,42 +459,42 @@ fn available_job_set(conn: &Connection, ids: &[i64]) -> HashMap<i64, &'static st
     statuses
 }
 
-fn library_status(reference: &str, refs: &HashSet<String>, jobs: Option<&&'static str>) -> &'static str {
-    if let Some(status) = jobs {
-        return status;
+fn library_status(reference: &str, refs: &(HashSet<String>, crate::inventory::EpisodeIndex), jobs: Option<&&'static str>, seasons: Option<&Value>) -> &'static str {
+    if let Some(owned) = refs.1.get(reference) {
+        let mut known = false;
+        let mut complete = true;
+        let mut any = false;
+        for row in seasons.and_then(Value::as_array).into_iter().flatten() {
+            let Some(s) = row["number"].as_i64().or_else(|| row["seasonNumber"].as_i64()).or_else(|| row["season"].as_i64()) else { continue };
+            if s <= 0 { continue; }
+            let n = row["episodeCount"].as_i64().unwrap_or(0);
+            if n <= 0 { complete = false; continue; }
+            known = true;
+            let count = owned.iter().filter(|(season, ep)| *season == s && *ep <= n).count() as i64;
+            any |= count > 0;
+            complete &= count == n;
+        }
+        if !known || any { return if known && complete { "available" } else { "partial" }; }
     }
-    let series = reference.split(':').take(3).collect::<Vec<_>>().join(":");
-    if refs.contains(&series) { "available" } else { "missing" }
+    jobs.copied().unwrap_or_else(|| if refs.0.contains(reference) { "available" } else { "missing" })
 }
 
-fn library_refs(conn: &Connection) -> HashSet<String> {
+fn library_refs(conn: &Connection) -> (HashSet<String>, crate::inventory::EpisodeIndex) {
     let mut refs = HashSet::new();
-    if !table_exists(conn, "inventory_item") {
-        return refs;
-    }
-    let Ok(mut stmt) = conn.prepare("SELECT payload FROM inventory_item") else {
-        return refs;
-    };
-    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
-        return refs;
-    };
-    for payload in rows.flatten() {
-        let Ok(entry) = serde_json::from_str::<Value>(&payload) else { continue };
-        let Some(paths) = entry.get("paths").and_then(Value::as_array) else { continue };
-        if paths.is_empty() {
-            continue;
-        }
-        if let Some(list) = entry.get("refs").and_then(Value::as_array) {
-            for reference in list.iter().filter_map(Value::as_str) {
-                // Episode refs ("tmdb:tv:7:s01e02") roll up to the series ref.
-                let mut parts = reference.split(':');
-                if let (Some(provider), Some(kind), Some(id)) = (parts.next(), parts.next(), parts.next()) {
-                    refs.insert(format!("{provider}:{kind}:{id}"));
+    let mut episodes = crate::inventory::EpisodeIndex::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT payload FROM inventory_item") {
+        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+            for raw in rows.flatten() {
+                let Ok(entry) = serde_json::from_str::<Value>(&raw) else { continue };
+                if !entry["paths"].as_array().is_some_and(|v| !v.is_empty()) { continue; }
+                crate::inventory::index_episodes(&mut episodes, &entry);
+                for reference in entry["refs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if reference.split(':').count() == 3 { refs.insert(reference.to_owned()); }
                 }
             }
         }
     }
-    refs
+    (refs, episodes)
 }
 
 /// Keep only items that pass the availability filter. Used by the route for
@@ -536,7 +536,7 @@ pub fn annotate_items(conn: &Connection, items: &mut [Value]) {
         let Some(object) = item.as_object_mut() else { continue };
         let id = object.get("catalogId").and_then(Value::as_i64).unwrap_or(0);
         let reference = object.get("ref").and_then(Value::as_str).unwrap_or("").to_string();
-        let availability = library_status(&reference, &library_refs, available_jobs.get(&id));
+        let availability = library_status(&reference, &library_refs, available_jobs.get(&id), object.get("seasonList"));
         object.insert("inLibrary".into(), json!(availability != "missing"));
         object.insert("availability".into(), json!(availability));
         object.insert("requestedGlobally".into(), json!(requested.contains(&id)));
