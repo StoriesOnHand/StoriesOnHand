@@ -249,11 +249,14 @@ fn mediainfo_manual_import_broken_and_slow_probe_is_bounded() {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _tool = ProbeEnv::set("SOH_FFPROBE", script.as_os_str());
         let _timeout = timeout_ms.map(|value| ProbeEnv::set("SOH_FFPROBE_TIMEOUT_MS", std::ffi::OsStr::new(value)));
+        // Time the configured probe, not the unrelated durable file copy and SQLite commits.
         let started = Instant::now();
-        let paths = manual_import::run(&db, &config, 1, &source).unwrap();
+        let measured = media_probe::probe(&source);
         let elapsed = started.elapsed();
+        let paths = manual_import::run(&db, &config, 1, &source).unwrap();
         let (state, imported) = read_job(&db);
         assert_eq!(state, "available");
+        assert_eq!(imported["metadata"]["notices"][0].as_str(), measured.notice.as_deref());
         (paths, imported, elapsed, dir)
     };
 
@@ -274,5 +277,5 @@ fn mediainfo_manual_import_broken_and_slow_probe_is_bounded() {
     let notice = notices[0].as_str().unwrap();
     assert!(notice.contains("timed out after 250 ms"), "{imported}");
     assert!(elapsed < Duration::from_secs(3), "slow probe was not bounded: {elapsed:?}");
-    eprintln!("slow manual-import probe bounded at {elapsed:?}");
+    eprintln!("slow probe bounded at {elapsed:?}; manual import persisted the same notice");
 }

@@ -18,6 +18,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Install the same media tools used by the runtime image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
       - name: Test the locked Rust workspace
         run: |
           rustup toolchain install stable --profile minimal
