@@ -179,10 +179,7 @@ fn read_body(response: ureq::Response) -> Result<String, String> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(5))
-        .timeout(Duration::from_secs(20))
-        .build()
+    crate::outbound::agent_or_closed(0, Some(Duration::from_secs(20)))
 }
 
 fn two_captcha_method(challenge: &CaptchaChallenge) -> &'static str {

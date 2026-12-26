@@ -886,6 +886,41 @@ fn re_is(pattern: &str, text: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Release group declared on the release row, else parsed from its title
+/// (`[GROUP]` prefix or `-GROUP` suffix), matching the custom-format evaluator.
+pub fn release_group(release: &Value) -> String {
+    if let Some(group) = release
+        .get("releaseGroup")
+        .and_then(Value::as_str)
+        .filter(|g| !g.trim().is_empty())
+    {
+        return group.trim().to_string();
+    }
+    let title = release
+        .get("title")
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+    static EXT: OnceLock<Regex> = OnceLock::new();
+    static BRACKET: OnceLock<Regex> = OnceLock::new();
+    static DASH: OnceLock<Regex> = OnceLock::new();
+    let ext = EXT.get_or_init(|| Regex::new(r"(?i)\.(?:mkv|mp4|avi|m4v)$").unwrap());
+    let stripped = ext.replace(&title, "");
+    let bracket = BRACKET.get_or_init(|| Regex::new(r"^\[([^\]\r\n]{1,80})\]").unwrap());
+    let dash = DASH.get_or_init(|| Regex::new(r"-([A-Za-z0-9][A-Za-z0-9_]{0,79})$").unwrap());
+    if let Ok(Some(c)) = bracket.captures(&stripped) {
+        let m = c.get(1).unwrap();
+        return stripped[m.start()..m.end()].to_string();
+    }
+    if let Ok(Some(c)) = dash.captures(&stripped) {
+        let m = c.get(1).unwrap();
+        return stripped[m.start()..m.end()].to_string();
+    }
+    String::new()
+}
+
 /// Conservative source parsing; unknown quality never satisfies an enabled tier.
 pub fn media_quality(title: &str, application: &str) -> Value {
     let folded = title.to_lowercase();
@@ -1028,27 +1063,7 @@ fn condition(
                 let declared = release.get("edition").and_then(Value::as_str);
                 edition_info(&title, Some(item), declared).1
             }
-            _ => match release.get("releaseGroup").and_then(Value::as_str) {
-                Some(g) => g.to_string(),
-                None => {
-                    static EXT: OnceLock<Regex> = OnceLock::new();
-                    static BRACKET: OnceLock<Regex> = OnceLock::new();
-                    static DASH: OnceLock<Regex> = OnceLock::new();
-                    let ext = EXT.get_or_init(|| Regex::new(r"(?i)\.(?:mkv|mp4|avi|m4v)$").unwrap());
-                    let stripped = ext.replace(&title, "");
-                    let bracket = BRACKET.get_or_init(|| Regex::new(r"^\[([^\]\r\n]{1,80})\]").unwrap());
-                    let dash = DASH.get_or_init(|| Regex::new(r"-([A-Za-z0-9][A-Za-z0-9_]{0,79})$").unwrap());
-                    if let Ok(Some(c)) = bracket.captures(&stripped) {
-                        let m = c.get(1).unwrap();
-                        stripped[m.start()..m.end()].to_string()
-                    } else if let Ok(Some(c)) = dash.captures(&stripped) {
-                        let m = c.get(1).unwrap();
-                        stripped[m.start()..m.end()].to_string()
-                    } else {
-                        String::new()
-                    }
-                }
-            },
+            _ => release_group(release),
         };
         let rx = pattern_value(value)?;
         match rx.is_match(&text) {

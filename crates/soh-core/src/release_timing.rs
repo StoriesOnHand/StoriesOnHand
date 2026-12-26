@@ -285,6 +285,7 @@ pub fn hold(
 }
 
 pub fn wake_waiters(conn: &Connection, reason: Option<&str>, now: Option<f64>) -> Result<(), String> {
+    crate::release_dates::reclassify(conn, &crate::calendar::today_utc())?;
     let (clause, value_str, value_num): (&str, Option<String>, Option<f64>) = match reason {
         Some(r) => ("reason=?", Some(r.to_string()), None),
         None => ("due<=?", None, Some(now.unwrap_or_else(now_epoch))),

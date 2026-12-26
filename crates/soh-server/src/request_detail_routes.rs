@@ -314,9 +314,24 @@ pub async fn start(
             };
             if changed.is_err() { return internal() }
         }
-        Json(json!({"ok":true,"message":"Request queued for a fresh search."})).into_response()
+        search_result(&conn, catalog_id, identity, json!({"ok":true,"message":"Request queued for a fresh search."}))
     })
     .await
+}
+
+fn search_result(conn: &rusqlite::Connection, catalog: i64, request: i64, mut result: Value) -> Response {
+    if soh_core::release_dates::reclassify_catalog(conn, catalog, &soh_core::calendar::today_utc()).is_err() {
+        return internal();
+    }
+    if let Ok(message) = conn.query_row("SELECT j.message FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
+        WHERE s.request_id=? AND j.detached=0 AND j.state='unreleased' AND NOT EXISTS
+        (SELECT 1 FROM acquisition_job a JOIN job_subscription b ON b.job_id=a.id WHERE b.request_id=s.request_id AND a.detached=0 AND a.state='queued') LIMIT 1",
+        [request], |r| r.get::<_,String>(0)) {
+        result["message"] = json!(message);
+        result["status"] = json!("unreleased");
+        result["count"] = json!(0);
+    }
+    Json(result).into_response()
 }
 
 /// `POST /api/requests/{identity}/remediate` — retry, manual search or
@@ -376,7 +391,7 @@ pub async fn remediate(
                     if soh_core::engine::enqueue(&conn, identity, &item, &soh_core::engine::EnqueueOptions::default()).is_err() { return internal() }
                     changed = 1;
                 }
-                Json(json!({"ok":true,"count":changed,"message":"Request queued for another search."})).into_response()
+                search_result(&conn, catalog_id, identity, json!({"ok":true,"count":changed,"message":"Request queued for another search."}))
             }
             "search" => {
                 let mut changed = 0usize;
@@ -387,7 +402,7 @@ pub async fn remediate(
                         changed += 1;
                     }
                 }
-                Json(json!({"ok":true,"count":changed,"message":format!("Manual search queued for {changed} job(s).")})).into_response()
+                search_result(&conn, catalog_id, identity, json!({"ok":true,"count":changed,"message":format!("Manual search queued for {changed} job(s).")}))
             }
             _ => {
                 let mut blocked = 0usize;

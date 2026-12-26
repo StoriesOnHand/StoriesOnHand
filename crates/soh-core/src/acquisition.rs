@@ -115,6 +115,27 @@ fn normalize_title(value: &str) -> String {
     normalize(&stripped)
 }
 
+/// Video codec named by a release title, as a canonical codec label.
+///
+/// Mirrors the codec tokens the upstream title parser accepts, including the
+/// H.266 additions: `.H.266.` / `.H266.` / `.VVC.` (and `x266`) are H.266,
+/// while a bare `h26` is not evidence. `.H.265.` / `.x265.` / `.HEVC.` are
+/// H.265. Order matters: H.266 is checked before H.265 so a title carrying
+/// both is attributed to the newer codec.
+pub fn release_codec(title: &str) -> Option<&'static str> {
+    let name = normalize(title);
+    [
+        ("H.266", r"\b(?:h ?266|x266|vvc)\b"),
+        ("H.265", r"\b(?:h ?265|x265|hevc)\b"),
+        ("H.264", r"\b(?:h ?264|x264|avc)\b"),
+        ("VP9", r"\bvp9\b"),
+        ("AV1", r"\bav1\b"),
+    ]
+    .into_iter()
+    .find(|(_, pattern)| is_re(&re(pattern), &name))
+    .map(|(codec, _)| codec)
+}
+
 fn escape_regex(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
@@ -531,7 +552,7 @@ pub fn assess(release: &Value, item: &Value, unit: &Value, verified_pack_span: O
             if is_re(&re(r"\b(?:webrip|web dl|webdl|bluray|blu ray)\b"), &name) {
                 score += 10.0;
             }
-            if is_re(&re(r"\b(?:x265|h265|hevc)\b"), &name) {
+            if matches!(release_codec(&name), Some("H.265" | "H.266")) {
                 score += 5.0;
             }
             // User-created custom formats score native profiles too.
@@ -903,5 +924,69 @@ mod tests {
         });
         let lenient_result = assess(&release, &lenient, &unit, None);
         assert!(lenient_result["eligible"].as_bool().unwrap(), "{lenient_result}");
+    }
+
+    #[test]
+    fn release_codec_recognises_h266_and_vvc() {
+        assert_eq!(release_codec("Movie.2020.2160p.UHD.BluRay.H.266-GRP"), Some("H.266"));
+        assert_eq!(release_codec("Movie.2020.2160p.UHD.BluRay.H266-GRP"), Some("H.266"));
+        assert_eq!(release_codec("Movie.2020.2160p.UHD.BluRay.VVC-GRP"), Some("H.266"));
+        assert_eq!(release_codec("Movie.2020.2160p.UHD.BluRay.H 266-GRP"), Some("H.266"));
+        // Near-misses and existing codecs are not misread as H.266.
+        assert_eq!(release_codec("Movie.2020.H26.1080p"), None);
+        assert_eq!(release_codec("Movie.2020.H.26.1080p-GRP"), None);
+        assert_eq!(release_codec("Movie.2020.H2660.1080p"), None);
+        assert_eq!(release_codec("Movie.2020.1080p.BluRay.x265-GRP"), Some("H.265"));
+        assert_eq!(release_codec("Movie.2020.1080p.BluRay.HEVC-GRP"), Some("H.265"));
+        assert_eq!(release_codec("Movie.2020.1080p.BluRay.x264-GRP"), Some("H.264"));
+        assert_eq!(release_codec("Dune.2021.1080p.BluRay-GRP"), None);
+    }
+
+    #[test]
+    fn h266_release_scores_like_h265_and_encore_edition_is_assessed() {
+        let item = json!({
+            "kind": "movie", "title": "Dune", "aliases": [], "year": 2021,
+            "_quality": {"preferredResolution": 1080, "allowedResolutions": [1080, 720],
+                          "targetSizeGB": [18, 20], "fallbackTargetSizeGB": [6, 14]}
+        });
+        let unit = json!({});
+        let size = 19 * 1024 * 1024 * 1024_i64;
+        let score = |title: &str| {
+            let release = json!({"title": title, "size": size, "protocol": "torrent", "seeders": 5});
+            let result = assess(&release, &item, &unit, None);
+            assert!(result["eligible"].as_bool().unwrap(), "{result}");
+            result["score"].as_i64().unwrap()
+        };
+        // 100 size fit + 200 preferred resolution + 10 BluRay + 5 H.26x codec.
+        assert_eq!(score("Dune.2021.1080p.BluRay.x265-GRP"), 315);
+        assert_eq!(score("Dune.2021.1080p.BluRay.H.266-GRP"), 315);
+        assert_eq!(score("Dune.2021.1080p.BluRay.H266-GRP"), 315);
+        assert_eq!(score("Dune.2021.1080p.BluRay.VVC-GRP"), 315);
+        // x264 and the h26 near-miss get neither the H.265 nor the H.266 bonus.
+        assert_eq!(score("Dune.2021.1080p.BluRay.x264-GRP"), 310);
+        assert_eq!(score("Dune.2021.1080p.BluRay.H26-GRP"), 310);
+
+        let encore_item = json!({
+            "kind": "movie", "title": "Dune", "aliases": [], "year": 2021,
+            "_requestOptions": {"edition": "encore"},
+            "_quality": {"preferredResolution": 1080, "allowedResolutions": [1080, 720],
+                          "targetSizeGB": [18, 20], "fallbackTargetSizeGB": [6, 14]}
+        });
+        let wanted = assess(
+            &json!({"title": "Dune.2021.Encore.1080p.BluRay.H.266-GRP", "size": size, "protocol": "torrent", "seeders": 5}),
+            &encore_item,
+            &unit,
+            None,
+        );
+        assert!(wanted["identityMatches"].as_bool().unwrap(), "{wanted}");
+        assert!(wanted["eligible"].as_bool().unwrap(), "{wanted}");
+        let plain = assess(
+            &json!({"title": "Dune.2021.1080p.BluRay.H.266-GRP", "size": size, "protocol": "torrent", "seeders": 5}),
+            &encore_item,
+            &unit,
+            None,
+        );
+        assert!(!plain["identityMatches"].as_bool().unwrap(), "{plain}");
+        assert!(plain["reasons"].as_array().unwrap().iter().any(|r| r == "The requested movie edition is not confirmed"));
     }
 }

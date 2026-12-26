@@ -761,7 +761,12 @@ mod tests {
         let options = RequestOptions::new(&db).unwrap();
         let choices = options.choices(10).unwrap();
         assert_eq!(choices["variants"].as_array().unwrap().len(), 2);
-        assert_eq!(choices["editions"].as_array().unwrap().len(), 11);
+        assert_eq!(choices["editions"].as_array().unwrap().len(), crate::video_editions::EDITIONS.len());
+        assert!(choices["editions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == "encore" && e["name"] == "Encore"));
         assert!(choices["profiles"]
             .as_array()
             .unwrap()

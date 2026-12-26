@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::admin_routes::{administrator, json_error, parse_body};
 use crate::app::{AppState, SessionCtx};
@@ -373,31 +373,30 @@ pub async fn cache_clear(
     if let Err(response) = administrator(&state, &ctx).await {
         return response;
     }
-    Json(json!({"ok":true,"message":"Catalog cache cleared. Library files and request history are kept."})).into_response()
-}
-
-pub async fn settings(
-    State(state): State<Arc<AppState>>,
-    Extension(ctx): Extension<SessionCtx>,
-) -> Response {
-    if let Err(response) = administrator(&state, &ctx).await {
-        return response;
-    }
     let db = state.db.clone();
-    let config = state.config.clone();
     blocking(move || {
-        let conn = match db.read() { Ok(conn) => conn, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
-        let delays = soh_core::release_timing::read(&conn).unwrap_or_else(|_| json!({"usenet":0,"torrent":0}));
-        let downloads = soh_core::engine::downloads_enabled(&conn).unwrap_or(false);
-        let shared = config.raw.pointer("/engine/import_mode").and_then(Value::as_str) == Some("shared-library");
-        Json(json!({
-            "testing":false,"sharedLibrary":shared,"downloadsEnabled":downloads,
-            "engineConfigured":config.raw.pointer("/engine/configured").and_then(Value::as_bool).unwrap_or(false),
-            "testDestination":if shared {"Connected libraries"} else {"Stories on Hand test library"},
-            "maxDownloads":2,"existingMedia":if shared {"Preserved; new files only"} else {"Read-only"},
-            "serviceLinks":Map::<String,Value>::new(),"catalogs":{"movies":config.raw.get("tmdb_key").is_some(),"books":true,"illustrated":true},
-            "searchConnector":{"name":"Prowlarr","configured":config.raw.get("indexer_connector").is_some()},
-            "releaseDelays":delays,"profiles":config.raw.get("profile_preferences").cloned().unwrap_or_else(||json!({}))
-        })).into_response()
-    }).await
+        let cleared = db.write(|conn| {
+            let cache = soh_core::web_media::MetadataCache::new(conn)
+                .map_err(|error| soh_core::Error::Invalid(error.to_string()))?;
+            cache
+                .clear()
+                .map_err(|error| soh_core::Error::Invalid(error.to_string()))
+        });
+        match cleared {
+            Ok(cleared) => {
+                let entry = if cleared == 1 { "entry" } else { "entries" };
+                Json(json!({
+                    "ok": true,
+                    "cleared": cleared,
+                    "message": format!("Cleared {cleared} cached catalog {entry}. Library files and request history are kept.")
+                }))
+                .into_response()
+            }
+            Err(_) => json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The catalog cache could not be cleared.",
+            ),
+        }
+    })
+    .await
 }

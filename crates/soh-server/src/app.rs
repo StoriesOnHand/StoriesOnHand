@@ -115,6 +115,8 @@ pub struct AppState {
     pub oidc_flows: tokio::sync::Mutex<std::collections::HashMap<String, crate::oidc_routes::OidcFlow>>,
     pub search_sessions: tokio::sync::Mutex<std::collections::HashMap<String, crate::search_routes::SearchSession>>,
     pub restart_notify: Arc<tokio::sync::Notify>,
+    /// Live-event feed (SignalR analogue for Bazarr library sync, parity row 151).
+    pub library_events: tokio::sync::broadcast::Sender<serde_json::Value>,
     owner_override: std::sync::RwLock<soh_core::config::Owner>,
     setup_required_flag: std::sync::atomic::AtomicBool,
 }
@@ -138,6 +140,9 @@ impl AppState {
         audience_transport: Arc<dyn crate::reader_routes::AudienceTransport>,
     ) -> Arc<AppState> {
         let codec = SessionCodec::new(&config.session_secret);
+        // Apply the stored (and environment-overlaid) transport settings to
+        // every outbound HTTP client before any request is served.
+        soh_core::outbound::install_from_instance(&soh_core::auth::instance_document(&config));
         if !config.owner.username.trim().is_empty() {
             let owner = config
                 .raw
@@ -181,6 +186,7 @@ impl AppState {
             oidc_flows: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             search_sessions: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             restart_notify: Arc::new(tokio::sync::Notify::new()),
+            library_events: tokio::sync::broadcast::channel(64).0,
             owner_override: std::sync::RwLock::new(owner_override),
             setup_required_flag,
         })
@@ -1421,6 +1427,39 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::profilarr_routes::dismiss_change),
         )
         .route(
+            "/api/admin/profilarr/changes/resolve",
+            axum::routing::post(crate::profilarr_routes::resolve_changes),
+        )
+        .route(
+            "/api/admin/profilarr/settings",
+            get(crate::profilarr_routes::get_settings)
+                .put(crate::profilarr_routes::save_settings),
+        )
+        .route(
+            "/api/admin/profilarr/runs",
+            get(crate::profilarr_routes::list_runs),
+        )
+        .route(
+            "/api/admin/profilarr/runs/{identity}/rollback",
+            axum::routing::post(crate::profilarr_routes::rollback_run),
+        )
+        .route(
+            "/api/admin/profilarr/history",
+            get(crate::profilarr_routes::list_history),
+        )
+        .route(
+            "/api/admin/profilarr/diagnostics",
+            get(crate::profilarr_routes::diagnostics),
+        )
+        .route(
+            "/api/admin/profilarr/repair",
+            axum::routing::post(crate::profilarr_routes::repair),
+        )
+        .route(
+            "/api/admin/profilarr/mappings",
+            get(crate::profilarr_routes::mappings),
+        )
+        .route(
             "/api/tags",
             get(crate::tag_routes::list_tags),
         )
@@ -1529,6 +1568,80 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/admin/indexers/test",
             axum::routing::post(crate::native_indexer_routes::test),
         )
+        .route(
+            "/api/admin/indexer-profiles",
+            get(crate::indexer_extra_routes::profiles_list).post(crate::indexer_extra_routes::profile_save),
+        )
+        .route(
+            "/api/admin/indexer-profiles/{name}",
+            axum::routing::delete(crate::indexer_extra_routes::profile_remove),
+        )
+        .route(
+            "/api/admin/indexer-apps",
+            get(crate::indexer_extra_routes::apps_list).post(crate::indexer_extra_routes::app_save),
+        )
+        .route(
+            "/api/admin/indexer-apps/sync",
+            axum::routing::post(crate::indexer_extra_routes::apps_sync),
+        )
+        .route(
+            "/api/admin/indexer-apps/{identity}",
+            axum::routing::delete(crate::indexer_extra_routes::app_remove),
+        )
+        .route(
+            "/api/admin/indexer-apps/{identity}/test",
+            axum::routing::post(crate::indexer_extra_routes::app_test),
+        )
+        .route(
+            "/api/admin/indexer-usage",
+            get(crate::indexer_extra_routes::usage).post(crate::indexer_extra_routes::usage_reset),
+        )
+        .route(
+            "/api/admin/analytics",
+            get(crate::indexer_extra_routes::analytics_get)
+                .post(crate::indexer_extra_routes::analytics_set)
+                .delete(crate::indexer_extra_routes::analytics_reset),
+        )
+        .route(
+            "/api/admin/tvdb-feed",
+            get(crate::indexer_extra_routes::tvdb_get).post(crate::indexer_extra_routes::tvdb_set_key),
+        )
+        .route(
+            "/api/admin/tvdb-feed/sync",
+            axum::routing::post(crate::indexer_extra_routes::tvdb_sync),
+        )
+        .route("/indexers/aggregate/api", get(crate::indexer_extra_routes::newznab_all))
+        .route("/indexers/{identity}/api", get(crate::indexer_extra_routes::newznab_one))
+        .route("/api/v3/system/status", get(crate::arr_v3_routes::system_status))
+        .route("/api/v3/qualityprofile", get(crate::arr_v3_routes::quality_profiles))
+        .route("/api/v3/languageprofile", get(crate::arr_v3_routes::language_profiles))
+        .route("/api/v3/rootfolder", get(crate::arr_v3_routes::root_folders))
+        .route("/api/v3/tag", get(crate::arr_v3_routes::tags))
+        .route("/api/v3/indexer", get(crate::arr_v3_routes::indexers))
+        .route("/api/v3/health", get(crate::arr_v3_routes::health))
+        .route("/api/v3/calendar", get(crate::arr_v3_routes::calendar))
+        .route("/api/v3/movie", get(crate::arr_v3_routes::movies))
+        .route("/api/v3/movie/{identity}", get(crate::arr_v3_routes::movie))
+        .route("/api/v3/series", get(crate::arr_v3_routes::series))
+        .route("/api/v3/series/{identity}", get(crate::arr_v3_routes::series_one))
+        .route("/api/v3/episode", get(crate::arr_v3_routes::episodes))
+        .route("/api/v3/queue", get(crate::arr_v3_routes::queue))
+        .route("/api/v3/history", get(crate::arr_v3_routes::history))
+        .route("/api/v3/importlist/soh", get(crate::arr_v3_routes::import_list))
+        .route("/api/v3/importlist", get(crate::arr_v3_routes::import_list_root))
+        .route("/api/v3/importlist/schema", get(crate::arr_v3_routes::import_list_root))
+        // Live-event feed analogue for Bazarr's library sync (parity row 151).
+        .route(
+            "/signalr/messages/negotiate",
+            axum::routing::post(crate::arr_v3_signalr::negotiate),
+        )
+        .route("/signalr/messages", get(crate::arr_v3_signalr::hub))
+        .route(
+            "/signalr/negotiate",
+            get(crate::arr_v3_signalr::legacy_negotiate).post(crate::arr_v3_signalr::negotiate),
+        )
+        .route("/signalr/connect", get(crate::arr_v3_signalr::legacy_connect))
+        .route("/signalr/start", get(crate::arr_v3_signalr::legacy_start))
         .route(
             "/api/admin/indexers/{identity}",
             axum::routing::delete(crate::native_indexer_routes::remove),
@@ -2280,7 +2393,16 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
                 })
             })
         });
+    let request_path = request.uri().path().to_string();
+    // SignalR endpoints authenticate with an SOH API key inside the handler
+    // (`access_token`, `apikey` or `X-Api-Key`). The negotiate POST is part of
+    // the read-only handshake, so these paths are exempt from CSRF/JSON
+    // mutation enforcement and the read-only-key mutation refusal.
+    let signalr_request = request_path == "/signalr" || request_path.starts_with("/signalr/");
     let mut api_key_scope: Option<String> = None;
+    // Newznab-compatible `/indexers/...` feeds authenticate with their own
+    // indexer key inside the handler; every other path keeps SOH API-key auth.
+    let presented_key = if request_path.starts_with("/indexers/") { None } else { presented_key };
     if let Some(token) = presented_key {
         let db = state.db.clone();
         let verified = tokio::task::spawn_blocking(move || {
@@ -2304,7 +2426,11 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         }
     }
     let key_authenticated = api_key_scope.is_some();
-    if key_authenticated && is_mutating(request.method()) && api_key_scope.as_deref() != Some("admin") {
+    if key_authenticated
+        && is_mutating(request.method())
+        && api_key_scope.as_deref() != Some("admin")
+        && !signalr_request
+    {
         return json_error(
             StatusCode::FORBIDDEN,
             "This API key is read-only.",
@@ -2410,7 +2536,7 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
     {
         return json_error(StatusCode::UNAUTHORIZED, "API key required.");
     }
-    let mut response = if is_mutating(request.method()) && !inbound_webhook {
+    let mut response = if is_mutating(request.method()) && !inbound_webhook && !signalr_request {
         match enforce_mutation(&state, &ctx, &mut request, key_authenticated, local_bypass).await {
             Ok(()) => {
                 request.extensions_mut().insert(ctx.clone());

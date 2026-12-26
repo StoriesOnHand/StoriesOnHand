@@ -69,11 +69,8 @@ pub trait FreeCatalogTransport: Send + Sync {
 pub struct UreqFreeCatalogTransport;
 impl FreeCatalogTransport for UreqFreeCatalogTransport {
     fn get(&self, url: &str) -> Result<HttpResponse, FreeCatalogError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(9))
-            .build();
+        let agent = crate::outbound::agent(0, Some(Duration::from_secs(9)))
+            .map_err(|_| unavailable())?;
         let response = match agent
             .get(url)
             .set("User-Agent", "Stories on Hand/0.1 public-catalog browser")
@@ -135,11 +132,8 @@ pub fn fetch_cover(url: &str) -> Result<(String, Vec<u8>), FreeCatalogError> {
     if !cover_url_allowed(url) {
         return Err(FreeCatalogError::Invalid("Choose a cover.".into()));
     }
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(10))
-        .build();
+    let agent = crate::outbound::agent(0, Some(Duration::from_secs(10)))
+        .map_err(|_| unavailable())?;
     let response = match agent
         .get(url)
         .set("User-Agent", "Stories on Hand/0.1 public-catalog browser")

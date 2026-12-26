@@ -341,6 +341,7 @@ pub async fn resume_acquisition(
                 conn.execute("DELETE FROM media_retirement WHERE ref=?", [reference])?;
             }
             conn.execute("UPDATE acquisition_job SET state='queued',imported=NULL,message='Automatic acquisition resumed by an administrator.' WHERE catalog_id=? AND state='removed' AND detached=0", [identity])?;
+            soh_core::release_dates::reclassify_catalog(conn,identity,&soh_core::calendar::today_utc()).map_err(soh_core::Error::Invalid)?;
             Ok(Some(()))
         });
         match result {

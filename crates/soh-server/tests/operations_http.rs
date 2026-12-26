@@ -41,7 +41,7 @@ fn harness() -> Harness {
              CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL);
              INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);
              INSERT INTO user_content_policy VALUES(1,'{\"age\":null,\"allowedKinds\":[\"movie\",\"tv\",\"anime\",\"book\",\"audiobook\",\"manga\",\"manhwa\",\"comic\",\"webtoon\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}');
-             INSERT INTO catalog VALUES(10,'Example Film','movie','{\"kind\":\"movie\",\"title\":\"Example Film\",\"ref\":\"tmdb:movie:10\",\"year\":2024,\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2024-06-01\"}}}');
+             INSERT INTO catalog VALUES(10,'Example Film','movie','{\"kind\":\"movie\",\"title\":\"Example Film\",\"ref\":\"tmdb:movie:10\",\"year\":2024,\"regionalReleaseDates\":{\"US\":{\"physical\":\"2024-06-01\"}}}');
              INSERT INTO request VALUES(20,1,10);",
         )?;
         soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;

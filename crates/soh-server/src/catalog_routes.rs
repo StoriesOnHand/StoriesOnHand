@@ -58,7 +58,7 @@ pub async fn search(
         let visible = soh_core::auth::visible_media_kinds(&conn)
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let enabled: Vec<&str> = visible.iter().map(String::as_str).collect();
-        let catalog = Catalog::new(tmdb_key);
+        let catalog = Catalog::new(tmdb_key).with_cache(db.clone());
         let mut result = catalog
             .search(&q, &kind_for_blocking, false, Some(&enabled))
             .map_err(|error| {

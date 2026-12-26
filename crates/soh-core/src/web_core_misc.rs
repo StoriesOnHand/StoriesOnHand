@@ -7,7 +7,6 @@ use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -72,11 +71,10 @@ pub trait MediaTransport: Send + Sync {
 pub struct UreqMediaTransport;
 impl MediaTransport for UreqMediaTransport {
     fn request(&self, request: MediaRequest) -> Result<Value, MediaAuthError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(8))
-            .build();
+        let agent = match crate::outbound::agent(0, None) {
+            Ok(agent) => agent,
+            Err(_) => return Err(MediaAuthError::unavailable()),
+        };
         let mut call = match request.method.as_str() {
             "POST" => agent.post(&request.url),
             _ => agent.get(&request.url),

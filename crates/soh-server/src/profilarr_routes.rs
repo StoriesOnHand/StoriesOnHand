@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use soh_core::Error;
 use soh_core::profilarr;
+use soh_core::profilarr_lifecycle;
 
 use crate::admin_routes::{administrator, json_error, parse_body};
 use crate::app::{AppState, SessionCtx};
@@ -365,12 +366,13 @@ pub async fn test_format(
         let format_id = body.get("formatId").and_then(Value::as_i64);
         let application = body.get("application").and_then(Value::as_str).map(str::to_string);
         let release = body.get("release").and_then(Value::as_str).unwrap_or("").to_string();
-        let outcome = db.read().map_err(|_| ()).and_then(|conn| {
-            profilarr::test_format_by_id(&conn, format_id, application.as_deref(), &release).map_err(|_| ())
-        });
-        match outcome {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match profilarr::test_format_by_id(&conn, format_id, application.as_deref(), &release) {
             Ok(result) => Json(result).into_response(),
-            Err(_) => bad("Choose a custom format and a release name to test.".into()),
+            Err(message) => bad(message),
         }
     })
     .await
@@ -499,10 +501,13 @@ pub async fn test_profile(
     }
     let db = state.db.clone();
     blocking(move || {
-        let outcome = db.read().map_err(|_| ()).and_then(|conn| profilarr::simulate(&conn, &body).map_err(|_| ()));
-        match outcome {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match profilarr::simulate(&conn, &body) {
             Ok(result) => Json(result).into_response(),
-            Err(_) => bad("Choose a profile and a release to simulate.".into()),
+            Err(message) => bad(message),
         }
     })
     .await
@@ -520,9 +525,13 @@ pub async fn simulate(
     let body = parse_body(&body);
     let db = state.db.clone();
     blocking(move || {
-        match db.read().map_err(|_| ()).and_then(|conn| profilarr::simulate(&conn, &body).map_err(|_| ())) {
+        let conn = match db.read() {
+            Ok(conn) => conn,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        };
+        match profilarr::simulate(&conn, &body) {
             Ok(result) => Json(result).into_response(),
-            Err(_) => bad("Choose a profile and a release to simulate.".into()),
+            Err(message) => bad(message),
         }
     })
     .await
@@ -602,4 +611,225 @@ pub async fn dismiss_change(
     Path(identity): Path<i64>,
 ) -> Response {
     run_decide(state, ctx, identity, "dismiss").await
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle: repository settings, schedule, history, rollback, diagnostics
+// ---------------------------------------------------------------------------
+
+/// `GET /api/admin/profilarr/settings` — conflict strategy, schedule, repositories.
+pub async fn get_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        match db.write(|conn| {
+            let mut out = profilarr_lifecycle::summary(conn).map_err(Error::Invalid)?;
+            out["conflictStrategies"] = json!(profilarr_lifecycle::STRATEGIES);
+            let changes = profilarr::list_changes(conn, Some("pending")).map_err(Error::Invalid)?;
+            out["pendingChangeCount"] = json!(changes.len());
+            Ok(out)
+        }) {
+            Ok(value) => Json(value).into_response(),
+            Err(Error::Invalid(message)) => bad(message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `PUT /api/admin/profilarr/settings` — conflict strategy and sync schedule.
+pub async fn save_settings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let db = state.db.clone();
+    blocking(move || {
+        let outcome = db.write(|conn| {
+            profilarr_lifecycle::save_settings(conn, &body)
+                .map_err(Error::Invalid)
+                .map(|_| profilarr_lifecycle::summary(conn).map_err(Error::Invalid))
+        });
+        match outcome {
+            Ok(Ok(value)) => Json(value).into_response(),
+            Ok(Err(Error::Invalid(message))) | Err(Error::Invalid(message)) => bad(message),
+            _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/profilarr/runs` — import run history with rollback flags.
+pub async fn list_runs(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    let limit = query_limit(&query);
+    blocking(move || {
+        match db
+            .read()
+            .map_err(|_| ())
+            .and_then(|conn| profilarr_lifecycle::runs(&conn, limit).map_err(|_| ()))
+        {
+            Ok(runs) => Json(json!({"runs": runs})).into_response(),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/profilarr/runs/{identity}/rollback` — revert a completed import.
+pub async fn rollback_run(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Path(identity): Path<i64>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let outcome = db.write(|conn| {
+            profilarr_lifecycle::rollback_import(conn, identity).map_err(Error::Invalid)
+        });
+        match outcome {
+            Ok(value) => Json(value).into_response(),
+            Err(Error::Invalid(message)) => bad(message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/profilarr/history` — entity change history.
+pub async fn list_history(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    let limit = query_limit(&query);
+    let entity_type = query_param(&query, "entityType");
+    blocking(move || {
+        match db.read().map_err(|_| ()).and_then(|conn| {
+            profilarr_lifecycle::history(&conn, limit, entity_type.as_deref()).map_err(|_| ())
+        }) {
+            Ok(history) => Json(json!({"history": history})).into_response(),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/profilarr/diagnostics` — rule, mapping and repository checks.
+pub async fn diagnostics(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let started = std::time::Instant::now();
+        match db
+            .read()
+            .map_err(|_| ())
+            .and_then(|conn| profilarr_lifecycle::diagnostics(&conn).map_err(|_| ()))
+        {
+            Ok(mut report) => {
+                report["elapsedMs"] = json!(started.elapsed().as_millis() as u64);
+                Json(report).into_response()
+            }
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/profilarr/repair` — relink conditions and restore upgrade policies.
+pub async fn repair(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let outcome = db.write(|conn| profilarr_lifecycle::repair(conn).map_err(Error::Invalid));
+        match outcome {
+            Ok(value) => Json(value).into_response(),
+            Err(Error::Invalid(message)) => bad(message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `GET /api/admin/profilarr/mappings` — entity links and quality-name mapping.
+pub async fn mappings(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        match db
+            .read()
+            .map_err(|_| ())
+            .and_then(|conn| profilarr_lifecycle::mappings(&conn).map_err(|_| ()))
+        {
+            Ok(value) => Json(value).into_response(),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
+}
+
+/// `POST /api/admin/profilarr/changes/resolve` — bulk apply or dismiss pending changes.
+pub async fn resolve_changes(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<SessionCtx>,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = administrator(&state, &ctx).await {
+        return response;
+    }
+    let body = parse_body(&body);
+    let action = body.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+    let ids: Option<Vec<i64>> = body.get("ids").and_then(Value::as_array).map(|items| {
+        items.iter().filter_map(Value::as_i64).collect()
+    });
+    let db = state.db.clone();
+    blocking(move || {
+        let outcome = db.write(|conn| {
+            profilarr::resolve_changes(conn, &action, ids.as_deref()).map_err(Error::Invalid)
+        });
+        match outcome {
+            Ok(value) => Json(value).into_response(),
+            Err(Error::Invalid(message)) => bad(message),
+            Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
+        }
+    })
+    .await
 }

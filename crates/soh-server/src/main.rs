@@ -201,7 +201,9 @@ async fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         tracing::info!(schema_version = version, "migrated existing database");
     }
-    if let Ok((refreshed, parked, promoted)) = db.write(|conn| {
+    let (refreshed, parked, promoted) = db.write(|conn| {
+        conn.execute_batch(soh_core::release_dates::SCHEMA)?;
+        soh_core::release_dates::migrate_columns(conn)?;
         let refreshed = soh_core::release_dates::sync_all(conn)
             .map_err(soh_core::Error::Invalid)?;
         let reclass = soh_core::release_dates::reclassify(conn, &soh_core::calendar::today_utc())
@@ -211,7 +213,8 @@ async fn run() -> Result<(), String> {
             reclass.demoted.len(),
             reclass.promoted.len(),
         ))
-    }) {
+    }).map_err(|e| e.to_string())?;
+    {
         tracing::info!(
             release_rows_refreshed = refreshed,
             jobs_parked_unreleased = parked,
@@ -253,26 +256,18 @@ async fn run() -> Result<(), String> {
     {
         worker_config.raw = settings.raw_config();
     }
-    let workers = if demo {
-        let options = soh_server::workers::WorkerOptions {
-            enabled: false,
-            ..soh_server::workers::WorkerOptions::from_env()
-        };
-        soh_server::workers::Supervisor::start_with_reader(
-            std::sync::Arc::new(worker_config),
-            state.db.clone(),
-            options,
-            Some(state.reader_transport.clone()),
-        )
-        .await
-    } else {
-        soh_server::workers::Supervisor::start_from_env_with_reader(
-            std::sync::Arc::new(worker_config),
-            state.db.clone(),
-            state.reader_transport.clone(),
-        )
-        .await
+    let mut worker_options = soh_server::workers::WorkerOptions::from_env();
+    if demo {
+        worker_options.enabled = false;
     }
+    let workers = soh_server::workers::Supervisor::start_with_events(
+        std::sync::Arc::new(worker_config),
+        state.db.clone(),
+        worker_options,
+        Some(state.reader_transport.clone()),
+        Some(state.library_events.clone()),
+    )
+    .await
     .map_err(|e| format!("cannot start background workers: {e}"))?;
     spawn_memory_logger();
     let application: Router = router(state.clone());

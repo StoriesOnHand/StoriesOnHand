@@ -137,8 +137,8 @@ fn fake_prowlarr() -> String {
             let mut buf = [0u8; 4096];
             let _ = stream.read(&mut buf);
             let request = String::from_utf8_lossy(&buf);
-            let (status, body) = if request.starts_with("GET /api/v1/system/status") {
-                ("200 OK", "{\"version\":\"1.20.0\"}")
+            let (status, body) = if request.starts_with("GET /api/v1/indexer/categories") {
+                ("200 OK", "[{\"id\":2000}]")
             } else {
                 ("404 Not Found", "{}")
             };

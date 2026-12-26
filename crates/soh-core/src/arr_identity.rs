@@ -181,14 +181,26 @@ fn remainder_season_re() -> &'static Regex {
     R.get_or_init(|| ci_re(r"(?<![a-z0-9])(?:s|seasons?[ ._-]+)\d{1,3}(?![a-z0-9])"))
 }
 
-/// Python `episode_identity.combined(name)`.
+/// Python `episode_identity.combined(name)`. Single-season ranges only; a
+/// range spanning seasons is returned by [`combined_range`].
 pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
+    let (season, first, end_season, last) = combined_range(name)?;
+    if end_season != season {
+        return None;
+    }
+    Some((season, first, last))
+}
+
+/// Exact release range from a name, including a bounded range whose end
+/// season differs from its start season (`S01E01-S03E10`). Returns
+/// `(start_season, start_episode, end_season, end_episode)`.
+pub fn combined_range(name: &str) -> Option<(i64, i64, i64, i64)> {
     let found = capture_groups(range_re(), name);
     if found.len() != 1 {
         return None;
     }
     let m = &found[0];
-    let (season, first, last) = if let Some(xs) = m.name("x_season") {
+    let (season, first, end_season, last) = if let Some(xs) = m.name("x_season") {
         let season: i64 = name[xs.start()..xs.end()].parse().ok()?;
         let xf = m.name("x_first")?;
         let first: i64 = name[xf.start()..xf.end()].parse().ok()?;
@@ -196,21 +208,16 @@ pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
         let end_season: i64 = name[xe.start()..xe.end()].parse().ok()?;
         let xl = m.name("x_last")?;
         let last: i64 = name[xl.start()..xl.end()].parse().ok()?;
-        if end_season != season {
-            return None;
-        }
-        (season, first, last)
+        (season, first, end_season, last)
     } else {
         let sg = m.name("season")?;
         let season: i64 = name[sg.start()..sg.end()].parse().ok()?;
         let fg = m.name("first")?;
         let first: i64 = name[fg.start()..fg.end()].parse().ok()?;
-        if let Some(es) = m.name("end_season") {
-            let end_season: i64 = name[es.start()..es.end()].parse().ok()?;
-            if end_season != season {
-                return None;
-            }
-        }
+        let end_season: i64 = match m.name("end_season") {
+            Some(es) => name[es.start()..es.end()].parse().ok()?,
+            None => season,
+        };
         let last: i64 = if let Some(last) = m.name("last") {
             name[last.start()..last.end()].parse().ok()?
         } else {
@@ -231,9 +238,23 @@ pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
             }
             *listed.last()?
         };
-        (season, first, last)
+        (season, first, end_season, last)
     };
-    if !(first > 0 && first < last && last <= (first + 299).min(10000)) {
+    if end_season < season {
+        return None;
+    }
+    if end_season == season {
+        if !(first > 0 && first < last && last <= (first + 299).min(10000)) {
+            return None;
+        }
+    } else if !(first > 0
+        && last > 0
+        && end_season - season <= 100
+        && first <= 10000
+        && last <= 10000)
+    {
+        // A multi-season range is bounded by the season span and the
+        // manifest itself (at most 300 verified rows).
         return None;
     }
     let whole = m.get(0).unwrap();
@@ -253,7 +274,7 @@ pub fn combined(name: &str) -> Option<(i64, i64, i64)> {
     {
         return None;
     }
-    Some((season, first, last))
+    Some((season, first, end_season, last))
 }
 
 fn int_of(value: Option<&Value>) -> Option<i64> {
@@ -373,6 +394,7 @@ fn editions_patterns() -> Vec<(&'static str, Regex)> {
         ("ultimate", re(r"\bultimate(?: cut| edition)?\b")),
         ("final", re(r"\bfinal cut\b")),
         ("redux", re(r"\bredux\b")),
+        ("encore", re(r"\bencore\b")),
         ("special", re(r"\bspecial edition\b")),
     ]
 }
@@ -389,6 +411,7 @@ pub fn edition_label(key: &str) -> Option<&'static str> {
         "ultimate" => "Ultimate Edition",
         "final" => "Final Cut",
         "redux" => "Redux",
+        "encore" => "Encore",
         "special" => "Special Edition",
         _ => return None,
     })
@@ -642,6 +665,54 @@ pub fn pack_mapped_range(
     rows
 }
 
+/// Map a release range onto manifest rows. A single-season range maps every
+/// episode in order; a range spanning seasons must cover exactly the
+/// manifest's season scope: every release pair maps one row, every season
+/// from start to end is present, and the release endpoints equal the
+/// manifest's first and last episode. Returns fewer rows than the manifest
+/// (or none) when the range does not cover it.
+pub fn pack_mapped_span(
+    span: (i64, i64, i64, i64),
+    pairs: &[((i64, i64), Vec<Value>)],
+) -> Vec<Value> {
+    let (season, first, end_season, last) = span;
+    if end_season == season {
+        return pack_mapped_range((season, first, last), pairs);
+    }
+    if end_season < season {
+        return vec![];
+    }
+    let total: usize = pairs.iter().map(|(_, rows)| rows.len()).sum();
+    if pairs.is_empty() || pairs.len() != total || pairs.iter().any(|(_, rows)| rows.len() != 1) {
+        return vec![];
+    }
+    for number in season..=end_season {
+        if !pairs.iter().any(|((s, _), _)| *s == number) {
+            return vec![];
+        }
+    }
+    for ((s, e), _) in pairs {
+        if *s < season
+            || *s > end_season
+            || (*s == season && *e < first)
+            || (*s == end_season && *e > last)
+        {
+            return vec![];
+        }
+    }
+    let mut rows: Vec<((i64, i64), Value)> = pairs
+        .iter()
+        .map(|((s, e), list)| ((*s, *e), list[0].clone()))
+        .collect();
+    rows.sort_by_key(|(pair, _)| *pair);
+    let min = rows.first().map(|(pair, _)| *pair).unwrap();
+    let max = rows.last().map(|(pair, _)| *pair).unwrap();
+    if min != (season, first) || max != (end_season, last) {
+        return vec![];
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 /// Python `season_packs.search_range(unit)`.
 pub fn pack_search_range(unit: &Value) -> String {
     let rows = match pack_episodes(unit) {
@@ -677,9 +748,9 @@ pub fn pack_identity(title: &str, unit: &Value) -> bool {
     if m_is(&re(r"\b(?:all seasons|complete series)\b"), &name) {
         return false;
     }
-    if let Some(span) = combined(title) {
+    if let Some(span) = combined_range(title) {
         let pairs = pack_release_pairs(&rows);
-        return pack_mapped_range(span, &pairs).len() == rows.len();
+        return pack_mapped_span(span, &pairs).len() == rows.len();
     }
     let alternate = rows.iter().any(|e| {
         e.get("scene").map(|s| !s.is_null()).unwrap_or(false)
@@ -706,9 +777,12 @@ pub fn pack_identity(title: &str, unit: &Value) -> bool {
             return false;
         }
         for v in first..=last {
-            if !found.contains(&v) {
-                found.push(v);
+            // Two labels naming the same season are an ambiguous range; a
+            // manifest can only be covered by one unambiguous season scope.
+            if found.contains(&v) {
+                return false;
             }
+            found.push(v);
         }
     }
     if !found.is_empty() {
@@ -920,6 +994,15 @@ mod tests {
         let (cuts, text) = edition_info("Blade.Runner.1982.Final.Cut.Remastered", None, None);
         assert_eq!(cuts, vec!["final".to_string()]);
         assert_eq!(text, "Final Cut Remastered");
+        let encore = json!({"title": "Dune", "_requestOptions": {"edition": "encore"}});
+        assert!(edition_matches("Dune.2021.Encore.1080p", &encore, None));
+        assert!(!edition_matches("Dune.2021.1080p", &encore, None));
+        assert_eq!(edition_marker(&encore), " {edition-Encore}");
+        assert!(edition_matches(
+            "Dune.2021.Redux.1080p",
+            &json!({"title": "Dune", "_requestOptions": {"edition": "redux"}}),
+            None
+        ));
     }
 
     #[test]
@@ -933,5 +1016,60 @@ mod tests {
         assert!(!pack_identity("Show Complete Series 1080p", &unit));
         let err = pack_episodes(&json!({"_pack": [{"episode": 1}]})).unwrap_err();
         assert_eq!(err, "Use a bounded verified episode manifest.");
+    }
+
+    fn multi_season_manifest(seasons: &[i64], episodes: i64) -> Value {
+        let mut rows = Vec::new();
+        for season in seasons {
+            for episode in 1..=episodes {
+                rows.push(json!({"season": season, "episode": episode}));
+            }
+        }
+        json!({"season": seasons.first().copied().unwrap_or(1), "_pack": rows})
+    }
+
+    #[test]
+    fn combined_range_accepts_bounded_multi_season_ranges() {
+        assert_eq!(combined_range("Show.S01E01-S03E10.1080p"), Some((1, 1, 3, 10)));
+        assert_eq!(combined_range("Show.1x01-2x02.1080p"), Some((1, 1, 2, 2)));
+        assert_eq!(combined_range("Show.S01E01-E03.1080p"), Some((1, 1, 1, 3)));
+        // Single-season API keeps its conservative contract.
+        assert_eq!(combined("Show.S01E01-S03E10.1080p"), None);
+        assert_eq!(combined("Show.1x01-2x02.1080p"), None);
+        // Reversed, over-long and ambiguous ranges are still refused.
+        assert_eq!(combined_range("Show.S03E01-S01E10.1080p"), None);
+        assert_eq!(combined_range("Show.S01E01-S03E10.S02E05.1080p"), None);
+    }
+
+    #[test]
+    fn multi_season_pack_identity_requires_full_coverage() {
+        let multi = multi_season_manifest(&[1, 2, 3], 10);
+        let single = multi_season_manifest(&[1], 10);
+        // Bounded multi-season manifest: covered ranges match, partial ones do not.
+        assert!(pack_identity("Show.S01-S03.1080p", &multi));
+        assert!(pack_identity("Show.S01E01-S03E10.1080p", &multi));
+        assert!(!pack_identity("Show.S01.1080p", &multi));
+        assert!(!pack_identity("Show.S01-S02.1080p", &multi));
+        assert!(!pack_identity("Show.S02-S03.1080p", &multi));
+        assert!(!pack_identity("Show.S01E01-S03E09.1080p", &multi));
+        assert!(!pack_identity("Show.S01E01-S02E10.1080p", &multi));
+        assert!(!pack_identity("Show.S02E01-S03E10.1080p", &multi));
+        // A range whose end season the manifest does not cover is rejected.
+        assert!(!pack_identity("Show.S01E01-S04E10.1080p", &multi));
+        assert!(!pack_identity("Show.S01-S04.1080p", &multi));
+        // Ambiguous/overlapping ranges and unbounded labels stay rejected.
+        assert!(!pack_identity("Show.S01-S03.S02-S04.1080p", &multi));
+        assert!(!pack_identity("Show.S01-S03.S03E05-S04E01.1080p", &multi));
+        assert!(!pack_identity("Show.Complete.Series.1080p", &multi));
+        assert!(!pack_identity("Show.All.Seasons.1080p", &multi));
+        // Single-season manifest regression.
+        assert!(pack_identity("Show.S01.1080p", &single));
+        assert!(pack_identity("Show.S01E01-E10.1080p", &single));
+        assert!(!pack_identity("Show.S01-S02.1080p", &single));
+        assert!(!pack_identity("Show.S01E01-S02E10.1080p", &single));
+        // A manifest with a gap cannot be covered by a continuous range.
+        let gapped = multi_season_manifest(&[1, 3], 10);
+        assert!(!pack_identity("Show.S01-S03.1080p", &gapped));
+        assert!(!pack_identity("Show.S01E01-S03E10.1080p", &gapped));
     }
 }

@@ -7,11 +7,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 fn agent(timeout: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(timeout))
-        .build()
+    crate::outbound::agent_or_closed(0, Some(Duration::from_secs(timeout)))
 }
 fn base(cfg: &Value) -> ServiceResult<&str> {
     cfg.get("url")
@@ -151,6 +147,9 @@ pub fn prowlarr_search_with(
         let Ok(payload) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
+        if !payload.is_array() {
+            continue;
+        }
         responded = true;
         let fetched = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -199,6 +198,17 @@ pub fn prowlarr_search_with(
 /// plus any in-app Newznab/Torznab indexers. Results keep the same release
 /// shape so assessment, dedupe and grabbing are shared.
 pub fn search_releases(config: &Value, item: &Value, unit: &Value) -> ServiceResult<Vec<Value>> {
+    search_releases_with(None, config, item, unit)
+}
+
+/// Search releases with optional database access for persistent per-indexer
+/// daily query limits (`queryLimit` on native indexers).
+pub fn search_releases_with(
+    conn: Option<&rusqlite::Connection>,
+    config: &Value,
+    item: &Value,
+    unit: &Value,
+) -> ServiceResult<Vec<Value>> {
     let mut releases: Vec<Value> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     let mut attempted = false;
@@ -226,7 +236,13 @@ pub fn search_releases(config: &Value, item: &Value, unit: &Value) -> ServiceRes
         .unwrap_or_default();
     if native.iter().any(|row| row.get("enabled").and_then(Value::as_bool).unwrap_or(true)) {
         attempted = true;
-        match crate::native_indexers::search_all(&native, item, unit) {
+        let profiles = config
+            .get("indexer_profiles")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let day = crate::indexer_ops::today();
+        match crate::native_indexers::search_all_with(conn, &native, &profiles, item, unit, &day) {
             Ok(rows) => releases.extend(rows),
             Err(message) => errors.push(message),
         }
@@ -301,6 +317,7 @@ pub fn default_controls() -> Value {
         "startPaused": false,
         "removeCompleted": false,
         "seedRatio": 0.0,
+        "seedTime": 0,
         "preferredProtocol": "",
         "usenetClient": "",
         "torrentClient": "",
@@ -357,6 +374,15 @@ pub fn validate_controls(value: &Value) -> Result<Value, String> {
     }
     // Stored with one decimal so repeated validation is byte-stable.
     out["seedRatio"] = json!((seed_ratio * 10.0).round() / 10.0);
+    let seed_time = match value.get("seedTime") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Number(number)) => number.as_i64().ok_or_else(|| "Use seed time hours from 0 to 87600, or 0 for the client default.".to_string())?,
+        Some(_) => return Err("Use seed time hours from 0 to 87600, or 0 for the client default.".into()),
+    };
+    if !(0..=87_600).contains(&seed_time) {
+        return Err("Use seed time hours from 0 to 87600, or 0 for the client default.".into());
+    }
+    out["seedTime"] = json!(seed_time);
     let protocol = value
         .get("preferredProtocol")
         .and_then(Value::as_str)
@@ -1500,6 +1526,11 @@ pub fn submit_with_controls(
         if seed_ratio > 0.0 {
             form.push(("ratioLimit".into(), format!("{seed_ratio:.1}")));
         }
+        let seed_time = controls.get("seedTime").and_then(Value::as_i64).unwrap_or(0);
+        if seed_time > 0 {
+            // qBittorrent expects the seeding time limit in minutes.
+            form.push(("seedingTimeLimit".into(), (seed_time * 60).to_string()));
+        }
         let pairs: Vec<(&str, &str)> = form
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -2189,8 +2220,7 @@ fn sab_owned_queue(cfg: &Value, account: &[&str]) -> ServiceResult<Vec<Value>> {
     let slots = data
         .pointer("/queue/slots")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .ok_or_else(|| ServiceError::Rejected("SABnzbd returned an invalid queue.".into()))?;
     let mut out = Vec::new();
     for slot in slots {
         let name = slot.get("filename").and_then(Value::as_str).unwrap_or("");
@@ -2232,7 +2262,10 @@ fn qb_owned_queue(cfg: &Value) -> ServiceResult<Vec<Value>> {
         "qBittorrent queue could not be read.",
     )?;
     let mut out = Vec::new();
-    for row in rows.as_array().cloned().unwrap_or_default() {
+    let torrents = rows.as_array().ok_or_else(|| {
+        ServiceError::Rejected("qBittorrent returned an invalid queue.".into())
+    })?;
+    for row in torrents {
         let hash = row.get("hash").and_then(Value::as_str).unwrap_or("");
         let tags = row.get("tags").and_then(Value::as_str).unwrap_or("");
         let owned = hash.len() == 40
@@ -2696,6 +2729,7 @@ mod control_tests {
                 "startPaused": false,
                 "removeCompleted": false,
                 "seedRatio": 0.0,
+                "seedTime": 0,
                 "preferredProtocol": "",
                 "usenetClient": "",
                 "torrentClient": "",
@@ -2759,6 +2793,7 @@ mod control_tests {
                 "startPaused": false,
                 "removeCompleted": false,
                 "seedRatio": 0.0,
+                "seedTime": 0,
                 "preferredProtocol": "",
                 "usenetClient": "",
                 "torrentClient": "",

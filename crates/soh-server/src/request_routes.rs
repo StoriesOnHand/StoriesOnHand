@@ -405,6 +405,7 @@ pub async fn create(
             let item: Value = serde_json::from_str(&raw).map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             let page_item = item.clone();
             let page_key = tmdb_key.clone();
+            let cache_db = db.clone();
             let episode_page = move |season: i64, page: i64| -> Result<Value, String> {
                 let mut numbers: Vec<i64> = page_item
                     .get("episodes")
@@ -417,7 +418,8 @@ pub async fn create(
                 if numbers.is_empty() && !page_key.is_empty() {
                     let provider_id = page_item.get("providerId").and_then(Value::as_str).and_then(|v| v.parse::<i64>().ok())
                         .ok_or_else(|| "Episode information is unavailable.".to_string())?;
-                    let catalog = soh_core::catalog::Catalog::new(page_key.clone());
+                    let catalog = soh_core::catalog::Catalog::new(page_key.clone())
+                        .with_cache(cache_db.clone());
                     let rows = catalog.season_episodes(provider_id, season)
                         .map_err(|_| "Episode information is unavailable.".to_string())?;
                     numbers = rows.iter().filter_map(|row| row.get("number").and_then(Value::as_i64)).collect();

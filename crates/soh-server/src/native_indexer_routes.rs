@@ -40,7 +40,7 @@ pub async fn list(
     Json(json!({
         "items": items,
         "prowlarrConfigured": prowlarr_configured,
-        "kinds": ["newznab", "torznab"]
+        "kinds": ["newznab", "torznab", "cardigann"]
     }))
     .into_response()
 }

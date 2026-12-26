@@ -25,8 +25,11 @@ mime_guess = "2"
 percent-encoding = "2"
 rand.workspace = true
 url = "2"
+sha1.workspace = true
 sha2.workspace = true
 hmac.workspace = true
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 ureq = { version = "2", default-features = true, features = ["json"] }
 base64 = "0.22"
 aes-gcm = "0.10"

@@ -14,6 +14,10 @@ pub fn validate(value: &Value) -> Result<Value, String> {
     if obj.len() != 2 || !obj.contains_key("window") || !obj.contains_key("country") {
         return Err(error());
     }
+    // Keep the explicit preference (including `cinema`) so it round-trips and is
+    // shown back to the user. Download eligibility is gated by the confirmed
+    // home (physical/streaming) release in `waiting()` and `release_dates`,
+    // independently of this stored preference.
     let window = match obj.get("window").and_then(Value::as_str) {
         Some(w) if WINDOWS.contains(&w) => w,
         _ => return Err("Choose announced, theatrical or home release.".to_string()),
@@ -32,20 +36,21 @@ pub fn policy(conn: &Connection) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     match raw {
         Some(text) => validate(&serde_json::from_str(&text).map_err(|e| e.to_string())?),
-        None => Ok(json!({"window": "announced", "country": "US"})),
+        None => Ok(json!({"window": "home", "country": "US"})),
     }
 }
 
 /// Days since 1970-01-01 for a strict YYYY-MM-DD date.
 pub fn parse_day(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-'
+        || !bytes.iter().enumerate().all(|(i,b)| i == 4 || i == 7 || b.is_ascii_digit()) {
         return None;
     }
     let y: i64 = text[0..4].parse().ok()?;
     let m: i64 = text[5..7].parse().ok()?;
     let d: i64 = text[8..10].parse().ok()?;
-    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
+    if y == 0 || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
         return None;
     }
     // Howard Hinnant's days_from_civil.
@@ -98,7 +103,15 @@ pub fn regional_dates(groups: &Value) -> Value {
             let Some(raw) = record.get("release_date").and_then(Value::as_str) else { continue };
             let Some(day) = parse_day(raw.chars().take(10).collect::<String>().as_str()) else { continue };
             let day_text = raw[..10].to_string();
-            let windows: &[&str] = if kind == 4 || kind == 5 { &["cinema", "home"] } else { &["cinema"] };
+            // Type 4 includes purchase/rental. Require explicit positive evidence;
+            // provider names, TV broadcasts and arbitrary note substrings don't qualify.
+            let note = record.get("note").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+            let windows: &[&str] = match kind {
+                5 => &["physical"],
+                4 if matches!(note.as_str(), "streaming" | "svod" | "subscription streaming" | "streaming premiere") => &["streaming"],
+                4 => &["digital"],
+                _ => &["cinema"],
+            };
             let map = entry.as_object_mut().unwrap();
             for window in windows {
                 let earliest = map.get(*window).and_then(Value::as_str).and_then(parse_day);
@@ -112,19 +125,12 @@ pub fn regional_dates(groups: &Value) -> Value {
 }
 
 pub fn waiting(item: &Value, settings: &Value, today: Option<i64>) -> Option<String> {
-    if item.get("kind").and_then(Value::as_str) != Some("movie")
-        || settings.get("window").and_then(Value::as_str) == Some("announced")
-    {
+    if item.get("kind").and_then(Value::as_str) != Some("movie") {
         return None;
     }
     let country = settings.get("country").and_then(Value::as_str).unwrap_or("US");
-    let window = settings.get("window").and_then(Value::as_str).unwrap_or("cinema");
-    let day = item
-        .get("regionalReleaseDates")
-        .and_then(|r| r.get(country))
-        .and_then(|r| r.get(window))
-        .and_then(Value::as_str);
-    let label = if window == "cinema" { "theatrical or home" } else { "digital or physical" };
+    let day = crate::release_dates::home_release(item,country).map(|v| v.0);
+    let label = "physical or streaming";
     let Some(day) = day else {
         return Some(format!("Waiting for a confirmed {label} release date in {country}."));
     };
@@ -144,6 +150,9 @@ mod tests {
     #[test]
     fn validates_policy_and_dates() {
         assert_eq!(validate(&json!({"window":"home","country":"gb"})).unwrap(), json!({"window":"home","country":"GB"}));
+        // Explicit preferences round-trip instead of being normalised away.
+        assert_eq!(validate(&json!({"window":"cinema","country":"us"})).unwrap(), json!({"window":"cinema","country":"US"}));
+        assert_eq!(validate(&json!({"window":"announced","country":"US"})).unwrap(), json!({"window":"announced","country":"US"}));
         assert!(validate(&json!({"window":"announced","country":"USA"})).is_err());
         assert!(validate(&json!({"window":"dvd","country":"US"})).is_err());
         assert!(parse_day("2024-02-29").is_some());
@@ -165,19 +174,55 @@ mod tests {
             {"iso_3166_1": "usa", "release_dates": [{"type": 4, "release_date": "2099-01-01"}]}
         ]);
         let got = regional_dates(&groups);
-        assert_eq!(got["US"]["cinema"], "2024-01-05");
-        assert_eq!(got["US"]["home"], "2024-01-05");
+        assert_eq!(got["US"]["cinema"], "2024-02-01");
+        assert_eq!(got["US"]["physical"], "2024-01-05");
+        assert_eq!(got["US"]["digital"], "2024-01-10");
         assert!(got.get("usa").is_none());
     }
 
     #[test]
+    fn default_policy_is_home_and_stored_cinema_round_trips() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE engine_setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)").unwrap();
+        // Unset: the safety default stays the home (physical/streaming) release.
+        assert_eq!(policy(&conn).unwrap(), json!({"window": "home", "country": "US"}));
+        conn.execute(
+            "INSERT INTO engine_setting(key,value) VALUES('movie-window',?)",
+            [r#"{"window":"cinema","country":"GB"}"#],
+        )
+        .unwrap();
+        assert_eq!(policy(&conn).unwrap(), json!({"window": "cinema", "country": "GB"}));
+    }
+
+    #[test]
+    fn cinema_preference_never_releases_a_movie_before_its_home_release() {
+        // Only a theatrical date is known: a cinema preference must still wait
+        // for the confirmed physical/streaming release.
+        let item = json!({"kind": "movie", "regionalReleaseDates": {"US": {"cinema": "2024-05-01"}}});
+        let cinema = json!({"window": "cinema", "country": "US"});
+        assert_eq!(
+            waiting(&item, &cinema, Some(parse_day("2024-05-02").unwrap())).unwrap(),
+            "Waiting for a confirmed physical or streaming release date in US."
+        );
+        let both = json!({"kind": "movie", "regionalReleaseDates": {"US": {"cinema": "2024-05-01", "physical": "2024-06-01"}}});
+        assert_eq!(
+            waiting(&both, &cinema, Some(parse_day("2024-05-02").unwrap())).unwrap(),
+            "Waiting for the physical or streaming release in US on 2024-06-01."
+        );
+        // The same gate applies to the home preference.
+        let home = json!({"window": "home", "country": "US"});
+        assert!(waiting(&both, &home, Some(parse_day("2024-05-31").unwrap())).is_some());
+        assert!(waiting(&both, &cinema, Some(parse_day("2024-06-01").unwrap())).is_none());
+    }
+
+    #[test]
     fn waiting_reports_confirmed_future_dates() {
-        let item = json!({"kind": "movie", "regionalReleaseDates": {"US": {"cinema": "2024-06-01"}}});
+        let item = json!({"kind": "movie", "regionalReleaseDates": {"US": {"physical": "2024-06-01"}}});
         let settings = json!({"window": "cinema", "country": "US"});
-        assert_eq!(waiting(&item, &settings, Some(parse_day("2024-05-01").unwrap())).unwrap(), "Waiting for the theatrical or home release in US on 2024-06-01.");
+        assert_eq!(waiting(&item, &settings, Some(parse_day("2024-05-01").unwrap())).unwrap(), "Waiting for the physical or streaming release in US on 2024-06-01.");
         assert!(waiting(&item, &settings, Some(parse_day("2024-06-01").unwrap())).is_none());
         let missing = json!({"kind": "movie"});
-        assert_eq!(waiting(&missing, &settings, None).unwrap(), "Waiting for a confirmed theatrical or home release date in US.");
-        assert!(waiting(&item, &json!({"window": "announced", "country": "US"}), None).is_none());
+        assert_eq!(waiting(&missing, &settings, None).unwrap(), "Waiting for a confirmed physical or streaming release date in US.");
+        assert!(waiting(&missing, &json!({"window": "announced", "country": "US"}), None).is_some());
     }
 }

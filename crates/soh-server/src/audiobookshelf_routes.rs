@@ -37,10 +37,8 @@ impl AudiobookshelfTransport for HttpTransport {
                 "Configure Audiobookshelf before using this feature.".into(),
             ));
         }
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(std::time::Duration::from_secs(15))
-            .build();
+        let agent = soh_core::outbound::agent(0, Some(std::time::Duration::from_secs(15)))
+            .map_err(AudiobookshelfError::Service)?;
         let url = format!("{}{}", self.base.trim_end_matches('/'), path);
         let mut request = match method {
             "GET" => agent.get(&url),

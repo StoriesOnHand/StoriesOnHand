@@ -17,10 +17,9 @@ body.cine #request-toolbar .request-owner-filter {
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 3px 4px 3px 12px;
-  border: 1px solid rgba(255, 255, 255, .09);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, .035);
+  padding: 0;
+  border: 0;
+  background: none;
   color: #9aa1b0;
   font-size: 12.5px;
   white-space: nowrap;
@@ -267,7 +266,7 @@ body.cine #request-results .request-menu-danger .icon { width: 15px; height: 15p
   body.cine #request-results .request-start { min-height: 40px; }
   body.cine #request-results .request-menu > summary { min-height: 40px; }
 }
-@media (max-width: 420px) {
+@media (max-width: 520px) {
   body.cine #request-toolbar { flex-direction: column; align-items: stretch; }
   body.cine #request-toolbar .request-owner-filter { flex: 1 1 auto; width: 100%; }
   body.cine #request-toolbar .request-owner-filter select { max-width: none; flex: 1; }

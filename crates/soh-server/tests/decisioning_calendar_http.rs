@@ -54,7 +54,7 @@ fn harness() -> Harness {
                 "INSERT INTO catalog VALUES(10,'movie','tmdb','10','Future Film',?)",
                 [json!({
                     "kind": "movie", "provider": "tmdb", "providerId": "10",
-                    "ref": "tmdb:movie:10", "title": "Future Film", "releaseDate": "2026-01-05"
+                    "ref": "tmdb:movie:10", "title": "Future Film", "regionalReleaseDates":{"US":{"physical":"2026-01-05"}}
                 })
                 .to_string()],
             )?;
@@ -93,7 +93,7 @@ fn harness() -> Harness {
             conn.execute(
                 "INSERT INTO catalog VALUES(40,'movie','tmdb','40','Soon Film',?)",
                 [json!({
-                    "kind": "movie", "title": "Soon Film", "releaseDate": soon
+                    "kind": "movie", "title": "Soon Film", "regionalReleaseDates":{"US":{"streaming":soon}}
                 })
                 .to_string()],
             )?;

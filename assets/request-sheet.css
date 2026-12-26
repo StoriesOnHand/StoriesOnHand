@@ -3,7 +3,7 @@
 
 /* ---- Request sheet ------------------------------------------------------- */
 .request-sheet .rs-head { margin-bottom: 4px; }
-.request-sheet .rs-head h2 { margin: 2px 0 6px; }
+.request-sheet .rs-head h2 { margin: 2px 0 6px; overflow-wrap: anywhere; }
 .request-sheet .rs-head .subtle { margin: 0 0 4px; font-size: 13px; }
 .request-sheet .rs-form { max-width: none; margin: 16px 0 0; width: 100%; }
 .request-sheet .rs-fields {

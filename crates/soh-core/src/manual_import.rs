@@ -168,11 +168,69 @@ pub fn run(db: &Connection, config: &crate::Config, job_id: i64, source: &Path) 
         .and_then(|v| v.to_str())
         .unwrap_or("")
         .to_string();
+    let primary_video = if is_video {
+        files
+            .iter()
+            .find(|(path, category)| category.is_none() && crate::media_probe::is_video_path(path))
+            .map(|(path, _)| path.clone())
+    } else {
+        None
+    };
+    let mut metadata_notices: Vec<Value> = Vec::new();
+    let mut probed_metadata: Option<Value> = None;
     let (naming_item, quality) = if is_video {
         let mut value = item.clone();
+        if value.get("_requestOptions").is_none() {
+            if let Some(options) = unit.get("_requestOptions").filter(|v| v.is_object()) {
+                value["_requestOptions"] = options.clone();
+            }
+        }
         let quality = crate::media_placement::quality_label(None, &primary_stem, &kind);
+        let mut rendered = serde_json::Map::new();
         if !quality.is_empty() {
-            value["_release"] = json!({"qualityFull": quality, "qualityTitle": quality});
+            rendered.insert("qualityFull".into(), json!(quality));
+            rendered.insert("qualityTitle".into(), json!(quality));
+        }
+        let group = crate::custom_formats::release_group(&json!({"title": primary_stem}));
+        if !group.is_empty() {
+            rendered.insert("releaseGroup".into(), json!(group));
+        }
+        let found = crate::video_editions::info(&primary_stem, Some(&value), None);
+        let mut labels: Vec<String> = found
+            .get("cuts")
+            .and_then(Value::as_array)
+            .map(|cuts| {
+                cuts.iter()
+                    .filter_map(Value::as_str)
+                    .map(crate::video_editions::label)
+                    .filter(|label| !label.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let choice = crate::video_editions::wanted(&value);
+        if choice != "any" {
+            let label = crate::video_editions::label(&choice);
+            if !label.is_empty() && !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        if !labels.is_empty() {
+            rendered.insert("editionTags".into(), json!(labels));
+        }
+        if !rendered.is_empty() {
+            value["_release"] = Value::Object(rendered);
+        }
+        // Measure the staged video's real streams before naming renders the
+        // filename. A missing, broken or slow probe is only a notice.
+        if let Some(path) = &primary_video {
+            let outcome = crate::media_probe::probe(path);
+            if let Some(notice) = outcome.notice {
+                metadata_notices.push(json!(notice));
+            }
+            if let Some(metadata) = &outcome.metadata {
+                value = crate::media_probe::apply_to_item(&value, metadata);
+            }
+            probed_metadata = outcome.metadata;
         }
         (value, quality)
     } else {
@@ -193,6 +251,7 @@ pub fn run(db: &Connection, config: &crate::Config, job_id: i64, source: &Path) 
     let stamp = crate::auth::now_secs();
     db.execute("UPDATE acquisition_job SET state='manual',message='Importing a verified local file.',updated=? WHERE id=? AND state=? AND client_id IS NULL AND detached=0", params![stamp.to_string(),job_id,state])?;
     let mut created: Vec<(PathBuf, String)> = Vec::new();
+    let mut media_info: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
     let work = (|| -> crate::Result<Vec<String>> {
         for (index, (path, category)) in files.iter().enumerate() {
             let ext = extension(path);
@@ -225,13 +284,18 @@ pub fn run(db: &Connection, config: &crate::Config, job_id: i64, source: &Path) 
                 copy_atomic(path, &destination, &format!("{job_id}-{index}"))?;
             }
             let relative = destination.strip_prefix(&library_root).unwrap_or(&destination).to_string_lossy().replace('\\', "/");
+            if let (Some(metadata), Some(primary)) = (&probed_metadata, &primary_video) {
+                if category.is_none() && path == primary {
+                    crate::media_probe::media_info_entry(&mut media_info, &relative, Some(metadata));
+                }
+            }
             created.push((destination, relative));
         }
         Ok(created.iter().map(|(_, relative)| relative.clone()).collect())
     })();
     match work {
         Ok(paths) => {
-            let imported = json!({"existing":false,"root":"library","files":paths});
+            let imported = json!({"existing":false,"root":"library","files":paths,"mediaInfo":media_info,"metadata":{"applied":[],"notices":metadata_notices}});
             db.execute("UPDATE acquisition_job SET state='available',progress=100,message='Imported manually; the source file was kept.',imported=?,updated=? WHERE id=? AND state='manual'", params![imported.to_string(),crate::auth::now_secs().to_string(),job_id])?;
             let _ = crate::notifications::job_event(db, job_id, "available");
             Ok(imported["files"].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect())

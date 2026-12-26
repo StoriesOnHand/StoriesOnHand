@@ -554,11 +554,12 @@ pub async fn admin_activity(
             Vec::new()
         };
         let downloads = soh_core::auth::jobs_enabled(&conn).unwrap_or(false);
+        let cache_entries = soh_core::web_media::cached_entries(&conn).unwrap_or(0);
         Ok(Json(json!({
             "downloadsEnabled": downloads,
             "states": states,
             "jobGroups": groups,
-            "cacheEntries": 0,
+            "cacheEntries": cache_entries,
             "recentActions": recent
         }))
         .into_response())

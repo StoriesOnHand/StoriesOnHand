@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/assets/product.css">
   <link rel="stylesheet" href="/assets/stories.css">
   <link rel="stylesheet" href="/assets/help.css?v=2">
-  <link rel="stylesheet" href="/assets/cinema.css">
+  <link rel="stylesheet" href="/assets/cinema.css?v=3">
   <link rel="stylesheet" href="/assets/settings.css"><link rel="stylesheet" href="/brand-assets/brand.css">
   <link rel="stylesheet" href="/assets/workspace.css">
   <link rel="stylesheet" href="/assets/workbench.css">
@@ -20,12 +20,12 @@
   <link rel="stylesheet" href="/assets/redesign.css?v=4">
   <link rel="stylesheet" href="/assets/console.css?v=2">
   <link rel="stylesheet" href="/assets/ui-v2.css?v=15">
-  <link rel="stylesheet" href="/assets/hybrid.css?v=29">
-  <link rel="stylesheet" href="/assets/request-sheet.css?v=3">
-  <link rel="stylesheet" href="/assets/search.css?v=1">
+  <link rel="stylesheet" href="/assets/hybrid.css?v=30">
+  <link rel="stylesheet" href="/assets/request-sheet.css?v=4">
+  <link rel="stylesheet" href="/assets/search.css?v=2">
   <link rel="stylesheet" href="/assets/nav.css?v=1">
-<link rel="stylesheet" href="/assets/requests.css?v=1">
-<link rel="stylesheet" href="/assets/fixes.css?v=6">
+<link rel="stylesheet" href="/assets/requests.css?v=2">
+<link rel="stylesheet" href="/assets/fixes.css?v=8">
   <link rel="stylesheet" href="/assets/obsidian-glass.css?v=1">
   <script src="/assets/help-ui.js" defer></script>
   <script src="/assets/reader-settings.js" defer></script>
@@ -35,7 +35,7 @@
   <script src="/assets/mihon-import.js" defer></script>
   <script src="/assets/reading-shelves.js" defer></script>
   <script src="/assets/native-reading-ui.js" defer></script>
-  <script src="/assets/administration-ui.js?v=2" defer></script>
+  <script src="/assets/administration-ui.js?v=3" defer></script>
   <script src="/assets/diagnostics-ui.js" defer></script>
   <script src="/assets/browser-push-ui.js" defer></script>
   <script src="/assets/inventory-settings.js" defer></script>
@@ -57,15 +57,15 @@
   <script src="/assets/comic-reader-ui.js" defer></script>
   <script src="/assets/pdf-reader-ui.js" defer></script>
   <script src="/assets/reader-annotations-ui.js" defer></script>
-  <script src="/assets/profilarr-ui.js?v=2" defer></script>
+  <script src="/assets/profilarr-ui.js?v=3" defer></script>
   <script src="/assets/search-core.js?v=5" defer></script>
-  <script src="/assets/search-page.js?v=7" defer></script>
-  <script src="/assets/app.js?v=25" defer></script>
-  <script src="/assets/cinema.js?v=9" defer></script>
-  <script src="/assets/cinema-views.js?v=5" defer></script>
+  <script src="/assets/search-page.js?v=9" defer></script>
+  <script src="/assets/app.js?v=28" defer></script>
+  <script src="/assets/cinema.js?v=10" defer></script>
+  <script src="/assets/cinema-views.js?v=7" defer></script>
   <script src="/assets/console.js?v=1" defer></script>
   <script src="/assets/refresh.js" defer></script>
-  <script src="/assets/hybrid.js?v=8" defer></script>
+  <script src="/assets/hybrid.js?v=9" defer></script>
   <script src="/assets/request-sheet.js?v=2" defer></script>
 </head>
 <body class="hybrid obsidian-glass">
@@ -108,8 +108,8 @@
       <div class="topbar-tools">
         <div class="cine-queue">
           <button id="cine-queue" class="cine-pillbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="cine-queue-pop" aria-label="Request queue"><span class="cine-dot-live" aria-hidden="true"></span><span class="cine-queue-label">Queue</span></button>
-          <dialog id="cine-queue-pop" class="cine-queue-pop" aria-label="Active requests" hidden>
-            <div class="cine-queue-head"><span>Live queue</span><a href="/requests" data-nav="requests">View all</a><button type="button" class="queue-close" aria-label="Close queue" autofocus>×</button></div>
+          <dialog id="cine-queue-pop" class="top-panel cine-queue-pop" aria-label="Live queue" hidden>
+            <div class="cine-queue-head"><span>Live queue</span><a href="/requests" data-nav="requests">View all</a><button type="button" class="panel-close" aria-label="Close queue" autofocus>×</button></div>
             <ul id="cine-queue-list" class="cine-queue-list"></ul>
           </dialog>
         </div>
@@ -117,8 +117,11 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
         </button>
         <div class="account">
-          <button id="account-button" class="account-button" type="button" aria-label="Account menu" title="Account menu" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu"><span class="account-avatar" aria-hidden="true">T</span><span class="account-name" data-account-name hidden></span><span class="account-chevron" aria-hidden="true">⌄</span></button>
-          <div id="account-menu" class="account-menu" role="menu" aria-label="Account" hidden></div>
+          <button id="account-button" class="account-button" type="button" aria-label="Account menu" title="Account menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-panel"><span class="account-avatar" aria-hidden="true">T</span><span class="account-name" data-account-name hidden></span><span class="account-chevron" aria-hidden="true">⌄</span></button>
+          <dialog class="top-panel" id="account-panel" aria-label="Account">
+            <button type="button" class="panel-close" aria-label="Close account menu">×</button>
+            <div id="account-menu" class="account-menu" role="menu" aria-label="Account" hidden></div>
+          </dialog>
         </div>
       </div>
     </header>

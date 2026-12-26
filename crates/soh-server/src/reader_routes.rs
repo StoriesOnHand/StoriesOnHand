@@ -529,11 +529,7 @@ impl ReaderTransport for UreqReaderTransport {
 }
 
 fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(12))
-        .build()
+    soh_core::outbound::agent_or_closed(0, Some(Duration::from_secs(12)))
 }
 
 fn read_response(

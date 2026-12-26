@@ -225,11 +225,8 @@ fn fetch_json(url: &str) -> Result<Value, String> {
     if !valid_http_url(url) {
         return Err("The identity provider address is not a valid HTTP(S) URL.".into());
     }
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(10))
-        .build();
+    let agent = crate::outbound::agent(0, Some(Duration::from_secs(10)))
+        .map_err(|_| "The identity provider could not be reached.".to_string())?;
     let response = agent
         .get(url)
         .set("Accept", "application/json")
@@ -331,11 +328,8 @@ pub fn exchange_code(
     redirect_uri: &str,
     verifier: &str,
 ) -> Result<String, String> {
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(10))
-        .build();
+    let agent = crate::outbound::agent(0, Some(Duration::from_secs(10)))
+        .map_err(|_| "The identity provider rejected the sign-in.".to_string())?;
     let mut form: Vec<(&str, &str)> = vec![
         ("grant_type", "authorization_code"),
         ("code", code),

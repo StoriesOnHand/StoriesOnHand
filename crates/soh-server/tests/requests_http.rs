@@ -365,7 +365,7 @@ async fn confirm_schedules_the_job_and_reports_its_real_state() {
                     .unwrap(),
             )
             .unwrap();
-            item["releaseDate"] = json!("2020-01-01");
+            item["regionalReleaseDates"] = json!({"US":{"physical":"2020-01-01"}});
             conn.execute(
                 "UPDATE catalog SET metadata=? WHERE id=1",
                 [item.to_string()],

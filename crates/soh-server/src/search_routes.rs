@@ -204,7 +204,7 @@ async fn synchronous_search(
         let local_hits = local_items(&conn, user_id, &q, &kind, &enabled);
         let mut providers = local_providers(&local_hits);
         let enabled_refs: Vec<&str> = enabled.iter().map(String::as_str).collect();
-        let catalog = Catalog::new(tmdb_key);
+        let catalog = Catalog::new(tmdb_key).with_cache(db.clone());
         let mut merged = local_hits;
         match catalog.search(&q, &kind, false, Some(&enabled_refs)) {
             Ok(result) => {
@@ -338,7 +338,7 @@ async fn progressive_search(
             let local_hits = local_items(&conn, user_id, &q_inner, &kind_inner, &enabled);
             let mut providers = local_providers(&local_hits);
             let enabled_refs: Vec<&str> = enabled.iter().map(String::as_str).collect();
-            let catalog = Catalog::new(key);
+            let catalog = Catalog::new(key).with_cache(db.clone());
             let mut merged = local_hits;
             match catalog.search(&q_inner, &kind_inner, false, Some(&enabled_refs)) {
                 Ok(result) => {

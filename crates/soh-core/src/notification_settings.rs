@@ -1073,6 +1073,7 @@ mod tests {
             Ok(self.1)
         }
     }
+    #[test]
     fn script_channel_runs_with_events_and_failure_is_recorded() {
         let d = tempfile::tempdir().unwrap();
         let mut s = NotificationSettings::load(d.path(), "secret").unwrap();

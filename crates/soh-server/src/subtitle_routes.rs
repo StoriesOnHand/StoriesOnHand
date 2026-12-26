@@ -300,10 +300,7 @@ fn fetch_language_catalog(opensubtitles: Option<&Map<String, Value>>) -> Option<
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "https://api.opensubtitles.com".to_string());
     let endpoint = language_endpoint(&base);
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout(Duration::from_secs(15))
-        .build();
+    let agent = soh_core::outbound::agent(0, Some(Duration::from_secs(15))).ok()?;
     let response = agent
         .get(&endpoint)
         .set("Api-Key", &api_key)
@@ -1608,11 +1605,8 @@ fn search_opensubtitles(
 ) -> Result<Vec<Value>, TypedError> {
     let request = opensubtitles_request(identity, language, hearing, forced)?;
     let url = opensubtitles_search_url(&service.base);
-    let agent = ureq::AgentBuilder::new()
-        .redirects(3)
-        .timeout_connect(Duration::from_secs(4))
-        .timeout(Duration::from_secs(15))
-        .build();
+    let agent = soh_core::outbound::agent(3, Some(Duration::from_secs(15)))
+        .map_err(|_| TypedError::Unavailable(PROVIDER_UNREACHABLE.into()))?;
     let response = provider_call(captcha, |token| {
         let req = agent
             .get(&url)
@@ -1640,11 +1634,8 @@ fn search_subdl(
 ) -> Result<Vec<Value>, TypedError> {
     let request = subdl_request(identity, language, hearing, forced)?;
     let url = subdl_search_url(&service.base);
-    let agent = ureq::AgentBuilder::new()
-        .redirects(3)
-        .timeout_connect(Duration::from_secs(4))
-        .timeout(Duration::from_secs(15))
-        .build();
+    let agent = soh_core::outbound::agent(3, Some(Duration::from_secs(15)))
+        .map_err(|_| TypedError::Unavailable(PROVIDER_UNREACHABLE.into()))?;
     let response = provider_call(captcha, |token| {
         let req = agent
             .get(&url)
@@ -1829,11 +1820,8 @@ fn download_opensubtitles(
             )
         })?;
     let url = opensubtitles_download_url(&service.base);
-    let agent = ureq::AgentBuilder::new()
-        .redirects(3)
-        .timeout_connect(Duration::from_secs(4))
-        .timeout(Duration::from_secs(20))
-        .build();
+    let agent = soh_core::outbound::agent(3, Some(Duration::from_secs(20)))
+        .map_err(|_| (StatusCode::BAD_GATEWAY, PROVIDER_UNREACHABLE.to_string()))?;
     let response = provider_call(captcha, |token| {
         let mut req = agent
             .post(&url)
@@ -1865,11 +1853,8 @@ fn download_opensubtitles(
             "The subtitle download address is invalid.".to_string(),
         ));
     }
-    let agent = ureq::AgentBuilder::new()
-        .redirects(5)
-        .timeout_connect(Duration::from_secs(4))
-        .timeout(Duration::from_secs(30))
-        .build();
+    let agent = soh_core::outbound::agent(5, Some(Duration::from_secs(30)))
+        .map_err(|_| (StatusCode::BAD_GATEWAY, PROVIDER_UNREACHABLE.to_string()))?;
     let response = provider_call(captcha, |token| {
         let req = agent.get(link).set("User-Agent", "StoriesOnHand/0.3");
         match token {
@@ -1903,11 +1888,8 @@ fn download_subdl(
         .unwrap_or("https://dl.subdl.com");
     let link = subdl_download_url(base, uri)
         .map_err(|error| (StatusCode::from_u16(error.status()).unwrap_or(StatusCode::BAD_REQUEST), error.message().to_string()))?;
-    let agent = ureq::AgentBuilder::new()
-        .redirects(5)
-        .timeout_connect(Duration::from_secs(4))
-        .timeout(Duration::from_secs(30))
-        .build();
+    let agent = soh_core::outbound::agent(5, Some(Duration::from_secs(30)))
+        .map_err(|_| (StatusCode::BAD_GATEWAY, PROVIDER_UNREACHABLE.to_string()))?;
     let response = provider_call(captcha, |token| {
         let req = agent
             .get(&link)
@@ -2633,16 +2615,25 @@ fn media_server_connection(config: &Value, key: &str) -> (Option<String>, String
     (Some(url.trim_end_matches('/').to_string()), token.to_string())
 }
 
+fn library_request(request: ureq::Request, key: &str, token: &str) -> ureq::Request {
+    if token.is_empty() {
+        return request;
+    }
+    if key == "plex" {
+        return request.set("X-Plex-Token", token);
+    }
+    soh_core::connections::media_auth_headers("storiesonhand-subtitles", Some(token))
+        .into_iter()
+        .fold(request, |req, (name, value)| req.set(&name, &value))
+}
+
 /// Refresh connected Plex/Jellyfin/Emby libraries after a subtitle is saved
 /// when the administrator enabled media-server refresh. When library ids are
 /// chosen only those libraries refresh; otherwise the whole server refreshes.
 /// Failures are ignored so a media-server outage never rolls back an already
 /// saved subtitle.
 pub(crate) fn refresh_media_servers(config: &Value, libraries: &Map<String, Value>) {
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(Duration::from_secs(5))
-        .build();
+    let agent = soh_core::outbound::agent_or_closed(0, Some(Duration::from_secs(5)));
     for key in ["plex", "jellyfin", "emby"] {
         let (Some(url), token) = media_server_connection(config, key) else {
             continue;
@@ -2681,14 +2672,7 @@ pub(crate) fn refresh_media_servers(config: &Value, libraries: &Map<String, Valu
                 .collect()
         };
         for endpoint in endpoints {
-            let mut request = agent.post(&endpoint);
-            if !token.is_empty() {
-                request = if key == "plex" {
-                    request.set("X-Plex-Token", &token)
-                } else {
-                    request.set("X-Emby-Token", &token)
-                };
-            }
+            let request = library_request(agent.post(&endpoint), key, &token);
             let _ = request.send_string("");
         }
     }
@@ -2720,23 +2704,13 @@ fn media_server_libraries(config: &Value, key: &str) -> Value {
             "message": "Connect this server under Connections first."
         });
     };
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(Duration::from_secs(8))
-        .build();
+    let agent = soh_core::outbound::agent_or_closed(0, Some(Duration::from_secs(8)));
     let endpoint = if key == "plex" {
         format!("{url}/library/sections")
     } else {
         format!("{url}/Library/VirtualFolders")
     };
-    let mut request = agent.get(&endpoint);
-    if !token.is_empty() {
-        request = if key == "plex" {
-            request.set("X-Plex-Token", &token)
-        } else {
-            request.set("X-Emby-Token", &token)
-        };
-    }
+    let request = library_request(agent.get(&endpoint), key, &token);
     let response = match request.call() {
         Ok(response) => response,
         Err(_) => {
@@ -3934,6 +3908,36 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
+
+    #[test]
+    fn jellyfin_picker_and_refresh_use_media_browser_auth() {
+        use std::io::{BufRead, BufReader};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            for route in ["GET /Library/VirtualFolders ", "POST /Items/42/Refresh "] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut request).unwrap() > 0);
+                }
+                assert!(request.starts_with(route));
+                let authorized = request.to_lowercase().lines().any(|line| {
+                    line.starts_with("authorization: mediabrowser ") && line.contains("token=\"fixture\"")
+                });
+                let status = if authorized { "200 OK" } else { "401 Unauthorized" };
+                let body = r#"[{"ItemId":"42","Name":"Movies"}]"#;
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                assert!(authorized);
+            }
+        });
+        let config = json!({"services":{"jellyfin":{"url":base}},"user_directory":{"jellyfin":{"api_key":"fixture"}}});
+        let result = media_server_libraries(&config, "jellyfin");
+        assert_eq!(result["libraries"], json!([{"id":"42","name":"Movies"}]));
+        refresh_media_servers(&config, json!({"jellyfin":["42"]}).as_object().unwrap());
+        server.join().unwrap();
+    }
 
     #[test]
     fn opensubtitles_search_follows_canonical_redirect() {

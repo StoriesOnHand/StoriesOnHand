@@ -571,7 +571,7 @@ mod tests {
                (2,'{\"age\":null,\"allowedKinds\":[\"movie\",\"tv\",\"anime\",\"book\",\"audiobook\",\"manga\",\"manhwa\",\"comic\",\"webtoon\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}'),
                (3,'{\"age\":null,\"allowedKinds\":[\"book\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}');
              INSERT INTO catalog VALUES
-               (10,'Dune','movie','{\"kind\":\"movie\",\"title\":\"Dune\",\"year\":2021,\"ref\":\"tmdb:movie:10\",\"cover\":\"dune.jpg\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2021-10-22\"}}}'),
+               (10,'Dune','movie','{\"kind\":\"movie\",\"title\":\"Dune\",\"year\":2021,\"ref\":\"tmdb:movie:10\",\"cover\":\"dune.jpg\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2021-10-22\"}}}'),
                (11,'Novel','book','{\"kind\":\"book\",\"title\":\"Novel\",\"ref\":\"openlibrary:book:11\",\"year\":1965}'),
                (12,'Blocked','movie','{\"kind\":\"movie\",\"title\":\"Blocked\",\"ref\":\"tmdb:movie:12\"}');
              INSERT INTO request VALUES(100,2,10),(101,2,11),(102,2,12);",

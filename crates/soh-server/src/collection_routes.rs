@@ -75,7 +75,7 @@ async fn service(state: &AppState) -> Collections {
             })
             .unwrap_or_default()
     };
-    Collections::new(Catalog::new(key("tmdb")), key("hardcover"))
+    Collections::new(Catalog::new(key("tmdb")).with_cache(state.db.clone()), key("hardcover"))
 }
 
 fn visible_members(

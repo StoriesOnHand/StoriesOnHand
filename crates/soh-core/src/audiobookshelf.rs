@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NU
 CREATE TABLE IF NOT EXISTS inventory_item(source TEXT NOT NULL,identity TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,identity));
 CREATE TABLE IF NOT EXISTS inventory_status(source TEXT PRIMARY KEY,ok INTEGER NOT NULL,checked_at TEXT NOT NULL,count INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS audiobook_progress_snapshot(user_id INTEGER NOT NULL,source_key TEXT NOT NULL,item_id TEXT NOT NULL,position REAL NOT NULL,duration REAL NOT NULL,finished INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(user_id,source_key,item_id));
-CREATE TABLE IF NOT EXISTS native_audio_position(user_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,edition TEXT NOT NULL,position REAL NOT NULL,duration REAL NOT NULL,finished INTEGER NOT NULL,revision TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(user_id,catalog_id,edition));
+CREATE TABLE IF NOT EXISTS native_audio_position(owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL,edition TEXT NOT NULL,position REAL NOT NULL,duration REAL NOT NULL,finished INTEGER NOT NULL,revision TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(owner_id,catalog_id,edition));
 "#;
 
 const POLICY_KEY: &str = "audiobookshelf-policy";
@@ -899,7 +899,7 @@ pub fn native_transfer(
     }
     if editions.iter().any(|e| {
         conn.query_row(
-            "SELECT 1 FROM native_audio_position WHERE user_id=? AND catalog_id=? AND edition=?",
+            "SELECT 1 FROM native_audio_position WHERE owner_id=? AND catalog_id=? AND edition=?",
             params![actor.id, catalog, e.as_str().unwrap_or("")],
             |_| Ok(()),
         )

@@ -1089,6 +1089,7 @@ pub async fn manual_import_run(
     if path.is_empty() || !safe_relative(&path) { return json_error(StatusCode::BAD_REQUEST, "Choose a file or folder in this import source."); }
     let config = (*state.config).clone();
     let db = state.db.clone();
+    let library_events = state.library_events.clone();
     blocking(move || {
         let mounts = roots(&config);
         let Some(root) = mounts.get(&mount) else { return json_error(StatusCode::BAD_REQUEST, "Choose a mounted import source."); };
@@ -1097,7 +1098,13 @@ pub async fn manual_import_run(
         let source = match std::fs::canonicalize(&source) { Ok(value) if value.starts_with(&root) => value, _ => return json_error(StatusCode::BAD_REQUEST, "Choose an entry inside the mounted import source.") };
         let conn = match db.lock_writer() { Ok(value) => value, Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC) };
         match soh_core::manual_import::run(&conn, &config, job_id, &source) {
-            Ok(files) => { let count=files.len(); Json(json!({"ok":true,"files":files,"message":format!("Imported {count} file(s). The source file was kept.")})).into_response() }
+            Ok(files) => {
+                let count=files.len();
+                if let Some(event) = soh_core::arr_v3::library_event_for_job(&conn, job_id, "updated") {
+                    let _ = library_events.send(event);
+                }
+                Json(json!({"ok":true,"files":files,"message":format!("Imported {count} file(s). The source file was kept.")})).into_response()
+            }
             Err(soh_core::Error::Invalid(message)) => json_error(StatusCode::BAD_REQUEST, &message),
             Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC),
         }

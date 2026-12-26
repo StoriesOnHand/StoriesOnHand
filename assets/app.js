@@ -42,7 +42,7 @@ let homeObserver;
 let dialogVersion=0,dialogStack=[],lastTitle=null;
 function beginDialog({push=false,reset=false,title=false}={}) {
   const dialog=$('#detail-dialog');
-  if(reset)dialogStack=[];
+  if(reset || !dialog.open)dialogStack=[];
   else if(push&&dialog.open)dialogStack.push({html:$('#detail-content').innerHTML,classes:dialog.className,scroll:dialog.scrollTop,description:$('.detail-description')?.scrollTop||0});
   dialog.classList.toggle('title-view',title);$('#dialog-back').hidden=dialogStack.length===0;
   if(!dialog.open)dialog.showModal();
@@ -504,13 +504,13 @@ async function renderLibrary(main,id){
   main.innerHTML=`<div class="hx-page-head"><div class="hx-title"><h1>Library</h1><span class="hx-sub" id="library-count"></span></div><div class="hx-head-actions"><div class="hx-view-toggle" role="group" aria-label="Library view"><button type="button" data-library-view="table" aria-pressed="${mode==='table'}"${mode==='table'?' class="on"':''}>Table</button><button type="button" data-library-view="poster" aria-pressed="${mode==='poster'}"${mode==='poster'?' class="on"':''}>Poster</button></div><button class="primary" type="button" data-nav="search">New request</button></div></div>
     ${libraryKindTabs()}
     <div class="hx-library">
-      <aside class="hx-rail" aria-label="Filter library">
+      <div class="hx-rail" role="group" aria-label="Filter library">
         ${facet('availability','Availability',availability)}
         ${facet('genre','Genre',genres)}
         ${facet('decade','Decade',decades)}
         ${facet('runtime','Runtime',runtimes)}
         ${state.qualityProfiles?.length?facet('quality','Quality',qualities):''}
-      </aside>
+      </div>
       <div class="hx-library-main">
         <div id="library-selection-bar" class="library-selection-bar" hidden></div>
         <div id="library-content"><p class="subtle">Loading your library…</p></div>
@@ -554,7 +554,13 @@ function applyLibrarySort(){
 function libraryStatus(item){
   if(item.inLibrary&&item.availability!=='partial')return ['ok','In library'];
   if(item.availability==='partial')return ['info','Partly ready'];
-  if(item.state==='unreleased')return ['warn','Not yet released'];
+  // Release state comes from the server (release_dates::detail), same as the
+  // queue gate. A requested movie that is not released in-region yet is
+  // waiting for release — never "Requested" (t_d89bdc4d).
+  const release=item.release?.status;
+  if(item.state==='unreleased'||release?.state==='unreleased')return ['warn','Not yet released'];
+  const parked=['saved','retrying','waiting','requested'].includes(item.state);
+  if(release&&!release.released&&release.state==='unknown'&&(parked||item.requestedGlobally))return ['warn','Waiting for release'];
   if(item.state==='available')return ['ok','In library'];
   if(item.state==='searching')return ['info','Searching'];
   if(item.state==='queued'||item.state==='downloading'||item.state==='importing')return ['info',requestStates[item.state]||'Queued'];
@@ -726,7 +732,7 @@ const cardSizeViews = new Set(['browse','charts','search','library','watchlist',
 const intro = (title, description) => `<div class="page-intro ${cardSizeViews.has(state.view)?'page-intro-with-card-size':''}"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div>${cardSizeViews.has(state.view)?cardSizeControl():''}</div>`;
 
 function chips(selected='all', purpose='filter') {
-  return `<div class="chips" aria-label="Media type">${Object.entries(labels).filter(([value])=>(value==='all'&&purpose!=='chart')||availableKinds().includes(value)).map(([value,label]) => `<button class="chip ${selected===value?'active':''}" data-${purpose}="${value}" aria-pressed="${selected===value}">${label}</button>`).join('')}</div>`;
+  return `<div class="chips" role="group" aria-label="Media type">${Object.entries(labels).filter(([value])=>(value==='all'&&purpose!=='chart')||availableKinds().includes(value)).map(([value,label]) => `<button class="chip ${selected===value?'active':''}" data-${purpose}="${value}" aria-pressed="${selected===value}">${label}</button>`).join('')}</div>`;
 }
 
 function sectionError(node,error) {
@@ -778,7 +784,7 @@ async function render() {
   if (state.view==='home') {
     const allKinds=availableKinds();const groupKinds={all:allKinds,watch:['movie','tv','anime'],read:['book','manga','manhwa','comic','webtoon'],listen:['audiobook']};if(state.homeGroup&&state.homeGroup!=='all'&&!allKinds.some(kind=>(groupKinds[state.homeGroup]||[]).includes(kind)))state.homeGroup='all';const kinds=allKinds.filter(kind=>(groupKinds[state.homeGroup||'all']||allKinds).includes(kind));
     main.innerHTML=intro('Discover','Find your next read, watch, or listen.')+`<nav class="discovery-switch" aria-label="Browse your interests">${[['all','All stories'],['watch','Watch'],['read','Read'],['listen','Listen']].filter(([key])=>key==='all'||allKinds.some(kind=>(groupKinds[key]||[]).includes(kind))).map(([key,label])=>`<button data-home-group="${key}" class="${(state.homeGroup||'all')===key?'active':''}" aria-pressed="${(state.homeGroup||'all')===key}">${label}</button>`).join('')}</nav><div id="featured"></div>`+
-      kinds.map((kind,index)=>`<section class="row-section" data-home-row="${kind}"><div class="section-heading"><h2 id="heading-${kind}">${labels[kind]}</h2><div class="shelf-actions">${index===0?cardSizeControl():''}<button class="text-button" data-top-kind="${kind}">Top 50</button><button class="text-button" data-nav="${kind}">View all</button></div></div><div class="carousel"><button class="carousel-arrow previous" data-carousel="row-${kind}" data-carousel-direction="-1" aria-label="Previous ${labels[kind]}" disabled>‹</button><div class="card-row" id="row-${kind}" tabindex="0" aria-label="${labels[kind]} recommendations">${skeleton()}</div><button class="carousel-arrow next" data-carousel="row-${kind}" data-carousel-direction="1" aria-label="Next ${labels[kind]}" disabled>›</button></div></section>`).join('')+(kinds.length?'':'<p class="subtle">No categories are enabled for this account. Ask an administrator to review your content settings.</p>');
+      kinds.map((kind,index)=>`<section class="row-section" data-home-row="${kind}"><div class="section-heading"><h2 id="heading-${kind}">${labels[kind]}</h2><div class="shelf-actions">${index===0?cardSizeControl():''}<button class="text-button" data-top-kind="${kind}">Top 50</button><button class="text-button" data-nav="${kind}">View all</button></div></div><div class="carousel"><button class="carousel-arrow previous" data-carousel="row-${kind}" data-carousel-direction="-1" aria-label="Previous ${labels[kind]}" disabled>‹</button><div class="card-row" id="row-${kind}" role="group" tabindex="0" aria-label="${labels[kind]} recommendations">${skeleton()}</div><button class="carousel-arrow next" data-carousel="row-${kind}" data-carousel-direction="1" aria-label="Next ${labels[kind]}" disabled>›</button></div></section>`).join('')+(kinds.length?'':'<p class="subtle">No categories are enabled for this account. Ask an administrator to review your content settings.</p>');
     const load=async kind=>{
       try{
         const data=await api('/api/discover?kind='+kind+'&page=1&per_page=40');if(id!==state.renderId)return;
@@ -843,7 +849,7 @@ async function render() {
   } else if (state.view==='library') {
     await renderLibrary(main,id);
   } else if (state.view==='requests') {
-    main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+'<div class="request-toolbar" id="request-toolbar">'+(!state.user.admin?'<label class="request-owner-filter"><span>Show</span><select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter"><span>Requested by</span><select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<label class="request-owner-filter"><span>Tag</span><select id="request-tag" aria-label="Filter by tag"><option value="">All tags</option></select></label><span class="request-count" id="request-count" role="status" aria-live="polite"></span></div>'+'<div id="request-results"><p class="subtle">Loading requests…</p></div>';
+    main.innerHTML=intro('Requests','Follow your requests, find a different version, or tidy up your list.')+notice()+chips(state.kind)+'<div class="request-toolbar" id="request-toolbar">'+(!state.user.admin?'<label class="request-owner-filter"><span>Show</span><select id="request-scope" aria-label="Request visibility"><option value="shared">Everyone’s requests</option><option value="mine">My requests</option></select></label>':'')+(state.user.admin?'<label class="request-owner-filter"><span>Requested by</span><select id="request-owner" aria-label="Requested by"><option value="">All users</option></select></label>':'')+'<label class="request-owner-filter"><span>Tag</span><select id="request-tag" aria-label="Filter by tag"><option value="">All tags</option></select></label><span class="request-count" id="request-count" role="status" aria-live="polite"></span></div>'+'<h2 class="sr-only">Request list</h2><div id="request-results"><p class="subtle">Loading requests…</p></div>';
     await refreshRequests(id);
     await loadRequestTags(id);
   } else if (state.view==='updates') {
@@ -1344,9 +1350,10 @@ async function connectionSettings(main,id,mode='connections'){
       <form id="release-delay-form"><p class="subtle">Set how old a release must be before it downloads automatically. Zero means download as soon as it qualifies.</p>
       ${['usenet','torrent'].map(protocol=>`<label>${protocol==='usenet'?'Usenet':'Torrent'} age in minutes<input type="number" name="${protocol}" required min="0" max="10080" step="1" value="${Number(result.releaseDelays?.[protocol]??0)}"></label>`).join('')}
       <button type="submit" class="secondary">Save waiting periods</button></form>
-      <form id="movie-window-form"><label>Start automatic movie downloads<select name="window">
-        ${[['announced','As soon as a copy qualifies'],['cinema','After theatrical or home release'],['home','After digital or physical release']].map(([k,v])=>`<option value="${k}" ${result.movieWindow?.window===k?'selected':''}>${v}</option>`).join('')}</select></label>
+      <form id="movie-window-form"><label>Movie release preference<select name="window">
+        ${[['announced','As soon as a copy qualifies'],['cinema','After theatrical or home release'],['home','After digital or physical release']].map(([k,v])=>`<option value="${k}" ${(result.movieWindow?.window||'home')===k?'selected':''}>${v}</option>`).join('')}</select></label>
       <label>Release country<input name="country" required pattern="[A-Za-z]{2}" maxlength="2" value="${escape(result.movieWindow?.country||'US')}"></label>
+      <p class="subtle">Automatic requests and downloads still wait for the confirmed physical or streaming (home) release, whatever preference is saved here.</p>
       <button type="submit" class="secondary">Save movie release window</button></form></details><p class="settings-note">Up to two downloads at a time. Files are checked before import.</p><div class="automation-heading release-feed-setting"><div><h3>New-release monitoring</h3><p>Watch Prowlarr’s latest releases for missing requests. Existing library copies are kept.</p><p class="settings-note">${escape(result.releaseFeedEnabled?(result.releaseFeedStatus?.message||'Waiting for the first feed check.'):'Off · scheduled searches still run.')}${result.releaseFeedEnabled&&!result.downloadsEnabled?' · Automatic requests are paused.':''}</p></div><button class="secondary" data-feed-enabled="${!result.releaseFeedEnabled}" ${result.searchConnector?.configured?'':'disabled'}>${result.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button></div></section>`;
     const routingSection=`<section class="automation-settings" id="download-controls-section"><div class="automation-heading"><div><h3>Routing &amp; retention</h3><p>Categories, client overrides and seeding limits for new downloads. Existing queue items keep their own settings.</p></div></div><details><summary>Edit routing &amp; retention</summary><form id="download-controls-form"><div class="default-grid"><label>Usenet category<input name="sabCategory" maxlength="64" value="${escape(dc.sabCategory||'gather')}" placeholder="gather"></label><label>Usenet priority<select name="sabPriority">${[[-100,'Default'], [0,'Normal'], [1,'High'], [2,'Force']].map(([value,label])=>`<option value="${value}" ${Number(dc.sabPriority??-100)===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent category<input name="qbCategory" maxlength="64" value="${escape(dc.qbCategory||'gather')}" placeholder="gather"></label><label>Usenet client<select name="usenetClient">${[['','Automatic'],['sabnzbd','SABnzbd'],['nzbget','NZBGet']].map(([value,label])=>`<option value="${value}" ${(dc.usenetClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent client<select name="torrentClient">${[['','Automatic'],['qbittorrent','qBittorrent'],['transmission','Transmission'],['deluge','Deluge'],['rtorrent','rTorrent']].map(([value,label])=>`<option value="${value}" ${(dc.torrentClient||'')===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Torrent retention (seed ratio)<input name="seedRatio" type="number" min="0" max="100" step="0.1" value="${Number(dc.seedRatio||0)}"></label><label>Remove completed from client<select name="removeCompleted"><option value="false" ${!dc.removeCompleted?'selected':''}>Keep entry</option><option value="true" ${dc.removeCompleted?'selected':''}>Remove after import</option></select></label></div><p class="subtle">Automatic prefers SABnzbd then NZBGet, and qBittorrent then Transmission.</p><button type="submit" class="primary">Save download routing</button></form></details><div class="automation-heading" style="margin-top:22px"><div><h3>Download queue</h3><p class="subtle">Only jobs Stories on Hand started are shown.</p></div><button type="button" class="secondary" id="refresh-download-queue">Refresh queue</button></div><div id="download-queue"><p class="subtle">Loading download queue…</p></div></section>`;
     const servicesSection=`<div class="section-heading"><h2>Services</h2><button class="text-button" id="refresh-connections">Refresh status</button></div><div id="connection-health"><p class="subtle">Checking connections…</p></div>`;
@@ -1692,7 +1699,7 @@ function settingsSections(){
 function settingsTabs() {
   const groups=settingsSections();
   const links=sections=>sections.map(([view,title,glyph])=>`<a href="${navHref(view)}" data-nav="${view}" class="${state.view===view?'active':''}" ${state.view===view?'aria-current="page"':''}>${icon(glyph)}<span>${escape(title)}</span></a>`).join('');
-  return `<aside class="settings-menu"><div class="settings-menu-title">Settings</div><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><label class="settings-filter">${icon('search')}<input id="settings-filter" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<div class="settings-nav-group" data-settings-group="${escape(name)}"><p class="settings-nav-title">${escape(name)}</p><div>${links(sections)}</div></div>`).join('')}</nav></aside>`;
+  return `<nav class="settings-menu" aria-label="Settings"><div class="settings-menu-title">Settings</div><button class="settings-menu-toggle" type="button" aria-expanded="false" aria-controls="settings-sections">${icon('settings')}<span>Browse settings</span><span class="settings-chevron" aria-hidden="true">⌄</span></button><label class="settings-filter">${icon('search')}<input id="settings-filter" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></label><nav id="settings-sections" aria-label="Settings sections"><a class="settings-overview-link ${state.view==='settings'?'active':''}" href="/settings" data-nav="settings" ${state.view==='settings'?'aria-current="page"':''}>${icon('settings')}<span>Overview</span></a>${groups.map(([name,sections])=>`<div class="settings-nav-group" data-settings-group="${escape(name)}"><p class="settings-nav-title">${escape(name)}</p><div>${links(sections)}</div></div>`).join('')}</nav></nav>`;
 }
 function settingsPage(title,description,body) {
   const admin=!['settings','account','notification-settings','updates'].includes(state.view);
@@ -2454,7 +2461,7 @@ async function showDetails(identity,nested=false) {
       <div class="detail-cover hx-detail-cover">${item.cover ? `<img class="detail-poster" src="${escape(item.cover)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
       <div class="detail-heading hx-detail-head"><div class="eyebrow">${escape(labels[item.kind])}${eyebrowChip}</div><h2>${escape(item.title)}</h2><div class="detail-facts">${[item.year,item.certification,item.runtime?item.runtime+' min':'',item.seasons?item.seasons+(item.seasons===1?' season':' seasons'):'',item.rating?'★ '+Number(item.rating).toFixed(1):''].filter(Boolean).map(v=>`<span>${escape(v)}</span>`).join('')}</div><div class="detail-meta">${escape((item.genres || item.subjects || []).slice(0,4).join(' · '))}${(item.authors||[]).length?'<br>'+escape(item.authors.join(', ')):''}</div>${item.tagline?`<p class="detail-tagline">${escape(item.tagline)}</p>`:''}<div class="detail-primary-actions">${(result.nativeBook||result.readers?.length)?`<button class="primary" data-reading-title="${identity}">${['manga','manhwa','webtoon'].includes(item.kind)?'Read chapters':item.kind==='audiobook'?'Listen now':'Read now'}</button>`:['tv','anime'].includes(item.kind)?(result.requestId&&inLibraryReady?`<button class="primary" data-request-files="${result.requestId}">Open files</button>`:`<button class="primary" data-request-options="${identity}" ${result.acquisitionPaused?'disabled':''}>${result.acquisitionPaused?'Acquisition paused':result.requested?'Manage request':'Request'}</button>`):result.requestId?(result.requestSummary?.ready||result.requestSummary?.state==='available'?`<button class="primary" data-request-files="${result.requestId}">${['manga','manhwa','webtoon'].includes(item.kind)?'View chapters':'Open files'}</button>`:`<button class="primary" data-request-options="${identity}" data-request-identity="${result.requestId}">Manage request</button>`):video?`<button class="primary" data-request-options="${identity}" ${result.acquisitionPaused?'disabled':''}>${result.acquisitionPaused?'Acquisition paused':'Request'}</button>`:`<button class="primary" data-request="${identity}" ${result.requested||result.acquisitionPaused?'disabled':''}>${result.acquisitionPaused?'Acquisition paused':result.requested?'Requested':item.requestedGlobally&&!item.inLibrary?'Follow request':['manga','manhwa','webtoon'].includes(item.kind)?'Add series to library':'Add to library'}</button>`}${['manga','manhwa','webtoon'].includes(item.kind)?`<button class="secondary" data-chapters="${identity}">Browse chapters</button>`:''}${video?'':`<button class="secondary" data-request-options="${identity}">Request options</button>`}${result.collectionAvailable?`<button class="secondary" data-collections="${identity}">${item.kind==='movie'?'Collection':'Series & author'}</button>`:''}<div class="detail-more-wrap"><button class="secondary detail-more-button" id="detail-more-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="detail-more-menu" aria-label="More title actions">•••</button><div id="detail-more-menu" class="detail-more-menu" role="menu" hidden>${result.requestId&&(result.requestSummary?.ready||result.requestSummary?.state==='available')?`<button role="menuitem" data-request-files="${result.requestId}">Download / open files</button>`:''}${video&&(item.provider==='tmdb'||state.demo)?`<button role="menuitem" data-watch-providers="${identity}">Where to watch</button>`:''}<button role="menuitem" data-help-topic="title-details">Help with this title</button><button role="menuitem" data-report-title="${identity}">Report an issue</button><button role="menuitem" data-feedback="1" data-feedback-title="${identity}">Recommend more like this</button><button role="menuitem" data-feedback="-1" data-feedback-title="${identity}">Show fewer like this</button>${state.user.admin?`<div class="detail-menu-label">Administration</div>${video?`<button role="menuitem" data-organize-library="${item.catalogId}">Organize existing video files…</button><button role="menuitem" data-move-library="${item.catalogId}" data-media-kind="${escape(item.kind)}">Move video files…</button><button role="menuitem" data-subtitles-title="${item.catalogId}">Find subtitles</button><button role="menuitem" data-subtitles-queue="${item.catalogId}">Queue missing subtitles</button><button role="menuitem" data-subtitles-title="${item.catalogId}" data-subtitles-upgrade>Find alternate subtitles…</button><button role="menuitem" data-adjust-local-subtitle="${item.catalogId}">Adjust or export subtitles…</button><a role="menuitem" href="/settings/subtitles?title=${item.catalogId}">Subtitle preferences</a>`:''}<button role="menuitem" data-request-for="${identity}">Request for a member…</button>${item.provider==='suwayomi'&&!item.nativeMigration?`<button role="menuitem" data-native-migration="${identity}">Review built-in source…</button>`:''}<button role="menuitem" data-manual-request="${identity}" ${result.requestId?'data-existing-request="'+result.requestId+'"':''}>Choose a different version</button><button role="menuitem" data-audience-title="${identity}">Audience rating</button><button role="menuitem" data-release-override="${identity}">Release timing…</button>${item.inLibrary?`<button role="menuitem" class="danger-text" data-remove-library="${identity}">Delete from library…</button>`:''}${result.acquisitionPaused?`<button role="menuitem" data-resume-title="${identity}" data-resume-title-name="${escape(item.title)}">Resume acquisition…</button>`:''}<button role="menuitem" data-block-title="${identity}">Block title</button>`:''}</div></div></div></div>
       <div class="detail-description hx-detail-story" tabindex="0" aria-label="Description"><p>${escape(item.description || 'Further details are not available from this catalog yet.')}</p>${item.trailer?`<a class="secondary detail-trailer" href="${escape(item.trailer)}" target="_blank" rel="noopener noreferrer">▶ Watch trailer</a>`:''}${item.cast?.length?`<div class="detail-cast"><h3>Cast</h3><div>${item.cast.map(person=>`<button class="cast-person" type="button" ${Number.isInteger(person.id)?`data-person="${person.id}"`:'disabled'}>${person.image?`<img src="${escape(person.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<span class="cast-placeholder"></span>'}<strong>${escape(person.name)}</strong><small>${escape(person.character)}</small></button>`).join('')}</div></div>`:''}</div>
-      <aside class="hx-facts" aria-label="Title details">${factRows.map(([key,value])=>`<div class="hx-fact"><span class="k">${escape(key)}</span><span class="v">${escape(value)}</span></div>`).join('')}</aside>
+      <div class="hx-facts" role="group" aria-label="Title details">${factRows.map(([key,value])=>`<div class="hx-fact"><span class="k">${escape(key)}</span><span class="v">${escape(value)}</span></div>`).join('')}</div>
       <footer class="detail-footer hx-detail-footer"><div class="detail-sources">${(item.sourceBindings||[]).map(source=>`<span>${escape(source.name)}${source.familyOnly&&!state.contentPolicy?.matureSources?' · Family mode':''}</span>`).join('')}</div><div class="detail-destination"><strong>${escape(item.destination)}</strong>${languageName?`<span class="detail-language">${escape(languageName)}${video&&item.language&&item.language!==requestLanguage?.language?' · Original + preferred audio/subtitles':''}</span>`:''}</div>${!state.downloadsEnabled?'<small class="detail-paused">New requests are paused.</small>':''}</footer>
       </div></article>`;
     if(!state.demo&&['book','audiobook','manga','manhwa','comic','webtoon'].includes(item.kind))$('#detail-more-menu').insertAdjacentHTML('afterbegin',`<button role="menuitem" data-reading-shelves="${identity}">Save to reading shelf</button>`);
@@ -2510,7 +2517,23 @@ document.addEventListener('click',async event=>{
   const pdf=event.target.closest('[data-pdf-edition]');if(pdf){await window.openPdfReader?.(Number(pdf.dataset.pdfTitle),pdf.dataset.pdfEdition);return;}
   const comic=event.target.closest('[data-comic-edition]');if(comic){await window.openComicReader?.(Number(comic.dataset.comicTitle),comic.dataset.comicEdition);return;}
   const book=event.target.closest('[data-book-edition]');if(book){await readBook(Number(book.dataset.bookTitle),book.dataset.bookEdition,Number(book.dataset.bookChapter),Number(book.dataset.bookOffset),true);return;}
-  const more=event.target.closest('#detail-more-toggle');if(more){const menu=$('#detail-more-menu');menu.hidden=!menu.hidden;more.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.querySelector('button').focus();return;}
+  const more=event.target.closest('#detail-more-toggle');
+  if(more){
+    const menu=$('#detail-more-menu');
+    menu.hidden=!menu.hidden;
+    more.setAttribute('aria-expanded',String(!menu.hidden));
+    if(!menu.hidden){
+      const bounds=$('#detail-dialog').getBoundingClientRect();
+      const anchor=more.parentElement.getBoundingClientRect();
+      const above=anchor.top-Math.max(0,bounds.top)-20;
+      const below=Math.min(innerHeight,bounds.bottom)-anchor.bottom-20;
+      menu.style.top=below>above?'calc(100% + 10px)':'auto';
+      menu.style.bottom=below>above?'auto':'calc(100% + 10px)';
+      menu.style.maxHeight=`${Math.min(430,Math.max(above,below))}px`;
+      menu.querySelector('button').focus({preventScroll:true});
+    }
+    return;
+  }
   if($('#detail-more-menu')&&!event.target.closest('.detail-more-wrap')){$('#detail-more-menu').hidden=true;$('#detail-more-toggle').setAttribute('aria-expanded','false');}
   const activeTitleMenu=$('#detail-more-menu');if(activeTitleMenu&&event.target.closest('#detail-more-menu button')){activeTitleMenu.hidden=true;$('#detail-more-toggle')?.setAttribute('aria-expanded','false');}
   const access=event.target.closest('[data-edit-access]');if(access){editAccess(Number(access.dataset.editAccess));return;}
@@ -2852,13 +2875,51 @@ document.addEventListener('submit',async event=>{
   }catch(error){status.textContent=error.message||'Lookup failed.';}
   finally{button.disabled=false;}
 });
-function closeAccountMenu(focus=false){$('#account-menu').hidden=true;$('#account-button').setAttribute('aria-expanded','false');if(focus)$('#account-button').focus();}
-function openAccountMenu(focus=false){$('#account-menu').hidden=false;$('#account-button').setAttribute('aria-expanded','true');if(focus)$('#account-menu [role=menuitem]')?.focus();}
+// Native top layer escapes the filtered topbar's containing block and makes
+// the rest of the page inert. Only the trigger coordinates depend on layout.
+function setTopPanel(panel, trigger, open) {
+  if (panel.open === open) return;
+  trigger.setAttribute('aria-expanded', String(open));
+  if (!open) {
+    panel.close();
+    trigger.focus({preventScroll:true});
+    return;
+  }
+  const place = () => {
+    const rect = trigger.getBoundingClientRect();
+    panel.style.setProperty('--anchor-right', `${document.documentElement.clientWidth - rect.right}px`);
+    panel.style.setProperty('--anchor-bottom', `${rect.bottom + 10}px`);
+  };
+  place();
+  panel.showModal();
+  window.addEventListener('resize', place);
+  panel.addEventListener('close', () => window.removeEventListener('resize', place), {once:true});
+}
+function bindTopPanel(panel, dismiss) {
+  panel.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
+  panel.querySelector('.panel-close').addEventListener('click', dismiss);
+  panel.addEventListener('click', event => {
+    if (event.target !== panel) return;
+    const r = panel.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dismiss();
+  });
+}
+function closeAccountMenu(focus=false){
+  setTopPanel($('#account-panel'), $('#account-button'), false);
+  $('#account-menu').hidden=true;
+  if(focus)$('#account-button').focus();
+}
+function openAccountMenu(){
+  $('#account-menu').hidden=false;
+  setTopPanel($('#account-panel'), $('#account-button'), true);
+  $('#account-menu [role=menuitem]')?.focus();
+}
+bindTopPanel($('#account-panel'), () => closeAccountMenu(true));
 $('#account-button').addEventListener('click',()=>{$('#account-menu').hidden?openAccountMenu():closeAccountMenu();});
 $('#account-button').addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();openAccountMenu(true);if(event.key==='ArrowUp')$('#account-menu [role=menuitem]:last-child')?.focus();}});
 $('#account-menu').addEventListener('keydown',event=>{
   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeAccountMenu(true);return;}
-  if(event.key==='Tab'){closeAccountMenu();return;}
+
   const items=[...$('#account-menu').querySelectorAll('[role=menuitem]')];let index=items.indexOf(document.activeElement);
   if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();index=event.key==='Home'?0:event.key==='End'?items.length-1:(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[index]?.focus();}
 });
@@ -2907,7 +2968,14 @@ window.addEventListener('keydown',event=>{
 $('#detail-dialog').addEventListener('click',event=>{if(event.target===$('#detail-dialog'))$('#detail-dialog').close();});
 $('#dialog-back').addEventListener('click',backInDialog);
 $('#detail-dialog').addEventListener('cancel',event=>{if(dialogStack.length){event.preventDefault();backInDialog();}});
-$('#detail-dialog').addEventListener('close',()=>{dialogStack=[];++dialogVersion;$('#detail-dialog').classList.remove('title-view');if(lastTitle)document.querySelector('[data-title="'+lastTitle+'"]')?.focus({preventScroll:true});});
+$('#detail-dialog').addEventListener('close',event=>{
+  // Native close events are queued. A new sheet may already own this dialog.
+  if(event.currentTarget.open)return;
+  dialogStack=[];
+  ++dialogVersion;
+  event.currentTarget.classList.remove('title-view');
+  if(lastTitle)document.querySelector('[data-title="'+lastTitle+'"]')?.focus({preventScroll:true});
+});
 document.addEventListener('scroll',event=>{if(event.target.matches?.('.card-row'))updateCarousel(event.target);},true);
 window.addEventListener('resize',()=>document.querySelectorAll('.carousel .card-row').forEach(updateCarousel));
 document.addEventListener('keydown',event=>{if(event.target.matches('.carousel .card-row')&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();event.target.scrollBy({left:(event.key==='ArrowLeft'?-1:1)*event.target.clientWidth*.8,behavior:'smooth'});}});

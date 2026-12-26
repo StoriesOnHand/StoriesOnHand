@@ -74,6 +74,9 @@ pub fn apply_config_env_with(raw: &mut Value, get: impl Fn(&str) -> Option<Strin
     if let Some(value) = env_text(&get, &["SOH_DATA_DIR", "STORIESONHAND_DATA_DIR"]) {
         root.insert("data_dir".into(), json!(value));
     }
+    if let Some(value) = env_text(&get, &["SOH_DATABASE_URL"]) {
+        root.insert("database_url".into(), json!(value));
+    }
     if let Some(value) = env_text(&get, &["SOH_UPDATE_CHANNEL"]) {
         let updates = object_entry(root, "updates");
         updates.insert("channel".into(), json!(value));
@@ -443,6 +446,20 @@ impl Config {
             return Err(Error::Config("settings must be a JSON object".into()));
         }
         apply_config_env_with(&mut raw, |key| std::env::var(key).ok());
+        // Storage is SQLite only. Refuse a PostgreSQL (or any non-SQLite) URL
+        // explicitly instead of silently ignoring it.
+        if let Some(url) = raw
+            .get("database_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if url.contains("://") && !url.starts_with("sqlite:") {
+                return Err(Error::Config(
+                    "PostgreSQL is not supported: Stories on Hand stores data in SQLite only. Remove database_url / SOH_DATABASE_URL or point it at a SQLite file.".into(),
+                ));
+            }
+        }
         if let Some(value) = raw.pointer("/updates/channel").cloned() {
             if !value.is_null() {
                 let raw_channel = value.as_str().ok_or_else(|| {
@@ -565,7 +582,18 @@ impl Config {
     }
 
     pub fn database_path(&self) -> PathBuf {
-        self.data_dir.join("gather.sqlite3")
+        match self
+            .raw
+            .get("database_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(url) if url.starts_with("sqlite://") => PathBuf::from(&url["sqlite://".len()..]),
+            Some(url) if url.starts_with("sqlite:") => PathBuf::from(&url["sqlite:".len()..]),
+            Some(path) if !path.contains("://") => PathBuf::from(path),
+            _ => self.data_dir.join("gather.sqlite3"),
+        }
     }
 
     /// Health endpoint mode value.
@@ -636,6 +664,37 @@ mod tests {
             PathBuf::from("/data/gather.sqlite3")
         );
         assert!(config.cookie_secure());
+    }
+
+    #[test]
+    fn database_url_is_sqlite_only_and_postgres_is_rejected() {
+        let mut raw = sample();
+        raw["database_url"] = json!("postgres://soh:secret@db:5432/soh");
+        let error = Config::from_value(raw).unwrap_err().to_string();
+        assert!(error.contains("PostgreSQL is not supported"), "{error}");
+
+        let mut raw = sample();
+        raw["database_url"] = json!("sqlite:///data/custom.sqlite3");
+        assert_eq!(
+            Config::from_value(raw).unwrap().database_path(),
+            PathBuf::from("/data/custom.sqlite3")
+        );
+
+        let mut raw = sample();
+        apply_config_env_with(&mut raw, |key| {
+            (key == "SOH_DATABASE_URL").then(|| "postgresql://db/soh".to_string())
+        });
+        let error = Config::from_value(raw).unwrap_err().to_string();
+        assert!(error.contains("PostgreSQL is not supported"), "{error}");
+
+        let mut raw = sample();
+        apply_config_env_with(&mut raw, |key| {
+            (key == "SOH_DATABASE_URL").then(|| "sqlite:///data/from-env.sqlite3".to_string())
+        });
+        assert_eq!(
+            Config::from_value(raw).unwrap().database_path(),
+            PathBuf::from("/data/from-env.sqlite3")
+        );
     }
 
     #[test]

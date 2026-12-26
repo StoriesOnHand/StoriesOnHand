@@ -17,25 +17,44 @@ const OWNER_TOKEN: &str = "owner-session-token";
 struct Harness {
     app: Router,
     codec: SessionCodec,
-    _dir: tempfile::TempDir,
+    _dir: Option<tempfile::TempDir>,
 }
 
 fn harness() -> Harness {
     let dir = tempfile::tempdir().unwrap();
-    let assets = dir.path().join("assets");
+    let mut h = harness_in(dir.path());
+    h._dir = Some(dir);
+    h
+}
+
+fn harness_in(dir: &std::path::Path) -> Harness {
+    let assets = dir.join("assets");
     std::fs::create_dir_all(&assets).unwrap();
     std::fs::write(assets.join("index.html"), "<!doctype html>").unwrap();
-    let db = Db::open(dir.path().join("gather.sqlite3")).unwrap();
+    let db = Db::open(dir.join("gather.sqlite3")).unwrap();
     db.write(|conn| {
         conn.execute_batch("CREATE TABLE gather_user(id INTEGER PRIMARY KEY,username TEXT NOT NULL,display_name TEXT NOT NULL,is_admin INTEGER NOT NULL DEFAULT 0,can_request INTEGER NOT NULL DEFAULT 1,disabled INTEGER NOT NULL DEFAULT 0,merged_into INTEGER); CREATE TABLE owner_session(token_hash TEXT PRIMARY KEY,created REAL NOT NULL,seen REAL NOT NULL); CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE user_preferences(user_id INTEGER PRIMARY KEY,settings TEXT NOT NULL); CREATE TABLE media_identity(provider TEXT NOT NULL,server_id TEXT NOT NULL,remote_id TEXT NOT NULL,user_id INTEGER NOT NULL); CREATE TABLE media_membership(provider TEXT NOT NULL,server_id TEXT NOT NULL,remote_id TEXT NOT NULL,display_name TEXT NOT NULL,email TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1,server_admin INTEGER NOT NULL DEFAULT 0,last_seen TEXT NOT NULL,PRIMARY KEY(provider,server_id,remote_id)); INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL),(2,'alice','Alice',0,1,0,NULL),(3,'alicia','Alicia',0,1,0,NULL); INSERT INTO media_identity VALUES('plex','server','remote',2); INSERT INTO media_membership VALUES('plex','server','remote','Alice Plex','',1,0,'now');")?;
         conn.execute("INSERT INTO owner_session VALUES(?,?,?)", rusqlite::params![owner_token_hash(OWNER_TOKEN), now_secs(), now_secs()])?;
         Ok(())
     }).unwrap();
-    let config = Config::from_value(json!({"public_url":PUBLIC_URL,"session_secret":SECRET,"owner":{"username":"owner","password_hash":"scrypt:32768:8:1$salt$abcd"},"data_dir":dir.path().to_string_lossy(),"initial_setup_required":true,"engine":{"configured":true,"import_mode":"shared-library"},"tmdb_key":"key"})).unwrap();
+    let config = Config::from_value(json!({"public_url":PUBLIC_URL,"session_secret":SECRET,"owner":{"username":"owner","password_hash":"scrypt:32768:8:1$salt$abcd"},"data_dir":dir.to_string_lossy(),"initial_setup_required":true,"engine":{"configured":true,"import_mode":"shared-library"},"tmdb_key":"key"})).unwrap();
     Harness {
         app: router(AppState::new(config, db, assets)),
         codec: SessionCodec::new(SECRET),
-        _dir: dir,
+        _dir: None,
+    }
+}
+
+/// Recreate the router and database handle on an existing data directory,
+/// simulating a process restart against persisted state.
+fn reopen(dir: &std::path::Path) -> Harness {
+    let assets = dir.join("assets");
+    let db = Db::open(dir.join("gather.sqlite3")).unwrap();
+    let config = Config::from_value(json!({"public_url":PUBLIC_URL,"session_secret":SECRET,"owner":{"username":"owner","password_hash":"scrypt:32768:8:1$salt$abcd"},"data_dir":dir.to_string_lossy(),"initial_setup_required":true,"engine":{"configured":true,"import_mode":"shared-library"},"tmdb_key":"key"})).unwrap();
+    Harness {
+        app: router(AppState::new(config, db, assets)),
+        codec: SessionCodec::new(SECRET),
+        _dir: None,
     }
 }
 impl Harness {
@@ -92,6 +111,100 @@ async fn admin_settings_and_request_members_match_python_shapes() {
         body,
         json!({"items":[{"id":2,"name":"Alice"},{"id":3,"name":"Alicia"}],"more":false})
     );
+}
+
+#[tokio::test]
+async fn admin_settings_round_trips_release_delays_and_movie_window() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let h = harness_in(dir.path());
+        let (status, body) = send(&h, "GET", "/api/admin/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["releaseDelays"], json!({"usenet": 0, "torrent": 0}));
+        // Unset: the safety default is the confirmed home release.
+        assert_eq!(body["movieWindow"], json!({"window": "home", "country": "US"}));
+
+        let (status, _) = send(
+            &h,
+            "POST",
+            "/api/admin/release-delays",
+            Some(json!({"usenet": 30, "torrent": 15})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = send(&h, "GET", "/api/admin/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["releaseDelays"], json!({"usenet": 30, "torrent": 15}));
+
+        // An explicit cinema preference is stored and reported back verbatim.
+        let (status, _) = send(
+            &h,
+            "POST",
+            "/api/admin/movie-window",
+            Some(json!({"window": "cinema", "country": "us"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = send(&h, "GET", "/api/admin/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["movieWindow"], json!({"window": "cinema", "country": "US"}));
+        {
+            let conn = rusqlite::Connection::open(dir.path().join("gather.sqlite3")).unwrap();
+            let stored: String = conn
+                .query_row("SELECT value FROM engine_setting WHERE key='movie-window'", [], |r| r.get(0))
+                .expect("movie-window preference row is written");
+            assert_eq!(stored, r#"{"window":"cinema","country":"US"}"#);
+        }
+
+        // Saving the displayed values back must be idempotent.
+        let (status, _) = send(
+            &h,
+            "POST",
+            "/api/admin/release-delays",
+            Some(body["releaseDelays"].clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(
+            &h,
+            "POST",
+            "/api/admin/movie-window",
+            Some(body["movieWindow"].clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Invalid payloads are rejected with 400 and leave the saved values intact.
+        let (status, error) = send(
+            &h,
+            "POST",
+            "/api/admin/release-delays",
+            Some(json!({"usenet": -1, "torrent": 15})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!error["message"].as_str().unwrap_or_default().is_empty());
+        let (status, error) = send(
+            &h,
+            "POST",
+            "/api/admin/movie-window",
+            Some(json!({"window": "cinema", "country": "USA"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!error["message"].as_str().unwrap_or_default().is_empty());
+        let (status, body) = send(&h, "GET", "/api/admin/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["releaseDelays"], json!({"usenet": 30, "torrent": 15}));
+        assert_eq!(body["movieWindow"], json!({"window": "cinema", "country": "US"}));
+    }
+
+    // Fresh database handle and router on the same data directory: values survive restart.
+    let restarted = reopen(dir.path());
+    let (status, body) = send(&restarted, "GET", "/api/admin/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["releaseDelays"], json!({"usenet": 30, "torrent": 15}));
+    assert_eq!(body["movieWindow"], json!({"window": "cinema", "country": "US"}));
 }
 
 #[tokio::test]

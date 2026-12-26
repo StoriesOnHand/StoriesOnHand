@@ -43,11 +43,8 @@ impl CollectionTransport for HardcoverTransport {
         query: &str,
         variables: &Value,
     ) -> Result<Value, CollectionTransportError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(std::time::Duration::from_secs(3))
-            .timeout(std::time::Duration::from_secs(8))
-            .build();
+        let agent = crate::outbound::agent(0, None)
+            .map_err(|_| CollectionTransportError::Unreachable)?;
         let response = agent
             .post("https://api.hardcover.app/v1/graphql")
             .set("Authorization", &format!("Bearer {key}"))

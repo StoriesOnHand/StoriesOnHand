@@ -796,6 +796,9 @@ impl<'a> Library<'a> {
                 request_policy::reserve(self.db, &user, &[catalog_id], variant, edition, false)
                     .map_err(policy_error)?;
             self.db.execute("INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING", params![actor.id,catalog_id,now(),variant,edition]).map_err(internal)?;
+            if existing.is_none() {
+                crate::analytics::record(self.db, "request_create");
+            }
             let id = self.db.query_row("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?", params![actor.id,catalog_id,variant,edition], |r| r.get(0)).map_err(internal)?;
             if let Some(video_options) = video_options.filter(|_| matches!(catalog_kind.as_str(), "movie" | "tv" | "anime")) {
                 let body = video_options.as_object().map(|object| {

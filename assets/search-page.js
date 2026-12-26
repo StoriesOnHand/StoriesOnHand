@@ -382,7 +382,7 @@
         <button type="button" class="sx-clear-q" id="sx-clear-q" aria-label="Clear search"${pg.query ? '' : ' hidden'}>✕</button>
       </form>
       <div class="sx-page-layout">
-        <aside class="hx-rail sx-rail" id="sx-rail" aria-label="Filter search results"></aside>
+        <div class="hx-rail sx-rail" id="sx-rail" role="group" aria-label="Filter search results" tabindex="0"></div>
         <div class="sx-main">
           <div class="sx-toolbar">
             <div class="sx-active-row" id="sx-active-row"></div>

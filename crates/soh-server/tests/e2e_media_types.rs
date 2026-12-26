@@ -43,7 +43,7 @@ fn cases() -> Vec<MediaCase> {
             title: "Example Movie",
             destination: "Movies",
             folder_kind: "movie",
-            metadata: json!({"kind": "movie", "title": "Example Movie", "year": 2020, "tmdbId": 10, "destination": "Movies", "regionalReleaseDates": {"US": {"cinema": "2020-01-01"}}, "_quality": quality}),
+            metadata: json!({"kind": "movie", "title": "Example Movie", "year": 2020, "tmdbId": 10, "destination": "Movies", "regionalReleaseDates": {"US": {"physical": "2020-01-01"}}, "_quality": quality}),
             release_title: "Example.Movie.2020.1080p.WEB-DL",
             file_name: "Example.Movie.2020.1080p.mkv",
             video: true,

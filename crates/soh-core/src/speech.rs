@@ -237,10 +237,8 @@ fn run_whisper_http(
     write!(&mut form,"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech-clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n").unwrap();
     form.extend_from_slice(audio);
     write!(&mut form, "\r\n--{boundary}--\r\n").unwrap();
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(Duration::from_secs(55 + seconds))
-        .build();
+    let agent = crate::outbound::agent(0, Some(Duration::from_secs(55 + seconds)))
+        .map_err(|_| bad_gateway("The speech service is unavailable."))?;
     let mut req = agent.post(&format!("{url}/audio/transcriptions")).set(
         "Content-Type",
         &format!("multipart/form-data; boundary={boundary}"),

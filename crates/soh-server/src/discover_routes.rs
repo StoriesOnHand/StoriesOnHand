@@ -129,7 +129,7 @@ pub async fn discover(
                 .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             visible_items(&conn, user.id, items)?
         } else {
-            let catalog = Catalog::new(api_key);
+            let catalog = Catalog::new(api_key).with_cache(db.clone());
             let rows = soh_core::discover::discover(&catalog, &kind_owned, false).map_err(catalog_error)?;
             let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             visible_items(&conn, user.id, rows)?
@@ -221,7 +221,7 @@ pub async fn explore(
     let api_key = key(&state).await;
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value,Response> {
-        let rows=soh_core::discover::discover_with_plan(&Catalog::new(api_key),&plan.kind,&plan.endpoint,&plan.params).map_err(catalog_error)?;
+        let rows=soh_core::discover::discover_with_plan(&Catalog::new(api_key).with_cache(db.clone()),&plan.kind,&plan.endpoint,&plan.params).map_err(catalog_error)?;
         let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
         let mut rows=visible_items(&conn,user.id,rows)?;
         if let Some(language)=query.get("language").filter(|v|!v.is_empty()) { rows.retain(|r|r.get("language").and_then(Value::as_str)==Some(language)); }
@@ -273,7 +273,7 @@ pub async fn charts(
             let local=soh_core::catalog_store::local_reading_items(&conn,&[kind.as_str()],None,1000).map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
             visible_items(&conn,user.id,local)?
         } else {
-            let rows=soh_core::discover::discover(&Catalog::new(api_key),&kind,false).map_err(catalog_error)?;
+            let rows=soh_core::discover::discover(&Catalog::new(api_key).with_cache(db.clone()),&kind,false).map_err(catalog_error)?;
             let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
             visible_items(&conn,user.id,rows)?
         };
@@ -376,6 +376,8 @@ fn calendar_rows(
         })
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
     let mut rows: Vec<Value> = Vec::new();
+    let country = soh_core::release_dates::policy(conn).1;
+    let mut changes = conn.prepare("SELECT previous FROM movie_postponement WHERE catalog_id=? AND country=? AND current_date_text=?").ok();
     for row in mapped {
         let (id, kind, raw, owner) =
             row.map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
@@ -409,6 +411,14 @@ fn calendar_rows(
             "title": title,
             "metadata": metadata,
         });
+        if kind == "movie" {
+            entry["releaseCountry"] = json!(country);
+            if let (Some(stmt),Some((day,_))) = (changes.as_mut(),soh_core::release_dates::home_release(&metadata,&country)) {
+                if let Ok(previous) = stmt.query_row(rusqlite::params![id,country,day], |r| r.get::<_,String>(0)) {
+                    entry["postponedFrom"] = json!(previous);
+                }
+            }
+        }
         if everyone {
             entry["ownerId"] = json!(owner);
         }
@@ -578,6 +588,16 @@ pub async fn calendar(
         let today = soh_core::calendar::today_utc();
         let mut items = soh_core::calendar::schedule_at(&kept, &start, &end, &kinds, &today);
         let (window, country) = soh_core::release_dates::policy(&conn);
+        let mut unknown = Vec::new();
+        for row in &kept {
+            let id = row["catalogId"].as_i64().unwrap_or_default();
+            if row["kind"] == "movie" && (kinds.is_empty() || kinds.iter().any(|k| k == "movie"))
+                && !sets.available.contains(&id) && (sets.requested.contains(&id) || sets.monitored.contains(&id))
+                && soh_core::release_dates::home_release(&row["metadata"],&country).is_none() {
+                unknown.push(json!({"catalogId":id,"title":row["title"],"kind":"movie","state":"unknown",
+                    "country":country,"cover":calendar_event_cover(&row["metadata"])}));
+            }
+        }
         for event in items.iter_mut() {
             let Some(id) = event.get("catalogId").and_then(Value::as_i64) else {
                 continue;
@@ -625,6 +645,7 @@ pub async fn calendar(
             "start": start,
             "end": end,
             "days": days,
+            "unknown": unknown,
             "today": today,
             "filter": filter,
             "items": items,
@@ -974,6 +995,7 @@ pub async fn people(
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let value = Catalog::new(api_key)
+            .with_cache(db.clone())
             .person_credits(identity, page)
             .map_err(catalog_error)?;
         let conn = db

@@ -137,7 +137,7 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
     min-height: 44px;
   }
   html body.hybrid .topbar .cine-pillbtn { height: 44px; min-height: 44px; }
-  html body.hybrid .topbar :is(.cine-queue-head a, .cine-queue-row, .account-menu a, .account-menu button) {
+  html body.hybrid .topbar :is(.cine-queue-head a, .account-menu a, .account-menu button) {
     display: flex;
     align-items: center;
     min-height: 44px;
@@ -309,6 +309,14 @@ body.cine #request-results .request-menu[data-placement="up"] > div {
 html body.hybrid .default-grid:has([data-default-profile]) { align-items: stretch; }
 html body.hybrid .default-grid label:has([data-default-profile]) { display: flex; flex-direction: column; }
 html body.hybrid .default-grid [data-default-profile] { margin-top: auto; }
+/* Keep each account footer link in a single hit rectangle as the line wraps. */
+html body.hybrid #main .settings-note:has(.soh-brand) a {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  max-width: 100%;
+  min-height: 44px;
+}
 html body.hybrid .cine-backup-list li { background: var(--hx-surface); flex-wrap: wrap; }
 html body.hybrid .cine-backup-list span { min-width: 0; overflow-wrap: anywhere; }
 html body.hybrid .cine-backup-list .cine-backup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -340,4 +348,131 @@ html body.hybrid .topbar #cine-queue { min-width: 44px; min-height: 44px; }
   html body.hybrid #wanted-list .wanted-why { display: block; min-width: 44px; overflow-wrap: anywhere; }
   .wanted-why summary { cursor: pointer; color: var(--hx-accent); }
   .wanted-why[open] { flex-basis: 100%; }
+}
+
+/* Library status pills: keep the full label inside its column at every width
+   (t_d89bdc4d). Long statuses wrap inside the pill instead of spilling past it. */
+html body.hybrid #main .hx-table .hx-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+@media (min-width: 761px) {
+  html body.hybrid #main .hx-table .hx-col-status { width: 150px; }
+}
+
+/* Library ledger rows on phones (t_d89bdc4d): reflow the table row into a
+   two-line card so the status pill sits under the title copy instead of
+   competing with the ⋯ More hitbox. The pill keeps its full text (it wraps
+   inside the pill), the title gets two lines, and the metadata line — which
+   carries the quality profile name — wraps instead of clipping at 118px. */
+@media (max-width: 760px) {
+  html body.hybrid #main .hx-table-wrap {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  html body.hybrid #main .hx-table { display: block; table-layout: auto; }
+  html body.hybrid #main .hx-table thead { display: block; }
+  html body.hybrid #main .hx-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 14px;
+    padding: 0 2px 4px;
+    border-bottom: 1px solid var(--hx-line-soft);
+  }
+  html body.hybrid #main .hx-table thead :is(th, td) {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+  html body.hybrid #main .hx-table thead .hx-col-actions { display: none; }
+  html body.hybrid #main .hx-table tbody { display: grid; gap: 8px; }
+  html body.hybrid #main .hx-table tbody tr {
+    --lib-status-lead: 0px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 52px;
+    align-items: center;
+    column-gap: 8px;
+    padding: 10px 8px;
+    border: 1px solid var(--hx-line-soft);
+    border-radius: var(--hx-r-lg, 14px);
+    background: var(--hx-surface);
+  }
+  html body.hybrid #main .hx-table tbody :is(td, th) {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  html body.hybrid #main .hx-table :is(td, th):is(.hx-col-year, .hx-col-runtime, .hx-col-rating) { display: none; }
+  html body.hybrid #main .hx-table td.hx-col-title {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    overflow: visible;
+  }
+  html body.hybrid #main .hx-table td.hx-col-status {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    padding: 8px 0 0 var(--lib-status-lead);
+    text-align: left;
+  }
+  html body.hybrid #main .hx-table td.hx-col-actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: 52px;
+    padding: 0 0 0 0;
+    justify-self: end;
+    align-self: center;
+  }
+  /* Indent the status pill to the left edge of the title copy (checkbox and
+     cover column widths come from the mobile rules above). */
+  html body.hybrid #main .hx-table tbody tr:has(.library-select) { --lib-status-lead: 52px; }
+  html body.hybrid #main .hx-table .hx-col-title .hx-row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    white-space: normal;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    text-align: left;
+  }
+  html body.hybrid #main .hx-table .hx-row-sub {
+    display: block;
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    line-height: 1.3;
+  }
+  html body.hybrid #main .hx-table .hx-chip {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 4px 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    line-height: 1.25;
+  }
+}
+
+@media (min-width: 421px) and (max-width: 760px) {
+  html body.hybrid #main .hx-table tbody tr { --lib-status-lead: 38px; }
+  html body.hybrid #main .hx-table tbody tr:has(.library-select) { --lib-status-lead: 90px; }
 }

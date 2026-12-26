@@ -314,29 +314,83 @@ fn safe_file(root: &Path, relative: &str) -> bool {
     path.canonicalize().is_ok_and(|p| p.starts_with(&root) && p.is_file())
 }
 
+/// SQLite-backed catalog metadata cache. Entries live in `web_metadata_cache`
+/// and expire against the *current* cache lifetime (instance `cacheSeconds`),
+/// so changing the setting also shortens or extends entries that already exist.
 pub struct MetadataCache<'a> { conn: &'a Connection }
 impl<'a> MetadataCache<'a> {
     pub fn new(conn: &'a Connection) -> Result<Self, WebMediaError> {
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS web_metadata_cache(cache_key TEXT PRIMARY KEY,payload TEXT NOT NULL,size INTEGER NOT NULL,expires_at INTEGER NOT NULL,accessed_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS web_metadata_cache_expiry ON web_metadata_cache(expires_at);")?;
+        let exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='web_metadata_cache'",
+            [],
+            |r| r.get(0),
+        )?;
+        if exists == 0 {
+            conn.execute_batch("CREATE TABLE web_metadata_cache(cache_key TEXT PRIMARY KEY,payload TEXT NOT NULL,size INTEGER NOT NULL,written_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,accessed_at INTEGER NOT NULL); CREATE INDEX web_metadata_cache_expiry ON web_metadata_cache(expires_at);")?;
+        } else {
+            let has_written: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('web_metadata_cache') WHERE name='written_at'",
+                [],
+                |r| r.get(0),
+            )?;
+            if has_written == 0 {
+                conn.execute("ALTER TABLE web_metadata_cache ADD COLUMN written_at INTEGER NOT NULL DEFAULT 0", [])?;
+            }
+            conn.execute_batch("CREATE INDEX IF NOT EXISTS web_metadata_cache_expiry ON web_metadata_cache(expires_at);")?;
+        }
         Ok(Self { conn })
     }
-    pub fn get(&self, key: &str, now: i64) -> Result<Option<Value>, WebMediaError> {
-        self.conn.execute("DELETE FROM web_metadata_cache WHERE expires_at<=?1", [now])?;
-        let raw: Option<String> = self.conn.query_row("SELECT payload FROM web_metadata_cache WHERE cache_key=?1", [key], |r| r.get(0)).optional()?;
-        if raw.is_some() { self.conn.execute("UPDATE web_metadata_cache SET accessed_at=?2 WHERE cache_key=?1", params![key,now])?; }
+    pub fn get(&self, key: &str, now: i64, ttl: i64) -> Result<Option<Value>, WebMediaError> {
+        let ttl = ttl.max(1);
+        self.conn.execute("DELETE FROM web_metadata_cache WHERE written_at + ?2 <= ?1", params![now, ttl])?;
+        let raw: Option<String> = self.conn.query_row("SELECT payload FROM web_metadata_cache WHERE cache_key=?1 AND written_at + ?2 > ?3", params![key, ttl, now], |r| r.get(0)).optional()?;
+        if raw.is_some() { self.conn.execute("UPDATE web_metadata_cache SET accessed_at=?2 WHERE cache_key=?1", params![key, now])?; }
         raw.map(|text| serde_json::from_str(&text).map_err(|e| WebMediaError::Xml(e.to_string()))).transpose()
     }
-    pub fn put(&self, key: &str, value: &Value, now: i64, ttl: i64) -> Result<Option<()>, WebMediaError> {
+    pub fn put(&self, key: &str, value: &Value, now: i64, ttl: i64) -> Result<bool, WebMediaError> {
         let payload = serde_json::to_string(value).map_err(|e| WebMediaError::Xml(e.to_string()))?;
-        if payload.len() > MAX_CACHE_ENTRY_BYTES { return Ok(None); }
-        self.conn.execute("INSERT INTO web_metadata_cache(cache_key,payload,size,expires_at,accessed_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,size=excluded.size,expires_at=excluded.expires_at,accessed_at=excluded.accessed_at", params![key,payload,payload.len() as i64,now+ttl,now])?;
+        if payload.len() > MAX_CACHE_ENTRY_BYTES { return Ok(false); }
+        let ttl = ttl.max(1);
+        self.conn.execute("INSERT INTO web_metadata_cache(cache_key,payload,size,written_at,expires_at,accessed_at) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,size=excluded.size,written_at=excluded.written_at,expires_at=excluded.expires_at,accessed_at=excluded.accessed_at", params![key,payload,payload.len() as i64,now,now+ttl,now])?;
         loop {
             let (count, bytes): (i64,i64) = self.conn.query_row("SELECT COUNT(*),COALESCE(SUM(size),0) FROM web_metadata_cache", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
             if count <= MAX_CACHE_ENTRIES && bytes <= MAX_CACHE_BYTES { break; }
             self.conn.execute("DELETE FROM web_metadata_cache WHERE cache_key=(SELECT cache_key FROM web_metadata_cache ORDER BY accessed_at LIMIT 1)", [])?;
         }
-        Ok(Some(()))
+        Ok(true)
     }
+    /// Removes expired entries and reports how many live entries remain.
+    pub fn count(&self, now: i64, ttl: i64) -> Result<i64, WebMediaError> {
+        let ttl = ttl.max(1);
+        self.conn.execute("DELETE FROM web_metadata_cache WHERE written_at + ?2 <= ?1", params![now, ttl])?;
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM web_metadata_cache", [], |r| r.get(0))?)
+    }
+    /// Drops every cached entry and reports how many were removed.
+    pub fn clear(&self) -> Result<usize, WebMediaError> {
+        Ok(self.conn.execute("DELETE FROM web_metadata_cache", [])?)
+    }
+}
+
+/// Number of live catalog cache entries, read without creating the table or
+/// taking the writer lock. Used by the admin activity report.
+pub fn cached_entries(conn: &Connection) -> Result<i64, WebMediaError> {
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='web_metadata_cache'",
+        [],
+        |r| r.get(0),
+    )?;
+    if exists == 0 {
+        return Ok(0);
+    }
+    let ttl = crate::outbound::current().cache_ttl();
+    let now = crate::auth::now_secs() as i64;
+    Ok(conn
+        .query_row(
+            "SELECT COUNT(*) FROM web_metadata_cache WHERE written_at + ?1 > ?2",
+            params![ttl, now],
+            |r| r.get(0),
+        )
+        .unwrap_or(0))
 }
 
 pub fn author_names(values: &[String]) -> Vec<String> {
@@ -434,7 +488,30 @@ mod tests {
         let availability=Availability::load(&db,dir.path(),dir.path(),dir.path(),&[("tmdb:tv:7".into(),vec!["../escape.mkv".into()])]).unwrap();let got=availability.get(&json!({"ref":"tmdb:tv:7","kind":"tv","seasonList":[{"number":1,"episodeCount":2}]}),"tmdb:tv:7");assert!(got.in_library);assert_eq!(got.availability,"partial");assert!(got.requested_globally);
     }
     #[test]
-    fn sqlite_metadata_cache_round_trips_and_expires() {let db=Connection::open_in_memory().unwrap();let cache=MetadataCache::new(&db).unwrap();cache.put("key",&json!({"title":"Arrival"}),100,20).unwrap();assert_eq!(cache.get("key",110).unwrap().unwrap()["title"],"Arrival");assert!(cache.get("key",121).unwrap().is_none());assert!(cache.put("large",&json!("x".repeat(MAX_CACHE_ENTRY_BYTES+1)),100,20).unwrap().is_none());}
+    fn sqlite_metadata_cache_round_trips_and_expires() {
+        let db = Connection::open_in_memory().unwrap();
+        let cache = MetadataCache::new(&db).unwrap();
+        assert!(cache.put("key", &json!({"title":"Arrival"}), 100, 20).unwrap());
+        assert_eq!(cache.get("key", 110, 20).unwrap().unwrap()["title"], "Arrival");
+        assert!(cache.get("key", 121, 20).unwrap().is_none());
+        assert!(!cache.put("large", &json!("x".repeat(MAX_CACHE_ENTRY_BYTES + 1)), 100, 20).unwrap());
+    }
+    #[test]
+    fn sqlite_metadata_cache_honors_lifetime_changes_and_clear() {
+        let db = Connection::open_in_memory().unwrap();
+        let cache = MetadataCache::new(&db).unwrap();
+        cache.put("a", &json!({"title":"A"}), 100, 600).unwrap();
+        cache.put("b", &json!({"title":"B"}), 100, 600).unwrap();
+        assert_eq!(cache.count(101, 600).unwrap(), 2);
+        // Shortening the configured lifetime applies to entries already stored.
+        assert!(cache.get("a", 110, 5).unwrap().is_none());
+        assert_eq!(cache.count(110, 5).unwrap(), 0);
+        cache.put("c", &json!({"title":"C"}), 200, 600).unwrap();
+        cache.put("d", &json!({"title":"D"}), 200, 600).unwrap();
+        assert_eq!(cache.clear().unwrap(), 2);
+        assert_eq!(cache.count(200, 600).unwrap(), 0);
+        assert_eq!(cache.clear().unwrap(), 0);
+    }
     #[test]
     fn artwork_only_allows_https_allowlisted_urls(){assert_eq!(author_names(&["Doe, Jane & Roe, John".into()]),vec!["Doe","Jane","Roe","John","Doe, Jane & Roe, John"]);assert!(allowed_artwork_url("https://covers.openlibrary.org/b/id/1-L.jpg"));assert!(!allowed_artwork_url("http://covers.openlibrary.org/b/id/1-L.jpg"));assert!(!allowed_artwork_url("https://covers.openlibrary.org.evil.test/x"));assert!(sanitize_artwork_url(Some("javascript:alert(1)")).is_none());}
     #[test]
