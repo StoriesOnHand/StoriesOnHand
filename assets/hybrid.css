@@ -36,7 +36,10 @@ html body.hybrid {
   --hx-nav-h: 56px;
 }
 
-html body.hybrid { background: var(--hx-bg) !important; }
+html body.hybrid {
+  background: var(--hx-bg) !important;
+  background-image: var(--soh-background-image, none) !important;
+}
 /* Two typefaces only in the hybrid shell: Geist (operational) + Outfit (display). */
 html:has(body.hybrid),
 html body.hybrid,
@@ -47,7 +50,7 @@ html body.hybrid textarea,
 html body.hybrid table,
 html body.hybrid .text-button,
 html body.hybrid a,
-html body.hybrid #sidebar * { font-family: "Geist", "Inter", system-ui, sans-serif !important; }
+html body.hybrid #sidebar * { font-family: var(--soh-font-body, "Geist", "Inter", system-ui, sans-serif) !important; }
 html body.hybrid h1,
 html body.hybrid h2,
 html body.hybrid h3,
@@ -458,7 +461,7 @@ html body.hybrid #cine-hero .cine-btn {
   font-weight: 600;
   transition: background var(--hx-t), border-color var(--hx-t), color var(--hx-t);
 }
-html body.hybrid #cine-hero .cine-btn-primary { background: var(--hx-accent) !important; border: 1px solid var(--hx-accent) !important; color: #fff !important; }
+html body.hybrid #cine-hero .cine-btn-primary { background: var(--hx-accent) !important; border: 1px solid var(--hx-accent) !important; color: var(--soh-on-primary, #fff) !important; }
 html body.hybrid #cine-hero .cine-btn-primary:hover { background: var(--hx-accent-hover) !important; }
 html body.hybrid #cine-hero .cine-btn-glass,
 html body.hybrid #cine-hero .cine-btn-icon {
@@ -559,7 +562,7 @@ html body.hybrid button.primary,
 html body.hybrid a.primary {
   background: var(--hx-accent) !important;
   border: 1px solid var(--hx-accent) !important;
-  color: #fff !important;
+  color: var(--soh-on-primary, #fff) !important;
   border-radius: var(--hx-r) !important;
   box-shadow: none !important;
   transition: background var(--hx-t) !important;
