@@ -85,8 +85,12 @@ fn fixture(stage: Arc<AtomicUsize>, completed: String, failed: bool) -> String {
 }
 
 fn seed_database(db: &Connection) {
-    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER); INSERT INTO catalog VALUES(1,'movie','Example Movie','{\"year\":2020,\"destination\":\"Movies\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2020-01-01\"}},\"_quality\":{\"preferredResolution\":1080,\"allowedResolutions\":[1080],\"targetSizeGB\":[0.1,1.0]}}'); INSERT INTO request VALUES(1,1);").unwrap();
+    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT,provider_id TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER); INSERT INTO catalog(id,kind,title,metadata,provider,provider_id) VALUES(1,'movie','Example Movie','{\"year\":2020,\"destination\":\"Movies\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2020-01-01\"}},\"_quality\":{\"preferredResolution\":1080,\"allowedResolutions\":[1080],\"targetSizeGB\":[0.1,1.0]}}','tmdb','1'); INSERT INTO request VALUES(1,1);").unwrap();
     soh_core::engine::initialize(db).unwrap();
+    db.execute(
+        "UPDATE catalog SET metadata=json_set(metadata,'$.releaseDatesProviderId',provider_id,'$.releaseDatesCheckedAt',?) WHERE id=1",
+        [soh_core::auth::now_secs()],
+    ).unwrap();
     soh_core::engine::set_downloads_enabled(db, true).unwrap();
     db.execute("INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,updated) VALUES(1,1,'title','{}','0')", []).unwrap();
 }
@@ -605,10 +609,10 @@ fn scheduled_upgrade_finds_better_copy_replaces_owned_file_and_settles() {
             ]},
         "formats":[]
     });
-    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
+    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT,provider_id TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
     db.execute(
-        "INSERT INTO catalog VALUES(1,'movie','Example Movie',?)",
-        [json!({"year":2020,"destination":"Movies","regionalReleaseDates":{"US":{"physical":"2020-01-01"}},"_quality":definition}).to_string()],
+        "INSERT INTO catalog(id,kind,title,metadata,provider,provider_id) VALUES(1,'movie','Example Movie',?,'tmdb','1')",
+        [json!({"year":2020,"destination":"Movies","releaseDatesProviderId":"1","releaseDatesCheckedAt":soh_core::auth::now_secs(),"regionalReleaseDates":{"US":{"physical":"2020-01-01"}},"_quality":definition}).to_string()],
     )
     .unwrap();
     db.execute_batch("INSERT INTO request VALUES(1,1);").unwrap();
@@ -695,10 +699,10 @@ fn scheduled_upgrade_respects_profile_cutoff() {
             ]},
         "formats":[]
     });
-    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER);").unwrap();
+    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT,provider_id TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER);").unwrap();
     db.execute(
-        "INSERT INTO catalog VALUES(1,'movie','Example Movie',?)",
-        [json!({"year":2020,"destination":"Movies","regionalReleaseDates":{"US":{"physical":"2020-01-01"}},"_quality":definition}).to_string()],
+        "INSERT INTO catalog(id,kind,title,metadata,provider,provider_id) VALUES(1,'movie','Example Movie',?,'tmdb','1')",
+        [json!({"year":2020,"destination":"Movies","releaseDatesProviderId":"1","releaseDatesCheckedAt":soh_core::auth::now_secs(),"regionalReleaseDates":{"US":{"physical":"2020-01-01"}},"_quality":definition}).to_string()],
     )
     .unwrap();
     db.execute_batch("INSERT INTO request VALUES(1,1);").unwrap();
@@ -1079,6 +1083,7 @@ fn future_release_is_never_searched_until_the_date_passes() {
     let metadata = |date: &str| {
         json!({
             "year": 2027, "destination": "Movies", "title": "Future Movie",
+            "releaseDatesProviderId":"1", "releaseDatesCheckedAt":soh_core::auth::now_secs(),
             "regionalReleaseDates": {"US": {"physical": date}},
             "_quality": {"preferredResolution": 1080, "allowedResolutions": [1080], "targetSizeGB": [0.1, 1.0]}
         })
@@ -1324,10 +1329,10 @@ fn import_places_extras_in_subfolders_and_reimport_is_idempotent() {
     std::fs::create_dir_all(library.join("movies")).unwrap();
     let config = json!({"engine":{"configured":true,"import_mode":"shared-library","library_root":library,"library_write_roots":[library]},"indexer_connector":{"url":base,"api_key":"secret"},"download_clients":{"qbittorrent":{"url":base,"username":"user","password":"secret","save_path":"/downloads","remote_download_root":staging,"local_download_root":staging}}});
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
+    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT,provider_id TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
     db.execute(
-        "INSERT INTO catalog VALUES(1,'movie','The Odyssey',?)",
-        [json!({"year":2026,"destination":"Movies","imdbId":"tt33764258","regionalReleaseDates":{"US":{"physical":"2026-01-01"}},"_quality":{"preferredResolution":1080,"allowedResolutions":[1080],"targetSizeGB":[0.1,1.0]}}).to_string()],
+        "INSERT INTO catalog(id,kind,title,metadata,provider,provider_id) VALUES(1,'movie','The Odyssey',?,'tmdb','1')",
+        [json!({"year":2026,"destination":"Movies","imdbId":"tt33764258","releaseDatesProviderId":"1","releaseDatesCheckedAt":soh_core::auth::now_secs(),"regionalReleaseDates":{"US":{"physical":"2026-01-01"}},"_quality":{"preferredResolution":1080,"allowedResolutions":[1080],"targetSizeGB":[0.1,1.0]}}).to_string()],
     )
     .unwrap();
     db.execute_batch("INSERT INTO request VALUES(1,1);").unwrap();
@@ -1420,7 +1425,7 @@ fn import_applies_evaluated_release_group_custom_format_and_edition_naming_token
     std::fs::create_dir_all(library.join("movies")).unwrap();
     let config = json!({"engine":{"configured":true,"import_mode":"shared-library","library_root":library,"library_write_roots":[library]},"indexer_connector":{"url":base,"api_key":"secret"},"download_clients":{"qbittorrent":{"url":base,"username":"user","password":"secret","save_path":"/downloads","remote_download_root":staging,"local_download_root":staging}}});
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
+    db.execute_batch("CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT,provider_id TEXT); CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER); CREATE TABLE release_history(id INTEGER PRIMARY KEY AUTOINCREMENT,catalog_id INTEGER,job_id INTEGER,fingerprint TEXT,title TEXT,provider TEXT,protocol TEXT,event TEXT,created_at INTEGER); CREATE TABLE release_block(fingerprint TEXT PRIMARY KEY,catalog_id INTEGER,title TEXT,provider TEXT,protocol TEXT,created_at INTEGER);").unwrap();
     let definition = json!({
         "preferredResolution": 1080, "allowedResolutions": [1080], "targetSizeGB": [0.1, 1.0],
         "formats": [{"id": "custom:1", "name": "FLUX Group", "score": 40,
@@ -1428,8 +1433,8 @@ fn import_applies_evaluated_release_group_custom_format_and_edition_naming_token
                                  "required": false, "fields": {"value": "(?i)FLUX"}}]}]
     });
     db.execute(
-        "INSERT INTO catalog VALUES(1,'movie','Example Movie',?)",
-        [json!({"year":2020,"destination":"Movies","regionalReleaseDates":{"US":{"physical":"2020-01-01"}},"_quality":definition}).to_string()],
+        "INSERT INTO catalog(id,kind,title,metadata,provider,provider_id) VALUES(1,'movie','Example Movie',?,'tmdb','1')",
+        [json!({"year":2020,"destination":"Movies","releaseDatesProviderId":"1","releaseDatesCheckedAt":soh_core::auth::now_secs(),"regionalReleaseDates":{"US":{"physical":"2020-01-01"}},"_quality":definition}).to_string()],
     )
     .unwrap();
     db.execute_batch("INSERT INTO request VALUES(1,1);").unwrap();

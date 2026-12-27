@@ -3,6 +3,15 @@
 # the web assets. Used by the root compose.yaml so `docker compose up -d --build`
 # is all a fresh install needs.
 
+FROM node:24-bookworm-slim AS hub
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY ui/index.html ui/tsconfig.json ui/vite.config.ts ./
+COPY ui/src ./src
+COPY ui/test ./test
+RUN npm run lint && npm test && npm run build
+
 FROM rust:1-slim-trixie AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential ca-certificates \
@@ -26,6 +35,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=build /src/target/release/soh-server /app/soh-server
 COPY assets /app/assets
+COPY --from=hub /ui/dist /app/assets/hub
 RUN chmod 0755 /app/soh-server && chmod -R a+rX /app/assets
 
 ENV SOH_ASSETS_DIR=/app/assets \

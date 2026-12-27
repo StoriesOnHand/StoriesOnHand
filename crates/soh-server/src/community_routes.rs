@@ -131,6 +131,7 @@ pub async fn watchlist(
         Ok(page) => page,
         Err(response) => return response,
     };
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     wait(move || {
         let conn = db
@@ -167,6 +168,7 @@ pub async fn watchlist(
                 items.push(item);
             }
         }
+        soh_core::search::annotate_with_config(&conn, &mut items, &config);
         Ok(Json(json!({"items": items, "hasMore": has_more, "page": page})).into_response())
     })
     .await

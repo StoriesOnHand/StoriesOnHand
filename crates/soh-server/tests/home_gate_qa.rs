@@ -12,7 +12,14 @@ fn fixture(physical: Option<&str>, retry: f64) -> rusqlite::Connection {
     soh_core::schema::initialize_full(&c).unwrap();
     engine::initialize(&c).unwrap();
     engine::set_downloads_enabled(&c, true).unwrap();
-    let m = json!({"title":"Dune: Part Three","year":"2026","kind":"movie","regionalReleaseDates":{"US":{"cinema":"2026-12-18","digital":"2026-12-20","physical":physical},"FR":{"physical":"2026-12-15"}}});
+    let mut m = json!({"title":"Dune: Part Three","year":"2026","kind":"movie","regionalReleaseDates":{"US":{"cinema":"2026-12-18","digital":"2026-12-20","physical":physical},"FR":{"physical":"2026-12-15"}}});
+    // With no confirmation the old digital date is deliberately untrusted.
+    // A confirmed physical-only response must not vouch for that prediction.
+    if physical.is_some() {
+        m["regionalReleaseDates"]["US"].as_object_mut().unwrap().remove("digital");
+        m["releaseDatesProviderId"] = json!("87");
+        m["releaseDatesCheckedAt"] = json!(soh_core::auth::now_secs());
+    }
     c.execute("INSERT INTO catalog(id,kind,provider,provider_id,title,metadata) VALUES(87,'movie','tmdb','87','Dune: Part Three',?)",[m.to_string()]).unwrap();
     c.execute_batch("INSERT INTO request(id,owner_id,catalog_id,created_at,variant,edition) VALUES(976,1,87,1,'standard','any');").unwrap();
     c.execute("INSERT INTO acquisition_job(id,request_id,catalog_id,unit_key,unit,state,message,updated,detached) VALUES(496,976,87,'title',?,'retrying','No match','now',0)",[json!({"_retryAfter":retry,"_retryCount":2}).to_string()]).unwrap();
@@ -187,8 +194,11 @@ fn startup_preserves_remote_client_and_approval_and_idle_polls() {
         "100 idle reconciliations: {:?}, zero changed rows",
         start.elapsed()
     );
-    c.execute_batch(r#"INSERT INTO request_approval(request_id,state) VALUES(976,'pending');
-        UPDATE catalog SET metadata='{"regionalReleaseDates":{"US":{"dvd":"2020-01-01"}}}' WHERE id=87;"#).unwrap();
+    c.execute_batch("INSERT INTO request_approval(request_id,state) VALUES(976,'pending')").unwrap();
+    c.execute("UPDATE catalog SET metadata=? WHERE id=87", [json!({
+        "releaseDatesProviderId":"87", "releaseDatesCheckedAt":soh_core::auth::now_secs(),
+        "regionalReleaseDates":{"US":{"dvd":"2020-01-01"}}
+    }).to_string()]).unwrap();
     assert!(release_dates::reclassify(&c, DAY)
         .unwrap()
         .promoted

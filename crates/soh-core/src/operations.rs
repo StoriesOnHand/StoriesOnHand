@@ -562,7 +562,7 @@ mod tests {
              CREATE TABLE user_privilege(user_id INTEGER,capability TEXT,PRIMARY KEY(user_id,capability));
              CREATE TABLE user_content_policy(user_id INTEGER PRIMARY KEY,settings TEXT NOT NULL);
              CREATE TABLE blocked_title(ref TEXT PRIMARY KEY,catalog_id INTEGER);
-             CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL);
+             CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL,provider TEXT,provider_id TEXT);
              CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER,catalog_id INTEGER);
              INSERT INTO gather_user VALUES(1,'admin','Admin',1,1,0,NULL),(2,'manager','Manager',0,1,0,NULL),(3,'hidden','Hidden',0,1,0,NULL);
              INSERT INTO user_privilege VALUES(2,'requests.view'),(2,'requests.manage'),(3,'requests.view');
@@ -570,11 +570,16 @@ mod tests {
                (1,'{\"age\":null,\"allowedKinds\":[\"movie\",\"tv\",\"anime\",\"book\",\"audiobook\",\"manga\",\"manhwa\",\"comic\",\"webtoon\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}'),
                (2,'{\"age\":null,\"allowedKinds\":[\"movie\",\"tv\",\"anime\",\"book\",\"audiobook\",\"manga\",\"manhwa\",\"comic\",\"webtoon\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}'),
                (3,'{\"age\":null,\"allowedKinds\":[\"book\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}');
-             INSERT INTO catalog VALUES
+             INSERT INTO catalog(id,title,kind,metadata) VALUES
                (10,'Dune','movie','{\"kind\":\"movie\",\"title\":\"Dune\",\"year\":2021,\"ref\":\"tmdb:movie:10\",\"cover\":\"dune.jpg\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2021-10-22\"}}}'),
                (11,'Novel','book','{\"kind\":\"book\",\"title\":\"Novel\",\"ref\":\"openlibrary:book:11\",\"year\":1965}'),
                (12,'Blocked','movie','{\"kind\":\"movie\",\"title\":\"Blocked\",\"ref\":\"tmdb:movie:12\"}');
              INSERT INTO request VALUES(100,2,10),(101,2,11),(102,2,12);",
+        ).unwrap();
+        conn.execute(
+            "UPDATE catalog SET provider='tmdb',provider_id=CAST(id AS TEXT),
+             metadata=json_set(metadata,'$.releaseDatesProviderId',CAST(id AS TEXT),'$.releaseDatesCheckedAt',?) WHERE id=10",
+            [crate::auth::now_secs()],
         ).unwrap();
         crate::engine::initialize(&conn).unwrap();
         crate::engine::set_downloads_enabled(&conn, true).unwrap();

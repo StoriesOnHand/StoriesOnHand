@@ -1,6 +1,7 @@
 # Rust Stories on Hand image.
 #
-# Build from the repository root after `cargo build --release -p soh-server`:
+# Build from the repository root after `cargo build --release --locked -p soh-server`
+# and `(cd ui && npm ci --ignore-scripts && npm run lint && npm test && npm run build)`:
 #   docker build -f Dockerfile.rust --build-arg GIT_REVISION=$(git rev-parse HEAD) -t storiesonhand-rust:local .
 #
 # The runtime uses the same conventions as the Python image the compose stack
@@ -23,6 +24,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY target/release/soh-server /app/soh-server
 COPY assets /app/assets
+COPY ui/dist /app/assets/hub
 RUN chmod 0755 /app/soh-server && chmod -R a+rX /app/assets
 
 # glibc creates one malloc arena per thread and keeps the pages after the

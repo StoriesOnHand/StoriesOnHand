@@ -42,7 +42,9 @@ fn cases() -> Vec<MediaCase> {
             title: "Example Movie",
             destination: "Movies",
             folder_kind: "movie",
-            metadata: json!({"kind": "movie", "title": "Example Movie", "year": 2020, "tmdbId": 10, "destination": "Movies", "regionalReleaseDates": {"US": {"physical": "2020-01-01"}}, "_quality": quality}),
+            metadata: json!({"kind": "movie", "title": "Example Movie", "year": 2020, "tmdbId": 10, "destination": "Movies",
+                "releaseDatesProviderId": "10", "releaseDatesCheckedAt": now_secs(),
+                "regionalReleaseDates": {"US": {"physical": "2020-01-01"}}, "_quality": quality}),
             release_title: "Example.Movie.2020.1080p.WEB-DL",
             file_name: "Example.Movie.2020.1080p.mkv",
         },
@@ -264,8 +266,8 @@ fn harness(case: &MediaCase, fixture_base: &str, staging: &std::path::Path, appr
             &json!({"username": "owner", "display_name": "Owner", "password_hash": "scrypt:32768:8:1$salt$abcd"}),
         )?;
         conn.execute(
-            "INSERT INTO catalog(id,kind,title,provider,provider_id,metadata) VALUES(10,?,?,'fixture','10',?)",
-            rusqlite::params![case.kind, case.title, case.metadata.to_string()],
+            "INSERT INTO catalog(id,kind,title,provider,provider_id,metadata) VALUES(10,?,?,?,'10',?)",
+            rusqlite::params![case.kind, case.title, if case.kind == "movie" { "tmdb" } else { "fixture" }, case.metadata.to_string()],
         )?;
 
         conn.execute(

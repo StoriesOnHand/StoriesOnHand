@@ -49,7 +49,9 @@ fn harness() -> Harness {
         )?;
         conn.execute(
             "INSERT INTO catalog(kind,title,provider,provider_id,metadata) VALUES('movie','Example Film','tmdb','10',?)",
-            [json!({"kind":"movie","title":"Example Film","ref":"tmdb:movie:10","certification":"G","regionalReleaseDates":{"US":{"physical":"2020-01-01"}}}).to_string()],
+            [json!({"kind":"movie","title":"Example Film","ref":"tmdb:movie:10","certification":"G",
+                "releaseDatesProviderId":"10","releaseDatesCheckedAt":soh_core::auth::now_secs(),
+                "regionalReleaseDates":{"US":{"physical":"2020-01-01"}}}).to_string()],
         )?;
         conn.execute(
             "INSERT INTO request(owner_id,catalog_id,created_at,variant,edition) VALUES(1,1,'2026-01-01','standard','any')",

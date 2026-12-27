@@ -54,7 +54,8 @@ fn harness() -> Harness {
         });
         let released_catalog = json!({
             "kind": "movie", "title": "Old Film", "year": 2020,
-            "regionalReleaseDates": {"US": {"streaming": past}}
+            "provider":"tmdb", "providerId":"51", "releaseDatesProviderId":"51",
+                "releaseDatesCheckedAt":now_secs(), "regionalReleaseDates": {"US": {"streaming": past}}
         });
         let show = json!({
             "kind": "tv", "title": "Weekly Show",
@@ -96,7 +97,8 @@ fn harness() -> Harness {
         "public_url": "https://stories.example.test",
         "session_secret": SECRET,
         "owner": {"username": "owner", "password_hash": "scrypt:32768:8:1$salt$abcd"},
-        "data_dir": dir.path()
+        "data_dir": dir.path(),
+        "engine": {"test_library": dir.path()}
     }))
     .unwrap();
     Harness {
@@ -252,7 +254,8 @@ async fn requests_and_wanted_show_release_summary() {
     assert_eq!(waiting["state"], "unreleased");
     assert_eq!(waiting["release"]["date"], json!(h.future));
     assert!(waiting["release"]["summary"].as_str().unwrap().contains("Releases in 30 days"));
-    assert_eq!(waiting["message"], format!("Not released yet — releases in 30 days ({}).", h.future));
+    assert_eq!(waiting["message"], format!("Waiting for home release — Not released yet ({}). TMDB · US. Monitoring continues.", h.future));
+    assert!(waiting["release"]["nextCheck"].is_number());
 }
 
 #[tokio::test]
@@ -376,6 +379,15 @@ async fn dune_retry_is_parked_until_one_concurrent_release_then_restart() {
     assert_eq!(events[0]["releaseType"],"streaming");
     assert_eq!(events[0]["postponedFrom"],"2090-02-10");
     assert!(release_dates::reclassify(&conn,"2090-02-19").unwrap().promoted.is_empty());
+    // Reaching a predicted date alone cannot promote the job. Confirm a
+    // real provider observation for a date that has actually passed first.
+    assert!(release_dates::reclassify(&conn,"2090-02-20").unwrap().promoted.is_empty());
+    meta["regionalReleaseDates"]["US"]["streaming"] = json!(h.past);
+    meta["provider"] = json!("tmdb");
+    meta["providerId"] = json!("87");
+    meta["releaseDatesProviderId"] = json!("87");
+    meta["releaseDatesCheckedAt"] = json!(soh_core::auth::now_secs());
+    conn.execute("UPDATE catalog SET metadata=? WHERE id=87", [meta.to_string()]).unwrap();
     drop(conn);
     let gate = Arc::new(Barrier::new(4));
     let threads: Vec<_> = (0..4).map(|_| {
@@ -558,4 +570,84 @@ async fn qa_home_calendar() {
             .filter(|item| item["catalogId"] == 50).map(|item| item["date"].clone()).collect();
         assert_eq!(dates, vec![json!(home)]);
     }
+}
+#[tokio::test]
+async fn hub_uses_real_imports_and_reconciles_deleted_files_after_reload() {
+    let h = harness();
+    let conn = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    let file = h._dir.path().join("Old Film.mkv");
+    std::fs::write(&file, b"isolated video fixture").unwrap();
+    conn.execute("UPDATE acquisition_job SET state='available', imported=? WHERE id=102",
+        [json!({"root":"test","files":["Old Film.mkv"]}).to_string()]).unwrap();
+    for present in [true, false] {
+        if !present { std::fs::remove_file(&file).unwrap(); }
+        for uri in ["/api/catalog/51", "/api/library", "/api/discover?source=local&kind=movie&page=1", "/api/search?q=Old%20Film&kind=movie"] {
+            let (code, body) = h.request("GET", uri, Body::empty()).await;
+            assert_eq!(code, StatusCode::OK, "{uri}");
+            let card = if uri.starts_with("/api/catalog/") { &body["item"] } else {
+                body["items"].as_array().unwrap().iter().find(|row| row["catalogId"] == 51).expect("movie card")
+            };
+            assert_eq!(card["inLibrary"], present, "{uri}");
+            assert_eq!(card["requestedGlobally"], true, "{uri}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn hub_blocks_duplicate_and_already_owned_requests_without_disclosing_members() {
+    let h = harness();
+    let conn = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    let file = h._dir.path().join("Undated Film.mkv");
+    std::fs::write(&file, b"isolated video fixture").unwrap();
+    let payload = json!({"kind":"movie","refs":["tmdb:movie:52"],"paths":[file]});
+    conn.execute("INSERT INTO inventory_item(source,identity,payload) VALUES('manifest','movie:52',?)",[payload.to_string()]).unwrap();
+    let (_, film) = h.request("GET", "/api/catalog/52", Body::empty()).await;
+    assert_eq!(film["item"]["inLibrary"], true);
+    let post = || h.request("POST", "/api/requests", Body::from(json!({"catalogId":52}).to_string()));
+    assert_eq!(post().await.0, StatusCode::CONFLICT);
+    std::fs::remove_file(file).unwrap();
+    let (a, b) = tokio::join!(post(), post());
+    assert!(a.0.is_success() || b.0.is_success());
+    assert!(a.0 == StatusCode::CONFLICT || b.0 == StatusCode::CONFLICT);
+    let count = || conn.query_row("SELECT COUNT(*) FROM request WHERE catalog_id=52", [], |r| r.get::<_,i64>(0)).unwrap();
+    assert_eq!(count(), 1);
+    conn.execute_batch("UPDATE request SET owner_id=2 WHERE catalog_id=52;").unwrap();
+    let (code, error) = post().await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(error.get("requestId").is_none() && error.get("ownerId").is_none());
+    assert_eq!(count(), 1);
+    let (_, film) = h.request("GET", "/api/catalog/52", Body::empty()).await;
+    assert_eq!(film["item"]["requestedGlobally"], true);
+    assert!(film["requestId"].is_null());
+    conn.execute_batch("INSERT OR REPLACE INTO request_approval(request_id,state) SELECT id,'declined' FROM request WHERE catalog_id=52;").unwrap();
+    let (_, film) = h.request("GET", "/api/catalog/52", Body::empty()).await;
+    assert_eq!(film["item"]["requestedGlobally"], false);
+    assert!(post().await.0.is_success());
+}
+
+#[tokio::test]
+async fn hub_discover_pages_the_visible_video_catalog_by_local_id() {
+    let h = harness();
+    let conn = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    for id in 100..114 {
+        let item = json!({"title":format!("Cached {id}"), "kind":"movie", "provider":"tmdb",
+            "providerId":(id + 1000).to_string(), "ref":format!("tmdb:movie:{}", id + 1000)});
+        conn.execute("INSERT INTO catalog(id,kind,provider,provider_id,title,metadata) VALUES(?, 'movie', 'tmdb', ?, ?, ?)",
+            rusqlite::params![id,(id+1000).to_string(),item["title"].as_str(),item.to_string()]).unwrap();
+    }
+    let mut seen = std::collections::HashSet::new();
+    for page in [1, 2] {
+        let uri = format!("/api/discover?source=local&kind=movie&page={page}&per_page=12");
+        let (code, body) = h.request("GET", &uri, Body::empty()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["source"], "local");
+        assert_eq!(body["hasMore"], page == 1);
+        for card in body["items"].as_array().unwrap() {
+            assert_eq!(card["kind"], "movie");
+            assert!(seen.insert(card["catalogId"].as_i64().unwrap()));
+            assert!(card.get("owner").is_none());
+        }
+    }
+    assert!((100..114).all(|id| seen.contains(&id)));
+    assert!(!seen.contains(&53));
 }

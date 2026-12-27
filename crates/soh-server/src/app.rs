@@ -2050,7 +2050,14 @@ async fn fallback(State(state): State<Arc<AppState>>, request: Request) -> Respo
         }
     }
     if (method == Method::GET || method == Method::HEAD) && is_page_route(&path) {
-        return serve_index(&state).await;
+        let signed_in = request.extensions().get::<SessionCtx>()
+            .is_some_and(|session| session.data.contains_key("user_id"));
+        let hub_page = matches!(path.as_str(),
+            "/" | "/login" | "/discover" | "/search" | "/library" | "/requests" | "/watchlist"
+            | "/wanted" | "/calendar" | "/issues" | "/settings" | "/releases");
+        // The compiled document contains no private data. All records and
+        // mutations still go through the authenticated, CSRF-checked API.
+        return serve_index(&state, signed_in && hub_page && !demo_enabled(&state)).await;
     }
     if (method == Method::GET || method == Method::HEAD) && accept.contains("text/html") {
         return Response::builder()
@@ -2075,6 +2082,7 @@ fn is_page_route(path: &str) -> bool {
         "/requests",
         "/library",
         "/watchlist",
+        "/releases",
         "/notifications",
         "/activity",
         "/issues",
@@ -2145,8 +2153,10 @@ async fn serve_first_run(state: &AppState) -> Response {
     response
 }
 
-async fn serve_index(state: &AppState) -> Response {
-    let mut response = serve_file(&state.assets_dir.join("index.html"), None).await;
+async fn serve_index(state: &AppState, hub: bool) -> Response {
+    let document = state.assets_dir.join("hub/index.html");
+    let path = if hub && document.is_file() { document } else { state.assets_dir.join("index.html") };
+    let mut response = serve_file(&path, None).await;
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

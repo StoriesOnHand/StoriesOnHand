@@ -106,6 +106,7 @@ pub fn preferences_settings(conn: &Connection, user_id: i64) -> Result<Value> {
         None
     };
     let mut map = Map::new();
+    map.insert("interfaceMode".into(), json!("pro"));
     map.insert("recommendationsEnabled".into(), Value::Bool(true));
     map.insert("hideRequested".into(), Value::Bool(true));
     map.insert("discoveryRegion".into(), Value::String("US".into()));
@@ -196,6 +197,12 @@ pub fn update_preferences(db: &Db, user_id: i64, body: &Value) -> Result<Value> 
         preferences_settings(&conn, user_id)?
     };
     let mut map = settings.as_object().cloned().unwrap_or_default();
+    if let Some(mode) = body.get("interfaceMode") {
+        if !matches!(mode.as_str(), Some("pro" | "simple")) {
+            return Err(Error::Invalid("Choose a supported interface mode.".into()));
+        }
+        map.insert("interfaceMode".into(), mode.clone());
+    }
     map.insert("recommendationsEnabled".into(), body["recommendationsEnabled"].clone());
     map.insert("hideRequested".into(), body["hideRequested"].clone());
     for key in ["preferredLanguage", "foreignAudio", "discoveryLanguage"] {
