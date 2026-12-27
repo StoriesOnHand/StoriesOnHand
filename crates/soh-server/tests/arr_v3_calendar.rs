@@ -64,7 +64,7 @@ fn calendar_install(first: &str, second: &str, demo: bool) -> Harness {
                     "year": 2026,
                     "firstAirDate": "2026-12-20",
                     "episodes": [
-                        {"season": 1, "number": 1, "airDate": first, "title": "Winter Premiere"},
+                        {"season": 1, "number": 1, "airDate": first, "airDateUtc": format!("{first}T02:00:00Z"), "title": "Winter Premiere"},
                         {"season": 1, "number": 2, "airDate": second, "title": "Second Episode"}
                     ]
                 })
@@ -496,6 +496,103 @@ async fn series_reports_next_airing() {
         let items = body.as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["nextAiring"], expected, "earliest future episode air date: {body}");
+    }
+}
+
+#[tokio::test]
+async fn episode_details_match_the_calendar_instead_of_reusing_series_dates() {
+    let h = harness();
+    let (status, calendar) = get(&h, &format!("/sonarr{}", calendar_uri(""))).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = calendar.as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    for base in ["", "/sonarr"] {
+        let (status, body) = get(
+            &h,
+            &format!("{base}/api/v3/episode?seriesId=22&seasonNumber=1"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (number, title, day, utc) in [
+            (1, "Winter Premiere", "2026-12-27", "2026-12-27T02:00:00Z"),
+            (2, "Second Episode", "2027-01-03", ""),
+        ] {
+            let row = rows
+                .iter()
+                .find(|item| item["episodeNumber"] == number)
+                .unwrap();
+            let event = events.iter().find(|item| item["id"] == row["id"]).unwrap();
+            assert_eq!(row["title"], title);
+            assert_eq!(row["airDate"], day);
+            assert_eq!(row["airDateUtc"], utc);
+            for field in [
+                "seriesId",
+                "seasonNumber",
+                "episodeNumber",
+                "title",
+                "airDate",
+                "airDateUtc",
+                "monitored",
+            ] {
+                assert_eq!(row[field], event[field], "{base} episode {number}: {field}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn missing_episode_metadata_never_borrows_another_season_or_the_series_premiere() {
+    let h = harness();
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO episode_numbering(catalog_id,season,episode,payload) VALUES(22,2,1,'{}')",
+        [],
+    )
+    .unwrap();
+    let (status, body) = get(&h, "/sonarr/api/v3/episode?seriesId=22&seasonNumber=2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body[0]["airDate"], "");
+    assert_eq!(body[0]["airDateUtc"], "");
+    assert_eq!(body[0]["title"], "S02E01");
+    let (status, calendar) = get(&h, &calendar_uri("&type=tv&unmonitored=true")).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = calendar.as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().all(|event| event["seasonNumber"] == 1));
+}
+
+#[tokio::test]
+async fn sparse_episode_metadata_joins_on_number_without_creating_unrequested_rows() {
+    let h = harness();
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE catalog SET metadata=json_set(metadata,'$.episodes',json(?)) WHERE id=22",
+        [json!([
+            {"season": 1, "number": 1, "title": "First title"},
+            {"season": 1, "number": 1, "title": "Later title", "airDate": "2026-12-28"},
+            {"season": 1, "number": 1, "airDateUtc": "2026-12-28T11:30:00Z"},
+            {"season": 1, "number": 9, "title": "Unnumbered", "airDate": "2026-12-30"},
+            {"season": 1, "title": "Incomplete row", "airDate": "2026-12-29"}
+        ])
+        .to_string()],
+    )
+    .unwrap();
+    for (path, count) in [
+        (calendar_uri("&type=tv"), 1),
+        ("/api/v3/episode?seriesId=22".to_owned(), 2),
+    ] {
+        let (status, body) = get(&h, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        assert!(rows.iter().all(|row| row["episodeNumber"] != 9));
+        let row = rows.iter().find(|row| row["episodeNumber"] == 1).unwrap();
+        assert_eq!(row["title"], "First title");
+        assert_eq!(row["airDate"], "2026-12-28");
+        assert_eq!(row["airDateUtc"], "2026-12-28T11:30:00Z");
     }
 }
 

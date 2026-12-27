@@ -58,6 +58,11 @@ policy, a requested movie defaults to monitored; switching URLs does not
 change that policy. `unmonitored=true` adds unmonitored entries in the same
 family. `includeSeries=true` expands series details for episodes.
 
+`episode?seriesId=…` uses the same episode titles and air dates as the
+calendar. A numbered episode without a known air date still appears in the
+episode list with an empty date. It stays off the calendar rather than
+borrowing the series premiere date.
+
 These are read-only calendar bases, not full replacement server URLs. Both
 provide `system/status`, `health`, `qualityprofile`, `languageprofile`,
 `rootfolder` and `tag` under `api/v3`. The movie base also serves `movie`

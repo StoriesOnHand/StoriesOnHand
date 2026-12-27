@@ -476,77 +476,56 @@ pub fn series(conn: &Connection) -> Value {
 /// the upstream `/api/v3/series` item). Empty when nothing airs ahead.
 fn next_airing(metadata: &Value) -> String {
     let today = crate::calendar::today_utc();
-    episode_numbers_from_metadata(metadata)
-        .into_iter()
-        .filter_map(|(season, episode)| episode_air_date(metadata, season, episode))
-        .filter(|date| date.as_str() > today.as_str())
+    episode_details(metadata)
+        .into_values()
+        .filter_map(|details| details.air_date)
+        .filter(|date| *date > today.as_str())
         .min()
         .unwrap_or_default()
+        .to_owned()
 }
 
-fn episode_numbers_from_metadata(metadata: &Value) -> Vec<(i64, i64)> {
-    metadata
-        .get("episodes")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|item| {
-                    let season = item.get("season").and_then(Value::as_i64)?;
-                    let episode = item.get("number").and_then(Value::as_i64)?;
-                    Some((season, episode))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+#[derive(Clone, Copy, Default)]
+struct EpisodeDetails<'a> {
+    title: Option<&'a str>,
+    air_date: Option<&'a str>,
+    air_date_utc: Option<&'a str>,
 }
 
-fn episode_air_date(metadata: &Value, season: i64, episode: i64) -> Option<String> {
-    let episodes = metadata.get("episodes").and_then(Value::as_array)?;
-    episodes
-        .iter()
-        .find_map(|item| {
-            if item.get("season").and_then(Value::as_i64) == Some(season)
-                && item.get("number").and_then(Value::as_i64) == Some(episode)
-            {
-                item.get("airDate").and_then(Value::as_str).map(str::to_string)
-            } else {
-                None
-            }
-        })
+impl EpisodeDetails<'_> {
+    fn label(self, season: i64, episode: i64) -> String {
+        self.title
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("S{season:02}E{episode:02}"))
+    }
 }
 
-fn episode_air_date_utc(metadata: &Value, season: i64, episode: i64) -> String {
-    let episodes = metadata.get("episodes").and_then(Value::as_array);
-    episodes
-        .and_then(|list| {
-            list.iter().find_map(|item| {
-                if item.get("season").and_then(Value::as_i64) == Some(season)
-                    && item.get("number").and_then(Value::as_i64) == Some(episode)
-                {
-                    item.get("airDateUtc").and_then(Value::as_str).map(str::to_string)
-                } else {
-                    None
-                }
-            })
-        })
-        .unwrap_or_default()
-}
-
-fn episode_title(metadata: &Value, season: i64, episode: i64) -> String {
-    let episodes = metadata.get("episodes").and_then(Value::as_array);
-    episodes
-        .and_then(|list| {
-            list.iter().find_map(|item| {
-                if item.get("season").and_then(Value::as_i64) == Some(season)
-                    && item.get("number").and_then(Value::as_i64) == Some(episode)
-                {
-                    item.get("title").and_then(Value::as_str).map(str::to_string)
-                } else {
-                    None
-                }
-            })
-        })
-        .unwrap_or_else(|| format!("S{season:02}E{episode:02}"))
+/// Index once per series. Numbering determines which episodes exist; this lookup
+/// only enriches them. Keep the first known value of each field in sparse rows.
+fn episode_details(metadata: &Value) -> BTreeMap<(i64, i64), EpisodeDetails<'_>> {
+    let mut by_number = BTreeMap::new();
+    let Some(episodes) = metadata.get("episodes").and_then(Value::as_array) else {
+        return by_number;
+    };
+    for item in episodes {
+        let (Some(season), Some(number)) = (
+            item.get("season").and_then(Value::as_i64),
+            item.get("number").and_then(Value::as_i64),
+        ) else {
+            continue;
+        };
+        let details = by_number.entry((season, number)).or_default();
+        details.title = details
+            .title
+            .or_else(|| item.get("title").and_then(Value::as_str));
+        details.air_date = details
+            .air_date
+            .or_else(|| item.get("airDate").and_then(Value::as_str));
+        details.air_date_utc = details
+            .air_date_utc
+            .or_else(|| item.get("airDateUtc").and_then(Value::as_str));
+    }
+    by_number
 }
 
 fn in_window(date: &str, start: &str, end: &str) -> bool {
@@ -584,12 +563,17 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
             None
         };
         let series_title = title.clone();
+        let details = episode_details(&metadata);
         for (season_number, episode_number) in episode_numbers(conn, catalog_id) {
             let monitored = enabled && scope_monitored(policy.as_ref(), season_number, Some(episode_number));
             if !monitored && !unmonitored {
                 continue;
             }
-            let Some(air_date) = episode_air_date(&metadata, season_number, episode_number) else {
+            let episode = details
+                .get(&(season_number, episode_number))
+                .copied()
+                .unwrap_or_default();
+            let Some(air_date) = episode.air_date else {
                 continue;
             };
             if !in_window(&air_date, start, end) {
@@ -602,9 +586,9 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
                 "seasonNumber": season_number,
                 "seasonNumberRaw": season_number,
                 "episodeNumber": episode_number,
-                "title": episode_title(&metadata, season_number, episode_number),
+                "title": episode.label(season_number, episode_number),
                 "airDate": air_date,
-                "airDateUtc": episode_air_date_utc(&metadata, season_number, episode_number),
+                "airDateUtc": episode.air_date_utc.unwrap_or_default(),
                 "hasFile": available,
                 "monitored": monitored,
                 "unverifiedSceneNumbering": false,
@@ -717,11 +701,17 @@ pub fn episodes(conn: &Connection, series_id: Option<i64>, season: Option<i64>) 
         let (_, available) = status_flags(&state);
         let policy = monitored_seasons(conn, request_id);
         let enabled = title_monitored(conn, catalog_id, &state);
+        let details = episode_details(&metadata);
         for (season_number, episode_number) in episode_numbers(conn, catalog_id) {
             if season.is_some_and(|wanted| wanted != season_number) {
                 continue;
             }
-            let monitored = enabled && scope_monitored(policy.as_ref(), season_number, Some(episode_number));
+            let monitored =
+                enabled && scope_monitored(policy.as_ref(), season_number, Some(episode_number));
+            let episode = details
+                .get(&(season_number, episode_number))
+                .copied()
+                .unwrap_or_default();
             let origin = "SOH";
             out.push(json!({
                 "id": catalog_id * 100_000 + season_number * 1_000 + episode_number,
@@ -733,9 +723,9 @@ pub fn episodes(conn: &Connection, series_id: Option<i64>, season: Option<i64>) 
                 "episodeNumber": episode_number,
                 "unverifiedSceneNumbering": false,
                 "seriesTitle": title.clone(),
-                "title": format!("{title} S{season_number:02}E{episode_number:02}"),
-                "airDate": metadata.get("firstAirDate").and_then(Value::as_str).unwrap_or(""),
-                "airDateUtc": "",
+                "title": episode.label(season_number, episode_number),
+                "airDate": episode.air_date.unwrap_or_default(),
+                "airDateUtc": episode.air_date_utc.unwrap_or_default(),
                 "overview": "",
                 "hasFile": available,
                 "monitored": monitored,
