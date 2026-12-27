@@ -2476,7 +2476,11 @@ async function showDetails(identity,nested=false) {
     if(video)$('#detail-content .hx-detail-footer')?.insertAdjacentHTML('afterbegin',catalogTagDetails(item));
     if(result.breakdown?.items?.length){
       const b=result.breakdown,unit=b.breakdownType==='volumes'?'Volume':'Season';
-      $('#detail-content .hx-detail-footer')?.insertAdjacentHTML('afterbegin',`<section class="detail-breakdown"><h3>${unit} status</h3><p class="subtle">${Number(b.summary?.available||0)} of ${Number(b.summary?.total||0)} ${b.breakdownType==='volumes'?'chapters':'episodes'} ready</p><ul>${b.items.map(row=>{const total=Number(row.episodeCount??row.chapterCount??0),ready=Number(row.availableEpisodes??row.availableChapters??0);return `<li><span>${escape(row.name||(unit+' '+(row.season??row.volume)))}</span><span class="cine-pill cine-pill-${row.status==='complete'?'available':row.status==='partial'?'requested':'failed'}">${ready}/${total||'?'}</span></li>`}).join('')}</ul></section>`);
+      const readyCount=Number(b.summary?.available||0);
+      const summaryText=b.breakdownType==='seasons'&&b.summary?.total===null
+        ? `${readyCount} ${readyCount===1?'episode':'episodes'} ready · total unknown`
+        : `${readyCount} of ${Number(b.summary?.total||0)} ${b.breakdownType==='volumes'?'chapters':'episodes'} ready`;
+      $('#detail-content .hx-detail-footer')?.insertAdjacentHTML('afterbegin',`<section class="detail-breakdown"><h3>${unit} status</h3><p class="subtle">${summaryText}</p><ul>${b.items.map(row=>{const total=Number(row.episodeCount??row.chapterCount??0),ready=Number(row.availableEpisodes??row.availableChapters??0);return `<li><span>${escape(row.name||(unit+' '+(row.season??row.volume)))}</span><span class="cine-pill cine-pill-${row.status==='complete'?'available':row.status==='partial'?'requested':'failed'}">${ready}/${total||'?'}</span></li>`}).join('')}</ul></section>`);
     }
     if(state.user.admin&&['tv','anime'].includes(item.kind))$('#detail-more-menu').insertAdjacentHTML('beforeend',`<button role="menuitem" data-episode-numbering="${item.catalogId}">Episode numbering…</button>`);
   } catch(error) {if(version!==dialogVersion||!$('#detail-dialog').open)return;

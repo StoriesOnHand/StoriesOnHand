@@ -79,7 +79,9 @@ fn series_availability(detail: Option<&Value>) -> Option<(&'static str, bool)> {
     let detail = detail?;
     if detail["breakdownType"] != "seasons" { return None; }
     let ready = detail["summary"]["available"].as_i64()?;
-    let total = detail["summary"]["total"].as_i64()?;
+    let Some(total) = detail["summary"]["total"].as_i64() else {
+        return (ready > 0).then_some(("partial", true));
+    };
     if total == 0 { return None; }
     Some(if ready == 0 { ("missing", false) } else if ready < total { ("partial", true) } else { ("available", true) })
 }
