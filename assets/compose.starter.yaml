@@ -4,6 +4,11 @@ services:
   storiesonhand:
     image: ghcr.io/storiesonhand/storiesonhand:latest
     pull_policy: always
+    environment:
+      STORIESONHAND_CONFIG: /data/settings.json
+      SOH_SETUP_RESTART: "1"
+      SOH_PUBLIC_URL: ${SOH_PUBLIC_URL:-http://localhost:18187}
+      MALLOC_ARENA_MAX: "2"
     ports:
       - "127.0.0.1:18187:8080" # Local browser or HTTPS reverse proxy
     volumes:

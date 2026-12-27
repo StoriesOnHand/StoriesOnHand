@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
 # Self-contained Stories on Hand (Rust) image: builds the server and bundles
-# the web assets. Used by the root compose.yaml so `docker compose up -d --build`
-# is all a fresh install needs.
+# the web assets. Compose pulls the published image.
 
 FROM node:24-bookworm-slim AS hub
 WORKDIR /ui
@@ -21,7 +20,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY assets ./assets
 COPY docs/openapi.json ./docs/openapi.json
-RUN cargo build --release --locked -p soh-server
+ARG GIT_REVISION
+RUN SOH_ARCHIVE_REVISION="$GIT_REVISION" cargo build --release --locked -p soh-server
 
 FROM debian:trixie-slim AS runtime
 RUN apt-get update \
@@ -38,7 +38,9 @@ COPY assets /app/assets
 COPY --from=hub /ui/dist /app/assets/hub
 RUN chmod 0755 /app/soh-server && chmod -R a+rX /app/assets
 
-ENV SOH_ASSETS_DIR=/app/assets \
+ARG APP_VERSION=development
+ENV STORIESONHAND_VERSION=${APP_VERSION} \
+    SOH_ASSETS_DIR=/app/assets \
     SOH_BIND=0.0.0.0:8080 \
     STORIESONHAND_CONFIG=/config/settings.json
 

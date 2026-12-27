@@ -2297,6 +2297,18 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         return json_error(StatusCode::BAD_REQUEST, GENERIC_ERROR);
     }
 
+    // Before dispatch (including compatibility APIs), permit only browsing and
+    // session establishment during a trial. No persisted client/queue changes.
+    if crate::workers::ui_trial() {
+        let path = request.uri().path();
+        let session = request.method() == Method::POST
+            && (matches!(path, "/api/login" | "/api/logout" | "/api/auth/plex/start" | "/api/auth/plex/complete")
+                || path.starts_with("/api/auth/media/"));
+        if !session && !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+            return json_error(StatusCode::LOCKED, "UI trial: actions are paused.");
+        }
+    }
+
     // Alias hosts are redirected to the canonical public URL.
     if matches!(*request.method(), Method::GET | Method::HEAD)
         && host != state.config.public_origin_parts().1

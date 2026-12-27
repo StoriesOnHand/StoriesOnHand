@@ -295,12 +295,10 @@ Use Docker Engine/Desktop with Compose and Linux containers. Download the public
 Compose file into an empty installation directory. The default file pulls a
 prebuilt AMD64 or ARM64 image; you do not compile the source.
 
-The starter uses `latest` with `pull_policy: always` for the current public beta.
-The app displays **Beta** beside its installed version. The optional `beta` tag
-is reserved for experimental previews. Replace `latest` on the `image:` line
-with a numbered release such as `0.2.4-beta.10` to stay on that build. Moving
-channel names are not stability guarantees. Instance settings also show the
-installed revision.
+The starter uses `ghcr.io/storiesonhand/storiesonhand:latest` with
+`pull_policy: always`. **Beta** is the product status, not a separate channel.
+Instance settings show the installed version and revision. Pulling a new image
+does not by itself replace a running container.
 
 ```sh
 curl -fL https://storiesonhand.com/compose.starter.yaml -o compose.yaml
@@ -337,16 +335,16 @@ is also in private `data/setup-code.txt` beside the Compose file. It is never
 printed to logs and stops working once you create the administrator.
 
 The guide then walks through media-server sign-ins, download clients/catalogs,
-library folders, readers/default library grants, request language and a final
+video library folders, request language and a final
 review. Steps can be skipped and resumed through **Settings → Setup guide**.
 Finishing does not enable acquisition: new installs remain paused until you
 explicitly resume them. Other users sign in through connected media servers;
 there is no public signup. Existing installations retain their accounts, settings
 and mounts and are not forced through setup.
 
-A browser-guided install keeps its administrator and encryption-key configuration
-in **`data/settings.json`**, with owner-only permissions. Older and CLI installs
-continue using **`config/settings.json`**. Keep the appropriate private file with
+A downloaded starter or host-folder install keeps its administrator and encryption-key configuration
+in **`data/settings.json`**, with owner-only permissions. The repository root
+Compose file and older CLI installs use **`config/settings.json`**. Keep the appropriate private file with
 your recovery materials. The in-app database/settings backup deliberately excludes
 these encryption keys. After restoring a guided-install backup into an empty data
 folder, restore its original `settings.json` there **before starting the app**.
