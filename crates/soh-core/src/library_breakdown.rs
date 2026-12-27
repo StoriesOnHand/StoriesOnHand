@@ -1,4 +1,4 @@
-//! Per-season / per-volume breakdown for a catalog title.
+//! Per-season status from verified episode files and independent catalog metadata.
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -54,9 +54,7 @@ fn job_season_episode(key: &str, unit: &Value) -> Option<(i64, i64)> {
             .or_else(|| unit.get("number"))
             .and_then(Value::as_i64),
     ) {
-        if unit.get("chapterId").is_none() {
-            return Some((season, episode));
-        }
+        return Some((season, episode));
     }
     let lower = key.to_ascii_lowercase();
     let rest = lower.strip_prefix('s')?;
@@ -190,165 +188,11 @@ fn season_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Vec<Val
     out
 }
 
-fn volume_job_matches(unit: &Value, key: &str, volume: i64) -> bool {
-    let number = unit
-        .get("volume")
-        .or_else(|| unit.get("volumeNumber"))
-        .and_then(Value::as_i64);
-    if let Some(number) = number {
-        return number == volume;
-    }
-    let key = key.to_ascii_lowercase();
-    for prefix in ["v", "vol", "volume"] {
-        if let Some(rest) = key.strip_prefix(prefix) {
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if !digits.is_empty() {
-                return digits.parse::<i64>().ok() == Some(volume);
-            }
-        }
-    }
-    false
-}
-
-fn volume_breakdown(conn: &Connection, catalog_id: i64, item: &Value) -> Option<Vec<Value>> {
-    let rows = jobs(conn, catalog_id);
-    let available_jobs: Vec<(String, Value)> = rows
-        .into_iter()
-        .filter(|(_, _, state)| state == "available" || state == "importing")
-        .map(|(key, unit, _)| (key, unit))
-        .collect();
-    if let Some(volumes) = item.get("volumes").and_then(Value::as_array) {
-        let mut out = Vec::new();
-        for (index, row) in volumes.iter().enumerate() {
-            let number = row
-                .get("number")
-                .or_else(|| row.get("volume"))
-                .and_then(Value::as_i64)
-                .unwrap_or(index as i64 + 1);
-            let chapters = row
-                .get("chapters")
-                .and_then(Value::as_array)
-                .map(|values| values.len() as i64)
-                .or_else(|| row.get("chapterCount").and_then(Value::as_i64))
-                .unwrap_or(0);
-            let ready = available_jobs
-                .iter()
-                .filter(|(key, unit)| volume_job_matches(unit, key, number))
-                .count() as i64;
-            let total = chapters.max(ready);
-            let missing = (total - ready).max(0);
-            out.push(json!({
-                "volume": number,
-                "name": row.get("title").or_else(|| row.get("name")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("Volume {number}")),
-                "chapterCount": total,
-                "availableChapters": ready,
-                "missingChapters": missing,
-                "status": if total > 0 && missing == 0 { "complete" } else if ready > 0 { "partial" } else if total == 0 { "unknown" } else { "missing" },
-            }));
-        }
-        return Some(out);
-    }
-    if let Some(books) = item.get("books").and_then(Value::as_array) {
-        let mut out = Vec::new();
-        for (index, row) in books.iter().enumerate() {
-            let number = row
-                .get("position")
-                .or_else(|| row.get("number"))
-                .and_then(Value::as_i64)
-                .unwrap_or(index as i64 + 1);
-            let ready = available_jobs
-                .iter()
-                .filter(|(key, unit)| volume_job_matches(unit, key, number) || key == &format!("volume:{number}"))
-                .count()
-                > 0;
-            out.push(json!({
-                "volume": number,
-                "name": row.get("title").or_else(|| row.get("name")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("Volume {number}")),
-                "chapterCount": 1,
-                "availableChapters": if ready { 1 } else { 0 },
-                "missingChapters": if ready { 0 } else { 1 },
-                "status": if ready { "complete" } else { "missing" },
-            }));
-        }
-        return Some(out);
-    }
-    let series_ref = item
-        .get("seriesRef")
-        .or_else(|| item.get("series").and_then(|series| series.get("ref")))
-        .or_else(|| item.pointer("/series/name"))
-        .and_then(Value::as_str)?;
-    let mut stmt = conn
-        .prepare("SELECT id,title,kind,metadata FROM catalog ORDER BY id")
-        .ok()?;
-    let mut rows_out: Vec<(i64, i64, String, bool)> = Vec::new();
-    let catalog_rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
-        .ok()?;
-    for row in catalog_rows.filter_map(Result::ok) {
-        let (id, title, kind, raw) = row;
-        let meta: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-        let meta_ref = meta
-            .get("seriesRef")
-            .or_else(|| meta.get("series").and_then(|series| series.get("ref")))
-            .or_else(|| meta.pointer("/series/name"))
-            .and_then(Value::as_str);
-        if meta_ref != Some(series_ref) && id != catalog_id {
-            continue;
-        }
-        let position = meta
-            .get("seriesPosition")
-            .or_else(|| meta.get("volume"))
-            .or_else(|| meta.get("number"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let ready = if !table_exists(conn, "acquisition_job") {
-            false
-        } else {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM acquisition_job WHERE catalog_id=? AND state IN ('available','importing') AND detached=0)",
-                [id],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false)
-        };
-        if !rows_out.iter().any(|(existing, ..)| *existing == id) {
-            rows_out.push((position, id, if title.is_empty() { format!("{kind} #{id}") } else { title }, ready));
-        }
-    }
-    rows_out.sort_by_key(|(position, id, _, _)| (*position, *id));
-    Some(
-        rows_out
-            .into_iter()
-            .enumerate()
-            .map(|(index, (position, id, title, ready))| {
-                let volume = if position > 0 { position } else { index as i64 + 1 };
-                json!({
-                    "volume": volume,
-                    "catalogId": id,
-                    "name": title,
-                    "chapterCount": 1,
-                    "availableChapters": if ready { 1 } else { 0 },
-                    "missingChapters": if ready { 0 } else { 1 },
-                    "status": if ready { "complete" } else { "missing" },
-                })
-            })
-            .collect(),
-    )
-}
-
-/// Full breakdown for a title: season rows for television/anime, volume rows
-/// for reading series or metadata volumes.
+/// Per-season rows are only meaningful for shows and anime.
 pub fn breakdown(conn: &Connection, catalog_id: i64) -> Result<Value, String> {
     let row: Option<(String, String, String)> = conn
         .query_row(
-            "SELECT kind,title,metadata FROM catalog WHERE id=?",
+            "SELECT kind,title,metadata FROM catalog WHERE id=? AND kind IN ('movie','tv','anime')",
             [catalog_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -364,24 +208,18 @@ pub fn breakdown(conn: &Connection, catalog_id: i64) -> Result<Value, String> {
     }
     let (breakdown_type, items) = if matches!(kind.as_str(), "tv" | "anime") {
         ("seasons", season_breakdown(conn, catalog_id, &item))
-    } else if let Some(rows) = volume_breakdown(conn, catalog_id, &item) {
-        ("volumes", rows)
     } else {
         ("", Vec::new())
     };
     let known = breakdown_type != "seasons" || items.iter().all(|row| row["episodeCount"].is_number());
     let total: i64 = items
         .iter()
-        .map(|row| {
-            row.get(if breakdown_type == "seasons" { "episodeCount" } else { "chapterCount" })
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-        })
+        .map(|row| row.get("episodeCount").and_then(Value::as_i64).unwrap_or(0))
         .sum();
     let available: i64 = items
         .iter()
         .map(|row| {
-            row.get(if breakdown_type == "seasons" { "availableEpisodes" } else { "availableChapters" })
+            row.get("availableEpisodes")
                 .and_then(Value::as_i64)
                 .unwrap_or(0)
         })
@@ -448,21 +286,17 @@ mod tests {
     }
 
     #[test]
-    fn volumes_report_chapter_progress() {
-        let conn = Connection::open_in_memory().unwrap();
+    fn retired_rows_cannot_supply_progress_or_override_stored_kind() {
+        let conn = conn();
         conn.execute_batch(
-            "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT);
-             CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id INTEGER,unit_key TEXT,unit TEXT,state TEXT,detached INTEGER DEFAULT 0);
-             INSERT INTO catalog VALUES(2,'manga','Series','{\"volumes\":[{\"number\":1,\"title\":\"One\",\"chapters\":[{},{}]},{\"number\":2,\"title\":\"Two\",\"chapters\":[{}]}]}');
-             INSERT INTO acquisition_job VALUES(1,2,'v1','{\"volume\":1,\"chapterId\":1}','available',0),(2,2,'v1c2','{\"volume\":1,\"chapterId\":2}','available',0);",
+            r#"INSERT INTO catalog VALUES(2,'manga','Archive','{"kind":"tv","volumes":[{"number":1}]}');
+               INSERT INTO catalog VALUES(3,'movie','Film','{"volumes":[{"number":1}]}');"#,
         )
         .unwrap();
-        let value = breakdown(&conn, 2).unwrap();
-        assert_eq!(value["breakdownType"], "volumes");
-        assert_eq!(value["items"][0]["status"], "complete");
-        assert_eq!(value["items"][1]["missingChapters"], 1);
-        assert_eq!(value["summary"]["total"], 3);
-        assert_eq!(value["summary"]["available"], 2);
+        assert!(breakdown(&conn, 2).is_err());
         assert!(breakdown(&conn, 999).is_err());
+        let movie = breakdown(&conn, 3).unwrap();
+        assert_eq!(movie["kind"], "movie");
+        assert_eq!(movie["items"], json!([]));
     }
 }

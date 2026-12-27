@@ -80,22 +80,22 @@ pub fn run(
     if !matches!(scope, "item" | "filter" | "all") {
         return Err("Choose a rescan scope: item, filter or all.".to_string());
     }
+    if scope == "item" && catalog_ids.len() != 1 {
+        return Err("Choose a library item to rescan.".to_string());
+    }
     ensure(conn)?;
     let inventory = Inventory::new(conn)?;
     let stamp = now_epoch();
     let checked_text = crate::acquisition::now();
-    let mut unique: Vec<i64> = Vec::new();
+    let mut scanned_ids = Vec::new();
     let mut seen = HashSet::new();
-    for id in catalog_ids {
-        if seen.insert(*id) {
-            unique.push(*id);
-        }
-    }
     let mut items = Vec::new();
     let mut total_files = 0i64;
     let mut total_missing = 0i64;
-    let mut scanned = 0usize;
-    for catalog_id in unique {
+    for &catalog_id in catalog_ids {
+        if !seen.insert(catalog_id) {
+            continue;
+        }
         let row: Option<(String, String, String, String, String)> = conn
             .query_row(
                 "SELECT kind,title,COALESCE(provider,''),COALESCE(provider_id,''),metadata FROM catalog WHERE id=?",
@@ -132,7 +132,12 @@ pub fn run(
                 }
             })
             .map_err(|e| e.to_string())?;
-        let Some((kind, title, provider, provider_id, raw)) = row else {
+        let Some((kind, title, provider, provider_id, raw)) =
+            row.filter(|row| crate::catalog::VIDEO_KINDS.contains(&row.0.as_str()))
+        else {
+            if scope == "item" {
+                return Err("Title not found.".to_string());
+            }
             continue;
         };
         let mut item: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
@@ -182,7 +187,7 @@ pub fn run(
         .map_err(|e| e.to_string())?;
         total_files += file_count;
         total_missing += missing_count;
-        scanned += 1;
+        scanned_ids.push(catalog_id);
         items.push(json!({
             "catalogId": catalog_id,
             "title": title,
@@ -193,13 +198,14 @@ pub fn run(
             "scope": scope,
         }));
     }
+    let scanned = scanned_ids.len();
     conn.execute(
         "INSERT INTO library_rescan(actor_id,scope,query,matched,scanned,files,missing,created) VALUES(?,?,?,?,?,?,?,?)",
         params![
             actor.id,
             scope,
             query.to_string(),
-            catalog_ids.len() as i64,
+            scanned as i64,
             scanned as i64,
             total_files,
             total_missing,
@@ -222,13 +228,13 @@ pub fn run(
         "info",
         "library",
         &format!("Scoped library rescan ({scope}): {message}"),
-        json!({"scope": scope, "catalogIds": catalog_ids, "query": query, "scanned": scanned, "files": total_files, "missing": total_missing}),
+        json!({"scope": scope, "catalogIds": scanned_ids, "query": query, "scanned": scanned, "files": total_files, "missing": total_missing}),
         stamp,
     );
     Ok(json!({
         "ok": true,
         "scope": scope,
-        "matched": catalog_ids.len(),
+        "matched": scanned,
         "scanned": scanned,
         "files": total_files,
         "missing": total_missing,
@@ -286,6 +292,42 @@ mod tests {
             is_admin: true,
             can_request: true,
         }
+    }
+
+    #[test]
+    fn rescan_ignores_nonvideo_rows_even_when_metadata_claims_video() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT);
+               INSERT INTO catalog VALUES(3,'retired','Old','{"kind":"tv"}'),(4,'anime','Show','{}');"#,
+        )
+        .unwrap();
+        crate::ops_log::initialize(&conn).unwrap();
+        assert!(run(&conn, &user(), "item", &[3], &json!({})).is_err());
+        let result = run(&conn, &user(), "all", &[3, 4, 4], &json!({})).unwrap();
+        assert_eq!(result["matched"], 1);
+        assert_eq!(result["scanned"], 1);
+        assert_eq!(result["items"][0]["catalogId"], 4);
+        assert!(status(&conn, &[3]).unwrap().is_empty());
+        let history: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT count(*),matched,scanned FROM library_rescan",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(history, (1, 1, 1));
+        let logged: String = conn
+            .query_row(
+                "SELECT details FROM app_log WHERE component='library'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&logged).unwrap()["catalogIds"],
+            json!([4])
+        );
     }
 
     #[test]

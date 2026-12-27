@@ -56,7 +56,7 @@ fn harness_with(extra_sql: &str) -> Harness {
              INSERT INTO gather_user VALUES(1,'owner','Owner Name',1,1,0,NULL);
              INSERT INTO catalog VALUES
                (10,'movie','Ready Film','tmdb','10','{\"kind\":\"movie\",\"title\":\"Ready Film\",\"provider\":\"tmdb\",\"providerId\":\"10\",\"ref\":\"tmdb:movie:10\",\"cover\":\"ready.jpg\",\"certification\":\"PG\",\"movieCollection\":{\"id\":7}}'),
-               (11,'book','Missing Book','openlibrary','OL1','{\"kind\":\"book\",\"title\":\"Missing Book\",\"provider\":\"openlibrary\",\"providerId\":\"OL1\",\"ref\":\"openlibrary:book:OL1\",\"authors\":[\"A. Writer\"]}');
+               (11,'tv','Missing Show','tmdb','11','{\"kind\":\"tv\",\"title\":\"Missing Show\",\"provider\":\"tmdb\",\"providerId\":\"11\",\"ref\":\"tmdb:tv:11\"}');
              INSERT INTO request VALUES
                (20,1,10,'2026-01-02T00:00:00Z','standard','any'),
                (21,1,11,'2026-01-01T00:00:00Z','standard','any');
@@ -133,7 +133,7 @@ async fn library_lists_owned_titles_with_availability_and_filters() {
     let (status, body) = get(&h, "/api/library?tab=missing").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["items"].as_array().unwrap().len(), 1);
-    assert_eq!(body["items"][0]["title"], "Missing Book");
+    assert_eq!(body["items"][0]["title"], "Missing Show");
 }
 
 #[tokio::test]
@@ -142,15 +142,15 @@ async fn catalog_detail_reports_policy_request_and_watchlist_state() {
     let (status, body) = get(&h, "/api/catalog/11?variant=standard").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["item"]["catalogId"], 11);
-    assert_eq!(body["item"]["title"], "Missing Book");
+    assert_eq!(body["item"]["title"], "Missing Show");
     assert_eq!(body["item"]["availability"], "missing");
     assert_eq!(body["watchlisted"], true);
     assert_eq!(body["requested"], true);
     assert_eq!(body["requestId"], 21);
     assert_eq!(body["requestSummary"]["state"], "saved");
     assert_eq!(body["audience"]["minimumAge"], Value::Null);
-    assert_eq!(body["readers"], json!([]));
-    assert_eq!(body["nativeBook"], false);
+    assert!(body.get("readers").is_none());
+    assert!(body.get("nativeBook").is_none());
 
     let (status, body) = get(&h, "/api/catalog/999").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -210,7 +210,22 @@ async fn library_exposes_release_state_for_requested_movies() {
     let out = item(14);
     assert_eq!(out["release"]["status"]["state"], "released");
     assert_eq!(out["release"]["status"]["released"], true);
-    // Books keep their existing payload without a movie release block.
-    let book = item(11);
-    assert!(book.get("release").is_none());
+    // TV entries do not acquire the movie release block.
+    assert!(item(11).get("release").is_none());
+}
+
+#[tokio::test]
+async fn stored_kind_controls_rating_for_library_detail_and_breakdown() {
+    let h = harness_with(
+        r#"CREATE TABLE IF NOT EXISTS user_content_policy(user_id INTEGER PRIMARY KEY,settings TEXT NOT NULL);
+           INSERT INTO user_content_policy VALUES(1,'{"tvRating":"TV-PG","allowedKinds":["movie","tv","anime"]}');
+           UPDATE catalog SET metadata=json_set(metadata,'$.kind','movie','$.certification','TV-MA') WHERE id=11;"#,
+    );
+    let (status, body) = get(&h, "/api/library").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["catalogId"], 10);
+    for url in ["/api/catalog/11", "/api/catalog/11/breakdown"] {
+        assert_eq!(get(&h, url).await.0, StatusCode::FORBIDDEN);
+    }
 }
