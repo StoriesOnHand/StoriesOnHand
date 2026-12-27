@@ -322,18 +322,20 @@
   /* ------------------------------------------------------------------ */
   /* Command palette (⌘K / Ctrl+K / "/")                                */
   /* ------------------------------------------------------------------ */
-  const palette = {node: null, input: null, list: null, results: [], active: -1, controller: null, timer: null, query: '', flow: crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), value=>value.toString(16).padStart(2,'0')).join('')};
+  const palette = {node: null, input: null, list: null, results: [], active: -1, controller: null, timer: null, query: '', sequence: 0};
+  const paletteFlow = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), value=>value.toString(16).padStart(2,'0')).join('');
 
   /* Closing is explicit: the native <dialog> close event is not reliable across browsers,
      so every close path releases the scroll lock itself. */
   function releasePalette() {
-    clearTimeout(palette.timer); palette.controller?.abort();
+    clearTimeout(palette.timer); palette.controller?.abort(); palette.controller = null;
     document.documentElement.classList.remove('soh-search-open');
     const trigger = $('#topbar-search');
     if (trigger && !$('#detail-dialog')?.open) trigger.focus({preventScroll: true});
   }
   function closePalette() {
-    if (palette.node?.open) palette.node.close();
+    if (!palette.node?.open) return;
+    palette.node.close();
     releasePalette();
   }
 
@@ -341,22 +343,33 @@
     const dialog = document.createElement('dialog');
     dialog.id = 'cine-palette'; dialog.className = 'cine-palette'; dialog.setAttribute('aria-label', 'Search Stories on Hand');
     dialog.innerHTML = `
-      <div class="cine-palette-field">
+      <form class="cine-palette-field" role="search" action="/search">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-        <input id="cine-palette-input" type="search" role="combobox" aria-expanded="true" aria-controls="cine-palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" maxlength="150" placeholder="Search films, shows, books, authors…">
-        <kbd>Esc</kbd>
-      </div>
+        <input id="cine-palette-input" type="search" name="q" enterkeyhint="search" role="combobox" aria-label="Search movies, TV and anime" aria-expanded="true" aria-controls="cine-palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" maxlength="150" placeholder="Search titles…">
+        <button type="submit" class="primary cine-palette-submit">See all results</button>
+      </form>
       <p class="cine-palette-heading" id="cine-palette-heading">Jump to</p>
       <ul id="cine-palette-list" class="cine-palette-list" role="listbox" aria-labelledby="cine-palette-heading"></ul>
-      <div class="cine-palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span><span class="cine-palette-shortcut"><kbd>ctrl</kbd><kbd>k</kbd></span><span id="cine-palette-status" role="status"></span></div>`;
+      <div class="cine-palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> search or open selected</span><span><kbd>esc</kbd> close</span><span class="cine-palette-shortcut"><kbd>ctrl</kbd><kbd>k</kbd></span><span id="cine-palette-status" role="status"></span></div>`;
     document.body.append(dialog);
     palette.node = dialog; palette.input = dialog.querySelector('input'); palette.list = dialog.querySelector('ul');
-    palette.input.addEventListener('input', () => { clearTimeout(palette.timer); palette.timer = setTimeout(searchPalette, 220); });
+    palette.submit = dialog.querySelector('.cine-palette-submit');
+    palette.input.form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submitPalette();
+    });
+    palette.input.addEventListener('input', (event) => {
+      resetPaletteQuery();
+      if (!event.isComposing && validPaletteQuery()) palette.timer = setTimeout(searchPalette, 220);
+    });
+    palette.input.addEventListener('compositionend', () => {
+      resetPaletteQuery();
+      if (validPaletteQuery()) palette.timer = setTimeout(searchPalette, 220);
+    });
     palette.input.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); move(event.key === 'ArrowDown' ? 1 : -1); }
-      else if (event.key === 'Enter') { event.preventDefault(); activate(palette.active); }
-      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePalette(); }
-      else if (event.key === 'Tab') { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
+      else if (event.key === 'Enter' && palette.active >= 0) { event.preventDefault(); activate(palette.active); }
     });
     dialog.addEventListener('click', async (event) => {
       if (event.target === dialog) { closePalette(); return; }
@@ -365,25 +378,59 @@
       const option = event.target.closest('[role=option]');
       if (option) activate(Number(option.dataset.index));
     });
-    dialog.addEventListener('close', releasePalette);
-    dialog.addEventListener('cancel', releasePalette);
+    dialog.addEventListener('close', () => {
+      if (!dialog.open && document.documentElement.classList.contains('soh-search-open')) releasePalette();
+    });
+    dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePalette(); });
     window.SOHSearchOverlay = {
       open: (query) => openPalette(query),
       close: () => closePalette(),
       isOpen: () => !!palette.node?.open,
-      search: (query) => { palette.input.value = query; searchPalette(); },
+      search: (query) => { palette.input.value = query; resetPaletteQuery(); if (validPaletteQuery()) searchPalette(); },
     };
   }
 
   function openPalette(prefill) {
     if (!signedIn()) return;
-    const seed = typeof prefill === 'string' ? prefill : '';
-    if (palette.node.open) { if (seed) { palette.input.value = seed; searchPalette(); } palette.input.select(); return; }
-    palette.input.value = seed; palette.query = '';
+    const seed = typeof prefill === 'string' ? prefill : state.view === 'search' ? new URLSearchParams(location.search).get('q') || '' : '';
+    if (palette.node.open && typeof prefill !== 'string') { palette.input.select(); return; }
+    palette.input.value = seed;
+    if (!palette.node.open) palette.node.showModal();
     document.documentElement.classList.add('soh-search-open');
-    if (seed) searchPalette(); else renderSuggestions();
-    palette.node.showModal();
+    resetPaletteQuery();
+    if (validPaletteQuery()) searchPalette();
     palette.input.focus();
+    if (seed) palette.input.select();
+  }
+
+  function validPaletteQuery() {
+    return palette.input.value.trim().length >= (window.SOHSearch?.MIN_QUERY ?? 2);
+  }
+
+  function resetPaletteQuery() {
+    clearTimeout(palette.timer);
+    palette.controller?.abort();
+    palette.controller = null;
+    palette.active = -1;
+    palette.query = palette.input.value;
+    const valid = validPaletteQuery();
+    palette.submit.disabled = !valid;
+    $('#cine-palette-status').textContent = '';
+    if (!valid) { renderSuggestions(); return; }
+    palette.results = [];
+    $('#cine-palette-heading').textContent = 'Searching titles…';
+    palette.list.replaceChildren();
+    highlight();
+  }
+
+  function submitPalette() {
+    if (!validPaletteQuery()) return;
+    const query = palette.input.value;
+    const searchFilters = state.view === 'search' ? window.SOHSearch?.readQuery(location.search).filters : undefined;
+    window.SOHSearch?.recent.add(query);
+    closePalette();
+    navigate('search', {query, kind: searchFilters?.kind || 'all', searchFilters});
+    $('#main')?.focus({preventScroll:true});
   }
 
   function renderSuggestions() {
@@ -401,19 +448,19 @@
 
   async function searchPalette() {
     if (!palette.node?.open) return;
-    const query = palette.input.value.trim();
-    palette.query = query;
+    const query = palette.input.value;
+    if (!validPaletteQuery()) return;
     palette.controller?.abort();
-    if (query.length < 2) { renderSuggestions(); $('#cine-palette-status').textContent = ''; return; }
     const controller = new AbortController(); palette.controller = controller;
+    const flow = `${paletteFlow}-${++palette.sequence}`;
     $('#cine-palette-status').textContent = 'Searching…';
     try {
       let revision = null;
       do {
         const data = window.SOHSearch
-          ? await SOHSearch.search(query, {kind: 'all', flow: palette.flow, since: revision, signal: controller.signal})
-          : await accountApi('/api/search?' + new URLSearchParams({q: query, kind: 'all', progressive: '1', flow: palette.flow, ...(revision === null ? {} : {since: String(revision)})}), {signal: controller.signal});
-        if (controller.signal.aborted || palette.controller !== controller || query !== palette.input.value.trim()) return;
+          ? await SOHSearch.search(query, {kind: 'all', flow, since: revision, signal: controller.signal})
+          : await accountApi('/api/search?' + new URLSearchParams({q: query.trim(), kind: 'all', progressive: '1', flow, ...(revision === null ? {} : {since: String(revision)})}), {signal: controller.signal});
+        if (controller.signal.aborted || palette.controller !== controller || query !== palette.input.value || !palette.node.open) return;
         revision = data.revision ?? null;
         if (!data.unchanged) {
           const items = (data.items || []).slice();
@@ -428,7 +475,9 @@
             }
             if (shown.length >= 12) break;
           }
-          palette.results = [...shown, {type: 'all', query}];
+          const selected = palette.results[palette.active]?.item?.catalogId;
+          palette.results = shown;
+          palette.active = selected == null ? -1 : shown.findIndex(entry => entry.item.catalogId === selected);
           $('#cine-palette-heading').textContent = items.length
             ? (grouped.length > 1 ? grouped.map((group) => group.items.length + ' ' + group.label.toLowerCase()).join(' · ') : `${items.length} ${items.length === 1 ? 'match' : 'matches'}`)
             : data.pending ? 'Searching sources…' : `No results for “${query}”`;
@@ -439,7 +488,7 @@
         await new Promise(resolve => { const finish = () => { clearTimeout(timer); controller.signal.removeEventListener('abort', finish); resolve(); }; const timer = setTimeout(finish, Math.min(1200, Math.max(250, data.retryAfterMs || 500))); controller.signal.addEventListener('abort', finish, {once: true}); });
       } while (!controller.signal.aborted);
     } catch (error) {
-      if (error.name === 'AbortError' || controller.signal.aborted || palette.controller !== controller || query !== palette.input.value.trim() || !palette.node.open) return;
+      if (error.name === 'AbortError' || controller.signal.aborted || palette.controller !== controller || query !== palette.input.value || !palette.node.open) return;
       $('#cine-palette-status').textContent = error.message;
     }
   }
@@ -457,12 +506,10 @@
   }
 
   function paintResults(query = '') {
-    palette.active = palette.results.length ? 0 : -1;
     let lastGroup = null;
     const rows = palette.results.map((entry, index) => {
       if (entry.type === 'nav') return `<li role="option" id="cine-option-${index}" data-index="${index}" class="cine-option cine-option-nav"><span class="cine-option-glyph" aria-hidden="true">↗</span><span class="cine-option-copy"><strong>${escape(entry.label)}</strong></span></li>`;
       if (entry.type === 'recent') return `<li role="option" id="cine-option-${index}" data-index="${index}" class="cine-option cine-option-nav"><span class="cine-option-glyph" aria-hidden="true">↺</span><span class="cine-option-copy"><strong>${escape(entry.query)}</strong><small>Recent search</small></span></li>`;
-      if (entry.type === 'all') return `<li role="option" id="cine-option-${index}" data-index="${index}" class="cine-option cine-option-nav"><span class="cine-option-glyph" aria-hidden="true">⌕</span><span class="cine-option-copy"><strong>See all results for “${escape(entry.query)}”</strong><small>Open the filterable search page</small></span></li>`;
       const heading = entry.group && entry.group !== lastGroup ? `<li class="cine-palette-group" role="presentation">${escape(entry.group)}</li>` : '';
       lastGroup = entry.group || lastGroup;
       return heading + renderResultRow(entry.item, index);
@@ -474,12 +521,14 @@
 
   function move(step) {
     if (!palette.results.length) return;
-    palette.active = (palette.active + step + palette.results.length) % palette.results.length;
+    palette.active = palette.active < 0 ? (step > 0 ? 0 : palette.results.length - 1)
+      : (palette.active + step + palette.results.length) % palette.results.length;
     highlight();
   }
   function highlight() {
-    palette.list.querySelectorAll('[role=option]').forEach((node, index) => node.setAttribute('aria-selected', String(index === palette.active)));
-    const current = palette.list.querySelector(`#cine-option-${palette.active}`);
+    const options = [...palette.list.querySelectorAll('[role=option]')];
+    options.forEach((node, index) => node.setAttribute('aria-selected', String(index === palette.active)));
+    const current = options[palette.active];
     if (current) { palette.input.setAttribute('aria-activedescendant', current.id); current.scrollIntoView({block: 'nearest'}); }
     else palette.input.removeAttribute('aria-activedescendant');
   }
@@ -487,10 +536,9 @@
     const entry = palette.results[index];
     if (!entry) return;
     if (window.SOHSearch && palette.query) SOHSearch.recent.add(palette.query);
-    if (entry.type === 'recent') { palette.input.value = entry.query; searchPalette(); return; }
+    if (entry.type === 'recent') { palette.input.value = entry.query; resetPaletteQuery(); searchPalette(); palette.input.focus(); return; }
     closePalette();
     if (entry.type === 'nav') navigate(entry.view, {query: ''});
-    else if (entry.type === 'all') navigate('search', {query: entry.query});
     else showDetails(entry.item.catalogId);
   }
 
@@ -701,7 +749,7 @@
         palette.node.open ? closePalette() : openPalette();
       } else if (event.key === '/' && !typing && !palette.node.open) {
         event.preventDefault(); event.stopImmediatePropagation();
-        openPalette(state.view === 'search' ? state.query : '');
+        openPalette();
       }
     }, true);
 

@@ -365,6 +365,8 @@ function renderNavigation(){
 }
 
 function navigate(view, options = {}) {
+  window.SOHSearchOverlay?.close();
+  window.SohSearchPage?.unmount();
   cancelSearch();
   state.requestPage=Math.max(1,Number(options.page)||1);
   let target=view, kind=options.kind;
@@ -376,7 +378,7 @@ function navigate(view, options = {}) {
   state.view = target;
   if(state.view==='charts'&&state.kind==='all')state.kind='movie';
   state.region=options.region??state.region??'world';
-  const url=locationUrl();
+  const url=locationUrl(options.searchFilters);
   if(options.replace) history.replaceState(null,'',url);
   else if(options.push !== false) history.pushState(null,'',url);
   else if(url!==location.pathname+location.search && !(state.view==='search'&&location.pathname==='/search')) history.replaceState(null,'',url);
@@ -389,13 +391,16 @@ function navigate(view, options = {}) {
 }
 
 /* One canonical URL for every destination and browser history entry. */
-function locationUrl(){
+function locationUrl(searchFilters){
   const {view,kind,query,region}=state;
   if(view==='home')return '/';
   if(view==='library')return navHref('library',kind);
   if(view==='browse')return navHref('browse',kind);
   if(view==='charts')return '/charts?kind='+(kind&&kind!=='all'?kind:'movie')+'&region='+encodeURIComponent(region||'world');
-  if(view==='search')return '/search?q='+encodeURIComponent(query||'')+'&kind='+(kind||'all');
+  if(view==='search'){
+    if(window.SOHSearch)return SOHSearch.writeQuery({query,filters:searchFilters||(kind==='all'?{}:{kind})});
+    return '/search?q='+encodeURIComponent(query||'')+'&kind='+(kind||'all');
+  }
   if(view==='settings'||SETTINGS_VIEWS.includes(view))return navHref(view);
   if(['requests','watchlist','issues','notifications'].includes(view)){
     const params=new URLSearchParams();
@@ -2867,7 +2872,7 @@ function searchAsTyped() {
 document.addEventListener('click',event=>{
   if(!event.target.closest('[data-open-search]'))return;
   event.preventDefault();
-  if(window.SOHSearchOverlay)window.SOHSearchOverlay.open(state.query||'');
+  if(window.SOHSearchOverlay)window.SOHSearchOverlay.open();
 });
 document.addEventListener('submit',async event=>{
   if(event.target.id!=='external-id-form')return;

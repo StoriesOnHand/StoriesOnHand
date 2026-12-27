@@ -347,3 +347,38 @@ dialog.sx-overlay[open] { display: block; }
 .sx-list .soh-result:hover { background: rgba(255, 255, 255, .05); }
 .sx-list .soh-result + .soh-result { border-top: 1px solid var(--hx-line-soft, rgba(255, 255, 255, .06)); }
 .sx-grid .soh-tile { cursor: pointer; }
+
+/* Full-search action stays in the fixed header, outside the suggestions scroll. */
+.cine-palette-field { flex: none; }
+.cine-palette-field input { min-width: 0; }
+.cine-palette-field .icon { flex: none; }
+.cine-palette-submit.primary {
+  flex: none; min-height: 44px; padding: 0 14px; white-space: nowrap;
+}
+.cine-palette-field :is(input, button):focus-visible {
+  outline: 2px solid var(--hx-accent, #91adff) !important; outline-offset: 2px;
+}
+
+/* Comparison text is never truncated, and availability does not cover the poster. */
+html body.hybrid .sx-grid .soh-tile { min-width: 0; align-content: start; }
+html body.hybrid .sx-page :is(.soh-tile-title, .sx-list-title) {
+  display: block; width: fit-content; max-width: 100%; min-width: 0; min-height: 0;
+  text-align: start; white-space: normal; overflow: visible; overflow-wrap: anywhere;
+  text-overflow: clip; color: var(--hx-ink, #f3f1ea); font: inherit; font-weight: 650;
+  padding: 0; border: 0; border-radius: 2px; background: none;
+}
+html body.hybrid .sx-page :is(.soh-tile-title, .sx-list-title):hover { text-decoration: underline; }
+html body.hybrid .sx-page :is(.soh-tile-title, .sx-list-title):focus-visible { outline-offset: 3px; }
+html body.hybrid .sx-page .soh-tile-meta { white-space: normal; }
+html body.hybrid .sx-page .soh-tile-action {
+  position: static; inset: auto; width: fit-content; max-width: 100%;
+  min-height: 36px; opacity: 1; transform: none; pointer-events: auto;
+}
+html body.hybrid .sx-page .sx-comparison-row { grid-template-columns: 40px minmax(0, 1fr); align-items: start; }
+.sx-comparison-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.sx-page .sx-overview { margin: 0; font-size: 0.8rem; line-height: 1.45; color: var(--hx-ink-2, #cfd3de); overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .cine-palette-field { padding-inline: 12px; gap: 8px; }
+  .cine-palette-field > .icon { display: none; }
+  .cine-palette-submit.primary { padding-inline: 10px; font-size: .875rem; }
+}

@@ -14,7 +14,7 @@
     'horror', 'comedy', 'romance', 'animation', 'crime', 'documentary', 'family', 'history', 'music', 'war', 'western',
     'biography', 'classic', 'young adult', 'fiction', 'comics', 'manga', 'manhwa', 'webtoon', 'kids', 'reality',
     'action & adventure', 'sci-fi & fantasy', 'science fiction & fantasy', 'war & politics', 'tv movie', 'soap', 'talk', 'news']);
-  const pg = {query: '', filters: {}, allItems: [], pending: false, main: null, renderId: null, controller: null, timer: null, cache: new Map()};
+  const pg = {query: '', filters: {}, allItems: [], pending: false, error: '', main: null, controller: null, timer: null};
 
   const esc = (value) => S()?.escape ? S().escape(value) : String(value == null ? '' : value);
   const kindLabel = (kind) => S()?.kindLabel ? S().kindLabel(kind) : kind;
@@ -123,12 +123,14 @@
     const c = counts();
     const kindOptions = [['all', 'All types', (pg.allItems || []).length]];
     for (const kind of PAGE_KINDS) {
-      if (c.kinds.get(kind)) kindOptions.push([kind, kindLabel(kind), c.kinds.get(kind)]);
+      if (c.kinds.has(kind) || f.kind === kind) kindOptions.push([kind, kindLabel(kind), c.kinds.get(kind) || 0]);
     }
     const genreOptions = [['', 'Any genre']].concat(
       [...c.genres.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([genre, count]) => [genre, genre.replace(/\b\w/g, (ch) => ch.toUpperCase()), count])
     );
     const decadeOrder = [...c.decades.keys()].sort((a, b) => b - a).map((decade) => [String(decade), decade + 's', c.decades.get(decade)]);
+    if (f.genre && !genreOptions.some(([key]) => key === f.genre)) genreOptions.push([f.genre, f.genre, 0]);
+    if (f.decade && !decadeOrder.some(([key]) => key === f.decade)) decadeOrder.push([f.decade, f.decade === 'earlier' ? 'Before 1970' : f.decade + 's', 0]);
     const decadeOptions = [['', 'Any decade']].concat(decadeOrder);
     const ratingOptions = [['', 'Any rating'], ['7', '7+', c.ratings.get(7)], ['8', '8+', c.ratings.get(8)], ['9', '9+', c.ratings.get(9)]];
     const availOptions = [['', 'All titles', (pg.allItems || []).length]]
@@ -166,6 +168,7 @@
       text = `${count} ${count === 1 ? 'result' : 'results'} for “${query}”`;
       if (filters) text += ` · ${filters} ${filters === 1 ? 'filter' : 'filters'}`;
       if (pg.pending) text += ' · checking other sources…';
+      if (pg.error && count) text += ' · some sources could not finish';
     } else if (query) {
       text = 'Keep typing — at least two letters';
     } else {
@@ -196,6 +199,10 @@
     const rows = visibleItems();
     paintHead(rows.length);
     if (!rows.length) {
+      if (pg.error) {
+        host.innerHTML = `<div class="sx-empty sx-empty-page"><h2>Search could not finish</h2><p>${esc(pg.error)}</p></div>`;
+        return;
+      }
       const filters = filterCount();
       if (pg.pending && !(pg.allItems || []).length) {
         host.innerHTML = `<div class="sx-empty sx-empty-page"><h2>Searching for “${esc(query)}”…</h2><p>Checking your catalog and other sources.</p></div>`;
@@ -214,7 +221,7 @@
     }
     const view = pg.filters.view === 'list' ? 'list' : 'grid';
     if (view === 'list') {
-      host.innerHTML = `<ul class="soh-results sx-list" role="listbox" aria-label="Search results">${rows.map((item, index) => S().rowMarkup(item, {index, requestable: true, active: false})).join('')}</ul>`;
+      host.innerHTML = `<ul class="soh-results sx-list" aria-label="Search results">${rows.map(S().comparisonRowMarkup).join('')}</ul>`;
     } else {
       host.innerHTML = `<div class="sx-grid">${rows.map((item) => S().gridMarkup(item)).join('')}</div>`;
     }
@@ -223,7 +230,8 @@
   async function fetchSearch(query, {signal} = {}) {
     const flow = 'sp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     let revision = null;
-    for (let round = 0; round < 14; round++) {
+    const deadline = Date.now() + 30_000;
+    do {
       const data = await S().search(query, {kind: 'all', flow, since: revision, signal});
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       if (!data.unchanged) {
@@ -235,9 +243,10 @@
         paint();
       }
       if (data.revision !== null && data.revision !== undefined) revision = data.revision;
-      if (!data.pending) { pg.pending = false; paint(); break; }
+      if (!data.pending) return;
       await wait(Math.min(900, Math.max(140, Number(data.retryAfterMs) || 200)), signal);
-    }
+    } while (Date.now() < deadline);
+    throw new Error('Some search sources took too long. Please try again.');
   }
 
   async function run() {
@@ -252,6 +261,7 @@
     const controller = new AbortController();
     pg.controller = controller;
     pg.pending = true;
+    pg.error = '';
     paint();
     try {
       await fetchSearch(query, {signal: controller.signal});
@@ -264,8 +274,8 @@
       if (pg.controller !== controller) return; // a newer run owns the pg
       if (error.name === 'AbortError') { pg.pending = false; paint(); return; } // never strand the page on a stale request
       pg.pending = false;
-      const host = pg.main?.querySelector('#sx-results');
-      if (host) host.innerHTML = `<div class="sx-empty sx-empty-page"><h2>Search could not finish</h2><p>${esc(error.message || 'Please try again.')}</p></div>`;
+      pg.error = error.message || 'Please try again.';
+      paint();
     }
   }
 
@@ -286,23 +296,32 @@
   }
 
   function bind() {
-    const main = pg.main;
+    // Scope listeners to this mount, not the persistent app <main>.
+    const main = pg.main.querySelector('.sx-page');
     const input = main.querySelector('#sx-page-input');
     const form = main.querySelector('#sx-page-form');
     const clearButton = main.querySelector('#sx-clear-q');
-    input?.addEventListener('input', () => {
-      clearButton?.toggleAttribute('hidden', !input.value);
+    function editQuery() {
       clearTimeout(pg.timer);
-      pg.timer = setTimeout(() => {
-        pg.query = input.value.trim();
-        writeUrl(false);
-        run();
-      }, 220);
-    });
+      pg.controller?.abort();
+      pg.controller = null;
+      pg.query = input.value;
+      pg.allItems = [];
+      pg.pending = pg.query.trim().length >= S().MIN_QUERY;
+      pg.error = '';
+      clearButton?.toggleAttribute('hidden', !input.value);
+      paint();
+    }
+    function queueEdit() {
+      editQuery();
+      pg.timer = setTimeout(() => { writeUrl(false); run(); }, 220);
+    }
+    input?.addEventListener('input', (event) => { if (event.isComposing) editQuery(); else queueEdit(); });
+    input?.addEventListener('compositionend', queueEdit);
     form?.addEventListener('submit', (event) => {
       event.preventDefault();
-      pg.query = input.value.trim();
-      writeUrl(true);
+      editQuery();
+      if (urlFor() !== location.pathname + location.search) writeUrl(true);
       run();
     });
     clearButton?.addEventListener('click', () => {
@@ -319,7 +338,7 @@
     main.addEventListener('click', async (event) => {
       const viewButton = event.target.closest('[data-sx-view]');
       if (viewButton) {
-        setFilter('view', viewButton.dataset.sxView === 'list' ? 'list' : '');
+        setFilter('view', viewButton.dataset.sxView);
         main.querySelectorAll('[data-sx-view]').forEach((node) => node.setAttribute('aria-pressed', String(node.dataset.sxView === (pg.filters.view === 'list' ? 'list' : 'grid'))));
         return;
       }
@@ -350,11 +369,18 @@
     });
   }
 
-  function mount(main, renderId) {
+  function unmount() {
+    clearTimeout(pg.timer);
+    pg.controller?.abort();
+    pg.controller = null;
+    pg.main = null;
+  }
+
+  function mount(main) {
+    unmount();
     pg.main = main;
-    pg.renderId = renderId;
     const parsed = S().readQuery(location.search);
-    pg.query = parsed.query || (typeof window.pg !== 'undefined' ? window.pg.query || '' : '');
+    pg.query = parsed.query;
     pg.filters = Object.assign({}, parsed.filters || {});
     if (pg.filters.kind === 'all') delete pg.filters.kind;
     if (!pg.filters.view) {
@@ -364,6 +390,7 @@
     }
     pg.allItems = [];
     pg.pending = false;
+    pg.error = '';
     const view = pg.filters.view === 'list' ? 'list' : 'grid';
     const sortLabel = (S().SORTS.find((row) => row.id === (pg.filters.sort || 'relevance')) || {}).label || 'Relevance';
     main.innerHTML = `<section class="sx-page" aria-label="Search">
@@ -378,7 +405,7 @@
       </div>
       <form class="sx-searchbar" id="sx-page-form" role="search">
         <svg class="sx-field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-        <input id="sx-page-input" type="search" name="q" maxlength="150" autocomplete="off" spellcheck="false" placeholder="Search movies, shows, anime, books…" aria-label="Search all media" value="${esc(pg.query)}">
+        <input id="sx-page-input" type="search" name="q" enterkeyhint="search" maxlength="150" autocomplete="off" spellcheck="false" placeholder="Search movies, shows, anime…" aria-label="Search all media" value="${esc(pg.query)}">
         <button type="button" class="sx-clear-q" id="sx-clear-q" aria-label="Clear search"${pg.query ? '' : ' hidden'}>✕</button>
       </form>
       <div class="sx-page-layout">
@@ -397,5 +424,5 @@
     run();
   }
 
-  window.SohSearchPage = {mount, _state: pg};
+  window.SohSearchPage = {mount, unmount, _state: pg};
 })();
