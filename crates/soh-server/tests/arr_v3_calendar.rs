@@ -27,6 +27,10 @@ struct Harness {
 }
 
 fn harness() -> Harness {
+    harness_with_air_dates("2026-12-27", "2027-01-03")
+}
+
+fn harness_with_air_dates(first: &str, second: &str) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     let root = dir.path().join("library");
@@ -46,7 +50,7 @@ fn harness() -> Harness {
             )?;
             soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
             soh_core::monitor::ensure(conn).map_err(soh_core::Error::Invalid)?;
-            // Monitored tv series with two upcoming episodes in the window.
+            // Calendar queries use a fixed window; nextAiring uses the UTC clock.
             conn.execute(
                 "INSERT INTO catalog(id,kind,provider,provider_id,title,metadata) VALUES(22,'tv','tvdb','3001','Example Show',?)",
                 [json!({
@@ -56,8 +60,8 @@ fn harness() -> Harness {
                     "year": 2026,
                     "firstAirDate": "2026-12-20",
                     "episodes": [
-                        {"season": 1, "number": 1, "airDate": "2026-12-27", "title": "Winter Premiere"},
-                        {"season": 1, "number": 2, "airDate": "2027-01-03", "title": "Second Episode"}
+                        {"season": 1, "number": 1, "airDate": first, "title": "Winter Premiere"},
+                        {"season": 1, "number": 2, "airDate": second, "title": "Second Episode"}
                     ]
                 })
                 .to_string()],
@@ -255,13 +259,24 @@ async fn calendar_include_series_embeds_the_full_series() {
 
 #[tokio::test]
 async fn series_reports_next_airing() {
-    let h = harness();
-    let (status, body) = get(&h, "/api/v3/series").await;
-    assert_eq!(status, StatusCode::OK);
-    let items = body.as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    let next = items[0]["nextAiring"].as_str().unwrap_or_default();
-    assert_eq!(next, "2026-12-27", "earliest future episode air date: {body}");
+    use soh_core::calendar::{add_days, today_utc};
+    let today = today_utc();
+    let past = add_days(&today, -7).unwrap();
+    // A two-day margin keeps the fixture valid across midnight during the test.
+    let soon = add_days(&today, 2).unwrap();
+    let later = add_days(&today, 9).unwrap();
+    for (first, second, expected) in [
+        (later.as_str(), soon.as_str(), soon.as_str()),
+        (today.as_str(), later.as_str(), later.as_str()),
+        (past.as_str(), today.as_str(), ""),
+    ] {
+        let h = harness_with_air_dates(first, second);
+        let (status, body) = get(&h, "/api/v3/series").await;
+        assert_eq!(status, StatusCode::OK);
+        let items = body.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["nextAiring"], expected, "earliest future episode air date: {body}");
+    }
 }
 
 #[tokio::test]
