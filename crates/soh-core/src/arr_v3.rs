@@ -12,8 +12,11 @@ use serde_json::{Map, Value, json};
 
 fn catalog_rows(conn: &Connection, kinds: &[&str]) -> Vec<(i64, i64, String, String, Value, Option<String>, String)> {
     let placeholders = kinds.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+    let identity = if conn.prepare("SELECT provider,provider_id FROM catalog LIMIT 0").is_ok() {
+        "c.provider,CAST(c.provider_id AS TEXT)"
+    } else { "NULL,NULL" };
     let sql = format!(
-        "SELECT r.id, c.id, c.kind, c.title, c.metadata, (SELECT state FROM request_state s WHERE s.request_id=r.id), r.created_at
+        "SELECT r.id, c.id, c.kind, c.title, c.metadata, (SELECT state FROM request_state s WHERE s.request_id=r.id), r.created_at, {identity}
          FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE c.kind IN ({placeholders}) ORDER BY r.id"
     );
     let Ok(mut statement) = conn.prepare(&sql) else {
@@ -23,7 +26,15 @@ fn catalog_rows(conn: &Connection, kinds: &[&str]) -> Vec<(i64, i64, String, Str
     let rows = statement
         .query_map(params.as_slice(), |row| {
             let metadata_text: String = row.get(4).unwrap_or_else(|_| "{}".into());
-            let metadata = serde_json::from_str::<Value>(&metadata_text).unwrap_or_else(|_| json!({}));
+            let mut metadata = serde_json::from_str::<Value>(&metadata_text).unwrap_or_else(|_| json!({}));
+            let provider: Option<String> = row.get(7)?;
+            let key: Option<String> = row.get(8)?;
+            if let (Some(name), Some(identity), Some(fields)) = (provider, key, metadata.as_object_mut()) {
+                let field = match name.as_str() { "tmdb" => Some("tmdbId"), "tvdb" => Some("tvdbId"), _ => None };
+                if let (Some(field), Ok(id)) = (field, identity.parse::<i64>()) {
+                    if id > 0 { fields.insert(field.to_string(), json!(id)); }
+                }
+            }
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
@@ -272,6 +283,24 @@ pub fn indexers_from(rows_in: &[Value]) -> Value {
     Value::Array(rows)
 }
 
+// Explicit title policy bounds every view; a request-specific season or
+// episode selection can narrow it, but cannot turn a disabled title back on.
+fn title_monitored(conn: &Connection, catalog_id: i64, state: &Option<String>) -> bool {
+    status_flags(state).0 && match crate::monitor::get(conn, catalog_id) {
+        Ok(Some((policy, _))) => policy != "none",
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
+fn scope_monitored(policy: Option<&Value>, season: i64, episode: Option<i64>) -> bool {
+    let Some(policy) = policy else { return true };
+    if policy.get("mode").is_some() || policy.get("episodes").is_some() || policy.get("excludedEpisodes").is_some() {
+        return crate::seasons::includes(Some(policy), season, episode);
+    }
+    season_monitored(policy, season)
+}
+
 pub fn movies(conn: &Connection) -> Value {
     let rows = catalog_rows(conn, &["movie"]);
     let profile_id = quality_profile_id(conn, "movie");
@@ -281,13 +310,14 @@ pub fn movies(conn: &Connection) -> Value {
     let items: Vec<Value> = rows
         .into_iter()
         .map(|(request_id, catalog_id, _kind, title, metadata, state, created)| {
-            movie_item(root.clone(), profile_id.clone(), request_id, catalog_id, title, metadata, state, created)
+            movie_item(title_monitored(conn, catalog_id, &state), root.clone(), profile_id.clone(), request_id, catalog_id, title, metadata, state, created)
         })
         .collect();
     Value::Array(items)
 }
 
 fn movie_item(
+    monitored: bool,
     root: String,
     profile_id: Value,
     request_id: i64,
@@ -297,7 +327,7 @@ fn movie_item(
     state: Option<String>,
     created: String,
 ) -> Value {
-    let (monitored, available) = status_flags(&state);
+    let (_, available) = status_flags(&state);
     let tmdb = meta_i64(&metadata, &["tmdbId", "tmdb_id"]);
     let imdb = meta_str(&metadata, &["imdbId", "imdb_id"]);
     json!({
@@ -349,7 +379,9 @@ pub fn series(conn: &Connection) -> Value {
     let items: Vec<Value> = rows
         .into_iter()
         .map(|(request_id, catalog_id, _kind, title, metadata, state, created)| {
-            let (monitored, available) = status_flags(&state);
+            let (_, available) = status_flags(&state);
+            let monitored = title_monitored(conn, catalog_id, &state);
+            let scope = monitored_seasons(conn, request_id);
             let seasons = episode_numbers(conn, catalog_id)
                 .into_iter()
                 .fold(BTreeMap::<i64, i64>::new(), |mut map, (season, _)| {
@@ -364,7 +396,7 @@ pub fn series(conn: &Connection) -> Value {
                     .map(|(season, count)| {
                         json!({
                             "seasonNumber": season,
-                            "monitored": monitored,
+                            "monitored": monitored && scope_monitored(scope.as_ref(), season, None),
                             "statistics": {
                                 "episodeFileCount": if available { count } else { 0 },
                                 "episodeCount": count,
@@ -542,6 +574,7 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
     for (request_id, catalog_id, _kind, title, metadata, state, created) in catalog_rows(conn, &["tv", "anime"]) {
         let (_, available) = status_flags(&state);
         let policy = monitored_seasons(conn, request_id);
+        let enabled = title_monitored(conn, catalog_id, &state);
         let series_embed = if include_series {
             series_items
                 .iter()
@@ -552,10 +585,7 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
         };
         let series_title = title.clone();
         for (season_number, episode_number) in episode_numbers(conn, catalog_id) {
-            let monitored = policy
-                .as_ref()
-                .map(|policy| season_monitored(policy, season_number))
-                .unwrap_or_else(|| status_flags(&state).0);
+            let monitored = enabled && scope_monitored(policy.as_ref(), season_number, Some(episode_number));
             if !monitored && !unmonitored {
                 continue;
             }
@@ -599,11 +629,7 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
         )
         .unwrap_or_default();
     for (request_id, catalog_id, _kind, title, metadata, state, created) in catalog_rows(conn, &["movie"]) {
-        let monitored = crate::monitor::get(conn, catalog_id)
-            .ok()
-            .flatten()
-            .map(|(policy, _)| policy != "none")
-            .unwrap_or_else(|| status_flags(&state).0);
+        let monitored = title_monitored(conn, catalog_id, &state);
         if !monitored && !unmonitored {
             continue;
         }
@@ -630,10 +656,9 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
         let Some((release_type, _)) = release else {
             continue;
         };
-        let mut item = movie_item(root.clone(), profile_id.clone(), request_id, catalog_id, title, metadata, state, created);
+        let mut item = movie_item(monitored, root.clone(), profile_id.clone(), request_id, catalog_id, title, metadata, state, created);
         if let Some(map) = item.as_object_mut() {
             map.insert("calendarReleaseType".to_string(), json!(release_type));
-            map.insert("monitored".into(), json!(monitored));
         }
         out.push(item);
     }
@@ -662,6 +687,7 @@ fn season_monitored(policy: &Value, season: i64) -> bool {
         Value::String(text) => match text.as_str() {
             "all" | "future" => true,
             "first" => season == 1,
+            "none" => false,
             _ => true,
         },
         Value::Array(list) => list.iter().any(|entry| {
@@ -690,11 +716,12 @@ pub fn episodes(conn: &Connection, series_id: Option<i64>, season: Option<i64>) 
         }
         let (_, available) = status_flags(&state);
         let policy = monitored_seasons(conn, request_id);
+        let enabled = title_monitored(conn, catalog_id, &state);
         for (season_number, episode_number) in episode_numbers(conn, catalog_id) {
             if season.is_some_and(|wanted| wanted != season_number) {
                 continue;
             }
-            let monitored = policy.as_ref().is_some_and(|policy| season_monitored(policy, season_number));
+            let monitored = enabled && scope_monitored(policy.as_ref(), season_number, Some(episode_number));
             let origin = "SOH";
             out.push(json!({
                 "id": catalog_id * 100_000 + season_number * 1_000 + episode_number,
@@ -904,11 +931,11 @@ pub fn import_list(conn: &Connection, kind: &str) -> Value {
     let rows = catalog_rows(conn, kinds);
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(request_id, _catalog_id, _kind, title, metadata, state, _created)| {
+        .map(|(request_id, catalog_id, _kind, title, metadata, state, _created)| {
             let tmdb = meta_i64(&metadata, &["tmdbId", "tmdb_id"]).unwrap_or(0);
             let tvdb = meta_i64(&metadata, &["tvdbId", "tvdb_id"]).unwrap_or(0);
             let imdb = meta_str(&metadata, &["imdbId", "imdb_id"]);
-            let (monitored, _) = status_flags(&state);
+            let monitored = title_monitored(conn, catalog_id, &state);
             let mut object = Map::new();
             object.insert("id".into(), json!(request_id));
             object.insert("title".into(), json!(title));
