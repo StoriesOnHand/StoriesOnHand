@@ -31,6 +31,10 @@ fn harness() -> Harness {
 }
 
 fn harness_with_air_dates(first: &str, second: &str) -> Harness {
+    calendar_install(first, second, false)
+}
+
+fn calendar_install(first: &str, second: &str, demo: bool) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     let root = dir.path().join("library");
@@ -116,6 +120,8 @@ fn harness_with_air_dates(first: &str, second: &str) -> Harness {
         .unwrap();
     let config = Config::from_value(json!({
         "public_url": PUBLIC_URL,
+        "public_url_aliases": ["https://alias.example.test"],
+        "demo": demo,
         "session_secret": SECRET,
         "owner": {"username": "owner", "password_hash": "scrypt:32768:8:1$salt$abcd"},
         "data_dir": dir.path(),
@@ -181,6 +187,220 @@ async fn calendar_rejects_bad_dates() {
     let h = harness();
     let (status, _) = get(&h, "/api/v3/calendar?start=not-a-date&end=2027-01-31").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn calendar_clients_choose_their_family_by_base_url_without_a_type_parameter() {
+    let h = harness();
+    for (client, query, count) in [
+        ("sonarr", "", 2),
+        ("sonarr", "&includeSeries=true", 2),
+        ("sonarr", "&unmonitored=true", 2),
+        ("radarr", "", 1),
+        ("radarr", "&unmonitored=true", 2),
+    ] {
+        let uri = format!("/{client}{}", calendar_uri(query));
+        let (status, body) = get(&h, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), count, "{uri}");
+        for row in rows {
+            assert_eq!(row.get("seriesId").is_some(), client == "sonarr", "{uri}");
+            assert_eq!(
+                row.get("calendarReleaseType").is_some(),
+                client == "radarr",
+                "{uri}"
+            );
+        }
+        let scoped = calendar_uri(&format!("{query}&type={client}"));
+        assert_eq!(get(&h, &scoped).await, (status, body), "{uri}");
+    }
+    // The same key and query on the unprefixed host still select a mixed feed.
+    let (_, mixed) = get(&h, &calendar_uri("")).await;
+    assert_eq!(mixed.as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn client_bases_keep_discovery_keyed_and_do_not_mount_the_whole_app() {
+    let h = harness();
+    for (client, resource, other) in [("sonarr", "series", "movie"), ("radarr", "movie", "series")]
+    {
+        let base = format!("/{client}/api/v3");
+        for endpoint in [
+            "system/status",
+            "qualityprofile",
+            "rootfolder",
+            "languageprofile",
+            "health",
+            "tag",
+            resource,
+            "calendar",
+        ] {
+            let uri = format!("{base}/{endpoint}");
+            let request = |path: String| {
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, "alias.example.test")
+                    .body(Body::empty())
+                    .unwrap()
+            };
+            for path in [uri.clone(), format!("{uri}?apikey=invalid")] {
+                let response = h.app.clone().oneshot(request(path)).await.unwrap();
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
+                assert!(!response.headers().contains_key(header::LOCATION));
+            }
+            let keyed = request(format!("{uri}?apikey={}", h.token));
+            let response = h.app.clone().oneshot(keyed).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(get(&h, &uri).await.0, StatusCode::OK, "{uri}");
+        }
+        for uri in [
+            format!("{base}/{other}"),
+            format!("{base}/history"),
+            format!("/{client}/api/session"),
+            format!("/{client}/api/admin/api-keys"),
+        ] {
+            let (status, body) = get(&h, &uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+            assert!(body.get("message").is_some(), "{uri}");
+        }
+        for ty in [other, "unknown"] {
+            let uri = format!("{base}/calendar?type={ty}");
+            assert_eq!(get(&h, &uri).await.0, StatusCode::BAD_REQUEST, "{uri}");
+        }
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{base}/calendar"))
+            .header(header::HOST, "stories.example.test")
+            .header("x-api-key", &h.token)
+            .body(Body::empty())
+            .unwrap();
+        let response = h.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
+async fn client_discovery_and_calendar_use_the_same_key_check_once_per_request() {
+    let h = harness();
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE key_uses(id INTEGER);
+         CREATE TRIGGER record_key_use AFTER UPDATE OF last_used ON api_key
+         BEGIN INSERT INTO key_uses VALUES(NEW.id); END;",
+    )
+    .unwrap();
+    for path in ["/sonarr/api/v3/system/status", "/radarr/api/v3/calendar"] {
+        assert_eq!(get(&h, path).await.0, StatusCode::OK);
+    }
+    let uses: i64 = db
+        .query_row("SELECT COUNT(*) FROM key_uses", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(uses, 2);
+    db.execute("UPDATE api_key SET revoked=1", []).unwrap();
+    for path in ["/sonarr/api/v3/calendar", "/radarr/api/v3/system/status"] {
+        assert_eq!(get(&h, path).await.0, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn browser_local_and_demo_sessions_do_not_replace_a_calendar_key() {
+    use axum::extract::ConnectInfo;
+    use soh_core::auth::{now_secs, owner_token_hash};
+    use soh_core::session::{COOKIE_NAME, SessionCodec};
+    use std::net::SocketAddr;
+
+    let h = harness();
+    let browser = "calendar-test-browser";
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO owner_session VALUES(?,?,?)",
+        rusqlite::params![owner_token_hash(browser), now_secs(), now_secs()],
+    )
+    .unwrap();
+    let session = json!({"user_id": 1, "owner_session": browser});
+    let signed =
+        SessionCodec::new(SECRET).encode(session.as_object().unwrap(), soh_server::app::now_unix());
+    let cipher =
+        soh_core::crypto::StoreCipher::new(SECRET, soh_core::crypto::Store::InstanceSettings);
+    std::fs::write(
+        h._dir.path().join("instance.enc"),
+        cipher.encrypt_json(&json!({"localAddressAuth": true})),
+    )
+    .unwrap();
+    let demo = calendar_install("2026-12-27", "2027-01-03", true);
+    for mode in ["browser", "local", "demo"] {
+        let app = if mode == "demo" { &demo.app } else { &h.app };
+        let request = |uri: &str| {
+            let builder = Request::builder()
+                .uri(uri)
+                .header(header::HOST, "stories.example.test");
+            let builder = match mode {
+                "browser" => builder.header(header::COOKIE, format!("{COOKIE_NAME}={signed}")),
+                "local" => builder.extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1234)))),
+                _ => builder,
+            };
+            builder.body(Body::empty()).unwrap()
+        };
+        let response = app.clone().oneshot(request("/api/session")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{mode}");
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body["user"].is_object(), "no user for {mode}");
+        for path in [
+            "/api/v3/calendar",
+            "/api/v3/queue",
+            "/sonarr/api/v3/system/status",
+            "/radarr/api/v3/calendar",
+        ] {
+            let response = app.clone().oneshot(request(path)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{mode} {path}");
+        }
+    }
+    assert_eq!(
+        get(&demo, "/sonarr/api/v3/calendar").await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn client_bases_follow_instance_mount_and_host_policy_without_redirects() {
+    let h = harness();
+    let cipher =
+        soh_core::crypto::StoreCipher::new(SECRET, soh_core::crypto::Store::InstanceSettings);
+    std::fs::write(
+        h._dir.path().join("instance.enc"),
+        cipher.encrypt_json(&json!({"urlBase": "/soh"})),
+    )
+    .unwrap();
+    for (client, expected) in [("sonarr", 2), ("radarr", 1)] {
+        let path = format!("/{client}{}", calendar_uri(""));
+        for (prefix, host, status) in [
+            ("", "stories.example.test", StatusCode::NOT_FOUND),
+            ("/soh", "untrusted.example.test", StatusCode::BAD_REQUEST),
+            ("/soh", "alias.example.test", StatusCode::OK),
+        ] {
+            let req = Request::builder()
+                .uri(format!("{prefix}{path}&apikey={}", h.token))
+                .header(header::HOST, host)
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap();
+            let response = h.app.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), status, "{prefix}{path}: {host}");
+            assert!(!response.headers().contains_key(header::LOCATION));
+            if status == StatusCode::OK {
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let rows: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(rows.len(), expected);
+            }
+        }
+    }
 }
 
 #[tokio::test]
