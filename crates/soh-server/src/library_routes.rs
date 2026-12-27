@@ -249,6 +249,38 @@ impl QualityProfiles {
     }
 }
 
+// Older catalog metadata can omit or contradict the indexed kind. Use the
+// same projection before policy, inventory, filtering, and detail rendering.
+fn video_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let index = row.as_ref().column_index("metadata")?;
+    let raw: String = row.get(index)?;
+    let mut item: Map<String, Value> = serde_json::from_str(&raw).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })?;
+    item.insert("kind".into(), Value::String(row.get("kind")?));
+    if item
+        .get("title")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        item.insert("title".into(), Value::String(row.get("title")?));
+    }
+    Ok(Value::Object(item))
+}
+
+fn stored_video(conn: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
+    conn.query_row(
+        "SELECT kind,title,metadata FROM catalog WHERE id=? AND kind IN ('movie','tv','anime')",
+        [id],
+        video_row,
+    )
+    .optional()
+}
+
 fn library_item(
     conn: &Connection,
     policies: &ContentPolicies,
@@ -257,9 +289,8 @@ fn library_item(
     quality: &QualityProfiles,
     request_id: i64,
     catalog_id: i64,
-    raw: &str,
+    mut item: Value,
 ) -> Result<Option<Value>, ()> {
-    let mut item: Value = serde_json::from_str(raw).map_err(|_| ())?;
     if !policies.permits(policy, &item).map_err(|_| ())? {
         return Ok(None);
     }
@@ -445,21 +476,29 @@ fn collect_library_items(
     tab: &str,
     filter: &Value,
 ) -> Result<Vec<Value>, String> {
+    if filter
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|value| {
+            !matches!(value, "" | "all") && !soh_core::catalog::VIDEO_KINDS.contains(&value)
+        })
+    {
+        return Err("Choose a media type.".to_string());
+    }
     let has_watchlist = table_exists(conn, "watchlist").unwrap_or(false);
     let mut stmt = conn
         .prepare(
-            "SELECT r.id,c.id,c.kind,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id
-             WHERE r.owner_id=? AND (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?))
+            "SELECT r.id,c.id,c.kind,c.title,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id
+             WHERE r.owner_id=? AND c.kind IN ('movie','tv','anime') AND (? IS NULL OR c.kind=?)
              ORDER BY r.created_at DESC,r.id DESC",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![user_id, kind, kind, kind], |row| {
+        .query_map(params![user_id, kind, kind], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
+                video_row(row)?,
             ))
         })
         .map_err(|e| e.to_string())?;
@@ -494,15 +533,21 @@ fn collect_library_items(
     let quality = QualityProfiles::load(conn);
     let mut items = Vec::new();
     for row in rows {
-        let (request_id, catalog_id, row_kind, raw) = row.map_err(|e| e.to_string())?;
-        let Some(mut item) = library_item(conn, &policies, &policy, &mut inventory, &quality, request_id, catalog_id, &raw)
-            .map_err(|_| "The requested page or operation is unavailable.".to_string())?
+        let (request_id, catalog_id, video) = row.map_err(|_| GENERIC.to_string())?;
+        let Some(mut item) = library_item(
+            conn,
+            &policies,
+            &policy,
+            &mut inventory,
+            &quality,
+            request_id,
+            catalog_id,
+            video,
+        )
+        .map_err(|_| "The requested page or operation is unavailable.".to_string())?
         else {
             continue;
         };
-        if item.get("kind").is_none_or(Value::is_null) {
-            item["kind"] = json!(row_kind);
-        }
         // The release gate parks a requested movie until a confirmed in-region
         // physical or streaming release. Expose the same evaluated state the
         // queue and request detail use so the Library row shows waiting
@@ -576,7 +621,7 @@ pub async fn browse(
         .cloned();
     if kind
         .as_deref()
-        .is_some_and(|value| !soh_core::library::KINDS.contains(&value))
+        .is_some_and(|value| !soh_core::catalog::VIDEO_KINDS.contains(&value))
     {
         return json_error(StatusCode::BAD_REQUEST, "Choose a media type.");
     }
@@ -655,14 +700,11 @@ pub async fn catalog_breakdown(
         let conn = db
             .read()
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?;
-        let raw: Option<String> = conn
-            .query_row("SELECT metadata FROM catalog WHERE id=?", [identity], |row| row.get(0))
-            .optional()
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?;
-        let Some(raw) = raw else {
+        let Some(item) = stored_video(&conn, identity)
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?
+        else {
             return Err((StatusCode::NOT_FOUND, "Search for this title again.".to_string()));
         };
-        let item: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
         if !permitted(&conn, user.id, &item).unwrap_or(false) {
             return Err((
                 StatusCode::FORBIDDEN,
@@ -712,13 +754,12 @@ pub async fn detail(
         return json_error(StatusCode::BAD_REQUEST, "Choose HD or 4K.");
     }
     let db = state.db.clone();
-    let config = state.config.clone();
     let tmdb_key = crate::discover_routes::key(&state).await;
     match tokio::task::spawn_blocking(move || -> Result<Option<Value>, ()> {
         let mut conn = db.read().map_err(|_| ())?;
-        let raw: Option<String> = conn.query_row("SELECT metadata FROM catalog WHERE id=?", [identity], |row| row.get(0)).optional().map_err(|_| ())?;
-        let Some(raw) = raw else { return Ok(None) };
-        let mut item: Value = serde_json::from_str(&raw).map_err(|_| ())?;
+        let Some(mut item) = stored_video(&conn, identity).map_err(|_| ())? else {
+            return Ok(None);
+        };
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
         let seasons_missing = matches!(kind.as_str(), "tv" | "anime")
             && item.get("seasonList").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
@@ -727,7 +768,7 @@ pub async fn detail(
         let needs_details = item.get("detailsHydrated").and_then(Value::as_bool) != Some(true)
             || seasons_missing
             || release_missing;
-        if needs_details && !tmdb_key.is_empty() && matches!(kind.as_str(), "movie" | "tv" | "anime") {
+        if needs_details && !tmdb_key.is_empty() {
             let catalog = soh_core::catalog::Catalog::new(tmdb_key.clone());
             let hydrated = db.write(|c| Ok(soh_core::catalog_store::hydrate_video(c, identity, &catalog)));
             match hydrated {
@@ -740,12 +781,16 @@ pub async fn detail(
             if release_missing && item.get("releaseDatesCheckedAt").and_then(Value::as_f64).is_none() {
                 let catalog = soh_core::catalog::Catalog::new(tmdb_key);
                 let dated = db.write(|c| Ok(soh_core::catalog_store::hydrate_release_dates(c, identity, &catalog)));
-                if let Ok(Ok(Some(metadata))) = dated {
-                    item = metadata;
+                if let Ok(Ok(Some(_))) = dated {
                     let _ = db.write(|c| Ok(soh_core::release_dates::refresh_catalog(c, identity)));
                 }
             }
             conn = db.read().map_err(|_| ())?;
+            // Hydration may return provider metadata instead of a stored row.
+            let Some(updated) = stored_video(&conn, identity).map_err(|_| ())? else {
+                return Ok(None);
+            };
+            item = updated;
         }
         if !permitted(&conn, user.id, &item)? { return Ok(Some(json!({"__forbidden":true}))); }
         let existing: Option<i64> = conn.query_row(
@@ -773,8 +818,7 @@ pub async fn detail(
         let language_names: Map<String, Value> = soh_core::languages::LANGUAGES.iter()
             .map(|(code, name)| ((*code).to_string(), json!(name))).collect();
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-        let collection_available = kind == "movie" && item.get("movieCollection").is_some_and(|value| !value.is_null())
-            || matches!(kind, "book" | "audiobook") && config.raw.get("hardcover_key").and_then(Value::as_str).is_some_and(|value| !value.is_empty());
+        let collection_available = kind == "movie" && item.get("movieCollection").is_some_and(|value| !value.is_null());
         let season_selection: Value = existing.and_then(|rid| {
             conn.query_row("SELECT policy FROM request_tv_scope WHERE request_id=?", [rid], |row| row.get::<_, String>(0))
                 .optional().ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok())
@@ -782,7 +826,7 @@ pub async fn detail(
         let today = soh_core::calendar::today_utc();
         let release = soh_core::release_dates::detail(&conn, identity, &item, kind, &today);
         Ok(Some(json!({
-            "item":item,"audience":audience,"acquisitionPaused":false,"readers":[],"nativeBook":false,
+            "item":item,"audience":audience,"acquisitionPaused":false,
             "metadataUnavailable":false,"watchlisted":watchlisted,"requested":existing.is_some(),"requestId":existing,
             "requestSummary":summary,"requestLanguage":request_language,"languageNames":language_names,
             "seasonSelection":season_selection,"collectionAvailable":collection_available,

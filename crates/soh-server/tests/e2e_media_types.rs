@@ -1,8 +1,8 @@
 //! Final end-to-end verification per media type.
 //!
-//! Each test walks the full chain against the real engine, router and SQLite
+//! Each video case walks the full chain against the real engine, router and SQLite
 //! schema: add (catalog + request) → search → grab → download complete →
-//! import → subtitle search/choose (video types) → seen in the app library.
+//! import → subtitle search/choose → seen in the app library.
 //! External services are local HTTP fixtures; filesystem, database and router
 //! are the production code paths.
 
@@ -32,7 +32,6 @@ struct MediaCase {
     metadata: Value,
     release_title: &'static str,
     file_name: &'static str,
-    video: bool,
 }
 
 fn cases() -> Vec<MediaCase> {
@@ -46,7 +45,6 @@ fn cases() -> Vec<MediaCase> {
             metadata: json!({"kind": "movie", "title": "Example Movie", "year": 2020, "tmdbId": 10, "destination": "Movies", "regionalReleaseDates": {"US": {"physical": "2020-01-01"}}, "_quality": quality}),
             release_title: "Example.Movie.2020.1080p.WEB-DL",
             file_name: "Example.Movie.2020.1080p.mkv",
-            video: true,
         },
         MediaCase {
             kind: "tv",
@@ -56,7 +54,6 @@ fn cases() -> Vec<MediaCase> {
             metadata: json!({"kind": "tv", "title": "Example Show", "year": 2020, "tvdbId": 20, "tmdbId": 20, "destination": "TV", "seasonList": [{"number": 1, "episodeCount": 1, "airDate": "2020-01-01"}], "_quality": quality}),
             release_title: "Example.Show.S01E01.1080p.WEB-DL",
             file_name: "Example.Show.S01E01.1080p.mkv",
-            video: true,
         },
         MediaCase {
             kind: "anime",
@@ -66,17 +63,6 @@ fn cases() -> Vec<MediaCase> {
             metadata: json!({"kind": "anime", "title": "Example Anime", "year": 2020, "tvdbId": 30, "tmdbId": 30, "destination": "Anime", "seasonList": [{"number": 1, "episodeCount": 1, "airDate": "2020-01-01"}], "_quality": quality}),
             release_title: "Example.Anime.S01E01.1080p.WEB-DL",
             file_name: "Example.Anime.S01E01.1080p.mkv",
-            video: true,
-        },
-        MediaCase {
-            kind: "book",
-            title: "Example Book",
-            destination: "Books",
-            folder_kind: "book",
-            metadata: json!({"kind": "book", "title": "Example Book", "year": 2020, "destination": "Books", "releaseDate": "2020-01-01", "formats": ["epub"]}),
-            release_title: "Example.Book.2020.EPUB",
-            file_name: "Example.Book.epub",
-            video: false,
         },
     ]
 }
@@ -125,16 +111,12 @@ fn spawn_fixtures(case: &MediaCase, completed: String) -> Fixtures {
     let stage = Arc::new(std::sync::Mutex::new((0usize, String::new())));
     let stage_thread = stage.clone();
     let release = case.release_title.to_string();
-    let kind = case.kind;
-    let is_video = case.video;
     std::thread::spawn(move || {
         for stream in listener.incoming().take(120) {
             let mut stream = stream.unwrap();
             let request = read_request(&mut stream);
             let first = request.lines().next().unwrap_or("").to_string();
             let (status, headers, body) = if first.contains("/api/v1/search") {
-                let search_kind = if is_video && kind != "movie" { "tvsearch" } else { "" };
-                let _ = search_kind;
                 (
                     "200 OK",
                     "Content-Type: application/json\r\n",
@@ -402,7 +384,7 @@ fn run_chain(case: &MediaCase) {
 
 #[test]
 fn member_approval_to_library_without_manual_start() {
-    for mut case in cases().into_iter().filter(|case| case.video) {
+    for mut case in cases() {
         if case.kind != "movie" {
             case.metadata["seasonList"].as_array_mut().unwrap().push(json!({
                 "number": 2, "episodeCount": 1, "airDate": "2020-02-01"
@@ -445,11 +427,7 @@ fn run_flow(case: &MediaCase, approval: bool) {
     let staging = temp.path().join("downloads");
     std::fs::create_dir_all(&staging).unwrap();
     let source = staging.join(case.file_name);
-    if case.video {
-        std::fs::write(&source, vec![7u8; 512]).unwrap();
-    } else {
-        std::fs::write(&source, vec![b'E'; 4096]).unwrap();
-    }
+    std::fs::write(&source, vec![7u8; 512]).unwrap();
     let fixtures = spawn_fixtures(case, source.to_string_lossy().into_owned());
     let h = harness(case, &fixtures.base, &staging, approval);
     let mut reader = h.cookie();
@@ -581,7 +559,7 @@ fn run_flow(case: &MediaCase, approval: bool) {
         listed
     );
 
-    if case.video {
+    {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (status, scan) = runtime.block_on(h.send(
             "POST",
@@ -659,8 +637,35 @@ fn anime_add_search_grab_import_subtitle_seen_in_app() {
     run_chain(case);
 }
 
-#[test]
-fn book_add_search_grab_import_seen_in_app() {
-    let case = &cases()[3];
-    run_chain(case);
+#[tokio::test]
+async fn upgraded_library_preserves_archived_requests_without_exposing_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = harness(&cases()[0], "http://127.0.0.1:1", dir.path(), false);
+    h.db.write(|conn| {
+        conn.execute_batch(
+            r#"INSERT INTO catalog(id,kind,title,provider,provider_id,metadata)
+               VALUES(11,'book','Archive','fixture','11','{"kind":"movie","title":"Archive"}');
+               INSERT INTO request(id,owner_id,catalog_id,created_at)
+               VALUES(32,1,11,'2026-01-02');"#,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let (status, page) = h.send("GET", "/api/library?per_page=1", None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["catalogId"], 10);
+    for url in ["/api/catalog/11", "/api/catalog/11/breakdown"] {
+        assert_eq!(h.send("GET", url, None).await.0, StatusCode::NOT_FOUND);
+    }
+    let kept: i64 = h
+        .raw
+        .query_row(
+            "SELECT count(*) FROM request r JOIN catalog c ON c.id=r.catalog_id
+         WHERE r.id=32 AND c.kind='book' AND json_extract(c.metadata,'$.kind')='movie'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 1);
 }

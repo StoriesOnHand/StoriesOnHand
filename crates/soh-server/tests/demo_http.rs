@@ -36,6 +36,8 @@ fn harness() -> Harness {
         Ok(())
     })
     .unwrap();
+    // Demo startup may run more than once over the same data directory.
+    soh_server::app::seed_demo_data(&db).unwrap();
     soh_server::app::seed_demo_data(&db).unwrap();
 
     let config = Config::from_value(json!({
@@ -127,7 +129,19 @@ async fn demo_library_has_coherent_synthetic_sample_rows() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["items"].as_array().map_or(0, Vec::len), 4);
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let anime = items.iter().find(|item| item["kind"] == "anime").unwrap();
+    assert_eq!(anime["title"], "Demo Anime");
+    // Older demo databases already have catalog rows at 9003 and 9004.
+    assert!(!matches!(anime["catalogId"].as_i64(), Some(9003 | 9004)));
+    for kind in ["movie", "tv", "anime"] {
+        assert_eq!(
+            items.iter().filter(|item| item["kind"] == kind).count(),
+            1,
+            "{body}"
+        );
+    }
     assert!(
         body["items"]
             .as_array()

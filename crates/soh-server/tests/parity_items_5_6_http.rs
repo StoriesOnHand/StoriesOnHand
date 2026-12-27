@@ -158,6 +158,15 @@ async fn mass_editor_previews_applies_and_journals_changes() {
 #[tokio::test]
 async fn scoped_rescan_checks_item_and_filtered_selections_and_detail_breaks_down_seasons() {
     let h = harness();
+    h.db()
+        .write(|conn| {
+            conn.execute_batch(
+                r#"INSERT INTO catalog VALUES(12,'Legacy item','retired','{"kind":"tv"}');
+               INSERT INTO request VALUES(22,1,12,'standard','any','');"#,
+            )?;
+            Ok(())
+        })
+        .unwrap();
     let (status, scan) = post(
         &h,
         "/api/admin/library/inventory/refresh?scope=item",
@@ -187,6 +196,61 @@ async fn scoped_rescan_checks_item_and_filtered_selections_and_detail_breaks_dow
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
 
+    assert_eq!(filtered["items"][0]["catalogId"], 11);
+    let (status, _) = post(
+        &h,
+        "/api/admin/library/inventory/refresh?scope=item",
+        json!({"catalogId":12}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, all) = post(
+        &h,
+        "/api/admin/library/inventory/refresh?scope=all",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{all}");
+    assert_eq!(all["matched"], 2);
+    assert_eq!(all["scanned"], 2);
+    assert_eq!(all["items"][0]["catalogId"], 10);
+    assert_eq!(all["items"][1]["catalogId"], 11);
+    let (status, _) = post(
+        &h,
+        "/api/admin/library/inventory/refresh?scope=filter&kind=book",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, library) = get(&h, "/api/library?per_page=1").await;
+    assert_eq!(status, StatusCode::OK, "{library}");
+    assert_eq!(library["total"], 2);
+    assert_eq!(library["items"][0]["catalogId"], 11);
+    assert_eq!(library["items"][0]["kind"], "tv");
+    assert_eq!(library["items"][0]["title"], "Example Show");
+    let (status, _) = get(&h, "/api/library?kind=book").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, page_two) = get(&h, "/api/library?page=2&per_page=1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page_two["items"][0]["kind"], "movie");
+    assert_eq!(page_two["items"][0]["title"], "Example Film");
+    let db = h.db();
+    let conn = db.read().unwrap();
+    let unchanged: (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM catalog_rescan WHERE catalog_id=12),
+                (SELECT count(*) FROM catalog c JOIN request r ON c.id=r.catalog_id
+                 WHERE c.id=12 AND c.kind='retired' AND json_extract(c.metadata,'$.kind')='tv')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(unchanged, (0, 1));
+    drop(conn);
+    for suffix in ["", "/breakdown"] {
+        let (status, _) = get(&h, &format!("/api/catalog/12{suffix}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
     let (status, breakdown) = get(&h, "/api/catalog/11/breakdown").await;
     assert_eq!(status, StatusCode::OK, "{breakdown}");
     assert_eq!(breakdown["breakdownType"], "seasons");
@@ -195,8 +259,19 @@ async fn scoped_rescan_checks_item_and_filtered_selections_and_detail_breaks_dow
     assert_eq!(season_list[0]["availableEpisodes"], 1);
     assert_eq!(season_list[0]["missingEpisodes"], 1);
 
+    // A provider hint cannot change the stored media type during detail reads.
+    db.write(|conn| {
+        conn.execute(
+            "UPDATE catalog SET metadata=json_set(metadata, '$.kind', 'movie') WHERE id=11",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
     let (status, detail) = get(&h, "/api/catalog/11").await;
     assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["item"]["kind"], "tv");
+    assert_eq!(detail["item"]["title"], "Example Show");
     assert_eq!(detail["breakdown"]["items"][0]["season"], 1);
 }
 

@@ -2186,13 +2186,13 @@ pub fn seed_demo_data(db: &Db) -> Result<(), String> {
     db.write(|conn| {
         conn.execute(
             "INSERT OR IGNORE INTO engine_setting(key,value) VALUES('visible-media-types',?)",
-            [json!(soh_core::catalog::ALL_KINDS).to_string()],
+            [json!(soh_core::catalog::VIDEO_KINDS).to_string()],
         )?;
         let rows = [
             (9001, "movie", "Demo Movie"),
             (9002, "tv", "Demo Series"),
-            (9003, "book", "Demo Book"),
-            (9004, "comic", "Demo Comic"),
+            // Leave older demo databases' catalog and request IDs intact.
+            (9005, "anime", "Demo Anime"),
         ];
         for (id, kind, title) in rows {
             let metadata = json!({
@@ -2227,8 +2227,7 @@ pub fn seed_demo_data(db: &Db) -> Result<(), String> {
         for (id, name, path, kind) in [
             (9001, "Movies", "/demo/movies", "movie"),
             (9002, "TV Shows", "/demo/tv", "tv"),
-            (9003, "Books", "/demo/books", "book"),
-            (9004, "Comics", "/demo/comics", "comic"),
+            (9005, "Anime", "/demo/anime", "anime"),
         ] {
             conn.execute(
                 "INSERT OR IGNORE INTO library_folder(id,name,path,kind) VALUES(?,?,?,?)",
