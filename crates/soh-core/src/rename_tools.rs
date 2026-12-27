@@ -21,9 +21,13 @@ CREATE TABLE IF NOT EXISTS unmapped_file_match(
 pub const MAX_BULK_ITEMS: usize = 500;
 pub const MAX_UNMAPPED: usize = 1000;
 const UNMAPPED_EXTENSIONS: &[&str] = &[
-    ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".epub", ".pdf", ".mobi", ".azw3", ".cbz",
-    ".cbr", ".mp3", ".m4b", ".flac", ".ogg", ".srt", ".vtt", ".ass", ".ssa",
+    ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".mp3", ".flac", ".ogg", ".srt", ".vtt", ".ass", ".ssa",
 ];
+
+fn supported_unmapped(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    UNMAPPED_EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -291,8 +295,7 @@ fn walk(root: &Path, depth: usize, out: &mut Vec<PathBuf>, budget: &mut usize) {
         if meta.is_dir() {
             walk(&path, depth + 1, out, budget);
         } else if meta.is_file() {
-            let lower = name.to_ascii_lowercase();
-            if UNMAPPED_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) {
+            if supported_unmapped(&name) {
                 out.push(path);
                 *budget = budget.saturating_sub(1);
             }
@@ -359,8 +362,11 @@ pub fn match_unmapped(
     if path.is_empty() || !Path::new(&path).is_file() {
         return Err("Choose an existing unmapped file.".into());
     }
+    if !supported_unmapped(&path) {
+        return Err("Choose video or a supported sidecar.".into());
+    }
     let exists: Option<i64> = db
-        .query_row("SELECT 1 FROM catalog WHERE id=?", [catalog_id], |row| row.get(0))
+        .query_row("SELECT 1 FROM catalog WHERE id=? AND kind IN ('movie','movies','tv','anime')", [catalog_id], |row| row.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
     if exists.is_none() {
@@ -390,9 +396,6 @@ fn column_exists(db: &Connection, table: &str, column: &str) -> bool {
 fn infer_missing_kind(extension: &str) -> Option<&'static str> {
     match extension.to_ascii_lowercase().as_str() {
         "mkv" | "mp4" | "m4v" | "avi" | "mov" | "webm" => Some("movie"),
-        "mp3" | "m4b" | "flac" | "ogg" => Some("audiobook"),
-        "epub" | "pdf" | "mobi" | "azw3" => Some("book"),
-        "cbz" | "cbr" => Some("comic"),
         _ => None,
     }
 }
@@ -601,6 +604,9 @@ pub fn add_missing_unmapped(
 /// Removes an unmapped file that an administrator explicitly selected.
 pub fn delete_unmapped(db: &Connection, path: &str) -> Result<(), String> {
     let path = normalize_path(path.trim());
+    if !supported_unmapped(&path) {
+        return Err("Choose video or a supported sidecar.".into());
+    }
     let known = known_paths(db)?;
     if known.contains(&path) {
         return Err("This file is already tracked in the library.".into());
@@ -855,8 +861,13 @@ mod tests {
         assert!(unmapped_files(&db, &[]).unwrap().is_empty());
         // Tracked files cannot be deleted through the unmapped endpoint.
         assert!(delete_unmapped(&db, &tracked.to_string_lossy()).is_err());
-        // A second stray can be deleted.
-        let other = dir.join("Other.epub");
+        let retired = dir.join("Other.epub");
+        fs::write(&retired, b"retired").unwrap();
+        assert!(match_unmapped(&db, &retired.to_string_lossy(), 5, 10.0).is_err());
+        assert!(delete_unmapped(&db, &retired.to_string_lossy()).is_err());
+        assert!(retired.exists());
+        // A second stray video can be deleted.
+        let other = dir.join("Other.mp4");
         fs::write(&other, b"other").unwrap();
         let listed = unmapped_files(&db, &[]).unwrap();
         assert_eq!(listed.len(), 1);
