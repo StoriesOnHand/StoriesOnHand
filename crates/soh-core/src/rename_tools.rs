@@ -258,7 +258,7 @@ fn library_roots(db: &Connection, roots: &[String]) -> Result<Vec<(String, Strin
         return Ok(Vec::new());
     }
     let mut stmt = db
-        .prepare("SELECT name,path FROM library_folder ORDER BY name COLLATE NOCASE,id")
+        .prepare("SELECT name,path FROM library_folder WHERE kind IN ('movie','movies','tv','anime') ORDER BY name COLLATE NOCASE,id")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {

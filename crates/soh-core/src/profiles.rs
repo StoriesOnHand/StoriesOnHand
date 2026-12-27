@@ -209,6 +209,9 @@ pub fn library_folder(conn: &Connection, item: &Value) -> Result<Option<Folder>,
         ""
     };
     let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !crate::content_policy::VIDEO.contains(&kind) {
+        return Ok(None);
+    }
     let folder_id = options.get("folderId").filter(|v| !v.is_null());
     if folder_id.is_none() && MEDIA.contains(&kind) && table.contains("routing_tags") {
         let sql = format!("SELECT id,path,name,kind,profile_id,routing_tags FROM library_folder WHERE kind=?{access}");
@@ -838,7 +841,7 @@ impl<'a> Profiles<'a> {
         Self::admin(principal)?;
         let kind = kind.unwrap_or("");
         let name_text = name.unwrap_or("").trim().to_string();
-        if !KINDS.contains(&kind) || !(1..=100).contains(&name_text.chars().count()) {
+        if !crate::content_policy::VIDEO.contains(&kind) || !(1..=100).contains(&name_text.chars().count()) {
             return Err(ProfileError::Invalid(
                 "A folder name and media type are required".to_string(),
             ));
@@ -891,7 +894,7 @@ impl<'a> Profiles<'a> {
                 let changed = self
                     .db
                     .execute(
-                        "UPDATE library_folder SET name=?,path=?,kind=?,profile_id=? WHERE id=?",
+                        "UPDATE library_folder SET name=?,path=?,kind=?,profile_id=? WHERE id=? AND kind IN ('movie','movies','tv','anime')",
                         params![name.trim(), normalized, kind, profile_id, id],
                     )
                     .map_err(internal)?;
@@ -909,7 +912,7 @@ impl<'a> Profiles<'a> {
             .prepare(
                 "SELECT f.*,coalesce(f.profile_id,d.profile_id) AS effectiveProfileId,coalesce(p.name,'Original format') AS effectiveProfile \
                  FROM library_folder f LEFT JOIN profile_default d ON d.kind=f.kind \
-                 LEFT JOIN quality_profile p ON p.id=coalesce(f.profile_id,d.profile_id) ORDER BY f.id",
+                 LEFT JOIN quality_profile p ON p.id=coalesce(f.profile_id,d.profile_id) WHERE f.kind IN ('movie','movies','tv','anime') ORDER BY f.id",
             )
             .map_err(internal)?;
         let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
@@ -1097,6 +1100,7 @@ mod tests {
         assert!(p.validate("tv", Some(movie_id)).is_err());
         assert!(p.validate("music", Some(movie_id)).is_err());
         // Folder validation rejects relative paths, traversal and bad names.
+        assert!(p.folder_values(&admin, Some("Archive"), Some("/lib/archive"), Some("book"), None).is_err());
         assert!(p.folder_values(&admin, Some("Movies"), Some("relative"), Some("movie"), None).is_err());
         assert!(p.folder_values(&admin, Some("Movies"), Some("/lib/../etc"), Some("movie"), None).is_err());
         assert!(p.folder_values(&admin, Some(" "), Some("/lib"), Some("movie"), None).is_err());

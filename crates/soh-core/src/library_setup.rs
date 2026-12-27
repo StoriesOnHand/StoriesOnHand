@@ -268,7 +268,7 @@ impl LibrarySetup {
         if let Some(identity) = identity {
             let found: Option<i64> = db
                 .query_row(
-                    "SELECT 1 FROM library_folder WHERE id=?",
+                    "SELECT 1 FROM library_folder WHERE id=? AND kind IN ('movie','movies','tv','anime')",
                     params![identity],
                     |row| row.get(0),
                 )

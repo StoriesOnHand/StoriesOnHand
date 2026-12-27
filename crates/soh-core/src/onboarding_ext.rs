@@ -554,7 +554,7 @@ pub fn onboarding_status(
         .is_some()
     {
         let mut stmt = db
-            .prepare("SELECT id,name,kind,path FROM library_folder ORDER BY id")
+            .prepare("SELECT id,name,kind,path FROM library_folder WHERE kind IN ('movie','movies','tv','anime') ORDER BY id")
             .map_err(internal)?;
         stmt.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"path":r.get::<_,String>(3)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?
     } else {

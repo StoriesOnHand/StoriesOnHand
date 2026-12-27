@@ -364,7 +364,7 @@ impl<'a> FolderProfiles<'a> {
     ) -> Result<(Vec<Value>, String), WebSettingsError> {
         let placeholders = (0..ids.len()).map(|_| "?").collect::<Vec<_>>().join(",");
         let sql = format!(
-            "SELECT f.id,f.name,f.kind,f.path,f.profile_id,d.profile_id AS default_id, s.folder_id IS NOT NULL AS scan_only FROM library_folder f LEFT JOIN profile_default d ON d.kind=f.kind LEFT JOIN library_scan_only s ON s.folder_id=f.id WHERE f.id IN ({placeholders}) ORDER BY f.id"
+            "SELECT f.id,f.name,f.kind,f.path,f.profile_id,d.profile_id AS default_id, s.folder_id IS NOT NULL AS scan_only FROM library_folder f LEFT JOIN profile_default d ON d.kind=f.kind LEFT JOIN library_scan_only s ON s.folder_id=f.id WHERE f.kind IN ('movie','movies','tv','anime') AND f.id IN ({placeholders}) ORDER BY f.id"
         );
         let mut stmt = self.db.prepare(&sql).map_err(internal)?;
         let folders: Vec<FolderRow> = stmt
