@@ -358,8 +358,14 @@ async fn metadata_refresh_status_lists_detected_changes() {
         soh_core::metadata_refresh::initialize(conn).map_err(soh_core::Error::Invalid)?;
         conn.execute(
             "INSERT INTO metadata_change(catalog_id,kind,title,provider,previous_digest,next_digest,changed_fields,detected_at) \
-             VALUES(50,'book','Dune','openlibrary','old','new','[\"description\"]','123')",
+             VALUES(51,'movie','Film','tmdb','old','new','[\"description\"]','123')",
             [],
+        )?;
+        // More recent, retired rows must not crowd a video out of the 50-row feed.
+        conn.execute_batch(
+            "WITH RECURSIVE entries(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM entries WHERE n<50)
+             INSERT INTO metadata_change(catalog_id,kind,title,provider,next_digest)
+             SELECT 50,'book','Dune','openlibrary',CAST(n AS TEXT) FROM entries;",
         )?;
         conn.execute(
             "INSERT INTO engine_setting VALUES('metadata-refresh-status','{\"checked\":1,\"changed\":1}')",
@@ -374,7 +380,9 @@ async fn metadata_refresh_status_lists_detected_changes() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let changes = body["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0]["title"], json!("Dune"));
+    assert_eq!(changes[0]["title"], json!("Film"));
+    assert_eq!(changes[0]["catalogId"], 51);
+    assert_eq!(changes[0]["kind"], "movie");
     assert_eq!(changes[0]["changedFields"], json!(["description"]));
     assert_eq!(body["status"]["changed"], json!(1));
 }
