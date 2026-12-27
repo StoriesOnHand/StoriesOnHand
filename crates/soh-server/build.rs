@@ -1,6 +1,17 @@
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=SOH_ARCHIVE_REVISION");
+    // The official build uses a clean checkout with .git excluded by Docker.
+    // Never override a working tree's own revision or dirty check.
+    if !std::path::Path::new("../../.git").exists()
+        && let Ok(sha) = std::env::var("SOH_ARCHIVE_REVISION")
+        && sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        println!("cargo:rustc-env=SOH_BUILD_REVISION={sha}");
+        println!("cargo:rustc-env=SOH_BUILD_DIRTY=0");
+        return;
+    }
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/refs/heads");
     println!("cargo:rerun-if-changed=../../.git/index");

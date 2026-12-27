@@ -170,6 +170,10 @@ async fn run() -> Result<(), String> {
     }
     let db = Db::open(&db_path).map_err(|e| e.to_string())?;
     let mut version = db.schema_version().map_err(|e| e.to_string())?;
+    let trial = soh_server::workers::ui_trial();
+    if trial && (version != soh_core::schema::LATEST || demo || setup_required) {
+        return Err("UI trial requires an existing installation at the current schema".into());
+    }
     if version == 0 && setup_required {
         version = db
             .write(|conn| {
@@ -202,6 +206,9 @@ async fn run() -> Result<(), String> {
         tracing::info!(schema_version = version, "migrated existing database");
     }
     let (refreshed, parked, promoted) = db.write(|conn| {
+        if trial {
+            return Ok((0, 0, 0));
+        }
         conn.execute_batch(soh_core::release_dates::SCHEMA)?;
         soh_core::release_dates::migrate_columns(conn)?;
         let refreshed = soh_core::release_dates::sync_all(conn)
@@ -224,7 +231,7 @@ async fn run() -> Result<(), String> {
     }
     let tables = db.table_names().map_err(|e| e.to_string())?;
     tracing::info!(schema_version = version, tables = tables.len(), "database opened");
-    if let Ok(retired) = db.write(|conn| {
+    if !trial && let Ok(retired) = db.write(|conn| {
         soh_core::diagnostics::Diagnostics
             .retire_legacy(conn)
             .map_err(|error| soh_core::Error::Invalid(error.to_string()))

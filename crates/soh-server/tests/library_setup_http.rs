@@ -102,6 +102,35 @@ async fn send(h: &Harness, method: Method, uri: &str, body: Option<Value>) -> (S
 }
 
 #[tokio::test]
+async fn preview_lock_blocks_manual_actions_and_workers() {
+    // Keep environment changes private to a child, even under parallel cargo test.
+    if std::env::var_os("SOH_PREVIEW_TEST_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "preview_lock_blocks_manual_actions_and_workers"])
+            .env("SOH_PREVIEW_TEST_CHILD", "1")
+            .env("SOH_UI_TRIAL", "1")
+            .env_remove("SOH_DISABLE_WORKERS")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let h = harness();
+    for uri in ["/api/admin/manual-import", "/api/admin/releases/bulk-grab",
+                "/api/v1/releases/bulk-grab", "/api/requests/20/start",
+                "/api/admin/downloads/queue/action", "/api/requests"] {
+        let (status, body) = send(&h, Method::POST, uri, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::LOCKED, "{uri}: {body}");
+    }
+    assert!(!soh_server::workers::WorkerOptions::from_env().enabled);
+    assert_eq!(send(&h, Method::GET, "/health", None).await.0, StatusCode::OK);
+    let db = rusqlite::Connection::open(&h.db_path).unwrap();
+    let state: String = db.query_row("SELECT state FROM acquisition_job WHERE id=30", [], |row| row.get(0)).unwrap();
+    assert_eq!(state, "waiting");
+    assert_eq!(std::fs::read_dir(&h.root).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn setup_apply_creates_selected_folder_and_move_execute_is_journaled() {
     let h = harness();
     let (status, preview) = send(

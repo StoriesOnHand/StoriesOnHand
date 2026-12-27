@@ -17,7 +17,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install the same media tools used by the runtime image
         run: |
           sudo apt-get update
@@ -30,14 +32,28 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable test --workspace --locked
+      - name: Validate published Compose defaults and release gates
+        run: |
+          python3 -B scripts/test_compose.py
+          python3 -B scripts/test_publish.py
       - name: Build and smoke-test a fresh Compose install
         env:
           COMPOSE_PROJECT_NAME: soh-ci
         run: |
-          docker compose up --detach --build --wait --wait-timeout 120
+          # Test the source under review, not the previous release on GHCR.
+          docker build -t soh-ci:candidate .
+          docker compose -f compose.yaml -f - up --detach --wait --wait-timeout 120 <<'YAML'
+          services:
+            storiesonhand:
+              image: soh-ci:candidate
+              pull_policy: never
+          YAML
           curl --fail --silent --show-error http://127.0.0.1:18187/health | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("ok") is not True)'
           curl --fail --silent --show-error http://127.0.0.1:18187/api/v1/openapi.json | cmp - docs/openapi.json
           curl --fail --silent --show-error http://127.0.0.1:18187/assets/app.js | cmp - assets/app.js
+          for file in compose.yaml compose.starter.yaml; do
+            curl --fail --silent --show-error "http://127.0.0.1:18187/$file" | cmp - "assets/$file"
+          done
       - name: Remove the CI installation
         if: always()
         env:

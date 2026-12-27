@@ -213,9 +213,14 @@ pub fn worker_interval(name: &str, options: &WorkerOptions) -> Duration {
     env_interval(name).unwrap_or(base)
 }
 
+// Deployment-only switch. Fail closed on malformed values; remove to resume.
+pub fn ui_trial() -> bool {
+    std::env::var_os("SOH_UI_TRIAL").is_some_and(|value| value != "0")
+}
+
 impl WorkerOptions {
     pub fn from_env() -> Self {
-        let enabled = std::env::var("SOH_DISABLE_WORKERS")
+        let enabled = !ui_trial() && std::env::var("SOH_DISABLE_WORKERS")
             .ok()
             .is_none_or(|value| !matches!(value.trim(), "1" | "true" | "yes" | "on"));
         let tick = std::env::var("SOH_WORKER_TICK_SECONDS")

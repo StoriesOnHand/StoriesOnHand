@@ -21,7 +21,7 @@ results, and `docs/DEPLOY-RUST.md` for container deployment.
 - `assets/` — frontend and packaged data (guide snapshot, help, docs).
 - `docs/routes.json` — route inventory used by the parity test.
 - `scripts/smoke.sh` — runs the server against a synthetic DB and curls it.
-- `Dockerfile.rust` — production image (non-root, read-only friendly).
+- `Dockerfile` — official release build (non-root, read-only friendly).
 
 ## Compatibility anchors
 
@@ -43,10 +43,11 @@ bash scripts/smoke.sh       # synthetic DB smoke test on 127.0.0.1:18731
 
 ## Quick start (Docker Compose)
 
-A fresh install needs only Docker and this repository:
+Use Docker Compose v2 or later with the root `compose.yaml`. It pulls
+`ghcr.io/storiesonhand/storiesonhand:latest` on each `up`; no source build is needed.
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose exec storiesonhand cat /data/setup-code.txt
 ```
 

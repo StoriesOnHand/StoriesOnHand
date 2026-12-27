@@ -1,6 +1,6 @@
 # Stories on Hand — one-command local installation.
 #
-#   docker compose up -d --build
+#   docker compose up -d
 #   docker compose exec storiesonhand cat /data/setup-code.txt
 #   open http://localhost:18187
 #
@@ -18,10 +18,8 @@
 
 services:
   storiesonhand:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: storiesonhand:local
+    image: ghcr.io/storiesonhand/storiesonhand:latest
+    pull_policy: always
     container_name: storiesonhand-local
     restart: unless-stopped
     ports:
