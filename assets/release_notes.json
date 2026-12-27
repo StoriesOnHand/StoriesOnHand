@@ -2,10 +2,11 @@
   "channel": "latest",
   "releases": [
     {
-      "version": "0.7.0",
+      "version": "0.7.1",
       "date": "2026-12-27",
       "severity": "normal",
       "changes": [
+        "Keep retired reading folders and their routing tags out of video library choices without deleting historical records.",
         "Browse the signed-in video hub with file-backed availability and regional home release checks.",
         "Compose now pulls the official image for both amd64 and arm64.",
         "Known issue: series selection can match unrelated releases. Use SOH_UI_TRIAL=1 to pause workers and manual actions while browsing."

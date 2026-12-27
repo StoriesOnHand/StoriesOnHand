@@ -186,7 +186,7 @@ pub fn language_profiles() -> Value {
 }
 
 pub fn root_folders(conn: &Connection) -> Value {
-    let Ok(mut statement) = conn.prepare("SELECT id, name, path, kind FROM library_folder ORDER BY id") else {
+    let Ok(mut statement) = conn.prepare("SELECT id, name, path, kind FROM library_folder WHERE kind IN ('movie','movies','tv','anime') ORDER BY id") else {
         return json!([]);
     };
     let rows: Vec<Value> = statement
@@ -214,7 +214,7 @@ pub fn root_folders(conn: &Connection) -> Value {
 
 pub fn tags(conn: &Connection) -> Value {
     let mut labels: Vec<String> = Vec::new();
-    if let Ok(mut statement) = conn.prepare("SELECT routing_tags FROM library_folder") {
+    if let Ok(mut statement) = conn.prepare("SELECT routing_tags FROM library_folder WHERE kind IN ('movie','movies','tv','anime')") {
         if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
             for text in rows.filter_map(Result::ok) {
                 if let Ok(Value::Array(values)) = serde_json::from_str::<Value>(&text) {

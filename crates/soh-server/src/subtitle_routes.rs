@@ -110,7 +110,7 @@ fn folder_profiles(conn: &rusqlite::Connection) -> Result<Vec<Value>, SubtitleEr
         return Ok(Vec::new());
     }
     let mut statement = conn
-        .prepare("SELECT id,name,path,kind FROM library_folder ORDER BY name COLLATE NOCASE,id")?;
+        .prepare("SELECT id,name,path,kind FROM library_folder WHERE kind IN ('movie','movies','tv','anime') ORDER BY name COLLATE NOCASE,id")?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -974,7 +974,7 @@ pub async fn save_folder(
         let result = db.write(|conn| {
             let exists = conn
                 .query_row(
-                    "SELECT 1 FROM library_folder WHERE id=?",
+                    "SELECT 1 FROM library_folder WHERE id=? AND kind IN ('movie','movies','tv','anime')",
                     [folder_id],
                     |_| Ok(()),
                 )
@@ -2829,7 +2829,7 @@ fn embedded_download(
             .read()
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let mut statement = conn
-            .prepare("SELECT path FROM library_folder")
+            .prepare("SELECT path FROM library_folder WHERE kind IN ('movie','movies','tv','anime')")
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
         let rows = statement
             .query_map([], |row| row.get::<_, String>(0))

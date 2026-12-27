@@ -186,11 +186,12 @@ async fn bulk_rename_and_unmapped_files_endpoints() {
     std::fs::write(&old, b"video").unwrap();
     let stray = root.join("Stray Book.epub");
     std::fs::write(&stray, b"epub").unwrap();
+    std::fs::write(root.join("Stray Film.mkv"), b"video").unwrap();
     let h_db = h.db();
     h_db
         .write(|conn| {
             conn.execute(
-                "INSERT INTO library_folder VALUES(1,'Library',?,'mixed')",
+                "INSERT INTO library_folder VALUES(1,'Library',?,'movie')",
                 [root.to_string_lossy().to_string()],
             )?;
             let payload = json!({"paths": [old.to_string_lossy().to_string()]}).to_string();
@@ -226,7 +227,8 @@ async fn bulk_rename_and_unmapped_files_endpoints() {
     assert_eq!(status, StatusCode::OK, "{unmapped}");
     let rows = unmapped["items"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{unmapped}");
-    assert!(rows[0]["path"].as_str().unwrap().ends_with("Stray Book.epub"));
+    assert!(rows[0]["path"].as_str().unwrap().ends_with("Stray Film.mkv"));
+    assert_eq!(std::fs::read(&stray).unwrap(), b"epub");
     let (status, matched) = post(
         &h,
         "/api/admin/library/unmapped/match",

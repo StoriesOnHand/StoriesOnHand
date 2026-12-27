@@ -418,7 +418,7 @@ pub async fn duplicates(
     blocking(move || match db.read() {
         Ok(conn) => {
             let folders = conn
-                .prepare("SELECT kind,path FROM library_folder")
+                .prepare("SELECT kind,path FROM library_folder WHERE kind IN ('movie','movies','tv','anime')")
                 .and_then(|mut stmt| {
                     stmt.query_map([], |row| {
                         Ok((

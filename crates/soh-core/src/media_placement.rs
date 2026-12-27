@@ -594,7 +594,7 @@ pub fn library_roots(conn: &rusqlite::Connection, config: &Value) -> Vec<PathBuf
     if let Some(root) = config.pointer("/engine/library_root").and_then(Value::as_str) {
         push(PathBuf::from(root));
     }
-    if let Ok(mut statement) = conn.prepare("SELECT path FROM library_folder ORDER BY id") {
+    if let Ok(mut statement) = conn.prepare("SELECT path FROM library_folder WHERE kind IN ('movie','movies','tv','anime') ORDER BY id") {
         if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
             for path in rows.flatten() {
                 push(PathBuf::from(path));

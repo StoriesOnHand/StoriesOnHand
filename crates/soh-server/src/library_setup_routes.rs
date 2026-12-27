@@ -314,7 +314,7 @@ pub async fn move_preview(
         let setup = LibrarySetup::new(config);
         if let Err(error) = setup.admin(&conn, &user) { return setup_error(error); }
         let folders: Option<(String, String)> = conn.query_row(
-            "SELECT s.path,d.path FROM library_folder s JOIN library_folder d ON d.id=? WHERE s.id=?",
+            "SELECT s.path,d.path FROM library_folder s JOIN library_folder d ON d.id=? WHERE s.id=? AND s.kind IN ('movie','movies','tv','anime') AND d.kind IN ('movie','movies','tv','anime')",
             params![destination_id, source_id], |row| Ok((row.get(0)?, row.get(1)?))
         ).optional().unwrap_or(None);
         let Some((source, destination)) = folders else { return json_error(StatusCode::BAD_REQUEST, "Choose source and destination library folders.") };
