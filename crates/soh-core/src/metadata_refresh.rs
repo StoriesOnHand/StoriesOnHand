@@ -314,14 +314,18 @@ pub fn due_candidates(
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-/// Recent upstream metadata changes for the administrator view.
+/// Recent video changes for the administrator view. Leave historical rows intact.
 pub fn recent_changes(conn: &Connection, limit: usize) -> Result<Vec<Value>, String> {
-    initialize(conn)?;
+    // This endpoint uses the read pool, even before the first refresh has run.
+    if !crate::engine::table_exists(conn, "metadata_change")? {
+        return Ok(Vec::new());
+    }
     let limit = limit.clamp(1, 200) as i64;
     let mut statement = conn
         .prepare(
             "SELECT id,catalog_id,kind,title,provider,changed_fields,detected_at \
-             FROM metadata_change ORDER BY id DESC LIMIT ?",
+             FROM metadata_change WHERE kind IN ('movie','tv','anime') \
+             ORDER BY id DESC LIMIT ?",
         )
         .map_err(|e| e.to_string())?;
     let rows = statement
@@ -355,6 +359,34 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn fresh_history_is_empty_without_requiring_schema_writes() {
+        let conn = fixture();
+        conn.pragma_update(None, "query_only", true).unwrap();
+        assert!(recent_changes(&conn, 50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn recent_history_limits_only_visible_changes_and_preserves_legacy_rows() {
+        let conn = fixture();
+        initialize(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO metadata_change(catalog_id,kind,title,next_digest) VALUES
+               (10,'tv','Show','a'), (11,'anime','Series','b'),
+               (12,'book','Legacy','c'), (13,'audiobook','Legacy audio','d');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "query_only", true).unwrap();
+        let changes = recent_changes(&conn, 2).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0]["catalogId"], 11);
+        assert_eq!(changes[1]["catalogId"], 10);
+        let stored: i64 = conn
+            .query_row("SELECT count(*) FROM metadata_change", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, 4);
     }
 
     #[test]
