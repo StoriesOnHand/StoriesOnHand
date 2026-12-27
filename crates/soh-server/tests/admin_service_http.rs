@@ -629,3 +629,23 @@ async fn update_install_runs_configured_helper_and_restart_is_signalled() {
         "restarting"
     );
 }
+
+#[tokio::test]
+async fn hub_preferences_keep_the_signed_in_mode_and_reject_invalid_updates() {
+    let h = harness();
+    let save = json!({"interfaceMode":"simple","recommendationsEnabled":false,"hideRequested":true,"discoveryRegion":"CA"});
+    let (status, _) = send(&h, "POST", "/api/preferences", Some(save.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, saved) = send(&h, "GET", "/api/preferences", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["interfaceMode"], "simple");
+    assert_eq!(saved["discoveryRegion"], "CA");
+    let mut invalid = save;
+    invalid["interfaceMode"] = json!("unknown");
+    invalid["hideRequested"] = json!(false);
+    let (status, _) = send(&h, "POST", "/api/preferences", Some(invalid)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, saved) = send(&h, "GET", "/api/preferences", None).await;
+    assert_eq!(saved["interfaceMode"], "simple");
+    assert_eq!(saved["hideRequested"], true);
+}

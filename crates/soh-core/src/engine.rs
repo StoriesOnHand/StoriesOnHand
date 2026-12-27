@@ -580,6 +580,7 @@ pub fn retry(conn: &Connection, job_id: i64) -> Result<bool, String> {
     let unit_text = if let Some(object) = unit.as_object_mut() {
         object.remove("_retryAfter");
         object.remove("_retryCount");
+        object.remove("_nextMovieSearch");
         Value::Object(object.clone()).to_string()
     } else {
         unit_text
@@ -704,6 +705,9 @@ pub fn next_job(conn: &Connection, held_catalogs: &[i64]) -> Result<Option<Job>,
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
     jobs.retain(|job| {
+        if !crate::release_dates::search_slot_open(conn, job.id, job.catalog_id, &job.unit, now).unwrap_or(false) {
+            return false;
+        }
         job.state != "retrying"
             || job
                 .unit
@@ -802,10 +806,15 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "PRAGMA foreign_keys=ON;
-             CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL DEFAULT '{}');
+             CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL DEFAULT '{}',provider TEXT,provider_id TEXT);
              CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL REFERENCES catalog(id) ON DELETE CASCADE);
-             INSERT INTO catalog VALUES(1,'Film','movie','{\"kind\":\"movie\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2020-01-01\"}}}'),(2,'Show','tv','{\"kind\":\"tv\",\"seasonList\":[{\"number\":1,\"episodeCount\":1,\"airDate\":\"2020-01-01\"}]}');
+             INSERT INTO catalog(id,title,kind,metadata) VALUES(1,'Film','movie','{\"kind\":\"movie\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2020-01-01\"}}}'),(2,'Show','tv','{\"kind\":\"tv\",\"seasonList\":[{\"number\":1,\"episodeCount\":1,\"airDate\":\"2020-01-01\"}]}');
              INSERT INTO request VALUES(10,5,1),(11,6,1),(12,5,2);",
+        ).unwrap();
+        conn.execute(
+            "UPDATE catalog SET provider='tmdb',provider_id=CAST(id AS TEXT),
+             metadata=json_set(metadata,'$.releaseDatesProviderId',CAST(id AS TEXT),'$.releaseDatesCheckedAt',?) WHERE id=1",
+            [crate::auth::now_secs()],
         ).unwrap();
         initialize(&conn).unwrap();
         set_downloads_enabled(&conn, enabled).unwrap();
@@ -847,7 +856,7 @@ mod tests {
     fn book_without_release_date_is_not_queued() {
         let conn = db(true);
         conn.execute_batch(
-            "INSERT INTO catalog VALUES(3,'Novel','book','{}'); INSERT INTO request VALUES(13,5,3);",
+            "INSERT INTO catalog(id,title,kind,metadata) VALUES(3,'Novel','book','{}'); INSERT INTO request VALUES(13,5,3);",
         )
         .unwrap();
         let options = EnqueueOptions::default();

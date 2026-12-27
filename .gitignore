@@ -1,2 +1,4 @@
 /target/
 /.toolchain/
+/ui/node_modules/
+/ui/dist/

@@ -212,6 +212,7 @@ pub fn search_releases_with(
     let mut releases: Vec<Value> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     let mut attempted = false;
+    let mut answered = false;
     if let Some(connector) = config.get("indexer_connector") {
         let url_ok = connector
             .get("url")
@@ -224,7 +225,7 @@ pub fn search_releases_with(
         if url_ok && key_ok {
             attempted = true;
             match prowlarr_search(config, item, unit) {
-                Ok(rows) => releases.extend(rows),
+                Ok(rows) => { answered = true; releases.extend(rows); }
                 Err(error) => errors.push(format!("Prowlarr: {error}")),
             }
         }
@@ -243,11 +244,13 @@ pub fn search_releases_with(
             .unwrap_or_default();
         let day = crate::indexer_ops::today();
         match crate::native_indexers::search_all_with(conn, &native, &profiles, item, unit, &day) {
-            Ok(rows) => releases.extend(rows),
+            Ok(rows) => { answered = true; releases.extend(rows); }
             Err(message) => errors.push(message),
         }
     }
-    if releases.is_empty() {
+    // An indexer that successfully returns zero rows is a search miss, not
+    // an outage. Only a genuine transport failure gets a short retry timer.
+    if !answered || (releases.is_empty() && (item["kind"] != "movie" || !errors.is_empty())) {
         return if attempted {
             Err(ServiceError::Rejected(format!(
                 "No indexer returned usable results. {}",

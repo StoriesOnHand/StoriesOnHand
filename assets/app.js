@@ -2818,7 +2818,13 @@ document.addEventListener('submit',async event=>{
 
 async function finishLocalSignIn(result){
   state.csrf=result.csrf;
-  const current=await api('/api/session');applyInstanceBranding(current.instance);state.user=current.user;state.setupRequired=!!current.setupRequired;state.csrf=current.csrf;state.providers=current.providers;state.authMethods=current.authMethods||{};state.downloadsEnabled=current.downloadsEnabled;state.sharedLibrary=!!current.sharedLibrary;state.contentPolicy=current.contentPolicy||null;state.visibleMediaKinds=current.visibleMediaKinds||null;state.nativeReadingSources=current.nativeReadingSources||[];state.readingLibraries=current.readingLibraries||[];showApp();
+  const current=await api('/api/session');
+  if(current.user && !current.setupRequired){
+    // A fresh navigation lets the server choose the signed-in application.
+    location.replace(location.pathname === '/login' ? '/' : location.href);
+    return;
+  }
+  applyInstanceBranding(current.instance);state.user=current.user;state.setupRequired=!!current.setupRequired;state.csrf=current.csrf;state.providers=current.providers;state.authMethods=current.authMethods||{};state.downloadsEnabled=current.downloadsEnabled;state.sharedLibrary=!!current.sharedLibrary;state.contentPolicy=current.contentPolicy||null;state.visibleMediaKinds=current.visibleMediaKinds||null;state.nativeReadingSources=current.nativeReadingSources||[];state.readingLibraries=current.readingLibraries||[];showApp();
 }
 $('#open-local-invitation').onclick=()=>{
   const form=$('#local-invitation-form');

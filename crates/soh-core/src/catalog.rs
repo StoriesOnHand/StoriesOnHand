@@ -319,6 +319,9 @@ impl Catalog {
                 "credits,keywords,videos,release_dates,content_ratings".to_string(),
             )],
         )?;
+        if row.get("id").and_then(Value::as_i64) != Some(identity) {
+            return Err(CatalogError::InvalidResponse);
+        }
         if row.get("genre_ids").is_none() {
             row["genre_ids"] = Value::Array(
                 row.get("genres")
@@ -509,6 +512,9 @@ impl Catalog {
                     if results.is_array() {
                         map.insert("regionalReleaseDates".into(), dates);
                         map.insert("releaseDatesCheckedAt".into(), json!(now_secs()));
+                        map.insert("releaseDatesProviderId".into(), json!(identity.to_string()));
+                        map.insert("releaseDatesRefreshFailed".into(), json!(false));
+                        map.insert("releaseDatesFailures".into(), json!(0));
                     }
                 }
             }

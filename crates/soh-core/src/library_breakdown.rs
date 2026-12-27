@@ -44,7 +44,7 @@ fn jobs(conn: &Connection, catalog_id: i64) -> Vec<(String, Value, String)> {
     run(sql).or_else(|| run(sql_fallback)).unwrap_or_default()
 }
 
-fn job_season_episode(key: &str, unit: &Value) -> Option<(i64, i64)> {
+pub(crate) fn job_season_episode(key: &str, unit: &Value) -> Option<(i64, i64)> {
     if let (Some(season), Some(episode)) = (
         unit.get("season")
             .or_else(|| unit.get("seasonNumber"))

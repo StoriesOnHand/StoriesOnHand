@@ -229,13 +229,22 @@ fn request_item(
             .cloned()
             .unwrap_or_else(|| json!("Saved to Stories on Hand.")),
     );
-    if let Some(release) = soh_core::release_dates::row_release(
+    if let Some(mut release) = soh_core::release_dates::row_release(
         conn,
         catalog_id,
         &kind,
         "title",
         &soh_core::calendar::today_utc(),
     ) {
+        if kind == "movie" && release["released"] == true && has_table(conn,"job_subscription").unwrap_or(false) {
+            let due: Option<f64> = conn.query_row(
+                "SELECT MIN(json_extract(j.unit,'$._nextMovieSearch')) FROM acquisition_job j
+                 JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.catalog_id=?
+                 AND j.client_id IS NULL AND j.detached=0 AND j.state IN ('waiting','retrying','queued') AND json_valid(j.unit)",
+                params![request_id, catalog_id], |r| r.get(0),
+            ).unwrap_or(None);
+            if let Some(when) = due { release["nextSearchAt"] = json!(when); }
+        }
         item.insert("release".into(), release);
     }
     item.insert("canManage".into(), json!(can_manage));
@@ -367,6 +376,7 @@ pub async fn create(
     } else {
         String::new()
     };
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     wait(move || {
         let kind: String = {
@@ -456,6 +466,25 @@ pub async fn create(
                     .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
                 if decision == "declined" {
                     return Err(json_error(StatusCode::CONFLICT, "A declined request for this title exists — remove it first."));
+                }
+            }
+            // Serialize the default card action with creation. Deliberate season,
+            // version and edition choices still use the scoped request path.
+            if matches!(kind.as_str(), "movie" | "tv" | "anime")
+                && variant == "standard" && edition == "any" && season_selection.is_none()
+            {
+                if (!user.can_request && !user.is_admin)
+                    || soh_core::request_policy::check_actor_content(&conn, &user, &[catalog_id]).is_err()
+                {
+                    return Err(json_error(StatusCode::FORBIDDEN, "Request not permitted."));
+                }
+                let mut card = json!({"catalogId":catalog_id,"kind":kind});
+                soh_core::search::annotate_with_config(&conn, std::slice::from_mut(&mut card), &config);
+                if card["ownershipKnown"] == false {
+                    return Err(json_error(StatusCode::SERVICE_UNAVAILABLE, "Title status unavailable. Please refresh."));
+                }
+                if card["inLibrary"] == true || card["requestedGlobally"] == true {
+                    return Err(json_error(StatusCode::CONFLICT, "This title is already in the library or requested."));
                 }
             }
             let id = Library::new(&conn)

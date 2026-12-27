@@ -75,32 +75,6 @@ fn saved_summary(conn: &Connection) -> Value {
     json!({"state":"saved","progress":0,"message":message,"total":0,"ready":0})
 }
 
-fn series_availability(detail: Option<&Value>) -> Option<(&'static str, bool)> {
-    let detail = detail?;
-    if detail["breakdownType"] != "seasons" { return None; }
-    let ready = detail["summary"]["available"].as_i64()?;
-    let Some(total) = detail["summary"]["total"].as_i64() else {
-        return (ready > 0).then_some(("partial", true));
-    };
-    if total == 0 { return None; }
-    Some(if ready == 0 { ("missing", false) } else if ready < total { ("partial", true) } else { ("available", true) })
-}
-
-fn availability(summary: &Value) -> (&'static str, bool) {
-    let ready = summary.get("ready").and_then(Value::as_i64).unwrap_or(0);
-    let total = summary.get("total").and_then(Value::as_i64).unwrap_or(0);
-    let current = ready > 0
-        && (summary.get("state").and_then(Value::as_str) == Some("available")
-            || (total > 0 && ready >= total));
-    if current {
-        ("available", true)
-    } else if ready > 0 {
-        ("partial", true)
-    } else {
-        ("missing", false)
-    }
-}
-
 fn permitted(conn: &Connection, user_id: i64, item: &Value) -> Result<bool, ()> {
     let policies = ContentPolicies::new(conn).map_err(|_| ())?;
     let policy = policies.get(user_id).map_err(|_| ())?;
@@ -295,9 +269,6 @@ fn library_item(
         return Ok(None);
     }
     let summary = request_summary(conn, request_id).map_err(|_| ())?;
-    let (status, in_library) = if matches!(item["kind"].as_str(), Some("tv" | "anime")) {
-        series_availability(soh_core::library_breakdown::breakdown(conn, catalog_id).ok().as_ref())
-    } else { None }.unwrap_or_else(|| availability(&summary));
     let tags = soh_core::user_tags::effective_request_tags(conn, request_id);
     let mut profile = None;
     let mut folder = None;
@@ -343,9 +314,6 @@ fn library_item(
         object.insert(key.into(), summary.get(key).cloned().unwrap_or(Value::Null));
     }
     object.entry("cover").or_insert(Value::Null);
-    object.insert("inLibrary".into(), json!(in_library));
-    object.insert("availability".into(), json!(status));
-    object.insert("requestedGlobally".into(), json!(true));
     object.insert("tags".into(), json!(tags));
     object.insert("profileId".into(), json!(effective_profile));
     object.insert("quality".into(), json!(quality_name));
@@ -475,6 +443,7 @@ fn collect_library_items(
     kind: Option<&str>,
     tab: &str,
     filter: &Value,
+    config: &Value,
 ) -> Result<Vec<Value>, String> {
     if filter
         .get("kind")
@@ -558,6 +527,13 @@ fn collect_library_items(
             item["release"] = release;
         }
         item["cutoffUnmet"] = json!(cutoff_ids.contains(&catalog_id));
+        items.push(item);
+    }
+    // Reconcile the whole page once, before applying tab/availability filters.
+    soh_core::search::annotate_with_config(conn, &mut items, config);
+    let mut selected_items = Vec::new();
+    for item in items {
+        let catalog_id = item["catalogId"].as_i64().unwrap_or_default();
         let status = item
             .get("availability")
             .and_then(Value::as_str)
@@ -575,10 +551,10 @@ fn collect_library_items(
             other => status == other,
         };
         if selected && soh_core::saved_filters::matches(filter, &item) {
-            items.push(item);
+            selected_items.push(item);
         }
     }
-    Ok(items)
+    Ok(selected_items)
 }
 
 /// Catalog ids in this user's library that match a validated filter query.
@@ -592,7 +568,7 @@ pub(crate) fn matching_catalog_ids(
         .get("kind")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty() && *value != "all");
-    let items = collect_library_items(conn, user_id, kind, "all", filter)?;
+    let items = collect_library_items(conn, user_id, kind, "all", filter, &Value::Null)?;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for item in items {
@@ -650,6 +626,7 @@ pub async fn browse(
         Ok(value) if (1..=100).contains(&value) => value,
         _ => return json_error(StatusCode::BAD_REQUEST, "Choose a valid request page."),
     };
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let lookup = query.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
@@ -658,7 +635,7 @@ pub async fn browse(
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, GENERIC.to_string()))?;
         let filter = resolve_filter(&conn, user.id, &lookup)
             .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
-        let items = collect_library_items(&conn, user.id, kind.as_deref(), &tab, &filter)
+        let items = collect_library_items(&conn, user.id, kind.as_deref(), &tab, &filter, &config)
             .map_err(|message| {
                 if message == GENERIC {
                     (StatusCode::INTERNAL_SERVER_ERROR, message)
@@ -753,6 +730,7 @@ pub async fn detail(
     if !matches!(variant.as_str(), "standard" | "4k") {
         return json_error(StatusCode::BAD_REQUEST, "Choose HD or 4K.");
     }
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let tmdb_key = crate::discover_routes::key(&state).await;
     match tokio::task::spawn_blocking(move || -> Result<Option<Value>, ()> {
@@ -799,15 +777,8 @@ pub async fn detail(
         ).optional().map_err(|_| ())?;
         let summary = existing.map(|id| request_summary(&conn, id)).transpose().map_err(|_| ())?;
         let breakdown = soh_core::library_breakdown::breakdown(&conn, identity).ok();
-        let (status, in_library) = series_availability(breakdown.as_ref())
-            .or_else(|| summary.as_ref().map(availability)).unwrap_or(("missing", false));
-        let object = item.as_object_mut().ok_or(())?;
-        object.insert("catalogId".into(), json!(identity));
-        object.insert("inLibrary".into(), json!(in_library));
-        object.insert("availability".into(), json!(status));
-        object.insert("requestedGlobally".into(), json!(conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM request WHERE catalog_id=?)", [identity], |row| row.get::<_, bool>(0),
-        ).map_err(|_| ())?));
+        item["catalogId"] = json!(identity);
+        soh_core::search::annotate_with_config(&conn, std::slice::from_mut(&mut item), &config);
         let policies = ContentPolicies::new(&conn).map_err(|_| ())?;
         let audience = policies.rating_details(&item).map_err(|_| ())?;
         let watchlisted = table_exists(&conn, "watchlist").map_err(|_| ())? && conn.query_row(

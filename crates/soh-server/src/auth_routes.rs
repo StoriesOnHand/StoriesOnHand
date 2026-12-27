@@ -205,6 +205,7 @@ pub async fn get_session(
                     "name": user.display_name,
                     "username": user.username,
                     "admin": user.is_admin,
+                    "canRequest": user.is_admin || user.can_request,
                     "capabilities": caps,
                 },
                 "downloadsEnabled": downloads,

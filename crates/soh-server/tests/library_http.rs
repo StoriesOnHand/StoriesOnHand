@@ -168,6 +168,8 @@ async fn library_exposes_release_state_for_requested_movies() {
            (12,'movie','Dune: Part Three','tmdb','12','{\"kind\":\"movie\",\"title\":\"Dune: Part Three\",\"regionalReleaseDates\":{\"US\":{\"cinema\":\"2026-12-18\"},\"GB\":{\"streaming\":\"2026-12-15\"}},\"releaseDatesCheckedAt\":1798000000}'),
            (13,'movie','Future Physical','tmdb','13','{\"kind\":\"movie\",\"title\":\"Future Physical\",\"regionalReleaseDates\":{\"US\":{\"physical\":\"2090-02-10\"}}}'),
            (14,'movie','Out Now','tmdb','14','{\"kind\":\"movie\",\"title\":\"Out Now\",\"regionalReleaseDates\":{\"US\":{\"streaming\":\"2020-01-01\"}}}');
+         UPDATE catalog SET metadata=json_set(metadata,'$.provider','tmdb','$.providerId','14',
+           '$.releaseDatesProviderId','14','$.releaseDatesCheckedAt',unixepoch()) WHERE id=14;
          INSERT INTO request VALUES
            (22,1,12,'2026-12-20T00:00:00Z','standard','any'),
            (23,1,13,'2026-12-19T00:00:00Z','standard','any'),

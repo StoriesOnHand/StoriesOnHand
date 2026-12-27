@@ -76,6 +76,27 @@ fn base(method: &str, uri: &str) -> axum::http::request::Builder {
 }
 
 #[tokio::test]
+async fn signed_in_page_routes_use_the_packaged_hub_while_auth_stays_available() {
+    let h = harness();
+    let hub = h._dir.path().join("assets/hub");
+    std::fs::create_dir(&hub).unwrap();
+    std::fs::write(hub.join("index.html"), "<!doctype html><div id=\"root\"></div>").unwrap();
+    let cookie = cookie_for(&h.codec, "test", now_unix());
+    for path in ["/", "/discover", "/library", "/requests", "/wanted", "/calendar", "/settings", "/issues", "/watchlist", "/releases", "/search"] {
+        let req = base("GET", path).header(header::COOKIE, &cookie).body(Body::empty()).unwrap();
+        let (status, headers, body) = send(&h.app, req).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert!(body.as_str().unwrap().contains("id=\"root\""), "{path}: {body}");
+    }
+    for path in ["/", "/login"] {
+        let req = base("GET", path).body(Body::empty()).unwrap();
+        let (_, _, body) = send(&h.app, req).await;
+        assert!(body.as_str().unwrap().contains("<title>Stories</title>"));
+    }
+}
+
+#[tokio::test]
 async fn health_reports_ok_mode_and_headers() {
     let h = harness();
     let (status, headers, body) = send(&h.app, base("GET", "/health").body(Body::empty()).unwrap()).await;

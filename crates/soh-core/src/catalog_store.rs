@@ -192,12 +192,25 @@ pub fn hydrate_release_dates(
     };
     let media = if kind == "movie" { "movie" } else { "tv" };
     let mut metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-    let Some(detail) = catalog.video_detail(media, identity)? else {
-        return Ok(None);
-    };
+    let response = catalog.video_detail(media, identity);
+    if kind == "movie" && !matches!(&response, Ok(Some(detail)) if detail["releaseDatesProviderId"] == provider_id && detail["regionalReleaseDates"].is_object()) {
+        let failures = metadata["releaseDatesFailures"].as_u64().unwrap_or(0).min(7) + 1;
+        let delay = (900_i64 << (failures - 1)).min(86_400);
+        let retry_at = crate::auth::now_secs() as i64 + delay;
+        conn.execute("UPDATE catalog SET metadata=json_set(metadata, '$.releaseDatesRefreshFailed', json('true'),
+            '$.releaseDatesFailures', ?, '$.releaseDatesRetryAt', ?) WHERE id=? AND provider='tmdb' AND provider_id=? AND json_valid(metadata)",
+            params![failures, retry_at, catalog_id, provider_id]).map_err(|_| crate::catalog::CatalogError::InvalidResponse)?;
+        return match response { Err(e) => Err(e), _ => Err(crate::catalog::CatalogError::InvalidResponse) };
+    }
+    let Some(detail) = response? else { return Ok(None) };
     if let Some(object) = metadata.as_object_mut() {
         for key in [
             "regionalReleaseDates",
+            "provider",
+            "providerId",
+            "releaseDatesProviderId",
+            "releaseDatesRefreshFailed",
+            "releaseDatesFailures",
             "releaseDatesCheckedAt",
             "releaseYears",
             "originalYear",
@@ -206,13 +219,7 @@ pub fn hydrate_release_dates(
                 object.insert(key.into(), value.clone());
             }
         }
-        object.insert(
-            "releaseDatesCheckedAt".into(),
-            json!(std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs_f64()),
-        );
+        object.remove("releaseDatesRetryAt");
     }
     conn.execute(
         "UPDATE catalog SET metadata=? WHERE id=?",

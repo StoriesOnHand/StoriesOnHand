@@ -78,13 +78,14 @@ pub struct Release {
     pub state: String,
     /// Effective release/air date (YYYY-MM-DD) when known.
     pub date: Option<String>,
-    /// Which date drove the decision: announced/cinema/home/airdate/book/override.
+    /// Evidence type: digital, streaming, physical, air date or override.
     pub window: String,
     /// Short human label, e.g. "theatrical or home release".
     pub label: String,
     pub country: String,
     /// Days from today until the effective date (negative when past).
     pub days_until: Option<i64>,
+    home_hold: Option<(&'static str, i64)>,
 }
 
 impl Release {
@@ -96,6 +97,7 @@ impl Release {
             label: String::new(),
             country: String::new(),
             days_until: None,
+            home_hold: None,
         }
     }
     pub fn is_gated(&self) -> bool {
@@ -128,6 +130,10 @@ impl Release {
     }
     /// Longer job message explaining why work is parked.
     pub fn message(&self) -> String {
+        if let Some((reason, _)) = self.home_hold {
+            let date = self.date.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
+            return format!("Waiting for home release — {reason}{date}. TMDB · {}. Monitoring continues.", self.country);
+        }
         match self.state.as_str() {
             "released" => match &self.date {
                 Some(date) => format!("Released {date} — queued for automatic acquisition."),
@@ -155,7 +161,7 @@ impl Release {
         }
     }
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut result = json!({
             "state": self.state,
             "released": self.state == "released",
             "date": self.date,
@@ -165,7 +171,13 @@ impl Release {
             "daysUntil": self.days_until,
             "summary": self.summary(),
             "message": self.message(),
-        })
+        });
+        if let Some((reason, next)) = self.home_hold {
+            result["reason"] = json!(reason);
+            result["nextCheck"] = json!(next);
+            result["source"] = json!("TMDB");
+        }
+        result
     }
 }
 
@@ -302,11 +314,14 @@ fn normalize_date(value: &Value) -> Option<String> {
     day_text(value)
 }
 
-/// Never infer streaming from TMDB Digital or the lossy legacy `home` field.
+/// A generic legacy `home` field is not evidence. Digital needs a verified provider response.
 pub fn home_release<'a>(item: &'a Value, country: &str) -> Option<(&'a str, &'static str)> {
     let region = item.get("regionalReleaseDates")?.get(country.to_ascii_uppercase())?;
-    [("physical", "physical"), ("dvd", "physical"), ("streaming", "streaming")]
+    if region.get("homeConflict").and_then(Value::as_bool) == Some(true) { return None; }
+    [("physical", "physical"), ("dvd", "physical"), ("streaming", "streaming"), ("digital", "digital")]
         .into_iter().filter_map(|(key, kind)| {
+            if key == "digital" && !crate::movie_availability::identity_verified(item) { return None; }
+            if region["conflicts"][kind] == true { return None; }
             let day = region.get(key)?.as_str()?;
             crate::movie_availability::parse_day(day)?;
             Some((day, kind))
@@ -314,20 +329,28 @@ pub fn home_release<'a>(item: &'a Value, country: &str) -> Option<(&'a str, &'st
 }
 
 /// Every known release date for one movie, for title details and the calendar.
-/// Returns `(release_type, label, date)` with the preferred country first.
+/// Only dates from the selected region; a display event is not a search authorization.
 pub fn display_dates(item: &Value, country: &str) -> Vec<Value> {
     let country = if country.trim().is_empty() { "US" } else { country };
     let mut out = Vec::new();
     let Some(map) = item.get("regionalReleaseDates").and_then(Value::as_object) else {
         return out;
     };
-    let chosen = map
-        .get(country)
-
-        .and_then(Value::as_object);
+    let chosen = map.get(&country.to_ascii_uppercase()).and_then(Value::as_object);
     let Some(windows) = chosen else {
         return out;
     };
+    // New provider records carry each event separately. Older metadata keeps
+    // a single date per window; use it only if that event was not represented.
+    let mut seen = std::collections::HashSet::new();
+    for row in windows.get("events").and_then(Value::as_array).into_iter().flatten().take(128) {
+        let Some(day) = normalize_date(&row["date"]) else { continue };
+        let key = row["type"].as_str().unwrap_or("");
+        if !matches!(key, "cinema" | "digital" | "streaming" | "physical") { continue; }
+        let Some(label) = row["label"].as_str().filter(|s| !s.is_empty() && s.len() <= 80) else { continue };
+        if !seen.insert((key.to_string(), day.clone(), label.to_string())) { continue; }
+        out.push(json!({"type":key, "label":label, "date":day, "country":country, "providerType":row["providerType"]}));
+    }
     for (key, label, kind) in [
         ("cinema", "Theatrical release", "cinema"),
         ("digital", "Digital release", "digital"),
@@ -335,10 +358,13 @@ pub fn display_dates(item: &Value, country: &str) -> Vec<Value> {
         ("dvd", "DVD release", "physical"),
         ("streaming", "Streaming release", "streaming"),
     ] {
-        if let Some(date) = windows.get(key).and_then(normalize_date) {
-            out.push(json!({"type": kind, "label": label, "date": date}));
+        if let Some(date) = windows.get(key).and_then(normalize_date)
+            && !out.iter().any(|row| row["type"] == kind && row["date"] == date)
+        {
+            out.push(json!({"type":kind, "label":label, "date":date, "country":country}));
         }
     }
+    out.sort_by(|a,b| a["date"].as_str().cmp(&b["date"].as_str()));
     out
 }
 
@@ -481,11 +507,43 @@ pub fn evaluate(
     let country = if country.trim().is_empty() { "US" } else { country };
     // A legacy override is not evidence of home availability.
     if kind == "movie" {
-        let (date, source, label) = match home_release(item, country) {
-            Some((day, source)) => (Some(day.to_owned()), source, format!("{source} release")),
-            None => (None, "home", "physical or streaming release date".into()),
+        let region = country.to_ascii_uppercase();
+        let now = crate::auth::now_secs() as i64;
+        let checked = item["releaseDatesCheckedAt"].as_f64().unwrap_or_default() as i64;
+        let next = crate::movie_availability::next_check(item, &region, now);
+        let evidence = home_release(item, &region);
+        let mut result = match evidence {
+            Some((day, source)) => decided(Some(day.to_string()), source.into(), format!("{source} release"), region.clone(), today),
+            None => decided(None, "home".into(), "confirmed home release".into(), region.clone(), today),
         };
-        return decided(date, source.into(), label, country.into(), today);
+        let reason = if region.len() != 2 || !region.bytes().all(|b| b.is_ascii_uppercase()) {
+            Some("the configured release region could not be verified")
+        } else if item["releaseDatesRefreshFailed"] == true {
+            Some("the most recent metadata refresh failed")
+        } else if evidence.is_none() && (item["regionalReleaseDates"][&region]["homeConflict"] == true
+            || item["regionalReleaseDates"][&region]["conflicts"].is_object()) {
+            Some("the provider reports conflicting or postponed release dates")
+        } else if evidence.is_none() {
+            Some("no confirmed digital, streaming or physical release in this region")
+        } else if result.state == "unreleased" {
+            Some("Not released yet")
+        } else if !crate::movie_availability::identity_verified(item) {
+            Some("the date is not bound to this film")
+        } else if checked <= 0 || checked > now || now - checked >= 86_400 {
+            Some("the release information is missing or stale")
+        } else if result.date.as_deref().and_then(crate::movie_availability::parse_day)
+            .is_none_or(|day| day > checked.div_euclid(86_400)) {
+            Some("the scheduled date has not been reconfirmed")
+        } else { None };
+        if let Some(why) = reason {
+            if why != "Not released yet" {
+                result.date = None;
+                result.state = "unknown".into();
+                result.days_until = None;
+            }
+            result.home_hold = Some((why, next));
+        }
+        return result;
     }
     let ov_date = override_date.and_then(|value| {
         let (y, m, d) = parse_date(value)?;
@@ -528,6 +586,7 @@ fn decided(
             label,
             country,
             days_until: None,
+            home_hold: None,
         };
     };
     let days = diff_days(today, &date).unwrap_or(0);
@@ -539,6 +598,7 @@ fn decided(
             label,
             country,
             days_until: Some(days),
+            home_hold: None,
         }
     } else {
         Release {
@@ -548,6 +608,7 @@ fn decided(
             label,
             country,
             days_until: Some(days),
+            home_hold: None,
         }
     }
 }
@@ -577,7 +638,7 @@ pub fn policy(conn: &Connection) -> (String, String) {
                 .unwrap_or("US")
                 .to_string(),
         ),
-        Err(_) => ("home".into(), "US".into()),
+        Err(_) => ("home".into(), "invalid".into()),
     }
 }
 
@@ -627,12 +688,17 @@ fn catalog_kind_item(
         })
         .optional()
         .map_err(|e| e.to_string())?;
-    Ok(row.map(|(kind, raw)| {
-        (
-            kind,
-            serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({})),
-        )
-    }))
+    let Some((kind, raw)) = row else { return Ok(None) };
+    let mut item: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+    if kind == "movie" && item.is_object() {
+        // Read identity from the catalog columns, not from an attached JSON blob.
+        let provider_id: String = conn.query_row(
+            "SELECT CAST(provider_id AS TEXT) FROM catalog WHERE id=? AND kind='movie' AND provider='tmdb'",
+            [catalog_id], |r| r.get(0),
+        ).unwrap_or_default();
+        crate::movie_availability::bind_movie(&mut item, &provider_id);
+    }
+    Ok(Some((kind, item)))
 }
 
 /// Evaluate an acquisition unit against its stored catalog metadata, the
@@ -645,7 +711,7 @@ pub fn evaluate_job(
     today: &str,
 ) -> Release {
     let Ok(Some((kind, item))) = catalog_kind_item(conn, catalog_id) else {
-        return Release::not_applicable();
+        return decided(None, "home".into(), "verified catalog identity".into(), String::new(), today);
     };
     if !gated(&kind) {
         return Release::not_applicable();
@@ -670,7 +736,7 @@ pub fn evaluate_job(
 /// title jobs are gated per episode by the expansion step instead.
 pub fn job_gated(conn: &Connection, catalog_id: i64, unit_key: &str, unit: &Value) -> bool {
     let Ok(Some((kind, item))) = catalog_kind_item(conn, catalog_id) else {
-        return false;
+        return true;
     };
     if !gated(&kind) {
         return false;
@@ -680,6 +746,39 @@ pub fn job_gated(conn: &Connection, catalog_id: i64, unit_key: &str, unit: &Valu
     }
     let _ = unit;
     true
+}
+
+/// Suppress duplicate or premature work without changing ownership, history,
+/// subscriptions or transfers. Only equivalent variants share the guard.
+pub fn search_slot_open(conn: &Connection, job_id: i64, id: i64, unit: &Value, now: f64) -> Result<bool, String> {
+    if unit["_nextMovieSearch"].as_f64().is_some_and(|due| due > now) { return Ok(false); }
+    if crate::monitor::get(conn, id)?.is_some_and(|(policy, _)| policy == "none") { return Ok(false); }
+    let duplicate: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM acquisition_job wanted JOIN acquisition_job other
+           ON wanted.catalog_id=other.catalog_id AND wanted.unit_key=other.unit_key
+          AND wanted.scope_key=other.scope_key AND wanted.language_key=other.language_key
+          AND wanted.id<>other.id JOIN catalog c ON c.id=wanted.catalog_id
+          WHERE wanted.id=? AND c.kind='movie' AND other.detached=0 AND (
+           other.state IN ('searching','submitting','downloading','importing','uncertain')
+           OR (?=0 AND other.state IN ('available','completed','ready'))))",
+        params![job_id, unit["_upgrade"] == true], |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    Ok(!duplicate)
+}
+
+/// Final use-site guard, also used for saved feed jobs and retries. Only a
+/// pending, approved video job without an existing client may initiate a grab.
+pub fn eligible_now(conn: &Connection, job_id: i64) -> Result<bool, String> {
+    let row: Option<(i64, String, String, String)> = conn.query_row(
+        "SELECT j.catalog_id,j.unit_key,j.unit,c.kind FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
+         WHERE j.id=? AND j.detached=0 AND j.client_id IS NULL AND j.state IN ('queued','retrying','waiting','searching','submitting','manual')",
+        [job_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    ).optional().map_err(|e| e.to_string())?;
+    let Some((id, key, raw, kind)) = row else { return Ok(false) };
+    if !matches!(kind.as_str(), "movie" | "tv" | "anime") || !approved(conn, job_id)? { return Ok(false); }
+    let Ok(unit) = serde_json::from_str::<Value>(&raw) else { return Ok(false) };
+    if !search_slot_open(conn, job_id, id, &unit, crate::auth::now_secs())? { return Ok(false); }
+    Ok(!job_gated(conn, id, &key, &unit) || evaluate_job(conn, id, &key, &unit, &today_utc()).available_now())
 }
 
 /// Recompute and store the queryable release fields on one catalog row.
@@ -720,7 +819,7 @@ fn refresh_one(conn: &Connection, catalog_id: i64, immediate: bool) -> Result<bo
     if kind == "movie" && has_table(conn,"movie_postponement") {
         conn.execute("INSERT OR REPLACE INTO movie_postponement(catalog_id,country,previous,current_date_text)
             SELECT id,release_country,release_date,?1 FROM catalog WHERE id=?2 AND release_country=?3
-            AND release_kind IN ('streaming','physical') AND release_date < ?1",
+            AND release_kind IN ('digital','streaming','physical') AND release_date < ?1",
             params![date,catalog_id,country]).map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM movie_postponement WHERE catalog_id=? AND (country<>? OR current_date_text IS NOT ?)",
             params![catalog_id,country,date]).map_err(|e| e.to_string())?;
@@ -837,7 +936,8 @@ fn job_rows(conn: &Connection, states: &[&str]) -> Result<Vec<JobRow>, String> {
         .join(",");
     let sql = format!(
         "SELECT id,catalog_id,unit_key,unit FROM acquisition_job \
-         WHERE detached=0 AND state IN ({marks}) ORDER BY id"
+         WHERE detached=0 AND client_id IS NULL AND state IN ({marks})
+           ORDER BY id"
     );
     let values: Vec<rusqlite::types::Value> = states.iter().map(|s| (*s).to_string().into()).collect();
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -1214,7 +1314,11 @@ mod tests {
         assert_eq!(r.summary(), "Release date unknown");
         assert!(r.message().contains("confirmed"));
 
-        let past = movie(json!({"US": {"streaming": "2024-01-05"}}));
+        let mut past = movie(json!({"US": {"streaming": "2024-01-05"}}));
+        past["provider"] = json!("tmdb");
+        past["providerId"] = json!("1");
+        past["releaseDatesProviderId"] = json!("1");
+        past["releaseDatesCheckedAt"] = json!(crate::auth::now_secs());
         let r = evaluate(&past, "movie", None, None, "announced", "US", None, None, today);
         assert_eq!(r.state, "released");
         assert!(r.available_now());
@@ -1294,7 +1398,7 @@ mod tests {
     fn test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,release_date TEXT,release_state TEXT,release_kind TEXT,release_country TEXT DEFAULT '');\
+            "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT DEFAULT 'tmdb',provider_id TEXT GENERATED ALWAYS AS (CAST(id AS TEXT)) VIRTUAL,release_date TEXT,release_state TEXT,release_kind TEXT,release_country TEXT DEFAULT '');\
              CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,request_id INTEGER,catalog_id INTEGER NOT NULL,unit_key TEXT NOT NULL,unit TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'queued',message TEXT NOT NULL DEFAULT '',selected_release INTEGER,client_id TEXT,progress REAL NOT NULL DEFAULT 0,imported TEXT,updated TEXT NOT NULL,detached INTEGER NOT NULL DEFAULT 0,scope_key TEXT NOT NULL DEFAULT '',language_key TEXT NOT NULL DEFAULT '');\
              CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);\
              CREATE TABLE job_subscription(request_id INTEGER,job_id INTEGER);\
@@ -1318,7 +1422,7 @@ mod tests {
             params![
                 json!({"kind":"movie","title":"Future","regionalReleaseDates":{"US":{"physical": tomorrow}}}).to_string(),
                 json!({"kind":"movie","title":"Unknown"}).to_string(),
-                json!({"kind":"movie","title":"Out","regionalReleaseDates":{"US":{"physical":"2020-01-01"}}}).to_string()
+                json!({"kind":"movie","title":"Out","provider":"tmdb","providerId":"3","releaseDatesProviderId":"3","releaseDatesCheckedAt":crate::auth::now_secs(),"regionalReleaseDates":{"US":{"physical":"2020-01-01"}}}).to_string()
             ],
         )
         .unwrap();
@@ -1349,7 +1453,7 @@ mod tests {
         // Later, when the release date arrives, an unreleased job is promoted.
         conn.execute(
             "UPDATE catalog SET metadata=? WHERE id=1",
-            [json!({"kind":"movie","title":"Future","regionalReleaseDates":{"US":{"physical": add_days(&today,-1).unwrap()}}}).to_string()],
+            [json!({"kind":"movie","title":"Future","provider":"tmdb","providerId":"1","releaseDatesProviderId":"1","releaseDatesCheckedAt":crate::auth::now_secs(),"regionalReleaseDates":{"US":{"physical": add_days(&today,-1).unwrap()}}}).to_string()],
         )
         .unwrap();
         let _ = future;

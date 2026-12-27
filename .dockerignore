@@ -1,0 +1,22 @@
+# Only build inputs. Do not send local state or dependency caches to the daemon.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**
+!docs/openapi.json
+!assets/
+!assets/**
+!ui/index.html
+!ui/package.json
+!ui/package-lock.json
+!ui/tsconfig.json
+!ui/vite.config.ts
+!ui/src/
+!ui/src/**
+!ui/test/
+!ui/test/**
+# Dockerfile.rust packages the checked prebuilt outputs.
+!target/release/soh-server
+!ui/dist/
+!ui/dist/**

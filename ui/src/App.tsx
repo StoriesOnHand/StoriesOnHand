@@ -1,0 +1,392 @@
+import { useState, useEffect, useCallback, useRef } from 'react';
+import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
+import { allowed, api, loadView, search, toMedia, visible } from './api';
+import { readRoute, routePath, type Filter, type Route } from './navigation';
+import { issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { AppShell } from './components/AppShell';
+import { CommandPalette } from './components/CommandPalette';
+import { DiscoverView } from './components/DiscoverView';
+import { LibraryView } from './components/LibraryView';
+import { MediaDetailView } from './components/MediaDetailView';
+import { RequestsView } from './components/RequestsView';
+import { WantedView } from './components/WantedView';
+import { CalendarView } from './components/CalendarView';
+import { ReleasesView } from './components/ReleasesView';
+import { IssuesView } from './components/IssuesView';
+import { SettingsView } from './components/SettingsView';
+import { ToastContainer } from './components/Toast';
+
+
+type Data = Awaited<ReturnType<typeof loadView>>;
+const currentRoute = () => readRoute(new URL(location.href));
+const message = (e:unknown) => e instanceof Error ? e.message : 'Could not reach Stories on Hand.';
+const actionStyle = 'rounded-xl px-4 py-2.5 text-primary border border-primary/30 bg-primary/10 hover:bg-primary/20 disabled:opacity-60';
+
+export default function App() {
+  const [session, setSession] = useState<Row>();
+  const [preferences, setPreferences] = useState<Row>();
+  const [error,setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    async function start() {
+      const active = await api('session',controller.signal);
+      if (!active.user) { location.replace('/login'); return; }
+      const prefs = await api('preferences',controller.signal);
+      if (!controller.signal.aborted) { setSession(active); setPreferences(prefs); }
+    }
+    start().catch(e=>{if (!controller.signal.aborted) setError(message(e));});
+    return ()=>controller.abort();
+  },[]);
+  if (!session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
+    {error || 'Loading Stories on Hand…'} {error && <button className={actionStyle} onClick={()=>location.reload()}>Try again</button>}
+  </div></main>;
+  return <Hub session={session} preferences={preferences} onPreferences={setPreferences} />;
+}
+
+function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;onPreferences:(p:Row)=>void}) {
+  const user = session.user;
+  const [route,setRoute] = useState(currentRoute);
+  const {view:activeView,kind:kindFilter,term} = route;
+  const activeSettingsTab = user.admin ? route.tab : 'general';
+  const [depth,setDepth] = useState(1);
+  const [revision,setRevision] = useState(0);
+  const [snapshot,setSnapshot] = useState<{key:string;data:Data}>();
+  const [loading,setLoading] = useState(true);
+  const [failure,setFailure] = useState('');
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [matches,setMatches] = useState<Row[]>();
+  const [saved,setSaved] = useState(false);
+  const [saving,setSaving] = useState(false);
+  const [source,setSource] = useState<{wanted:WantedItem;folder:Row}>();
+  const saveTimer = useRef<number>(0);
+  const sequence = useRef(0);
+  const pending = useRef(new Set<string>());
+  const popup = useRef<AbortController | null>(null);
+  const key = routePath(route);
+  const data = snapshot?.key === key ? snapshot.data : undefined;
+  const refresh = useCallback(()=>setRevision(n=>n+1),[]);
+  const toast = useCallback((message:string,tone:ToastMessage['tone']='success')=>{
+    const id = ++sequence.current;
+    setToasts(prev=>[...prev.slice(-2),{id,message,tone}]);
+    setTimeout(()=>setToasts(prev=>prev.filter(t=>t.id!==id)),5000);
+  },[]);
+  // Global Cmd+K / Ctrl+K shortcut for Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(()=>{
+    const onHistory = () => {setRoute(currentRoute());setDepth(history.state?.depth ?? 1);setCommandOpen(false);setSource(undefined);};
+    const onFocus = () => { if (document.visibilityState==='visible') refresh(); };
+    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted'].includes(activeView)) refresh();},60000);
+    window.addEventListener('popstate',onHistory);
+    window.addEventListener('focus',onFocus);
+    window.addEventListener('pageshow',onFocus);
+    return ()=>{clearInterval(timer);window.removeEventListener('popstate',onHistory);window.removeEventListener('focus',onFocus);window.removeEventListener('pageshow',onFocus);};
+  },[refresh,activeView]);
+  useEffect(()=>()=>{clearTimeout(saveTimer.current);popup.current?.abort();},[]);
+  useEffect(()=>{
+    if (!commandOpen) { popup.current?.abort(); setMatches(undefined); }
+  },[commandOpen]);
+  useEffect(()=>{
+    const controller = new AbortController();
+    setLoading(true); setFailure('');
+    loadView(session,route,depth,controller.signal).then(data=>{
+      if (!controller.signal.aborted) setSnapshot({key,data});
+    }).catch(e=>{if (!controller.signal.aborted) setFailure(message(e));})
+      .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
+    return ()=>controller.abort();
+  },[session,route,depth,revision,key]);
+
+  const navigate = (next:Route) => {
+    history.replaceState({...history.state,depth},'',location.href);
+    history.pushState({fromHub:true,depth:1},'',routePath(next));
+    setCommandOpen(false); setSource(undefined);setFailure('');setLoading(true);setDepth(1);setRoute(next);
+    document.querySelector('main')?.scrollTo(0,0); window.scrollTo(0,0);
+  };
+  const handleNavigate = (view:AppView,opts?:{kind?:Filter;settingsTab?:SettingsTab}) => navigate({view,kind:opts?.kind ?? 'all',tab:opts?.settingsTab ?? 'general',term:''});
+  const setKindFilter = (kind:Filter) => navigate({...route,kind});
+  const handleSelectMedia = (id:string) => {
+    if (validId(Number(id))) navigate({view:'detail',kind:kindFilter,selected:id,term:'',tab:'general'});
+  };
+  const showSearch = (query:string) => navigate({view:'discover',kind:'all',term:query,tab:'general'});
+  const searchPopup = useCallback((query:string)=>{
+    popup.current?.abort();
+    if (query.length < 2) {setMatches(undefined);return;}
+    const controller = new AbortController(); popup.current = controller;
+    search(query,'all',controller.signal).then(items=>{if (!controller.signal.aborted) setMatches(items);})
+      .catch(e=>{if (!controller.signal.aborted) {setMatches([]);toast(message(e),'warning');}});
+  },[toast]);
+
+  const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
+  async function change(path:string,body:Row,success:string) {
+    const id = `${path}:${JSON.stringify(body)}`;
+    if (pending.current.has(id)) return false;
+    pending.current.add(id);
+    try {
+      const result = await post(path,body);
+      toast(text(result.message) || success);return true;
+    } catch(e) {toast(message(e),'warning');return false;}
+    finally {pending.current.delete(id);refresh();}
+  }
+  const save = async (patch:Row) => {
+    if (pending.current.has('preferences')) return;
+    pending.current.add('preferences'); setSaving(true);setSaved(false);
+    try {
+      const update = preferenceUpdate(await api('preferences'), patch);
+      await post('preferences',update);
+      const prefs = await api('preferences');
+      if (Object.entries(update).some(([k,v])=>prefs[k]!==v)) throw Error('The setting was not saved.');
+      onPreferences(prefs);setSaved(true);clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(()=>setSaved(false),2500);
+    } catch(e) {toast(message(e),'warning');}
+    finally {pending.current.delete('preferences');setSaving(false);}
+  };
+  const handleToggleInterfaceMode = (interfaceMode:InterfaceMode)=>save({interfaceMode});
+  const handleToggleWatchlist = (id:string) => {
+    const item = data?.media.find(i=>i.id===id);
+    if (item) void change(`catalog/${id}/watchlist`,{enabled:!item.watchlisted},'Watchlist updated.');
+  };
+  const handleRequestMedia = (id:string) => {
+    const item = data?.media.find(i=>i.id===id);
+    if (item?.canRequest && item.cardState==='requestable') void change('requests',{catalogId:Number(id)},'Request submitted.');
+  };
+  const handleToggleMonitor = (id:string) => {
+    const item = data?.media.find(i=>i.id===id);
+    if (item?.canMonitor) void change(`admin/titles/${id}/monitor`,{policy:item.monitored?'none':'all',monitorNew:item.monitored?'none':'all'},'Monitoring updated.');
+  };
+  const handleToggleEpisodeMonitor = (id:string,episodeId:string) => {
+    const episode = data?.selectedMedia?.episodes?.find(e=>e.id===episodeId);
+    if (episode?.monitored) void change(`catalog/${id}/episodes/unmonitor`,{season:episode.season,episode:episode.number},'Monitoring stopped.');
+  };
+  const decide = (id:string,decision:string) => {
+    if (data?.requests.some(r=>r.id===id && r.status==='pending' && r.canManage)) void change(`admin/requests/${id}/decision`,{decision},'Request updated.');
+  };
+  const handleApproveRequest = (id:string)=>decide(id,'approved');
+  const handleDeclineRequest = (id:string)=>decide(id,'declined');
+  const handleCreateRequest = ()=>setCommandOpen(true);
+  const handleReportIssueFromDetail = (item:MediaItem)=>navigate({view:'issues',report:item.id,kind:'all',tab:'general',term:''});
+  const handleToggleResolveIssue = (id:string) => {
+    const issue = data?.issues.find(i=>i.id===id);
+    if (issue && allowed(user,'issues.resolve')) void change(`issues/${id}/state`,{state:issue.status==='open'?'resolved':'open'},'Issue updated.');
+  };
+  const handleCreateIssue = ({catalogId,category,description}:{catalogId:number;category:IssueItem['category'];description:string}) =>
+    change('issues',{catalogId,type:issueTypes[category],body:description},'Issue reported.');
+  const handleGrabRelease = (id:string)=>{
+    const rel = data?.releases.find(r=>r.id===id);
+    if (!rel?.selectable || rel.grabbed) return;
+    const [jobId,releaseId] = id.split(':').map(Number);
+    if (validId(jobId) && validId(releaseId) && confirm(`Select ${rel.title} for download?`)) void change('admin/releases/bulk-grab',{selections:[{jobId,releaseId}]},'Release selected.');
+  };
+  const handleCancelTransfer = (key:string)=>{
+    const entry = data?.transfers.find(t=>t.id===key);
+    if (user.admin && entry && confirm(`Pause ${entry.title}? No files will be removed.`)) void change('admin/downloads/queue/action',{client:entry.client,id:key.slice(entry.client.length+1),action:'pause'},'Transfer paused.');
+  };
+  const handleSearchWanted = (ids:string[])=>{
+    const wanted = data?.wanted.filter(i=>ids.includes(i.id)) ?? [];
+    if (wanted.length && wanted.every(i=>i.tab===wanted[0].tab)) void change('wanted/search',{jobIds:wanted.map(i=>Number(i.id)),upgrades:wanted[0].tab==='cutoff'},'Search scheduled.');
+  };
+  const handleUpgrade = async (id:string)=>{
+    try {
+      const results = await api('wanted/cutoff?per_page=100');
+      const jobIds = rows(results.items).filter(r=>String(r.catalogId)===id && validId(r.jobId)).map(r=>r.jobId);
+      if (!jobIds.length) {toast('No eligible upgrade jobs for this title on the current Wanted page.','primary');return;}
+      await change('wanted/search',{jobIds,upgrades:true},'Upgrade check scheduled.');
+    } catch(e) {toast(message(e),'warning');}
+  };
+  const handleImportWantedFile = async (wanted:WantedItem,path='')=>{
+    if (!user.admin) return;
+    try {setSource({wanted,folder:await api(`admin/manual-import?mount=downloads&path=${encodeURIComponent(path)}`)});}
+    catch(e) {toast(message(e),'warning');}
+  };
+  const signOut = async ()=>{
+    try {await post('logout',{}); location.replace('/login');} catch(e) {toast(message(e),'warning');}
+  };
+  const interfaceMode:InterfaceMode = preferences.interfaceMode==='simple' ? 'simple' : 'pro';
+  const enabledKinds = Object.fromEntries(kinds.map(k=>[k,visible(session).includes(k)])) as Record<MediaKind,boolean>;
+  const state = {media:data?.media ?? [],releases:data?.releases ?? [],transfers:data?.transfers ?? [],requests:data?.requests ?? [],
+    calendar:data?.calendar ?? [],issues:data?.issues ?? [],wanted:data?.wanted ?? [],interfaceMode,enabledKinds};
+  const selectedMedia = data?.selectedMedia;
+  const pendingRequestsCount = state.requests.filter((r) => r.status === 'pending').length;
+  const openIssuesCount = state.issues.filter((i) => i.status === 'open').length;
+  const enabledIndexersCount = data?.enabledIndexersCount;
+
+  return (
+    <>
+      <AppShell
+        activeView={activeView}
+        userName={text(user.name) || text(user.username)}
+        readyCount={data?.readyCount ?? 0}
+        libraryCount={data?.libraryCount}
+        activeSettingsTab={activeSettingsTab}
+        kindFilter={kindFilter}
+        interfaceMode={state.interfaceMode}
+        enabledKinds={state.enabledKinds}
+        pendingRequestsCount={pendingRequestsCount}
+        wantedCount={state.wanted.length}
+        openIssuesCount={openIssuesCount}
+        enabledIndexersCount={enabledIndexersCount}
+        transfers={state.transfers}
+        onNavigate={handleNavigate}
+        onChangeKindFilter={setKindFilter}
+        onToggleInterfaceMode={handleToggleInterfaceMode}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onCancelTransfer={handleCancelTransfer}
+      >
+
+        {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
+        {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
+        {!data && loading && <p role="status" className="text-sm text-on-surface-variant">Loading…</p>}
+        {data && <>
+        {term && activeView === 'discover' && <div className="flex flex-wrap gap-3 items-center justify-between mb-5">
+          <h1 className="text-xl font-display break-words min-w-0">Search results for “{term}”</h1>
+          <button className={actionStyle} onClick={()=>handleNavigate('discover')}>Clear search</button>
+        </div>}
+        {activeView === 'discover' && !state.media.length && <div className="glass-panel rounded-2xl p-6 mb-6">
+          <h2 className="font-display text-lg">{term ? 'No matching titles' : 'No titles to show yet'}</h2>
+          <button className={actionStyle+' mt-3'} onClick={()=>setCommandOpen(true)}>Search titles</button>
+        </div>}
+        {activeView === 'discover' && (
+          <DiscoverView
+            media={state.media}
+            releases={state.releases}
+            transfers={state.transfers}
+            requests={state.requests}
+            calendar={state.calendar}
+            kindFilter={kindFilter}
+            interfaceMode={state.interfaceMode}
+            enabledKinds={state.enabledKinds}
+            onSelectMedia={handleSelectMedia}
+            onToggleWatchlist={handleToggleWatchlist}
+            onGrabRelease={handleGrabRelease}
+            onRequestMedia={handleRequestMedia}
+            onApproveRequest={handleApproveRequest}
+            onNavigate={handleNavigate}
+          />
+        )}
+
+        {(activeView === 'library' || activeView === 'watchlist') && (
+          <LibraryView
+            mode={activeView === 'watchlist' ? 'watchlist' : 'library'}
+            media={state.media}
+            kindFilter={kindFilter}
+            enabledKinds={state.enabledKinds}
+            onChangeKindFilter={setKindFilter}
+            onSelectMedia={handleSelectMedia}
+            onToggleWatchlist={handleToggleWatchlist}
+            onToggleMonitor={handleToggleMonitor}
+            onRequestUpgrade={handleUpgrade}
+          />
+        )}
+
+        {activeView === 'detail' && selectedMedia && (
+          <MediaDetailView
+            item={selectedMedia}
+            releases={state.releases}
+            onRequest={handleRequestMedia}
+            onBack={() => history.state?.fromHub ? history.back() : handleNavigate('discover')}
+            onToggleWatchlist={handleToggleWatchlist}
+            onToggleMonitor={handleToggleMonitor}
+            onToggleEpisodeMonitor={handleToggleEpisodeMonitor}
+            onGrabRelease={handleGrabRelease}
+            onReportIssue={handleReportIssueFromDetail}
+          />
+        )}
+
+        {activeView === 'requests' && (
+          <RequestsView
+            requests={state.requests}
+            onApprove={handleApproveRequest}
+            onDecline={handleDeclineRequest}
+            onCreateRequest={handleCreateRequest}
+            onSelectMedia={handleSelectMedia}
+          />
+        )}
+
+        {activeView === 'wanted' && (
+          <WantedView
+            wanted={state.wanted}
+            onSearchItems={handleSearchWanted}
+            onImportFile={user.admin ? handleImportWantedFile : undefined}
+            onSelectMedia={handleSelectMedia}
+          />
+        )}
+
+        {activeView === 'calendar' && (
+          <CalendarView
+            events={state.calendar}
+            onSelectMedia={handleSelectMedia}
+            onOpenReleases={() => handleNavigate('releases')}
+          />
+        )}
+
+        {activeView === 'releases' && (
+          <ReleasesView
+            releases={state.releases}
+            onGrabRelease={handleGrabRelease}
+            onOpenIndexerSettings={() =>
+              handleNavigate('settings', { settingsTab: 'connections' })
+            }
+          />
+        )}
+
+        {activeView === 'issues' && (
+          <IssuesView
+            issues={state.issues}
+            choices={state.media}
+            selectedId={route.report}
+            canResolve={allowed(user,'issues.resolve')}
+            onToggleResolve={handleToggleResolveIssue}
+            onCreateIssue={handleCreateIssue}
+          />
+        )}
+
+
+        {activeView === 'settings' && (
+          <SettingsView activeTab={activeSettingsTab} user={user} preferences={preferences} settings={data.settings}
+            loading={loading} saving={saving} savedVisible={saved} save={save} onSignOut={signOut}
+            onSelectTab={settingsTab=>handleNavigate('settings',{settingsTab})} />
+        )}
+        {data.hasMore && <div className="flex justify-center py-6">
+          <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : 'Load more'}</button>
+        </div>}
+        </>}
+        {source && <div className="fixed inset-0 z-[100] bg-black/60 grid place-items-center p-4">
+          <section role="dialog" aria-modal="true" aria-label="Import file" className="glass-panel rounded-3xl p-6 space-y-3 max-h-[80vh] overflow-y-auto w-full max-w-xl">
+            <h2 className="font-display text-lg">Import into {source.wanted.title}</h2>
+            <div className="flex gap-4"><button className={actionStyle} onClick={()=>setSource(undefined)}>Cancel</button>
+            {typeof source.folder.parent==='string' && <button className={actionStyle} onClick={()=>handleImportWantedFile(source.wanted,source.folder.parent)}>Up a folder</button>}</div>
+            {rows(source.folder.items).map(entry=><button key={entry.path} className="block w-full text-left break-words p-3 rounded-xl glass-well" onClick={async()=>{
+              if (entry.directory) return handleImportWantedFile(source.wanted,entry.path);
+              if (confirm(`Import ${entry.name} for ${source.wanted.title}?`) && await change('admin/manual-import',{jobId:Number(source.wanted.id),mount:'downloads',path:entry.path},'File imported.')) setSource(undefined);
+            }}>{entry.name}{entry.directory ? '/' : ''}</button>)}
+          </section>
+        </div>}
+      </AppShell>
+
+      <CommandPalette
+        open={commandOpen}
+        media={matches ? toMedia(matches,session,data?.watched ?? new Set<number>()) : state.media}
+        onSearch={searchPopup}
+        onFullSearch={showSearch}
+        releases={state.releases}
+        onClose={() => setCommandOpen(false)}
+        onSelectMedia={handleSelectMedia}
+        onNavigate={handleNavigate}
+      />
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </>
+  );
+}

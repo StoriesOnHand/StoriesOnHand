@@ -170,6 +170,7 @@ pub async fn search(
 }
 
 async fn demo_search(state: Arc<AppState>, user_id: i64, q: String, kind: String) -> Response {
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let conn = db
@@ -177,7 +178,7 @@ async fn demo_search(state: Arc<AppState>, user_id: i64, q: String, kind: String
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let enabled = visible_kinds(&conn);
         let mut items = local_items(&conn, user_id, &q, &kind, &enabled);
-        local::annotate_items(&conn, &mut items);
+        local::annotate_with_config(&conn, &mut items, &config);
         let providers = local_providers(&items);
         Ok(json!({"items": items, "providers": providers, "pending": false}))
     })
@@ -196,6 +197,7 @@ async fn synchronous_search(
     kind: String,
 ) -> Response {
     let tmdb_key = tmdb_key(&state).await;
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
@@ -225,7 +227,7 @@ async fn synchronous_search(
             .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Forward unavailable."))?;
         let mut merged = merged;
-        local::annotate_items(&conn, &mut merged);
+        local::annotate_with_config(&conn, &mut merged, &config);
         Ok(json!({"items": merged, "providers": providers, "pending": false}))
     })
     .await;
@@ -294,13 +296,15 @@ async fn progressive_search(
     }
 
     // First call for this flow: local catalog hits straight away.
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let q_local = q.clone();
     let kind_local = kind.clone();
     let local_outcome = tokio::task::spawn_blocking(move || -> Result<(Vec<Value>, Vec<String>), ()> {
         let conn = db.read().map_err(|_| ())?;
         let enabled = visible_kinds(&conn);
-        let items = local_items(&conn, user_id, &q_local, &kind_local, &enabled);
+        let mut items = local_items(&conn, user_id, &q_local, &kind_local, &enabled);
+        local::annotate_with_config(&conn, &mut items, &config);
         Ok((items, provider_names(&enabled)))
     })
     .await;
@@ -328,6 +332,7 @@ async fn progressive_search(
     let task_flow = flow.clone();
     tokio::spawn(async move {
         let key = tmdb_key(&task_state).await;
+        let config = task_state.connections.lock().await.raw_config();
         let db = task_state.db.clone();
         let q_inner = task_q.clone();
         let kind_inner = task_kind.clone();
@@ -355,7 +360,7 @@ async fn progressive_search(
             let merged = soh_core::catalog_store::store_items(&db, merged).map_err(|_| ())?;
             let conn = db.read().map_err(|_| ())?;
             let mut merged = merged;
-            local::annotate_items(&conn, &mut merged);
+            local::annotate_with_config(&conn, &mut merged, &config);
             Ok((merged, providers))
         })
         .await;

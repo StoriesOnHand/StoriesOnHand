@@ -1,0 +1,200 @@
+import React, { useState, useMemo } from 'react';
+import { Check, X, Plus, Clock, CheckCircle2, Inbox, Ban } from 'lucide-react';
+import { HouseholdRequest, MediaKind } from '../types/glassarr';
+import { KIND_SINGULAR } from '../data/labels';
+import { MediaPoster } from './MediaPoster';
+
+interface RequestsViewProps {
+  requests: HouseholdRequest[];
+  onApprove: (id: string) => void;
+  onDecline: (id: string) => void;
+  onCreateRequest: () => void;
+  onSelectMedia: (mediaId: string) => void;
+}
+
+type RequestTab = 'all' | 'pending' | 'downloading' | 'ready';
+
+export const RequestsView: React.FC<RequestsViewProps> = ({
+  requests,
+  onApprove,
+  onDecline,
+  onCreateRequest,
+  onSelectMedia,
+}) => {
+  const [tab, setTab] = useState<RequestTab>('all');
+  const counts = useMemo(
+    () => ({
+      all: requests.length,
+      pending: requests.filter((r) => r.status === 'pending').length,
+      downloading: requests.filter((r) => r.status === 'downloading').length,
+      ready: requests.filter((r) => r.status === 'ready').length,
+    }),
+    [requests]
+  );
+
+  const visible = useMemo(() => {
+    if (tab === 'all') return requests;
+    return requests.filter((r) => r.status === tab);
+  }, [requests, tab]);
+
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
+            Household Requests
+          </h1>
+          <p className="text-sm text-on-surface-variant mt-1">
+            Review member requests across Movies, TV Shows, and Anime
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onCreateRequest}
+          className="px-4 py-2.5 rounded-xl bg-primary text-[#07131C] font-semibold text-xs inline-flex items-center gap-2 hover:brightness-110 transition-all self-start sm:self-auto"
+        >
+          <Plus className="w-4 h-4" />
+          New Request
+        </button>
+      </div>
+
+      {/* Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: 'all', label: 'All', count: counts.all },
+            { id: 'pending', label: 'Pending', count: counts.pending },
+            { id: 'downloading', label: 'Downloading', count: counts.downloading },
+            { id: 'ready', label: 'Ready', count: counts.ready },
+          ] as { id: RequestTab; label: string; count: number }[]
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 border transition-all ${
+              tab === t.id
+                ? 'bg-primary/20 border-primary/40 text-primary'
+                : 'bg-surface-container/60 border-outline-variant/30 text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            <span>{t.label}</span>
+            <span className="font-mono text-[11px] opacity-80">{t.count}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Requests List */}
+      <div className="space-y-3">
+        {visible.length === 0 ? (
+          <div className="rounded-3xl p-12 text-center bg-surface-container/60 border border-outline-variant/30">
+            <Inbox className="w-8 h-8 text-on-surface-variant/60 mx-auto mb-2" />
+            <div className="font-display font-semibold text-on-surface">No requests here</div>
+          </div>
+        ) : (
+          visible.map((req) => (
+            <div
+              key={req.id}
+              className="rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-4 min-w-0">
+                <button
+                  type="button"
+                  disabled={!req.mediaId}
+                  onClick={() => req.mediaId && onSelectMedia(req.mediaId)}
+                  className="w-12 h-16 rounded-xl overflow-hidden border border-outline-variant/35 shrink-0"
+                >
+                  <MediaPoster
+                    src={req.posterUrl}
+                    alt={req.title}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display font-semibold text-base text-on-surface truncate">
+                      {req.title}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-surface-container-highest/80 border border-outline-variant/35 text-[11px] font-mono text-on-surface-variant">
+                      {KIND_SINGULAR[req.kind]}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-primary/15 text-primary text-[11px] font-mono">
+                      {req.quality}
+                    </span>
+                  </div>
+                  <div className="text-xs text-on-surface-variant">
+                    Requested by <span className="text-on-surface font-medium">{req.requestedBy}</span>{' '}
+                    · {req.requestedAt}
+                    {req.note ? ` · ${req.note}` : ''}
+                  </div>
+                  <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
+                  {req.nextCheck && <div className="text-xs text-on-surface-variant">Next metadata check: {req.nextCheck}</div>}
+                  {req.status === 'downloading' && req.progress !== undefined && (
+                    <div className="max-w-xs pt-1">
+                      <div className="flex justify-between text-[11px] font-mono text-primary mb-1">
+                        <span>Downloading</span>
+                        <span>
+                          {req.progress}% {req.etaLabel ? `· ${req.etaLabel}` : ''}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-primary"
+                          style={{ width: `${req.progress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {req.status === 'pending' && req.canManage && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onApprove(req.id)}
+                      className="px-3.5 py-1.5 rounded-xl bg-success/20 text-success border border-success/35 hover:bg-success hover:text-[#08150D] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDecline(req.id)}
+                      className="px-3 py-1.5 rounded-xl bg-error/15 text-error border border-error/30 hover:bg-error/25 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Decline
+                    </button>
+                  </>
+                )}
+                {req.status === 'downloading' && (
+                  <span className="px-3 py-1.5 rounded-xl bg-primary/15 border border-primary/35 text-primary text-xs font-mono inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    In Queue
+                  </span>
+                )}
+                {req.status === 'ready' && (
+                  <span className="px-3 py-1.5 rounded-xl bg-success/15 border border-success/35 text-success text-xs font-mono inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Available
+                  </span>
+                )}
+                {req.status === 'declined' && (
+                  <span className="px-3 py-1.5 rounded-xl bg-surface-container-highest border border-outline-variant/35 text-on-surface-variant text-xs font-mono inline-flex items-center gap-1.5">
+                    <Ban className="w-3.5 h-3.5" />
+                    Declined
+                  </span>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+    </div>
+  );
+};

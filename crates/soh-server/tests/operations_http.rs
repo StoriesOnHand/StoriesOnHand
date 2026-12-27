@@ -37,12 +37,17 @@ fn harness() -> Harness {
              CREATE TABLE owner_session(token_hash TEXT PRIMARY KEY,created REAL NOT NULL,seen REAL NOT NULL);
              CREATE TABLE user_privilege(user_id INTEGER NOT NULL,capability TEXT NOT NULL,PRIMARY KEY(user_id,capability));
              CREATE TABLE user_content_policy(user_id INTEGER PRIMARY KEY,settings TEXT NOT NULL);
-             CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL);
+             CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL,metadata TEXT NOT NULL,provider TEXT,provider_id TEXT);
              CREATE TABLE request(id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL,catalog_id INTEGER NOT NULL);
              INSERT INTO gather_user VALUES(1,'owner','Owner',1,1,0,NULL);
              INSERT INTO user_content_policy VALUES(1,'{\"age\":null,\"allowedKinds\":[\"movie\",\"tv\",\"anime\",\"book\",\"audiobook\",\"manga\",\"manhwa\",\"comic\",\"webtoon\"],\"movieRating\":null,\"tvRating\":null,\"matureSources\":false}');
-             INSERT INTO catalog VALUES(10,'Example Film','movie','{\"kind\":\"movie\",\"title\":\"Example Film\",\"ref\":\"tmdb:movie:10\",\"year\":2024,\"regionalReleaseDates\":{\"US\":{\"physical\":\"2024-06-01\"}}}');
+             INSERT INTO catalog(id,title,kind,metadata) VALUES(10,'Example Film','movie','{\"kind\":\"movie\",\"title\":\"Example Film\",\"ref\":\"tmdb:movie:10\",\"year\":2024,\"regionalReleaseDates\":{\"US\":{\"physical\":\"2024-06-01\"}}}');
              INSERT INTO request VALUES(20,1,10);",
+        )?;
+        conn.execute(
+            "UPDATE catalog SET provider='tmdb',provider_id=CAST(id AS TEXT),
+             metadata=json_set(metadata,'$.releaseDatesProviderId',CAST(id AS TEXT),'$.releaseDatesCheckedAt',?) WHERE id=10",
+            [soh_core::auth::now_secs()],
         )?;
         soh_core::engine::initialize(conn).map_err(soh_core::Error::Invalid)?;
         soh_core::engine::set_downloads_enabled(conn, true).map_err(soh_core::Error::Invalid)?;

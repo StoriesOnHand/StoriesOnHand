@@ -1,0 +1,141 @@
+import type { HouseholdRequest, MediaKind, SettingsTab, TransferItem } from './types/glassarr';
+import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
+import { pageRows, type Route } from './navigation.ts';
+
+export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row}): Promise<Row> {
+  const response = await fetch(`/api/${path}`, {
+    credentials: 'same-origin', cache: 'no-store', signal,
+    ...(mutation && {method:'POST', headers:{'content-type':'application/json','x-csrf-token':mutation.csrf}, body:JSON.stringify(mutation.body)}),
+  });
+  if (response.status === 401) {
+    location.replace('/login');
+    throw Error('Please sign in again.');
+  }
+  const data = response.status === 204 ? {} : await response.json();
+  if (!response.ok) throw Error(text(data.message) || `Request failed (${response.status}).`);
+  return data;
+}
+
+export const allowed = (user:Row, capability:string) => user.admin === true || user.capabilities?.[capability] === true;
+export const visible = (session:Row) => kinds.filter(k => session.visibleMediaKinds?.includes(k));
+export const toMedia = (items:Row[], session:Row, watched:Set<number>) => mediaItems(
+  items.filter(r => visible(session).includes(r.kind)), session.user.canRequest === true, watched, session.user.admin === true,
+);
+
+export async function search(term:string, kind:string, signal:AbortSignal) {
+  if (term.trim().length < 2) return [];
+  const data = await api(`search?${new URLSearchParams({q:term,kind})}`, signal);
+  return mergePages([rows(data.items)]);
+}
+
+async function loadSettings(tab:SettingsTab, signal:AbortSignal) {
+  const get = (path:string) => api(`admin/${path}`,signal);
+  switch (tab) {
+    case 'connections': return rows((await get('connections/configuration')).items).map(r => ({
+      label:text(r.label) || text(r.name) || text(r.id), value:r.configured ? 'Configured' : 'Not configured',
+    }));
+    case 'libraries': {
+      const data = await get('library/setup');
+      return [{label:'Library root',value:data.libraryRoot}, ...rows(data.folders).map(r => ({label:text(r.name) || text(r.label),value:text(r.path)}))];
+    }
+    case 'quality': return rows((await get('profiles')).profiles).map(r => ({label:text(r.name),value:text(r.kind) || text(r.mediaKind)}));
+    case 'household': {
+      const data = await get('users');
+      return rows(data.users ?? data.items ?? data).map(r => ({label:text(r.name) || text(r.username),value:r.disabled ? 'Disabled' : r.admin ? 'Administrator' : 'Member'}));
+    }
+    case 'system': {
+      const data = await get('settings/overview');
+      return [{label:'Library imports',value:data.libraryImports ? 'Shared library' : 'Isolated'},
+        {label:'Configured services',value:data.configuredServices},{label:'Recycle retention',value:`${data.retentionDays} days`}];
+    }
+    case 'general': return [];
+  }
+}
+
+function transfers(items:Row[]): TransferItem[] {
+  const gb = (bytes:number) => Math.round(bytes / 1073741824 * 100) / 100;
+  return items.filter(r => text(r.id) && ['qbittorrent','sabnzbd'].includes(r.client)).map(r => ({
+    id:`${r.client}:${r.id}`, title:text(r.name), subtitle:text(r.status), client:r.client, progress:Math.min(100,Math.max(0,Math.round(r.progress || 0))),
+    downloadedGB:gb(Math.max(0,r.sizeBytes-r.remainingBytes)), totalGB:gb(r.sizeBytes),
+    eta:typeof r.eta === 'number' ? `${Math.ceil(r.eta/60)} min` : text(r.eta),
+    tone:r.client === 'qbittorrent' ? 'primary' : 'tertiary',
+  }));
+}
+
+async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal) {
+  const permitted = allowed(user,'requests.manage');
+  const results = [];
+  for (let i=0; i<requests.length; i+=4) {
+    const batch = await Promise.all(requests.slice(i,i+4).map(async req =>
+      releaseItems(await api(`requests/${req.id}/releases`,signal), req, permitted)));
+    results.push(...batch.flat());
+  }
+  return [...new Map(results.map(r => [r.id,r])).values()];
+}
+
+// Re-read all visible pages together after a write or a return to this tab.
+// A superseded request is aborted, never allowed to overwrite newer evidence.
+export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal) {
+  const {user} = session;
+  const {view,term,kind,tab} = route;
+  const enabled = visible(session);
+  const warnings = new Set<string>();
+  const get = (path:string) => api(path,signal);
+  async function section<T>(name:string, work:Promise<T>, fallback:T) {
+    try {return await work;} catch (e) {
+      if (signal.aborted) throw e;
+      warnings.add(`${name}: ${e instanceof Error ? e.message : 'Could not load.'}`);
+      return fallback;
+    }
+  }
+  async function pages(url:string, limit=1) {
+    let last:Row = {};
+    const items:Row[] = [];
+    for (let page=1;page<=limit;page++) {
+      last = await get(`${url}${url.includes('?') ? '&' : '?'}page=${page}`);
+      items.push(...rows(last.items));
+      if (!last.hasMore) break;
+    }
+    return {items,hasMore:last.hasMore === true,total:last.total};
+  }
+  const empty = {items:[] as Row[],hasMore:false,total:undefined};
+  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, queue, settings, detail, indexers] = await Promise.all([
+    section('Library',pages(`library?per_page=48&kind=${view === 'library' ? kind : 'all'}`,view === 'library' ? depth : 1),empty),
+    section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty),
+    section('Requests',pages('requests?per_page=100',view === 'requests' || view === 'releases' ? depth : 1),empty),
+    section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty),
+    section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty),
+    section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty),
+    view === 'discover' || view === 'calendar' ? section('Calendar',get(`calendar?days=${view === 'calendar' ? 30 : 7}&filter=tracked`),{}) : {},
+    user.admin && session.downloadsEnabled && ['discover','releases'].includes(view) ? section('Transfers',get('admin/downloads/queue'),{}) : {},
+    view === 'settings' && user.admin ? section('Settings',loadSettings(tab,signal),[]) : [],
+    route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
+    user.admin ? section('Indexers',get('admin/indexers/health'),{}) : {},
+  ]);
+  const watched = new Set<number>(watchedPage.items.filter(video).map(r=>r.catalogId));
+  const requests = requestPage.items.filter(r => video(r) && validId(r.id) && enabled.includes(r.kind)).map(r=>requestItem(r,allowed(user,'requests.approve')));
+  const issues = issuesPage.items.filter(r => enabled.includes(r.kind) && validId(r.id)).map(issueItem);
+  const wanted = [...wantedItems(missing.items,'missing'),...wantedItems(cutoff.items,'cutoff')].filter(i=>enabled.includes(i.kind));
+  let hasMore = ({library:library.hasMore,watchlist:watchedPage.hasMore,requests:requestPage.hasMore,releases:requestPage.hasMore,
+    issues:issuesPage.hasMore,wanted:missing.hasMore || cutoff.hasMore} as Partial<Record<Route['view'],boolean>>)[view] ?? false;
+  let items = view === 'watchlist' ? watchedPage.items.map(r=>({...r,watchlisted:true})) : library.items;
+  if (view === 'discover') {
+    if (term) items = await search(term,kind,signal);
+    else {
+      const selected = enabled.filter((k:MediaKind)=>kind === 'all' || kind === k);
+      const feeds = await Promise.all(selected.map(k => section(`Discover (${k})`,pages(`discover?kind=${k}&per_page=24`,depth),empty)));
+      const combined = pageRows([],feeds);
+      items = combined.items;
+      hasMore = combined.hasMore && depth < 20;
+    }
+  }
+  if (detail && (!video(detail.item) || String(detail.item.catalogId) !== (route.selected ?? route.report))) throw Error('This title is not available.');
+  const media = toMedia(mergePages([items,detail ? [detail.item] : []]),session,watched);
+  const selectedMedia = media.find(i=>i.id===route.selected);
+  const candidates = requests.filter(r=> !['pending','declined','ready','waiting'].includes(r.status) && (view!=='detail' || r.mediaId===route.selected));
+  const releases = ['detail','releases','discover'].includes(view) ? await section('Releases',releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal),[]) : [];
+  return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,warnings:[...warnings],
+    transfers:transfers(rows((queue as Row).items)), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
+    libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length,
+    enabledIndexersCount:user.admin ? rows((indexers as Row).items).filter(i=>i.enabled !== false).length : undefined};
+}

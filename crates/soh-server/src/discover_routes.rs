@@ -54,15 +54,59 @@ fn catalog_error(error: soh_core::catalog::CatalogError) -> Response {
 }
 
 // Visible provider cards need local IDs before we can attach ownership and requests.
-fn catalog_cards(db: &soh_core::db::Db, rows: Vec<Value>) -> Result<Vec<Value>, Response> {
+fn catalog_cards(db: &soh_core::db::Db, config: &Value, rows: Vec<Value>) -> Result<Vec<Value>, Response> {
     if rows.is_empty() {
         return Ok(rows);
     }
     let mut items = soh_core::catalog_store::store_items(db, rows)
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
     let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
-    soh_core::search::annotate_items(&conn, &mut items);
+    soh_core::search::annotate_with_config(&conn, &mut items, config);
     Ok(items)
+}
+
+// Keep the saved video catalog usable without a provider connection. Policy and
+// block checks precede pagination; this read path must never re-store metadata.
+fn saved_video_page(
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    kind: &str,
+    page: usize,
+    size: usize,
+    config: &Value,
+) -> Result<Value, Response> {
+    let unavailable = |_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC);
+    let mut statement = conn.prepare(
+        "SELECT id,provider,provider_id,title,metadata FROM catalog WHERE kind=? ORDER BY id DESC LIMIT 1200",
+    ).map_err(unavailable)?;
+    let rows = statement.query_map([kind], |row| {
+        let id: i64 = row.get(0)?;
+        let provider: String = row.get(1)?;
+        let key: String = row.get(2)?;
+        let title: String = row.get(3)?;
+        let raw: String = row.get(4)?;
+        let mut item = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
+        let Some(object) = item.as_object_mut() else { return Ok(None) };
+        if object.get("kind").and_then(Value::as_str).is_some_and(|k| k != kind) {
+            return Ok(None);
+        }
+        object.insert("catalogId".into(), json!(id));
+        object.insert("kind".into(), json!(kind));
+        object.insert("title".into(), json!(title));
+        object.entry("provider").or_insert_with(|| json!(provider));
+        object.entry("providerId").or_insert_with(|| json!(key));
+        object.entry("ref").or_insert_with(|| json!(format!("{provider}:{kind}:{key}")));
+        Ok(Some(item))
+    }).map_err(unavailable)?.collect::<Result<Vec<_>, _>>().map_err(unavailable)?;
+    let visible = visible_items(conn, user_id, rows.into_iter().flatten().collect())?;
+    let total = visible.len().min(size * 20);
+    let offset = (page - 1) * size;
+    let mut items: Vec<_> = visible.into_iter().skip(offset).take(size).collect();
+    soh_core::search::annotate_with_config(conn, &mut items, config);
+    Ok(json!({
+        "items":items,"source":"local","personalized":false,"matches":{},
+        "page":page,"hasMore":offset+size<total,"total":total,"title":"Saved catalog",
+    }))
 }
 
 fn visible_items(
@@ -131,9 +175,17 @@ pub async fn discover(
         return Json(json!({"items":[],"personalized":false,"hidden":true,"hasMore":false,"total":0,"page":page,"message":"This media type is hidden by the administrator."})).into_response();
     }
     let api_key = key(&state).await;
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let paged = query.contains_key("page");
+    let local = matches!(kind_owned.as_str(), "movie" | "tv" | "anime")
+        && (query.get("source").is_some_and(|source| source == "local")
+            || (paged && api_key.trim().is_empty()));
     match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
+        if local {
+            let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
+            return saved_video_page(&conn, user.id, &kind_owned, page, size, &config);
+        }
         let illustrated = matches!(kind_owned.as_str(), "manga" | "manhwa" | "webtoon");
         let rows = if illustrated {
             let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
@@ -146,7 +198,7 @@ pub async fn discover(
             let conn = db.read().map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC))?;
             visible_items(&conn, user.id, rows)?
         };
-        let rows = catalog_cards(&db, rows)?;
+        let rows = catalog_cards(&db, &config, rows)?;
         let labels = HashMap::from([("movie","movies"),("tv","shows"),("anime","anime"),("book","books"),("audiobook","audiobooks"),("manga","manga"),("manhwa","manhwa"),("comic","comics"),("webtoon","webtoons")]);
         let title = format!("Popular {}", labels.get(kind_owned.as_str()).unwrap_or(&"titles"));
         if paged {
@@ -230,6 +282,7 @@ pub async fn explore(
         Err(e) => return json_error(status(e.status()), e.message()),
     };
     let api_key = key(&state).await;
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value,Response> {
         let rows=soh_core::discover::discover_with_plan(&Catalog::new(api_key).with_cache(db.clone()),&plan.kind,&plan.endpoint,&plan.params).map_err(catalog_error)?;
@@ -238,7 +291,7 @@ pub async fn explore(
         if let Some(language)=query.get("language").filter(|v|!v.is_empty()) { rows.retain(|r|r.get("language").and_then(Value::as_str)==Some(language)); }
         drop(conn);
         let total=rows.len(); let offset=((plan.page-1)*20) as usize;
-        let items = catalog_cards(&db, rows.into_iter().skip(offset).take(20).collect())?;
+        let items = catalog_cards(&db, &config, rows.into_iter().skip(offset).take(20).collect())?;
         Ok(json!({"items":items,"page":plan.page,"pages":std::cmp::max(1,(total+19)/20),"totalPages":std::cmp::max(1,(total+19)/20),"perPage":20,"total":total,"hasNext":offset+20<total,"hasMore":offset+20<total,"pending":false,"providers":[],"source":"Catalog discovery","region":plan.region}))
     }).await { Ok(Ok(v))=>Json(v).into_response(),Ok(Err(v))=>v,Err(_)=>json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC) }
 }
@@ -272,6 +325,7 @@ pub async fn charts(
     {
         return json_error(StatusCode::BAD_REQUEST, &e.to_string());
     }
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     let kind = kind.to_string();
     let region = region.to_string();
@@ -290,7 +344,7 @@ pub async fn charts(
             let conn=db.read().map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,GENERIC))?;
             visible_items(&conn,user.id,rows)?
         };
-        let mut items = catalog_cards(&db, rows.into_iter().take(50).collect())?;
+        let mut items = catalog_cards(&db, &config, rows.into_iter().take(50).collect())?;
         for (i, item) in items.iter_mut().enumerate() {
             if let Some(object) = item.as_object_mut() {
                 object.insert("chartRank".into(), json!(i + 1));
@@ -1010,6 +1064,7 @@ pub async fn people(
         return json_error(StatusCode::BAD_REQUEST, "Choose a valid credits page.");
     }
     let api_key = key(&state).await;
+    let config = state.connections.lock().await.raw_config();
     let db = state.db.clone();
     match tokio::task::spawn_blocking(move || -> Result<Value, Response> {
         let value = Catalog::new(api_key)
@@ -1023,7 +1078,7 @@ pub async fn people(
         let rows = out["items"].as_array().cloned().unwrap_or_default();
         let rows = visible_items(&conn, user.id, rows)?;
         drop(conn);
-        out["items"] = json!(catalog_cards(&db, rows)?);
+        out["items"] = json!(catalog_cards(&db, &config, rows)?);
         Ok(out)
     })
     .await

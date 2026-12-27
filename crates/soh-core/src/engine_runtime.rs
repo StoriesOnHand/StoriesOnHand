@@ -184,7 +184,8 @@ fn handle_due_upgrade(conn: &Connection) -> Result<Option<String>, String> {
     };
     let base_item = item(conn, catalog_id)?;
     if base_item["kind"] == "movie" && crate::release_dates::evaluate_job(conn,catalog_id,"title",&Value::Null,&crate::calendar::today_utc()).blocked() {
-        schedule_upgrade_check(conn,due.job_id,now+86400.0,"Waiting for physical or streaming release.")?;
+        let status = crate::release_dates::evaluate_job(conn, catalog_id, "title", &Value::Null, &crate::calendar::today_utc());
+        schedule_upgrade_check(conn, due.job_id, now + 86_400.0, &status.message())?;
         return Ok(None);
     }
     let kind = base_item.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -452,7 +453,7 @@ fn indexer_slot(conn: &Connection) -> Result<bool, String> {
     Ok(true)
 }
 
-fn import_root(config: &Value) -> Result<(PathBuf, bool), String> {
+pub(crate) fn import_root(config: &Value) -> Result<(PathBuf, bool), String> {
     let engine = &config["engine"];
     let shared = engine.get("import_mode").and_then(Value::as_str) == Some("shared-library");
     let raw = if shared {
@@ -1598,6 +1599,39 @@ fn skip_local_episode(conn: &Connection, job: &engine::Job) -> Result<bool, Stri
     Ok(true)
 }
 
+/// A qualified home release with no suitable copy stays monitored. Persist the
+/// deadline on this exact job, independently of metadata freshness and the
+/// short transport-error retry counter. A restart cannot reset the interval.
+fn wait_for_movie_copy(conn: &Connection, job: &engine::Job, message: &str) -> Result<(), String> {
+    let next = now_secs() + 86_400.0;
+    conn.execute("UPDATE acquisition_job SET state='waiting',progress=0,message=?,updated=?,
+        unit=json_set(unit,'$._nextMovieSearch',?)
+        WHERE id=? AND state='searching' AND detached=0 AND client_id IS NULL AND json_valid(unit)",
+        params![message,crate::acquisition::now(),next,job.id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn wake_due_movies(conn: &Connection) -> Result<(), String> {
+    let now = now_secs();
+    let mut q = conn.prepare("SELECT j.id FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
+        WHERE j.detached=0 AND j.client_id IS NULL AND j.state='waiting' AND c.kind='movie'
+          AND CASE WHEN json_valid(j.unit) THEN json_extract(j.unit,'$._nextMovieSearch')<=? ELSE 0 END
+        ORDER BY j.updated,j.id LIMIT 32").map_err(|e|e.to_string())?;
+    let ids=q.query_map([now],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?
+        .collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+    drop(q);
+    let mut claimed=0;
+    for job in ids {
+        if !crate::release_dates::eligible_now(conn,job)? { continue; }
+        let changed=conn.execute("UPDATE acquisition_job SET state='retrying',message='Scheduled movie search is due.',updated=?
+            WHERE id=? AND detached=0 AND client_id IS NULL AND state='waiting'
+              AND json_extract(unit,'$._nextMovieSearch')<=?",params![crate::acquisition::now(),job,now]).map_err(|e|e.to_string())?;
+        claimed+=changed;
+        if claimed>=5 {break;}
+    }
+    Ok(())
+}
+
 fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, String> {
     if config
         .get("indexer_connector")
@@ -1701,6 +1735,16 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         state: Some("searching"), progress: Some(0.0),
         message: Some("Searching connected indexers"), ..Default::default()
     })? { return Ok(None); }
+    if item["kind"] == "movie" && !crate::release_dates::eligible_now(conn, job.id)? {
+        let status = crate::release_dates::evaluate_job(conn, job.catalog_id, &job.unit_key, &job.unit, &today);
+        let (state, message) = if status.blocked() {
+            ("unreleased", status.message())
+        } else { ("paused", "Search is no longer eligible.".to_owned()) };
+        conn.execute("UPDATE acquisition_job SET state=?,message=?,updated=?
+            WHERE id=? AND detached=0 AND state='searching' AND client_id IS NULL",
+            params![state,message,crate::acquisition::now(),job.id]).map_err(|e|e.to_string())?;
+        return Ok(None);
+    }
     let response = engine_clients::search_releases_with(Some(conn), config, &item, &job.unit);
     crate::analytics::record(conn, "search");
     // The HTTP call does not hold a writer lock: cancellation, approval and
@@ -1956,6 +2000,12 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
             )?;
             return Ok(Some(format!("missing download client for job {}", job.id)));
         }
+        if item["kind"] == "movie" && job.unit["manual"] != true {
+            let reason = if saw_candidate { rejected_release_message(&rejection_reasons) }
+                else { "No eligible copy yet. Monitoring continues.".to_string() };
+            wait_for_movie_copy(conn, &job, &reason)?;
+            return Ok(Some(format!("movie search scheduled for the next day on job {}",job.id)));
+        }
         if saw_candidate {
             let message = rejected_release_message(&rejection_reasons);
             set_job(conn, job.id, "waiting", 0.0, &message)?;
@@ -1987,7 +2037,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
     if skip_local_episode(conn, &job)? {
         return Ok(Some(format!("skipped local episode for job {}", job.id)));
     }
-    engine::transition(
+    if !engine::transition(
         conn,
         job.id,
         JobChange {
@@ -1996,7 +2046,7 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
             message: Some("Sending the selected release"),
             ..Default::default()
         },
-    )?;
+    )? { return Ok(None); }
     // Per-indexer seed goals override the global download controls for the
     // chosen release (0 keeps the global/client default).
     if let Some(indexer) = release
@@ -2012,6 +2062,18 @@ fn search_submit(conn: &Connection, config: &Value) -> Result<Option<String>, St
         if hours > 0 && hours <= 87_600 {
             submit_controls["seedTime"] = json!(hours);
         }
+    }
+    // Approvals and release metadata may change after searching or while
+    // choosing a release. Claim the exact generation before client dispatch.
+    if item["kind"] == "movie" && !crate::release_dates::eligible_now(conn, job.id)? {
+        let status = crate::release_dates::evaluate_job(conn, job.catalog_id, &job.unit_key, &job.unit, &crate::calendar::today_utc());
+        let (state, reason) = if status.blocked() {
+            ("unreleased", status.message())
+        } else { ("paused", String::from("Submission is no longer eligible.")) };
+        conn.execute("UPDATE acquisition_job SET state=?,message=?,selected_release=NULL,updated=?
+            WHERE id=? AND detached=0 AND state='submitting' AND client_id IS NULL AND selected_release=?",
+            params![state,reason,crate::acquisition::now(),job.id,release_id]).map_err(|e|e.to_string())?;
+        return Ok(None);
     }
     match engine_clients::submit_with_controls(config, &release, job.id, &submit_controls) {
         Ok(client) => {
@@ -2096,7 +2158,7 @@ fn wanted(conn: &Connection) -> Result<usize, String> {
         return Ok(0);
     };
     conn.execute("INSERT INTO engine_setting(key,value) VALUES('wanted-last-check',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[now.to_string()]).map_err(|e|e.to_string())?;
-    conn.execute("UPDATE acquisition_job SET state='retrying',message='Automatic wanted search is due.',updated=? WHERE id IN (SELECT id FROM acquisition_job WHERE detached=0 AND client_id IS NULL AND state='waiting' ORDER BY updated LIMIT 5)",[now]).map_err(|e|e.to_string())
+    conn.execute("UPDATE acquisition_job SET state='retrying',message='Automatic wanted search is due.',updated=? WHERE id IN (SELECT id FROM acquisition_job WHERE detached=0 AND client_id IS NULL AND state='waiting' AND CASE WHEN json_valid(unit) THEN json_extract(unit,'$._nextMovieSearch') IS NULL ELSE 0 END ORDER BY updated LIMIT 5)",[now]).map_err(|e|e.to_string())
 }
 
 /// Expand queued TV/anime title jobs into per-episode jobs using the stored
@@ -2366,35 +2428,31 @@ fn refresh_movie_release_dates(
     }
     let mut stmt = conn
         .prepare(
-            "SELECT DISTINCT c.id, c.metadata FROM catalog c
+            "SELECT DISTINCT c.id, c.metadata, CAST(c.provider_id AS TEXT) FROM catalog c
              JOIN acquisition_job j ON j.catalog_id=c.id
              WHERE c.kind='movie' AND c.provider='tmdb' AND j.detached=0
-               AND j.state IN ('unreleased','queued','retrying','waiting')
-             ORDER BY CASE WHEN json_valid(c.metadata) THEN COALESCE(json_extract(c.metadata,'$.releaseDatesCheckedAt'),0) ELSE 0 END,c.id LIMIT 40",
+               AND (j.state IN ('unreleased','queued','retrying','waiting') OR (j.state='available'
+                    AND EXISTS(SELECT 1 FROM acquisition_upgrade_check u WHERE u.job_id=j.id)))
+             ORDER BY CASE WHEN json_valid(c.metadata) THEN COALESCE(json_extract(c.metadata,'$.releaseDatesRetryAt'),
+                json_extract(c.metadata,'$.releaseDatesCheckedAt') + 86400, 0) ELSE 0 END,c.id LIMIT 80",
         )
         .map_err(|e| e.to_string())?;
     let rows: Vec<(i64, Value)> = stmt
         .query_map([], |row| {
             let id: i64 = row.get(0)?;
             let raw: String = row.get(1)?;
-            Ok((id, serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}))))
+            let mut item = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
+            crate::movie_availability::bind_movie(&mut item, &row.get::<_, String>(2)?);
+            Ok((id, item))
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
         .collect();
-    let fresh_cutoff = now_secs() - 86400.0;
+    let now = now_secs() as i64;
+    let (_, country) = crate::release_dates::policy(conn);
     let candidates: Vec<i64> = rows
         .into_iter()
-        .filter(|(_, meta)| {
-            let checked = meta
-                .get("releaseDatesCheckedAt")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            // Only refetch when never checked or the check is over a day
-            // old: a title TMDB has no dates for is still stamped as checked,
-            // so it is not re-requested every tick.
-            checked <= 0.0 || checked < fresh_cutoff
-        })
+        .filter(|(_, meta)| crate::movie_availability::next_check(meta, &country, now) <= now)
         .map(|(id, _)| id)
         .take(3)
         .collect();
@@ -2410,9 +2468,8 @@ fn refresh_movie_release_dates(
                 fetched += 1;
             }
             Ok(None) | Err(_) => {
-                // Rotate provider failures too; never let the first IDs starve the rest.
-                conn.execute("UPDATE catalog SET metadata=json_set(metadata,'$.releaseDatesCheckedAt',?) WHERE id=? AND json_valid(metadata)",
-                    params![now_secs(),id]).map_err(|e|e.to_string())?;
+                // The hydrator records retry backoff without renewing the old positive timestamp.
+                crate::release_dates::refresh_catalog(conn, id)?;
             }
         }
     }
@@ -2445,6 +2502,7 @@ pub fn tick_with_events(conn: &Connection, config: &Value) -> Result<(String, Ve
     // A transfer that just failed can have become ineligible while in flight.
     if _polled { crate::release_dates::reclassify(conn,&crate::calendar::today_utc())?; }
     let upgrade_message = handle_due_upgrade(conn)?;
+    wake_due_movies(conn)?;
     let search_message = search_submit(conn, config)?;
     let mut notes: Vec<String> = Vec::new();
     for item in [
@@ -2505,13 +2563,13 @@ mod tests {
     fn scanned_episodes_drive_seasons_posters_and_duplicate_prevention() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT);
+            "CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT,title TEXT,metadata TEXT,provider TEXT,provider_id TEXT);
              CREATE TABLE request(id INTEGER PRIMARY KEY,catalog_id INTEGER,owner_id INTEGER);
              INSERT INTO request VALUES(5,2,1);",
         ).unwrap();
         let mut item = json!({"kind":"tv","ref":"tmdb:tv:77","catalogId":2,"seasonList":[
             {"number":1,"episodeCount":13},{"number":2,"episodeCount":18},{"number":3,"episodeCount":9,"airDate":"2099-01-05"}]});
-        conn.execute("INSERT INTO catalog VALUES(2,'tv','Example',?)", [item.to_string()]).unwrap();
+        conn.execute("INSERT INTO catalog VALUES(2,'tv','Example',?,'tmdb','77')", [item.to_string()]).unwrap();
         engine::initialize(&conn).unwrap();
         crate::notifications::initialize(&conn).unwrap();
         let dir = tempfile::tempdir().unwrap();

@@ -103,9 +103,20 @@ pub fn regional_dates(groups: &Value) -> Value {
             let Some(raw) = record.get("release_date").and_then(Value::as_str) else { continue };
             let Some(day) = parse_day(raw.chars().take(10).collect::<String>().as_str()) else { continue };
             let day_text = raw[..10].to_string();
-            // Type 4 includes purchase/rental. Require explicit positive evidence;
-            // provider names, TV broadcasts and arbitrary note substrings don't qualify.
+            // Do not convert an estimated date, order opening or withdrawal into availability.
             let note = record.get("note").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+            let compact: String = note.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            if matches!(kind, 4 | 5) {
+                if ["postpon", "cancel", "withdraw", "delay", "reschedul"].iter().any(|w| compact.contains(w)) {
+                    let family = if kind == 5 { "physical" } else { "digital" };
+                    entry["conflicts"][family] = json!(true);
+                    continue;
+                }
+                if ["preorder", "presale", "estimate", "tentative", "expected", "unconfirmed", "notstreaming", "notavailable", "rumor", "tbc", "tbd"].iter().any(|w| compact.contains(w))
+                    || ["estimated", "preorder", "tentative"].iter().any(|k| record.get(*k) == Some(&Value::Bool(true))) {
+                    continue;
+                }
+            }
             let windows: &[&str] = match kind {
                 5 => &["physical"],
                 4 if matches!(note.as_str(), "streaming" | "svod" | "subscription streaming" | "streaming premiere") => &["streaming"],
@@ -114,7 +125,25 @@ pub fn regional_dates(groups: &Value) -> Value {
             };
             let map = entry.as_object_mut().unwrap();
             for window in windows {
+                let label = match kind {
+                    2 => "Limited theatrical",
+                    3 => "Theatrical release",
+                    4 if *window == "streaming" => "Streaming release",
+                    4 if note == "netflix" => "Digital · Netflix",
+                    4 => "Digital release",
+                    _ => "Physical release",
+                };
+                // Preserve distinct typed events separately from the acquisition date.
+                let event = json!({"type":window,"providerType":kind,"date":day_text,"label":label});
+                if let Some(entries) = map.entry("events").or_insert_with(|| json!([])).as_array_mut()
+                    && entries.len() < 128 && !entries.contains(&event)
+                {
+                    entries.push(event);
+                }
                 let earliest = map.get(*window).and_then(Value::as_str).and_then(parse_day);
+                if kind >= 4 && earliest.is_some_and(|prev| (prev > today_utc()) != (day > today_utc())) {
+                    map.entry("conflicts").or_insert_with(|| json!({}))[*window] = json!(true);
+                }
                 if earliest.is_none_or(|e| day < e) {
                     map.insert((*window).to_string(), json!(day_text));
                 }
@@ -122,6 +151,49 @@ pub fn regional_dates(groups: &Value) -> Value {
         }
     }
     Value::Object(result)
+}
+
+/// Resolve redundant fields from the trusted TMDB movie row, not the other way
+/// round. Never create a release stamp or overwrite a conflicting identity.
+pub(crate) fn bind_movie(item: &mut Value, provider_id: &str) {
+    let Some(fields) = item.as_object_mut() else { return };
+    if provider_id.is_empty()
+        || fields.get("releaseDatesProviderId").and_then(Value::as_str) != Some(provider_id)
+    {
+        fields.remove("releaseDatesProviderId");
+        return;
+    }
+    fields.entry("provider").or_insert_with(|| json!("tmdb"));
+    fields.entry("providerId").or_insert_with(|| json!(provider_id));
+}
+
+/// A stamp is valid only for the provider identity that returned the dates.
+pub fn identity_verified(item: &Value) -> bool {
+    let Some(id) = item["releaseDatesProviderId"].as_str() else { return false };
+    let matches_id = |v: &Value| v.as_str() == Some(id)
+        || v.as_u64().is_some_and(|value| value.to_string() == id);
+    item["provider"] == "tmdb" && id.parse::<u64>().is_ok_and(|v| v > 0 && v.to_string() == id)
+        && matches_id(&item["providerId"])
+        && item.get("kind").is_none_or(|v| v == "movie")
+        && item.get("ref").is_none_or(|v| v == &format!("tmdb:movie:{id}"))
+        && ["tmdbId", "tmdb_id"].iter().all(|&key| item.get(key).is_none_or(|v| v.is_null() || matches_id(v)))
+}
+
+/// Refresh schedules are separate from positive evidence. A network failure
+/// sets a retry deadline, never a successful release timestamp.
+pub fn next_check(item: &Value, country: &str, now: i64) -> i64 {
+    if item["releaseDatesRefreshFailed"] == true {
+        return item["releaseDatesRetryAt"].as_i64().filter(|v| *v <= now + 86_400).unwrap_or(now);
+    }
+    let checked = item["releaseDatesCheckedAt"].as_f64().unwrap_or_default() as i64;
+    if checked <= 0 || checked > now || !identity_verified(item) { return now; }
+    let mut next = checked.saturating_add(86_400);
+    if let Some((date, _)) = crate::release_dates::home_release(item, country)
+        && let Some(starts) = parse_day(date).map(|day| day * 86_400).filter(|day| *day > checked)
+    {
+        next = next.min(starts);
+    }
+    next
 }
 
 pub fn waiting(item: &Value, settings: &Value, today: Option<i64>) -> Option<String> {
