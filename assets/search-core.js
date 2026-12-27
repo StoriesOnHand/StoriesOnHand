@@ -121,16 +121,40 @@
 </li>`;
   }
 
-  /** Page card: poster-led tile with hover action. */
+  function overviewMarkup(item) {
+    const overview = [item.description, item.overview].find(value => typeof value === 'string' && value.trim());
+    if (!overview) return '';
+    const text = overview.trim();
+    const excerpt = text.length > 240 ? text.slice(0, 240).replace(/\s+\S*$/, '') + '…' : text;
+    return `<p class="sx-overview">${escape(excerpt)}</p>`;
+  }
+
+  const pageStatus = item => statusOf(item) || {key: 'missing', label: 'Not in library', compact: 'Not in library'};
+  const titleButton = (item, className) => `<button type="button" class="${className}" data-search-action="open">${escape(item.title || 'Untitled')}</button>`;
+
+  /** Full-page comparison list, separate from the compact combobox options. */
+  function comparisonRowMarkup(item) {
+    const status = statusOf(item);
+    return `<li class="soh-result sx-comparison-row" data-result="${Number(item.catalogId) || ''}">
+      ${posterMarkup(item)}
+      <div class="soh-result-copy">${titleButton(item, 'sx-list-title')}<small>${metaLine(item)}</small>${overviewMarkup(item)}
+        <div class="sx-comparison-status">${pill(pageStatus(item))}${!status ? `<button type="button" class="soh-result-request" data-search-request="${Number(item.catalogId)}" aria-label="Request ${escape(item.title || '')}">Request</button>` : ''}</div>
+      </div>
+    </li>`;
+  }
+
+  /** Page card: title and comparison facts remain visible independently of actions. */
   function gridMarkup(item) {
     const status = statusOf(item);
     const requestable = !status && !isUpcoming(item);
     const action = item.inLibrary ? 'Open' : requestable ? 'Request' : status && status.key === 'requested' ? 'Requested' : 'Details';
     return `<article class="soh-tile" data-result="${Number(item.catalogId) || ''}">
-  <span class="soh-tile-poster">${posterMarkup(item)}${status ? `<span class="soh-tile-status">${pill(status, true)}</span>` : ''}</span>
-  <span class="soh-tile-title">${escape(item.title || 'Untitled')}</span>
+  <span class="soh-tile-poster">${posterMarkup(item)}</span>
+  ${titleButton(item, 'soh-tile-title')}
   <span class="soh-tile-meta">${metaLine(item)}</span>
-  <span class="soh-tile-action" role="button" tabindex="0" data-search-action="${item.inLibrary ? 'open' : requestable ? 'request' : 'open'}">${escape(action)}</span>
+  <span class="sx-comparison-status">${pill(pageStatus(item))}</span>
+  ${overviewMarkup(item)}
+  ${requestable ? `<button class="soh-tile-action" type="button" data-search-action="request" aria-label="Request ${escape(item.title || '')}">${escape(action)}</button>` : ''}
 </article>`;
   }
 
@@ -317,7 +341,8 @@
     pill,
     posterMarkup,
     rowMarkup,
-    gridMarkup,
+    comparisonRowMarkup,
+  gridMarkup,
     groups,
     applyFilters,
     facetOptions,
