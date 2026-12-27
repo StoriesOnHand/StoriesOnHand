@@ -1612,24 +1612,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/indexers/aggregate/api", get(crate::indexer_extra_routes::newznab_all))
         .route("/indexers/{identity}/api", get(crate::indexer_extra_routes::newznab_one))
-        .route("/api/v3/system/status", get(crate::arr_v3_routes::system_status))
-        .route("/api/v3/qualityprofile", get(crate::arr_v3_routes::quality_profiles))
-        .route("/api/v3/languageprofile", get(crate::arr_v3_routes::language_profiles))
-        .route("/api/v3/rootfolder", get(crate::arr_v3_routes::root_folders))
-        .route("/api/v3/tag", get(crate::arr_v3_routes::tags))
-        .route("/api/v3/indexer", get(crate::arr_v3_routes::indexers))
-        .route("/api/v3/health", get(crate::arr_v3_routes::health))
-        .route("/api/v3/calendar", get(crate::arr_v3_routes::calendar))
-        .route("/api/v3/movie", get(crate::arr_v3_routes::movies))
-        .route("/api/v3/movie/{identity}", get(crate::arr_v3_routes::movie))
-        .route("/api/v3/series", get(crate::arr_v3_routes::series))
-        .route("/api/v3/series/{identity}", get(crate::arr_v3_routes::series_one))
-        .route("/api/v3/episode", get(crate::arr_v3_routes::episodes))
-        .route("/api/v3/queue", get(crate::arr_v3_routes::queue))
-        .route("/api/v3/history", get(crate::arr_v3_routes::history))
-        .route("/api/v3/importlist/soh", get(crate::arr_v3_routes::import_list))
-        .route("/api/v3/importlist", get(crate::arr_v3_routes::import_list_root))
-        .route("/api/v3/importlist/schema", get(crate::arr_v3_routes::import_list_root))
+        .merge(crate::arr_v3_routes::routes())
         // Live-event feed analogue for Bazarr's library sync (parity row 151).
         .route(
             "/signalr/messages/negotiate",
@@ -2051,7 +2034,7 @@ async fn fallback(State(state): State<Arc<AppState>>, request: Request) -> Respo
         .unwrap_or("")
         .to_string();
     let method = request.method().clone();
-    if path.starts_with("/api") || path.starts_with("/assets") {
+    if is_api_path(&path) || path.starts_with("/assets") {
         return json_error(StatusCode::NOT_FOUND, GENERIC_ERROR);
     }
     if (method == Method::GET || method == Method::HEAD) && state.setup_required() {
@@ -2239,6 +2222,11 @@ pub fn seed_demo_data(db: &Db) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+// Client bases carry API credentials too. Never redirect them as browser pages.
+fn is_api_path(path: &str) -> bool {
+    path.starts_with("/api") || path.starts_with("/sonarr/api/") || path.starts_with("/radarr/api/")
+}
+
 /// Request guard: trusted host, alias redirect, session parse, Origin + CSRF
 /// + JSON body enforcement for mutating requests.
 async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: Next) -> Response {
@@ -2253,7 +2241,7 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
         if !under {
             if matches!(*request.method(), Method::GET | Method::HEAD)
-                && !original_path.starts_with("/api")
+                && !is_api_path(&original_path)
                 && original_path != "/health"
             {
                 let target = format!(
@@ -2305,7 +2293,7 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
         && state.config.alias_hostnames().contains(&host)
     {
         let path = request.uri().path();
-        if !path.starts_with("/api") && path != "/health" {
+        if !is_api_path(path) && path != "/health" {
             let query = request
                 .uri()
                 .query()
@@ -2405,7 +2393,8 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
     if let Some(token) = presented_key {
         let db = state.db.clone();
         let verified = tokio::task::spawn_blocking(move || {
-            let conn = db.read().map_err(|_| ())?;
+            // Verification also writes the key usage timestamp.
+            let conn = db.lock_writer().map_err(|_| ())?;
             soh_core::api_keys::verify(&conn, &token).map_err(|_| ())
         })
         .await;
@@ -2418,7 +2407,8 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
                     data,
                     invalid_cookie: false,
                 };
-                api_key_scope = Some(key.scope);
+                api_key_scope = Some(key.scope.clone());
+                request.extensions_mut().insert(key);
             }
             Ok(Ok(None)) => return json_error(StatusCode::UNAUTHORIZED, "Invalid API key."),
             _ => return json_error(StatusCode::INTERNAL_SERVER_ERROR, GENERIC_ERROR),
@@ -2549,12 +2539,12 @@ async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: N
     };
 
     // Browser clients cache API responses poorly; never let them.
-    if req_path.starts_with("/api") {
+    if is_api_path(&req_path) {
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
-    if ctx.invalid_cookie && req_path.starts_with("/api") {
+    if ctx.invalid_cookie && is_api_path(&req_path) {
         let cookie = clear_cookie_header(&state);
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }

@@ -5,156 +5,130 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Extension, Json, Router};
 use serde_json::json;
 
 use crate::app::AppState;
 
-fn key_from(headers: &HeaderMap, params: &HashMap<String, String>) -> String {
-    headers
-        .get("x-api-key")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string)
-        .or_else(|| params.get("apikey").cloned())
-        .unwrap_or_default()
+#[derive(Clone, Copy, PartialEq)]
+enum Family {
+    Movies,
+    Episodes,
 }
 
-/// Returns an error response if the request does not carry a valid SOH API key.
-fn authorize(state: &AppState, headers: &HeaderMap, params: &HashMap<String, String>) -> Result<(), Response> {
-    let key = key_from(headers, params);
-    if key.trim().is_empty() {
-        return Err((
+/// Calendar clients append `/api/v3/...` to a configurable server URL. Share
+/// discovery and media handlers, not the rest of the application or its queue.
+pub(crate) fn routes() -> Router<Arc<AppState>> {
+    let common = Router::new()
+        .route("/system/status", get(system_status))
+        .route("/qualityprofile", get(quality_profiles))
+        .route("/languageprofile", get(language_profiles))
+        .route("/rootfolder", get(root_folders))
+        .route("/tag", get(tags))
+        .route("/health", get(health))
+        .route("/calendar", get(calendar));
+    let films = Router::new()
+        .route("/movie", get(movies))
+        .route("/movie/{identity}", get(movie));
+    let shows = Router::new()
+        .route("/series", get(series))
+        .route("/series/{identity}", get(series_one))
+        .route("/episode", get(episodes));
+    let shared = common
+        .clone()
+        .merge(films.clone())
+        .merge(shows.clone())
+        .route("/indexer", get(indexers))
+        .route("/queue", get(queue))
+        .route("/history", get(history))
+        .route("/importlist/soh", get(import_list))
+        .route("/importlist", get(import_list_root))
+        .route("/importlist/schema", get(import_list_root));
+    Router::new()
+        .nest("/api/v3", shared)
+        .nest(
+            "/radarr/api/v3",
+            common.clone().merge(films).layer(Extension(Family::Movies)),
+        )
+        .nest(
+            "/sonarr/api/v3",
+            common.merge(shows).layer(Extension(Family::Episodes)),
+        )
+        .route_layer(middleware::from_fn(require_key))
+}
+
+/// Only the outer guard can supply a verified key. A signed-in browser, local
+/// bypass or demo user is not a v3 client. Don't parse credentials or update
+/// key usage a second time in individual routes.
+async fn require_key(request: Request, next: Next) -> Response {
+    if request
+        .extensions()
+        .get::<soh_core::api_keys::VerifiedKey>()
+        .is_none()
+    {
+        return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"message": "API key required.", "error": "Unauthorized"})),
         )
-            .into_response());
+            .into_response();
     }
-    let authorized = state
-        .db
-        .read()
-        .ok()
-        .and_then(|conn| soh_core::api_keys::verify(&conn, key.trim()).ok().flatten())
-        .is_some();
-    if authorized {
-        return Ok(());
-    }
-    // Also accept an enabled in-app indexer's API key so Sonarr/Radarr can
-    // use the same credential they use for news feeds. Checked asynchronously
-    // by callers when needed.
-    Err((
-        StatusCode::UNAUTHORIZED,
-        Json(json!({"message": "Invalid API key.", "error": "Unauthorized"})),
-    )
-        .into_response())
+    next.run(request).await
 }
 
-pub async fn system_status(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn system_status() -> Response {
     Json(soh_core::arr_v3::system_status()).into_response()
 }
 
-pub async fn quality_profiles(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn quality_profiles(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::quality_profiles(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn language_profiles(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn language_profiles() -> Response {
     Json(soh_core::arr_v3::language_profiles()).into_response()
 }
 
-pub async fn root_folders(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn root_folders(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::root_folders(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn tags(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn tags(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::tags(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn indexers(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn indexers(State(state): State<Arc<AppState>>) -> Response {
     let raw = state.connections.lock().await.raw_native_indexer_list();
     Json(soh_core::arr_v3::indexers_from(&raw)).into_response()
 }
 
-pub async fn health(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn health(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::health(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn movies(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn movies(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::movies(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn movie(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<i64>,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn movie(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Response {
     let Ok(conn) = state.db.read() else {
         return internal();
     };
@@ -164,27 +138,14 @@ pub async fn movie(
     }
 }
 
-pub async fn series(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn series(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::series(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn series_one(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<i64>,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn series_one(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Response {
     let Ok(conn) = state.db.read() else {
         return internal();
     };
@@ -194,13 +155,23 @@ pub async fn series_one(
     }
 }
 
-pub async fn calendar(
+async fn calendar(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    client: Option<Extension<Family>>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = authorize(&state, &headers, &params) {
-        return response;
+    let selected = match params.get("type").map(String::as_str) {
+        Some("sonarr" | "tv") => Some(Family::Episodes),
+        Some("radarr" | "movie") => Some(Family::Movies),
+        _ => None,
+    };
+    let family = client.map(|Extension(family)| family);
+    if family.is_some() && params.contains_key("type") && selected != family {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"message": "Calendar type does not match the client URL.", "error": "BadRequest"})),
+        )
+            .into_response();
     }
     let start = params
         .get("start")
@@ -225,13 +196,14 @@ pub async fn calendar(
     let include_series = params.get("includeSeries").map(|value| matches!(value.as_str(), "true" | "1" | "yes")).unwrap_or(false);
     match state.db.read() {
         Ok(conn) => {
-            // The shared endpoint stays mixed unless a client selects a media family.
             let mut calendar = soh_core::arr_v3::calendar(&conn, &start, &end, unmonitored, include_series);
             if let Some(rows) = calendar.as_array_mut() {
-                match params.get("type").map(String::as_str) {
-                    Some("sonarr" | "tv") => rows.retain(|row| row.get("seriesId").is_some()),
-                    Some("radarr" | "movie") => rows.retain(|row| row.get("calendarReleaseType").is_some()),
-                    _ => {}
+                match family.or(selected) {
+                    Some(Family::Episodes) => rows.retain(|row| row.get("seriesId").is_some()),
+                    Some(Family::Movies) => {
+                        rows.retain(|row| row.get("calendarReleaseType").is_some())
+                    }
+                    None => {}
                 }
             }
             Json(calendar).into_response()
@@ -240,14 +212,10 @@ pub async fn calendar(
     }
 }
 
-pub async fn episodes(
+async fn episodes(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = authorize(&state, &headers, &params) {
-        return response;
-    }
     let series_id = params.get("seriesId").and_then(|value| value.parse::<i64>().ok());
     let season = params.get("seasonNumber").and_then(|value| value.parse::<i64>().ok());
     match state.db.read() {
@@ -256,40 +224,24 @@ pub async fn episodes(
     }
 }
 
-pub async fn queue(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn queue(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::queue(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn history(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn history(State(state): State<Arc<AppState>>) -> Response {
     match state.db.read() {
         Ok(conn) => Json(soh_core::arr_v3::history(&conn)).into_response(),
         Err(_) => internal(),
     }
 }
 
-pub async fn import_list(
+async fn import_list(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if let Err(response) = authorize(&state, &headers, &params) {
-        return response;
-    }
     let kind = match params.get("kind").map(String::as_str).unwrap_or("movie") {
         "tv" | "series" => "tv",
         _ => "movie",
@@ -300,13 +252,7 @@ pub async fn import_list(
     }
 }
 
-pub async fn import_list_root(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(response) = authorize(&state, &headers, &HashMap::new()) {
-        return response;
-    }
+async fn import_list_root() -> Response {
     Json(json!({
         "name": "Stories on Hand",
         "url": "/api/v3/importlist/soh",

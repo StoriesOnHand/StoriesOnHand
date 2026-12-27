@@ -34,6 +34,44 @@ curl "https://your-host/api/v1/library?apikey=soh_…"
   object body, like session writes, but no CSRF token or `Origin` header.
 - `lastUsed` is updated on every authenticated call.
 
+## Calendar clients (`/api/v3`)
+
+Choose the **server URL** in the client, not a query parameter on the server
+URL. For an installation at `https://your-host/soh`, use:
+
+| Calendar | Server URL | Request the client sends |
+|---|---|---|
+| Movies (Radarr) | `https://your-host/soh/radarr` | `GET /soh/radarr/api/v3/calendar` |
+| TV and anime episodes (Sonarr) | `https://your-host/soh/sonarr` | `GET /soh/sonarr/api/v3/calendar` |
+| Both | `https://your-host/soh` | `GET /soh/api/v3/calendar` |
+
+Omit `/soh` for a root installation. If the client has a separate URL Base
+field, put the path there once and leave the host field free of paths. Use
+a read key, preferably in `X-Api-Key`. The client can append its usual
+`?start=2026-12-01&end=2027-01-31`, `includeSeries=true` or `unmonitored=true`
+without adding `type`. The key name and user agent do not select a feed.
+
+The shared calendar also accepts `type=movie` or `radarr` and `type=tv` or
+`sonarr`. On a family URL, a conflicting or unknown `type` returns 400.
+Only monitored entries appear by default. Without a stored movie monitoring
+policy, a requested movie defaults to monitored; switching URLs does not
+change that policy. `unmonitored=true` adds unmonitored entries in the same
+family. `includeSeries=true` expands series details for episodes.
+
+`episode?seriesId=…` uses the same episode titles and air dates as the
+calendar. A numbered episode without a known air date still appears in the
+episode list with an empty date. It stays off the calendar rather than
+borrowing the series premiere date.
+
+These are read-only calendar bases, not full replacement server URLs. Both
+provide `system/status`, `health`, `qualityprofile`, `languageprofile`,
+`rootfolder` and `tag` under `api/v3`. The movie base also serves `movie`
+and `movie/{id}`; the episode base serves `series`, `series/{id}` and
+`episode`. They support `?apikey=` too, but URLs can be logged. Use the
+shared base for queues, history and other APIs. A client that cannot retain a
+base path or send `type` cannot select a single family. Requests outside the
+configured SOH mount return 404 rather than redirecting an API key.
+
 ## Endpoints
 
 | Method | Path | Session equivalent | Purpose |
