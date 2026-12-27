@@ -597,6 +597,40 @@ async fn sparse_episode_metadata_joins_on_number_without_creating_unrequested_ro
 }
 
 #[tokio::test]
+async fn provider_episode_names_survive_blank_fields_and_later_date_enrichment() {
+    let h = harness();
+    let db = rusqlite::Connection::open(h._dir.path().join("gather.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE catalog SET metadata=json_set(metadata,'$.episodes',json(?)) WHERE id=22",
+        [json!([
+            {"season": 1, "number": 1, "name": "Season opener", "airDate": "2026-12-27"},
+            {"season": 1, "number": 2, "title": "  ", "name": "", "airDate": "", "airDateUtc": " "},
+            {"season": 1, "number": 2, "title": "Return", "name": "Other", "airDate": "2026-12-28",
+             "airDateUtc": "2026-12-28T11:30:00Z"}
+        ])
+        .to_string()],
+    )
+    .unwrap();
+    for path in [
+        "/sonarr/api/v3/episode?seriesId=22".to_owned(),
+        calendar_uri("&type=tv"),
+    ] {
+        let (status, body) = get(&h, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let first = rows.iter().find(|row| row["episodeNumber"] == 1).unwrap();
+        assert_eq!(first["title"], "Season opener");
+        assert_eq!(first["airDate"], "2026-12-27");
+        assert_eq!(first["airDateUtc"], "");
+        let next = rows.iter().find(|row| row["episodeNumber"] == 2).unwrap();
+        assert_eq!(next["title"], "Return");
+        assert_eq!(next["airDate"], "2026-12-28");
+        assert_eq!(next["airDateUtc"], "2026-12-28T11:30:00Z");
+    }
+}
+
+#[tokio::test]
 async fn episodes_carry_season_number_raw_and_series_title() {
     let h = harness();
     let (status, body) = get(&h, "/api/v3/episode?seriesId=22").await;

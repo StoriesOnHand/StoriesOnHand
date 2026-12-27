@@ -514,16 +514,18 @@ fn episode_details(metadata: &Value) -> BTreeMap<(i64, i64), EpisodeDetails<'_>>
         ) else {
             continue;
         };
+        // Season providers return `name` and use empty strings for unknown fields.
+        let field = |key: &str| {
+            item.get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+        };
         let details = by_number.entry((season, number)).or_default();
         details.title = details
             .title
-            .or_else(|| item.get("title").and_then(Value::as_str));
-        details.air_date = details
-            .air_date
-            .or_else(|| item.get("airDate").and_then(Value::as_str));
-        details.air_date_utc = details
-            .air_date_utc
-            .or_else(|| item.get("airDateUtc").and_then(Value::as_str));
+            .or_else(|| field("title").or_else(|| field("name")));
+        details.air_date = details.air_date.or_else(|| field("airDate"));
+        details.air_date_utc = details.air_date_utc.or_else(|| field("airDateUtc"));
     }
     by_number
 }
@@ -576,7 +578,7 @@ pub fn calendar(conn: &Connection, start: &str, end: &str, unmonitored: bool, in
             let Some(air_date) = episode.air_date else {
                 continue;
             };
-            if !in_window(&air_date, start, end) {
+            if !in_window(air_date, start, end) {
                 continue;
             }
             out.push(json!({
