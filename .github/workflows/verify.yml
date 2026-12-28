@@ -1,61 +1,115 @@
 name: Verify
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: ['**']
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  boundary:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -q -r requirements-server.txt
+      - run: python -B -m unittest discover -s tests -p 'test_state_*.py' -v
+      - run: python -B scripts/test_publish.py
+        if: always()
   verify:
+    # Standard runners are free for public repositories. Skip private copies.
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the same media tools used by the runtime image
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Redacted secret scan
+        uses: docker://ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+        with:
+          args: git . --log-opts=--all --redact=100 --no-banner --config=.gitleaks.toml
+      - name: Source safety
+        run: python scripts/check_repository.py
+      - name: Test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          ffmpeg -version
-          ffprobe -version
-      - name: Test the locked Rust workspace
-        env:
-          SOH_VERIFY_RENDERER: '1'
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
+            apt_options=(-o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            packages=(ffmpeg tesseract-ocr tesseract-ocr-eng)
+            if ! sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"; then
+              sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" update -qq
+              sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"
+            fi
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Build and check video hub before application tests
+        working-directory: ui
         run: |
-          rustup toolchain install stable --profile minimal
-          cargo +stable test --workspace --locked
-      - name: Validate published Compose defaults and release gates
+          npm ci --ignore-scripts
+          npm run lint
+          npm test
+          npm run build -- --emptyOutDir
+      - name: Release safeguards and Compose contracts
         run: |
-          python3 -B scripts/test_compose.py
-          python3 -B scripts/test_publish.py
-      - name: Build and smoke-test a fresh Compose install
+          docker compose version
+          python -B scripts/test_publish.py
+          python -B -m unittest discover -s tests -p 'test_distribution.py'
+      - name: Offline audiobook browser playback and recovery
+        timeout-minutes: 2
+        run: |
+          export SOH_CHROMIUM_PATH="$(command -v google-chrome)"
+          "$SOH_CHROMIUM_PATH" --version
+          node tests/check_offline_audio.cjs
+      - name: Application and browser behavior
+        run: python -m unittest discover -s tests -q
+      - name: Browser script syntax
+        run: |
+          for script in storiesonhand_web/static/*.js; do
+            node --check "$script"
+          done
+      - name: Known dependency vulnerabilities
+        run: |
+          python -m pip install --disable-pip-version-check -q pip-audit==2.10.1
+          python -m pip_audit --strict -r requirements-server.txt --progress-spinner off
+      - name: Build and exercise the reviewed image in isolated volumes
         env:
           COMPOSE_PROJECT_NAME: soh-ci
         run: |
-          # Test the source under review, not the previous release on GHCR.
-          docker build -t soh-ci:candidate .
-          docker compose -f compose.yaml -f - up --detach --wait --wait-timeout 120 <<'YAML'
+          docker build --build-arg APP_REVISION="$GITHUB_SHA" -t soh-ci:candidate .
+          docker compose -f compose.starter.yaml -f - up -d --wait --wait-timeout 120 <<'YAML'
           services:
             storiesonhand:
               image: soh-ci:candidate
               pull_policy: never
           YAML
-          curl --fail --silent --show-error http://127.0.0.1:18187/health | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("ok") is not True)'
-          curl --fail --silent --show-error http://127.0.0.1:18187/api/v1/openapi.json | cmp - docs/openapi.json
-          curl --fail --silent --show-error http://127.0.0.1:18187/assets/app.js | cmp - assets/app.js
-          for file in compose.yaml compose.starter.yaml; do
-            curl --fail --silent --show-error "http://127.0.0.1:18187/$file" | cmp - "assets/$file"
-          done
-      - name: Remove the CI installation
+          curl -fsS http://127.0.0.1:18187/health | python -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["setupRequired"]'
+          docker compose -f compose.starter.yaml exec -T storiesonhand test -s /app/storiesonhand_web/static/hub/index.html
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 soh-ci:candidate python -B -m unittest discover -s tests -p test_video_hub.py
+      - name: Remove only this runner's synthetic installation
         if: always()
         env:
           COMPOSE_PROJECT_NAME: soh-ci
-        run: docker compose down --volumes
+        run: docker compose -f compose.starter.yaml down --volumes

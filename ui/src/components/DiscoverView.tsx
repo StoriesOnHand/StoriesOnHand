@@ -232,7 +232,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   Featured
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-on-surface/90 font-mono backdrop-blur-md">
-                  {KIND_SINGULAR[spotlight.kind]} · {spotlight.year} · {spotlight.rating} · {spotlight.runtime}
+                  {[KIND_SINGULAR[spotlight.kind], spotlight.year, spotlight.rating, spotlight.runtime].filter(Boolean).join(' · ')}
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-tertiary font-mono inline-flex items-center gap-1 backdrop-blur-md">
                   <Star className="w-3 h-3 fill-tertiary text-tertiary" />
@@ -248,6 +248,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               </h1>
 
               <p className="text-sm sm:text-base text-on-surface/90 max-w-xl leading-relaxed line-clamp-3 drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
+                {spotlight.releaseNote && <span className="block font-medium">{spotlight.releaseNote}</span>}
                 {spotlight.synopsis}
               </p>
 
@@ -266,7 +267,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   </span>
                 )}
                 <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-primary/90 backdrop-blur-sm">
-                  {spotlight.formatCodec} · {spotlight.fileSize}
+                  {[spotlight.formatCodec, spotlight.fileSize].filter(Boolean).join(' · ')}
                 </span>
               </div>
 
@@ -515,7 +516,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   Built-in Release Search
                 </h3>
                 <p className="text-xs text-on-surface-variant">
-                  Live results across enabled Usenet & Torrent indexers
+                  Release choices for your active requests
                 </p>
               </div>
               <div className="relative w-full sm:w-56">
@@ -607,7 +608,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
             {transfers.length === 0 ? (
               <div className="text-xs text-on-surface-variant py-4 text-center">
-                All queues clear.
+                No active transfers in the loaded requests.
               </div>
             ) : (
               <div className="space-y-3">
@@ -616,7 +617,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-on-surface truncate">{tr.title}</span>
                       <span className="font-mono text-primary shrink-0 ml-2">
-                        {tr.progress}% · {tr.eta}
+                        {tr.progress == null ? "Downloading" : `${tr.progress}%`} · {tr.eta}
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-surface-container-highest/90 overflow-hidden">
@@ -626,7 +627,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                             ? 'progress-shimmer-tertiary'
                             : 'progress-shimmer'
                         }`}
-                        style={{ width: `${tr.progress}%` }}
+                        style={{ width: `${tr.progress ?? 0}%` }}
                       />
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-variant">

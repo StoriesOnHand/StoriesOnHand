@@ -70,14 +70,16 @@ class Policy(unittest.TestCase):
             self.assertFalse(any(len(c.args) > 1 for c in api.call_args_list))
             resolve.side_effect = None
             release = dict(id=42, tag_name='v0.7.0', target_commitish=SHA, draft=False,
-                           prerelease=False, html_url='test', body=digest)
+                           prerelease=True, html_url='test', body=digest)
             api.side_effect = [build, {"jobs": [job]}, release, {'object': {'sha': SHA}}, release]
             promote()
             payload = api.call_args_list[-3].args[1]
             self.assertEqual(payload['target_commitish'], SHA)
-            self.assertFalse(payload['prerelease'])
+            self.assertTrue(payload['prerelease'])
+            self.assertEqual(payload['make_latest'], 'false')
             self.assertIn(digest, payload['body'])
-            self.assertIn(p.IMAGE + ':latest', run.call_args.args[0])
+            self.assertNotIn(p.IMAGE + ':latest', run.call_args.args[0])
+            self.assertIn(p.IMAGE + ':v0.7.0', run.call_args.args[0])
             self.assertIn(p.IMAGE + '@' + digest, run.call_args.args[0])
 
     def test_platforms(self):

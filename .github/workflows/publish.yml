@@ -68,7 +68,7 @@ jobs:
           test -z "$(git status --porcelain -uall)"
           docker buildx create --driver docker-container --use
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
-            --build-arg APP_VERSION="$VERSION" --build-arg GIT_REVISION="$GITHUB_SHA" \
+            --build-arg APP_VERSION="$VERSION" --build-arg APP_REVISION="$GITHUB_SHA" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
@@ -94,7 +94,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref_protected &&
       github.repository == 'StoriesOnHand/StoriesOnHand' && github.ref == 'refs/heads/main'
     concurrency:
-      group: storiesonhand-ghcr-latest
+      group: storiesonhand-ghcr-numbered
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10

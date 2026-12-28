@@ -1,0 +1,457 @@
+{
+  "channel": "latest",
+  "releases": [
+    {
+      "version": "0.7.0-beta.6",
+      "date": "2026-12-05",
+      "severity": "normal",
+      "changes": [
+        "Install from a one-service Compose starter. Docker manages private storage and you only supply a downloads folder and a library folder if you need them.",
+        "Existing installs can keep their original Compose file, mounts and settings. The website offers the simpler starter for fresh installs."
+      ]
+    },
+    {
+      "version": "0.7.0-beta.5",
+      "date": "2026-12-05",
+      "severity": "normal",
+      "changes": [
+        "Preview and import Sonarr or Radarr naming, list exclusions, and quality profiles without changing defaults. Undo leaves later edits and assigned profiles in place.",
+        "Explain which version ranks first and why other releases rank lower or cannot be selected.",
+        "Separate temporary download-client outages from confirmed missing jobs, preserve known progress, and show individual episode and chapter activity."
+      ]
+    },
+    {
+      "version": "0.7.0-beta.4",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Check the current video copy for future upgrades. Missing older retained copies no longer block the check, and hardlinks don't need space for a duplicate file.",
+        "Review and transfer verified multipart Audiobookshelf positions without overwriting local progress. EPUB batch reviews explain when a source location won't transfer.",
+        "Recognize existing subtitle sidecars with uppercase or reordered flags before searching for another copy.",
+        "Recheck media-server rating settings before applying a reviewed change. Optional Seerr policy imports can carry over reported lifetime quota usage."
+      ]
+    },
+    {
+      "version": "0.7.0-beta.3",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Wait for SABnzbd to finish repair and unpacking and for qBittorrent to finish checking or moving the files before import.",
+        "Keep the selected release when the download client cannot check its queue. Incomplete submission replies remain available for review without automatically starting a duplicate.",
+        "Only import the exact Suwayomi chapter confirmed by the connector.",
+        "Document download recovery and rollback, with restart and import tests across all nine media categories."
+      ]
+    },
+    {
+      "version": "0.7.0-beta.2",
+      "date": "2026-12-03",
+      "severity": "normal",
+      "changes": [
+        "Save verified multipart audiobooks for offline playback in this browser. Sync listening positions after reconnecting and review conflicts without losing offline progress.",
+        "Preview reading transfers before importing. Exact EPUB editions can be matched by file content, and Kavita JSON lists use a known series start year to distinguish same-named runs.",
+        "Export embedded text subtitles. Optionally translate subtitle text, transcribe a short audio clip, or convert supported Blu-ray subtitle images in a short window to SRT without changing the video.",
+        "Recognize more explicit multi-episode release names, including repeated season markers and x-style ranges."
+      ]
+    },
+    {
+      "version": "0.7.0-beta.1",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Read EPUBs with embedded illustrations, chapter titles, lists, and private bookmarks and notes.",
+        "Open matched PDFs and CBZ comics in the browser. CBZ supports single-page and vertical reading.",
+        "Apply the same shared-folder and content checks to each reader and media endpoint.",
+        "Set subtitle languages per folder and preview alternate subtitles without replacing the original. Review Audiobookshelf metadata changes and copy your own listening position.",
+        "Review release history and block exact releases without hiding titles. Match an unmatched staging file to a Wanted item and preview its library name before copying.",
+        "Review Seerr account matches, including Emby, and import available watchlists and optional manual title blocks. Existing permissions are unchanged.",
+        "Transfer an EPUB position between Stories on Hand installations with the exact same file. Existing progress is kept."
+      ]
+    },
+    {
+      "version": "0.6.0-beta.4",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Preview and queue large folder moves with copy verification, playback checks, and restart recovery.",
+        "Preview and confirm one matched import batch at a time without removing staging files or overwriting existing media.",
+        "See likely duplicate titles and editions by provider ID or ISBN without changing your library."
+      ]
+    },
+    {
+      "version": "0.6.0-beta.3",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Give members access to selected reading folders or individual titles, even when they did not request the title themselves.",
+        "Keep age and category limits in force in the built-in reader, downloads, and compatible phone readers.",
+        "Sign out a member's linked phone readers when their reading access is revoked."
+      ]
+    },
+    {
+      "version": "0.6.0-beta.2",
+      "date": "2026-12-02",
+      "severity": "normal",
+      "changes": [
+        "Browse more titles at a glance with a shorter featured panel and a clearer glass layout.",
+        "Use a roomier phone header and More menu, with clearer request actions and individual episode progress.",
+        "Read EPUBs full screen with adjustable text size, paper and night themes, and chapter navigation."
+      ]
+    },
+    {
+      "version": "0.6.0-beta.1",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Review audience ages for video and reading titles separately from official ratings and maturity labels.",
+        "Preview and send a missing official rating to an exactly matched Plex title, or export a Jellyfin metadata preview.",
+        "Preview and tighten saved video rating limits for linked Jellyfin and Emby users. Nothing is sent automatically."
+      ]
+    },
+    {
+      "version": "0.5.0-beta.1",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Read matched DRM-free EPUBs in Stories on Hand and resume the same edition on another signed-in device.",
+        "Connect compatible phone reading apps to a private EPUB catalog via OPDS. Device credentials expire and can be revoked.",
+        "Keep existing Kavita and Grimmory connections as optional fallbacks while the built-in reader gains more formats and features."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.18",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Read Ready, Requested and other status labels below the cover, with higher contrast and clearer progress text.",
+        "Choose Standard or Compact cards to fit more titles on screen. The choice is saved in your browser."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.17",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Show TMDB genre, origin, production, and language separately instead of treating multilingual films as a single regional category.",
+        "Route new imports to approved library folders using explicit catalog tags.",
+        "Choose individual collection titles, seasons, or episodes without selecting the full collection or series by default."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.16",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Move verified movie and episode files between approved storage volumes, including matching sidecars.",
+        "Verify transfers before removing any original files and recover interrupted transfers without overwriting existing media.",
+        "Review and revoke pending member invites or reset codes without showing the original codes again.",
+        "Optionally convert verified MP3 or FLAC audiobook imports into a chaptered M4B while keeping the original files."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.15",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Find previously available subtitles again when their external files disappear, while keeping confirmed embedded tracks.",
+        "Keep external subtitles that arrive during a provider download, even when they use a different format.",
+        "Reduce repeat provider calls for titles that keep returning no results.",
+        "Show a clear empty state for unmatched chapter titles without hiding reading-source outages.",
+        "Show when some or all Prowlarr release feeds are unavailable, without interrupting scheduled title searches."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.14",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Invite members to use a local sign-in and generate one-time password reset codes.",
+        "Update delegated permissions for several members in one change.",
+        "Review supported titles from Mihon and Suwayomi backups and add them to reading shelves."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.13",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Move verified video titles and matching sidecars between approved folders on the same filesystem.",
+        "Browse a separate read-only staging mount for interactive imports from Wanted.",
+        "Sync Hardcover lists into ebook requests and try known alternate titles when opening chapters.",
+        "Preview corrected timing for an existing SRT and download a corrected copy.",
+        "Save personal Explore language and streaming-country defaults."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.12",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "When a reading folder denies access, library matching refreshes accessible folders and keeps the last known entries for the restricted paths. Diagnostics explains what to check."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.11",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Extended the glass design to library collections, activity, connection settings, diagnostics and app dialogs.",
+        "Preview library moves with file counts, size, conflicts and destination space before changing any folders.",
+        "Request multiple movie cuts at the same quality with independent searches, progress and Plex-compatible edition names."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.10",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Smoked-glass navigation and request panels on desktop and mobile. The live queue shows individual download progress.",
+        "Settings now puts library import mode, configured service count and recycle-bin retention at the top for administrators."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.9",
+      "date": "2026-12-01",
+      "severity": "normal",
+      "changes": [
+        "Requests now show a separate labeled progress bar and time estimate for every active transfer, including individual episodes, chapters and season packs."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.8",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Active requests show a progress bar, percentage and the remaining download time reported by SABnzbd or qBittorrent. Stale or unavailable estimates are omitted."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.7",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Choose per-profile handling for PROPER and REPACK video releases, including monitored corrections after the quality cutoff.",
+        "Set rolling request limits by category and member, from 1 to 365 days. Member overrides can return to the server default.",
+        "Skip and restore individual subtitle matches and review text cleanup or wrapping before saving.",
+        "Organize reading titles on private shelves and preview a portable shelf file before import."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.6",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Administrators can set recycle-bin retention from immediate deletion to 30 days, restore retained files, request titles for a member, and configure separate 4K approval and pending limits.",
+        "TV imports recognize a single file covering several episodes. Emby and Jellyfin folder matching handles larger inventories faster. Verified copies read the source once and verify the destination.",
+        "Reading libraries support read-only Calibre inventory and chapter-range requests. MangaDex imports validate the complete page list before marking a chapter ready.",
+        "Movie searches can wait for a regional release and individual download protocols can wait for newly posted releases to age. Subtitle settings support title-specific languages, audio-language preferences and a two-point timing preview.",
+        "Choose individual TV and anime episodes to monitor. Administrators can preview bulk video-folder quality profile changes and optionally publish new movie or episode NFO metadata beside newly imported videos.",
+        "Existing Suwayomi series can be reviewed for a switch to a supported built-in publisher. The switch keeps existing request history and protects previously listed chapters."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.5",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Settings now opens to a grouped overview with collapsible mobile sections, grouped navigation and consistent forms, switches and panels across settings pages.",
+        "Subtitle preferences include a searchable checkbox box with the full OpenSubtitles language catalog, selected-language chips and exact regional codes. The catalog has a complete offline fallback and bounded cached refresh. Existing ISO language tags and subtitle sidecars are recognized without guessing regional variants.",
+        "Restored the missing Subtitles group in Connections, including OpenSubtitles and SubDL. The OpenSubtitles editor links directly to API-key registration. Existing saved preferences, credentials, media and permissions are preserved."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.4",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Administrators can choose the media types shown to everyone during setup or under Instance & diagnostics. Movies/shows-only, reading-only and individual selections remove unused navigation groups, discovery shelves, search filters and reader shortcuts.",
+        "Search skips unused provider families and isolates cached results by the selected types. Cross-category webtoons keep their canonical identities, and in-flight provider responses recheck visibility before display.",
+        "Existing requests, downloads, files, reader accounts and content access rules are preserved. All nine media types remain visible by default on upgrade; this is an instance display setting, not a personal preference or access grant."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.3",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "First-run setup explicitly explains the TMDB requirement for movies, TV and anime, with a dedicated connection card, API registration instructions and a direct link.",
+        "Review requires a configured TMDB credential or an explicit choice to continue without video search. Reading-only completion remains available, acquisition settings are preserved and existing installations are not forced through setup."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.2",
+      "date": "2026-11-30",
+      "severity": "important",
+      "changes": [
+        "Existing folders can be registered for read-only matching without approving writable imports. The setup guide has visible import-access controls beside the relevant action and preserves preview selections.",
+        "Scan-only folders stay excluded from imports, renaming and deletion. Enabling the library parent alone does not promote them; use the explicit selected-folder import action. Existing configured destinations keep their permissions on upgrade.",
+        "TMDB accepts both API keys and API Read Access Tokens. Missing or rejected credentials and temporary provider failures now show distinct, actionable catalog messages without revealing secrets."
+      ]
+    },
+    {
+      "version": "0.4.0-beta.1",
+      "date": "2026-11-30",
+      "severity": "important",
+      "changes": [
+        "Movie requests support explicit cuts with release evidence and Plex-compatible edition markers. Default request fingerprints and existing files are preserved.",
+        "Review alternate episode groups or manual season, absolute and daily-date mappings against canonical episode IDs. Delivered folders stay canonical; ambiguous and multi-episode files fail closed.",
+        "Season packs respect manual reservations and resume only their own verified imports. Named indexer flags use the selected movie/show profile semantics.",
+        "SubDL is available as another encrypted, optional subtitle connection. New SRT downloads offer delay/frame-rate previews with explicit save; existing subtitles are kept.",
+        "Timing previews retain unfinished browser choices, expire after 15 minutes, reuse the cached download and recheck access, settings, cancellation and file identity before saving."
+      ]
+    },
+    {
+      "version": "0.3.0-beta.1",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Native subtitle management adds Gestdown/OpenSubtitles searches, language and caption preferences, embedded detection, manual release choices, safe no-overwrite sidecars and paged activity. It starts off.",
+        "Audiobookshelf now supports encrypted API connections, selected-library sync, verified local audio matching, direct title links, explicit library rescans and optional notices after native imports. Existing listening accounts and progress are retained.",
+        "Background work is bounded and checks current access, file identity, cancellation and settings again before publishing or requesting scans. New help topics explain setup and supported limits."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.13",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "The version picker keeps its layout when changing titles, episodes or result filters, and ignores stale responses after navigation.",
+        "Failed-only cached versions trigger a fresh search. Manual refresh checks up to four title, alias and language queries without bypassing matching rules.",
+        "Movie matching uses verified original and regional theatrical years, while excluding later re-releases. Permission changes during searches are checked before returning results."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.12",
+      "date": "2026-11-30",
+      "severity": "normal",
+      "changes": [
+        "Shared SH and full-name artwork now brands Help, sign-in, first-run setup, the project site, legal notices and app help dialogs.",
+        "Compact local PNG assets and favicons replace oversized SVG requests on these pages. Existing sidebar logo transitions are preserved.",
+        "Legal pages have a consistent readable layout, with unchanged original documents available using Plain text."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.11",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "A concise project README puts the demo, screenshots, prebuilt installation, help and current beta limitations first."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.10",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Public Compose examples now pull prebuilt images from ghcr.io/storiesonhand/storiesonhand:latest.",
+        "GitHub builds and verifies Linux amd64/arm64 images after successful checks, with immutable numbered builds and controlled latest/beta channels.",
+        "Public image downloads require no registry sign-in or source compilation. Existing private configuration and media folders are preserved."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.9",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "The first fallback warning is now logged even during the server’s first minute after boot when diagnostic history cannot be saved. Repeated warnings remain throttled.",
+        "A deterministic early-boot regression covers the case found by GitHub’s first Linux run."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.8",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Plain-language administrator problem history explains failures, effects and next steps, groups repeats, and links reports to affected Activity jobs.",
+        "Safe error references connect on-screen messages, container logs and copyable reports without retaining raw exception messages or private service details.",
+        "Reports have status, severity and area filters, paginated history, reviewed markers and bounded 30-day retention.",
+        "Removed unused reference application trees, retained third-party attribution and included original license texts in the image and source offer."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.7",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Guided first launch creates the administrator using a private one-time code, then walks through services, folders, readers, language and review. Existing installs keep their setup; new downloads stay paused.",
+        "Separate SABnzbd and qBittorrent completed-download path mappings support Linux, Windows and network-share paths with containment checks.",
+        "The starter uses two optional media parents; registered reading folders join automatic library matching.",
+        "Connection saves recheck administrator permissions after remote probes. Season-pack matching preserves resolution tokens such as 720p.",
+        "Recovery instructions distinguish guided-install data/settings.json from older config/settings.json; preserve the original private key configuration separately from database archives."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.6",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "The full-name sidebar logo now matches the approved SH mark’s blue.",
+        "A visible reveal plays when pinned navigation first loads and when it is opened, including cold artwork loads.",
+        "Collapse works immediately while the pointer is over navigation; keyboard access and reduced-motion preferences are respected."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.5",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Compact animated SH-to-full-name sidebar logo, with keyboard and reduced-motion support.",
+        "Guided library setup previews existing category folders or creates selected new folders inside approved mounts.",
+        "Folder aliases and single-category defaults use consistent routing and quality rules; existing files, overrides, mounts and job fingerprints are preserved.",
+        "Bounded scans, expiring administrator previews and atomic mapping saves with fresh permissions and folder identity checks."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.4",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Library page totals, entry ranges and a direct page selector, with complete collection-aware paging.",
+        "Automatic cover recovery for imported books and audiobooks, verified author/ISBN evidence, safe public-catalog fallback and bounded retries.",
+        "Current content restrictions are rechecked after metadata lookups before returning artwork or page totals.",
+        "Collapsible Watch, Read & listen and Library tools sections, compact reader shortcuts and Settings pinned at the bottom."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.3",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Update status beside the installed version, with green, yellow and red indicators.",
+        "An Updates settings page with available changes and release history.",
+        "A clearer phone header with an unclipped category selector."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.2",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Separate collection cards and individual library titles, with clean poster labels and correct chapter readiness.",
+        "Restored legacy book artwork, reader JPEG cover support and readable missing-cover fallbacks.",
+        "Cover access is rechecked after remote reads.",
+        "Compact member permissions with grouped switches and accurate saved settings.",
+        "Website styling and screenshots now match the application."
+      ]
+    },
+    {
+      "version": "0.2.4-beta.1",
+      "date": "2026-11-29",
+      "severity": "security",
+      "changes": [
+        "Updated glass interface, Wanted and Calendar views, manual imports and public import lists.",
+        "Stronger sign-in sessions, private account-state cleanup and live permission checks for imports and upgrades.",
+        "Automatic backups are opt-in. Saved requests resume in bounded background batches.",
+        "Visible Beta and installed-version labels, with latest as the default image channel."
+      ]
+    },
+    {
+      "version": "0.2.3-alpha.1",
+      "date": "2026-11-29",
+      "severity": "normal",
+      "changes": [
+        "Prebuilt latest images, simpler Compose installation and explicit media mount examples.",
+        "Private-folder permissions and guidance for preserving existing installations."
+      ]
+    }
+  ]
+}

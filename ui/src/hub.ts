@@ -1,5 +1,5 @@
 import { cardState } from './status.ts';
-import type { CalendarEvent, HouseholdRequest, IssueItem, MediaItem, MediaKind, ReleaseItem, WantedItem } from './types/glassarr';
+import type { CalendarEvent, HouseholdRequest, IssueItem, MediaItem, MediaKind, ReleaseItem, TransferItem, WantedItem } from './types/glassarr';
 
 // JSON is accepted only at this boundary. Never infer a catalog ID from a provider ID.
 export type Row = Record<string, any>;
@@ -42,27 +42,44 @@ export function mediaItems(items: Row[], canRequest: boolean, watched = new Set<
       genres, synopsis: text(r.description), posterUrl: art(r.cover), backdrop: art(r.backdrop),
       accentGradient: 'from-primary/25 via-surface-container to-surface-dim',
       cardState: state, status: state === 'requested' && r.state === 'downloading' ? 'downloading' : state,
-      canRequest: state === 'requestable' && canRequest, canMonitor: admin && state !== 'unknown',
+      canRequest: state === 'requestable' && canRequest, canMonitor: admin && r.canMonitor === true && state !== 'unknown',
       releaseNote: text(summary?.message) || text(summary?.summary), requestId: validId(r.requestId) ? r.requestId : undefined,
       qualityLabel: text(r.quality), qualityProfile: text(r.qualityProfile), fileSize: text(r.fileSize), formatCodec: text(r.codec),
       monitored: r.monitored === true, watchlisted: r.watchlisted ?? watched.has(r.catalogId),
-      progress: number(r.progress), seasonsCount: number(r.seasonCount) ?? (Array.isArray(r.seasons) ? r.seasons.length : undefined),
+      progress: number(r.progress), seasonsCount: number(r.seasonCount) ?? number(r.seasons) ?? (Array.isArray(r.seasons) ? r.seasons.length : undefined),
       unitsHave: number(r.ready), unitsTotal: number(r.total), unitLabel: r.kind === 'movie' ? 'files' : 'episodes',
+      seasonNumbers: r.provider === 'tmdb' && ['tv','anime'].includes(r.kind)
+        ? rows(r.seasonList).map(s=>s.number).filter(n=>Number.isInteger(n) && n>=0 && n<=1000) : [],
       nextAiring: text(r.nextAirDate),
     };
   });
 }
 
+// One download can serve multiple household requests. Keep it on each request,
+// but only count the underlying job once in the live queue.
+export function transferQueue(requests: HouseholdRequest[]): TransferItem[] {
+  return [...new Map(requests.flatMap(r => r.transfers.map(t => [t.id, t] as const))).values()];
+}
+
 export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const state = ['pending', 'declined'].includes(r.approval) ? r.approval : r.state;
   const hold = r.kind === 'movie' && state === 'unreleased' && r.release?.released === false && !!r.release?.reason;
-  const status = hold ? 'waiting' : state === 'available' ? 'ready' :
+  const transfers: TransferItem[] = ['downloading','partial'].includes(state) ? rows(r.transfers)
+    .filter(t => validId(t.jobId)).map(t => ({
+      id:String(t.jobId), title:text(r.title), subtitle:text(t.label) || 'Download', client:r.kind,
+      progress:number(t.percent), tone:'primary',
+      eta:validId(t.secondsLeft) ? `~${Math.ceil(t.secondsLeft/60)} min` : 'ETA unknown',
+    })) : [];
+  const status = transfers.length ? 'downloading' : hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
     ['pending','downloading','declined','ready'].includes(state) ? state : 'active';
   const statusText = hold ? text(r.release.message) || `Waiting for home release — ${r.release.reason}` :
     ['pending','declined'].includes(state) ? label(state) : joined([label(state), r.message]);
   return {
     id: String(r.id), mediaId: String(r.catalogId), title: text(r.title), kind: r.kind, posterUrl: art(r.cover),
-    requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText,
+    requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
+    createdAt: text(r.created_at),
+    canRemove: r.mine === true && r.canDelete === true && !!text(r.created_at),
+    canRetryImport: r.mine === true && r.retryImport === true,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,
     progress: number(r.progress), requestedAt: dateLabel(r.requested_at),
   };
@@ -103,12 +120,20 @@ export function releaseItems(page: Row, req: HouseholdRequest, allowed: boolean)
   const job = rows(page.jobs).find(j => j.id === page.selectedJob);
   if (!job || !validId(job.id) || !req.mediaId) return [];
   return rows(page.items).filter(r => validId(r.id)).map(r => {
-    const eligible = r.assessment?.selectable === true && r.assessment?.eligible !== false;
+    const match = r.assessment?.identityMatches === true && r.assessment.selectable === true && r.assessment.eligible === true;
+    const active = ['downloading','importing'].includes(job.state);
+    const reason = job.pendingRelease === r.id ? 'Selection pending' :
+      job.pendingRelease || active || ['submitting','uncertain','available'].includes(job.state) ? 'Check current transfer' :
+      !match ? text(r.assessment?.reasons?.[0]) || 'Not selectable' :
+      page.searchConfigured !== true ? 'Connect Prowlarr' :
+      page.acquisitionEnabled !== true ? 'Acquisition paused' :
+      !page.protocols?.includes(r.protocol) ? 'No matching download client' : '';
+    const eligible = !reason;
     return { id: `${job.id}:${r.id}`, mediaId: req.mediaId!, title: text(r.title), kind: req.kind,
       resolution: text(r.assessment?.quality) || text(r.title).match(/\b(?:2160|1080|720|480)p\b/i)?.[0] || '—',
       protocol: r.protocol, indexer: text(r.provider), size: number(r.size) ? `${(r.size / 1073741824).toFixed(1)} GB` : '—',
-      healthLabel: eligible ? 'Eligible' : 'Not selectable', healthTone: eligible ? 'success' : 'warning',
-      age: '', score: number(r.assessment?.score), grabbed: job.selected_release === r.id, targetApp: 'Stories on Hand',
+      healthLabel: reason || 'Eligible', healthTone: eligible ? 'success' : 'warning',
+      age: '', score: number(r.assessment?.score), grabbed: active && job.selected_release === r.id, targetApp: 'Stories on Hand',
       selectable: eligible && allowed && req.status !== 'waiting' && req.status !== 'pending' && req.status !== 'declined' };
   });
 }
