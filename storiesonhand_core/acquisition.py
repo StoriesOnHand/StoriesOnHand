@@ -50,7 +50,7 @@ def normalize(value):
     value=unicodedata.normalize('NFKD',str(value)).encode('ascii','ignore').decode().casefold()
     return ' '.join(re.findall(r'[a-z0-9]+',value))
 
-def assess(release,item,unit,*,verified_pack_span=None):
+def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
     """Strict identity before preference. Rejected results remain visible to admins."""
     name=normalize(release['title'])
     titles=[normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
@@ -59,6 +59,20 @@ def assess(release,item,unit,*,verified_pack_span=None):
     if not any(title and re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) for title in titles):
         reasons.append('Title does not match');identity=False
     kind=item['kind'];video=kind in ('movie','tv','anime')
+    if kind=='tv' and identity:
+        from .episode_identity import PAIR
+        # Pack import combines a child filename and quality tags for scoring.
+        # Check the original selected series, not that synthetic string.
+        series_name=pack_title or release['title']
+        marker=PAIR.search(series_name) or re.search(r'(?i)\b(?:season[ ._-]*|s)\d{1,3}\b',series_name)
+        if marker:
+            # The episode subtitle is not the series name. A remake may have
+            # the same episode coordinates but a different premiere year.
+            prefix=normalize(series_name[:marker.start()])
+            stem,_,year=prefix.rpartition(' ')
+            dated=re.fullmatch(r'(?:19|20)\d{2}',year) and stem in titles
+            if prefix not in titles and not (dated and (not item.get('year') or year==str(item['year']))):
+                reasons.append('Series title or premiere year does not match');identity=False
     if unit.get('_pack'):
         from .season_packs import pack_identity
         if kind not in ('tv','anime') or not pack_identity(release['title'],unit):

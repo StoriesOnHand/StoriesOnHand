@@ -8,6 +8,7 @@ interface CardEvidence {
   availability?: string;
   libraryStatus?: string;
   requestedGlobally?: boolean;
+  requestedByYou?: boolean;
 }
 
 /** Every surface uses the server's reconciled, viewer-safe ownership evidence. */
@@ -18,8 +19,9 @@ export function cardState(row: CardEvidence): CardState {
   if (row.inLibrary) {
     return (row.libraryStatus ?? row.availability) === 'partial' ? 'partial' : 'available';
   }
-  if (row.requestedGlobally === true) return 'requested';
-  return row.requestedGlobally === false ? 'requestable' : 'unknown';
+  const requested = row.requestedByYou ?? row.requestedGlobally;
+  if (requested === true) return 'requested';
+  return requested === false ? 'requestable' : 'unknown';
 }
 
 export const cardLabel: Record<CardState, string> = {

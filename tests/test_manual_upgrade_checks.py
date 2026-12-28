@@ -40,6 +40,14 @@ class ManualUpgradeCheckTests(unittest.TestCase):
         response=self.post('/api/wanted/search',{'jobIds':[self.identity,self.identity],'upgrades':True})
         self.assertEqual(response.status_code,200);self.assertEqual(response.json['count'],1)
 
+    def test_automatic_upgrade_observes_unconfirmed_home_window(self):
+        self.jobs.set_feed_enabled(False)
+        with patch.object(self.engine.services,'search',return_value=([],[])) as search, \
+                patch.object(self.engine,'validate_file',return_value={}):
+            self.monitor.refresh_one(self.db)
+            search.assert_not_called()
+        self.assertIsNone(self.monitor.previous(self.db,self.identity))
+
     def test_healthy_rss_manual_check_searches_once_and_automatic_checks_stay_on_feed(self):
         with patch.object(self.engine.services,'search',return_value=([],[])) as search,patch.object(self.engine.services,'submit') as submit,patch.object(self.engine,'validate_file',return_value={}):
             self.monitor.refresh_one(self.db);search.assert_not_called()

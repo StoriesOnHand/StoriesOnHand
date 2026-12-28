@@ -18,7 +18,7 @@ def validate(value):
 
 def policy(db):
     row = db.execute("SELECT value FROM engine_setting WHERE key='movie-window'").fetchone()
-    return validate(json.loads(row[0])) if row else {'window': 'announced', 'country': 'US'}
+    return validate(json.loads(row[0])) if row else {'window': 'home', 'country': 'US'}
 
 
 def regional_dates(groups):

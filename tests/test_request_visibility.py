@@ -83,3 +83,21 @@ class VisibilityTests(unittest.TestCase):
    self.assertEqual(self.app.test_client().get('/api/source',base_url='https://gather.test').status_code,401)
    for admin in (False,True):
     response=self.get('/api/source',admin);self.assertEqual(response.status_code,200);self.assertEqual(response.data,b'Fictional source archive');response.close()
+
+ def test_discovery_and_detail_separate_viewer_from_household(self):
+  with self.db:self.db.execute('DELETE FROM request WHERE id=?',(self.member_request,))
+  for admin in (True,False,True):
+   for path in ('/api/search?q=book','/api/discover?kind=book','/api/catalog/'+str(self.identity)):
+    data=self.get(path,admin).json
+    card=data['item'] if 'item' in data else data['items'][0]
+    self.assertTrue(card['requestedGlobally'])
+    self.assertIs(card.get('requestedByYou'),admin)
+  self.assertNotIn('requestedByYou',json.loads(self.db.execute('SELECT metadata FROM catalog WHERE id=?',(self.identity,)).fetchone()[0]))
+
+ def test_library_admin_scope_does_not_claim_another_viewers_movie(self):
+  item=dict(kind='movie',provider='tmdb',providerId='93',ref='tmdb:movie:93',title='A Movie',destination='Movies')
+  library=Library(self.db)
+  identity=library.catalog(kind='movie',provider='tmdb',provider_id='93',title=item['title'],metadata=item)
+  library.request(Principal(self.member_id,True),identity)
+  card=self.get('/api/library?scope=all&kind=movie',True).json['items'][0]
+  self.assertIs(card['requestedByYou'],False)

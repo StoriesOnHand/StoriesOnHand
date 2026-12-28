@@ -59,7 +59,8 @@ class WorkerConcurrencyTests(unittest.TestCase):
         with self.client.session_transaction(base_url=self.url) as session:session.update(owner_session=owner_proof(self.config),user_id=1,csrf='fictional-csrf')
         self.db=sqlite3.connect(self.root/'gather.sqlite3');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)
         self.library=Library(self.db);self.jobs=Jobs(self.db);self.jobs.set_enabled(True)
-        self.item={'kind':'movie','title':'Fictional Film','year':2024,'provider':'tmdb','providerId':'1','ref':'tmdb:movie:1','destination':'Movies'}
+        self.item={'kind':'movie','title':'Fictional Film','year':2024,'provider':'tmdb','providerId':'1','ref':'tmdb:movie:1','destination':'Movies',
+                   'regionalReleaseDates':{'US':{'home':'2024-01-01'}}}
         self.catalog=self.library.catalog(kind='movie',provider='tmdb',provider_id='1',title=self.item['title'],metadata=self.item)
         self.request=self.library.request(Principal(1,True,True),self.catalog);RequestOptions(self.db).save(Principal(1,True,True),self.request,{})
         self.identity=self.engine.enqueue(self.request,dict(self.item,catalogId=self.catalog))

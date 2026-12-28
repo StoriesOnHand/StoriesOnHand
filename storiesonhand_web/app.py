@@ -264,13 +264,19 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if not filter_content([item]):raise PermissionError()
         return item
 
+    def viewer_availability():
+        if not hasattr(g,'availability'):
+            g.availability=Availability(config,db(),inventory)
+            g.viewer_requests={row[0] for row in db().execute('SELECT DISTINCT catalog_id FROM request WHERE owner_id=?',(account().id,))}
+        return g.availability
+
     def remember(items):
         timing_policy = movie_availability.policy(db())
-        if not hasattr(g,'availability'):g.availability=Availability(config,db(),inventory)
+        evidence = viewer_availability()
         result = []
         with db():
             for item in items:
-                item={key:value for key,value in item.items() if key not in ('inLibrary','availability','requestedGlobally')}
+                item={key:value for key,value in item.items() if key not in ('inLibrary','availability','requestedGlobally','requestedByYou')}
                 identity = g.library.catalog(kind=item['kind'], provider=item['provider'],
                                              provider_id=item['providerId'], title=item['title'], metadata=item,commit=False)
                 stored=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()[0])
@@ -279,7 +285,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                     try:check_access(db(),account().id,stored,identity)
                     except PermissionError:continue
                 if stored.get('provider')=='suwayomi' and not stored.get('nativeMigration'):stored['cover']=f'/api/catalog/{identity}/cover'
-                card = dict(stored, catalogId=identity, **g.availability.get(stored, identity))
+                card = dict(stored, catalogId=identity, requestedByYou=identity in g.viewer_requests,
+                            **evidence.get(stored, identity))
                 timing = movie_availability.card_timing(stored, timing_policy)
                 if timing:
                     card['release'] = timing
@@ -1145,16 +1152,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         scopes=SeasonRequests(db());own_scope=scopes.get(own[0]) if own else None
         requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
         rows=[]
+        units=Availability(config,db(),inventory).video_units(item,identity)
         for season in item.get('seasonList',[]):
-            n=season['number'];prefix=item['ref']+f':s{n:02}e'
-            # Provider-ID inventory, backed by an existing file, never a title match.
-            available={ref for ref,entries in inventory.index.items() if ref.startswith(prefix) and any(Path(p).is_file() for entry in entries for p in entry.get('paths',[]))}
-            job_rows=db().execute("SELECT unit_key,imported FROM acquisition_job WHERE catalog_id=? AND state='available' AND detached=0 AND unit_key LIKE ?",(identity,f's{n:02}e%')).fetchall()
-            for job in job_rows:
-                try:
-                    imported=json.loads(job['imported'] or '{}');root=Path(config.get('engine',{}).get('existing_root','/existing') if imported.get('existing') else config.get('engine',{}).get('library_root','/library') if imported.get('root')=='library' else config.get('engine',{}).get('test_library','/testing'))
-                    if any((root/p).resolve().is_relative_to(root.resolve()) and (root/p).is_file() for p in imported.get('files',[])):available.add(item['ref']+':'+job['unit_key'])
-                except (ValueError,TypeError):pass
+            n=season['number']
+            available={key for key in units if key.startswith(f's{n:02}e')}
             rows.append(dict(season,availableEpisodes=len(available),requested=any(season_included(scope,n) for scope in requested),requestedByYou=bool(own and season_included(own_scope,n))))
         return jsonify(items=rows,selection=own_scope,requestId=own[0] if own else None,ongoing=item.get('status') not in ('Ended','Canceled'))
 
@@ -1541,9 +1542,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @authenticated
     def owned_library():
         data=list_requests().get_json();items=[]
+        evidence=viewer_availability()
         for row in data['items']:
             record=db().execute('SELECT c.id,c.metadata FROM catalog c JOIN request r ON r.catalog_id=c.id WHERE r.id=?',(row['id'],)).fetchone()
             item=json.loads(record['metadata']);item.update(catalogId=record['id'],requestId=row['id'],state=row['state'],ready=row['ready'],total=row['total'],message=row['message'],cover=row['cover'])
+            if item['kind'] in ('movie','tv','anime'):
+                item.update(evidence.get(item,record['id']),requestedByYou=record['id'] in g.viewer_requests)
+                if not item['inLibrary']:
+                    item['ready']=0
+                items.append(item)
+                continue
             ready=bool(row['ready'])
             current_ready=ready and (row['state']=='available' or row['total']>0 and row['ready']>=row['total'])
             item.update(inLibrary=ready,availability='available' if current_ready else 'partial' if ready else 'missing',requestedGlobally=True)

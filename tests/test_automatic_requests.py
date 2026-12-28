@@ -19,7 +19,8 @@ class AutomaticRequestTests(unittest.TestCase):
         self.db = sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')
         self.db.row_factory = sqlite3.Row
         self.item = {'title':'Example Film','kind':'movie','year':'2024','provider':'tmdb',
-                     'providerId':'5','ref':'tmdb:movie:5','destination':'Movies'}
+                     'providerId':'5','ref':'tmdb:movie:5','destination':'Movies',
+                     'regionalReleaseDates':{'US':{'home':'2024-01-01'}}}
         library = Library(self.db)
         self.catalog = library.catalog(kind='movie',provider='tmdb',provider_id='5',title=self.item['title'],metadata=self.item)
         self.request = library.request(Principal(1,True,True),self.catalog)

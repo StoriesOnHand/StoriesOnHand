@@ -198,6 +198,9 @@ class UpgradeMonitor:
         item=self.engine.with_profile(db,item)
         if not policy(item.get('_quality',{}))['upgrades']:return
         item=self.engine.ensure_runtime(db,row,item)
+        if requested_by is None and item['kind']=='movie':
+            from storiesonhand_core import movie_availability
+            if movie_availability.waiting(item,movie_availability.policy(db)):return
         row=db.execute('SELECT * FROM acquisition_job WHERE id=?',(row['id'],)).fetchone()
         unit=json.loads(row['unit'])
         if unit.get('manual') or unit.get('_pickedManually'):return

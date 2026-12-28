@@ -214,7 +214,7 @@ class Library:
         if previous:
             stored=json.loads(previous[0])
             if kind in ('movie','tv','anime'):
-                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres'):
+                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears','firstAirDate','regionalReleaseDates','releaseDatesCheckedAt','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres'):
                     if key not in metadata and key in stored:metadata[key]=stored[key]
                 if stored.get('routingMetadataVerified') and 'routingCheckedAt' not in (original_metadata or {}):
                     for key in ('language','originCountries','genreIds'):

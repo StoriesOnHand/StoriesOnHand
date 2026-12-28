@@ -155,11 +155,11 @@ class SeasonPacks:
             if selected:
                 from storiesonhand_core.acquisition import assess
                 release=json.loads(selected[0])
-                release_name=release['title']
+                pack_title=release_name=release['title']
                 if combined(release_name):release_name=RANGE.sub(' ',release_name)
                 release.update(size=path.stat().st_size,title=item['title']+' '+path.stem+' '+re.sub(r'(?i)(?<!\w)(?:s\d{1,3}(?:[ ._]*[-~][ ._]*s?\d{1,3})?|seasons?[ ._-]+\d{1,3}(?:[ ._]*(?:-|to)[ ._]*\d{1,3})?)(?!\w)','',release_name))
                 checked=self.engine.with_profile(db,item)
-                result=assess(release,checked,child_unit,verified_pack_span=verified_span)
+                result=assess(release,checked,child_unit,verified_pack_span=verified_span,pack_title=pack_title)
                 if not result['eligible']:raise InvalidDownload('A pack episode fails its quality or size policy.')
                 checked['_maximumSizeGB']=result.get('maximumSizeGB',500)
                 checked['_expectedResolution']=result.get('resolution')

@@ -18,7 +18,8 @@ class ReleaseFeedTests(unittest.TestCase):
         self.engine=Engine({'data_dir':self.temp.name,'indexer_connector':self.connector,
             'engine':{'test_library':self.temp.name}},None)
         self.db=sqlite3.connect(Path(self.temp.name)/'gather.sqlite3');self.db.row_factory=sqlite3.Row
-        self.item={'title':'Example Film','year':'2024','kind':'movie','ref':'tmdb:movie:5','provider':'tmdb','providerId':'5','destination':'Movies'}
+        self.item={'title':'Example Film','year':'2024','kind':'movie','ref':'tmdb:movie:5','provider':'tmdb','providerId':'5','destination':'Movies',
+                   'regionalReleaseDates':{'US':{'home':'2024-01-01'}}}
         lib=Library(self.db);self.catalog=lib.catalog(kind='movie',provider='tmdb',provider_id='5',title=self.item['title'],metadata=self.item)
         self.request=lib.request(Principal(1,True),self.catalog);self.jobs=Jobs(self.db)
         self.job=self.jobs.enqueue(self.request,self.catalog);self.jobs.update(self.job,state='waiting')

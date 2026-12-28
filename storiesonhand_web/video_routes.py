@@ -1,6 +1,5 @@
 """Member-safe advanced discovery, credits, offers and episode browser."""
-import json
-from pathlib import Path
+from .availability import Availability
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.seasons import SeasonRequests,includes
 from .video_tools import VideoTools
@@ -33,14 +32,9 @@ def register(app,config,catalog,db,account,authenticated,catalog_item,filter_con
         result=tools.episodes(item,request.args.get('season'),request.args.get('page',1));season=result['season']
         scopes=SeasonRequests(db());members=[(row['owner_id'],row['variant'],scopes.get(row['id'])) for row in db().execute('SELECT id,owner_id,variant FROM request WHERE catalog_id=?',(identity,))]
         actor=account();result['canMonitor']=bool(actor.can_request or actor.is_admin)
+        available=Availability(config,db(),inventory).video_units(item,identity)
         for episode in result['items']:
-            key=f"s{season:02}e{episode['number']:02}";ref=item['ref']+':'+key
-            present=any(Path(p).is_file() for record in inventory.index.get(ref,[]) for p in record.get('paths',[]))
-            if not present:
-                for row in db().execute("SELECT imported FROM acquisition_job WHERE catalog_id=? AND unit_key=? AND state='available' AND detached=0",(identity,key)):
-                    encoded=json.loads(row[0] or '{}');engine=config.get('engine',{})
-                    root=Path(engine.get('existing_root','/existing') if encoded.get('existing') else engine.get('library_root','/library') if encoded.get('root')=='library' else engine.get('test_library','/testing')).resolve()
-                    if any((root/p).resolve().is_relative_to(root) and (root/p).is_file() for p in encoded.get('files',[])):present=True;break
+            present=f"s{season:02}e{episode['number']:02}" in available
             episode.update(inLibrary=present,requested=any(includes(scope,season,episode['number']) for _,_,scope in members),requestedByYou=any(owner==actor.id and variant=='standard' and includes(scope,season,episode['number']) for owner,variant,scope in members))
         return jsonify(result)
 

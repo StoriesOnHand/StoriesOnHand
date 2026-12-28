@@ -57,7 +57,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
       const entries = rows(data.items).filter(e=>e.season===season && validId(e.number)).map(e=>({
         id:`${season}:${e.number}`,season,number:e.number,title:text(e.name),airDate:text(e.airDate),
         downloaded:e.inLibrary===true,monitored:data.canMonitor===true && e.requestedByYou===true,
-        quality:e.inLibrary ? 'Downloaded' : e.requested ? 'Requested' : 'Not in library',
+        quality:e.inLibrary ? 'Downloaded' : e.requestedByYou ? 'Requested' : 'Not in library',
       }));
       setEpisodes(entries); setMore(data.hasMore===true); setMessage(entries.length ? '' : 'No listed episodes.');
     }).catch(()=>{ if (!controller.signal.aborted) setMessage('Episode information unavailable.'); });

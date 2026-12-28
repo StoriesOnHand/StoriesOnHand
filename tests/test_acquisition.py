@@ -15,7 +15,8 @@ from storiesonhand_web.services import Services,ServiceError
 class AcquisitionTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.db=sqlite3.connect(':memory:');Library(self.db);self.jobs=Jobs(self.db)
-        self.item={'title':'Example Film','kind':'movie','year':'2024','ref':'tmdb:movie:5','provider':'tmdb','providerId':'5','destination':'Movies'}
+        self.item={'title':'Example Film','kind':'movie','year':'2024','ref':'tmdb:movie:5','provider':'tmdb','providerId':'5','destination':'Movies',
+                   'regionalReleaseDates':{'US':{'home':'2024-01-01'}}}
         self.catalog_id=Library(self.db).catalog(kind='movie',provider='tmdb',provider_id='5',title=self.item['title'],metadata=self.item)
         Library(self.db).request(Principal(1,True),self.catalog_id)
     def tearDown(self):self.db.close();self.tmp.cleanup()

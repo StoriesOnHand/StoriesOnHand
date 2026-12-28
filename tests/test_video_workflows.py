@@ -22,7 +22,8 @@ class VideoWorkflowTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         self.db=sqlite3.connect(self.root/'gather.sqlite3');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)
         self.lib=Library(self.db);self.jobs=Jobs(self.db);self.profiles=Profiles(self.db);self.admin=Principal(1,True,True)
-        self.item={'kind':'movie','title':'Fictional Movie','provider':'tmdb','providerId':'123','ref':'tmdb:movie:123','destination':'Movies','year':2024}
+        self.item={'kind':'movie','title':'Fictional Movie','provider':'tmdb','providerId':'123','ref':'tmdb:movie:123','destination':'Movies','year':2024,
+                   'regionalReleaseDates':{'US':{'home':'2024-01-01'}}}
         self.identity=self.lib.catalog(kind='movie',provider='tmdb',provider_id='123',title=self.item['title'],metadata=self.item)
         self.library=self.root/'library';self.movies=self.library/'Movies';self.movies.mkdir(parents=True);self.downloads=self.root/'downloads';self.downloads.mkdir()
         folder=self.profiles.save_folder(self.admin,name='Movies',path='/fixture',kind='movie')

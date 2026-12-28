@@ -1,6 +1,22 @@
 """Read-only availability badges; never disclose request owners or private paths."""
 from pathlib import Path
 import json
+import re
+
+
+VIDEO_SUFFIXES = {'.mkv','.mp4','.m4v','.avi','.mov','.webm','.ts','.m2ts','.mpg','.mpeg','.wmv','.flv','.ogm','.vob'}
+
+
+def video_file(root, relative):
+    if not isinstance(relative,str) or not relative or '..' in Path(relative).parts:
+        return False
+    try:
+        path = (root / relative).resolve(strict=True)
+        return (path.is_relative_to(root) and '.storiesonhand-recycle' not in path.parts
+                and path.suffix.lower() in VIDEO_SUFFIXES and path.is_file() and path.stat().st_size > 0)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
 
 class Availability:
  def __init__(self,config,db,live=None):
@@ -13,7 +29,44 @@ class Availability:
    for row in db.execute("SELECT catalog_id,unit_key,state,imported FROM acquisition_job WHERE detached=0 AND unit_key NOT LIKE 'season-pack:%'"):
     self.native.setdefault(row[0],[]).append(tuple(row[1:]))
 
+ def video_units(self,item,identity):
+  """Return only file-backed unit keys, never paths or other viewers' identities."""
+  engine=self.config.get('engine',{})
+  existing=Path(engine.get('existing_root','/existing')).resolve()
+  library=Path(engine.get('library_root','/library')).resolve()
+  testing=Path(engine.get('test_library','/testing')).resolve()
+  keys=set();ref=item['ref']
+  if not hasattr(self,'video_refs'):
+   self.video_refs={}
+   for source in (self.config.get('existing_inventory',{}),getattr(self.live,'index',{})):
+    for entry in source:
+     base,_,suffix=entry.rpartition(':')
+     if re.fullmatch(r's\d{2,4}e\d{2,5}',suffix):self.video_refs.setdefault(base,set()).add(suffix)
+  for key in ('title',*self.video_refs.get(ref,())):
+   name=ref if key=='title' else ref+':'+key
+   if any(video_file(existing,path) for path in self.config.get('existing_inventory',{}).get(name,())):
+    keys.add(key);continue
+   if self.live:
+    paths=self.live.matches(item) if key=='title' else (p for row in self.live.index.get(name,()) for p in row.get('paths',()))
+    if any(video_file(existing,p) or video_file(library,p) for p in paths):keys.add(key)
+  for key,state,encoded in self.native.get(identity,()):
+   if state!='available' or not encoded:continue
+   try:data=json.loads(encoded)
+   except (ValueError,TypeError):continue
+   if not isinstance(data,dict) or not isinstance(data.get('files'),list):continue
+   root=existing if data.get('existing') else library if data.get('root')=='library' else testing
+   if any(video_file(root,path) for path in data['files']):keys.add(key)
+  return keys
+
  def get(self,item,identity):
+  if item['kind'] in ('movie','tv','anime'):
+   keys=self.video_units(item,identity)
+   seasons=[s for s in item.get('seasonList',[]) if s.get('number',0)>0]
+   complete=item['kind']=='movie' or (bool(seasons) and all(
+       s.get('episodeCount') and all(f"s{s['number']:02}e{n:02}" in keys for n in range(1,s['episodeCount']+1))
+       for s in seasons) and not any(row[1]=='monitoring' for row in self.native.get(identity,())))
+   return {'inLibrary':bool(keys),'availability':'missing' if not keys else 'available' if complete else 'partial',
+           'requestedGlobally':identity in self.requested}
   existing=Path(self.config.get('engine',{}).get('existing_root','/existing')).resolve()
   found=bool(self.live and self.live.matches(item))
   for relative in self.inventory.get(item['ref'],[]):
@@ -28,8 +81,4 @@ class Availability:
     p=(root/relative.lstrip('/')).resolve()
     if p.is_relative_to(root) and p.is_file():ready+=1;found=True;break
   complete=bool(units and ready==len(units) and not any(r[1]=='monitoring' for r in rows))
-  if complete and item['kind'] in ('tv','anime'):
-   # Completing a selected season must not badge the entire show as complete.
-   expected=sum(s.get('episodeCount',0) for s in item.get('seasonList',[]) if s.get('number',0)>0)
-   complete=bool(expected and len({r[0] for r in units if r[0]!='title' and r[1]=='available'})>=expected)
   return {'inLibrary':found,'availability':'available' if found and (item['kind'] not in ('tv','anime','manga','manhwa','webtoon') or complete) else 'partial' if found else 'missing','requestedGlobally':identity in self.requested}
