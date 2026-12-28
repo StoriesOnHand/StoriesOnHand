@@ -126,8 +126,13 @@ class Bridge(unittest.TestCase):
                     lib.requests(Principal(user),owner_id=5-user)
 
     def test_exact_additive_schema(self):
-        from storiesonhand_web.state_bridge import check_dir
+        from storiesonhand_web.state_bridge import check_dir, inventory, BRIDGE, digest
+        inventory(self.a)
         check_dir(self.a,'additive')
+        with closing(sqlite3.connect(self.a/DB)) as db, db:
+            db.execute(BRIDGE)
+            db.execute('INSERT INTO python_bridge VALUES(?,?)',('a'*64,digest(self.a/'settings.json')))
+        check_dir(self.a,'converted')
 
     def test_return_all_committed_changes(self):
         before = snapshot(self.a)

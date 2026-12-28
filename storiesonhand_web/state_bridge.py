@@ -174,13 +174,17 @@ def publish(stage,target):
 def convert(source_dir, target_dir, *, reverse=False):
     """Copy quiesced A to new private B, or committed B to new private C."""
     stage = None
+    phase = 'paths'
     try:
         source,target = Path(source_dir).absolute(),Path(target_dir).absolute()
         require(type(reverse) is bool and not os.path.lexists(target))
         require(source.resolve()==source and target.resolve()==target and source not in target.parents)
         require(source.stat().st_dev == target.parent.stat().st_dev)
+        phase = 'inventory'
         before = inventory(source)
+        phase = 'admission'
         check_dir(source,'converted' if reverse else 'additive')
+        phase = 'staging'
         stage = Path(tempfile.mkdtemp(dir=target.parent,prefix='.state-'))
         for name in before:
             with (source/name).open('rb') as src, (stage/name).open('xb') as dst:
@@ -189,6 +193,7 @@ def convert(source_dir, target_dir, *, reverse=False):
                 dst.flush()
                 os.fsync(dst.fileno())
         require(inventory(stage)==before)
+        phase = 'metadata'
         with closing(sqlite3.connect(stage/DB)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if reverse:
@@ -196,10 +201,12 @@ def convert(source_dir, target_dir, *, reverse=False):
             else:
                 db.execute(BRIDGE)
                 db.execute('INSERT INTO python_bridge VALUES(?,?)',(before[DB],before['settings.json']))
+        phase = 'verification'
         check_dir(stage,'additive' if reverse else 'converted')
         require(inventory(source)==before)
+        phase = 'publication'
         publish(stage,target)
     except Exception:
         if stage is not None and stage.exists():
             shutil.rmtree(stage)
-        raise RuntimeError('state: conversion refused; keep service stopped') from None
+        raise RuntimeError(f'state: conversion refused during {phase}; keep service stopped') from None
