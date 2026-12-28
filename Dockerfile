@@ -19,7 +19,8 @@ COPY --from=native /opt/vips/lib/libvips.so* /opt/vips/lib/
 COPY --from=native /opt/vips/source /opt/vips/source
 COPY scripts/native-sources.sh /opt/vips/
 ENV LD_LIBRARY_PATH=/opt/vips/lib
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng \
     libglib2.0-0t64 libexpat1 libjpeg62-turbo libpng16-16t64 libwebp7 libwebpmux3 libwebpdemux2 libexif12 liblcms2-2 zlib1g \
     && bash /opt/vips/native-sources.sh && rm -rf /var/lib/apt/lists/*
 # Docker copies this ownership and mode into new named volumes. Existing mounts
@@ -28,7 +29,8 @@ RUN install -d -m 0700 -o 1000 -g 1000 /data /testing \
     && install -m 0400 -o 1000 -g 1000 /dev/null /data/.volume-ready \
     && install -m 0400 -o 1000 -g 1000 /dev/null /testing/.volume-ready
 COPY requirements.txt requirements-server.txt ./
-RUN pip install --no-cache-dir -r requirements-server.txt
+RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1 \
+    && python -m pip install --no-cache-dir -r requirements-server.txt
 COPY storiesonhand_core ./storiesonhand_core
 COPY storiesonhand_web ./storiesonhand_web
 COPY ui ./ui

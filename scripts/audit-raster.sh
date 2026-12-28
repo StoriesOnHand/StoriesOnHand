@@ -24,6 +24,8 @@ counts = Counter()
 for row in report['Results']:
     if row.get('Type') == 'debian':
         packages.update(p['Name'] for p in row['Packages'])
+    if row.get('Vulnerabilities'):
+        print('Target', row['Target'])
     for v in row.get('Vulnerabilities', []):
         print('FINDING', row['Type'], v['PkgName'], v['InstalledVersion'], v['VulnerabilityID'], v['Severity'], v.get('FixedVersion', '-'))
         counts[v['Severity']] += 1

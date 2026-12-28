@@ -3,9 +3,9 @@
 ## Raster processing — test candidate, not distribution clearance
 
 The application uses [pyvips 3.2.0](https://pypi.org/project/pyvips/3.2.0/)
-(MIT; original copyright and permission text in pyvips-3.2.0.dist-info/licenses)
+(MIT, copyright 2017 John Cupitt; full text in pyvips-3.2.0.dist-info/licenses)
 via CFFI with the replaceable shared [libvips 8.18.8](https://github.com/libvips/libvips/releases/tag/v8.18.8)
-(LGPL 2.1, see source headers for later-version permissions). This is not the
+(LGPL-2.1-or-later). This is not the
 pyvips-binary bundle. The GIF decoder is the embedded NetSurf libnsgif revision
 in that source, MIT (Richard Wilson, Sean Fox, Michael Drake). No warranty.
 
