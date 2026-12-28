@@ -81,10 +81,10 @@ def fixture(root):
                owner=dict(username='owner', password_hash=generate_password_hash(secrets.token_urlsafe())),
                engine=dict(test_library=str(root.parent/'fictional-library')))
     (root/'settings.json').write_text(json.dumps(cfg))
+    create_app(cfg)
     sentinel = {'tmdb_key':secrets.token_hex(16)}
     (root/'connections.enc').write_bytes(ConnectionSettings(cfg, root).cipher.encrypt(json.dumps(sentinel).encode()))
     (root/'instance.enc').write_bytes(InstanceSettings(cfg).cipher.encrypt(json.dumps(DEFAULTS).encode()))
-    create_app(cfg)
     with closing(sqlite3.connect(root/DB)) as db, db:
         db.executescript(UPGRADE)
         db.execute('INSERT INTO owner_session VALUES(?,?,?)',(secrets.token_hex(32),time.time(),time.time()))
@@ -161,6 +161,14 @@ class Bridge(unittest.TestCase):
         self.isolated(self.c)
         with self.assertRaisesRegex(RuntimeError,'state:'):
             self.convert(self.b,self.c,reverse=True)
+
+    def test_failure_after_staging(self):
+        before=snapshot(self.a)
+        with patch('storiesonhand_web.state_bridge.publish', side_effect=OSError) as commit:
+            with self.assertRaisesRegex(RuntimeError,'state:'):self.convert(self.a,self.b)
+            commit.assert_called_once()
+        self.assertEqual(before,snapshot(self.a))
+        self.assertEqual(list(self.a.parent.iterdir()),[self.a])
 
     def test_reject_before_writing(self):
         for sql in ("UPDATE schema_version SET version=16", "DROP TABLE release_profile",

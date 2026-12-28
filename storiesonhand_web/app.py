@@ -70,13 +70,18 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     if configuration is None:
         path=Path(os.environ.get('STORIESONHAND_CONFIG','/config/settings.json'))
         data=Path(os.environ.get('STORIESONHAND_DATA_DIR','/data'))
+        from .state_bridge import routing, require
+        routing(path,data)
         if not path.is_file():path=data/'settings.json'
         if not path.is_file():
             from .first_run import FirstRun
             return FirstRun(data,lambda config:create_app(config,catalog=catalog,media_auth=media_auth))
         configuration=json.loads(path.read_text(encoding='utf-8'))
+        require(Path(configuration.get('data_dir','/data')) == data)
     config=configuration
     data = Path(config.get('data_dir', '/data'))
+    from .state_bridge import preflight
+    preflight(data,config)
     data.mkdir(parents=True, exist_ok=True)
     connection_settings=ConnectionSettings(config,data)
     instance_settings=InstanceSettings(config)

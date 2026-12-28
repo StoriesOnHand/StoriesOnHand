@@ -298,6 +298,11 @@ def version(connection: sqlite3.Connection) -> int:
 def apply(connection: sqlite3.Connection) -> int:
     """Apply any missing migrations. A current database only reads its version."""
     current = version(connection)
+    if current > LATEST:
+        import os
+        if (current != 15 or os.getenv('STORIESONHAND_STATE_MODE') != 'converted'
+                or not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='python_bridge'").fetchone()):
+            raise RuntimeError('state: unexpected schema version')
     if current >= LATEST:
         return current
     connection.execute(
