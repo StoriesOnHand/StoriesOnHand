@@ -102,6 +102,60 @@ class SeasonScopeTests(unittest.TestCase):
         self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
         self.assertEqual(self.db.execute('SELECT count(*) FROM request_tv_refresh WHERE request_id=?',(self.a,)).fetchone()[0],0)
 
+    def test_partial_viewer_tracks_covered_episode_without_owning_shared_pack(self):
+        from storiesonhand_web.season_packs import SeasonPacks
+        episodes=[dict(key=f's01e{n:02}',season=1,episode=n) for n in (1,2)]
+        for owner in (self.a,self.b):
+            self.select(owner,[1])
+            children=[self.jobs.enqueue(owner,self.catalog,row) for row in episodes]
+            pack=self.jobs.enqueue(owner,self.catalog,dict(key='season-pack:1',season=1,_pack=episodes))
+        with self.db:self.scope.unmonitor(self.a,1,1)
+        self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
+        with patch.object(self.engine,'with_profile',return_value={'_quality':{'videoPolicy':{'seasonPacks':True}}}):
+            self.assertTrue(SeasonPacks(self.engine).ready(self.db,self.job(pack),self.item))
+        self.jobs.update(pack,state='downloading',progress=37,client_id='fixture')
+        def snapshot(owner):
+            summary=self.jobs.summary(owner)
+            return (summary['state'],summary['total'],summary['progress'],
+                    [t['jobId'] for t in self.jobs.transfers(request_id=owner,include_job_id=True)])
+        self.assertEqual(snapshot(self.b),('downloading',2,37,[pack]))
+        self.assertEqual(snapshot(self.a),('downloading',1,37,[pack]))
+        for column,wrong in [('language_key','other'),('scope_key','other'),('detached',1)]:
+            original=self.job(pack)[column]
+            with self.db:self.db.execute(f'UPDATE acquisition_job SET {column}=? WHERE id=?',(wrong,pack))
+            self.assertEqual(snapshot(self.a),('queued',1,0,[]))
+            with self.db:self.db.execute(f'UPDATE acquisition_job SET {column}=? WHERE id=?',(original,pack))
+        self.assertFalse(self.db.execute('SELECT 1 FROM job_subscription WHERE job_id=? AND request_id=?',(pack,self.a)).fetchone())
+        self.jobs.update(pack,state='expanded',progress=100)
+        for n,child in enumerate(children,1):
+            self.jobs.update(child,state='available',progress=100,imported=json.dumps({'files':[f'{n}.mp4']}))
+        def counts(owner):
+            summary=self.jobs.summary(owner,import_present=lambda data:json.loads(data)['files']==['2.mp4'])
+            return summary['ready'],summary['total']
+        self.assertEqual(counts(self.a),(1,1));self.assertEqual(counts(self.b),(1,2))
+        self.assertEqual(snapshot(self.a)[3],[])
+        self.select(self.a,[1]);self.engine.enqueue(self.a,dict(self.item,catalogId=self.catalog))
+        self.assertEqual(counts(self.a),(1,2))
+
+    def test_resumed_excluded_episode_does_not_expose_another_viewers_pack(self):
+        self.select(self.a,[1,2]);self.select(self.b,[1])
+        episodes=[dict(key=f's01e{n:02}',season=1,episode=n) for n in (1,2)]
+        for row in episodes:self.jobs.enqueue(self.b,self.catalog,row)
+        child=self.jobs.enqueue(self.a,self.catalog,episodes[0])
+        self.jobs.enqueue(self.a,self.catalog,dict(key='s02e01',season=2,episode=1))
+        self.jobs.update(child,state='removed')
+        with self.db:self.scope.unmonitor(self.a,1,1)
+        # An administrator resumes the retained job for the other viewer.
+        self.jobs.update(child,state='queued')
+        pack=self.jobs.enqueue(self.b,self.catalog,dict(key='season-pack:1',season=1,_pack=episodes))
+        self.jobs.update(pack,state='downloading',progress=49)
+        self.assertEqual(self.jobs.transfers(request_id=self.a),[])
+        self.assertEqual(self.jobs.summary(self.a)['state'],'queued')
+        self.jobs.update(pack,state='expanded')
+        self.jobs.update(child,state='downloading',progress=51)
+        self.assertEqual(self.jobs.transfers(request_id=self.a),[])
+        self.assertEqual(len(self.jobs.transfers(request_id=self.b)),1)
+
     def test_excluded_episodes_stay_excluded_until_explicitly_readded(self):
         self.select(self.a,[1,2])
         ready=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1})
