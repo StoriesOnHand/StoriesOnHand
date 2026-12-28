@@ -21,6 +21,20 @@ def policy(db):
     return validate(json.loads(row[0])) if row else {'window': 'home', 'country': 'US'}
 
 
+def reconcile_dates(incoming, stored):
+    """Keep regional dates and their observation time together across late responses."""
+    def stamp(record):
+        value = record.get('releaseDatesCheckedAt')
+        return value if type(value) in (int, float) and value > 0 else 0
+
+    if 'regionalReleaseDates' not in incoming or stamp(incoming) < stamp(stored):
+        for key in ('regionalReleaseDates', 'releaseDatesCheckedAt'):
+            if key in stored:
+                incoming[key] = stored[key]
+            else:
+                incoming.pop(key, None)
+
+
 def regional_dates(groups):
     result = {}
     for group in groups if isinstance(groups,list) else ():

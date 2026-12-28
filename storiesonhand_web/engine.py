@@ -539,8 +539,13 @@ class Engine:
             except CatalogUnavailable:details={} # Keep the strict existing identity during a catalog outage.
             identity={key:details[key] for key in ('originalYear','releaseYears','regionalReleaseDates','releaseDatesCheckedAt') if key in details}
             if identity:
-                stored=json.loads(db.execute('SELECT metadata FROM catalog WHERE id=?',(job['catalog_id'],)).fetchone()[0]);stored.update(identity)
-                with db:db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(stored),job['catalog_id']))
+                with db:
+                    if not db.in_transaction:
+                        db.execute('BEGIN IMMEDIATE')
+                    stored=json.loads(db.execute('SELECT metadata FROM catalog WHERE id=?',(job['catalog_id'],)).fetchone()[0])
+                    movie_availability.reconcile_dates(identity, stored)
+                    stored.update(identity)
+                    db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(stored),job['catalog_id']))
                 item=dict(item,**identity)
         if item['kind'] not in ('movie','tv','anime') or not item.get('_quality',{}).get('videoPolicy',{}).get('sizes'):return item
         unit=json.loads(job['unit'])

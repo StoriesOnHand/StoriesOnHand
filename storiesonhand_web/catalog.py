@@ -310,8 +310,12 @@ class Catalog:
     def details(self, item, *, allow_mature=False):
         item = dict(item)
         if item['provider'] == 'tmdb':
-            row = self.cached(('details', item['ref']), lambda: self.tmdb(
-                f"{item['sourceKind']}/{item['providerId']}", append_to_response='release_dates,content_ratings,alternative_titles,credits,videos,keywords'))
+            def fetch_details():
+                checked = time.time()
+                data = self.tmdb(f"{item['sourceKind']}/{item['providerId']}",
+                                 append_to_response='release_dates,content_ratings,alternative_titles,credits,videos,keywords')
+                return dict(data, _releaseCheckedAt=checked)
+            row = self.cached(('details', item['ref']), fetch_details)
             from storiesonhand_core.catalog_tags import tmdb_fields
             item=tmdb_fields(item,row,detailed=True)
             if item['kind'] in ('tv', 'anime') and row.get('first_air_date'):
@@ -332,7 +336,7 @@ class Catalog:
                     item['releaseYears']=sorted({original,regional} if 0<=int(regional)-int(original)<=2 else {original})
                 from storiesonhand_core.movie_availability import regional_dates
                 item['regionalReleaseDates'] = regional_dates(row.get('release_dates', {}).get('results', []))
-                item['releaseDatesCheckedAt'] = time.time()
+                item['releaseDatesCheckedAt'] = row.get('_releaseCheckedAt', 0)
                 american = next((country for country in row.get('release_dates', {}).get('results', []) if country.get('iso_3166_1') == 'US'), {})
                 ratings = [release.get('certification') for release in american.get('release_dates', []) if release.get('certification')]
                 from storiesonhand_core.content_policy import MOVIE

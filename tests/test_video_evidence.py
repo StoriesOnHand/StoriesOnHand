@@ -49,6 +49,67 @@ class VideoEvidence(unittest.TestCase):
         self.assertEqual(card['regionalReleaseDates'],movie['regionalReleaseDates'])
         self.assertIn('confirmed digital or physical release date in US',card['release']['message'])
 
+    def test_scheduled_movie_uses_newest_regional_evidence(self):
+        now = time.time()
+        movie = dict(self.item, title='Dune: Part Three', sourceKind='movie', releaseYears=['2024'],
+                     regionalReleaseDates={'US': {'cinema': '2024-01-01'}, 'GB': {'home': '2024-02-01'}},
+                     releaseDatesCheckedAt=now)
+        home = {'US': {'home': '2024-03-01'}}
+        def save(item):
+            self.library.catalog(kind='movie', provider='tmdb', provider_id='1', title=item['title'], metadata=item)
+        save(movie)
+        # A delayed detail response must not undo a more recent correction.
+        save(dict(movie, regionalReleaseDates=home, releaseDatesCheckedAt=now - 60))
+        def search(item, unit):
+            release = dict(self.release_data, fetched=time.time(), title='Dune.Part.Three.2024.1080p.WEB-DL')
+            return [dict(release, assessment=assess(release, item, unit))], 1
+        with patch.object(self.engine.services, 'search', side_effect=search) as lookup, \
+                patch.object(self.engine.services, 'submit', return_value='sabnzbd:fixture') as submit:
+            self.engine.tick()
+            lookup.assert_not_called()
+            submit.assert_not_called()
+            row = self.db.execute('SELECT state,message FROM acquisition_job WHERE id=?', (self.identity,)).fetchone()
+            self.assertEqual(row['state'], 'waiting')
+            self.assertIn('in US', row['message'])
+            self.engine.tick()
+            lookup.assert_not_called()
+            # Advance the scheduler and provider cache past their six-hour interval.
+            with self.db:
+                self.db.execute("UPDATE acquisition_job SET updated='2000-01-01' WHERE id=?", (self.identity,))
+            with patch('time.time', return_value=now + 22000), patch.object(
+                    self.engine.catalog, 'details', return_value=dict(
+                        movie, regionalReleaseDates=home, releaseDatesCheckedAt=now + 22000)):
+                self.engine.tick()
+            lookup.assert_called_once()
+            submit.assert_called_once()
+            self.assertEqual(lookup.call_args.args[0]['regionalReleaseDates'], home)
+
+    def test_correction_during_worker_refresh_keeps_movie_on_hold(self):
+        now = time.time()
+        def delayed(item):
+            corrected = dict(self.item, regionalReleaseDates={'US': {'cinema': '2024-01-01'}},
+                             releaseDatesCheckedAt=now)
+            self.library.catalog(kind='movie', provider='tmdb', provider_id='1',
+                                 title=item['title'], metadata=corrected)
+            return dict(item, releaseDatesCheckedAt=now - 1)
+        with patch.object(self.engine.catalog, 'details', side_effect=delayed), \
+                patch.object(self.engine.services, 'search', return_value=([], 1)) as lookup:
+            self.engine.tick()
+            lookup.assert_not_called()
+
+    def test_cached_details_do_not_extend_release_freshness(self):
+        from storiesonhand_web.catalog import Catalog
+        catalog = Catalog({})
+        item = dict(self.item, sourceKind='movie')
+        with patch.object(catalog, 'tmdb', return_value={'release_date': '2024-01-01'}) as remote:
+            with patch('time.time', return_value=100):
+                first = catalog.details(item)
+            with patch('time.time', return_value=500):
+                again = catalog.details(item)
+        remote.assert_called_once()
+        self.assertEqual(first['releaseDatesCheckedAt'], 100)
+        self.assertEqual(again['releaseDatesCheckedAt'], 100)
+
     def test_sidecar_empty_recycled_or_removed_video_is_not_ownership(self):
         for name, content in [('fixture.srt',b'caption'),('empty.mp4',b''),
                               ('.storiesonhand-recycle/old.mkv',b'ignored')]:

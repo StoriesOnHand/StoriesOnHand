@@ -249,11 +249,12 @@ class HistoryMigration:
 
     def metadata(self,entry):
         kind,identity=entry
+        checked = time.time()
         data=self.catalog.tmdb(kind+'/'+identity,append_to_response='release_dates,content_ratings')
         if str(data.get('id'))!=identity:raise CatalogUnavailable()
         item=self.catalog.video(dict(data,genre_ids=[g['id'] for g in data.get('genres',[])]),kind)
         if not item:raise CatalogUnavailable()
-        self.catalog.cached(('details',item['ref']),lambda:data)
+        self.catalog.cached(('details',item['ref']),lambda:dict(data, _releaseCheckedAt=checked))
         item=self.catalog.details(item)
         if kind=='tv':item['seasonCounts']={str(s['season_number']):s['episode_count'] for s in data.get('seasons',[]) if type(s.get('episode_count')) is int and type(s.get('season_number')) is int}
         return item

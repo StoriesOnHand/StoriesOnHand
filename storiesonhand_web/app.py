@@ -18,7 +18,7 @@ import time
 from urllib.parse import urlsplit
 
 from flask import Flask, Response, g, jsonify, request, session, send_file, redirect
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, NotFound
 import traceback
 from werkzeug.security import check_password_hash
 
@@ -522,7 +522,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def index(legacy=None):
         if request.path.rstrip('/') in ('', '/login', '/search', '/discover', '/library', '/watchlist', '/requests',
                                         '/calendar', '/wanted', '/releases', '/issues', '/settings') and load_user():
-            response = app.send_static_file('hub/index.html')
+            try:
+                response = app.send_static_file('hub/index.html')
+            except NotFound:
+                # The legacy bookmark handler redirects HTML 404s back here.
+                response = app.response_class(
+                    'Video UI unavailable. Run npm run build in ui/ before starting the server.',
+                    status=503, mimetype='text/plain')
             response.headers['Cache-Control'] = 'private, no-store'
             return response
         return app.send_static_file('index.html')

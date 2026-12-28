@@ -45,6 +45,17 @@ class VideoHub(unittest.TestCase):
                 self.assertIn(b'/assets/hub/static/', page.data, route)
                 self.assertTrue(page.cache_control.no_store)
                 self.assertTrue(page.cache_control.private)
+            # A missing build must not turn browser navigation into a loop.
+            from unittest.mock import patch
+            with patch.object(client.application, '_static_folder', root):
+                for route in ('/', '/watchlist', '/library'):
+                    for method in (client.get, client.head):
+                        response = method(route, base_url=origin, headers={'Accept': 'text/html'})
+                        self.assertEqual(response.status_code, 503)
+                        self.assertIsNone(response.location)
+                        self.assertTrue(response.cache_control.no_store)
+                        if method == client.get:
+                            self.assertIn(b'npm run build', response.data)
             self.assertTrue(session['user']['canRequest'])
             self.assertEqual(client.post('/api/logout', base_url=origin, json={}, headers={
                 'Origin': origin, 'X-CSRF-Token': session['csrf']}).status_code, 200)

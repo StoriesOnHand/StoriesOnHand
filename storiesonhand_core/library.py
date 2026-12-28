@@ -150,8 +150,8 @@ class Library:
 
     def catalog(self, *, kind: str, provider: str, provider_id: str,
                 title: str, metadata: dict | None = None, commit: bool = True) -> int:
-        if provider in ('native-reading','suwayomi','anilist'):
-            # A concurrent source switch must be serialized with both identity resolution and this upsert.
+        if provider in ('native-reading','suwayomi','anilist') or (kind == 'movie' and provider == 'tmdb'):
+            # Serialize source switches and release-date comparisons with the upsert.
             with self.db if commit else nullcontext():
                 if not self.db.in_transaction:self.db.execute('BEGIN IMMEDIATE')
                 return self._catalog(kind,provider,provider_id,title,metadata,False)
@@ -214,8 +214,11 @@ class Library:
         if previous:
             stored=json.loads(previous[0])
             if kind in ('movie','tv','anime'):
-                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears','firstAirDate','regionalReleaseDates','releaseDatesCheckedAt','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres'):
+                for key in ('seasonList','movieCollection','backdrop','cast','trailer','status','tagline','runtime','seasons','originalYear','releaseYears','firstAirDate','originCountries','productionCountries','spokenLanguages','keywordIds','keywordNames','routingMetadataVerified','routingCheckedAt','genres'):
                     if key not in metadata and key in stored:metadata[key]=stored[key]
+                if kind == 'movie':
+                    from .movie_availability import reconcile_dates
+                    reconcile_dates(metadata, stored)
                 if stored.get('routingMetadataVerified') and 'routingCheckedAt' not in (original_metadata or {}):
                     for key in ('language','originCountries','genreIds'):
                         if key in stored:metadata[key]=stored[key]
