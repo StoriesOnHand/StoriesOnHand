@@ -443,6 +443,8 @@ class Jobs:
         return result
 
     def detach(self,request_id):
-        with self.db:
-            self.db.execute('DELETE FROM job_subscription WHERE request_id=?',(request_id,))
-            self.db.execute('UPDATE acquisition_job SET detached=1 WHERE NOT EXISTS(SELECT 1 FROM job_subscription WHERE job_id=acquisition_job.id)')
+        with self.db:self.detach_in_transaction(request_id)
+
+    def detach_in_transaction(self,request_id):
+        self.db.execute('DELETE FROM job_subscription WHERE request_id=?',(request_id,))
+        self.db.execute('UPDATE acquisition_job SET detached=1 WHERE NOT EXISTS(SELECT 1 FROM job_subscription WHERE job_id=acquisition_job.id)')

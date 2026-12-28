@@ -18,6 +18,19 @@ def video_file(root, relative):
         return False
 
 
+def video_import_present(config,encoded):
+ # Verify this job's own files, not another viewer's edition or episode.
+ try:data=json.loads(encoded)
+ except (ValueError,TypeError):return False
+ if not isinstance(data,dict) or not isinstance(data.get('files'),list):return False
+ engine=config.get('engine',{})
+ if data.get('existing'):root=engine.get('existing_root','/existing')
+ elif data.get('root')=='library':root=engine.get('library_root','/library')
+ else:root=engine.get('test_library','/testing')
+ root=Path(root).resolve()
+ return any(video_file(root,path) for path in data['files'])
+
+
 class Availability:
  def __init__(self,config,db,live=None):
   self.config=config;self.db=db;self.live=live;self.native={};self.inventory={}
@@ -30,16 +43,7 @@ class Availability:
     self.native.setdefault(row[0],[]).append(tuple(row[1:]))
 
  def video_import_present(self,encoded):
-  # Verify this job's own files, not another viewer's edition or episode.
-  try:data=json.loads(encoded)
-  except (ValueError,TypeError):return False
-  if not isinstance(data,dict) or not isinstance(data.get('files'),list):return False
-  engine=self.config.get('engine',{})
-  if data.get('existing'):root=engine.get('existing_root','/existing')
-  elif data.get('root')=='library':root=engine.get('library_root','/library')
-  else:root=engine.get('test_library','/testing')
-  root=Path(root).resolve()
-  return any(video_file(root,path) for path in data['files'])
+  return video_import_present(self.config,encoded)
 
  def video_units(self,item,identity):
   """Return only file-backed unit keys, never paths or other viewers' identities."""

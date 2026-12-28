@@ -120,6 +120,9 @@ export interface HouseholdRequest {
   quality: string;
   status: 'pending' | 'downloading' | 'ready' | 'declined' | 'waiting' | 'active';
   canManage: boolean;
+  createdAt: string;
+  canRemove: boolean;
+  canRetryImport: boolean;
   statusText: string;
   nextCheck?: string;
   transfers: TransferItem[];

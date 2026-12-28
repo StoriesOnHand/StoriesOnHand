@@ -128,12 +128,12 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   },[toast]);
 
   const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
-  async function change(path:string,body:Row,success:string) {
-    const id = `${path}:${JSON.stringify(body)}`;
+  async function change(path:string,body:Row,success:string,method:'POST'|'DELETE'='POST') {
+    const id = `${method}:${path}:${JSON.stringify(body)}`;
     if (pending.current.has(id)) return false;
     pending.current.add(id);
     try {
-      const result = await post(path,body);
+      const result = await api(path,undefined,{csrf:session.csrf,body,method});
       toast(text(result.message) || success);return true;
     } catch(e) {toast(message(e),'warning');return false;}
     finally {pending.current.delete(id);refresh();}
@@ -297,6 +297,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView === 'requests' && (
           <RequestsView
             requests={state.requests}
+            onRemove={(id,mineCreatedAt) => void change(`requests/${id}`,{mineCreatedAt},'Request removed.','DELETE')}
+            onRetryImport={id => void change(`requests/${id}/retry-import`,{},'Import queued.')}
             onApprove={handleApproveRequest}
             onDecline={handleDeclineRequest}
             onCreateRequest={handleCreateRequest}
@@ -304,7 +306,10 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           />
         )}
 
-        {activeView === 'wanted' && (
+        {activeView === 'wanted' && !allowed(user,'requests.view') && (
+          <p role="status">Wanted requires access to the household queue. Open Requests to see your own items.</p>
+        )}
+        {activeView === 'wanted' && allowed(user,'requests.view') && (
           <WantedView
             wanted={state.wanted}
             onSearchItems={handleSearchWanted}

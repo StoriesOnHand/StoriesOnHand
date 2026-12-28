@@ -2,6 +2,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.ts';
 import * as hub from '../src/hub.ts';
+import { loadView } from '../src/api.ts';
+
+test('personal requests do not prefetch restricted household queues', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path);
+    return Response.json({items:[]});
+  });
+  for (const viewQueue of [false,true]) {
+    calls.length = 0;
+    await loadView({user:{capabilities:{'requests.view':viewQueue}}}, {view:'requests'}, 1, new AbortController().signal);
+    assert.equal(calls.filter(path => path.startsWith('/api/wanted/')).length, viewQueue ? 2 : 0);
+  }
+});
+
+test('request removal and import retry are personal, not approval powers', () => {
+  const row = {id:4, kind:'tv', created_at:'2026-01-01T01:00:00Z', state:'partial', canDelete:true, canManage:true, retryImport:true};
+  for (const mine of [true,false]) {
+    const req = requestItem({...row, mine}, !mine);
+    assert.equal(req.canRemove, mine);
+    assert.equal(req.canRetryImport, mine);
+  }
+});
 
 test('single-setting saves preserve both required booleans without resending unrelated fields', () => {
   const current = { recommendationsEnabled: false, hideRequested: true, discoveryRegion: 'CA', preferredLanguage: 'es' };

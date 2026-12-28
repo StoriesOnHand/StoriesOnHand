@@ -1041,13 +1041,23 @@ class Engine:
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
         self.dispatch(db,job,release_id,manual=True)
 
-    @staticmethod
-    def import_retry_jobs(db,request_id):
-        return db.execute("""SELECT j.* FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
-            WHERE s.request_id=? AND j.detached=0 AND j.state='blocked'
+    def missing_download(self,job):
+        from .availability import video_import_present
+        if not job['selected_release'] or not job['imported']:return False
+        try:data=json.loads(job['imported'])
+        except (ValueError,TypeError):return False
+        return (isinstance(data,dict) and not data.get('existing') and isinstance(data.get('files'),list)
+                and bool(data['files']) and not video_import_present(self.config,job['imported']))
+
+    def import_retry_jobs(self,db,request_id):
+        rows=db.execute("""SELECT j.* FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
+            JOIN catalog c ON c.id=j.catalog_id
+            WHERE s.request_id=? AND j.detached=0 AND (j.state='blocked' OR
+                (j.state='available' AND c.kind IN ('tv','anime','movie') AND j.unit_key NOT LIKE 'season-pack:%'))
             AND (j.client_id LIKE 'sabnzbd:%' OR j.client_id LIKE 'qbittorrent:%'
                 OR j.client_id LIKE 'qbittorrent-shared:%' OR j.client_id LIKE 'suwayomi:%')
             ORDER BY j.id""",(request_id,)).fetchall()
+        return [row for row in rows if row['state']=='blocked' or self.missing_download(row)]
 
     def retry_import(self,db,request_id,*,actor_id=None):
         """Resume only verified completed client jobs; never enqueue a new copy."""
@@ -1101,7 +1111,9 @@ class Engine:
                 for job in selected:
                     current=db.execute('''SELECT j.* FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
                         JOIN request r ON r.id=s.request_id WHERE j.id=? AND s.request_id=?''',(job['id'],request_id)).fetchone()
-                    if (not current or current['detached'] or current['state']!='blocked' or current['client_id']!=job['client_id']
+                    if (not current or current['detached'] or current['state']!=job['state'] or current['client_id']!=job['client_id']
+                            or current['imported']!=job['imported']
+                            or (current['state']=='available' and not self.missing_download(current))
                             or current['selected_release']!=job['selected_release'] or current['unit']!=job['unit']):
                         raise ValueError('The request changed. Refresh before retrying import.')
                     item=self.item(db,current)

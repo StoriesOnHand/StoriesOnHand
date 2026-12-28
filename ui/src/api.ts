@@ -2,10 +2,10 @@ import type { HouseholdRequest, MediaKind, SettingsTab } from './types/glassarr'
 import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, transferQueue, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
 import { pageRows, type Route } from './navigation.ts';
 
-export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row}): Promise<Row> {
+export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row; method?:'POST'|'DELETE'}): Promise<Row> {
   const response = await fetch(`/api/${path}`, {
     credentials: 'same-origin', cache: 'no-store', signal,
-    ...(mutation && {method:'POST', headers:{'content-type':'application/json','x-csrf-token':mutation.csrf}, body:JSON.stringify(mutation.body)}),
+    ...(mutation && {method:mutation.method ?? 'POST', headers:{'content-type':'application/json','x-csrf-token':mutation.csrf}, body:JSON.stringify(mutation.body)}),
   });
   if (response.status === 401) {
     location.replace('/login');
@@ -111,8 +111,8 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty),
     section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty),
     section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty),
-    section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty),
-    section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty),
+    allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty) : empty,
+    allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty) : empty,
     view === 'discover' || view === 'calendar' ? section('Calendar',get(`calendar?days=${view === 'calendar' ? 30 : 7}&filter=tracked`),{}) : {},
     view === 'settings' && user.admin ? section('Settings',loadSettings(tab,signal),[]) : [],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,

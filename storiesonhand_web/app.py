@@ -1467,6 +1467,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 row.pop('owner',None);row.pop('owner_id',None)
             row['canManage']=principal.is_admin or privilege(db(),principal,'requests.manage') or own
             row['canOpenFiles']=principal.is_admin or own
+            row['mine']=own
             row['canDelete']=principal.is_admin or own
             row['catalogId']=metadata[1]
             visible.append(row)
@@ -1568,13 +1569,34 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.delete('/api/requests/<int:identity>')
     @authenticated
     def delete_request(identity):
-        if owned_request(identity) is None:return jsonify(message='Request not found.'),404
-        # Never delete another user's copy, library files, or a downloader entry.
-        Jobs(db()).detach(identity)
+        row=owned_request(identity)
+        if row is None:return jsonify(message='Request not found.'),404
+        body=request.get_json(silent=True)
+        if isinstance(body,dict) and 'mineCreatedAt' in body and (
+                row['owner_id']!=account().id or row['created_at']!=body['mineCreatedAt']):
+            return jsonify(message='Request changed. Refresh before removing it.'),409
+        # SQLite may reuse the last deleted id. Bind detachment and deletion
+        # to the same request snapshot, without touching files or clients.
+        jobs=Jobs(db())
         with db():
+            db().execute('BEGIN IMMEDIATE')
+            if not db().execute('SELECT 1 FROM request WHERE id=? AND owner_id=? AND created_at=? AND catalog_id=?',
+                                (identity,row['owner_id'],row['created_at'],row['catalog_id'])).fetchone():
+                return jsonify(message='Request changed. Refresh before removing it.'),409
+            jobs.detach_in_transaction(identity)
             db().execute('DELETE FROM request_state WHERE request_id=?',(identity,))
             db().execute('DELETE FROM request WHERE id=?',(identity,))
         return jsonify(ok=True,message='Request removed from Stories on Hand. Library files and active downloads were kept.')
+
+    @app.post('/api/requests/<int:identity>/retry-import')
+    @authenticated
+    def retry_request_import(identity):
+        row=owned_request(identity)
+        if row is None or row['owner_id']!=account().id:return jsonify(message='Request not found.'),404
+        if not downloads_enabled():return jsonify(message='Requests are paused. Ask an administrator to resume them.'),400
+        count=engine.retry_import(db(),identity,actor_id=account().id)
+        if not count:return jsonify(message='No import to retry. Refresh your requests.'),400
+        return jsonify(ok=True,message=f'{count} completed download(s) queued for validation. No new download was started.')
 
     @app.post('/api/requests/<int:identity>/start')
     @authenticated

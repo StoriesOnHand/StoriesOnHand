@@ -77,6 +77,9 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   return {
     id: String(r.id), mediaId: String(r.catalogId), title: text(r.title), kind: r.kind, posterUrl: art(r.cover),
     requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
+    createdAt: text(r.created_at),
+    canRemove: r.mine === true && r.canDelete === true && !!text(r.created_at),
+    canRetryImport: r.mine === true && r.retryImport === true,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,
     progress: number(r.progress), requestedAt: dateLabel(r.requested_at),
   };

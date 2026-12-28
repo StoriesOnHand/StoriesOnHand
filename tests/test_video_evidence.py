@@ -19,6 +19,45 @@ class VideoEvidence(unittest.TestCase):
             self.assertEqual(row['transfers'], [dict(jobId=self.identity, label='Download', percent=41,
                                                      secondsLeft=None)])
 
+    post = fixture.WorkerConcurrencyTests.post
+
+    def test_restore_missing_video_rechecks_file_after_client_lookup(self):
+        self.config['engine']['configured'] = True
+        path = self.root / 'testing' / 'fiction.mkv'
+        self.jobs.releases(self.identity, [dict(self.release_data, assessment=assess(self.release_data, self.item, {}))])
+        release = self.db.execute('SELECT id FROM acquisition_release WHERE job_id=?', (self.identity,)).fetchone()[0]
+        self.jobs.update(self.identity, state='available', imported=json.dumps({'files':[path.name]}),
+                         selected_release=release, client_id='sabnzbd:fixture')
+        url = f'/api/requests/{self.request}/retry-import'
+        def completed(*args):
+            path.write_bytes(b'restored while checking')
+            return dict(state='importing', path='fixture')
+        with patch.object(self.engine, 'download_progress', side_effect=completed) as lookup:
+            self.assertEqual(self.post(url, {}).status_code, 400)
+            lookup.assert_called_once()
+            self.assertEqual(self.client.get('/api/requests', base_url=self.url).json['items'][0]['state'], 'available')
+            self.assertEqual(self.post(url, {}).status_code, 400)
+            lookup.assert_called_once()
+        path.unlink()
+        with patch.object(self.engine, 'download_progress', return_value=dict(state='importing', path='fixture')):
+            self.assertEqual(self.post(url, {}).status_code, 200)
+            self.assertEqual(self.post(url, {}).status_code, 400)
+        self.assertEqual(self.client.get('/api/requests', base_url=self.url).json['items'][0]['state'], 'importing')
+
+    def test_stale_personal_removal_cannot_delete_reused_request_id(self):
+        url = f'/api/requests/{self.request}'
+        row = self.client.get('/api/requests', base_url=self.url).json['items'][0]
+        def remove():
+            return self.client.delete(url, base_url=self.url, json={'mineCreatedAt':row['created_at']},
+                                      headers={'X-CSRF-Token':'fictional-csrf'})
+        self.assertEqual(remove().status_code, 200)
+        replacement = self.library.request(fixture.Principal(1, True, True), self.other)
+        self.assertEqual(replacement, self.request)
+        job = self.jobs.enqueue(replacement, self.other)
+        self.assertEqual(remove().status_code, 409)
+        self.assertEqual(self.db.execute('SELECT job_id FROM job_subscription WHERE request_id=?',
+                                         (replacement,)).fetchone()[0], job)
+
     def test_library_rechecks_files(self):
         path = self.root / 'testing' / 'fiction.mkv'
         path.write_bytes(b'fixture')
