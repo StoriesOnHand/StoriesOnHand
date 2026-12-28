@@ -774,7 +774,11 @@ class Engine:
             self.reassess(db,job,item)
             # Reuse fresh alternatives after a confirmed failure before querying
             # providers again. Reassess against the current profile/identity.
-            eligible=[r for r in jobs.choices(job['id']) if r['assessment']['eligible']]
+            def routable(choices):
+                protocols=self.services.download_protocols() if self.config.get('download_clients') else None
+                return [r for r in choices if r['assessment']['eligible'] and
+                        (protocols is None or r['protocol'] in protocols)]
+            eligible=routable(jobs.choices(job['id']))
             if job['state']=='retrying' and eligible:
                 self.dispatch(db,job,eligible[0]['id']);return
             jobs.update(job['id'],state='searching',message='Finding the best matching copy through Prowlarr')
@@ -785,8 +789,11 @@ class Engine:
             if superseded():return
             jobs.releases(job['id'],releases)
             choices=jobs.choices(job['id'])
-            eligible=[r for r in choices if r['assessment']['eligible']]
+            eligible=routable(choices)
             if not eligible:
+                if any(r['assessment']['eligible'] for r in choices):
+                    jobs.update(job['id'],state='blocked',message='Matching releases need a different download client. Check Connections.')
+                    return
                 matches=[r for r in releases if r['assessment']['identityMatches']]
                 reason='; '.join(dict.fromkeys(reason for r in matches for reason in r['assessment']['reasons']))[:240]
                 message=('Matching copies found, but '+reason+'. ' if matches and reason else 'No matching copy found yet. ')

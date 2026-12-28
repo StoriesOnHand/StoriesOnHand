@@ -228,7 +228,9 @@ class Services:
                 try:
                     protocol=row.get('protocol');link=row.get('magnetUrl') or row.get('downloadUrl') or ''
                     if protocol not in ('usenet','torrent') or not self.safe_link({'url':connector['url'],'protocol':protocol},link):continue
-                    release={'provider':row.get('indexer','Prowlarr'),'providerId':row.get('indexerId'),'protocol':protocol,
+                    provider=row.get('indexer','Prowlarr')
+                    if not isinstance(provider,str) or not provider.strip() or not isinstance(row.get('title'),str):continue
+                    release={'provider':provider,'providerId':row.get('indexerId'),'protocol':protocol,
                              'title':row.get('title','')[:500],'size':int(row.get('size') or 0),'seeders':int(row.get('seeders') or 0),
                              'url':link,'guid':str(row.get('guid') or link),'infoHash':row.get('infoHash'),'fetched':time.time()}
                     from storiesonhand_core.release_timing import published_at
@@ -244,16 +246,31 @@ class Services:
                     release['assessment']=assess(release,item,unit);results.append(release)
                 except (ValueError,TypeError,AttributeError):continue
             return results,True
+        # Match the database fingerprint: a duplicate must not silently switch
+        # the selected title, provider, protocol or torrent between queries.
+        unique={}
+        def merge(rows):
+            for row in rows:
+                key=(row['provider'],row['guid'])
+                previous=unique.get(key)
+                if previous and any(previous[k]!=row[k] for k in ('providerId','protocol','title','infoHash','size')):
+                    previous['identityConflict']=True
+                    previous['assessment']=assess(previous,item,unit)
+                elif not previous:
+                    unique[key]=row
         results,responded=fetch(queries[0])
+        merge(results)
         # Broaden only an unproductive search. Never change identity/quality rules
         # merely because a title is sparse, and do not let one query hide others.
         import hashlib
-        def usable(row):return row['assessment']['eligible'] and hashlib.sha256((row['provider']+'\0'+row['guid']).encode()).hexdigest() not in rejected
-        if (broaden or not any(usable(row) for row in results)) and len(queries)>1:
+        protocols=self.download_protocols()
+        def usable(row):
+            return (row['assessment']['eligible'] and (not protocols or row['protocol'] in protocols)
+                    and hashlib.sha256((row['provider']+'\0'+row['guid']).encode()).hexdigest() not in rejected)
+        if (broaden or not any(usable(row) for row in unique.values())) and len(queries)>1:
             with ThreadPoolExecutor(max_workers=3) as pool:
-                for rows,ok in pool.map(fetch,queries[1:]):results.extend(rows);responded=responded or ok
+                for rows,ok in pool.map(fetch,queries[1:]):merge(rows);responded=responded or ok
         if not responded:raise ServiceError('Prowlarr search is unavailable. Check the connector and try again.')
-        unique={(row['providerId'],row['protocol'],row['guid']):row for row in results}
         return sorted(unique.values(),key=lambda r:(not r['assessment']['eligible'],r['protocol']!='usenet',-r['assessment']['score'],-r['assessment'].get('correction',{}).get('revision',0))),1
 
     @staticmethod
@@ -306,6 +323,11 @@ class Services:
         except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError):pass
         raise SubmissionUncertain(uncertain)
 
+    def download_protocols(self):
+        clients=self.config.get('download_clients',{})
+        return [protocol for protocol,name in (('usenet','sabnzbd'),('torrent','qbittorrent'))
+                if clients.get(name)]
+
     def submit(self,release,job_id):
         if release['protocol']=='chapters':
             chapter=int(release['chapterId'])
@@ -314,6 +336,8 @@ class Services:
             try:self.illustrated_graphql('mutation{startDownloader(input:{}){clientMutationId}}')
             except ServiceError:pass # The accepted chapter remains trackable even if start timed out.
             return 'suwayomi:'+str(chapter)
+        if release['protocol'] not in self.download_protocols():
+            raise DownloadClientUnavailable('Configure a matching download client before submitting this release.')
         p={'url':self.config['indexer_connector']['url'],'protocol':release['protocol'],'id':release['providerId']}
         if not self.safe_link(p,release['url']):raise ServiceError('Release link is outside its configured provider.')
         if release['protocol']=='usenet':

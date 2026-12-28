@@ -61,3 +61,23 @@ test('Python Einstein evidence preserves numeric seasons, premiere and file stat
   assert.equal(tv.releaseNote,'Premieres 2027-02-12');
   assert.equal(requestItem({kind:'movie',state:'waiting',message:'Waiting for the digital release.'},false).status,'waiting');
 });
+test('release choices require a matching job, configured client and idle selection', () => {
+  const job = {id:7, state:'manual'};
+  const page = {jobs:[job], selectedJob:7, searchConfigured:true, acquisitionEnabled:true, protocols:['usenet'],
+    items:[{id:8,protocol:'usenet',assessment:{identityMatches:true,eligible:true,selectable:true}}]};
+  const choice = () => hub.releaseItems(page, {mediaId:'11',status:'active'}, true)[0];
+  assert.equal(choice().selectable,true);
+  page.items[0].assessment.identityMatches=false;
+  assert.equal(choice().selectable,false);
+  page.items[0].assessment.identityMatches=true;
+  page.protocols=[];
+  assert.equal(choice().selectable,false);
+  page.protocols=['usenet'];page.acquisitionEnabled=false;
+  assert.equal(choice().selectable,false);
+  page.acquisitionEnabled=true;job.pendingRelease=8;
+  assert.equal(choice().healthLabel,'Selection pending');
+  assert.equal(choice().selectable,false);
+  delete job.pendingRelease;job.state='uncertain';job.selected_release=8;
+  assert.equal(choice().grabbed,false);
+  assert.equal(choice().selectable,false);
+});

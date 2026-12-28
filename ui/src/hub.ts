@@ -105,12 +105,20 @@ export function releaseItems(page: Row, req: HouseholdRequest, allowed: boolean)
   const job = rows(page.jobs).find(j => j.id === page.selectedJob);
   if (!job || !validId(job.id) || !req.mediaId) return [];
   return rows(page.items).filter(r => validId(r.id)).map(r => {
-    const eligible = r.assessment?.selectable === true && r.assessment?.eligible !== false;
+    const match = r.assessment?.identityMatches === true && r.assessment.selectable === true && r.assessment.eligible === true;
+    const active = ['downloading','importing'].includes(job.state);
+    const reason = job.pendingRelease === r.id ? 'Selection pending' :
+      job.pendingRelease || active || ['submitting','uncertain','available'].includes(job.state) ? 'Check current transfer' :
+      !match ? text(r.assessment?.reasons?.[0]) || 'Not selectable' :
+      page.searchConfigured !== true ? 'Connect Prowlarr' :
+      page.acquisitionEnabled !== true ? 'Acquisition paused' :
+      !page.protocols?.includes(r.protocol) ? 'No matching download client' : '';
+    const eligible = !reason;
     return { id: `${job.id}:${r.id}`, mediaId: req.mediaId!, title: text(r.title), kind: req.kind,
       resolution: text(r.assessment?.quality) || text(r.title).match(/\b(?:2160|1080|720|480)p\b/i)?.[0] || '—',
       protocol: r.protocol, indexer: text(r.provider), size: number(r.size) ? `${(r.size / 1073741824).toFixed(1)} GB` : '—',
-      healthLabel: eligible ? 'Eligible' : 'Not selectable', healthTone: eligible ? 'success' : 'warning',
-      age: '', score: number(r.assessment?.score), grabbed: job.selected_release === r.id, targetApp: 'Stories on Hand',
+      healthLabel: reason || 'Eligible', healthTone: eligible ? 'success' : 'warning',
+      age: '', score: number(r.assessment?.score), grabbed: active && job.selected_release === r.id, targetApp: 'Stories on Hand',
       selectable: eligible && allowed && req.status !== 'waiting' && req.status !== 'pending' && req.status !== 'declined' };
   });
 }

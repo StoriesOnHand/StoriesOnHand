@@ -12,6 +12,13 @@ The Dockerfile builds the client automatically. Authentication uses the existing
 session and CSRF checks. Transfers reflect loaded requests, not a separate
 downloader console. Advanced setup remains on the Python administration pages.
 
+In **Releases**, request managers can choose an active request or episode and
+select **Search indexers**. Search requires Prowlarr, which still manages the
+indexers and their credentials. The protocol list shows configured download
+clients, not a live health check. Search alone does not queue a download.
+When acquisition is enabled, confirm a matching release to submit it through
+SABnzbd (Usenet) or qBittorrent (torrent). A pending selection is not a receipt.
+
 ![Stories on Hand](docs/images/stories-wordmark.png)
 
 **Your reading and watching, together.**

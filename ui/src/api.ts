@@ -59,21 +59,34 @@ function transfers(requests:HouseholdRequest[]): TransferItem[] {
   }));
 }
 
-async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal) {
+export type SearchJob = {id:number; label:string; configured:boolean; protocols:string[]};
+async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal, selected:number) {
   const permitted = allowed(user,'requests.manage');
-  if (!permitted) return [];
+  const jobs = new Map<number,SearchJob>();
+  if (!permitted) return {releases:[],searchJobs:[]};
   const results = [];
   for (let i=0; i<requests.length; i+=4) {
-    const batch = await Promise.all(requests.slice(i,i+4).map(async req =>
-      releaseItems(await api(`requests/${req.id}/releases`,signal), req, permitted)));
+    const batch = await Promise.all(requests.slice(i,i+4).map(async req => {
+      const path = `requests/${req.id}/releases`;
+      let page = await api(path,signal);
+      const units = rows(page.jobs).filter(j=>validId(j.id) && j.state !== 'available');
+      for (const unit of units) jobs.set(unit.id, {
+        id:unit.id, label:[req.title,text(unit.label)].filter(Boolean).join(' · '),
+        configured:page.searchConfigured === true, protocols:page.protocols ?? [],
+      });
+      if (selected && units.some(j=>j.id===selected) && selected !== page.selectedJob)
+        page = await api(`${path}?jobId=${selected}`,signal);
+      return releaseItems(page,req,permitted);
+    }));
     results.push(...batch.flat());
   }
-  return [...new Map(results.map(r => [r.id,r])).values()];
+  return {releases:[...new Map(results.map(r => [r.id,r])).values()],
+    searchJobs:[...jobs.values()].sort((a,b)=>a.id-b.id)};
 }
 
 // Re-read all visible pages together after a write or a return to this tab.
 // A superseded request is aborted, never allowed to overwrite newer evidence.
-export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal) {
+export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal, selectedJob=0) {
   const {user} = session;
   const {view,term,kind,tab} = route;
   const enabled = visible(session);
@@ -130,8 +143,10 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const media = toMedia(mergePages([items,selectedRows]),session,watched);
   const selectedMedia = media.find(i=>i.id===route.selected);
   const candidates = requests.filter(r=> !['pending','declined','ready','waiting'].includes(r.status) && (view!=='detail' || r.mediaId===route.selected));
-  const releases = ['detail','releases','discover'].includes(view) ? await section('Releases',releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal),[]) : [];
-  return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,warnings:[...warnings],
+  const emptyResults = {releases:[],searchJobs:[]};
+  const {releases,searchJobs} = ['detail','releases','discover'].includes(view) ? await section('Releases',
+    releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
+  return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
     transfers:transfers(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
     libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};
 }

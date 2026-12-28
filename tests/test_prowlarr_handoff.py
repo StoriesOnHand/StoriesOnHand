@@ -64,11 +64,13 @@ class HandoffTests(unittest.TestCase):
                         entries=[dict(common,protocol=proto,guid=proto,downloadUrl=fixture.origins['prowlarr']+'/'+proto)
                                  for proto in ('usenet','torrent')]
                         entries[1]['infoHash']=HASH
+                        if hasattr(fixture,'filter_rows'):
+                            entries=fixture.filter_rows(entries,fixture.query['query'][0])
                         self.send(entries,fixture.search_status);return
                     if url.path=='/usenet':self.send(NZB);return
                     if url.path=='/torrent':self.send(TORRENT);return
                 if kind=='qb' and url.path=='/api/v2/torrents/info':
-                    rows=[{'hash':HASH,'tags':'gather-7-4','category':'gather'}] if fixture.exists else []
+                    rows=[{'hash':HASH,'tags':fixture.tag,'category':'gather','progress':0.1,'state':'downloading'}] if fixture.exists else []
                     self.send(rows if fixture.lookup_rows is None else fixture.lookup_rows,fixture.lookup_status);return
                 self.send({},404)
 
@@ -77,6 +79,8 @@ class HandoffTests(unittest.TestCase):
                 body=self.rfile.read(int(self.headers.get('Content-Length','0')))
                 if kind=='qb' and url.path=='/api/v2/auth/login':
                     self.send(b'Ok.');return
+                if kind=='sab' and keys[1].startswith('application/x-www-form-urlencoded') and parse_qs(body).get(b'mode')==[b'queue']:
+                    self.send({'queue':{'slots':[{'nzo_id':'fixture-42','status':'Queued'}]}});return
                 if (kind,url.path) in (('sab','/api'),('qb','/api/v2/torrents/add')):
                     message=BytesParser(policy=default).parsebytes(('Content-Type: '+keys[1]+'\r\n\r\n').encode()+body)
                     fields={part.get_param('name',header='content-disposition'):part.get_payload(decode=True)
@@ -84,6 +88,7 @@ class HandoffTests(unittest.TestCase):
                     fixture.grabs.append((kind,fields))
                     if kind=='sab':
                         self.send(fixture.sab_reply);return
+                    fixture.tag=fields['tags'].decode()
                     fixture.exists=True
                     self.send({'success_count':1,'pending_count':0,'failure_count':0});return
                 self.send({},404)
@@ -103,6 +108,34 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual([row['protocol'] for row in choices],['usenet','torrent'])
         self.assertTrue(all(row['assessment']['eligible'] for row in choices))
         return {entry['protocol']:entry for entry in choices}
+
+    def test_broaden_when_primary_has_only_unconfigured_protocol(self):
+        del self.service.config['download_clients']['sabnzbd']
+        self.filter_rows=lambda rows,q: rows[:1] if q.endswith('2024') else rows[1:]
+        results,_=self.service.search(self.item,self.unit)
+        self.assertEqual({r['protocol'] for r in results},{'usenet','torrent'})
+
+    def test_ambiguous_guid_does_not_replace_a_different_year(self):
+        self.filter_rows=lambda rows,q: [dict(rows[0],title='Fictional.Film.1990.2160p'),*rows]
+        results,_=self.service.search(self.item,self.unit,broaden=True)
+        self.assertEqual([r['protocol'] for r in results if r['assessment']['eligible']],['torrent'])
+        conflict=next(r for r in results if r['protocol']=='usenet')
+        self.assertFalse(conflict['assessment']['selectable'])
+        self.assertIn('Conflicting',conflict['assessment']['reasons'][0])
+
+    def test_malformed_indexer_does_not_hide_other_results(self):
+        self.filter_rows=lambda rows,q: [dict(rows[0],indexer=[]),rows[1]]
+        results,_=self.service.search(self.item,self.unit)
+        self.assertEqual([r['protocol'] for r in results],['torrent'])
+
+    def test_missing_client_stops_before_provider_payload(self):
+        rows=self.editions()
+        self.requests.clear()
+        self.service.config['download_clients']={}
+        for release in rows.values():
+            with self.subTest(protocol=release['protocol']),self.assertRaises(DownloadClientUnavailable):
+                self.service.submit(release,'7-3')
+        self.assertEqual(self.requests,[])
 
     def test_routes_nzb_and_torrent_to_the_right_clients(self):
         rows=self.editions()

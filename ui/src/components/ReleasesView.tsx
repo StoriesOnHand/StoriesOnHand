@@ -3,7 +3,13 @@ import { Search, Download, Check, Clock, ShieldCheck, Settings } from 'lucide-re
 import { MediaKind, ReleaseItem } from '../types/glassarr';
 import { KIND_SINGULAR } from '../data/labels';
 
+import type { SearchJob } from '../api';
+
 interface ReleasesViewProps {
+  jobs: SearchJob[];
+  selected: number;
+  onSelect: (id:number) => void;
+  onSearch: (id:number) => Promise<boolean>;
   releases: ReleaseItem[];
   onGrabRelease: (id: string) => void;
   onOpenIndexerSettings: () => void;
@@ -12,7 +18,7 @@ interface ReleasesViewProps {
 type ProtocolFilter = 'all' | 'usenet' | 'torrent' | '4k';
 
 export const ReleasesView: React.FC<ReleasesViewProps> = ({
-  releases,
+  releases, jobs, selected, onSelect, onSearch,
   onGrabRelease,
   onOpenIndexerSettings,
 }) => {
@@ -20,9 +26,12 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
   const [protocolFilter, setProtocolFilter] = useState<ProtocolFilter>('all');
   const [kindFilter, setKindFilter] = useState<MediaKind | 'all'>('all');
 
+  const [searching,setSearching] = useState(false);
+  const job = jobs.find(j=>j.id===selected);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return releases.filter((r) => {
+      if (job && !r.id.startsWith(`${job.id}:`)) return false;
       if (protocolFilter === 'usenet' && r.protocol !== 'usenet') return false;
       if (protocolFilter === 'torrent' && r.protocol !== 'torrent') return false;
       if (protocolFilter === '4k' && !r.resolution.includes('2160p')) return false;
@@ -36,7 +45,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
       }
       return true;
     });
-  }, [releases, query, protocolFilter, kindFilter]);
+  }, [releases, query, protocolFilter, kindFilter, job]);
 
   return (
     <div className="space-y-6">
@@ -46,7 +55,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
             Releases & Indexers
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Filter releases returned for your active requests
+            Search Prowlarr or filter saved results for active requests
           </p>
         </div>
 
@@ -56,9 +65,32 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
           className="px-3.5 py-2 rounded-xl bg-surface-container/75 border border-outline-variant/40 text-xs font-medium text-on-surface hover:border-primary/45 inline-flex items-center gap-2 self-start sm:self-auto"
         >
           <Settings className="w-3.5 h-3.5 text-primary" />
-          Manage Indexers
+          Connection status
         </button>
       </div>
+
+      {jobs.length > 0 && (
+        <section className="space-y-2 text-sm">
+          <div className="flex flex-col sm:flex-row gap-3">
+            <select aria-label="Request or episode" value={job?.id ?? 0} disabled={searching}
+              className="min-w-0 flex-1 rounded-xl p-3 bg-surface-container text-on-surface"
+              onChange={e=>onSelect(Number(e.target.value))}>
+              <option value={0}>Default results per request</option>
+              {jobs.map(j=><option key={j.id} value={j.id}>{j.label}</option>)}
+            </select>
+            <button type="button" disabled={!job?.configured || searching}
+              className="rounded-xl px-4 py-3 bg-primary text-on-primary font-semibold disabled:opacity-50"
+              onClick={async ()=>{
+                if (!job) return;
+                setSearching(true);
+                try { await onSearch(job.id); } finally { setSearching(false); }
+              }}>{searching ? 'Searching…' : 'Search indexers'}</button>
+          </div>
+          <p className="text-on-surface-variant">{!job ? 'Choose a request or episode to search.' :
+            !job.configured ? 'Connect Prowlarr to search.' :
+            `Search via Prowlarr · Configured download protocols: ${job.protocols.join(', ') || 'none'}`}</p>
+        </section>
+      )}
 
       {/* Filter Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -68,7 +100,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search release name, codec, indexer…"
+            placeholder="Filter by release, resolution or indexer…"
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-surface-container/75 border border-outline-variant/35 text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary/50"
           />
         </div>

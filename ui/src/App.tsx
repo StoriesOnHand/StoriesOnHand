@@ -49,6 +49,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = user.admin ? route.tab : 'general';
   const [depth,setDepth] = useState(1);
+  const [selectedJob,setSelectedJob] = useState(0);
   const [revision,setRevision] = useState(0);
   const [snapshot,setSnapshot] = useState<{key:string;data:Data}>();
   const [loading,setLoading] = useState(true);
@@ -86,7 +87,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   useEffect(()=>{
     const onHistory = () => {setRoute(currentRoute());setDepth(history.state?.depth ?? 1);setCommandOpen(false);setSource(undefined);};
     const onFocus = () => { if (document.visibilityState==='visible') refresh(); };
-    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted'].includes(activeView)) refresh();},60000);
+    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted','releases'].includes(activeView)) refresh();},60000);
     window.addEventListener('popstate',onHistory);
     window.addEventListener('focus',onFocus);
     window.addEventListener('pageshow',onFocus);
@@ -99,12 +100,12 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   useEffect(()=>{
     const controller = new AbortController();
     setLoading(true); setFailure('');
-    loadView(session,route,depth,controller.signal).then(data=>{
+    loadView(session,route,depth,controller.signal,selectedJob).then(data=>{
       if (!controller.signal.aborted) setSnapshot({key,data});
     }).catch(e=>{if (!controller.signal.aborted) setFailure(message(e));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
-  },[session,route,depth,revision,key]);
+  },[session,route,depth,revision,key,selectedJob]);
 
   const navigate = (next:Route) => {
     history.replaceState({...history.state,depth},'',location.href);
@@ -322,6 +323,10 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
 
         {activeView === 'releases' && (
           <ReleasesView
+            jobs={data?.searchJobs ?? []}
+            selected={selectedJob}
+            onSelect={setSelectedJob}
+            onSearch={id=>change(`admin/jobs/${id}/search`,{},'Indexer search complete.')}
             releases={state.releases}
             onGrabRelease={handleGrabRelease}
             onOpenIndexerSettings={() =>

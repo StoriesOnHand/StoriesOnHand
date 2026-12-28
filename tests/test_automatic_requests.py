@@ -53,6 +53,17 @@ class AutomaticRequestTests(unittest.TestCase):
         self.assertEqual(self.job()['state'],'downloading')
         self.assertNotEqual(self.job()['selected_release'],first)
 
+    def test_only_configured_protocol_can_win_automatic_retry_or_search(self):
+        self.engine.services.config['download_clients']={'qbittorrent':{'url':'http://fixture.invalid'}}
+        for state in ('retrying','queued'):
+            with self.subTest(state=state),patch.object(self.engine.services,'search',return_value=([],1)), \
+                    patch.object(self.engine,'dispatch') as send:
+                self.jobs.update(self.job_id,state=state)
+                self.engine.process(self.db,self.job())
+                send.assert_called_once()
+                choice=next(r for r in self.jobs.choices(self.job_id) if r['id']==send.call_args.args[2])
+                self.assertEqual(choice['protocol'],'torrent')
+
     def test_uncertain_submission_never_fails_over(self):
         with patch.object(self.engine.services,'submit',side_effect=SubmissionUncertain()),patch('storiesonhand_web.engine.shutil.disk_usage') as disk:
             disk.return_value.free=1024**4

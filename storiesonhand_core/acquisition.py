@@ -64,6 +64,8 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
     name=normalize(release['title'])
     titles=[normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
     reasons=[];identity=True;reading={'evidence':{}};quality_details={}
+    if release.get('identityConflict'):
+        reasons.append('Conflicting release identity from indexer');identity=False
     # Match a bounded token phrase, not a substring like It / Little Women.
     if not any(title and re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) for title in titles):
         reasons.append('Title does not match');identity=False

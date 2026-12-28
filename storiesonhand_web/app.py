@@ -1602,6 +1602,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         jobs=Jobs(db())
         from storiesonhand_core.activity import _unit_label
         rows=[dict(row) for row in db().execute("""SELECT j.id,j.unit_key,j.state,j.message,j.selected_release,
+            (SELECT release_id FROM release_selection WHERE job_id=j.id) AS pendingRelease,
             json_extract(CASE WHEN json_valid(j.unit) THEN j.unit ELSE '{}' END,'$.number') AS chapter
             FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
             WHERE s.request_id=? AND j.detached=0 AND j.state NOT IN ('expanded','removed') ORDER BY j.id""",(identity,))]
@@ -1611,7 +1612,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         selected=request.args.get('jobId',type=int) or (rows[0]['id'] if rows else None)
         if selected is not None and selected not in [r['id'] for r in rows]:return jsonify(message='Unknown episode or request.'),404
         from storiesonhand_core.reading_identity import EditionRequests
-        return jsonify(jobs=rows,selectedJob=selected,items=jobs.choices(selected) if selected else [],preparing=not rows and kind in ('tv','anime'),downloadPreference=jobs.preference(),kind=kind,readingEdition=EditionRequests(db()).get(identity) if kind in ('book','audiobook') else None)
+        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=bool(config.get('indexer_connector')),
+                       acquisitionEnabled=downloads_enabled(),protocols=engine.services.download_protocols(),
+                       items=jobs.choices(selected) if selected else [],preparing=not rows and kind in ('tv','anime'),downloadPreference=jobs.preference(),kind=kind,readingEdition=EditionRequests(db()).get(identity) if kind in ('book','audiobook') else None)
 
     @app.post('/api/requests/<int:identity>/reading-edition')
     @administrator
