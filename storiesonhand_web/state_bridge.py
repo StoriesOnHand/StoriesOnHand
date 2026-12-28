@@ -62,7 +62,13 @@ def inspect(root):
         db.execute('PRAGMA temp_store=MEMORY')
         require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)])
         require(not db.execute('PRAGMA foreign_key_check').fetchone())
-        require(not db.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view')").fetchone())
+        import re
+        from storiesonhand_core.local_accounts import SCHEMA
+        from storiesonhand_core.schema import MIGRATIONS
+        expected = {'CREATE TRIGGER '+ddl for ddl in re.findall(
+            r'CREATE TRIGGER IF NOT EXISTS (.*?END);', SCHEMA+''.join(MIGRATIONS), re.S)}
+        require(len(expected)==5 and expected == {r[0] for r in db.execute(
+            "SELECT sql FROM sqlite_master WHERE type IN ('trigger','view')")})
         yield db
     after = path.stat()
     require((before.st_ino,before.st_mtime_ns,before.st_size) == (after.st_ino,after.st_mtime_ns,after.st_size))

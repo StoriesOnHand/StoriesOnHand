@@ -70,5 +70,7 @@ class Boundary(unittest.TestCase):
     def test_restart_and_shape(self):
         for _ in range(3):
             self.assertTrue(create_app(self.config).test_client().get('/health').json['ok'])
-        self.sql('DROP TABLE owner_session')
+        self.sql('CREATE TRIGGER unexpected AFTER DELETE ON owner_session BEGIN DELETE FROM local_session; END;')
+        self.reject()
+        self.sql('DROP TRIGGER unexpected; DROP TABLE owner_session')
         self.reject()

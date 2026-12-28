@@ -125,6 +125,10 @@ class Bridge(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     lib.requests(Principal(user),owner_id=5-user)
 
+    def test_exact_additive_schema(self):
+        from storiesonhand_web.state_bridge import check_dir
+        check_dir(self.a,'additive')
+
     def test_return_all_committed_changes(self):
         before = snapshot(self.a)
         self.convert(self.a,self.b)
