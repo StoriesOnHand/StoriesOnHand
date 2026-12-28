@@ -1,5 +1,10 @@
 # Stories on Hand — Python + React
 
+**Source only.** Image and release publication is on hold pending review of
+codec redistribution, corresponding sources, notices and security advisories.
+The publisher is parked outside `.github/workflows`; reactivation requires a
+separate reviewed change. No preview image is authorized by this merge.
+
 This preview restores the Python server and signed-in video hub from
 `python-ui` revision `1a510c236e906f391c308eda2c6d664617278cc9`, based on
 `a2f7ab1687a779748fa60a226196eaaba6d3fb3b`. The previous Rust implementation
