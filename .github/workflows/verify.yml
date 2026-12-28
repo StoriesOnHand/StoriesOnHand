@@ -36,6 +36,10 @@ jobs:
           python -B -m unittest discover -s tests -p test_submission_recovery.py
           python -B -m unittest discover -s tests -p test_automatic_requests.py
           python -B -m unittest discover -s tests -p test_video_evidence.py
+      - name: Advisory synthetic tuple mapping (test-only branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test-only-python-restore'
+        continue-on-error: true
+        run: PYTHONPATH=. python -B tests/observe_transition.py
   verify:
     # Standard runners are free for public repositories. Skip private copies.
     if: github.event.repository.private == false
