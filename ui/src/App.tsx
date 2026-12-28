@@ -49,6 +49,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = user.admin ? route.tab : 'general';
   const [depth,setDepth] = useState(1);
+  const [selectedJob,setSelectedJob] = useState(0);
   const [revision,setRevision] = useState(0);
   const [snapshot,setSnapshot] = useState<{key:string;data:Data}>();
   const [loading,setLoading] = useState(true);
@@ -86,7 +87,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   useEffect(()=>{
     const onHistory = () => {setRoute(currentRoute());setDepth(history.state?.depth ?? 1);setCommandOpen(false);setSource(undefined);};
     const onFocus = () => { if (document.visibilityState==='visible') refresh(); };
-    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted'].includes(activeView)) refresh();},60000);
+    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted','releases'].includes(activeView)) refresh();},60000);
     window.addEventListener('popstate',onHistory);
     window.addEventListener('focus',onFocus);
     window.addEventListener('pageshow',onFocus);
@@ -99,12 +100,12 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   useEffect(()=>{
     const controller = new AbortController();
     setLoading(true); setFailure('');
-    loadView(session,route,depth,controller.signal).then(data=>{
+    loadView(session,route,depth,controller.signal,selectedJob).then(data=>{
       if (!controller.signal.aborted) setSnapshot({key,data});
     }).catch(e=>{if (!controller.signal.aborted) setFailure(message(e));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
-  },[session,route,depth,revision,key]);
+  },[session,route,depth,revision,key,selectedJob]);
 
   const navigate = (next:Route) => {
     history.replaceState({...history.state,depth},'',location.href);
@@ -127,12 +128,12 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   },[toast]);
 
   const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
-  async function change(path:string,body:Row,success:string) {
-    const id = `${path}:${JSON.stringify(body)}`;
+  async function change(path:string,body:Row,success:string,method:'POST'|'DELETE'='POST') {
+    const id = `${method}:${path}:${JSON.stringify(body)}`;
     if (pending.current.has(id)) return false;
     pending.current.add(id);
     try {
-      const result = await post(path,body);
+      const result = await api(path,undefined,{csrf:session.csrf,body,method});
       toast(text(result.message) || success);return true;
     } catch(e) {toast(message(e),'warning');return false;}
     finally {pending.current.delete(id);refresh();}
@@ -163,9 +164,16 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     const item = data?.media.find(i=>i.id===id);
     if (item?.canMonitor) void change(`admin/titles/${id}/monitor`,{policy:item.monitored?'none':'all',monitorNew:item.monitored?'none':'all'},'Monitoring updated.');
   };
-  const handleToggleEpisodeMonitor = (id:string,episodeId:string) => {
-    const episode = data?.selectedMedia?.episodes?.find(e=>e.id===episodeId);
-    if (episode?.monitored) void change(`catalog/${id}/episodes/unmonitor`,{season:episode.season,episode:episode.number},'Monitoring stopped.');
+  const handleToggleEpisodeMonitor = (id:string,episode:import('./types/glassarr').Episode) => {
+    if (data?.selectedMedia?.id!==id || !episode.canMonitor) return;
+    const {season,number,page} = episode;
+    if (episode.monitored) {
+      if (confirm(`Stop monitoring S${season}E${number}?`)) {
+        void change(`catalog/${id}/episodes/unmonitor`,{season,episode:number,page},'Monitoring stopped.');
+      }
+    } else if (confirm(`Request S${season}E${number} for your account?`)) {
+      void change('requests',{catalogId:Number(id),seasonSelection:{seasons:[],episodeSelection:{season,page,numbers:[number]}}},'Episode requested.');
+    }
   };
   const decide = (id:string,decision:string) => {
     if (data?.requests.some(r=>r.id===id && r.status==='pending' && r.canManage)) void change(`admin/requests/${id}/decision`,{decision},'Request updated.');
@@ -184,11 +192,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     const rel = data?.releases.find(r=>r.id===id);
     if (!rel?.selectable || rel.grabbed) return;
     const [jobId,releaseId] = id.split(':').map(Number);
-    if (validId(jobId) && validId(releaseId) && confirm(`Select ${rel.title} for download?`)) void change('admin/releases/bulk-grab',{selections:[{jobId,releaseId}]},'Release selected.');
-  };
-  const handleCancelTransfer = (key:string)=>{
-    const entry = data?.transfers.find(t=>t.id===key);
-    if (user.admin && entry && confirm(`Pause ${entry.title}? No files will be removed.`)) void change('admin/downloads/queue/action',{client:entry.client,id:key.slice(entry.client.length+1),action:'pause'},'Transfer paused.');
+    if (validId(jobId) && validId(releaseId) && confirm(`Select ${rel.title} for download?`)) void change(`admin/jobs/${jobId}/select`,{releaseId},'Release selected.');
   };
   const handleSearchWanted = (ids:string[])=>{
     const wanted = data?.wanted.filter(i=>ids.includes(i.id)) ?? [];
@@ -217,7 +221,6 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const selectedMedia = data?.selectedMedia;
   const pendingRequestsCount = state.requests.filter((r) => r.status === 'pending').length;
   const openIssuesCount = state.issues.filter((i) => i.status === 'open').length;
-  const enabledIndexersCount = data?.enabledIndexersCount;
 
   return (
     <>
@@ -233,13 +236,11 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         pendingRequestsCount={pendingRequestsCount}
         wantedCount={state.wanted.length}
         openIssuesCount={openIssuesCount}
-        enabledIndexersCount={enabledIndexersCount}
         transfers={state.transfers}
         onNavigate={handleNavigate}
         onChangeKindFilter={setKindFilter}
         onToggleInterfaceMode={handleToggleInterfaceMode}
         onOpenCommandPalette={() => setCommandOpen(true)}
-        onCancelTransfer={handleCancelTransfer}
       >
 
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
@@ -288,7 +289,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         )}
 
         {activeView === 'detail' && selectedMedia && (
-          <MediaDetailView
+          <MediaDetailView key={selectedMedia.id}
             item={selectedMedia}
             releases={state.releases}
             onRequest={handleRequestMedia}
@@ -304,6 +305,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView === 'requests' && (
           <RequestsView
             requests={state.requests}
+            onRemove={(id,mineCreatedAt) => void change(`requests/${id}`,{mineCreatedAt},'Request removed.','DELETE')}
+            onRetryImport={(id,mineCreatedAt) => void change(`requests/${id}/retry-import`,{mineCreatedAt},'Import queued.')}
             onApprove={handleApproveRequest}
             onDecline={handleDeclineRequest}
             onCreateRequest={handleCreateRequest}
@@ -311,7 +314,10 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           />
         )}
 
-        {activeView === 'wanted' && (
+        {activeView === 'wanted' && !allowed(user,'requests.view') && (
+          <p role="status">Wanted requires access to the household queue. Open Requests to see your own items.</p>
+        )}
+        {activeView === 'wanted' && allowed(user,'requests.view') && (
           <WantedView
             wanted={state.wanted}
             onSearchItems={handleSearchWanted}
@@ -330,6 +336,19 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
 
         {activeView === 'releases' && (
           <ReleasesView
+            jobs={data?.searchJobs ?? []}
+            selected={selectedJob}
+            onSelect={setSelectedJob}
+            onRecover={async (job,confirmAbsent)=>{
+              try {
+                const result = await post(`admin/jobs/${job.id}/recover`,{releaseId:job.releaseId,confirmAbsent});
+                if (result.needsConfirmation) return true;
+                toast(text(result.message));
+              } catch(e) { toast(message(e),'warning'); }
+              finally { refresh(); }
+              return false;
+            }}
+            onSearch={id=>change(`admin/jobs/${id}/search`,{},'Indexer search complete.')}
             releases={state.releases}
             onGrabRelease={handleGrabRelease}
             onOpenIndexerSettings={() =>

@@ -1,11 +1,11 @@
-import type { HouseholdRequest, MediaKind, SettingsTab, TransferItem } from './types/glassarr';
-import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
+import type { HouseholdRequest, MediaKind, SettingsTab } from './types/glassarr';
+import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, transferQueue, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
 import { pageRows, type Route } from './navigation.ts';
 
-export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row}): Promise<Row> {
+export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row; method?:'POST'|'DELETE'}): Promise<Row> {
   const response = await fetch(`/api/${path}`, {
     credentials: 'same-origin', cache: 'no-store', signal,
-    ...(mutation && {method:'POST', headers:{'content-type':'application/json','x-csrf-token':mutation.csrf}, body:JSON.stringify(mutation.body)}),
+    ...(mutation && {method:mutation.method ?? 'POST', headers:{'content-type':'application/json','x-csrf-token':mutation.csrf}, body:JSON.stringify(mutation.body)}),
   });
   if (response.status === 401) {
     location.replace('/login');
@@ -52,30 +52,37 @@ async function loadSettings(tab:SettingsTab, signal:AbortSignal) {
   }
 }
 
-function transfers(items:Row[]): TransferItem[] {
-  const gb = (bytes:number) => Math.round(bytes / 1073741824 * 100) / 100;
-  return items.filter(r => text(r.id) && ['qbittorrent','sabnzbd'].includes(r.client)).map(r => ({
-    id:`${r.client}:${r.id}`, title:text(r.name), subtitle:text(r.status), client:r.client, progress:Math.min(100,Math.max(0,Math.round(r.progress || 0))),
-    downloadedGB:gb(Math.max(0,r.sizeBytes-r.remainingBytes)), totalGB:gb(r.sizeBytes),
-    eta:typeof r.eta === 'number' ? `${Math.ceil(r.eta/60)} min` : text(r.eta),
-    tone:r.client === 'qbittorrent' ? 'primary' : 'tertiary',
-  }));
-}
 
-async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal) {
+
+export type SearchJob = {id:number; label:string; configured:boolean; protocols:string[]; uncertain:boolean; releaseId:number};
+async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal, selected:number) {
   const permitted = allowed(user,'requests.manage');
+  const jobs = new Map<number,SearchJob>();
+  if (!permitted) return {releases:[],searchJobs:[]};
   const results = [];
   for (let i=0; i<requests.length; i+=4) {
-    const batch = await Promise.all(requests.slice(i,i+4).map(async req =>
-      releaseItems(await api(`requests/${req.id}/releases`,signal), req, permitted)));
+    const batch = await Promise.all(requests.slice(i,i+4).map(async req => {
+      const path = `requests/${req.id}/releases`;
+      let page = await api(path,signal);
+      const units = rows(page.jobs).filter(j=>validId(j.id) && j.state !== 'available');
+      for (const unit of units) jobs.set(unit.id, {
+        id:unit.id, uncertain:unit.state==='uncertain', releaseId:unit.selected_release,
+        label:[req.title,text(unit.label),unit.state==='uncertain' ? 'Check download client' : ''].filter(Boolean).join(' · '),
+        configured:page.searchConfigured === true, protocols:page.protocols ?? [],
+      });
+      if (selected && units.some(j=>j.id===selected) && selected !== page.selectedJob)
+        page = await api(`${path}?jobId=${selected}`,signal);
+      return releaseItems(page,req,permitted);
+    }));
     results.push(...batch.flat());
   }
-  return [...new Map(results.map(r => [r.id,r])).values()];
+  return {releases:[...new Map(results.map(r => [r.id,r])).values()],
+    searchJobs:[...jobs.values()].sort((a,b)=>a.id-b.id)};
 }
 
 // Re-read all visible pages together after a write or a return to this tab.
 // A superseded request is aborted, never allowed to overwrite newer evidence.
-export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal) {
+export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal, selectedJob=0) {
   const {user} = session;
   const {view,term,kind,tab} = route;
   const enabled = visible(session);
@@ -99,18 +106,16 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     return {items,hasMore:last.hasMore === true,total:last.total};
   }
   const empty = {items:[] as Row[],hasMore:false,total:undefined};
-  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, queue, settings, detail, indexers] = await Promise.all([
-    section('Library',pages(`library?per_page=48&kind=${view === 'library' ? kind : 'all'}`,view === 'library' ? depth : 1),empty),
+  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail] = await Promise.all([
+    section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty),
     section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty),
-    section('Requests',pages('requests?per_page=100',view === 'requests' || view === 'releases' ? depth : 1),empty),
+    section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty),
     section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty),
-    section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty),
-    section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty),
+    allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty) : empty,
+    allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty) : empty,
     view === 'discover' || view === 'calendar' ? section('Calendar',get(`calendar?days=${view === 'calendar' ? 30 : 7}&filter=tracked`),{}) : {},
-    user.admin && session.downloadsEnabled && ['discover','releases'].includes(view) ? section('Transfers',get('admin/downloads/queue'),{}) : {},
     view === 'settings' && user.admin ? section('Settings',loadSettings(tab,signal),[]) : [],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
-    user.admin ? section('Indexers',get('admin/indexers/health'),{}) : {},
   ]);
   const watched = new Set<number>(watchedPage.items.filter(video).map(r=>r.catalogId));
   const requests = requestPage.items.filter(r => video(r) && validId(r.id) && enabled.includes(r.kind)).map(r=>requestItem(r,allowed(user,'requests.approve')));
@@ -130,12 +135,14 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     }
   }
   if (detail && (!video(detail.item) || String(detail.item.catalogId) !== (route.selected ?? route.report))) throw Error('This title is not available.');
-  const media = toMedia(mergePages([items,detail ? [detail.item] : []]),session,watched);
+  const selectedRows = detail ? [{...detail.item, watchlisted:detail.watchlisted, requestId:detail.requestId}] : [];
+  const media = toMedia(mergePages([items,selectedRows]),session,watched);
   const selectedMedia = media.find(i=>i.id===route.selected);
   const candidates = requests.filter(r=> !['pending','declined','ready','waiting'].includes(r.status) && (view!=='detail' || r.mediaId===route.selected));
-  const releases = ['detail','releases','discover'].includes(view) ? await section('Releases',releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal),[]) : [];
-  return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,warnings:[...warnings],
-    transfers:transfers(rows((queue as Row).items)), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
-    libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length,
-    enabledIndexersCount:user.admin ? rows((indexers as Row).items).filter(i=>i.enabled !== false).length : undefined};
+  const emptyResults = {releases:[],searchJobs:[]};
+  const {releases,searchJobs} = ['detail','releases','discover'].includes(view) ? await section('Releases',
+    releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
+  return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
+    transfers:transferQueue(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
+    libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};
 }

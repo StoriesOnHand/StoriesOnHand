@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build --outDir ../storiesonhand_web/static/hub",
     "lint": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   },

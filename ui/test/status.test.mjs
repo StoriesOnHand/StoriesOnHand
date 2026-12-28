@@ -14,3 +14,11 @@ test('file/request flags have priority over requests and stale activity', async 
   assert.equal(cardState({ ...row, inLibrary: undefined }), 'unknown');
   assert.equal(cardState({ ...row, catalogId: null }), 'unknown');
 });
+
+test('a household request is not my request', async () => {
+  const {cardState} = await import('../src/status.ts');
+  const row = {catalogId: 71,kind:'movie',inLibrary:false,requestedGlobally:true,requestedByYou:false};
+  assert.equal(cardState(row),'requestable');
+  assert.equal(cardState({...row,requestedByYou:true}),'requested');
+  assert.equal(cardState({...row,inLibrary:true}),'available');
+});

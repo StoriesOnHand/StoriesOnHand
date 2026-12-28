@@ -1,5 +1,8 @@
 import { cardLabel } from '../status';
 import React from 'react';
+import { api } from '../api';
+import { rows, text, validId } from '../hub';
+import type { Episode } from '../types/glassarr';
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,7 +27,7 @@ interface MediaDetailViewProps {
   onRequest: (id: string) => void;
   onToggleWatchlist: (id: string) => void;
   onToggleMonitor: (id: string) => void;
-  onToggleEpisodeMonitor: (mediaId: string, episodeId: string) => void;
+  onToggleEpisodeMonitor: (mediaId: string, episode: Episode) => void;
   onGrabRelease: (releaseId: string) => void;
   onReportIssue: (item: MediaItem) => void;
 }
@@ -39,6 +42,28 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
   onGrabRelease,
   onReportIssue,
 }) => {
+  const seasons = item.seasonNumbers ?? [];
+  const [season,setSeason] = React.useState(seasons.find(n=>n>0) ?? seasons[0]);
+  const [page,setPage] = React.useState(1);
+  const [episodes,setEpisodes] = React.useState<Episode[]>([]);
+  const [more,setMore] = React.useState(false);
+  const [message,setMessage] = React.useState('');
+  React.useEffect(()=>{
+    if (season == null) return;
+    const controller = new AbortController();
+    setEpisodes([]); setMore(false); setMessage('Loading episodes…');
+    api(`catalog/${item.id}/episodes?season=${season}&page=${page}`,controller.signal).then(data=>{
+      if (controller.signal.aborted) return;
+      const entries = rows(data.items).filter(e=>e.season===season && validId(e.number)).map(e=>({
+        id:`${season}:${e.number}`,season,number:e.number,title:text(e.name),airDate:text(e.airDate),
+        page, canMonitor:data.canMonitor===true && typeof e.requestedByYou==='boolean',
+        downloaded:e.inLibrary===true,monitored:e.requestedByYou===true,
+        quality:e.inLibrary ? 'Downloaded' : e.requestedByYou ? 'Requested' : 'Not in library',
+      }));
+      setEpisodes(entries); setMore(data.hasMore===true); setMessage(entries.length ? '' : 'No listed episodes.');
+    }).catch(()=>{ if (!controller.signal.aborted) setMessage('Episode information unavailable.'); });
+    return ()=>controller.abort();
+  },[item,season,page]);
   const matchingReleases = releases.filter((r) => r.mediaId === item.id);
 
   return (
@@ -79,7 +104,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
                 {KIND_SINGULAR[item.kind]}
               </span>
               <span className="px-2.5 py-1 rounded-lg glass-well text-on-surface-variant">
-                {item.year} · {item.rating} · {item.runtime}
+                {[item.year, item.rating, item.runtime, item.seasonsCount && `${item.seasonsCount} season${item.seasonsCount === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
               </span>
               <span className="px-2.5 py-1 rounded-lg glass-well text-tertiary inline-flex items-center gap-1">
                 <Star className="w-3 h-3 fill-tertiary text-tertiary" />
@@ -176,18 +201,27 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
       </section>
 
       {/* Episodes with One-Click Monitor Toggles */}
-      {item.episodes && item.episodes.length > 0 && (
+      {season != null && <div className="flex flex-wrap gap-4 items-center">
+        <select className="bg-surface text-on-surface p-2" aria-label="Season" value={season}
+          onChange={e=>{setPage(1); setSeason(Number(e.target.value));}}>
+          {seasons.map(n=><option value={n} key={n}>{n ? `Season ${n}` : 'Specials'}</option>)}
+        </select>
+        {page>1 && <button onClick={()=>setPage(page-1)}>Previous episodes</button>}
+        {more && <button onClick={()=>setPage(page+1)}>More episodes</button>}
+        <span role="status">{message}</span>
+      </div>}
+      {episodes.length > 0 && (
         <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg font-semibold text-on-surface">
-              Episodes ({item.unitsHave ?? 0}/{item.unitsTotal ?? item.episodes.length})
+              Episodes ({episodes.filter(e=>e.downloaded).length}/{episodes.length} on this page)
             </h2>
             {item.nextAiring && (
               <span className="text-xs font-mono text-primary">Next: {item.nextAiring}</span>
             )}
           </div>
           <div className="divide-y divide-white/[0.06]">
-            {item.episodes.map((ep) => (
+            {episodes.map((ep) => (
               <div
                 key={ep.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -195,14 +229,15 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
-                    disabled={!ep.monitored}
-                    onClick={() => onToggleEpisodeMonitor(item.id, ep.id)}
-                    className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
+                    disabled={!ep.canMonitor}
+                    onClick={() => onToggleEpisodeMonitor(item.id, ep)}
+                    className={`size-11 grid place-items-center rounded-lg border transition-colors shrink-0 ${
                       ep.monitored
                         ? 'bg-primary/15 border-primary/35 text-primary'
                         : 'glass-well text-on-surface-variant/60 hover:text-on-surface'
                     }`}
-                    title={ep.monitored ? 'Unmonitor episode' : 'Not monitored'}
+                    title={!ep.canMonitor ? 'Monitoring unavailable' : ep.monitored ? 'Unmonitor episode' : 'Request episode'}
+                    aria-label={`${!ep.canMonitor ? 'Monitoring unavailable for' : ep.monitored ? 'Unmonitor' : 'Request'} S${ep.season}E${ep.number}`}
                   >
                     {ep.monitored ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                   </button>
@@ -238,7 +273,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
               Indexed Releases
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Matched across configured Usenet & Torrent indexers
+              Release choices for active requests
             </p>
           </div>
           <span className="text-xs font-mono text-on-surface-variant">
@@ -248,7 +283,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
 
         {matchingReleases.length === 0 ? (
           <div className="text-xs text-on-surface-variant py-6 text-center">
-            No indexed releases cached for this title yet.
+            No release choices available for this account and title.
           </div>
         ) : (
           <div className="space-y-2.5">

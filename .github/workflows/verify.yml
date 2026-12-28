@@ -1,61 +1,201 @@
 name: Verify
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: ['**']
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  boundary:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Compile the pinned shared raster library
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends meson ninja-build g++ pkg-config curl xz-utils gettext libglib2.0-dev libexpat1-dev libjpeg-dev libpng-dev libwebp-dev libexif-dev liblcms2-dev zlib1g-dev
+          sh scripts/build-vips.sh "$RUNNER_TEMP/vips"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/vips/lib:${LD_LIBRARY_PATH:-/usr/lib}" >> "$GITHUB_ENV"
+          echo "EXPECTED_VIPS=$RUNNER_TEMP/vips/lib" >> "$GITHUB_ENV"
+      - run: python -m pip install -q -r requirements-server.txt
+      - run: python -B -m unittest discover -s tests -p 'test_state_*.py' -v
+      - run: python -B scripts/test_publish.py
+        if: always()
+      - name: Synthetic dispatch and recovery regressions
+        if: always()
+        run: |
+          python -B -m unittest discover -s tests -p test_submission_recovery.py
+          python -B -m unittest discover -s tests -p test_automatic_requests.py
+          python -B -m unittest discover -s tests -p test_video_evidence.py
+      - name: Advisory synthetic tuple mapping (test-only branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test-only-python-restore'
+        run: PYTHONPATH=. python -B tests/observe_transition.py
+  raster:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test-only-python-restore'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cold runtime build and offline native checks
+        run: |
+          docker build --no-cache --build-arg APP_REVISION="$GITHUB_SHA" -t raster:trial .
+          offline() { docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 raster:trial "$@"; }
+          docker image inspect --format '{{.Id}}' raster:trial | tee "$RUNNER_TEMP/runtime.id"
+          docker build --target installer -t raster:installer .
+          mkdir "$RUNNER_TEMP/checker"
+          docker run --network none --rm -v "$RUNNER_TEMP/checker:/checker" raster:installer bash -ec '
+            grep setuptools /usr/local/lib/python3.13/site-packages/pip/_vendor/vendor.txt
+            cp -r /usr/local/lib/python3.13/site-packages/pip /checker/'
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 -v "$RUNNER_TEMP/checker:/checker:ro" -e PYTHONPATH=/checker raster:trial python -m pip check
+          offline python -c 'import importlib.util as u; assert not any(u.find_spec(n) for n in ("pip", "setuptools", "ensurepip"))'
+          offline bash -ec '
+            cd /opt/runtime
+            sha256sum -c manifest.sha256 --quiet
+            sha256sum -c media.txt
+            cat media.txt upgrades.txt sources.txt locations.txt manifest.sha256 python.txt ffmpeg.txt tesseract.txt
+            python -c "import json; [print(\"Wheel\", p[\"download_info\"][\"url\"], p[\"download_info\"][\"archive_info\"][\"hash\"]) for p in json.load(open(\"python.json\"))[\"install\"]]"
+            cat packages.tsv candidates.txt
+            ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=10 -f lavfi -i sine -t 1 -c:v libx264 -c:a aac /tmp/test.mp4
+            test "$(ffprobe -v error -select_streams v -show_entries stream=codec_name -of csv=p=0 /tmp/test.mp4)" = h264
+            ffmpeg -v error -xerror -i /tmp/test.mp4 -f null -'
+          offline python -B -m unittest discover -s tests -p test_video_hub.py
+          offline python -B scripts/check_raster.py
+          offline ffmpeg -version
+          offline tesseract --list-langs | grep -qx eng
+          offline python -B -m unittest discover -s tests -p test_raster.py -v
+          offline python -B -m unittest discover -s tests -p test_pgs_ocr.py -v
+          offline bash -ec 'cd /opt/vips/source; cat packages.txt SHA256SUMS; sha256sum -c SHA256SUMS; sha256sum -c objects.sha256'
+      - name: Test a recipient rebuild without modifying the application
+        run: |
+          docker build --target native -t raster:builder .
+          mkdir "$RUNNER_TEMP/alternate"
+          docker run --rm --network none -v "$RUNNER_TEMP/alternate:/alternate" raster:builder bash -ec '
+            cd /tmp
+            tar -xJf /opt/vips/source/vips-8.18.8.tar.xz
+            VIPS_DEBUG=true sh /build-vips.sh /alternate /tmp/vips-8.18.8
+            if cmp -s /alternate/lib/libvips.so.42 /opt/vips/lib/libvips.so.42; then exit 1; fi'
+          alternate() { docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 -v "$RUNNER_TEMP/alternate/lib:/replacement:ro" -e LD_LIBRARY_PATH=/replacement -e EXPECTED_VIPS=/replacement raster:trial "$@"; }
+          alternate python -B scripts/check_raster.py
+          alternate python -B -m unittest discover -s tests -p test_raster.py -v
+          alternate python -B -m unittest discover -s tests -p test_pgs_ocr.py -v
+      - name: Native and OS distribution audit
+        if: always()
+        run: bash scripts/audit-raster.sh
   verify:
+    # Standard runners are free for public repositories. Skip private copies.
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the same media tools used by the runtime image
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Redacted secret scan
+        uses: docker://ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+        with:
+          args: git . --log-opts=--all --redact=100 --no-banner --config=.gitleaks.toml
+      - name: Source safety
+        run: python scripts/check_repository.py
+      - name: Compile the pinned shared raster library
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          ffmpeg -version
-          ffprobe -version
-      - name: Test the locked Rust workspace
-        env:
-          SOH_VERIFY_RENDERER: '1'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends meson ninja-build g++ pkg-config curl xz-utils gettext libglib2.0-dev libexpat1-dev libjpeg-dev libpng-dev libwebp-dev libexif-dev liblcms2-dev zlib1g-dev
+          sh scripts/build-vips.sh "$RUNNER_TEMP/vips"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/vips/lib:${LD_LIBRARY_PATH:-/usr/lib}" >> "$GITHUB_ENV"
+          echo "EXPECTED_VIPS=$RUNNER_TEMP/vips/lib" >> "$GITHUB_ENV"
+      - name: Test dependencies
         run: |
-          rustup toolchain install stable --profile minimal
-          cargo +stable test --workspace --locked
-      - name: Validate published Compose defaults and release gates
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
+            apt_options=(-o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            packages=(ffmpeg tesseract-ocr tesseract-ocr-eng)
+            if ! sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"; then
+              sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" update -qq
+              sudo timeout --kill-after=10s 100s apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"
+            fi
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Raster and PGS contracts
         run: |
-          python3 -B scripts/test_compose.py
-          python3 -B scripts/test_publish.py
-      - name: Build and smoke-test a fresh Compose install
+          python -m pip check
+          python -B scripts/check_raster.py
+          python -B -m unittest discover -s tests -p test_raster.py -v
+          python -B -m unittest discover -s tests -p test_pgs_ocr.py -v
+      - name: Build and check video hub before application tests
+        working-directory: ui
+        run: |
+          npm ci --ignore-scripts
+          npm run lint
+          npm test
+          npm run build -- --emptyOutDir
+      - name: Release safeguards and Compose contracts
+        run: |
+          docker compose version
+          python -B scripts/test_publish.py
+          python -B -m unittest discover -s tests -p 'test_distribution.py'
+      - name: Offline audiobook browser playback and recovery
+        timeout-minutes: 2
+        run: |
+          export SOH_CHROMIUM_PATH="$(command -v google-chrome)"
+          "$SOH_CHROMIUM_PATH" --version
+          node tests/check_offline_audio.cjs
+      - name: Application and browser behavior
+        run: python -m unittest discover -s tests -q
+      - name: Browser script syntax
+        run: |
+          for script in storiesonhand_web/static/*.js; do
+            node --check "$script"
+          done
+      - name: Known dependency vulnerabilities
+        run: |
+          python -m pip install --disable-pip-version-check -q pip-audit==2.10.1
+          python -m pip_audit --strict -r requirements-server.txt --progress-spinner off
+      - name: Build and exercise the reviewed image in isolated volumes
         env:
           COMPOSE_PROJECT_NAME: soh-ci
         run: |
-          # Test the source under review, not the previous release on GHCR.
-          docker build -t soh-ci:candidate .
-          docker compose -f compose.yaml -f - up --detach --wait --wait-timeout 120 <<'YAML'
+          docker build --build-arg APP_REVISION="$GITHUB_SHA" -t soh-ci:candidate .
+          docker compose -f compose.starter.yaml -f - up -d --wait --wait-timeout 120 <<'YAML'
           services:
             storiesonhand:
               image: soh-ci:candidate
               pull_policy: never
           YAML
-          curl --fail --silent --show-error http://127.0.0.1:18187/health | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("ok") is not True)'
-          curl --fail --silent --show-error http://127.0.0.1:18187/api/v1/openapi.json | cmp - docs/openapi.json
-          curl --fail --silent --show-error http://127.0.0.1:18187/assets/app.js | cmp - assets/app.js
-          for file in compose.yaml compose.starter.yaml; do
-            curl --fail --silent --show-error "http://127.0.0.1:18187/$file" | cmp - "assets/$file"
-          done
-      - name: Remove the CI installation
+          curl -fsS http://127.0.0.1:18187/health | python -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["setupRequired"]'
+          docker compose -f compose.starter.yaml exec -T storiesonhand test -s /app/storiesonhand_web/static/hub/index.html
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 soh-ci:candidate python -B -m unittest discover -s tests -p test_video_hub.py
+      - name: Remove only this runner's synthetic installation
         if: always()
         env:
           COMPOSE_PROJECT_NAME: soh-ci
-        run: docker compose down --volumes
+        run: docker compose -f compose.starter.yaml down --volumes

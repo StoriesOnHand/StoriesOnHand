@@ -1,73 +1,75 @@
-# Stories on Hand — Rust
+# Stories on Hand — Python + React
 
-Compatibility-preserving Rust implementation of the Stories on Hand media
-suite backend. The frontend lives in `assets/`, and the
-server runs directly against the existing SQLite database, encrypted secret
-stores, session cookies and configuration — no data migration is required.
+**Source only.** Image and release publication is on hold pending review of
+codec redistribution, corresponding sources, notices and security advisories.
+The publisher is parked outside `.github/workflows`; reactivation requires a
+separate reviewed change. No preview image is authorized by this merge.
 
-Status: **live** — see `STATUS.md` for the verified feature surface and test
-results, and `docs/DEPLOY-RUST.md` for container deployment.
+This preview restores the Python server and signed-in video hub from
+`python-ui` revision `1a510c236e906f391c308eda2c6d664617278cc9`, based on
+`a2f7ab1687a779748fa60a226196eaaba6d3fb3b`. The previous Rust implementation
+remains in Git at `a0d2054d75d223b969edcc9bac31fb3203f6bac2`.
+The hub is for movies, television and anime. Historical reading records are
+not deleted. Earlier installation guides describe older releases.
 
-## Layout
+**Not an in-place upgrade.** Never mount a Rust database in the Python app,
+reuse its volumes or initialize a fresh store in place of an existing account.
+See [the state boundary](docs/STATE.md). A source merge or numbered preview
+is not permission to migrate or switch a running service.
 
-- `crates/soh-core` — shared core: config, SQLite access, Fernet stores,
-  Flask-compatible signed session cookies, Werkzeug password hashes,
-  acquisition engine clients/runtime, catalog, libraries, readers, subtitles,
-  notifications, backups and background-worker support.
-- `crates/soh-server` — axum HTTP server: router, request guard (trusted host,
-  alias redirect, Origin/CSRF, JSON body validation, size limits), security
-  headers, health endpoint, static/SPA serving, API/page routes and the
-  background worker supervisor.
-- `assets/` — frontend and packaged data (guide snapshot, help, docs).
-- `docs/routes.json` — route inventory used by the parity test.
-- `scripts/smoke.sh` — runs the server against a synthetic DB and curls it.
-- `Dockerfile` — official release build (non-root, read-only friendly).
+## Isolated evaluation
 
-## Compatibility anchors
-
-| Concern | Behavior |
-| --- | --- |
-| Session cookie | Flask `gather_session` — itsdangerous `URLSafeTimedSerializer` (HMAC-SHA1, `hmac` key derivation, salt `cookie-session`, 7-day max age); cross-verified against Python-issued cookies |
-| Password hashes | Werkzeug `scrypt:32768:8:1$salt$hex` and `pbkdf2:sha256:N$salt$hex` |
-| Encrypted stores | Fernet with SHA-256-derived per-store keys; Web Push subscriptions use Python's nested `keys` shape |
-| Database | `gather.sqlite3`, WAL, pooled readers + one serialized writer, existing schema identifiers preserved |
-| Request guard | trusted hosts, alias 308, Origin + `X-CSRF-Token`, `application/json`, object body, 64 KiB cap |
-
-## Build and test
+Use an empty directory and unique Compose project for new synthetic testing
+only. Once a numbered preview has been published, verify the matching release
+revision and pin the image by its `ghcr.io/storiesonhand/storiesonhand@sha256:…`
+index digest. Do not use `latest`. The starter binds to loopback, has no media
+mounts and uses private volumes. The host-folder example has a separate
+networkless initializer; keep downloads read-only and library writes disabled.
 
 ```sh
-cargo test --workspace      # 474 passed, 0 failed (1 ignored)
-cargo build --release -p soh-server
-bash scripts/smoke.sh       # synthetic DB smoke test on 127.0.0.1:18731
+docker compose -p soh-python-preview -f compose.starter.yaml up -d
+docker compose -p soh-python-preview -f compose.starter.yaml exec -T storiesonhand cat /data/setup-code.txt
 ```
 
-## Quick start (Docker Compose)
+Enter the private setup code at http://localhost:18187. Use HTTPS for remote
+access. Acquisition starts paused. Keep Prowlarr, your download clients and
+media servers separate. TMDB is required for online video discovery.
 
-Use Docker Compose v2 or later with the root `compose.yaml`. It pulls
-`ghcr.io/storiesonhand/storiesonhand:latest` on each `up`; no source build is needed.
+## Development
 
-```sh
-docker compose up -d
-docker compose exec storiesonhand cat /data/setup-code.txt
-```
+Use Python 3.13, `python -m pip install -r requirements-server.txt`, FFmpeg,
+Tesseract with English language data and Node 24. For a source build, use Node 24 and run `npm ci --ignore-scripts`,
+`npm run lint`, `npm test` and `npm run build` from `ui/` before starting
+Python or running `python -m unittest discover -s tests` at repository root.
+The Dockerfile builds the client automatically. Authentication uses the existing
+session and CSRF checks. Transfers reflect loaded requests, not a separate
+downloader console. Advanced setup remains on the Python administration pages.
 
-Open <http://localhost:18187>, paste the one-time code, and create the
-administrator account. The server restarts once after the account is created
-and continues into the setup checklist. The screen is also served for `/` and
-`/setup` until the first administrator exists.
+In **Releases**, request managers can choose an active request or episode and
+select **Search indexers**. Search requires Prowlarr, which still manages the
+indexers and their credentials. The protocol list shows configured download
+clients, not a live health check. Search alone does not queue a download.
+When acquisition is enabled, confirm a matching release to submit it through
+SABnzbd (Usenet) or qBittorrent (torrent). A pending selection is not a receipt.
+If submission is unconfirmed, select the affected request or episode in
+**Releases** and choose **Check download client**. A unique matching record
+resumes tracking without a new upload. If no match appears, inspect the queue
+and history before confirming absence. This returns the job to manual review;
+select a release again only if you intend to retry.
 
-Existing installations keep their own configuration and data: point
-`STORIESONHAND_CONFIG` and the `/config`, `/data` mounts at them, and the
-first-run flow is skipped because configuration already exists.
+Found a bug? [Open an issue](https://github.com/StoriesOnHand/StoriesOnHand/issues).
+Use fictional examples and remove credentials, private addresses and personal
+library records. Report security issues through [the security policy](SECURITY.md).
+Development and test instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Run without Docker
+## License and responsible use
 
-```sh
-SOH_CONFIG=/config/settings.json SOH_ASSETS_DIR=assets SOH_BIND=0.0.0.0:8080 ./target/release/soh-server
-```
+**AGPL-3.0-only.** Reused components retain their required licenses and notices:
+[LICENSE](LICENSE) · [NOTICE](NOTICE.md).
 
-If the configuration file is missing, the server enters first-run mode and
-creates a bootstrap configuration plus `setup-code.txt` in `SOH_DATA_DIR`
-(default `/data`). With an existing configuration it refuses to start if the
-database is missing or has no `schema_version` row, so it never silently
-replaces existing data.
+Use only media and sources you are legally entitled to access. Stories on Hand
+does not supply media or grant rights to third-party content, and does not endorse
+copyright infringement. It is provided without warranty. [Full disclaimer](DISCLAIMER.md).
+
+AI tools assist with code, documentation, design and some visual assets.
+[AI disclosure](AI_DISCLOSURE.md).

@@ -2,6 +2,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.ts';
 import * as hub from '../src/hub.ts';
+import { loadView } from '../src/api.ts';
+
+test('personal requests do not prefetch restricted household queues', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path);
+    return Response.json({items:[]});
+  });
+  for (const viewQueue of [false,true]) {
+    calls.length = 0;
+    await loadView({user:{capabilities:{'requests.view':viewQueue}}}, {view:'requests'}, 1, new AbortController().signal);
+    assert.equal(calls.filter(path => path.startsWith('/api/wanted/')).length, viewQueue ? 2 : 0);
+  }
+});
+
+test('request removal and import retry are personal, not approval powers', () => {
+  const row = {id:4, kind:'tv', created_at:'2026-01-01T01:00:00Z', state:'partial', canDelete:true, canManage:true, retryImport:true};
+  for (const mine of [true,false]) {
+    const req = requestItem({...row, mine}, !mine);
+    assert.equal(req.canRemove, mine);
+    assert.equal(req.canRetryImport, mine);
+  }
+});
 
 test('single-setting saves preserve both required booleans without resending unrelated fields', () => {
   const current = { recommendationsEnabled: false, hideRequested: true, discoveryRegion: 'CA', preferredLanguage: 'es' };
@@ -12,6 +35,21 @@ test('single-setting saves preserve both required booleans without resending unr
   assert.deepEqual(hub.preferenceUpdate(current, {recommendationsEnabled:true}), { recommendationsEnabled:true, hideRequested:true });
   assert.deepEqual(hub.preferenceUpdate(current, {discoveryRegion:'JP'}), { recommendationsEnabled:false, hideRequested:true, discoveryRegion:'JP' });
   assert.throws(() => hub.preferenceUpdate({}, {interfaceMode:'pro'}));
+});
+
+test('shared partial requests retain individual downloads without double-counting the queue', () => {
+  const row = {id:1, catalogId:8, kind:'tv', title:'Example', state:'partial', progress:57, variant:'any',
+    transfers:[{jobId:17,label:'S01E02',percent:15,secondsLeft:70},{jobId:18,label:'S01E03',percent:56,secondsLeft:null}]};
+  const request = requestItem(row,false);
+  assert.equal(request.status,'downloading');
+  assert.deepEqual(request.transfers.map(t=>[t.subtitle,t.progress,t.eta]),
+    [['S01E02',15,'~2 min'],['S01E03',56,'ETA unknown']]);
+  const other = requestItem({...row,id:2,transfers:[row.transfers[0],{...row.transfers[1],jobId:19}]},false);
+  assert.deepEqual(hub.transferQueue([request,other]).map(t=>t.id),['17','18','19']);
+  for (const state of ['available','pending','declined']) {
+    assert.deepEqual(requestItem({...row,state},false).transfers,[]);
+  }
+  assert.equal(requestItem({...row,transfers:[]},false).status,'active');
 });
 
 const item = { catalogId: 14, providerId: 42, title: 'Example', kind: 'movie', requestedGlobally: false, inLibrary: false };
@@ -50,4 +88,34 @@ test('episode names and date-only values are local calendar days, never UTC-shif
   const [ev] = calendarEvents([{ ...item, kind: 'tv', date: '2026-12-01', season: 1, episode: 2, episodeTitle: 'An arrival' }]);
   assert.equal(ev.dayNumber, 1);
   assert.ok(ev.metaText.includes('An arrival'));
+});
+
+test('Python Einstein evidence preserves numeric seasons, premiere and file status over a request', () => {
+  const [tv] = mediaItems([{catalogId:42,kind:'tv',title:'Einstein',seasons:1,inLibrary:true,
+    availability:'available',requestedGlobally:true,release:{message:'Premieres 2027-02-12'}}],true);
+  assert.equal(tv.seasonsCount,1);
+  assert.equal(tv.cardState,'available');
+  assert.equal(tv.canRequest,false);
+  assert.equal(tv.releaseNote,'Premieres 2027-02-12');
+  assert.equal(requestItem({kind:'movie',state:'waiting',message:'Waiting for the digital release.'},false).status,'waiting');
+});
+test('release choices require a matching job, configured client and idle selection', () => {
+  const job = {id:7, state:'manual'};
+  const page = {jobs:[job], selectedJob:7, searchConfigured:true, acquisitionEnabled:true, protocols:['usenet'],
+    items:[{id:8,protocol:'usenet',assessment:{identityMatches:true,eligible:true,selectable:true}}]};
+  const choice = () => hub.releaseItems(page, {mediaId:'11',status:'active'}, true)[0];
+  assert.equal(choice().selectable,true);
+  page.items[0].assessment.identityMatches=false;
+  assert.equal(choice().selectable,false);
+  page.items[0].assessment.identityMatches=true;
+  page.protocols=[];
+  assert.equal(choice().selectable,false);
+  page.protocols=['usenet'];page.acquisitionEnabled=false;
+  assert.equal(choice().selectable,false);
+  page.acquisitionEnabled=true;job.pendingRelease=8;
+  assert.equal(choice().healthLabel,'Selection pending');
+  assert.equal(choice().selectable,false);
+  delete job.pendingRelease;job.state='uncertain';job.selected_release=8;
+  assert.equal(choice().grabbed,false);
+  assert.equal(choice().selectable,false);
 });

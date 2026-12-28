@@ -1,0 +1,98 @@
+"""Read-only availability badges; never disclose request owners or private paths."""
+from pathlib import Path
+import json
+import re
+
+
+VIDEO_SUFFIXES = {'.mkv','.mp4','.m4v','.avi','.mov','.webm','.ts','.m2ts','.mpg','.mpeg','.wmv','.flv','.ogm','.vob'}
+
+
+def video_file(root, relative):
+    if not isinstance(relative,str) or not relative or '..' in Path(relative).parts:
+        return False
+    try:
+        path = (root / relative).resolve(strict=True)
+        return (path.is_relative_to(root) and '.storiesonhand-recycle' not in path.parts
+                and path.suffix.lower() in VIDEO_SUFFIXES and path.is_file() and path.stat().st_size > 0)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def video_import_present(config,encoded):
+ # Verify this job's own files, not another viewer's edition or episode.
+ try:data=json.loads(encoded)
+ except (ValueError,TypeError):return False
+ if not isinstance(data,dict) or not isinstance(data.get('files'),list):return False
+ engine=config.get('engine',{})
+ if data.get('existing'):root=engine.get('existing_root','/existing')
+ elif data.get('root')=='library':root=engine.get('library_root','/library')
+ else:root=engine.get('test_library','/testing')
+ root=Path(root).resolve()
+ return any(video_file(root,path) for path in data['files'])
+
+
+class Availability:
+ def __init__(self,config,db,live=None):
+  self.config=config;self.db=db;self.live=live;self.native={};self.inventory={}
+  self.requested={row[0] for row in db.execute('SELECT DISTINCT catalog_id FROM request')}
+  for ref,paths in config.get('existing_inventory',{}).items():
+   # Episode inventory keys have a suffix after the canonical catalog identity.
+   key=':'.join(ref.split(':')[:3]);self.inventory.setdefault(key,[]).extend(paths)
+  if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='acquisition_job'").fetchone():
+   # Cancellation stops monitoring, not ownership of files already imported.
+   for row in db.execute("""SELECT j.catalog_id,j.unit_key,j.state,j.imported FROM acquisition_job j
+       JOIN catalog c ON c.id=j.catalog_id WHERE j.unit_key NOT LIKE 'season-pack:%'
+       AND (j.detached=0 OR (j.state='available' AND c.kind IN ('movie','tv','anime')))"""):
+    self.native.setdefault(row[0],[]).append(tuple(row[1:]))
+
+ def video_import_present(self,encoded):
+  return video_import_present(self.config,encoded)
+
+ def video_units(self,item,identity):
+  """Return only file-backed unit keys, never paths or other viewers' identities."""
+  engine=self.config.get('engine',{})
+  existing=Path(engine.get('existing_root','/existing')).resolve()
+  library=Path(engine.get('library_root','/library')).resolve()
+
+  keys=set();ref=item['ref']
+  if not hasattr(self,'video_refs'):
+   self.video_refs={}
+   for source in (self.config.get('existing_inventory',{}),getattr(self.live,'index',{})):
+    for entry in source:
+     base,_,suffix=entry.rpartition(':')
+     if re.fullmatch(r's\d{2,4}e\d{2,5}',suffix):self.video_refs.setdefault(base,set()).add(suffix)
+  for key in ('title',*self.video_refs.get(ref,())):
+   name=ref if key=='title' else ref+':'+key
+   if any(video_file(existing,path) for path in self.config.get('existing_inventory',{}).get(name,())):
+    keys.add(key);continue
+   if self.live:
+    paths=self.live.matches(item) if key=='title' else (p for row in self.live.index.get(name,()) for p in row.get('paths',()))
+    if any(video_file(existing,p) or video_file(library,p) for p in paths):keys.add(key)
+  for key,state,encoded in self.native.get(identity,()):
+   if state=='available' and self.video_import_present(encoded):keys.add(key)
+  return keys
+
+ def get(self,item,identity):
+  if item['kind'] in ('movie','tv','anime'):
+   keys=self.video_units(item,identity)
+   seasons=[s for s in item.get('seasonList',[]) if s.get('number',0)>0]
+   complete=item['kind']=='movie' or (bool(seasons) and all(
+       s.get('episodeCount') and all(f"s{s['number']:02}e{n:02}" in keys for n in range(1,s['episodeCount']+1))
+       for s in seasons) and not any(row[1]=='monitoring' for row in self.native.get(identity,())))
+   return {'inLibrary':bool(keys),'availability':'missing' if not keys else 'available' if complete else 'partial',
+           'requestedGlobally':identity in self.requested}
+  existing=Path(self.config.get('engine',{}).get('existing_root','/existing')).resolve()
+  found=bool(self.live and self.live.matches(item))
+  for relative in self.inventory.get(item['ref'],[]):
+   p=(existing/relative.lstrip('/')).resolve()
+   if p.is_relative_to(existing) and p.is_file():found=True;break
+  rows=self.native.get(identity,[]);units=[r for r in rows if r[0]!='title'] or rows;ready=0
+  for key,state,encoded in units:
+   if state!='available' or not encoded:continue
+   data=json.loads(encoded)
+   root=existing if data.get('existing') else Path(self.config.get('engine',{}).get('library_root','/library') if data.get('root')=='library' else self.config.get('engine',{}).get('test_library','/testing')).resolve()
+   for relative in data.get('files',[]):
+    p=(root/relative.lstrip('/')).resolve()
+    if p.is_relative_to(root) and p.is_file():ready+=1;found=True;break
+  complete=bool(units and ready==len(units) and not any(r[1]=='monitoring' for r in rows))
+  return {'inLibrary':found,'availability':'available' if found and (item['kind'] not in ('tv','anime','manga','manhwa','webtoon') or complete) else 'partial' if found else 'missing','requestedGlobally':identity in self.requested}

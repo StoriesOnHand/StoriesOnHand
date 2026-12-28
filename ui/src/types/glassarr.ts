@@ -32,6 +32,8 @@ export type MediaStatus =
   | 'requestable';
 
 export interface Episode {
+  page: number;
+  canMonitor: boolean;
   id: string;
   season: number;
   number: number;
@@ -77,6 +79,7 @@ export interface MediaItem {
   unitLabel?: string;
   nextAiring?: string;
   episodes?: Episode[];
+  seasonNumbers?: number[];
 }
 
 export interface ReleaseItem {
@@ -104,9 +107,7 @@ export interface TransferItem {
   title: string;
   subtitle: string;
   client: string;
-  progress: number;
-  downloadedGB: number;
-  totalGB: number;
+  progress?: number;
   eta: string;
   tone: 'primary' | 'tertiary';
 }
@@ -121,9 +122,12 @@ export interface HouseholdRequest {
   quality: string;
   status: 'pending' | 'downloading' | 'ready' | 'declined' | 'waiting' | 'active';
   canManage: boolean;
+  createdAt: string;
+  canRemove: boolean;
+  canRetryImport: boolean;
   statusText: string;
   nextCheck?: string;
-  etaLabel?: string;
+  transfers: TransferItem[];
   progress?: number;
   requestedAt: string;
   note?: string;

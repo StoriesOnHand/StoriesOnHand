@@ -115,23 +115,23 @@ def promote(sha, event, version, changes, digest):
             and build['conclusion'] == 'success', 'not a successful main candidate')
     require(any(j['name'] == 'Verified ' + digest and j['conclusion'] == 'success'
                 for j in api(route + '/jobs')['jobs']), 'digest not verified by this run')
-    source, latest = IMAGE + '@' + digest, IMAGE + ':latest'
+    source, numbered = IMAGE + '@' + digest, IMAGE + ':v' + version
     require(resolve(source) == digest, 'candidate changed')
     gate(sha, event, version)
     subprocess.run(['docker', 'buildx', 'imagetools', 'create', '--prefer-index=false',
-                    '--tag', latest, source], check=True, timeout=120)
-    require(resolve(latest) == digest, 'latest mismatch; halt delivery')
+                    '--tag', numbered, source], check=True, timeout=120)
+    require(resolve(numbered) == digest, 'numbered image mismatch; halt delivery')
     tag = 'v' + version
     body = 'Product status: Beta\n\n' + '\n'.join('- ' + c for c in changes)
-    body += f'\n\nRevision: `{sha}`\n\nImage: `{source}`\n\nTrack: `{latest}`'
+    body += f'\n\nRevision: `{sha}`\n\nImage: `{source}`\n\nTrack: `{numbered}`'
     gate(sha, event, version)
     result = api('releases', dict(tag_name=tag, target_commitish=sha, name='Stories on Hand ' + tag,
-                                  body=body, draft=False, prerelease=False, make_latest='true'))
+                                  body=body, draft=False, prerelease=True, make_latest='false'))
     require(api('git/ref/tags/' + tag)['object']['sha'] == sha, 'unexpected release tag target')
-    live = api('releases/latest')
+    live = api('releases/tags/' + tag)
     require(live['id'] == result['id'] and live['tag_name'] == tag and not live['draft']
-            and not live['prerelease'] and live['target_commitish'] == sha and digest in live['body']
-            and resolve(latest) == digest, 'release readback mismatch')
+            and live['prerelease'] and live['target_commitish'] == sha and digest in live['body']
+            and resolve(numbered) == digest, 'release readback mismatch')
     print(live['html_url'], sha, digest)
 
 

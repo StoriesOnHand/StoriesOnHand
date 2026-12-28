@@ -18,7 +18,6 @@ import {
   ChevronRight,
   HardDrive,
   Radio,
-  Pause,
   SlidersHorizontal,
   User,
 } from 'lucide-react';
@@ -42,13 +41,11 @@ interface AppShellProps {
   pendingRequestsCount: number;
   wantedCount: number;
   openIssuesCount: number;
-  enabledIndexersCount?: number;
   transfers: TransferItem[];
   onNavigate: (view: AppView, opts?: { kind?: MediaKind | 'all'; settingsTab?: SettingsTab }) => void;
   onChangeKindFilter: (kind: MediaKind | 'all') => void;
   onToggleInterfaceMode: (mode: InterfaceMode) => void;
   onOpenCommandPalette: () => void;
-  onCancelTransfer: (id: string) => void;
   children: React.ReactNode;
 }
 
@@ -70,13 +67,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   pendingRequestsCount,
   wantedCount,
   openIssuesCount,
-  enabledIndexersCount,
   transfers,
   onNavigate,
   onChangeKindFilter,
   onToggleInterfaceMode,
   onOpenCommandPalette,
-  onCancelTransfer,
   children,
 }) => {
   const [browseOpen, setBrowseOpen] = useState(true);
@@ -277,10 +272,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
             <div className="flex items-center justify-between text-[11px] text-on-surface-variant font-mono">
               <span>{readyCount} available on page</span>
-              <span className="flex items-center gap-1 text-success">
-                <span className="w-1.5 h-1.5 rounded-full bg-success" />
-                {enabledIndexersCount ?? '—'} idx
-              </span>
+
             </div>
           </button>
         </div>
@@ -431,22 +423,15 @@ export const AppShell: React.FC<AppShellProps> = ({
                                 <span className="font-mono">{tr.eta}</span>
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => onCancelTransfer(tr.id)}
-                              className="p-1 rounded-lg text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors"
-                              title="Pause transfer"
-                            >
-                              <Pause className="w-3.5 h-3.5" />
-                            </button>
+
                           </div>
                           <div className="mt-2.5">
                             <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-variant mb-1">
                               <span>
-                                {tr.downloadedGB} / {tr.totalGB} GB
+                                {tr.title}
                               </span>
                               <span className="text-primary">
-                                {tr.progress}% · {tr.subtitle}
+                                {tr.progress == null ? "Downloading" : `${tr.progress}%`} · {tr.subtitle}
                               </span>
                             </div>
                             <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
@@ -454,7 +439,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                                 className={`h-full rounded-full transition-all ${
                                   tr.tone === 'tertiary' ? 'bg-tertiary' : 'bg-primary'
                                 }`}
-                                style={{ width: `${tr.progress}%` }}
+                                style={{ width: `${tr.progress ?? 0}%` }}
                               />
                             </div>
                           </div>

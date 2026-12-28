@@ -1,0 +1,463 @@
+"""Fictional subtitle providers and temporary media only; no live downloads."""
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch,Mock
+import json
+import os
+import sqlite3
+import time
+import unittest
+
+import test_video_workflows as fixtures
+from storiesonhand_core.accounts import Accounts
+from storiesonhand_core.schema import apply as apply_schema
+from storiesonhand_core.community import Community
+from storiesonhand_web.subtitles import Subtitles
+from storiesonhand_web.subtitle_providers import SubtitleProviders,SubtitleProviderError,clean_srt,movie_hash,remote
+
+SRT=b'1\n00:00:01,000 --> 00:00:03,000\nA fictional caption.\n'
+
+
+class SubtitleProviderTests(unittest.TestCase):
+    def test_malformed_markup_is_bounded_before_tag_parsing(self):
+        start=time.monotonic()
+        for length in (8000,32000,1_000_000):
+            malformed=SRT.replace(b'A fictional caption.',b'<'*length)
+            if length>10000:
+                with self.assertRaises(SubtitleProviderError):clean_srt(malformed)
+            else:clean_srt(malformed)
+        self.assertLess(time.monotonic()-start,2)
+
+    def test_episode_queries_use_parent_imdb_and_server_side_variant_filters(self):
+        identity={'tmdbId':42,'imdbId':'tt0000042','season':1,'episode':2}
+        with patch('storiesonhand_web.subtitle_providers.document',return_value={'data':[]}) as remote:
+            SubtitleProviders.opensubtitles(identity,'en',{'api_key':'fictional'},hearing='exclude',forced=True)
+        params=remote.call_args.kwargs['params']
+        self.assertEqual(params['parent_imdb_id'],42);self.assertNotIn('imdb_id',params)
+        self.assertEqual(params['foreign_parts_only'],'only');self.assertEqual(params['hearing_impaired'],'exclude')
+
+    def test_srt_validation_rejects_webpages_bad_times_and_active_markup(self):
+        self.assertEqual(clean_srt(SRT),SRT)
+        self.assertNotIn(b'<b>',clean_srt(SRT.replace(b'A fictional',b'<b>A fictional</b>')))
+        for bad in (b'<html>Denied</html>',SRT.replace(b'03,000',b'00,000'),SRT.replace(b'01,000',b'61,000'),b'x'*4_000_001,SRT+b'\0',SRT.replace(b'caption.',b'<script>unsafe</script>')):
+            with self.subTest(size=len(bad)),self.assertRaises(SubtitleProviderError):clean_srt(bad)
+
+    def test_movie_hash_reads_only_the_edges(self):
+        import io
+        content=b'\0'*131072;stream=io.BytesIO(content)
+        self.assertEqual(movie_hash(stream,len(content)),f'{len(content):016x}')
+        self.assertIsNone(movie_hash(io.BytesIO(b'small'),5))
+
+    def test_opensubtitles_requires_verified_feature_episode_language_and_single_file(self):
+        identity={'tmdbId':42,'season':1,'episode':2,'hash':'0123456789abcdef','release':'Fictional.S01E02.1080p-GROUP'}
+        attrs={'language':'en','feature_details':{'parent_tmdb_id':42,'season_number':1,'episode_number':2},'files':[{'file_id':123}],
+            'release':'Fictional.S01E02.1080p-GROUP','moviehash_match':False,'download_count':3}
+        variants=[attrs,dict(attrs,feature_details={'parent_tmdb_id':99,'season_number':1,'episode_number':2}),dict(attrs,language='es'),dict(attrs,files=[{'file_id':1},{'file_id':2}])]
+        with patch('storiesonhand_web.subtitle_providers.document',return_value={'data':[{'attributes':v} for v in variants]}) as remote:
+            rows=SubtitleProviders.opensubtitles(identity,'en',{'api_key':'fictional'},hearing='any',forced=False)
+        self.assertEqual(len(rows),1);self.assertTrue(rows[0]['exact']);self.assertFalse(rows[0]['hashMatch'])
+        self.assertEqual(remote.call_args.kwargs['params']['parent_tmdb_id'],42)
+
+    def test_download_never_sends_api_key_to_signed_file_host_or_follows_external_url(self):
+        p=SubtitleProviders({'services':{'opensubtitles':{'api_key':'fictional'}}});candidate={'provider':'opensubtitles','fileId':7}
+        with patch('storiesonhand_web.subtitle_providers.document',return_value={'link':'https://www.opensubtitles.com/download/fictional'}),patch('storiesonhand_web.subtitle_providers.remote',return_value=SRT) as remote:
+            self.assertEqual(p.download(candidate),SRT);self.assertNotIn('headers',remote.call_args.kwargs)
+        for url in ('http://www.opensubtitles.com/download/x','https://www.opensubtitles.com.attacker.invalid/x','https://name@www.opensubtitles.com/x','http://127.0.0.1/x'):
+            with patch('storiesonhand_web.subtitle_providers.document',return_value={'link':url}),patch('storiesonhand_web.subtitle_providers.remote') as remote,self.assertRaises(SubtitleProviderError):p.download(candidate)
+            remote.assert_not_called()
+
+    def test_only_credential_free_file_redirects_may_use_the_two_download_hosts(self):
+        def response(status,location=None):
+            value=Mock(status_code=status,headers={'Location':location} if location else {})
+            value.iter_content.return_value=[SRT];return value
+        for target,allowed in [('https://dl.opensubtitles.com/file',True),('https://www.opensubtitles.com/file',True),('https://attacker.invalid/file',False),('http://dl.opensubtitles.com/file',False),('https://dl.opensubtitles.com:444/file',False),('https://user@dl.opensubtitles.com/file',False)]:
+            with self.subTest(target=target),patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+                session=make.return_value.__enter__.return_value
+                session.request.side_effect=[response(302,target),response(200)]
+                if allowed:self.assertEqual(remote('GET','https://www.opensubtitles.com/download/fictional',file_download=True),SRT)
+                else:
+                    with self.assertRaises(SubtitleProviderError):remote('GET','https://www.opensubtitles.com/download/fictional',file_download=True)
+                    self.assertEqual(session.request.call_count,1)
+                for call in session.request.call_args_list:self.assertNotIn('Api-Key',call.kwargs['headers'])
+        with patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+            session=make.return_value.__enter__.return_value;session.request.return_value=response(302,'https://dl.opensubtitles.com/file')
+            with self.assertRaises(SubtitleProviderError):remote('GET','https://api.opensubtitles.com/api/v1/subtitles',headers={'Api-Key':'fictional'})
+            self.assertEqual(session.request.call_count,1)
+        with patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+            session=make.return_value.__enter__.return_value;session.request.return_value=response(302,'https://dl.opensubtitles.com/loop')
+            with self.assertRaises(SubtitleProviderError):remote('GET','https://www.opensubtitles.com/download/fictional',file_download=True)
+            self.assertEqual(session.request.call_count,3)
+        with patch('storiesonhand_web.subtitle_providers.requests.Session') as make:
+            with self.assertRaises(SubtitleProviderError):remote('GET','https://www.opensubtitles.com/download/fictional',headers={'Api-Key':'fictional'},file_download=True)
+            make.assert_not_called()
+
+    def test_gestdown_accepts_only_verified_tvdb_and_safe_relative_download(self):
+        responses=[{'shows':[{'id':'fictional-show','tvDbId':88}]},{'matchingSubtitles':[
+            {'subtitleId':'subtitle-one','version':'Fictional.S01E02-GROUP','completed':True,'downloadUri':'/subtitles/download/subtitle-one','hearingImpaired':False},
+            {'subtitleId':'subtitle-two','version':'Fictional','completed':True,'downloadUri':'https://attacker.invalid/file','hearingImpaired':False}]}]
+        with patch('storiesonhand_web.subtitle_providers.document',side_effect=responses):
+            rows=SubtitleProviders.gestdown({'tvdbId':88,'season':1,'episode':2,'release':'Fictional.S01E02-GROUP'},'en',hearing='any')
+        self.assertEqual(len(rows),1);self.assertTrue(rows[0]['exact'])
+
+    def test_gestdown_cataloged_pack_entries_are_individual_srt_files(self):
+        ids=['sp_Abc123_entry_Def456','sp_Abc123_ep_2','sp_Abc123','sp_Abc123_entry_../outside']
+        data=[{'shows':[{'id':'fictional-show','tvDbId':88}]},{'matchingSubtitles':[
+            {'subtitleId':identity,'version':'Fictional.S01E02-GROUP','completed':True,'downloadUri':'/subtitles/download/'+identity}
+            for identity in ids]+[{'subtitleId':ids[0],'version':'Fictional','completed':True,'downloadUri':'/subtitles/download/'+ids[1]}]}]
+        with patch('storiesonhand_web.subtitle_providers.document',side_effect=data):
+            rows=SubtitleProviders.gestdown({'tvdbId':88,'season':1,'episode':2,'release':'Fictional.S01E02-GROUP'},'en',hearing='any')
+        self.assertEqual([r['fileId'] for r in rows],ids[:2])
+        with patch('storiesonhand_web.subtitle_providers.remote',return_value=SRT) as remote:
+            self.assertEqual(SubtitleProviders({}).download(rows[0]),SRT)
+        self.assertTrue(remote.call_args.args[1].endswith('/subtitles/download/'+ids[0]))
+
+
+class SubtitleWorkTests(unittest.TestCase):
+    def setUp(self):
+        fixtures.VideoWorkflowTests.setUp(self)
+        Accounts(self.db,{'username':'Fictional owner'});Community(self.db);self.jobs.set_enabled(True)
+        self.path=self.movies/'Fictional.Movie.2024.1080p-GROUP.mkv';self.path.write_bytes(b'fictional-video'*12000)
+        self.inventory.entries.return_value=[{'paths':[str(self.path)],'refs':[self.item['ref']]}]
+        self.item['imdbId']='tt0000042'
+        with self.db:self.db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps(self.item),self.identity))
+        self.config['disable_background']=True
+        apply_schema(self.db)
+        self.work=Subtitles(self.engine)
+        self.candidate={'id':'fictional-choice','provider':'gestdown','fileId':'fictional','uri':'/subtitles/download/fictional','release':self.path.stem,'language':'en','hearingImpaired':False,'forced':False,'exact':True,'hashMatch':False,'downloads':0}
+        self.addCleanup(self.work.stop.set)
+
+    def test_folder_language_precedence_and_queued_settings_invalidation(self):
+        folder=self.db.execute("SELECT id FROM library_folder WHERE path=?",(str(self.movies),)).fetchone()[0]
+        self.work.save_folder(self.db,self.admin,folder,['es'])
+        self.assertEqual(self.work.settings(self.db,self.identity,self.path)['languages'],['es'])
+        result=self.work.scan(self.db,self.admin,self.identity)
+        self.assertEqual(result['queued'],1)
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(json.loads(row['policy'])['language'],'es')
+        self.work.save_folder(self.db,self.admin,folder,['fr'])
+        _,download=self.run_job(row)
+        download.assert_not_called()
+        self.work.save(self.db,self.admin,{'enabled':False,'languages':['en'],'hearing':'any','forced':False},self.identity)
+        self.assertEqual(self.work.settings(self.db,self.identity,self.path)['languages'],['en'])
+        self.work.save_folder(self.db,self.admin,folder,[])
+        self.assertEqual(self.work.folder_profiles(self.db)[0]['languages'],[])
+
+    def test_alternate_needs_preview_and_keeps_the_existing_file(self):
+        original=self.path.with_suffix('.en.srt')
+        original.write_bytes(SRT.replace(b'fictional',b'original'))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,upgrade=True)['queued'],1)
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        _,download=self.run_job(row);download.assert_not_called()
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(row['state'],'review')
+        choice=json.loads(row['candidates'])[0]['id']
+        media=json.loads(row['identity']);media['timing']={'offsetMs':0,'fromFps':'same','toFps':'same'}
+        with self.db:self.db.execute("UPDATE subtitle_job SET identity=?,selected=?,state='queued'",(json.dumps(media),choice))
+        self.run_job(self.db.execute('SELECT * FROM subtitle_job').fetchone())
+        reviewed=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(reviewed['state'],'preview')
+        self.assertEqual(list(original.parent.glob('*.srt')),[original])
+        media['timingConfirmed']=True;encoded=json.dumps(media)
+        with self.db:
+            self.db.execute("UPDATE subtitle_job SET identity=?,state='queued'",(encoded,))
+            self.db.execute('UPDATE subtitle_preview SET identity=?',(encoded,))
+        _,download=self.run_job(self.db.execute('SELECT * FROM subtitle_job').fetchone())
+        download.assert_not_called()
+        self.assertEqual(original.read_bytes(),SRT.replace(b'fictional',b'original'))
+        self.assertEqual([entry.read_bytes() for entry in original.parent.glob('*.alternate-*.srt')],[SRT])
+
+    def scan(self):
+        result=self.work.scan(self.db,self.admin,self.identity)
+        self.assertEqual(result['queued'],1)
+        return self.db.execute('SELECT * FROM subtitle_job').fetchone()
+
+    def run_job(self,row,*,candidates=None,download=None,embedded=None):
+        with patch.object(self.work,'embedded',return_value=embedded or []),patch.object(self.work.providers,'search',return_value=([self.candidate] if candidates is None else candidates,False)) as search,patch.object(self.work.providers,'download',side_effect=download or (lambda _:SRT)) as fetch:
+            self.work.process(self.db,row)
+        return search,fetch
+
+    def queue_verified_upgrade(self):
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':14})
+        initial=self.scan()
+        self.run_job(initial)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],1)
+        row=self.db.execute("SELECT * FROM subtitle_job WHERE json_extract(policy,'$.automaticUpgrade')=1").fetchone()
+        original=self.path.with_suffix('.en.srt')
+        self.assertEqual(original.read_bytes(),SRT)
+        better=dict(self.candidate,fileId='verified-fixture',hashMatch=True)
+        return row,original,better
+
+    def test_automatic_verified_upgrade_is_additive_and_not_repeated(self):
+        row,original,better=self.queue_verified_upgrade()
+        upgraded=SRT.replace(b'fictional',b'revised')
+        _,download=self.run_job(row,candidates=[
+            dict(better,fileId='wrong-variant',hearingImpaired=True),dict(better,fileId='unproven',hashMatch=False),better],
+            download=lambda _:upgraded)
+        self.assertEqual(download.call_args.args[0]['fileId'],'verified-fixture')
+        self.assertEqual(original.read_bytes(),SRT)
+        self.assertEqual(self.path.with_suffix('.en.verified.srt').read_bytes(),upgraded)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_existing_sidecar_accepts_reordered_flags_but_never_mixes_subtitle_types(self):
+        captions=self.path.with_suffix('.ENG.SDH.Forced.SRT')
+        captions.write_bytes(SRT)
+        policy={'language':'en','forced':True,'hearing':'prefer'}
+        self.assertTrue(self.work.existing_sidecar(self.path,policy))
+        self.assertFalse(self.work.existing_sidecar(self.path,dict(policy,hearing='exclude')))
+        self.assertFalse(self.work.existing_sidecar(self.path,dict(policy,forced=False)))
+        captions.rename(self.path.with_suffix('.en.default.forced.ASS'))
+        self.assertTrue(self.work.existing_sidecar(self.path,dict(policy,hearing='exclude')))
+
+    def test_verified_upgrade_refuses_changed_baseline_after_provider_wait(self):
+        row,original,better=self.queue_verified_upgrade()
+        edited=SRT.replace(b'fictional',b'user edit')
+        def changed(_):
+            original.write_bytes(edited)
+            return SRT.replace(b'fictional',b'revised')
+        self.run_job(row,candidates=[better],download=changed)
+        self.assertEqual(original.read_bytes(),edited)
+        self.assertFalse(self.path.with_suffix('.en.verified.srt').exists())
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()[0],'failed')
+
+    def test_verified_upgrade_never_overwrites_an_existing_alternate(self):
+        row,original,better=self.queue_verified_upgrade()
+        alternate=self.path.with_suffix('.en.verified.srt')
+        alternate.write_bytes(SRT.replace(b'fictional',b'existing'))
+        self.run_job(row,candidates=[better],download=lambda _:SRT.replace(b'fictional',b'revised'))
+        self.assertEqual(original.read_bytes(),SRT)
+        self.assertEqual(alternate.read_bytes(),SRT.replace(b'fictional',b'existing'))
+
+    def test_verified_upgrade_requires_new_hash_evidence_and_opt_in(self):
+        row,original,better=self.queue_verified_upgrade()
+        _,download=self.run_job(row,candidates=[dict(better,hashMatch=False),dict(better,fileId=self.candidate['fileId'])])
+        download.assert_not_called()
+        self.assertEqual(original.read_bytes(),SRT)
+        self.assertFalse(self.path.with_suffix('.en.verified.srt').exists())
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':0})
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_automatic_upgrade_ignores_unmanaged_and_expired_subtitles(self):
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':2})
+        original=self.path.with_suffix('.en.srt')
+        original.write_bytes(SRT)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+        original.unlink()
+        initial=self.scan()
+        self.run_job(initial)
+        with self.db:self.db.execute("UPDATE subtitle_job SET identity=json_set(identity,'$.managedSubtitle.saved',?)",(time.time()-3*86400,))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_excluded_provider_file_stays_out_after_rescan(self):
+        row=self.scan()
+        first=dict(self.candidate,exact=False)
+        self.run_job(row,candidates=[first])
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        ephemeral_id=json.loads(row['candidates'])[0]['id']
+        with self.db:
+            self.work.exclude(self.db,row,ephemeral_id)
+        row=self.scan()
+        _,download=self.run_job(row,candidates=[dict(first,exact=True,release='Changed release name')])
+        download.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'missing')
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        row=self.scan()
+        other=dict(first,exact=True,provider='subdl')
+        _,download=self.run_job(row,candidates=[other])
+        download.assert_called_once()
+        self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT)
+
+    def test_skipped_and_duplicate_results_reveal_next_provider_files(self):
+        row=self.scan()
+        provider=self.work.providers
+        results=[dict(self.candidate,provider='opensubtitles',fileId=i,exact=False) for i in range(1,104)]
+        with self.db:
+            self.db.execute('INSERT INTO subtitle_exclusion VALUES(?,?,?)',(row['id'],'opensubtitles','1'))
+        with patch.object(provider,'config',{'services':{'opensubtitles':{'api_key':'fixture'}}}), \
+             patch.object(provider,'opensubtitles',return_value=[results[0]]+results), \
+             patch.object(self.work,'embedded',return_value=[]),patch.object(provider,'download') as fetch:
+            self.work.process(self.db,row)
+        stored=self.db.execute('SELECT state,candidates FROM subtitle_job').fetchone()
+        self.assertEqual(stored['state'],'review')
+        self.assertEqual([r['fileId'] for r in json.loads(stored['candidates'])],list(range(2,102)))
+        fetch.assert_not_called()
+
+    def test_rescanning_replaced_video_reconsiders_previous_exclusion(self):
+        row=self.scan()
+        with self.db:
+            self.db.execute('INSERT INTO subtitle_exclusion VALUES(?,?,?)',(row['id'],'gestdown','fictional'))
+        self.path.write_bytes(self.path.read_bytes()+b'new encode')
+        row=self.scan()
+        self.assertEqual(self.work.excluded(self.db,row['id']),set())
+
+    def test_exact_release_is_saved_beside_video_without_changing_it(self):
+        source=self.path.read_bytes();row=self.scan();self.run_job(row)
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'available')
+        self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT);self.assertEqual(self.path.read_bytes(),source)
+        self.assertFalse(list(self.movies.glob('.stories-subtitle-*')))
+
+    def test_server_pause_during_title_override_download_stops_publication(self):
+        enabled=dict(self.work.settings(self.db),enabled=True)
+        self.work.save(self.db,self.admin,enabled)
+        self.work.save(self.db,self.admin,enabled,catalog_id=self.identity)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],1)
+        job=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        def pause(_candidate):
+            self.work.save(self.db,self.admin,dict(enabled,enabled=False))
+            return SRT
+        self.run_job(job,download=pause)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],1)
+
+    def test_final_authorization_and_link_keep_the_database_writer_lock(self):
+        row=self.scan();link=os.link;observed=[]
+        def checked_link(*args,**kwargs):
+            observed.append(self.db.in_transaction)
+            self.assertTrue(self.db.in_transaction)
+            return link(*args,**kwargs)
+        with patch('storiesonhand_web.subtitles.os.link',side_effect=checked_link):self.run_job(row)
+        self.assertEqual(observed,[True]);self.assertTrue(self.path.with_suffix('.en.srt').exists())
+
+    def test_engine_restart_during_download_prevents_file_publication(self):
+        row=self.scan()
+        def download(candidate):self.engine.stop.set();return SRT
+        self.run_job(row,download=download)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+
+    def test_failed_diagnostic_storage_still_backs_off_unexpected_provider_errors(self):
+        row=self.scan()
+        with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',side_effect=RuntimeError()),patch.object(self.engine.events,'record',return_value=None):self.work.process(self.db,row)
+        result=self.db.execute('SELECT state,attempts,due FROM subtitle_job').fetchone()
+        self.assertEqual(result['state'],'failed');self.assertEqual(result['attempts'],1);self.assertGreater(result['due'],time.time()+3000)
+
+    def test_known_hearing_impaired_caption_is_named_separately(self):
+        row=self.scan();self.run_job(row,candidates=[dict(self.candidate,hearingImpaired=True)])
+        self.assertTrue(self.path.with_suffix('.en.sdh.srt').is_file());self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        self.work.save(self.db,self.admin,{'enabled':False,'languages':['en'],'hearing':'exclude','forced':False})
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],1)
+
+    def test_automatic_tick_discovers_files_with_a_live_admin_and_stays_idle_when_disabled(self):
+        self.work.tick();self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_job').fetchone()[0],0)
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False})
+        with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',return_value=([],False)) as search:
+            self.work.tick()
+        search.assert_called_once();self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'missing')
+
+    def test_automatic_scan_recovers_a_removed_sidecar_without_reprobing_embedded(self):
+        self.work.save(self.db,self.admin,dict(self.work.settings(self.db),enabled=True))
+        first=self.scan()
+        self.run_job(first)
+        sidecar=self.path.with_suffix('.en.srt')
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['existing'],1)
+        sidecar.unlink()
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],1)
+        job=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.assertEqual(job['id'],first['id'])
+        self.assertNotEqual(job['identity'],first['identity'])
+        search,download=self.run_job(job,embedded=[{'language':'en','forced':False,'hearingImpaired':False}])
+        search.assert_not_called();download.assert_not_called()
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+
+    def test_empty_sidecar_is_not_a_match_or_overwritten(self):
+        empty=self.path.with_suffix('.en.srt')
+        empty.touch()
+        row=self.scan();self.run_job(row)
+        self.assertEqual(empty.read_bytes(),b'')
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'failed')
+
+    def test_persistent_missing_subtitles_back_off_but_partial_outages_retry_soon(self):
+        row=self.scan()
+        with self.db:self.db.execute('UPDATE subtitle_job SET attempts=12 WHERE id=?',(row['id'],))
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        self.run_job(row,candidates=[])
+        result=self.db.execute('SELECT state, due-updated AS delay FROM subtitle_job').fetchone()
+        self.assertEqual((result['state'],result['delay']),('missing',604800))
+        row=self.db.execute('SELECT * FROM subtitle_job').fetchone()
+        with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',return_value=([],True)):
+            self.work.process(self.db,row)
+        result=self.db.execute('SELECT state, due-updated AS delay FROM subtitle_job').fetchone()
+        self.assertEqual((result['state'],result['delay']),('missing',21600))
+
+    def test_two_worker_instances_do_not_duplicate_downloads_after_elapsed_lease_time(self):
+        self.scan();second=Subtitles(self.engine);downloads=[]
+        def download(candidate):
+            downloads.append(candidate['fileId'])
+            # No wall-clock lease expiry may let another app generation own this work.
+            with patch('storiesonhand_web.subtitles.time.time',return_value=time.time()+1000):second.tick()
+            return SRT
+        with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',return_value=([self.candidate],False)),patch.object(self.work.providers,'download',side_effect=download):self.work.tick()
+        self.assertEqual(downloads,['fictional']);self.assertTrue(self.path.with_suffix('.en.srt').exists())
+
+    def test_automatic_scan_advances_past_first_twenty_files(self):
+        paths=[]
+        for index in range(23):
+            path=self.movies/f'Fictional.Movie.Copy{index}.mkv';path.write_bytes(b'fictional-video');paths.append(str(path))
+        self.inventory.entries.return_value=[{'paths':paths,'refs':[self.item['ref']]}]
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False})
+        with patch.object(self.work,'process'):
+            self.work.tick();self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_job').fetchone()[0],20)
+            self.work.next_scan=0;self.work.tick();self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_job').fetchone()[0],23)
+
+    def test_matching_audio_skips_only_opted_in_ordinary_subtitles(self):
+        self.work.save(self.db,self.admin,{'enabled':False,'languages':['en'],'forced':False,'hearing':'any','skipMatchingAudio':True})
+        row=self.scan()
+        search,fetch=self.run_job(row,embedded=[{'kind':'audio','language':'en','forced':False,'hearingImpaired':False}])
+        search.assert_not_called()
+        fetch.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()[0],'skipped')
+    def test_existing_sidecar_and_embedded_subtitle_need_no_provider_download(self):
+        row=self.scan();search,fetch=self.run_job(row,embedded=[{'language':'en','forced':False,'hearingImpaired':False}]);search.assert_not_called();fetch.assert_not_called()
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        self.path.with_suffix('.en.srt').write_bytes(SRT)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['existing'],1)
+
+    def test_uncertain_release_waits_for_manual_choice(self):
+        row=self.scan();search,fetch=self.run_job(row,candidates=[dict(self.candidate,exact=False)])
+        fetch.assert_not_called();self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'review');self.assertFalse(self.path.with_suffix('.en.srt').exists())
+
+    def test_revocation_pause_changed_media_and_changed_settings_prevent_publication(self):
+        for change in ('role','pause','file','settings','cancel'):
+            with self.subTest(change=change):
+                with self.db:self.db.execute('UPDATE gather_user SET is_admin=1 WHERE id=1')
+                self.jobs.set_enabled(True);self.path.write_bytes(b'fictional-video'*12000)
+                row=self.scan()
+                def download(candidate):
+                    if change=='role':
+                        with closing(sqlite3.connect(self.root/'gather.sqlite3')) as other,other:other.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
+                    elif change=='pause':self.jobs.set_enabled(False)
+                    elif change=='file':self.path.write_bytes(b'changed video')
+                    elif change=='settings':self.work.save(self.db,self.admin,{'enabled':False,'languages':['es'],'hearing':'any','forced':False})
+                    else:
+                        with self.db:self.db.execute("UPDATE subtitle_job SET state='cancelled' WHERE id=?",(row['id'],))
+                    return SRT
+                self.run_job(row,download=download)
+                self.assertFalse(self.path.with_suffix('.en.srt').exists());self.assertFalse(list(self.movies.glob('.stories-subtitle-*')))
+                # Each subtest starts a fresh queue/preferences, never an export.
+                with self.db:self.db.execute('DELETE FROM subtitle_job');self.db.execute("DELETE FROM engine_setting WHERE key='subtitle-policy'")
+
+    def test_download_cannot_overwrite_a_new_sidecar_created_during_provider_wait(self):
+        row=self.scan()
+        def download(candidate):self.path.with_suffix('.en.srt').write_bytes(b'kept existing subtitle');return SRT
+        self.run_job(row,download=download)
+        self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),b'kept existing subtitle')
+
+    def test_existing_subtitle_in_another_format_wins_during_provider_wait(self):
+        row=self.scan()
+        alternative=self.path.with_suffix('.en.vtt')
+        def download(candidate):alternative.write_bytes(b'WEBVTT\n');return SRT
+        self.run_job(row,download=download)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+        self.assertEqual(alternative.read_bytes(),b'WEBVTT\n')
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'available')
+
+    def test_rescan_invalidates_inflight_result(self):
+        row=self.scan()
+        def download(candidate):self.work.scan(self.db,self.admin,self.identity);return SRT
+        self.run_job(row,download=download)
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'queued')
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+
+    @unittest.skipUnless(os.name=='posix','Linux no-follow directory semantics')
+    def test_symlink_parent_or_media_is_not_writable(self):
+        row=self.scan();destination=self.root/'outside';destination.mkdir();self.path.unlink();self.path.symlink_to(destination/'outside.mkv')
+        search,fetch=self.run_job(row);search.assert_not_called();fetch.assert_not_called();self.assertFalse(list(destination.iterdir()))
