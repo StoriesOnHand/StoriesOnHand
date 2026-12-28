@@ -10,7 +10,8 @@ import stat
 import tempfile
 
 DB = 'gather.sqlite3'
-FILES = {DB, 'settings.json', 'connections.enc', 'instance.enc'}
+LOCK = 'bulk-library-operations.lock'
+FILES = {DB, 'settings.json', 'connections.enc', 'instance.enc', LOCK}
 # Frozen Python-origin v13 plus the v14/15 DDL and release-date indexes.
 ADDITIVE = '970f9c4984bd8c962019924d44a7797bf26d90d726c9c8fab812995534c0b923'
 BRIDGE = 'CREATE TABLE python_bridge(source TEXT NOT NULL, settings TEXT NOT NULL)'
@@ -96,6 +97,11 @@ def validate(db, cfg, root, kind):
         require(not names.intersection({'release_profile','quality_definition','catalog_release_override','worker_lock','proxy_identity','oidc_identity','api_key'}))
         return
     schema = db.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name!='python_bridge' ORDER BY type,name").fetchall()
+    # AuthSessions creates this table lazily on the first authenticated request.
+    optional = ('table','media_auth_session','CREATE TABLE media_auth_session(id TEXT PRIMARY KEY,user_id INTEGER NOT NULL,payload BLOB NOT NULL,checked REAL NOT NULL,expires REAL NOT NULL)')
+    if optional in schema:
+        require(not db.execute('SELECT 1 FROM media_auth_session').fetchone())
+        schema.remove(optional)
     require(hashlib.sha256(repr(schema).encode()).hexdigest() == ADDITIVE)
     if converted:
         require(db.execute("SELECT sql FROM sqlite_master WHERE name='python_bridge'").fetchall() == [(BRIDGE,)])
@@ -105,7 +111,8 @@ def validate(db, cfg, root, kind):
     require(len(users)==len(set(users)))
     for table in ('release_profile','quality_definition','catalog_release_override','history_plan',
                   'library_setup_plan','request_policy','user_content_policy','user_privilege',
-                  'acquisition_transfer_estimate','release_selection','native_cutover_preview'):
+                  'acquisition_transfer_estimate','release_selection','native_cutover_preview',
+                  'library_bulk_move','bulk_import_batch','video_operation','media_removal_plan'):
         require(not db.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone())
     for query in (
         "SELECT 1 FROM engine_setting WHERE key IN ('enabled','release-feed-enabled') AND value!='false'",
@@ -147,6 +154,11 @@ def inventory(root):
     for path in root.iterdir():
         info = path.lstat()
         require(path.name in FILES and stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid())
+        if path.name == LOCK:
+            import fcntl
+            require(info.st_size == 0)
+            with path.open('rb') as handle:
+                fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
         result[path.name] = digest(path)
     require({DB,'settings.json'} <= result.keys())
     return result

@@ -135,7 +135,6 @@ class Bridge(unittest.TestCase):
 
     def test_exact_additive_schema(self):
         from storiesonhand_web.state_bridge import check_dir, inventory, BRIDGE, digest
-        print('Fixture inventory:', sorted((f.name,f.stat().st_nlink,f.is_file()) for f in self.a.iterdir()),flush=True)
         inventory(self.a)
         check_dir(self.a,'additive')
         with closing(sqlite3.connect(self.a/DB)) as db, db:
@@ -188,6 +187,15 @@ class Bridge(unittest.TestCase):
         self.isolated(self.c)
         with self.assertRaisesRegex(RuntimeError,'state:'):
             self.convert(self.b,self.c,reverse=True)
+
+    def test_worker_lock(self):
+        import fcntl
+        with (self.a/'bulk-library-operations.lock').open('rb') as handle:
+            fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            before=snapshot(self.a)
+            with self.assertRaisesRegex(RuntimeError,'state:'):self.convert(self.a,self.b)
+            self.assertEqual(before,snapshot(self.a))
+            self.assertFalse(self.b.exists())
 
     def test_failure_after_staging(self):
         before=snapshot(self.a)
