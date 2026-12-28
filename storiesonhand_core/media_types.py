@@ -1,6 +1,7 @@
 """Instance-wide browsing visibility; content permissions remain independent."""
 import json
-from .content_policy import KINDS
+import os
+from .content_policy import KINDS, VIDEO
 
 
 def type_visible(item,visible):
@@ -17,6 +18,7 @@ class MediaTypes:
         return [kind for kind in KINDS if kind in value]
 
     def get(self):
+        if os.getenv("STORIESONHAND_VIDEO_ONLY") == "1":return list(VIDEO)
         row=self.db.execute("SELECT value FROM engine_setting WHERE key='visible-media-types'").fetchone()
         if row:
             try:return self.normalize(json.loads(row[0]))
@@ -26,6 +28,8 @@ class MediaTypes:
     def save(self,principal,body):
         if not isinstance(body,dict) or set(body)!={'visibleKinds'}:raise ValueError('Choose the media types to show.')
         kinds=self.normalize(body['visibleKinds'])
+        if os.getenv('STORIESONHAND_VIDEO_ONLY') == '1' and kinds != list(VIDEO):
+            raise ValueError('This installation is restricted to video.')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             actor=self.db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(principal.id,)).fetchone()
