@@ -21,6 +21,32 @@ class RasterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'decoding limit'):
             Image.open(BytesIO(raw))
 
+    def test_profile_kept_for_pagination_but_stripped_for_reader(self):
+        with Image.new('RGB', (64, 48), 'navy') as source:
+            raw = source.pixels.pngsave_buffer(profile='srgb')
+        with Image.open(BytesIO(raw)) as page:
+            profile = page.info['icc_profile']
+            self.assertTrue(profile)
+            with Image.open(BytesIO(jpeg_page(page)[0])) as paginated:
+                self.assertEqual(paginated.info['icc_profile'], profile)
+            output = BytesIO()
+            page.convert('RGBA').save(output, 'PNG')
+            with Image.open(output) as cleaned:
+                self.assertNotIn('icc_profile', cleaned.info)
+
+    def test_grayscale_alpha_and_animation_detection(self):
+        from storiesonhand_web.raster import vips
+        gray = vips.Image.black(64, 48).new_from_image([15, 128]).copy(interpretation='b-w')
+        with Image.open(BytesIO(gray.pngsave_buffer())) as page:
+            self.assertEqual(page.mode, 'LA')
+            self.assertEqual(page.convert('RGBA').getpixel((0, 0)), (15, 15, 15, 128))
+            self.assertEqual(rgb_page(page).getpixel((0, 0)), (135, 135, 135))
+        with Image.new('RGB', (64, 48), 'red') as first, Image.new('RGB', (64, 48), 'navy') as last:
+            animation = first.pixels.join(last.pixels, 'vertical').webpsave_buffer(page_height=48, lossless=True)
+            with Image.open(BytesIO(animation)) as page:
+                self.assertEqual(page.n_frames, 2)
+                self.assertEqual(page.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 255))
+
     def test_dependency_boundary(self):
         self.assertIsNone(importlib.util.find_spec('PIL'))
 

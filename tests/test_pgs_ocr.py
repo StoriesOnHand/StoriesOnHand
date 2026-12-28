@@ -56,6 +56,56 @@ def sample():
 
 
 class PgsTests(unittest.TestCase):
+    def test_caption_pixels_against_legacy_contract(self):
+        # 3db3af3: invert/getbbox, 2x LANCZOS, 12 white pixels around.
+        # Reconstruct the old byte result independently from the documented
+        # 13.0.0 Resample.c kernel (22 fractional bits per pass). No install
+        # of the vulnerable package, no candidate resizer in the reference.
+        import math
+
+        def reference(line):
+            def sinc(t):
+                return math.sin(math.pi*t)/(math.pi*t) if t else 1.0
+            out = bytearray()
+            for x in range(2*len(line)):
+                distances = [i + .5 - (x + .5)/2 for i in range(len(line))]
+                weights = [sinc(d)*sinc(d/3) if abs(d) < 3 else 0 for d in distances]
+                unit = (1 << 22)/sum(weights)
+                coeffs = [int(w*unit + math.copysign(.5, w)) for w in weights]
+                value = (sum(p*k for p, k in zip(line, coeffs)) + (1 << 21)) >> 22
+                out.append(max(0, min(value, 255)))
+            return bytes(out)
+
+        start, end, bitmap = images(sample(), 0, 4000)[0]
+        self.assertEqual((start, end), (1000, 2200))
+        width, height, encoded, palette = bitmap
+        self.assertEqual((width, height, palette), (390, 52, {0: 255, 1: 0}))
+        # Only the two run types emitted by this authored SUP fixture.
+        source = iter(encoded)
+        rows = []
+        for _ in range(height):
+            row = bytearray()
+            while len(row) < width:
+                if next(source) == 1:
+                    row.append(0)
+                else:
+                    count = ((next(source) & 63) << 8) | next(source)
+                    row.extend([255]*count)
+            self.assertEqual((next(source), next(source)), (0, 0))
+            rows.append(row)
+        self.assertEqual(list(source), [])
+        # Authored text covers [10,305) x [7,42). Cache identical scanlines.
+        from functools import lru_cache
+        scale = lru_cache(maxsize=128)(reference)
+        horizontal = [scale(bytes(row[10:305])) for row in rows[7:42]]
+        body = zip(*(scale(bytes(column)) for column in zip(*horizontal)))
+        white = bytes([255])*12
+        border = white*614
+        expected = border + b''.join(white + bytes(row) + white for row in body) + border
+        with Image.open(BytesIO(decode_bitmap(*bitmap))) as cue:
+            self.assertEqual(cue.size, (614, 94))
+            self.assertEqual(cue.tobytes(), expected)
+
     def test_multiple_events_keep_distinct_intervals(self):
         first = sample()
         from storiesonhand_web.pgs_ocr import segment_iterator
