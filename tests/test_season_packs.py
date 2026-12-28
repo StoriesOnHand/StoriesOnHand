@@ -61,7 +61,7 @@ class SeasonPackTests(unittest.TestCase):
             root=Path(directory);folder=root/'downloads'/'pack';folder.mkdir(parents=True)
             for n in (1,2):(folder/f'Fictional.S01E{n:02}.mkv').write_bytes(b'fictional video'*20)
             db=sqlite3.connect(root/'gather.sqlite3');lib=Library(db);jobs=Jobs(db)
-            item={'kind':'tv','title':'Fictional Show','provider':'tmdb','providerId':'1','ref':'tmdb:tv:1','destination':'TV'}
+            item={'kind':'tv','title':'Fictional Show','aliases':['Fictional'],'provider':'tmdb','providerId':'1','ref':'tmdb:tv:1','destination':'TV'}
             identity=lib.catalog(kind='tv',provider='tmdb',provider_id='1',title=item['title'],metadata=item);request=lib.request(Principal(1,True),identity)
             pack=jobs.enqueue(request,identity,self.unit);jobs.update(pack,state='importing')
             if _selected:
@@ -72,6 +72,13 @@ class SeasonPackTests(unittest.TestCase):
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(pack,)).fetchone();calls=[]
             def copy(job,source,item,**kwargs):
                 unit=json.loads(job['unit']);calls.append((unit['episode'],str(kwargs['local_source'])));return [f'Fictional/Season 01/S01E{unit["episode"]:02}.mkv']
+            original = folder / 'Fictional.S01E02.mkv'
+            foreign = original.rename(folder / 'Different.Show.S01E02.mkv')
+            with patch.object(engine, 'validate_file'), patch.object(engine, 'import_files') as publish:
+                with self.assertRaises(InvalidDownload):
+                    SeasonPacks(engine).import_pack(db, job, '/data/downloads/pack', item)
+                publish.assert_not_called()
+            foreign.rename(original)
             with patch.object(engine,'validate_file'),patch.object(engine,'import_files',side_effect=copy):SeasonPacks(engine).import_pack(db,job,'/data/downloads/pack',item)
             self.assertEqual([n for n,_ in calls],[1,2]);self.assertTrue(all(f'S01E{n:02}' in path for n,path in calls));self.assertEqual(len(list(folder.iterdir())),2)
             self.assertEqual(jobs.summary(request)['ready'],2);self.assertEqual(jobs.summary(request)['state'],'available')

@@ -50,6 +50,15 @@ def normalize(value):
     value=unicodedata.normalize('NFKD',str(value)).encode('ascii','ignore').decode().casefold()
     return ' '.join(re.findall(r'[a-z0-9]+',value))
 
+def series_prefix_matches(prefix, item):
+    titles = {normalize(value) for value in [item['title'], *item.get('aliases', [])]
+              if isinstance(value, str) and normalize(value)}
+    prefix = normalize(prefix)
+    stem, _, year = prefix.rpartition(' ')
+    return prefix in titles or bool(stem in titles and re.fullmatch(r'(?:19|20)\d{2}', year)
+                                    and (not item.get('year') or year == str(item['year'])))
+
+
 def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
     """Strict identity before preference. Rejected results remain visible to admins."""
     name=normalize(release['title'])
@@ -65,14 +74,8 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
         # Check the original selected series, not that synthetic string.
         series_name=pack_title or release['title']
         marker=PAIR.search(series_name) or re.search(r'(?i)\b(?:season[ ._-]*|s)\d{1,3}\b',series_name)
-        if marker:
-            # The episode subtitle is not the series name. A remake may have
-            # the same episode coordinates but a different premiere year.
-            prefix=normalize(series_name[:marker.start()])
-            stem,_,year=prefix.rpartition(' ')
-            dated=re.fullmatch(r'(?:19|20)\d{2}',year) and stem in titles
-            if prefix not in titles and not (dated and (not item.get('year') or year==str(item['year']))):
-                reasons.append('Series title or premiere year does not match');identity=False
+        if marker and not series_prefix_matches(series_name[:marker.start()], item):
+            reasons.append('Series title or premiere year does not match');identity=False
     if unit.get('_pack'):
         from .season_packs import pack_identity
         if kind not in ('tv','anime') or not pack_identity(release['title'],unit):

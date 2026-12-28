@@ -54,6 +54,17 @@ class QbSubmissionTests(unittest.TestCase):
         session=self.check({'success_count':1,'pending_count':0,'failure_count':0},[{'category':'gather','tags':'other, gather-fictional','hash':'a'*40}])
         self.assertEqual(session.get.call_args.kwargs['params'],{'tag':'gather-fictional'})
 
+    def test_add_without_provider_hash_still_requires_one_identifiable_torrent(self):
+        reply = mock.Mock(status_code=200, text='json')
+        reply.json.return_value = {'success_count': 1, 'pending_count': 0, 'failure_count': 0}
+        session = mock.Mock()
+        session.get.return_value.status_code = 200
+        row = {'category': 'gather', 'tags': 'gather-1-2'}
+        for candidate in (row, dict(row, hash='a'*40, tags='gather-1-2, gather-2-3')):
+            session.get.return_value.json.return_value = [candidate]
+            with self.subTest(candidate=candidate), self.assertRaises(SubmissionUncertain):
+                Services.confirm_qb_add(session, 'http://download.test', reply, 'gather-1-2')
+
     def test_json_success_without_registered_torrent_is_uncertain(self):
         with self.assertRaises(SubmissionUncertain):self.check({'success_count':1,'pending_count':0,'failure_count':0})
 

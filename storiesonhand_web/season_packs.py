@@ -168,6 +168,7 @@ class SeasonPacks:
                     'customFormats':[r['name'] for r in result.get('customFormats',[])],
                     'releaseGroup':release.get('releaseGroup'),'editionTags':release.get('edition')}
                 baseline=dict(release,assessment=result,baselineOnly=True)
+            self.engine.check_series_file(path, checked)
             self.engine.validate_file(path,item['kind'],checked)
             prepared.append((path,children,child_unit,checked,baseline,owner,verified_span))
         for path,children,child_unit,checked,baseline,owner,verified_span in prepared:

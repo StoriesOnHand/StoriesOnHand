@@ -274,7 +274,8 @@ class Services:
             return info_hash.casefold() == identity.casefold()
         tags = row.get('tags')
         return (identity.startswith('gather-') and row.get('category') == 'gather'
-                and isinstance(tags, str) and identity in [tag.strip() for tag in tags.split(',')])
+                and isinstance(tags, str)
+                and [tag.strip() for tag in tags.split(',') if tag.strip().startswith('gather-')] == [identity])
 
     @staticmethod
     def confirm_qb_add(session,base,response,tag,expected_hash=None):
@@ -297,8 +298,9 @@ class Services:
             if not isinstance(rows,list):raise ValueError()
             if len(rows)==1:
                 row=rows[0]
-                if (row.get('category')=='gather' and tag in [t.strip() for t in row.get('tags','').split(',')]
-                        and (not expected_hash or row.get('hash','').casefold()==expected_hash.casefold())):return
+                if Services.matches_torrent(row, tag) and (
+                        not expected_hash or Services.matches_torrent(row, expected_hash, shared=True)):
+                    return
             if not rows and counts==[0,0,1]:raise ServiceError(rejected)
         except ServiceError:raise
         except (requests.RequestException,ValueError,TypeError,KeyError,AttributeError):pass
@@ -324,7 +326,8 @@ class Services:
             name='Stories on Hand-'+str(job_id)
             try:reply=self.call('POST',cfg['url'].rstrip('/')+'/api',data={'apikey':cfg['api_key'],'output':'json','mode':'addfile','cat':'gather','nzbname':name},files={'nzbfile':(name+'.nzb',content,'application/x-nzb')}).json()
             except Exception:raise SubmissionUncertain('SABnzbd did not confirm submission.') from None
-            if isinstance(reply,dict) and reply.get('status') is False:raise ServiceError('SABnzbd did not accept this release.')
+            if isinstance(reply, dict) and reply.get('status') is False and reply.get('nzo_ids') in (None, []):
+                raise ServiceError('SABnzbd did not accept this release.')
             identities=reply.get('nzo_ids') if isinstance(reply,dict) else None
             if (not isinstance(reply,dict) or reply.get('status') is not True or not isinstance(identities,list)
                     or len(identities)!=1 or not isinstance(identities[0],str)
@@ -413,8 +416,7 @@ class Services:
             if not isinstance(rows,list) or len(rows)>1:raise ServiceError(unclear)
             if not rows:return None
             row=rows[0];expected=release.get('infoHash')
-            if not isinstance(row.get('hash'),str) or not re.fullmatch(r'(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})',row['hash']):raise ServiceError(unclear)
-            if row.get('category')!='gather' or tag not in [v.strip() for v in row.get('tags','').split(',')]:raise ServiceError(unclear)
+            if not self.matches_torrent(row, tag):raise ServiceError(unclear)
             if expected and str(row.get('hash','')).casefold()!=str(expected).casefold():raise ServiceError(unclear)
             return 'qbittorrent:'+tag
         except ServiceError:raise
@@ -480,7 +482,7 @@ class Services:
             raise ServiceError('SABnzbd did not return an unambiguous job status.')
         return rows[0] if rows else None
 
-    def progress(self,identity):
+    def progress(self, identity, submission=None, expected_hash=None):
         client,identifier=identity.split(':',1)
         if client=='suwayomi':
             data=self.illustrated_graphql('query($id:Int!){chapter(id:$id){id isDownloaded pageCount}}',{'id':int(identifier)})
@@ -506,6 +508,10 @@ class Services:
             slot=self.sab_job('history',identifier)
             if slot is None:
                 raise DownloadNotPresent('SABnzbd returned neither a queued nor a historical job.')
+            if (slot.get('category', 'gather') != 'gather' or
+                    submission and (slot.get('category') != 'gather' or slot.get('name') != 'Stories on Hand-' + submission)):
+                return {'state': 'blocked', 'progress': 0,
+                        'message': 'SABnzbd history does not match the submitted job. Check the client.'}
             status=slot.get('status')
             if status=='Completed':
                 source=slot.get('storage')
@@ -530,7 +536,10 @@ class Services:
             raise ServiceError('qBittorrent returned an incomplete torrent status.')
         if not slots:
             raise DownloadNotPresent('qBittorrent did not return the tracked torrent.')
-        if len(slots)!=1 or not self.matches_torrent(slots[0],identifier,client=='qbittorrent-shared'):
+        if (len(slots) != 1 or not self.matches_torrent(slots[0], identifier, client == 'qbittorrent-shared')
+                or (submission and client == 'qbittorrent' and identifier != 'gather-' + submission)
+                or (expected_hash and (not isinstance(expected_hash, str)
+                                       or not self.matches_torrent(slots[0], expected_hash, shared=True)))):
             return {'state':'blocked','progress':0,'message':'Could not identify this torrent. An admin must check the client.'}
         slot=slots[0];value=slot.get('progress');state=slot.get('state')
         if type(value) not in (int,float) or not 0<=value<=1:

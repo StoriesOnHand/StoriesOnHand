@@ -135,6 +135,13 @@ class HandoffTests(unittest.TestCase):
                 self.service.submit(release,'7-3')
         self.assertEqual(len(self.grabs),4)
 
+    def test_sab_negative_ack_with_job_id_is_not_safe_to_repeat(self):
+        release = self.editions()['usenet']
+        self.sab_reply = {'status': False, 'nzo_ids': ['fixture-42']}
+        with self.assertRaises(SubmissionUncertain):
+            self.service.submit(release, '7-3')
+        self.assertEqual(len(self.grabs), 1)
+
     def test_offline_search_never_calls_the_clients(self):
         self.search_status=503
         with self.assertRaises(ServiceError):

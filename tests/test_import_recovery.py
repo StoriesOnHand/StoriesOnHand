@@ -210,6 +210,23 @@ class SampleExtrasTests(unittest.TestCase):
             self.assertEqual(len(copied),1);self.assertEqual((self.target/copied[0]).name,'The.Sample.2024.mp4')
         self.assertEqual(extra.read_bytes(),original)
 
+    def test_episode_coordinates_do_not_override_a_different_series(self):
+        item = {'title': 'Sampleton', 'year': 2024, 'kind': 'tv', 'destination': 'TV Shows',
+                'aliases': ['Example Town']}
+        job = {'catalog_id': 1, 'selected_release': 1, 'unit': json.dumps({'season': 1, 'episode': 2})}
+        with patch('storiesonhand_web.engine.shutil.disk_usage') as disk:
+            disk.return_value.free = 1024**4
+            for title in ('Another.Show.S01E02', 'Sampleton.2017.1x02', 'Sampleton.Files.S01E02'):
+                source = self.downloads / (title + '.mp4')
+                shutil.copyfile(self.full, source)
+                with self.subTest(title=title), self.assertRaises(InvalidDownload):
+                    self.engine.import_files(job, '/data/downloads/' + source.name, item)
+                self.assertEqual(source.read_bytes(), self.full.read_bytes())
+            self.assertFalse(list(self.target.rglob('*.mp4')))
+            alias = self.downloads / 'Example.Town.2024.S01E02.mp4'
+            shutil.copyfile(self.full, alias)
+            self.assertEqual(len(self.engine.import_files(job, '/data/downloads/' + alias.name, item)), 1)
+
     def test_combined_pack_video_is_verified_and_published_once(self):
         source=self.downloads/'Sampleton.S01E01-E02.mp4'
         self.full.rename(source)

@@ -61,7 +61,7 @@ class LocalClients:
                 if mode=='history':
                     status={'busy':'Repairing','done':'Completed','failed':'Failed',
                             'missing-path':'Completed'}.get(fixture.phase)
-                    if status:slot=[{'nzo_id':fixture.sab_id,'status':status,
+                    if status:slot=[{'nzo_id':fixture.sab_id,'status':status, **getattr(fixture, 'sab_fields', {}),
                         'storage':'/data/downloads/'+fixture.filename if fixture.phase=='done' else None}]
                 self.send({mode:{'slots':slot}})
 
@@ -102,6 +102,40 @@ class DownloadAdapterTests(unittest.TestCase):
         self.clients=LocalClients()
         self.addCleanup(self.clients.close)
         self.service=Services({'download_clients':self.clients.config})
+
+    def test_poll_refuses_reassigned_torrent_or_foreign_sab_completion(self):
+        self.clients.phase = 'done'
+        self.clients.filename = 'Example.S01E01.mp4'
+        for protocol, fields in [('torrent', {}), ('usenet', {'category': 'other'}),
+                                 ('usenet', {'category': 'gather', 'name': 'Stories on Hand-9-8'})]:
+            with self.subTest(protocol=protocol, fields=fields), tempfile.TemporaryDirectory() as root:
+                self.clients.sab_fields = fields
+                with closing(sqlite3.connect(Path(root) / 'gather.sqlite3')) as seed:
+                    Library(seed)
+                engine = Engine({'data_dir': root, 'download_clients': self.clients.config}, None)
+                with closing(engine.connection()) as db:
+                    lib = Library(db)
+                    jobs = Jobs(db)
+                    item = {'kind': 'tv', 'title': 'Example', 'destination': 'TV Shows',
+                            'provider': 'fixture', 'providerId': '1', 'ref': 'fixture:tv:1'}
+                    key = lib.catalog(kind='tv', provider='fixture', provider_id='1', title='Example', metadata=item)
+                    request = lib.request(Principal(1, True), key)
+                    job = jobs.enqueue(request, key, {'key': 's01e01', 'season': 1, 'episode': 1})
+                    jobs.releases(job, [{'provider': 'fixture', 'guid': 'one', 'title': 'Example.S01E01',
+                                         'protocol': protocol, 'infoHash': 'b'*40}])
+                    selected = db.execute('SELECT id FROM acquisition_release').fetchone()[0]
+                    self.clients.qb_tag = f'gather-{job}-{selected}'
+                    client = ('qbittorrent:' + self.clients.qb_tag if protocol == 'torrent'
+                              else 'sabnzbd:' + self.clients.sab_id)
+                    jobs.update(job, state='downloading', selected_release=selected, client_id=client)
+                    def current():
+                        return db.execute('SELECT * FROM acquisition_job WHERE id=?', (job,)).fetchone()
+                    with patch.object(engine, 'import_files', return_value=[]) as publish:
+                        engine.poll(db, current())
+                        publish.assert_not_called()
+                        self.assertEqual(current()['state'], 'blocked')
+                        self.assertEqual(current()['client_id'], client)
+        self.assertEqual(self.clients.writes, [])
 
     def test_sab_history_processing_is_not_failure_and_exact_id_is_used(self):
         identity='sabnzbd:'+self.clients.sab_id
@@ -239,7 +273,15 @@ class CompletedDownloadMatrix(unittest.TestCase):
             identity=lib.catalog(kind=kind,provider='fixture',provider_id='1',title=item['title'],metadata=item)
             request=lib.request(Principal(1,True,True),identity)
             job_id=jobs.enqueue(request,identity,unit or None)
-            jobs.update(job_id,state='downloading',client_id=client_id)
+            protocol = 'torrent' if client_id.startswith('qbittorrent:') else 'usenet'
+            jobs.releases(job_id, [{'provider': 'fixture', 'guid': 'one', 'title': name,
+                                    'protocol': protocol, 'infoHash': 'A'*40}])
+            selected = db.execute('SELECT id FROM acquisition_release').fetchone()[0]
+            clients.qb_tag = f'gather-{job_id}-{selected}'
+            clients.sab_fields = {'category': 'gather', 'name': f'Stories on Hand-{job_id}-{selected}'}
+            if protocol == 'torrent':
+                client_id = 'qbittorrent:' + clients.qb_tag
+            jobs.update(job_id,state='downloading',client_id=client_id,selected_release=selected)
             job=lambda connection:connection.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
             with patch.object(Services,'search') as search,patch.object(Services,'submit') as submit:
                 for phase in ('busy','absent','outage'):

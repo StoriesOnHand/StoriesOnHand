@@ -1038,7 +1038,7 @@ class Engine:
                     if not source:raise ValueError('The original selected copy needs administrator review.')
                     assessment=assess(json.loads(source[0]),checked,json.loads(job['unit']))
                     if not assessment.get('eligible',False):raise ValueError('The completed copy does not meet the current profile. Choose another version or restore the intended profile.')
-                try:progress=self.services.progress(job['client_id'])
+                try:progress=self.download_progress(db, job)
                 except Exception:raise ValueError('The completed download could not be confirmed. Check the client before retrying import.') from None
                 if progress.get('state')!='importing' or not progress.get('path'):
                     raise ValueError('The client has not confirmed a completed download. Check it before retrying import.')
@@ -1069,6 +1069,18 @@ class Engine:
             self.wake.set()
             return len(selected)
 
+    def download_progress(self, db, job):
+        identity = job['client_id']
+        selected = job['selected_release']
+        if not selected or not identity.startswith(('sabnzbd:', 'qbittorrent:', 'qbittorrent-shared:')):
+            return self.services.progress(identity)
+        row = db.execute('SELECT payload FROM acquisition_release WHERE id=? AND job_id=?',
+                         (selected, job['id'])).fetchone()
+        if not row:
+            return {'state': 'blocked', 'message': 'The selected release no longer belongs to this job.'}
+        release = json.loads(row[0])
+        return self.services.progress(identity, f"{job['id']}-{selected}", release.get('infoHash'))
+
     def poll(self,db,job):
         if self.video_operation_busy(db,job['catalog_id']):return
         if (job['client_id'] or '').startswith(('public:','native-chapter:')):return
@@ -1079,7 +1091,7 @@ class Engine:
                 except ServiceError:pass
                 jobs.update(job['id'],state='blocked',message='Content restrictions prevent this request. Existing files were kept.');return
             try:
-                progress=self.services.progress(job['client_id'])
+                progress=self.download_progress(db, job)
             except DownloadNotPresent:
                 client_observation.observe(db,job,'missing')
                 return
@@ -1217,6 +1229,18 @@ class Engine:
         match=re.search(r'(?<!\w)'+re.escape(title)+r'(?!\w)',name) if title and 'sample' in title.split() else None
         return not match or 'sample' in (name[:match.start()]+' '+name[match.end():]).split()
 
+    @staticmethod
+    def check_series_file(path, item):
+        from storiesonhand_core.acquisition import series_prefix_matches
+        from storiesonhand_core.episode_identity import PAIR
+        if item['kind'] != 'tv':
+            return
+        marker = PAIR.search(path.stem)
+        if marker:
+            prefix = path.stem[:marker.start()].strip(' ._-')
+            if prefix and not series_prefix_matches(prefix, item):
+                raise InvalidDownload('The filename identifies a different series or premiere year. The source was kept.')
+
     def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None):
         # Every source path must resolve inside its approved mount.
         from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
@@ -1271,6 +1295,7 @@ class Engine:
                 unit=json.loads(job['unit'])
                 if unit.get('episode') and not episode_matches(file.stem,unit,anime=item['kind']=='anime',allow_opaque=True,verified_pack_span=verified_pack_span):
                     raise InvalidDownload('The downloaded filename identifies a different or multiple episode. The source was kept.')
+                self.check_series_file(file, item)
             record=self.validate_file(file,item['kind'],item)
             if item['kind']=='audiobook':audio_records.append(record)
             elif video_source:
