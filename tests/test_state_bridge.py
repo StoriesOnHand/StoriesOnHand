@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 from storiesonhand_core.library import Principal, Library
-from storiesonhand_web.app import create_app
+from storiesonhand_web.app import create_app, owner_token_hash
+from storiesonhand_core.local_accounts import digest as local_digest
 from storiesonhand_web.connections import ConnectionSettings
 from storiesonhand_web.instance_settings import InstanceSettings, DEFAULTS
 
@@ -74,7 +75,9 @@ def rows(root):
                 for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='python_bridge'")}
 
 
-def fixture(root):
+def fixture(root, proofs=None):
+    if proofs is None:proofs={}
+    proofs.update({n:secrets.token_urlsafe(32) for n in (1,2,3)})
     root.mkdir(mode=0o700)
     cfg = dict(data_dir=str(root), public_url='http://127.0.0.1',
                session_secret=secrets.token_hex(32), disable_background=True,
@@ -87,12 +90,12 @@ def fixture(root):
     (root/'instance.enc').write_bytes(InstanceSettings(cfg).cipher.encrypt(json.dumps(DEFAULTS).encode()))
     with closing(sqlite3.connect(root/DB)) as db, db:
         db.executescript(UPGRADE)
-        db.execute('INSERT INTO owner_session VALUES(?,?,?)',(secrets.token_hex(32),time.time(),time.time()))
+        db.execute('INSERT INTO owner_session VALUES(?,?,?)',(owner_token_hash(proofs[1]),time.time(),time.time()))
         for user in (2,3):
             name = 'viewer'+str(user)
             db.execute('INSERT INTO gather_user(id,username,display_name) VALUES(?,?,?)',(user,name,name))
             db.execute('INSERT INTO local_identity VALUES(?,?,?)',(name,user,generate_password_hash(secrets.token_urlsafe())))
-            db.execute('INSERT INTO local_session VALUES(?,?,?)',(secrets.token_hex(32),user,time.time()+3600))
+            db.execute('INSERT INTO local_session VALUES(?,?,?)',(local_digest(proofs[user]),user,time.time()+3600))
             db.execute('INSERT INTO user_preferences VALUES(?,?)',(user,'{}'))
         for item in (1,2,3):
             db.execute("INSERT INTO catalog(id,kind,provider,provider_id,title) VALUES(?,'movie','tmdb',?,?)",(item,str(item),'Film '+str(item)))
@@ -113,7 +116,8 @@ class Bridge(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.a,self.b,self.c = [Path(tmp.name)/n for n in 'ABC']
-        self.cfg = fixture(self.a)
+        self.proofs = {}
+        self.cfg = fixture(self.a,self.proofs)
         from storiesonhand_web.state_bridge import convert
         self.convert = convert
 
@@ -125,8 +129,13 @@ class Bridge(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     lib.requests(Principal(user),owner_id=5-user)
 
+    def test_sealed_inventory(self):
+        from storiesonhand_web.state_bridge import inventory
+        self.assertEqual(set(inventory(self.a)),set(snapshot(self.a)))
+
     def test_exact_additive_schema(self):
         from storiesonhand_web.state_bridge import check_dir, inventory, BRIDGE, digest
+        print('Fixture inventory:', sorted((f.name,f.stat().st_nlink,f.is_file()) for f in self.a.iterdir()),flush=True)
         inventory(self.a)
         check_dir(self.a,'additive')
         with closing(sqlite3.connect(self.a/DB)) as db, db:
@@ -145,7 +154,16 @@ class Bridge(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'state:'):
             create_app(cfg)
         with patch.dict(os.environ,STORIESONHAND_STATE_MODE='converted'):
-            self.assertTrue(create_app(cfg).test_client().get('/health').json['ok'])
+            app = create_app(cfg)
+            self.assertTrue(app.test_client().get('/health').json['ok'])
+            for user,proof in self.proofs.items():
+                client=app.test_client()
+                with client.session_transaction(base_url=cfg['public_url']) as session:
+                    session['user_id']=user
+                    session['owner_session' if user==1 else 'local_session']=proof
+                info=client.get('/api/session',base_url=cfg['public_url']).json
+                self.assertEqual(info['user']['id'],user)
+                self.assertFalse(info['downloadsEnabled'] or info['setupRequired'])
         self.isolated(self.b)
         with closing(sqlite3.connect(self.b/DB)) as db, db:
             db.execute("INSERT INTO catalog(id,kind,provider,provider_id,title) VALUES(4,'movie','tmdb','4','Added')")
