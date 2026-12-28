@@ -2,6 +2,7 @@
 # Test-branch runners only; no registry writes and no ignore list.
 set -euo pipefail
 cd "$RUNNER_TEMP"
+docker run --rm --network none --read-only raster:trial cat /opt/runtime/packages.tsv > installed.tsv
 case $(uname -m) in
   x86_64) arch=64bit; hash=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;;
   aarch64) arch=ARM64; hash=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;;
@@ -20,20 +21,28 @@ from pathlib import Path
 report = json.loads(Path('report.json').read_bytes())
 print('Image', report['Metadata']['ImageID'], report['Metadata']['OS'])
 assert report['Metadata']['ImageID'] == Path('runtime.id').read_text().strip()
+assert report['Metadata']['OS']['Family'] == 'alpine'
+assert report['Metadata']['OS']['Name'].startswith('3.25.')
 packages = set()
+installed = {tuple(line.split('\t')[1:3]) for line in Path('installed.tsv').read_text().splitlines()}
 counts = Counter()
 for row in report['Results']:
-    if row.get('Type') == 'debian':
-        packages.update(p['Name'] for p in row['Packages'])
+    if row.get('Type') == 'alpine':
+        packages.update((p['Name'], p['Version']) for p in row['Packages'])
     if row.get('Vulnerabilities'):
         print('Target', row['Target'])
     for v in row.get('Vulnerabilities', []):
-        if row['Type'] != 'debian':
+        if row['Type'] != 'alpine':
             print('Location', v.get('PkgPath'), v.get('PkgID'))
         print('FINDING', row['Type'], v['PkgName'], v['InstalledVersion'], v['VulnerabilityID'], v['Severity'], v.get('FixedVersion', '-'))
         counts[v['Severity']] += 1
-print('Debian packages', len(packages), 'findings', dict(counts))
-assert {'ffmpeg', 'libjpeg62-turbo', 'libwebp7', 'libpng16-16t64', 'libexif12', 'liblcms2-2'} <= packages
+print('Alpine packages', len(packages), 'findings', dict(counts))
+print('Missing/extra APK versions', sorted(installed - packages), sorted(packages - installed))
+assert packages == installed
+assert {'ffmpeg', 'libjpeg-turbo', 'libwebp', 'libpng', 'libexif', 'lcms2', 'librist', 'libxml2',
+        'mbedtls3', 'musl', 'tesseract-ocr', 'tesseract-ocr-data-eng'} <= {name for name, _ in packages}
+assert any(row.get('Type') == 'python-pkg' and any(p['Name'] == 'pyvips' for p in row.get('Packages', []))
+           for row in report['Results'])
 upstream = json.loads(Path('upstream.json').read_bytes())
 print('OSV libvips v8.18.8 Git matches', [v['id'] for v in upstream.get('vulns', [])])
 assert not upstream.get('next_page_token') and not upstream.get('error')
