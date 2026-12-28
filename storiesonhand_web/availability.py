@@ -39,7 +39,10 @@ class Availability:
    # Episode inventory keys have a suffix after the canonical catalog identity.
    key=':'.join(ref.split(':')[:3]);self.inventory.setdefault(key,[]).extend(paths)
   if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='acquisition_job'").fetchone():
-   for row in db.execute("SELECT catalog_id,unit_key,state,imported FROM acquisition_job WHERE detached=0 AND unit_key NOT LIKE 'season-pack:%'"):
+   # Cancellation stops monitoring, not ownership of files already imported.
+   for row in db.execute("""SELECT j.catalog_id,j.unit_key,j.state,j.imported FROM acquisition_job j
+       JOIN catalog c ON c.id=j.catalog_id WHERE j.unit_key NOT LIKE 'season-pack:%'
+       AND (j.detached=0 OR (j.state='available' AND c.kind IN ('movie','tv','anime')))"""):
     self.native.setdefault(row[0],[]).append(tuple(row[1:]))
 
  def video_import_present(self,encoded):

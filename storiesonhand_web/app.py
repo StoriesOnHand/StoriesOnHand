@@ -1594,7 +1594,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         row=owned_request(identity)
         if row is None or row['owner_id']!=account().id:return jsonify(message='Request not found.'),404
         if not downloads_enabled():return jsonify(message='Requests are paused. Ask an administrator to resume them.'),400
-        count=engine.retry_import(db(),identity,actor_id=account().id)
+        body=request.get_json(silent=True)
+        if isinstance(body,dict) and 'mineCreatedAt' in body and body['mineCreatedAt']!=row['created_at']:
+            return jsonify(message='Request changed. Refresh before retrying import.'),409
+        count=engine.retry_import(db(),identity,actor_id=account().id,expected_created=row['created_at'])
         if not count:return jsonify(message='No import to retry. Refresh your requests.'),400
         return jsonify(ok=True,message=f'{count} completed download(s) queued for validation. No new download was started.')
 

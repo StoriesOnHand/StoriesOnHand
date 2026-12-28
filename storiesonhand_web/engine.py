@@ -186,6 +186,30 @@ class Engine:
         deferred_schema(db)
         with db:db.execute('INSERT INTO saved_request_start(request_id,manual,pending) VALUES(?,0,0) ON CONFLICT(request_id) DO UPDATE SET pending=0',(request_id,))
 
+    @staticmethod
+    def _restore_episode_receipts(db, request_id, catalog_id, language, options, scope):
+        # A final unsubscribe preserves the client transfer. Reuse its evidence
+        # before expansion can schedule another grab, never an old search/choice.
+        rows=db.execute("""SELECT j.id,j.unit_key,j.unit FROM acquisition_job j
+            JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
+            WHERE j.catalog_id=? AND j.language_key=? AND j.scope_key=? AND j.detached=1
+              AND j.state IN ('downloading','importing','available','blocked')
+              AND (j.client_id GLOB 'sabnzbd:?*' OR j.client_id GLOB 'qbittorrent:?*')
+              AND NOT EXISTS(SELECT 1 FROM release_selection WHERE job_id=j.id)
+              AND NOT EXISTS(SELECT 1 FROM acquisition_job a WHERE a.catalog_id=j.catalog_id
+                  AND a.unit_key=j.unit_key AND a.language_key=j.language_key
+                  AND a.scope_key=j.scope_key AND a.detached=0)
+            ORDER BY j.id DESC""",(catalog_id,language,options)).fetchall()
+        restored=set()
+        for row in rows:
+            unit=json.loads(row['unit'])
+            season,episode=unit.get('season'),unit.get('episode')
+            if type(season) is not int or type(episode) is not int or '_pack' in unit:continue
+            key=f's{season:02}e{episode:02}'
+            if key!=row['unit_key'] or key in restored or not includes_unit(scope,unit):continue
+            db.execute('UPDATE acquisition_job SET detached=0,request_id=? WHERE id=?',(request_id,row['id']))
+            restored.add(key)
+
     def enqueue(self,request_id,item,manual=None):
         with closing(self.connection()) as db:
             if manual is None:
@@ -210,6 +234,11 @@ class Engine:
                 # jobs, active downloads and other members' selections stay intact.
                 db.execute("DELETE FROM job_subscription WHERE request_id=? AND job_id IN (SELECT id FROM acquisition_job WHERE unit_key='title' AND id<>?)",(request_id,identity))
                 db.execute('UPDATE acquisition_job SET detached=1 WHERE NOT EXISTS(SELECT 1 FROM job_subscription WHERE job_id=acquisition_job.id)')
+                if item['kind'] in ('tv','anime'):
+                    if not db.execute('SELECT 1 FROM job_subscription WHERE request_id=? AND job_id=?',
+                                      (request_id,identity)).fetchone():
+                        raise ValueError('Request changed during scheduling.')
+                    self._restore_episode_receipts(db,request_id,item['catalogId'],key,options.scope(request_id),scope)
                 children=db.execute("SELECT id,unit FROM acquisition_job WHERE catalog_id=? AND language_key=? AND scope_key=? AND unit_key<>'title' AND detached=0",(item['catalogId'],key,options.scope(request_id))).fetchall()
                 for child in children:
                     unit=json.loads(child['unit'])
@@ -1059,12 +1088,14 @@ class Engine:
             ORDER BY j.id""",(request_id,)).fetchall()
         return [row for row in rows if row['state']=='blocked' or self.missing_download(row)]
 
-    def retry_import(self,db,request_id,*,actor_id=None):
+    def retry_import(self,db,request_id,*,actor_id=None,expected_created=None):
         """Resume only verified completed client jobs; never enqueue a new copy."""
         from storiesonhand_core.request_policy import allowed
         def actor_permitted(item):
-            owner=db.execute('SELECT owner_id FROM request WHERE id=?',(request_id,)).fetchone()
+            owner=db.execute('SELECT owner_id,created_at FROM request WHERE id=?',(request_id,)).fetchone()
             if not owner:return False
+            if expected_created is not None and owner['created_at']!=expected_created:
+                raise ValueError('Request changed. Refresh before retrying import.')
             actor=actor_id if actor_id is not None else owner[0]
             user=db.execute('SELECT disabled,merged_into,is_admin FROM gather_user WHERE id=?',(actor,)).fetchone()
             if not user or user['disabled'] or user['merged_into']:return False

@@ -7,7 +7,7 @@ import { MediaPoster } from './MediaPoster';
 interface RequestsViewProps {
   requests: HouseholdRequest[];
   onRemove: (id: string, createdAt: string) => void;
-  onRetryImport: (id: string) => void;
+  onRetryImport: (id: string, createdAt: string) => void;
   onApprove: (id: string) => void;
   onDecline: (id: string) => void;
   onCreateRequest: () => void;
@@ -138,7 +138,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     <div className="flex flex-wrap gap-2 pt-2 text-xs font-medium">
                       {req.canRetryImport && (
                         <button type="button" className="rounded-xl bg-primary/15 text-primary px-3 py-2"
-                          onClick={() => onRetryImport(req.id)}>Retry import</button>
+                          onClick={() => onRetryImport(req.id, req.createdAt)}>Retry import</button>
                       )}
                       {req.canRemove && (
                         <button type="button" className="rounded-xl border border-outline-variant/40 text-on-surface-variant px-3 py-2"

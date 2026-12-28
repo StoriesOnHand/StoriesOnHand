@@ -44,6 +44,21 @@ class VideoEvidence(unittest.TestCase):
             self.assertEqual(self.post(url, {}).status_code, 400)
         self.assertEqual(self.client.get('/api/requests', base_url=self.url).json['items'][0]['state'], 'importing')
 
+    def test_stale_retry_cannot_import_for_replacement_request(self):
+        self.config['engine']['configured'] = True
+        row = self.client.get('/api/requests', base_url=self.url).json['items'][0]
+        url = f'/api/requests/{self.request}'
+        token = {'mineCreatedAt':row['created_at']}
+        self.assertEqual(self.client.delete(url, base_url=self.url, json=token,
+                                            headers={'X-CSRF-Token':'fictional-csrf'}).status_code, 200)
+        replacement = self.library.request(fixture.Principal(1, True, True), self.catalog)
+        self.assertEqual(replacement, self.request)
+        job = self.jobs.enqueue(replacement, self.catalog)
+        self.jobs.update(job, state='blocked', client_id='sabnzbd:fixture')
+        with patch.object(self.engine, 'download_progress', return_value=dict(state='importing', path='fixture')) as lookup:
+            self.assertEqual(self.post(url+'/retry-import', token).status_code, 409)
+            lookup.assert_not_called()
+
     def test_stale_personal_removal_cannot_delete_reused_request_id(self):
         url = f'/api/requests/{self.request}'
         row = self.client.get('/api/requests', base_url=self.url).json['items'][0]
@@ -57,6 +72,20 @@ class VideoEvidence(unittest.TestCase):
         self.assertEqual(remove().status_code, 409)
         self.assertEqual(self.db.execute('SELECT job_id FROM job_subscription WHERE request_id=?',
                                          (replacement,)).fetchone()[0], job)
+
+    def test_cancelling_last_request_keeps_video_visible_only_while_present(self):
+        path = self.root / 'testing' / 'retained.mkv'
+        path.write_bytes(b'fixture')
+        self.jobs.update(self.identity, state='available', imported=json.dumps({'files':[path.name]}))
+        response = self.client.delete(f'/api/requests/{self.request}', base_url=self.url, json={},
+                                      headers={'X-CSRF-Token':'fictional-csrf'})
+        self.assertEqual(response.status_code, 200)
+        for present in (True, False):
+            if not present:
+                path.unlink()
+            detail = self.client.get(f'/api/catalog/{self.catalog}', base_url=self.url).json
+            self.assertFalse(detail['requested'])
+            self.assertIs(detail['item']['inLibrary'], present)
 
     def test_library_rechecks_files(self):
         path = self.root / 'testing' / 'fiction.mkv'

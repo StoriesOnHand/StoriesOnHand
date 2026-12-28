@@ -52,6 +52,30 @@ class SeasonScopeTests(unittest.TestCase):
         x=self.jobs.enqueue(self.a,self.catalog,{'key':'s01e01','season':1,'episode':1})
         y=self.jobs.enqueue(self.b,self.catalog,{'key':'s01e01','season':1,'episode':1});self.assertEqual(x,y)
 
+    def test_rerequest_recovers_only_matching_receipts_after_restart(self):
+        self.select(self.a,[1,2]);self.select(self.b,[1])
+        def episode(season,number):
+            return dict(key=f's{season:02}e{number:02}',season=season,episode=number)
+        first,second,excluded=[self.jobs.enqueue(self.a,self.catalog,episode(s,n)) for s,n in [(1,1),(1,2),(2,1)]]
+        self.jobs.enqueue(self.b,self.catalog,episode(1,2))
+        for job in (first,second,excluded):
+            self.jobs.releases(job,[dict(provider='fixture',guid=str(job),title='Example',protocol='usenet')])
+            release=self.db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(job,)).fetchone()[0]
+            self.jobs.update(job,state='downloading',client_id=f'sabnzbd:{job}',selected_release=release)
+        self.jobs.update(second,state='available',imported=json.dumps({'files':['missing.mp4']}))
+        self.jobs.detach(self.a)
+        with self.db:self.db.execute('DELETE FROM request WHERE id=?',(self.a,))
+        policy=self.scope.validate({'seasons':[1]},self.item)
+        restored=Library(self.db).request(Principal(1,True),self.catalog,season_policy=policy)
+        resumed=Engine({'data_dir':self.tmp.name},None)
+        resumed.enqueue(restored,dict(self.item,catalogId=self.catalog))
+        self.assertFalse(self.job(first)['detached'])
+        self.assertTrue(self.job(excluded)['detached'])
+        self.assertEqual(self.jobs.enqueue(restored,self.catalog,episode(1,1)),first)
+        self.assertEqual(self.jobs.enqueue(restored,self.catalog,episode(1,2)),second)
+        self.assertEqual(self.job(first)['state'],'downloading')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM job_subscription WHERE job_id=?',(second,)).fetchone()[0],2)
+
     def test_disjoint_episodes_share_only_the_overlap_and_never_a_full_pack(self):
         def choose(request_id,episodes):
             selection={'seasons':[],'episodeSelection':{'season':1,'page':1,'numbers':episodes}}

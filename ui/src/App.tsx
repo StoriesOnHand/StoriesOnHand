@@ -298,7 +298,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           <RequestsView
             requests={state.requests}
             onRemove={(id,mineCreatedAt) => void change(`requests/${id}`,{mineCreatedAt},'Request removed.','DELETE')}
-            onRetryImport={id => void change(`requests/${id}/retry-import`,{},'Import queued.')}
+            onRetryImport={(id,mineCreatedAt) => void change(`requests/${id}/retry-import`,{mineCreatedAt},'Import queued.')}
             onApprove={handleApproveRequest}
             onDecline={handleDeclineRequest}
             onCreateRequest={handleCreateRequest}
