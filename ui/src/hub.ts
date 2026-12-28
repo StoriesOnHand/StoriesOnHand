@@ -46,8 +46,10 @@ export function mediaItems(items: Row[], canRequest: boolean, watched = new Set<
       releaseNote: text(summary?.message) || text(summary?.summary), requestId: validId(r.requestId) ? r.requestId : undefined,
       qualityLabel: text(r.quality), qualityProfile: text(r.qualityProfile), fileSize: text(r.fileSize), formatCodec: text(r.codec),
       monitored: r.monitored === true, watchlisted: r.watchlisted ?? watched.has(r.catalogId),
-      progress: number(r.progress), seasonsCount: number(r.seasonCount) ?? (Array.isArray(r.seasons) ? r.seasons.length : undefined),
+      progress: number(r.progress), seasonsCount: number(r.seasonCount) ?? number(r.seasons) ?? (Array.isArray(r.seasons) ? r.seasons.length : undefined),
       unitsHave: number(r.ready), unitsTotal: number(r.total), unitLabel: r.kind === 'movie' ? 'files' : 'episodes',
+      seasonNumbers: r.provider === 'tmdb' && ['tv','anime'].includes(r.kind)
+        ? rows(r.seasonList).map(s=>s.number).filter(n=>Number.isInteger(n) && n>=0 && n<=1000) : [],
       nextAiring: text(r.nextAirDate),
     };
   });
@@ -56,7 +58,7 @@ export function mediaItems(items: Row[], canRequest: boolean, watched = new Set<
 export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const state = ['pending', 'declined'].includes(r.approval) ? r.approval : r.state;
   const hold = r.kind === 'movie' && state === 'unreleased' && r.release?.released === false && !!r.release?.reason;
-  const status = hold ? 'waiting' : state === 'available' ? 'ready' :
+  const status = hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
     ['pending','downloading','declined','ready'].includes(state) ? state : 'active';
   const statusText = hold ? text(r.release.message) || `Waiting for home release — ${r.release.reason}` :
     ['pending','declined'].includes(state) ? label(state) : joined([label(state), r.message]);

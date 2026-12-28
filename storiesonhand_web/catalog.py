@@ -176,6 +176,8 @@ class Catalog:
                 'language': row.get('original_language'), 'genreIds': row.get('genre_ids', []),
                 'aliases': list(dict.fromkeys(value for value in (row.get('original_title'),row.get('original_name')) if value)),
                 'sourceKind': source_kind}
+        if source_kind == 'tv' and row.get('first_air_date'):
+            item['firstAirDate'] = row['first_air_date']
         from storiesonhand_core.catalog_tags import tmdb_fields
         item=tmdb_fields(item,row)
         return dict(item, ref=ref(item), destination=destination(item))
@@ -312,6 +314,8 @@ class Catalog:
                 f"{item['sourceKind']}/{item['providerId']}", append_to_response='release_dates,content_ratings,alternative_titles,credits,videos,keywords'))
             from storiesonhand_core.catalog_tags import tmdb_fields
             item=tmdb_fields(item,row,detailed=True)
+            if item['kind'] in ('tv', 'anime') and row.get('first_air_date'):
+                item['firstAirDate'] = row['first_air_date']
             alternatives=row.get('alternative_titles',{})
             names=[row.get('original_title'),row.get('original_name'),*[value.get('title') for value in alternatives.get('titles',alternatives.get('results',[]))]]
             item['aliases']=list(dict.fromkeys(value for value in [*item.get('aliases',[]),*names] if isinstance(value,str) and value and value!=item['title']))[:12]

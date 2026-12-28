@@ -265,7 +265,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return item
 
     def remember(items):
-        db()
+        timing_policy = movie_availability.policy(db())
         if not hasattr(g,'availability'):g.availability=Availability(config,db(),inventory)
         result = []
         with db():
@@ -279,7 +279,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                     try:check_access(db(),account().id,stored,identity)
                     except PermissionError:continue
                 if stored.get('provider')=='suwayomi' and not stored.get('nativeMigration'):stored['cover']=f'/api/catalog/{identity}/cover'
-                result.append(dict(stored, catalogId=identity,**g.availability.get(stored,identity)))
+                card = dict(stored, catalogId=identity, **g.availability.get(stored, identity))
+                timing = movie_availability.card_timing(stored, timing_policy)
+                if timing:
+                    card['release'] = timing
+                result.append(card)
         return result
 
     def account():

@@ -126,7 +126,8 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     }
   }
   if (detail && (!video(detail.item) || String(detail.item.catalogId) !== (route.selected ?? route.report))) throw Error('This title is not available.');
-  const media = toMedia(mergePages([items,detail ? [detail.item] : []]),session,watched);
+  const selectedRows = detail ? [{...detail.item, watchlisted:detail.watchlisted, requestId:detail.requestId}] : [];
+  const media = toMedia(mergePages([items,selectedRows]),session,watched);
   const selectedMedia = media.find(i=>i.id===route.selected);
   const candidates = requests.filter(r=> !['pending','declined','ready','waiting'].includes(r.status) && (view!=='detail' || r.mediaId===route.selected));
   const releases = ['detail','releases','discover'].includes(view) ? await section('Releases',releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal),[]) : [];

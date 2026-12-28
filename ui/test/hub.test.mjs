@@ -51,3 +51,13 @@ test('episode names and date-only values are local calendar days, never UTC-shif
   assert.equal(ev.dayNumber, 1);
   assert.ok(ev.metaText.includes('An arrival'));
 });
+
+test('Python Einstein evidence preserves numeric seasons, premiere and file status over a request', () => {
+  const [tv] = mediaItems([{catalogId:42,kind:'tv',title:'Einstein',seasons:1,inLibrary:true,
+    availability:'available',requestedGlobally:true,release:{message:'Premieres 2027-02-12'}}],true);
+  assert.equal(tv.seasonsCount,1);
+  assert.equal(tv.cardState,'available');
+  assert.equal(tv.canRequest,false);
+  assert.equal(tv.releaseNote,'Premieres 2027-02-12');
+  assert.equal(requestItem({kind:'movie',state:'waiting',message:'Waiting for the digital release.'},false).status,'waiting');
+});

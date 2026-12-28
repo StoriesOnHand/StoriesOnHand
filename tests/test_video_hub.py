@@ -49,3 +49,21 @@ class VideoHub(unittest.TestCase):
             self.assertEqual(client.post('/api/logout', base_url=origin, json={}, headers={
                 'Origin': origin, 'X-CSRF-Token': session['csrf']}).status_code, 200)
             self.assertNotIn(b'/assets/hub/', get('/').data)
+
+    def test_einstein_and_regional_movie_dates(self):
+        from storiesonhand_web.catalog import Catalog
+        from storiesonhand_core.movie_availability import card_timing
+        from datetime import date
+        tv = Catalog.video(None, dict(media_type='tv', id=42, name='Einstein', first_air_date='2027-02-12'))
+        settings = dict(window='announced', country='US')
+        today = date(2027, 1, 1)
+        self.assertEqual(card_timing(tv, settings, today)['message'], 'Premieres 2027-02-12')
+        self.assertEqual(card_timing(tv, settings, date(2027, 2, 12))['message'], 'Premiered 2027-02-12')
+        movie = dict(kind='movie', regionalReleaseDates={'US': {'cinema':'2026-11-12', 'home':'2027-01-15'},
+                                                         'GB': {'home':'2026-12-01'}})
+        self.assertIn('US home release 2027-01-15', card_timing(movie, settings, today)['message'])
+        self.assertNotIn('Waiting', card_timing(movie, settings, today)['message'])
+        settings['window']='home'
+        self.assertIn('Waiting', card_timing(movie, settings, today)['message'])
+        self.assertNotIn('Waiting', card_timing(movie, settings, date(2027, 1, 15))['message'])
+        self.assertIn('confirmed', card_timing(dict(kind='movie'), settings, today)['message'])

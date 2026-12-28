@@ -77,6 +77,7 @@ export interface MediaItem {
   unitLabel?: string;
   nextAiring?: string;
   episodes?: Episode[];
+  seasonNumbers?: number[];
 }
 
 export interface ReleaseItem {

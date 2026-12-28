@@ -63,3 +63,26 @@ def waiting(item, settings, today=None):
     if released > (today or datetime.now(timezone.utc).date()):
         return f'Waiting for the {label} release in {country} on {day}.'
     return None
+
+
+def card_timing(item, settings, today=None):
+    """Describe provider dates, independently of ownership and actual job holds."""
+    today = today or datetime.now(timezone.utc).date()
+    if item['kind'] in ('tv', 'anime'):
+        try:
+            day = date.fromisoformat(item.get('firstAirDate'))
+        except (TypeError, ValueError):
+            return {}
+        verb = 'Premieres' if day > today else 'Premiered'
+        return {'message': f'{verb} {day}'}
+    if item['kind'] != 'movie':
+        return {}
+    hold = waiting(item, settings, today)
+    if hold:
+        return {'message': hold}
+    country = settings['country']
+    try:
+        home = date.fromisoformat(item['regionalReleaseDates'][country]['home'])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    return {'message': f'{country} home release {home}'}

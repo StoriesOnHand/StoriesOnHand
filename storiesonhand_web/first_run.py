@@ -13,7 +13,14 @@ def private_code(data):
         fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
     except FileExistsError:pass
     else:
-        with os.fdopen(fd,'w') as file:file.write(secrets.token_urlsafe(32)+'\n');file.flush();os.fsync(file.fileno())
+        with os.fdopen(fd,'w') as file:
+            # Inherited ACLs may add execute bits despite the creation mode.
+            # Restrict only our new descriptor, before writing any setup secret.
+            if os.name == 'posix':
+                os.fchmod(fd, 0o600)
+                if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                    raise RuntimeError('The private setup-code file needs owner-only permissions.')
+            file.write(secrets.token_urlsafe(32)+'\n');file.flush();os.fsync(file.fileno())
     fd=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
     with os.fdopen(fd) as file:
         info=os.fstat(file.fileno())

@@ -163,9 +163,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     const item = data?.media.find(i=>i.id===id);
     if (item?.canMonitor) void change(`admin/titles/${id}/monitor`,{policy:item.monitored?'none':'all',monitorNew:item.monitored?'none':'all'},'Monitoring updated.');
   };
-  const handleToggleEpisodeMonitor = (id:string,episodeId:string) => {
-    const episode = data?.selectedMedia?.episodes?.find(e=>e.id===episodeId);
-    if (episode?.monitored) void change(`catalog/${id}/episodes/unmonitor`,{season:episode.season,episode:episode.number},'Monitoring stopped.');
+  const handleToggleEpisodeMonitor = (id:string,episode:import('./types/glassarr').Episode) => {
+    if (data?.selectedMedia?.id===id && episode.monitored && confirm(`Stop monitoring S${episode.season}E${episode.number}?`)) void change(`catalog/${id}/episodes/unmonitor`,{season:episode.season,episode:episode.number},'Monitoring stopped.');
   };
   const decide = (id:string,decision:string) => {
     if (data?.requests.some(r=>r.id===id && r.status==='pending' && r.canManage)) void change(`admin/requests/${id}/decision`,{decision},'Request updated.');
@@ -281,7 +280,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         )}
 
         {activeView === 'detail' && selectedMedia && (
-          <MediaDetailView
+          <MediaDetailView key={selectedMedia.id}
             item={selectedMedia}
             releases={state.releases}
             onRequest={handleRequestMedia}

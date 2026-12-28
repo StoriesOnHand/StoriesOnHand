@@ -248,6 +248,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               </h1>
 
               <p className="text-sm sm:text-base text-on-surface/90 max-w-xl leading-relaxed line-clamp-3 drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
+                {spotlight.releaseNote && <span className="block font-medium">{spotlight.releaseNote}</span>}
                 {spotlight.synopsis}
               </p>
 
