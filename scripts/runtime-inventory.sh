@@ -60,6 +60,7 @@ def fetch(url, target, digest=None):
 
 # Freeze source recipes independently of the archive mirror. Changes require review.
 pins = {
+    "gcc": "1a6fee3f636f265e2b978f672558a9abe24d1c4085ce8dde006b7cf0dd099680",
     "expat": "639f1221c09ac2f3598cd8b4497c78be21a9e20ce671b298becf8531473ddf57",
     "ffmpeg": "597aa1948baa9bf560457705b5905f4b58477306cf38920591d17d4110a392c3",
     "gettext": "e22f0eecaf4e5f1f5febe725f47ee019481ded75cdcf76d3c9dd5e7a9e590d13",

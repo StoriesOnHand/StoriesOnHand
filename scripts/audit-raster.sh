@@ -3,6 +3,14 @@
 set -euo pipefail
 cd "$RUNNER_TEMP"
 docker run --rm --network none --read-only raster:trial cat /opt/runtime/packages.tsv > installed.tsv
+docker run --rm --network none --read-only raster:trial python -B -c '
+import sqlite3, pyexpat
+with sqlite3.connect(":memory:") as db:
+    db.execute("CREATE VIRTUAL TABLE sample USING fts5(title)")
+    db.execute("INSERT INTO sample VALUES (?)", ("synthetic",))
+    assert db.execute("SELECT title FROM sample WHERE sample MATCH ?", ("synthetic",)).fetchall() == [("synthetic",)]
+print("Runtime SQLite", sqlite3.sqlite_version, "FTS5 OK; Python Expat", pyexpat.EXPAT_VERSION)
+'
 case $(uname -m) in
   x86_64) arch=64bit; hash=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;;
   aarch64) arch=ARM64; hash=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;;
