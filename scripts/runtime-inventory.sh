@@ -25,7 +25,16 @@ for block in Path('/lib/apk/db/installed').read_text().strip().split('\n\n'):
 sources = set()
 with open('packages.tsv', 'w') as packages, open('locations.txt', 'w') as urls:
     for name, p in sorted(records.items()):
-        ver, origin, commit = p['V'], p['o'], p['c']
+        ver = p['V']
+        if name == '.python-rundeps':
+            # Official Python Dockerfile creates this virtual dependency group.
+            assert p.get('D') and not p.get('R')
+            print('installed', name, ver, 'docker-library/python', p['D'], sep='\t', file=packages)
+            print(name, 'https://github.com/docker-library/python/blob/fe8f639a49fc86ff2976eabe836322d4c6ccc360/3.13/alpine3.25/Dockerfile', file=urls)
+            Path('notices', name+'.txt').write_text('Virtual dependency group: '+p['D']+'\n')
+            continue
+        assert p.get('o') and p.get('c'), (name, sorted(p))
+        origin, commit = p['o'], p['c']
         assert re.fullmatch('[a-f0-9]{40}', commit), (name, commit)
         print('installed', name, ver, origin+'='+ver, p.get('D',''), sep='\t', file=packages)
         address = f'https://github.com/alpinelinux/aports/tree/{commit}'
@@ -49,16 +58,43 @@ def fetch(url, target, digest=None):
                 raise
             time.sleep(2)
 
-for name in ('ffmpeg','tesseract-ocr'):
-    p = records[name]
-    root = f"https://raw.githubusercontent.com/alpinelinux/aports/{p['c']}/community/{name}/"
+# Freeze source recipes independently of the archive mirror. Changes require review.
+pins = {
+    "expat": "639f1221c09ac2f3598cd8b4497c78be21a9e20ce671b298becf8531473ddf57",
+    "ffmpeg": "597aa1948baa9bf560457705b5905f4b58477306cf38920591d17d4110a392c3",
+    "gettext": "e22f0eecaf4e5f1f5febe725f47ee019481ded75cdcf76d3c9dd5e7a9e590d13",
+    "glib": "c830d3fe2f5f807c146237671ff83cae7357572e6253b82c4d380f9c1be6983a",
+    "lcms2": "c5139c147717cf1a3fbe40393f518ec959a52657ba15acb7d1ea134c924b779b",
+    "libeconf": "a2161821e925fdf8d827ce204c56fbd6375424884853f1ffcd0dfc753c770444",
+    "libexif": "b34d0cf2282ed717f364e7098cf39967a4720d503f6490d095d917b33a755cf6",
+    "libffi": "65191ffc0078890e3ff2c3632f77338e77858b2fc0755431445b8649a5d5ebb3",
+    "libjpeg-turbo": "1218c9432f4de37d43ed320d4ddb78989f0e9f8660f00c67df8505240821de61",
+    "libpng": "1de1354d00b75a9acec130edbcc5c3eeceb8d65a37b73737c6e716fe2dc176b2",
+    "libwebp": "fa01d83adb827d69372ef67b622ad667f4e39f94b4a85aeabef733e88d9f3d8a",
+    "musl": "51df115a8622098ea4123f83bed5738ca62254e149acedb8f1a1095599ccdc06",
+    "pcre2": "49a612c42929ff12532525282be2e7bb2146b40321e170ca8c03ec6824de25be",
+    "tesseract-ocr": "a8a536d15b32426bd22ca6bf2dcdbd5e5b86e7cb02825dea405226581bc2ffd3",
+    "util-linux": "6ebbc22778fbd7945fc6bf9fd04f381fe2a2557e9a2bc1bab0262c7589559ed4",
+    "zlib": "f03e134596ecd53717a25715fd7b7616a0ad42a151246ee9c2a06242370ec51b"
+}
+owners = {line.split(' is owned by ')[1] for line in Path('/opt/vips/source/packages.txt').read_text().splitlines()}
+linked = {key+'-'+p['V']: p for key,p in records.items() if key+'-'+p['V'] in owners}
+assert set(linked) == owners
+required = {p['o']:p for p in linked.values()}
+required.update({key: records[key] for key in ('ffmpeg','tesseract-ocr')})
+for name,p in sorted(required.items()):
+    repo = 'community' if name in ('ffmpeg','tesseract-ocr','libexif') else 'main'
+    root = f"https://raw.githubusercontent.com/alpinelinux/aports/{p['c']}/{repo}/{name}/"
     recipe = Path('media',name+'.APKBUILD')
     fetch(root+'APKBUILD',recipe)
+    assert hashlib.sha256(recipe.read_bytes()).hexdigest() == pins[name], name
     text = recipe.read_text()
     files = re.findall(r'^([a-f0-9]{128})\s+([\w.+-]+)$', text, re.M)
-    assert files and any(p['V'].split('-r')[0] in f for _, f in files)
+    assert files and len(files) == len(re.findall(r'^[a-f0-9]{128}', text, re.M)), name
     for digest, filename in files:
         mirror = 'https://distfiles.alpinelinux.org/distfiles/v3.25/'
-        fetch((root if filename.endswith('.patch') else mirror)+filename, Path('media',filename), digest)
+        url = (mirror if '.tar.' in filename or filename.endswith('.patch.gz') else root)+filename
+        print('Source', url, flush=True)
+        fetch(url, Path('media',filename), digest)
 PY
 sha256sum media/* > media.txt
