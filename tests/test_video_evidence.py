@@ -132,6 +132,7 @@ class VideoEvidence(unittest.TestCase):
         self.assertIn('confirmed digital or physical release date in US',card['release']['message'])
 
     def test_scheduled_movie_uses_newest_regional_evidence(self):
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free = 1024**4
         now = time.time()
         movie = dict(self.item, title='Dune: Part Three', sourceKind='movie', releaseYears=['2024'],
                      regionalReleaseDates={'US': {'cinema': '2024-01-01'}, 'GB': {'home': '2024-02-01'}},

@@ -188,6 +188,17 @@ class Bridge(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'state:'):
             self.convert(self.b,self.c,reverse=True)
 
+    def test_disabled_workers_do_not_authorize_a_different_mount(self):
+        settings = self.a/'settings.json'
+        cfg = json.loads(settings.read_bytes())
+        cfg['data_dir'] = '/other-volume'
+        settings.write_text(json.dumps(cfg))
+        before = snapshot(self.a)
+        with self.assertRaisesRegex(RuntimeError, 'state:'):
+            self.convert(self.a,self.b)
+        self.assertFalse(self.b.exists())
+        self.assertEqual(before,snapshot(self.a))
+
     def test_worker_lock(self):
         import fcntl
         with (self.a/'bulk-library-operations.lock').open('rb') as handle:

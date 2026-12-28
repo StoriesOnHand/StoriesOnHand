@@ -38,6 +38,11 @@ class UpdateTests(unittest.TestCase):
         manager=self.manager('1.0.0');manager.local=manifest(('1.0.1','normal'),('1.0.0','normal'),('0.9.0','normal'))
         self.assertEqual([r['version'] for r in manager.snapshot()['history']],['1.0.0','0.9.0'])
 
+    def test_bundled_release_matches_publication(self):
+        from storiesonhand_web.updates import bundled_manifest
+        notes = Path(__file__).resolve().parents[1]/'assets'/'release_notes.json'
+        self.assertEqual(bundled_manifest()['releases'][0], json.loads(notes.read_bytes())['releases'][0])
+
     def test_manifest_limits_and_plain_structured_notes(self):
         good=manifest(('1.0.0','normal'));self.assertEqual(validate_manifest(good),good)
         for mutate in (lambda d:d.update(channel='beta'),lambda d:d.update(releases=[]),lambda d:d['releases'].append(d['releases'][0]),lambda d:d['releases'][0].update(severity='critical'),lambda d:d['releases'][0].update(date='invalid'),lambda d:d['releases'][0].update(changes=['x'*501])):

@@ -56,6 +56,9 @@ class ClientRecoveryTests(unittest.TestCase):
 class JobFixture:
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.config={'data_dir':self.temp.name,'engine':{'test_library':self.temp.name}}
+        self.seed_jobs()
+
+    def seed_jobs(self):
         self.engine=Engine(self.config,None);self.db=self.engine.connection();self.item={'kind':'movie','title':'Fictional Film','year':'2024','provider':'tmdb','providerId':'1','ref':'tmdb:movie:1','destination':'Movies'}
         lib=Library(self.db);cid=lib.catalog(kind='movie',provider='tmdb',provider_id='1',title=self.item['title'],metadata=self.item);self.request=lib.request(Principal(1,True,True),cid);self.jobs=Jobs(self.db);self.job=self.jobs.enqueue(self.request,cid)
         release={'protocol':'usenet','provider':'Fixture','providerId':1,'guid':'fictional','title':'Fictional.Film.2024.2160p','size':19*1024**3,'fetched':time.time()};release['assessment']=assess(release,self.item,{})
@@ -66,6 +69,7 @@ class JobFixture:
 
 class JobRecoveryTests(JobFixture,unittest.TestCase):
     def test_pending_protocol_survives_refresh_and_worker_restart(self):
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free = 1024**4
         self.jobs.set_enabled(True)
         self.jobs.update(self.job,state='manual',selected_release=None)
         self.engine.select(self.job,self.selected)
@@ -86,6 +90,7 @@ class JobRecoveryTests(JobFixture,unittest.TestCase):
         return self.jobs.enqueue(request,cid)
 
     def test_busy_title_does_not_starve_another_users_pending_choice(self):
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free = 1024**4
         self.jobs.set_enabled(True)
         self.jobs.update(self.job,state='manual',selected_release=None)
         other=self.second_job()
@@ -175,6 +180,7 @@ class JobRecoveryTests(JobFixture,unittest.TestCase):
         self.assertIsNone(self.db.execute('SELECT * FROM release_selection').fetchone())
 
     def test_dispatch_consumes_selection_before_client_call(self):
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free = 1024**4
         self.jobs.set_enabled(True)
         self.jobs.update(self.job,state='manual',selected_release=None)
         self.engine.select(self.job,self.selected)
@@ -232,7 +238,8 @@ class JobRecoveryTests(JobFixture,unittest.TestCase):
 
 class RecoveryApiTests(JobFixture,unittest.TestCase):
     def setUp(self):
-        super().setUp()
+        self.temp=tempfile.TemporaryDirectory()
+        self.config={'data_dir':self.temp.name,'engine':{'test_library':self.temp.name}}
         from storiesonhand_web.app import create_app
         from storiesonhand_core.accounts import Accounts,AuthSessions
         self.config.update(public_url='https://fictional.invalid',session_secret=secrets.token_urlsafe(40),disable_background=True,owner={'username':'owner'})
@@ -240,6 +247,7 @@ class RecoveryApiTests(JobFixture,unittest.TestCase):
             def cached(self,key,operation,**kwargs):return operation()
             def details(self,item):return item
         self.app=create_app(self.config,catalog=Catalog());self.app.config['TESTING']=True
+        self.seed_jobs()
         self.admin=self.app.test_client();self.member=self.app.test_client()
         users=Accounts(self.db,self.config['owner']);member=users.external('emby','fixture-server','member','Member')['id']
         proof=AuthSessions(self.db,self.config['session_secret']).create(member,{'provider':'emby','server_id':'fixture-server','remote_id':'member'})

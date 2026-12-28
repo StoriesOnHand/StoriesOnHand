@@ -37,6 +37,7 @@ class AutomaticRequestTests(unittest.TestCase):
         self.db.close(); self.temp.cleanup()
 
     def test_pending_choice_is_not_replaced_by_another_manager_or_automatic_dispatch(self):
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free = 1024**4
         choices=self.jobs.choices(self.job_id)
         chosen=next(r['id'] for r in choices if r['protocol']=='torrent')
         other=next(r['id'] for r in choices if r['protocol']=='usenet')
