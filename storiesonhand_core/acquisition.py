@@ -386,6 +386,9 @@ class Jobs:
             ON CONFLICT(job_id,fingerprint) DO UPDATE SET payload=CASE WHEN EXISTS(
                 SELECT 1 FROM acquisition_job j WHERE j.id=acquisition_release.job_id
                 AND j.selected_release=acquisition_release.id AND j.state IN ('submitting','uncertain','downloading','importing')
+            ) OR EXISTS(
+                SELECT 1 FROM release_selection s WHERE s.job_id=acquisition_release.job_id
+                AND s.release_id=acquisition_release.id
             ) THEN acquisition_release.payload ELSE excluded.payload END RETURNING id""",
             (job_id,fingerprint,json.dumps(release))).fetchone()
         return row[0]

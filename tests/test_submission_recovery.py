@@ -65,6 +65,87 @@ class JobFixture:
     def state(self):return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
 
 class JobRecoveryTests(JobFixture,unittest.TestCase):
+    def test_pending_protocol_survives_refresh_and_worker_restart(self):
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='manual',selected_release=None)
+        self.engine.select(self.job,self.selected)
+        payload=json.loads(self.db.execute('SELECT payload FROM acquisition_release WHERE id=?',(self.selected,)).fetchone()[0])
+        self.jobs.releases(self.job,[dict(payload,protocol='torrent',infoHash='a'*40)])
+        restarted=Engine(self.config,None)
+        with patch.object(restarted.services,'submit',return_value='sabnzbd:fixture') as submit,patch.object(restarted,'poll'):
+            restarted.tick()
+        submit.assert_called_once()
+        self.assertEqual(submit.call_args.args[0]['protocol'],'usenet')
+
+
+    def second_job(self):
+        lib=Library(self.db)
+        item=dict(self.item,providerId='2',ref='tmdb:movie:2')
+        cid=lib.catalog(kind='movie',provider='tmdb',provider_id='2',title=item['title'],metadata=item)
+        request=lib.request(Principal(2,True,True),cid)
+        return self.jobs.enqueue(request,cid)
+
+    def test_busy_title_does_not_starve_another_users_pending_choice(self):
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='manual',selected_release=None)
+        other=self.second_job()
+        self.jobs.update(other,state='manual')
+        payload=json.loads(self.db.execute('SELECT payload FROM acquisition_release WHERE id=?',(self.selected,)).fetchone()[0])
+        with self.db:
+            second=self.jobs.record_release(other,dict(payload,protocol='torrent',seeders=20))
+        self.engine.select(self.job,self.selected)
+        self.engine.select(other,second)
+        held=self.state()['catalog_id']
+        with patch.object(self.engine,'video_operation_busy',side_effect=lambda db,cid:cid==held),patch.object(self.engine.services,'submit',return_value='qbittorrent:fixture') as submit,patch.object(self.engine,'poll'):
+            self.engine.tick()
+        submit.assert_called_once()
+        self.assertEqual(submit.call_args.args[1],f'{other}-{second}')
+        self.assertEqual([tuple(row) for row in self.db.execute('SELECT job_id,release_id FROM release_selection')],[(self.job,self.selected)])
+
+    def test_sab_receipt_cannot_be_claimed_from_another_users_job(self):
+        other=self.second_job()
+        self.jobs.update(other,state='downloading',client_id='sabnzbd:fixture')
+        with patch.object(self.engine.services,'recover_submission',return_value='sabnzbd:fixture'),self.assertRaises(ServiceError):
+            self.engine.recover_submission(self.job,True)
+        self.assertEqual(self.state()['state'],'uncertain')
+        self.assertIsNone(self.state()['client_id'])
+
+    def test_disconnected_protocol_does_not_stop_a_working_download(self):
+        with self.db:
+            payload=json.loads(self.db.execute('SELECT payload FROM acquisition_release WHERE id=?',(self.selected,)).fetchone()[0])
+            new=self.jobs.record_release(self.job,dict(payload,guid='torrent',protocol='torrent',seeders=10))
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='downloading',client_id='sabnzbd:existing')
+        self.engine.select(self.job,new,replace=True)
+        with patch.object(self.engine.services,'stop_owned') as stop,patch.object(self.engine,'poll'):
+            self.engine.tick()
+            stop.assert_not_called()
+        self.assertEqual(self.state()['client_id'],'sabnzbd:existing')
+
+    def test_second_queued_selection_is_not_searched_automatically(self):
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='manual',selected_release=None)
+        other=self.second_job()
+        payload=json.loads(self.db.execute('SELECT payload FROM acquisition_release WHERE id=?',(self.selected,)).fetchone()[0])
+        with self.db:
+            second=self.jobs.record_release(other,payload)
+        self.engine.select(self.job,self.selected)
+        self.engine.select(other,second)
+        with patch.object(self.engine,'process') as automatic,patch.object(self.engine.services,'submit',return_value='sabnzbd:first'),patch.object(self.engine,'poll'):
+            self.engine.tick()
+            automatic.assert_not_called()
+
+    def test_expired_manual_selection_never_falls_through_to_auto(self):
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='queued',selected_release=None)
+        self.engine.select(self.job,self.selected)
+        with self.db:
+            self.db.execute("UPDATE acquisition_release SET payload=json_set(payload,'$.fetched',1)")
+        with patch.object(self.engine,'process') as automatic:
+            self.engine.tick()
+            automatic.assert_not_called()
+        self.assertEqual(self.state()['state'],'manual')
+
     def test_restart_does_not_replay_interrupted_selection_after_absence_review(self):
         with self.db:
             self.db.execute('INSERT INTO release_selection VALUES(?,?,0)',(self.job,self.selected))

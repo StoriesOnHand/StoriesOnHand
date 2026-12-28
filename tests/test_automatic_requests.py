@@ -36,6 +36,19 @@ class AutomaticRequestTests(unittest.TestCase):
     def tearDown(self):
         self.db.close(); self.temp.cleanup()
 
+    def test_pending_choice_is_not_replaced_by_another_manager_or_automatic_dispatch(self):
+        choices=self.jobs.choices(self.job_id)
+        chosen=next(r['id'] for r in choices if r['protocol']=='torrent')
+        other=next(r['id'] for r in choices if r['protocol']=='usenet')
+        self.engine.select(self.job_id,chosen)
+        self.engine.select(self.job_id,chosen)
+        with self.subTest('manager'),self.assertRaises(ValueError):
+            self.engine.select(self.job_id,other)
+        with patch.object(self.engine.services,'submit',return_value='sabnzbd:fixture') as submit:
+            self.engine.dispatch(self.db,self.job(),other)
+            submit.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT release_id FROM release_selection').fetchone()[0],chosen)
+
     def job(self):
         return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job_id,)).fetchone()
 

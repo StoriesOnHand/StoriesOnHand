@@ -256,16 +256,27 @@ class Engine:
                 try:
                     # Claim the lease before any remote selection work; never
                     # hold the database writer lock over a client/provider call.
-                    selection=db.execute('SELECT * FROM release_selection ORDER BY rowid LIMIT 1').fetchone()
-                    if selection and jobs.enabled():
-                        job=db.execute('SELECT * FROM acquisition_job WHERE id=? AND detached=0',(selection['job_id'],)).fetchone()
+                    if jobs.enabled():
                         active=db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]
-                        if job and not self.video_operation_busy(db,job['catalog_id']) and (active<2 or job['state'] in ('downloading','importing')):
+                        # Skip held titles, but still consume at most one choice per tick.
+                        for selection in db.execute('SELECT * FROM release_selection ORDER BY rowid').fetchall():
+                            job=db.execute('SELECT * FROM acquisition_job WHERE id=? AND detached=0',(selection['job_id'],)).fetchone()
+                            if not job:
+                                with db:db.execute('DELETE FROM release_selection WHERE job_id=?',(selection['job_id'],))
+                                continue
+                            if active>=2 and job['state'] not in ('downloading','importing'):continue
+                            if self.video_operation_busy(db,job['catalog_id']):continue
                             try:self.perform_selection(db,job,selection['release_id'],bool(selection['replace_active']))
-                            except Exception:Jobs(db).update(job['id'],message='The chosen version needs attention. Refresh versions or check the download client.')
+                            except Exception:
+                                # An expired manual choice must not fall through to
+                                # automatic acquisition on this or a later tick.
+                                with db:
+                                    db.execute("""UPDATE acquisition_job SET message=?,updated=?,
+                                        state=CASE WHEN state IN ('queued','retrying','searching','waiting') THEN 'manual' ELSE state END
+                                        WHERE id=? AND detached=0""",
+                                        ('The chosen version needs attention. Refresh versions or check the download client.',now(),job['id']))
                             with db:db.execute('DELETE FROM release_selection WHERE job_id=? AND release_id=?',(selection['job_id'],selection['release_id']))
-                        elif not job:
-                            with db:db.execute('DELETE FROM release_selection WHERE job_id=?',(selection['job_id'],))
+                            break
                     active=db.execute("SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing') ORDER BY id LIMIT 2").fetchall()
                     for job in active:
                         if not self.video_operation_busy(db,job['catalog_id']):self.poll(db,job)
@@ -304,6 +315,7 @@ class Engine:
                     if count>=2:return
                     held=tuple(sorted(self.video_held_catalogs(db)));placeholders=','.join('?' for _ in held) or '-1'
                     pending=db.execute("""SELECT j.* FROM acquisition_job j WHERE j.detached=0 AND j.state IN ('queued','retrying')
+                        AND NOT EXISTS(SELECT 1 FROM release_selection s WHERE s.job_id=j.id)
                         AND j.catalog_id NOT IN ("""+placeholders+""")
                         AND (json_extract(j.unit,'$.episode') IS NULL OR NOT EXISTS(SELECT 1 FROM acquisition_job p
                             WHERE p.catalog_id=j.catalog_id AND p.language_key=j.language_key AND p.scope_key=j.scope_key AND p.detached=0
@@ -892,6 +904,9 @@ class Engine:
             if self.video_operation_busy(db,job['catalog_id']):raise ServiceError('Library files for this title are being reviewed. Nothing was submitted.')
             live=self.current_job(db,job,checked)
             if not live or live['state'] in ('downloading','importing','submitting','uncertain'):raise JobChanged('The request changed before submission. No new download was started.')
+            # A manager may have selected a different protocol during search.
+            pending=db.execute('SELECT release_id FROM release_selection WHERE job_id=?',(job['id'],)).fetchone()
+            if pending and (not manual or pending[0]!=release_id):return
             if requested_by is not None:
                 from .upgrades import UpgradeMonitor
                 if not UpgradeMonitor.check_actor(db,requested_by,self.item(db,live)):raise JobChanged('The account requesting this check no longer permits it. Nothing was submitted.')
@@ -953,6 +968,9 @@ class Engine:
                 lease=db.execute("SELECT value FROM engine_setting WHERE key='worker-lease'").fetchone()
                 if lease and float(lease[0])>time.time():raise ValueError('The download worker is busy. Try again shortly.')
                 if not self.permitted(db,current,self.item(db,current),local_only=True):raise ValueError('Content restrictions prevent recovery of this request.')
+                if identity and identity.startswith(('sabnzbd:', 'qbittorrent:')) and db.execute(
+                        'SELECT 1 FROM acquisition_job WHERE id<>? AND client_id=?',(job_id,identity)).fetchone():
+                    raise ServiceError('Another job already owns this download receipt.')
                 # Older workers could leave an intent behind after a crash.
                 db.execute('DELETE FROM release_selection WHERE job_id=?',(job_id,))
                 if identity:
@@ -989,7 +1007,13 @@ class Engine:
                 db.execute('BEGIN IMMEDIATE')
                 if not self.current_job(db,job,states=(job['state'],)):
                     raise ValueError('The request changed. Refresh before selecting a release.')
-                db.execute('INSERT INTO release_selection VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET release_id=excluded.release_id,replace_active=excluded.replace_active',(job_id,release_id,int(replace)))
+                fresh=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job_id)).fetchone()
+                if not fresh or fresh[1] or fresh[0]!=release[0]:
+                    raise ValueError('The release changed. Refresh before selecting a release.')
+                pending=db.execute('SELECT release_id,replace_active FROM release_selection WHERE job_id=?',(job_id,)).fetchone()
+                if pending and tuple(pending)!=(release_id,int(replace)):
+                    raise ValueError('Another selection is pending. Refresh before choosing a version.')
+                if not pending:db.execute('INSERT INTO release_selection VALUES(?,?,?)',(job_id,release_id,int(replace)))
         self.wake.set()
 
     def perform_selection(self,db,job,release_id,replace):
@@ -1010,6 +1034,8 @@ class Engine:
             if not replace:raise ValueError('Confirm that you want to stop the current Stories on Hand download first.')
             if job['selected_release']==release_id:raise ValueError('This version is already selected.')
             if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release was blocked. The current download was kept.')
+            if release['protocol']!='chapters' and release['protocol'] not in self.services.download_protocols():
+                raise ValueError('No matching download client. The current download was kept.')
             self.services.stop_owned(job['client_id'])
             Jobs(db).update(job_id,state='manual',client_id=None)
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
