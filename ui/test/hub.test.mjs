@@ -14,6 +14,21 @@ test('single-setting saves preserve both required booleans without resending unr
   assert.throws(() => hub.preferenceUpdate({}, {interfaceMode:'pro'}));
 });
 
+test('shared partial requests retain individual downloads without double-counting the queue', () => {
+  const row = {id:1, catalogId:8, kind:'tv', title:'Example', state:'partial', progress:57, variant:'any',
+    transfers:[{jobId:17,label:'S01E02',percent:15,secondsLeft:70},{jobId:18,label:'S01E03',percent:56,secondsLeft:null}]};
+  const request = requestItem(row,false);
+  assert.equal(request.status,'downloading');
+  assert.deepEqual(request.transfers.map(t=>[t.subtitle,t.progress,t.eta]),
+    [['S01E02',15,'~2 min'],['S01E03',56,'ETA unknown']]);
+  const other = requestItem({...row,id:2,transfers:[row.transfers[0],{...row.transfers[1],jobId:19}]},false);
+  assert.deepEqual(hub.transferQueue([request,other]).map(t=>t.id),['17','18','19']);
+  for (const state of ['available','pending','declined']) {
+    assert.deepEqual(requestItem({...row,state},false).transfers,[]);
+  }
+  assert.equal(requestItem({...row,transfers:[]},false).status,'active');
+});
+
 const item = { catalogId: 14, providerId: 42, title: 'Example', kind: 'movie', requestedGlobally: false, inLibrary: false };
 
 test('cards use the local key, reject retired kinds and never turn missing IDs into actions', () => {

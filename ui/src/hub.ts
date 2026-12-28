@@ -1,5 +1,5 @@
 import { cardState } from './status.ts';
-import type { CalendarEvent, HouseholdRequest, IssueItem, MediaItem, MediaKind, ReleaseItem, WantedItem } from './types/glassarr';
+import type { CalendarEvent, HouseholdRequest, IssueItem, MediaItem, MediaKind, ReleaseItem, TransferItem, WantedItem } from './types/glassarr';
 
 // JSON is accepted only at this boundary. Never infer a catalog ID from a provider ID.
 export type Row = Record<string, any>;
@@ -55,16 +55,28 @@ export function mediaItems(items: Row[], canRequest: boolean, watched = new Set<
   });
 }
 
+// One download can serve multiple household requests. Keep it on each request,
+// but only count the underlying job once in the live queue.
+export function transferQueue(requests: HouseholdRequest[]): TransferItem[] {
+  return [...new Map(requests.flatMap(r => r.transfers.map(t => [t.id, t] as const))).values()];
+}
+
 export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const state = ['pending', 'declined'].includes(r.approval) ? r.approval : r.state;
   const hold = r.kind === 'movie' && state === 'unreleased' && r.release?.released === false && !!r.release?.reason;
-  const status = hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
+  const transfers: TransferItem[] = ['downloading','partial'].includes(state) ? rows(r.transfers)
+    .filter(t => validId(t.jobId)).map(t => ({
+      id:String(t.jobId), title:text(r.title), subtitle:text(t.label) || 'Download', client:r.kind,
+      progress:number(t.percent), tone:'primary',
+      eta:validId(t.secondsLeft) ? `~${Math.ceil(t.secondsLeft/60)} min` : 'ETA unknown',
+    })) : [];
+  const status = transfers.length ? 'downloading' : hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
     ['pending','downloading','declined','ready'].includes(state) ? state : 'active';
   const statusText = hold ? text(r.release.message) || `Waiting for home release — ${r.release.reason}` :
     ['pending','declined'].includes(state) ? label(state) : joined([label(state), r.message]);
   return {
     id: String(r.id), mediaId: String(r.catalogId), title: text(r.title), kind: r.kind, posterUrl: art(r.cover),
-    requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText,
+    requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,
     progress: number(r.progress), requestedAt: dateLabel(r.requested_at),
   };

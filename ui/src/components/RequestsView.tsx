@@ -131,22 +131,18 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                   </div>
                   <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
                   {req.nextCheck && <div className="text-xs text-on-surface-variant">Next metadata check: {req.nextCheck}</div>}
-                  {req.status === 'downloading' && req.progress !== undefined && (
-                    <div className="max-w-xs pt-1">
-                      <div className="flex justify-between text-[11px] font-mono text-primary mb-1">
-                        <span>Downloading</span>
-                        <span>
-                          {req.progress}% {req.etaLabel ? `· ${req.etaLabel}` : ''}
-                        </span>
+                  {req.transfers.map(tr => (
+                    <div key={tr.id} className="max-w-xs pt-1">
+                      <div className="flex flex-wrap gap-x-2 justify-between text-[11px] font-mono text-primary mb-1">
+                        <span>{tr.subtitle}</span>
+                        <span>{tr.progress == null ? 'Downloading' : `${tr.progress}%`} · {tr.eta}</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-primary"
-                          style={{ width: `${req.progress}%` }}
-                        />
+                        <div className="h-full rounded-full bg-primary" style={{ width: `${tr.progress ?? 0}%` }} />
                       </div>
                     </div>
-                  )}
+                  ))}
+
                 </div>
               </div>
 

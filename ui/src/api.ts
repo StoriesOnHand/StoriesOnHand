@@ -1,5 +1,5 @@
-import type { HouseholdRequest, MediaKind, SettingsTab, TransferItem } from './types/glassarr';
-import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
+import type { HouseholdRequest, MediaKind, SettingsTab } from './types/glassarr';
+import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, transferQueue, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
 import { pageRows, type Route } from './navigation.ts';
 
 export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row}): Promise<Row> {
@@ -52,12 +52,7 @@ async function loadSettings(tab:SettingsTab, signal:AbortSignal) {
   }
 }
 
-function transfers(requests:HouseholdRequest[]): TransferItem[] {
-  return requests.filter(r=>r.status === 'downloading').map(r=>({
-    id:r.id, title:r.title, subtitle:r.statusText, client:r.kind,
-    progress:r.progress, eta:r.quality, tone:'primary',
-  }));
-}
+
 
 export type SearchJob = {id:number; label:string; configured:boolean; protocols:string[]; uncertain:boolean; releaseId:number};
 async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal, selected:number) {
@@ -148,6 +143,6 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const {releases,searchJobs} = ['detail','releases','discover'].includes(view) ? await section('Releases',
     releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
   return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
-    transfers:transfers(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
+    transfers:transferQueue(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
     libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};
 }

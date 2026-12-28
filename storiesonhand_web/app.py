@@ -179,9 +179,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         approval=approval_state(db(),identity)
         if approval!='approved':return {'state':approval,'approval':approval,'progress':0,'message':'Waiting for administrator approval.' if approval=='pending' else 'An administrator declined this request.','total':0,'ready':0}
         jobs=job_service()
-        summary=jobs.summary(identity)
+        verify=viewer_availability().video_import_present if item['kind'] in ('movie','tv','anime') else None
+        summary=jobs.summary(identity,import_present=verify)
         if summary['state'] in ('downloading','partial'):
-            summary['transfers']=jobs.transfers(request_id=identity)
+            summary['transfers']=jobs.transfers(request_id=identity,include_job_id=True)
         summary['retryImport']=bool(engine.import_retry_jobs(db(),identity))
         if summary['state']=='saved':
             historical=imported_summary(db(),identity,item,inventory)

@@ -122,7 +122,7 @@ export interface HouseholdRequest {
   canManage: boolean;
   statusText: string;
   nextCheck?: string;
-  etaLabel?: string;
+  transfers: TransferItem[];
   progress?: number;
   requestedAt: string;
   note?: string;

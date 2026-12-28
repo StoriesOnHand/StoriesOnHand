@@ -12,6 +12,13 @@ class VideoEvidence(unittest.TestCase):
     setUp = fixture.WorkerConcurrencyTests.setUp
     finish = fixture.WorkerConcurrencyTests.finish
 
+    def test_queue_identifies_each_transfer_without_exposing_client_receipts(self):
+        self.jobs.update(self.identity, state='downloading', client_id='sabnzbd:private', progress=41)
+        for url in ('/api/requests', '/api/requests/shared'):
+            row = self.client.get(url, base_url=self.url).json['items'][0]
+            self.assertEqual(row['transfers'], [dict(jobId=self.identity, label='Download', percent=41,
+                                                     secondsLeft=None)])
+
     def test_library_rechecks_files(self):
         path = self.root / 'testing' / 'fiction.mkv'
         path.write_bytes(b'fixture')
@@ -23,6 +30,13 @@ class VideoEvidence(unittest.TestCase):
                 response = self.client.get(url, base_url=self.url).json
                 card = response['item'] if 'item' in response else response['items'][0]
                 self.assertIs(card['inLibrary'], expected, url)
+            for url in ('/api/requests', '/api/requests/shared', '/api/library', f'/api/catalog/{self.catalog}'):
+                response = self.client.get(url, base_url=self.url).json
+                summary = response['requestSummary'] if 'item' in response else response['items'][0]
+                self.assertEqual(summary['ready'], int(expected), url)
+                self.assertEqual(summary['state'], 'available' if expected else 'missing', url)
+            self.assertEqual(self.db.execute('SELECT state FROM acquisition_job WHERE id=?',
+                                             (self.identity,)).fetchone()[0], 'available')
 
     def test_einstein_remake_and_longer_title_are_not_the_requested_show(self):
         show = dict(kind='tv', title='Einstein', year='2027', aliases=['Professor X'])

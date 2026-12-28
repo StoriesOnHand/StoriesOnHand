@@ -29,12 +29,24 @@ class Availability:
    for row in db.execute("SELECT catalog_id,unit_key,state,imported FROM acquisition_job WHERE detached=0 AND unit_key NOT LIKE 'season-pack:%'"):
     self.native.setdefault(row[0],[]).append(tuple(row[1:]))
 
+ def video_import_present(self,encoded):
+  # Verify this job's own files, not another viewer's edition or episode.
+  try:data=json.loads(encoded)
+  except (ValueError,TypeError):return False
+  if not isinstance(data,dict) or not isinstance(data.get('files'),list):return False
+  engine=self.config.get('engine',{})
+  if data.get('existing'):root=engine.get('existing_root','/existing')
+  elif data.get('root')=='library':root=engine.get('library_root','/library')
+  else:root=engine.get('test_library','/testing')
+  root=Path(root).resolve()
+  return any(video_file(root,path) for path in data['files'])
+
  def video_units(self,item,identity):
   """Return only file-backed unit keys, never paths or other viewers' identities."""
   engine=self.config.get('engine',{})
   existing=Path(engine.get('existing_root','/existing')).resolve()
   library=Path(engine.get('library_root','/library')).resolve()
-  testing=Path(engine.get('test_library','/testing')).resolve()
+
   keys=set();ref=item['ref']
   if not hasattr(self,'video_refs'):
    self.video_refs={}
@@ -50,12 +62,7 @@ class Availability:
     paths=self.live.matches(item) if key=='title' else (p for row in self.live.index.get(name,()) for p in row.get('paths',()))
     if any(video_file(existing,p) or video_file(library,p) for p in paths):keys.add(key)
   for key,state,encoded in self.native.get(identity,()):
-   if state!='available' or not encoded:continue
-   try:data=json.loads(encoded)
-   except (ValueError,TypeError):continue
-   if not isinstance(data,dict) or not isinstance(data.get('files'),list):continue
-   root=existing if data.get('existing') else library if data.get('root')=='library' else testing
-   if any(video_file(root,path) for path in data['files']):keys.add(key)
+   if state=='available' and self.video_import_present(encoded):keys.add(key)
   return keys
 
  def get(self,item,identity):

@@ -336,19 +336,19 @@ class Jobs:
             from .notifications import job_event
             job_event(self.db,identity,values['state'])
 
-    def transfers(self, *, request_id=None, catalog_id=None):
+    def transfers(self, *, request_id=None, catalog_id=None, include_job_id=False):
         """Return each attached download in stable order, with its own fresh client estimate."""
         if (request_id is None)==(catalog_id is None):
             raise ValueError('Choose a request or a catalog title')
         scope='j.catalog_id=?' if request_id is None else 'j.id IN (SELECT job_id FROM job_subscription WHERE request_id=?)'
         rows=self.db.execute("""SELECT j.unit_key,json_extract(j.unit,'$.number'),
-            j.progress,e.sampled_at,e.seconds FROM acquisition_job j
+            j.progress,e.sampled_at,e.seconds,j.id FROM acquisition_job j
             LEFT JOIN acquisition_transfer_estimate e ON e.job_id=j.id AND e.client_id=j.client_id
             WHERE j.detached=0 AND j.state='downloading' AND """+scope+
             ' ORDER BY j.id',(catalog_id if request_id is None else request_id,)).fetchall()
         stamp=int(time.time())
         transfers=[]
-        for index,(key,chapter,percent,sampled,seconds) in enumerate(rows,1):
+        for index,(key,chapter,percent,sampled,seconds,job_id) in enumerate(rows,1):
             label='Download' if len(rows)==1 else f'Download {index}'
             episode=re.fullmatch(r's(\d+)e(\d+)',key,re.I)
             if episode:
@@ -361,11 +361,15 @@ class Jobs:
             age=stamp-sampled if sampled is not None else None
             remaining=seconds-age if age is not None and 0<=age<=120 and seconds>age else None
             transfers.append({'label':label,'percent':max(0,min(100,round(percent or 0))), 'secondsLeft':remaining})
+            if include_job_id and request_id is not None:transfers[-1]['jobId']=job_id
         return transfers
 
-    def summary(self,request_id):
-        rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
+    def summary(self,request_id,*,import_present=None):
+        rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key,j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
         if not rows:return {'state':'saved','progress':0,'message':'Saved before downloads were enabled. Use Start request to begin.','total':0,'ready':0}
+        if import_present:
+            rows=[dict(row,state='missing',progress=0,message='Imported video no longer found. Check the library.')
+                  if row['state']=='available' and not import_present(row['imported']) else row for row in rows]
         states=[row['state'] for row in rows];units=[row for row in rows if row['unit_key']!='title'] or rows
         pack=self.db.execute("""SELECT j.state,j.progress FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
             WHERE s.request_id=? AND j.detached=0 AND j.unit_key LIKE 'season-pack:%'
@@ -373,7 +377,7 @@ class Jobs:
         if pack:states.append(pack['state'])
         if all(state=='removed' for state in states):return {'state':'removed','progress':0,'message':'Removed from library. Automatic acquisition is off; history and recommendations are kept.','total':len(units),'ready':0}
         ready=sum(row['state']=='available' for row in units)
-        state='available' if ready==len(states) else next((s for s in ('downloading','importing','retrying','queued','searching','expanding','manual','waiting','blocked','failed','uncertain','submitting','monitoring','paused','removed') if s in states),'waiting')
+        state='available' if ready==len(states) else next((s for s in ('downloading','importing','retrying','queued','searching','expanding','manual','waiting','blocked','failed','uncertain','submitting','monitoring','paused','missing','removed') if s in states),'waiting')
         if ready and state!='available':state='partial'
         label='chapters' if units[0]['unit_key'].startswith('chapter:') else 'episodes'
         return {'state':state,'progress':round(pack['progress'] if pack else sum(row['progress'] for row in units)/len(units),1),
