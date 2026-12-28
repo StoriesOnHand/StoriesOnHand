@@ -3,6 +3,5 @@ requests==2.34.2
 defusedxml==0.7.1
 cryptography==50.0.0
 pyvips==3.2.0
-pyvips-binary==8.18.8
 regex==2026.11.25
 pywebpush==2.5.0

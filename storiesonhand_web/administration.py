@@ -63,7 +63,9 @@ def register(app,config,db,account,authenticated,administrator,instance,catalog)
     @administrator
     def diagnostics():
         packages={}
-        for name in ('Flask','requests','cryptography','pyvips','pyvips-binary','pywebpush'):
+        import pyvips
+        packages['libvips']='.'.join(str(pyvips.version(i)) for i in range(3))
+        for name in ('Flask','requests','cryptography','pyvips','pywebpush'):
             try:packages[name]=version(name)
             except PackageNotFoundError:packages[name]='unavailable'
         connection=db();tables={r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}

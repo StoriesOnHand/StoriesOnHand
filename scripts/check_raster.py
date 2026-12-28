@@ -11,20 +11,27 @@ for dist in metadata.distributions():
     name = dist.metadata['Name'].lower()
     assert name != 'pillow'
     print(name, dist.version, 'requires:', [s for s in dist.requires or [] if 'extra ==' not in s])
-for name, expected in [('pyvips', '3.2.0'), ('pyvips-binary', '8.18.8')]:
-    dist = metadata.distribution(name)
-    assert dist.version == expected
-    print(name, dist.metadata.get('License-Expression') or dist.metadata.get('License'))
-    print(dist.read_text('WHEEL'))
-    libraries = []
-    for file in dist.files:
-        if 'license' in str(file).lower() or 'notice' in str(file).lower():
-            print('notice', file)
-        if '.so' in file.name:
-            libraries.append(file)
-            output = subprocess.check_output(['ldd', str(file.locate())], text=True)
-            print(file, file.size, output)
-            assert 'not found' not in output
-    if name == 'pyvips-binary':
-        assert libraries
+from pathlib import Path
+import hashlib
+import os
+
+assert util.find_spec('pyvips_binary') is None
+assert not any(d.name.lower().replace('_', '-') == 'pyvips-binary' for d in metadata.distributions())
+dist = metadata.distribution('pyvips')
+assert dist.version == '3.2.0'
+licenses = [p.locate() for p in dist.files if 'license' in str(p).lower() and p.locate().is_file()]
+assert licenses
+for notice in licenses:
+    print(notice, notice.read_text())
+paths = {Path(line.split()[-1]) for line in Path('/proc/self/maps').read_text().splitlines()
+         if '/libvips.so.' in line}
+assert len(paths) == 1, paths
+library = paths.pop()
+assert library.parent == Path(os.environ.get('EXPECTED_VIPS', '/opt/vips/lib')), library
+print('loaded', library, hashlib.sha256(library.read_bytes()).hexdigest())
+output = subprocess.check_output(['ldd', str(library)], text=True)
+print(output)
+assert 'not found' not in output
+for soname in ('libjpeg.', 'libpng16.', 'libwebp.', 'liblcms2.', 'libexif.'):
+    assert soname in output, soname
 print('Native raster dependencies resolved; no Pillow or PIL')

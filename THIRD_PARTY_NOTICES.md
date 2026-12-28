@@ -1,15 +1,37 @@
 # Third-party notices
 
-## Raster processing (test branch)
+## Raster processing — test candidate, not distribution clearance
 
-[pyvips 3.2.0](https://pypi.org/project/pyvips/3.2.0/) (MIT) uses CFFI and
-[pyvips-binary 8.18.8](https://pypi.org/project/pyvips-binary/8.18.8/)
-(LGPL-3.0-or-later, including separately licensed components). See the installed
-wheel licenses and [component notices and build recipes](https://github.com/kleisauke/libvips-packaging/blob/v8.18.8/THIRD-PARTY-NOTICES.md).
-The Linux CPython 3.13 runtime uses the manylinux 2.28 ABI3 wheels on x86_64
-and aarch64. No system libvips installation or runtime download is intended.
-The trial does not authorize redistribution; verify corresponding source and
-component notices before any release.
+The application uses [pyvips 3.2.0](https://pypi.org/project/pyvips/3.2.0/)
+(MIT; original copyright and permission text in pyvips-3.2.0.dist-info/licenses)
+via CFFI with the replaceable shared [libvips 8.18.8](https://github.com/libvips/libvips/releases/tag/v8.18.8)
+(LGPL 2.1, see source headers for later-version permissions). This is not the
+pyvips-binary bundle. The GIF decoder is the embedded NetSurf libnsgif revision
+in that source, MIT (Richard Wilson, Sean Fox, Michael Drake). No warranty.
+
+In **each image** read `/opt/vips/source/` as an ordinary user. It contains
+`libvips-LICENSE`, `libnsgif-COPYING`, the complete unmodified upstream
+`vips-8.18.8.tar.xz` (including notices, patches and build definitions), and
+`packages.txt` mapping each linked Debian library package and binary version to
+its exact source version. `notices/<package>.txt` carries original copyright,
+license terms and exceptions; referenced standard texts are under
+`/usr/share/common-licenses`. The corresponding signed-index Debian source
+sets (.dsc, upstream and packaging archives) accompany those libraries here,
+not a promise to retrieve rolling URLs later. Verify with `sha256sum -c SHA256SUMS`
+from that directory; use `dpkg-source -x file.dsc` for Debian sources.
+The application archive `/app/source-offer.tar.gz` includes the Dockerfile and
+build scripts. Keep the native directory with the image; the application
+archive alone does not replace it. Other Debian package notices remain in
+`/usr/share/doc/<package>/copyright`.
+
+Modification for personal use and reverse engineering for debugging such
+modifications are permitted. Extract the tar.xz on a matching build host,
+install the Dockerfile native-stage dependencies, edit as desired and run
+`sh scripts/build-vips.sh "$PWD/alternate" "$PWD/vips-8.18.8"`. Mount
+`alternate/lib` read-only at `/replacement` and set `LD_LIBRARY_PATH=/replacement`
+to load an ABI-compatible libvips.so.42 without changing the application.
+For a changed dependency include its compatible SONAME there too, or rebuild
+the image from source. See the Verify raster jobs for the offline loader check.
 
 ## Signed-in video hub
 
