@@ -326,6 +326,15 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
             jobs={data?.searchJobs ?? []}
             selected={selectedJob}
             onSelect={setSelectedJob}
+            onRecover={async (job,confirmAbsent)=>{
+              try {
+                const result = await post(`admin/jobs/${job.id}/recover`,{releaseId:job.releaseId,confirmAbsent});
+                if (result.needsConfirmation) return true;
+                toast(text(result.message));
+              } catch(e) { toast(message(e),'warning'); }
+              finally { refresh(); }
+              return false;
+            }}
             onSearch={id=>change(`admin/jobs/${id}/search`,{},'Indexer search complete.')}
             releases={state.releases}
             onGrabRelease={handleGrabRelease}

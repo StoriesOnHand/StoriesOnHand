@@ -1681,7 +1681,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         catalog_item(job['catalog_id'])
         body=request.get_json(silent=True) or {};confirmed=body.get('confirmAbsent',False)
         if type(confirmed) is not bool:raise ValueError('Confirm whether the download is absent.')
-        try:return jsonify(engine.recover_submission(identity,confirmed))
+        try:return jsonify(engine.recover_submission(identity,confirmed,release_id=body.get('releaseId')))
         except ServiceError:raise ValueError('The client could not be checked reliably. Nothing was cleared or submitted.') from None
 
     @app.get('/api/requests/<int:identity>/files')

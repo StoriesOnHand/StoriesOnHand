@@ -65,6 +65,43 @@ class JobFixture:
     def state(self):return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
 
 class JobRecoveryTests(JobFixture,unittest.TestCase):
+    def test_restart_does_not_replay_interrupted_selection_after_absence_review(self):
+        with self.db:
+            self.db.execute('INSERT INTO release_selection VALUES(?,?,0)',(self.job,self.selected))
+        with patch.object(self.engine.services,'recover_submission',return_value=None):
+            self.engine.recover_submission(self.job,True)
+        self.jobs.set_enabled(True)
+        with patch.object(self.engine,'perform_selection') as replay:
+            self.engine.tick()
+            replay.assert_not_called()
+        self.assertEqual(self.state()['state'],'manual')
+
+    def test_indexer_refresh_cannot_retarget_an_unconfirmed_receipt(self):
+        def payload():
+            return json.loads(self.db.execute('SELECT payload FROM acquisition_release WHERE id=?',(self.selected,)).fetchone()[0])
+        original=payload()
+        self.jobs.releases(self.job,[dict(original,protocol='torrent',infoHash='b'*40)])
+        self.assertEqual(payload()['protocol'],original['protocol'])
+
+    def test_late_selection_during_dispatch_is_not_queued(self):
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='manual',selected_release=None)
+        def race(*args):
+            self.jobs.update(self.job,state='submitting',selected_release=self.selected)
+            return assess(*args)
+        with patch('storiesonhand_core.acquisition.assess',side_effect=race),self.assertRaises(ValueError):
+            self.engine.select(self.job,self.selected)
+        self.assertIsNone(self.db.execute('SELECT * FROM release_selection').fetchone())
+
+    def test_dispatch_consumes_selection_before_client_call(self):
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='manual',selected_release=None)
+        self.engine.select(self.job,self.selected)
+        with patch.object(self.engine.services,'submit',side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.engine.dispatch(self.db,self.state(),self.selected,manual=True)
+        self.assertEqual(self.state()['state'],'submitting')
+        self.assertIsNone(self.db.execute('SELECT * FROM release_selection').fetchone())
+
     def test_found_download_is_tracked_without_submit_even_with_downloads_paused(self):
         with patch.object(self.engine.services,'recover_submission',return_value='sabnzbd:fixture') as read,patch.object(self.engine.services,'submit') as submit:
             self.assertTrue(self.engine.recover_submission(self.job)['recovered']);submit.assert_not_called()
@@ -136,6 +173,13 @@ class RecoveryApiTests(JobFixture,unittest.TestCase):
             self.assertEqual(self.post(self.member,{}).status_code,403)
             self.assertEqual(self.post(self.admin,{},False).status_code,403)
             self.assertEqual(self.post(self.admin,{'confirmAbsent':'true'}).status_code,400)
+            read.assert_not_called()
+        self.assertEqual(self.state()['state'],'uncertain')
+
+    def test_stale_confirmation_cannot_clear_another_selection(self):
+        with patch.object(Services,'recover_submission',return_value=None) as read:
+            response=self.post(self.admin,{'confirmAbsent':True,'releaseId':self.selected+1})
+            self.assertEqual(response.status_code,400)
             read.assert_not_called()
         self.assertEqual(self.state()['state'],'uncertain')
 

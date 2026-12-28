@@ -18,6 +18,11 @@ indexers and their credentials. The protocol list shows configured download
 clients, not a live health check. Search alone does not queue a download.
 When acquisition is enabled, confirm a matching release to submit it through
 SABnzbd (Usenet) or qBittorrent (torrent). A pending selection is not a receipt.
+If submission is unconfirmed, select the affected request or episode in
+**Releases** and choose **Check download client**. A unique matching record
+resumes tracking without a new upload. If no match appears, inspect the queue
+and history before confirming absence. This returns the job to manual review;
+select a release again only if you intend to retry.
 
 ![Stories on Hand](docs/images/stories-wordmark.png)
 

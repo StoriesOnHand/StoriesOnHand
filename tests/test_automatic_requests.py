@@ -40,6 +40,7 @@ class AutomaticRequestTests(unittest.TestCase):
         return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job_id,)).fetchone()
 
     def test_failed_file_automatically_uses_next_copy_without_repeating_bad_copy(self):
+        self.engine.services.config['download_clients']={'sabnzbd':{'url':'http://sab.invalid'}}
         first=self.jobs.choices(self.job_id)[0]['id']
         self.jobs.update(self.job_id,state='downloading',client_id='sabnzbd:first',selected_release=first)
         with patch.object(self.engine.services,'progress',return_value={'state':'importing','progress':100,'path':'/data/downloads/file'}),patch.object(self.engine,'import_files',side_effect=InvalidDownload('Wrong book')):
@@ -52,6 +53,32 @@ class AutomaticRequestTests(unittest.TestCase):
             search.assert_not_called();submit.assert_called_once()
         self.assertEqual(self.job()['state'],'downloading')
         self.assertNotEqual(self.job()['selected_release'],first)
+
+    def test_no_route_blocks_without_dispatch_until_matching_client_returns(self):
+        clients={'sabnzbd':{'url':'http://sab.invalid'},'qbittorrent':{'url':'http://qb.invalid'}}
+        for protocol,needed,other in [('usenet','sabnzbd','qbittorrent'),('torrent','qbittorrent','sabnzbd')]:
+            for state in ('queued','retrying'):
+                for case in ('absent','empty','mismatch'):
+                    with self.subTest(protocol=protocol,state=state,case=case), \
+                            patch.object(self.engine.services,'search',return_value=([],1)), \
+                            patch.object(self.engine,'dispatch') as send:
+                        with self.db:
+                            self.db.execute("UPDATE acquisition_release SET rejected=json_extract(payload,'$.protocol')!=? WHERE job_id=?",(protocol,self.job_id))
+                        config=self.engine.services.config
+                        config.pop('download_clients',None)
+                        if case!='absent':config['download_clients']={} if case=='empty' else {other:clients[other]}
+                        self.jobs.update(self.job_id,state=state)
+                        self.engine.process(self.db,self.job())
+                        send.assert_not_called()
+                        self.assertEqual(self.job()['state'],'blocked')
+                        self.assertIn('download client',self.job()['message'])
+                        self.assertIsNone(self.job()['selected_release'])
+                        config['download_clients']={needed:clients[needed]}
+                        self.jobs.update(self.job_id,state=state)
+                        self.engine.process(self.db,self.job())
+                        send.assert_called_once()
+                        choice=next(r for r in self.jobs.choices(self.job_id) if r['id']==send.call_args.args[2])
+                        self.assertEqual(choice['protocol'],protocol)
 
     def test_only_configured_protocol_can_win_automatic_retry_or_search(self):
         self.engine.services.config['download_clients']={'qbittorrent':{'url':'http://fixture.invalid'}}

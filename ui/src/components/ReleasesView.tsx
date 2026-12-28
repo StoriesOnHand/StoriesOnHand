@@ -9,6 +9,7 @@ interface ReleasesViewProps {
   jobs: SearchJob[];
   selected: number;
   onSelect: (id:number) => void;
+  onRecover: (job:SearchJob, confirmAbsent:boolean) => Promise<boolean>;
   onSearch: (id:number) => Promise<boolean>;
   releases: ReleaseItem[];
   onGrabRelease: (id: string) => void;
@@ -17,8 +18,28 @@ interface ReleasesViewProps {
 
 type ProtocolFilter = 'all' | 'usenet' | 'torrent' | '4k';
 
+function Recovery({job,onRecover}:{job:SearchJob; onRecover:ReleasesViewProps['onRecover']}) {
+  const [busy,setBusy] = useState(false);
+  const [absent,setAbsent] = useState(false);
+  async function check(confirm:boolean) {
+    setBusy(true);
+    try { setAbsent(await onRecover(job,confirm)); }
+    finally { setBusy(false); }
+  }
+  const style = 'rounded-xl px-4 py-3 bg-primary text-on-primary font-semibold disabled:opacity-50';
+  return <div className="space-y-2 rounded-xl bg-surface-container p-4">
+    <p role="status">{absent
+      ? 'No match found. Check the client queue and history yourself before clearing this selection. Clearing does not start another download.'
+      : 'Submission unconfirmed. Check for an existing download to resume tracking without submitting again.'}</p>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={style} disabled={busy} onClick={()=>check(false)}>Check download client</button>
+      {absent && <button type="button" className={style} disabled={busy} onClick={()=>check(true)}>I checked queue and history: no download</button>}
+    </div>
+  </div>;
+}
+
 export const ReleasesView: React.FC<ReleasesViewProps> = ({
-  releases, jobs, selected, onSelect, onSearch,
+  releases, jobs, selected, onSelect, onSearch, onRecover,
   onGrabRelease,
   onOpenIndexerSettings,
 }) => {
@@ -78,7 +99,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
               <option value={0}>Default results per request</option>
               {jobs.map(j=><option key={j.id} value={j.id}>{j.label}</option>)}
             </select>
-            <button type="button" disabled={!job?.configured || searching}
+            <button type="button" disabled={!job?.configured || job.uncertain || searching}
               className="rounded-xl px-4 py-3 bg-primary text-on-primary font-semibold disabled:opacity-50"
               onClick={async ()=>{
                 if (!job) return;
@@ -86,6 +107,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
                 try { await onSearch(job.id); } finally { setSearching(false); }
               }}>{searching ? 'Searching…' : 'Search indexers'}</button>
           </div>
+          {job?.uncertain && <Recovery key={`${job.id}:${job.releaseId}`} job={job} onRecover={onRecover} />}
           <p className="text-on-surface-variant">{!job ? 'Choose a request or episode to search.' :
             !job.configured ? 'Connect Prowlarr to search.' :
             `Search via Prowlarr · Configured download protocols: ${job.protocols.join(', ') || 'none'}`}</p>

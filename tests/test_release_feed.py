@@ -17,6 +17,7 @@ class ReleaseFeedTests(unittest.TestCase):
         self.connector={'url':'http://connector.invalid:9696','api_key':secrets.token_urlsafe(30)}
         self.engine=Engine({'data_dir':self.temp.name,'indexer_connector':self.connector,
             'engine':{'test_library':self.temp.name}},None)
+        self.engine.services.config['download_clients']={'sabnzbd':{'url':'http://sab.invalid'}}
         self.db=sqlite3.connect(Path(self.temp.name)/'gather.sqlite3');self.db.row_factory=sqlite3.Row
         self.item={'title':'Example Film','year':'2024','kind':'movie','ref':'tmdb:movie:5','provider':'tmdb','providerId':'5','destination':'Movies',
                    'regionalReleaseDates':{'US':{'home':'2024-01-01'}}}

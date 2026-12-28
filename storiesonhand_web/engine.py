@@ -775,9 +775,8 @@ class Engine:
             # Reuse fresh alternatives after a confirmed failure before querying
             # providers again. Reassess against the current profile/identity.
             def routable(choices):
-                protocols=self.services.download_protocols() if self.config.get('download_clients') else None
-                return [r for r in choices if r['assessment']['eligible'] and
-                        (protocols is None or r['protocol'] in protocols)]
+                protocols=self.services.download_protocols()
+                return [r for r in choices if r['assessment']['eligible'] and r['protocol'] in protocols]
             eligible=routable(jobs.choices(job['id']))
             if job['state']=='retrying' and eligible:
                 self.dispatch(db,job,eligible[0]['id']);return
@@ -915,7 +914,10 @@ class Engine:
             if checked.get('_profileSignature'):unit['_profileAtSubmission']=checked['_profileSignature']
             if manual:unit['_pickedManually']=True
             db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
-            jobs.update(job['id'],state='submitting',selected_release=release_id,message='Sending the selected release')
+            # Consume the intent in the same commit as the crash marker. A
+            # restart must never replay it after a client absence review.
+            db.execute('DELETE FROM release_selection WHERE job_id=?',(job['id'],))
+            jobs.update_in_transaction(job['id'],state='submitting',selected_release=release_id,message='Sending the selected release')
         try:
             client_id=self.services.submit(release,str(job['id'])+'-'+str(release_id))
         except SubmissionUncertain:
@@ -930,11 +932,13 @@ class Engine:
             jobs.update(job['id'],state='uncertain',message='Submission needs an administrator to check the client before retrying.');return
         jobs.update(job['id'],state='downloading',client_id=client_id,progress=0,message='Downloading with '+client_id.split(':')[0])
 
-    def recover_submission(self,job_id,confirm_absent=False):
+    def recover_submission(self,job_id,confirm_absent=False,*,release_id=None):
         if type(confirm_absent) is not bool:raise ValueError('Confirm whether the download is absent.')
         with self.worker_lock,closing(self.connection()) as db:
             job=db.execute("SELECT * FROM acquisition_job WHERE id=? AND detached=0 AND state='uncertain'",(job_id,)).fetchone()
             if not job:raise ValueError('This request does not have an unconfirmed submission.')
+            if release_id is not None and (type(release_id) is not int or release_id!=job['selected_release']):
+                raise ValueError('The selected release changed. Refresh before checking the client.')
             if not self.permitted(db,job,self.item(db,job)):raise ValueError('Content restrictions prevent recovery of this request.')
             lease=db.execute("SELECT value FROM engine_setting WHERE key='worker-lease'").fetchone()
             if lease and float(lease[0])>time.time():raise ValueError('The download worker is busy. Try again shortly.')
@@ -949,6 +953,8 @@ class Engine:
                 lease=db.execute("SELECT value FROM engine_setting WHERE key='worker-lease'").fetchone()
                 if lease and float(lease[0])>time.time():raise ValueError('The download worker is busy. Try again shortly.')
                 if not self.permitted(db,current,self.item(db,current),local_only=True):raise ValueError('Content restrictions prevent recovery of this request.')
+                # Older workers could leave an intent behind after a crash.
+                db.execute('DELETE FROM release_selection WHERE job_id=?',(job_id,))
                 if identity:
                     db.execute("UPDATE acquisition_job SET client_id=?,state='downloading',progress=0,message=?,updated=? WHERE id=?",(identity,'Existing download found. Tracking it without submitting again.',now(),job_id))
                     release_management.record(db,job_id,job['selected_release'],'grabbed');db.commit();self.wake.set()
@@ -979,7 +985,11 @@ class Engine:
             if job['state'] in ('downloading','importing') and not replace:raise ValueError('Confirm that you want to stop the current Stories on Hand download first.')
             if job['state'] in ('submitting','uncertain'):raise ValueError('Check the current submission in the download client first.')
             if job['selected_release']==release_id and job['state']=='downloading':raise ValueError('This version is already downloading.')
-            with db:db.execute('INSERT INTO release_selection VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET release_id=excluded.release_id,replace_active=excluded.replace_active',(job_id,release_id,int(replace)))
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                if not self.current_job(db,job,states=(job['state'],)):
+                    raise ValueError('The request changed. Refresh before selecting a release.')
+                db.execute('INSERT INTO release_selection VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET release_id=excluded.release_id,replace_active=excluded.replace_active',(job_id,release_id,int(replace)))
         self.wake.set()
 
     def perform_selection(self,db,job,release_id,replace):

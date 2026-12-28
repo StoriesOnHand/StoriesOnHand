@@ -59,7 +59,7 @@ function transfers(requests:HouseholdRequest[]): TransferItem[] {
   }));
 }
 
-export type SearchJob = {id:number; label:string; configured:boolean; protocols:string[]};
+export type SearchJob = {id:number; label:string; configured:boolean; protocols:string[]; uncertain:boolean; releaseId:number};
 async function releaseResults(requests:HouseholdRequest[], user:Row, signal:AbortSignal, selected:number) {
   const permitted = allowed(user,'requests.manage');
   const jobs = new Map<number,SearchJob>();
@@ -71,7 +71,8 @@ async function releaseResults(requests:HouseholdRequest[], user:Row, signal:Abor
       let page = await api(path,signal);
       const units = rows(page.jobs).filter(j=>validId(j.id) && j.state !== 'available');
       for (const unit of units) jobs.set(unit.id, {
-        id:unit.id, label:[req.title,text(unit.label)].filter(Boolean).join(' · '),
+        id:unit.id, uncertain:unit.state==='uncertain', releaseId:unit.selected_release,
+        label:[req.title,text(unit.label),unit.state==='uncertain' ? 'Check download client' : ''].filter(Boolean).join(' · '),
         configured:page.searchConfigured === true, protocols:page.protocols ?? [],
       });
       if (selected && units.some(j=>j.id===selected) && selected !== page.selectedJob)

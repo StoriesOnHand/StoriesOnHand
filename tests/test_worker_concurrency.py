@@ -55,6 +55,7 @@ class WorkerConcurrencyTests(unittest.TestCase):
             'engine':{'configured':False,'downloads_root':str(self.root/'downloads'),'test_library':str(self.root/'testing')}}
         (self.root/'downloads').mkdir();(self.root/'testing').mkdir()
         self.app=create_app(self.config,catalog=Catalog());self.engine=self.app.extensions['engine'];self.client=self.app.test_client()
+        self.engine.services.config['download_clients']={'sabnzbd':{'url':'http://sab.invalid'}}
         self.addCleanup(lambda:self.app.extensions['video_library_work'].executor.shutdown(wait=True))
         with self.client.session_transaction(base_url=self.url) as session:session.update(owner_session=owner_proof(self.config),user_id=1,csrf='fictional-csrf')
         self.db=sqlite3.connect(self.root/'gather.sqlite3');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)

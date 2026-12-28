@@ -150,6 +150,7 @@ class AcquisitionTests(unittest.TestCase):
         release['assessment']=assess(release,self.item,{})
         self.jobs.enqueue(1,self.catalog_id)
         engine=Engine({'data_dir':self.tmp.name,'engine':{'test_library':self.tmp.name}},None)
+        engine.services.config['download_clients']={'sabnzbd':{'url':'http://sab.invalid'}}
         with patch.object(engine.services,'search',return_value=([release],1)),patch.object(engine.services,'submit',return_value='sabnzbd:job-1') as submit,patch('storiesonhand_web.engine.shutil.disk_usage') as usage:
             usage.return_value.free=1024**4
             engine.process(self.db,self.db.execute('SELECT * FROM acquisition_job').fetchone())
