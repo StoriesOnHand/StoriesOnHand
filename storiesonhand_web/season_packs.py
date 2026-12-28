@@ -99,12 +99,45 @@ class SeasonPacks:
                 and allowed(db,request) and SeasonRequests(db).selected_jobs(request,[child]))
 
     @staticmethod
-    def receipt(db,child):
+    def range_members(db,child,request):
+        """Only the first episode can reserve a shared file, for one complete viewer."""
+        from storiesonhand_core.seasons import SeasonRequests
+        data=json.loads(child['imported'])
+        if 'episodeRange' not in data:return [child]
+        span=data['episodeRange']
+        if not isinstance(span,dict):return []
+        season,start,end=(span.get(k) for k in ('season','episode','episodeEnd'))
+        if (any(type(n) is not int for n in (season,start,end)) or not 0<start<end<=start+299
+                or child['unit_key']!=f's{season:02}e{start:02}'):return []
+        keys=[f's{season:02}e{n:02}' for n in range(start,end+1)]
+        owner=data.get('packOwner')
+        if not isinstance(owner,dict) or type(owner.get('release')) is not int:return []
+        rows=db.execute("""SELECT j.* FROM acquisition_job j
+            JOIN job_subscription s ON s.job_id=j.id AND s.request_id=?
+            JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
+            JOIN acquisition_release p ON p.id=?
+            WHERE j.catalog_id=? AND j.scope_key=? AND j.language_key=? AND j.detached=0
+            AND json_extract(r.payload,'$.baselineOnly')=1
+            AND json_extract(r.payload,'$.guid')=json_extract(p.payload,'$.guid')||':episode:'||json_extract(j.unit,'$.episode')
+            AND j.client_id IS NULL AND j.imported=? AND (j.id=? OR j.state='available')
+            AND j.unit_key IN (SELECT value FROM json_each(?))""",
+            (request,owner['release'],child['catalog_id'],child['scope_key'],child['language_key'],child['imported'],child['id'],json.dumps(keys))).fetchall()
+        members={row['unit_key']:row for row in SeasonRequests(db).selected_jobs(request,rows)}
+        if members.get(keys[0])!=child or len(members)!=len(keys):return []
+        for number,key in enumerate(keys,start):
+            unit=json.loads(members[key]['unit'])
+            if (unit.get('season'),unit.get('episode'))!=(season,number):return []
+        return [members[key] for key in keys]
+
+    @staticmethod
+    def receipt(db,child,request=None):
         # A pack baseline is not a client receipt. Only its exact expanded
         # parent can confirm completion; never borrow another covering pack.
         if child['client_id'] is not None or not child['imported']:return None
         data=json.loads(child['imported'])
-        if not isinstance(data,dict) or data.get('episodeRange'):return None
+        if not isinstance(data,dict):return None
+        if request is None:request=json.loads(child['unit']).get('_packRetry',{}).get('request')
+        if not SeasonPacks.range_members(db,child,request):return None
         owner=data.get('packOwner')
         if not isinstance(owner,dict) or type(owner.get('parentJob')) is not int:return None
         parent=db.execute("""SELECT p.* FROM acquisition_job p
@@ -163,9 +196,11 @@ class SeasonPacks:
         for path,group in groups.items():
             first=group[0]
             if recovery:
-                # Reconcile the complete manifest but never replay other files
-                # or restore a range on behalf of a single episode.
-                if len(group)!=1 or recovery['unit_key']!=f"s{first['season']:02}e{first['episode']:02}":continue
+                if recovery['unit_key']!=f"s{first['season']:02}e{first['episode']:02}":continue
+                retry=json.loads(recovery['unit'])['_packRetry']
+                expected=self.range_members(db,recovery,retry['request'])
+                if recovery['state']!='importing' or len(group)!=len(expected):
+                    raise JobChanged('The original episode range changed.')
             # Only reconcile() can establish this range-to-library mapping.
             verified_span=combined(path.stem) if len(group)>1 else None
             child_unit={k:v for k,v in unit.items() if k not in ('_pack','runtime','key','_packSeasons')}
@@ -183,7 +218,7 @@ class SeasonPacks:
                 if not child:raise ServiceError('A requested pack episode is no longer active.')
                 previous=json.loads(child['imported']) if child['imported'] else {}
                 if recovery:
-                    if (dict(child)!=dict(recovery) or child['state']!='importing' or previous.get('packOwner')!=owner
+                    if (child!=expected[len(children)] or previous.get('packOwner')!=owner
                             or not self.engine.missing_download(child)):
                         raise JobChanged('The episode or its original pack source changed.')
                 elif child['client_id'] is not None or (child['state'] not in ('queued','waiting','retrying') and not (child['state']=='available' and previous.get('packOwner')==owner)):
@@ -250,6 +285,8 @@ class SeasonPacks:
                 if verified and all(type(n) is int and n==numbers[0]+i for i,n in enumerate(numbers)):
                     range_metadata.update(absolute=numbers[0],absoluteEnd=numbers[-1])
                 else:range_metadata.update(absolute=None,absoluteEnd=None)
+                if recovery and range_metadata!=json.loads(recovery['imported'])['episodeRange']:
+                    raise JobChanged('The recorded episode range changed.')
                 carrier['unit']=json.dumps(dict(first_unit,**range_metadata))
             copied=self.engine.import_files(carrier,None,checked,local_source=path,publication_guard=publish,verified_pack_span=verified_span,
                                             **({'pack_target':json.loads(recovery['imported'])} if recovery else {}))
@@ -261,6 +298,11 @@ class SeasonPacks:
                 for child in children:
                     release_id=child['selected_release']
                     if recovery:
+                        if child['id']!=recovery['id']:
+                            # Keep the shared source stamp in sync after a hardlink,
+                            # without replaying releases or availability notifications.
+                            db.execute('UPDATE acquisition_job SET imported=? WHERE id=?',(json.dumps(imported),child['id']))
+                            continue
                         unit=json.loads(child['unit']);unit.pop('_packRetry')
                         db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),child['id']))
                     elif baseline:

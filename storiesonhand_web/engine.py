@@ -1090,7 +1090,7 @@ class Engine:
             ORDER BY j.id""",(request_id,)).fetchall()
         rows=SeasonRequests(db).selected_jobs(request_id,rows)
         return [row for row in rows if ((row['state']=='blocked' and row['client_id']) or self.missing_download(row))
-                and (row['client_id'] or SeasonPacks.receipt(db,row))]
+                and (row['client_id'] or SeasonPacks.receipt(db,row,request_id))]
 
     def retry_import(self,db,request_id,*,actor_id=None,expected_created=None):
         """Resume only verified completed client jobs; never enqueue a new copy."""
@@ -1134,7 +1134,7 @@ class Engine:
                     if not assessment.get('eligible',False):raise ValueError('The completed copy does not meet the current profile. Choose another version or restore the intended profile.')
                 receipt=job
                 if not job['client_id']:
-                    receipt=SeasonPacks.receipt(db,job)
+                    receipt=SeasonPacks.receipt(db,job,request_id)
                     if not receipt or not self.current_job(db,receipt,checked,states=('expanded',)):
                         raise ValueError('The original pack is no longer available for this episode.')
                     packs[job['id']]=receipt
@@ -1162,7 +1162,7 @@ class Engine:
                     item=self.item(db,current)
                     if job['id'] in packs:
                         parent=packs[job['id']]
-                        if (SeasonPacks.receipt(db,current)!=parent or not self.missing_download(current)
+                        if (SeasonPacks.receipt(db,current,request_id)!=parent or not self.missing_download(current)
                                 or not self.current_job(db,parent,item,states=('expanded',))):
                             raise ValueError('The original pack changed. Refresh before retrying import.')
                     if not actor_permitted(item) or not self.permitted(db,current,item,local_only=True):raise PermissionError('Content restrictions prevent this import.')

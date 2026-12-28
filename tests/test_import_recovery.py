@@ -63,7 +63,7 @@ class ImportRecoveryTests(unittest.TestCase):
         with patch.object(Services,'progress',self.progress):self.engine.poll(self.db,self.job())
         self.assertEqual(self.job()['state'],'blocked');self.assertEqual(self.job()['client_id'],'sabnzbd:fictional-completed')
 
-    def test_shared_pack_retry_only_restores_the_selected_missing_episode(self):
+    def shared_pack(self,combined=False):
         from storiesonhand_core.seasons import SeasonRequests
         db=self.db;lib=Library(db);jobs=self.jobs
         item=dict(kind='tv',provider='tmdb',providerId='765',title='Sampleton',ref='tmdb:tv:765',destination='TV Shows')
@@ -79,7 +79,9 @@ class ImportRecoveryTests(unittest.TestCase):
         jobs.update(pack,state='importing',selected_release=release,client_id='sabnzbd:pack')
         def row(jid):return db.execute('SELECT * FROM acquisition_job WHERE id=?',(jid,)).fetchone()
         folder=self.downloads/'pack';folder.mkdir()
-        for n in (1,2):(folder/f'Sampleton.S01E{n:02}.mp4').write_bytes(bytes([n])*1024)
+        if combined:(folder/'Sampleton.S01E01-E02.mp4').write_bytes(b'range'*1024)
+        else:
+            for n in (1,2):(folder/f'Sampleton.S01E{n:02}.mp4').write_bytes(bytes([n])*1024)
         engine=self.engine;source='/data/downloads/pack'
         def copy(job,_,item,**kw):
             path=kw['local_source'];target=self.library/path.name
@@ -87,8 +89,74 @@ class ImportRecoveryTests(unittest.TestCase):
                 with target.open('xb') as file:file.write(path.read_bytes())
             return [path.name]
         self.library.mkdir()
-        with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=copy) as publish:
+        with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=copy):
             SeasonPacks(engine).import_pack(db,row(pack),source,item)
+        return db,engine,ids,pack,release,full,partial,row,folder,source,copy
+
+    def test_range_recovery_needs_every_episode_but_only_one_slot(self):
+        db,engine,ids,pack,release,full,partial,row,folder,source,copy=self.shared_pack(combined=True)
+        target=self.library/json.loads(row(ids[0])['imported'])['files'][0]
+        target.unlink()
+        parent=dict(row(pack));baselines=[row(i)['selected_release'] for i in ids]
+        with patch.object(Services,'progress',return_value=dict(state='importing',path=source)) as progress:
+            self.assertFalse(engine.import_retry_jobs(db,partial))
+            self.assertEqual(engine.retry_import(db,partial),0)
+            progress.assert_not_called()
+            self.assertEqual([j['id'] for j in engine.import_retry_jobs(db,full)],ids[:1])
+            self.assertEqual(engine.retry_import(db,full),1)
+            self.assertEqual(engine.retry_import(db,full),0)
+            with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=copy) as publish:
+                Engine(self.config,self.catalog).poll(db,row(ids[0]))
+                self.assertEqual(publish.call_count,1)
+            self.assertEqual([call.args[:2] for call in progress.call_args_list],[('sabnzbd:pack',f'{pack}-{release}')]*2)
+        self.assertEqual(target.read_bytes(),(folder/target.name).read_bytes())
+        self.assertEqual(dict(row(pack)),parent)
+        self.assertEqual([row(i)['selected_release'] for i in ids],baselines)
+        self.assertEqual([row(i)['state'] for i in ids],['available','available'])
+        self.assertEqual(row(ids[0])['imported'],row(ids[1])['imported'])
+        self.assertFalse(engine.import_retry_jobs(db,full))
+
+    def test_range_retry_rejects_changed_follower_baseline_after_restart(self):
+        db,engine,ids,pack,_,full,_,row,_,source,copy=self.shared_pack(combined=True)
+        target=self.library/json.loads(row(ids[0])['imported'])['files'][0]
+        target.unlink()
+        with patch.object(Services,'progress',return_value=dict(state='importing',path=source)):
+            self.assertEqual(engine.retry_import(db,full),1)
+            with db:
+                replacement=self.jobs.record_release(ids[1],dict(provider='fixture',guid='replacement',title='Sampleton.S01E02.720p',protocol='usenet'))
+                self.jobs.update_in_transaction(ids[1],selected_release=replacement)
+            follower=dict(row(ids[1]));parent=dict(row(pack))
+            with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=copy) as publish:
+                Engine(self.config,self.catalog).poll(db,row(ids[0]))
+                publish.assert_not_called()
+            self.assertFalse(target.exists())
+            self.assertEqual(dict(row(ids[1])),follower)
+            self.assertEqual(dict(row(pack)),parent)
+            self.assertEqual(row(ids[0])['state'],'blocked')
+            self.assertFalse(engine.import_retry_jobs(db,full))
+
+    def test_range_rechecks_follower_monitoring_at_publication(self):
+        from storiesonhand_core.seasons import SeasonRequests
+        db,engine,ids,_,_,full,_,row,_,source,copy=self.shared_pack(combined=True)
+        target=self.library/json.loads(row(ids[0])['imported'])['files'][0]
+        target.unlink();follower=dict(row(ids[1]))
+        def exclude_before_copy(*args,**kwargs):
+            with db:SeasonRequests(db).unmonitor(full,1,2)
+            return copy(*args,**kwargs)
+        with patch.object(Services,'progress',return_value=dict(state='importing',path=source)):
+            self.assertEqual(engine.retry_import(db,full),1)
+            with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=exclude_before_copy) as publish:
+                engine.poll(db,row(ids[0]))
+                publish.assert_called_once()
+        self.assertFalse(target.exists())
+        self.assertEqual(row(ids[0])['state'],'blocked')
+        self.assertEqual(dict(row(ids[1])),follower)
+        self.assertFalse(engine.import_retry_jobs(db,full))
+
+    def test_shared_pack_retry_only_restores_the_selected_missing_episode(self):
+        db,engine,ids,pack,release,full,partial,row,folder,source,copy=self.shared_pack()
+        jobs=self.jobs
+        with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=copy) as publish:
             first,second=[self.library/json.loads(row(j)['imported'])['files'][0] for j in ids]
             first.unlink()
             self.assertFalse(engine.import_retry_jobs(db,partial))
