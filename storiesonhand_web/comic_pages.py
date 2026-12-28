@@ -5,7 +5,8 @@ from pathlib import Path,PurePosixPath
 from zipfile import ZipFile,ZIP_DEFLATED,ZIP_STORED
 import hashlib,json,re,math,time,threading
 from functools import wraps
-from PIL import Image,ImageStat,ImageChops
+from .raster import Image, codec
+from statistics import fmean, pstdev
 from defusedxml import ElementTree as SafeET
 from xml.etree import ElementTree as ET
 
@@ -33,11 +34,10 @@ def checkpoint(cancelled,deadline):
     if time.monotonic()>deadline or cancelled and cancelled():raise ValueError('Comic processing was canceled or exceeded its time limit')
 
 def rgb_page(image):
-    if 'A' in image.getbands() or 'transparency' in image.info:
-        rgba=image.convert('RGBA');background=Image.new('RGB',image.size,'white');background.paste(rgba,mask=rgba.getchannel('A'));rgba.close();return background
-    return image.convert('RGB')
+    return image.white_matte() if 'A' in image.getbands() else image.convert('RGB')
 
 @serialized
+@codec
 def jpeg_page(image):
     """Full resolution, no chroma downsampling; validate every lossy encode."""
     rgb=rgb_page(image)
@@ -46,8 +46,9 @@ def jpeg_page(image):
             buffer=BytesIO();rgb.save(buffer,format='JPEG',quality=quality,subsampling=0,optimize=True,progressive=True,icc_profile=image.info.get('icc_profile'))
             encoded=buffer.getvalue()
             with Image.open(BytesIO(encoded)) as result:
-                decoded=result.convert('RGB');histogram=ImageChops.difference(rgb,decoded).histogram();count=rgb.width*rgb.height*3
-                mse=sum((i%256)**2*n for i,n in enumerate(histogram))/count;mae=sum((i%256)*n for i,n in enumerate(histogram))/count
+                decoded=result.convert('RGB')
+                delta=(rgb.pixels-decoded.pixels).abs().cast('double')
+                mse=(delta*delta).avg();mae=delta.avg()
                 psnr=10*math.log10(255**2/max(mse,1e-12));digest=hashlib.sha256(decoded.tobytes()).hexdigest();decoded.close()
             if psnr>=MIN_PSNR and mae<=MAX_MEAN_ERROR:
                 return encoded,{'quality':quality,'psnrDb':round(psnr,4),'meanError':round(mae,6),'encodedSha256':hashlib.sha256(encoded).hexdigest(),'decodedSha256':digest}
@@ -67,16 +68,16 @@ def boundaries(image):
     if height<=width*1.9:return [0,height]
     # A narrow horizontal sample finds quiet gutters without decoding a second
     # full-size image. Never remove margins, overlap panels, or skip pixels.
-    sample=image.convert('L').resize((32,height));cuts=[0];target=round(width*1.45)
+    sample=image.convert('L').resize((32,height)).tobytes();cuts=[0];target=round(width*1.45)
     while height-cuts[-1]>width*1.9:
         top=cuts[-1];ideal=top+target;lo=top+round(width*1.1);hi=min(height-1,top+round(width*1.75))
         candidates=[]
         for y in range(lo,hi+1,4):
-            stat=ImageStat.Stat(sample.crop((0,y,32,min(height,y+3))))
-            if stat.stddev[0]<=5 and (stat.mean[0]>=245 or stat.mean[0]<=10):
-                candidates.append((abs(y-ideal)+stat.stddev[0]*width*.03,y))
+            strip=sample[y*32:(y+3)*32];stddev=pstdev(strip);mean=fmean(strip)
+            if stddev<=5 and (mean>=245 or mean<=10):
+                candidates.append((abs(y-ideal)+stddev*width*.03,y))
         cuts.append(min(candidates)[1] if candidates else ideal)
-    cuts.append(height);sample.close();return cuts
+    cuts.append(height);return cuts
 
 @serialized
 def paginate(source,destination,metadata=None,*,cancelled=None,max_seconds=120):

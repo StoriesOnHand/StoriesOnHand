@@ -5,7 +5,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import json,secrets,sqlite3,tempfile,unittest
 from unittest.mock import patch,Mock,MagicMock
-from PIL import Image
+from storiesonhand_web.raster import Image
 import test_web
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.library import Library,Principal

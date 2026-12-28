@@ -2,7 +2,7 @@
 from io import BytesIO
 from pathlib import PurePosixPath
 
-from PIL import Image
+from .raster import Image
 
 from . import book_reader, comic_pages
 

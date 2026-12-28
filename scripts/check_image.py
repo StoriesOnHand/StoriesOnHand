@@ -19,7 +19,7 @@ import tempfile
 
 def main():
     results = {name: False for name in (
-        'architectureMatches', 'pillowJpeg', 'fernetRoundtrip', 'ffprobe',
+        'architectureMatches', 'rasterJpeg', 'fernetRoundtrip', 'ffprobe',
         'temporaryBootstrap', 'backgroundDisabled', 'health', 'csrfRequired',
         'administratorLogin', 'downloadsInitiallyPaused', 'sourceOfferSafe',
     )}
@@ -34,14 +34,14 @@ def main():
         pass
 
     try:
-        from PIL import Image
+        from storiesonhand_web.raster import Image
         encoded = io.BytesIO()
         with Image.new('RGB', (24, 16), (225, 40, 25)) as generated:
             generated.save(encoded, format='JPEG', quality=85)
         encoded.seek(0)
         with Image.open(encoded) as decoded:
             decoded.load()
-            results['pillowJpeg'] = (
+            results['rasterJpeg'] = (
                 decoded.format == 'JPEG' and decoded.size == (24, 16)
                 and decoded.mode == 'RGB' and decoded.getpixel((0, 0))[0] > 200
             )

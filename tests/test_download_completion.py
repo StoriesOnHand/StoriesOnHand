@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import unittest
 
-from PIL import Image
+from storiesonhand_web.raster import Image
 from storiesonhand_core.acquisition import Jobs
 from storiesonhand_core.library import Library,Principal
 from storiesonhand_web.engine import Engine

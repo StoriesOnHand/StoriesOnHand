@@ -4,7 +4,7 @@ from io import BytesIO
 from zipfile import ZipFile
 from unittest.mock import patch
 import tempfile,unittest
-from PIL import Image
+from storiesonhand_web.raster import Image
 from storiesonhand_web.native_reading import NativeReading,Document,series_url,series_key
 from storiesonhand_web.native_chapters import NativeChapters
 from storiesonhand_web.services import ServiceError

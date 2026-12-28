@@ -4,14 +4,14 @@ PGS consists of timed palette, bitmap, composition and end segments as described
 by the Blu-ray HDMV format. The decoder below only handles documented simple
 cues. An unsupported layout is an error, never a guessed timestamp.
 """
-from io import BytesIO
+import math
 import re
 import struct
 import subprocess
 import tempfile
 import time
 
-from PIL import Image, ImageOps
+from .raster import codec, vips
 
 from .embedded_subtitles import INPUT,run_media
 from .services import ServiceError
@@ -59,15 +59,43 @@ def decode_bitmap(width,height,encoded,palette):
         pixels.extend(bytes([palette.get(color,255)])*run);column+=run
     if len(pixels)!=width*height or not (lines==height or (lines==height-1 and column==width)):
         raise ValueError('The PGS bitmap is incomplete.')
-    image=Image.frombytes('L',(width,height),bytes(pixels))
-    box=ImageOps.invert(image).getbbox()
-    if box is None:raise ValueError('The PGS bitmap contains no readable pixels.')
-    image=image.crop(box)
-    if image.height<50 and image.width<=2000:
-        image=image.resize((image.width*2,image.height*2),Image.Resampling.LANCZOS)
-    image=ImageOps.expand(image,border=12,fill=255)
-    with BytesIO() as png:
-        image.save(png,'PNG');return png.getvalue()
+    return cue_png(width, height, bytes(pixels))
+
+
+def double_axis(rows, length):
+    """2x Lanczos-3 at pixel centres, renormalized over available edge pixels."""
+    filters = []
+    for x in range(2 * length):
+        centre = x / 2 - .25
+        weights = []
+        for i in range(max(0, math.ceil(centre-3)), min(length, math.ceil(centre+3))):
+            t = math.pi * (i-centre)
+            weights.append((i, math.sin(t)*math.sin(t/3)*3/(t*t)))
+        total = sum(w for _, w in weights)
+        filters.append([(i, round(w/total * 2**22)) for i, w in weights])
+    for row in rows:
+        yield bytes(min(255, max(0, (sum(row[i]*w for i, w in taps) + 2**21) >> 22))
+                    for taps in filters)
+
+
+@codec
+def cue_png(width, height, pixels):
+    rows = [pixels[i:i+width] for i in range(0, len(pixels), width)]
+    bounds = [(y, width-len(row.lstrip(b'\xff')), len(row.rstrip(b'\xff')))
+              for y, row in enumerate(rows) if row.strip(b'\xff')]
+    if not bounds:
+        raise ValueError('The PGS bitmap contains no readable pixels.')
+    left = min(b[1] for b in bounds)
+    right = max(b[2] for b in bounds)
+    rows = [row[left:right] for row in rows[bounds[0][0]:bounds[-1][0]+1]]
+    if len(rows) < 50 and right-left <= 2000:
+        columns = zip(*double_axis(rows, right-left))
+        rows = list(map(bytes, zip(*double_axis(columns, len(rows)))))
+    w, h = len(rows[0])+24, len(rows)+24
+    border = b'\xff'*12
+    margin = b'\xff'*(12*w)
+    data = margin + b''.join(border+row+border for row in rows) + margin
+    return vips.Image.new_from_memory(data, w, h, 1, 'uchar').pngsave_buffer(keep=0)
 
 
 def images(data,start_ms,end_ms):

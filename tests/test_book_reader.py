@@ -10,7 +10,7 @@ import unittest
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from PIL import Image
+from storiesonhand_web.raster import Image
 
 from storiesonhand_web.app import create_app
 from storiesonhand_web import book_reader

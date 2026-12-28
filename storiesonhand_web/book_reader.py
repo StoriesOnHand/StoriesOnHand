@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 from zipfile import ZipFile, BadZipFile
 
-from PIL import Image
+from .raster import Image
 
 
 MAX_MEMBERS = 12000
@@ -402,4 +402,4 @@ def read_image(location, edition, identity):
         return out.getvalue()
 
 
-READ_ERRORS = (OSError, RuntimeError, KeyError, ValueError, ElementTree.ParseError, BadZipFile, NotImplementedError, Image.DecompressionBombError)
+READ_ERRORS = (OSError, RuntimeError, KeyError, ValueError, ElementTree.ParseError, BadZipFile, NotImplementedError)

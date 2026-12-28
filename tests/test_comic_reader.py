@@ -5,7 +5,7 @@ import sqlite3
 import unittest
 from zipfile import ZipFile
 
-from PIL import Image
+from storiesonhand_web.raster import Image
 
 import test_book_reader
 from storiesonhand_core.content_policy import ContentPolicies

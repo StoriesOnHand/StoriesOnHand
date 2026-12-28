@@ -38,8 +38,29 @@ jobs:
           python -B -m unittest discover -s tests -p test_video_evidence.py
       - name: Advisory synthetic tuple mapping (test-only branch)
         if: github.event_name == 'push' && github.ref == 'refs/heads/test-only-python-restore'
-        continue-on-error: true
         run: PYTHONPATH=. python -B tests/observe_transition.py
+  raster:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test-only-python-restore'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cold runtime build and offline native checks
+        run: |
+          docker build --no-cache --build-arg APP_REVISION="$GITHUB_SHA" -t raster:trial .
+          offline() { docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 raster:trial "$@"; }
+          offline python -m pip check
+          offline python -B scripts/check_raster.py
+          offline ffmpeg -version
+          offline tesseract --list-langs | grep -qx eng
+          offline python -B -m unittest discover -s tests -p test_raster.py -v
+          offline python -B -m unittest discover -s tests -p test_pgs_ocr.py -v
   verify:
     # Standard runners are free for public repositories. Skip private copies.
     if: github.event.repository.private == false
@@ -75,6 +96,12 @@ jobs:
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
           python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Raster and PGS contracts
+        run: |
+          python -m pip check
+          python -B scripts/check_raster.py
+          python -B -m unittest discover -s tests -p test_raster.py -v
+          python -B -m unittest discover -s tests -p test_pgs_ocr.py -v
       - name: Build and check video hub before application tests
         working-directory: ui
         run: |

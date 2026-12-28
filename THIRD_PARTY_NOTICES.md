@@ -1,5 +1,16 @@
 # Third-party notices
 
+## Raster processing (test branch)
+
+[pyvips 3.2.0](https://pypi.org/project/pyvips/3.2.0/) (MIT) uses CFFI and
+[pyvips-binary 8.18.8](https://pypi.org/project/pyvips-binary/8.18.8/)
+(LGPL-3.0-or-later, including separately licensed components). See the installed
+wheel notices and [upstream build recipes](https://github.com/kleisauke/libvips-packaging).
+The Linux CPython 3.13 runtime uses the manylinux 2.28 ABI3 wheels on x86_64
+and aarch64. No system libvips installation or runtime download is intended.
+The trial does not authorize redistribution; verify corresponding source and
+component notices before any release.
+
 ## Signed-in video hub
 
 The React client adapts the owner-supplied Stories on Hand video hub from

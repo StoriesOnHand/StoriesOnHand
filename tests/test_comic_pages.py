@@ -1,7 +1,7 @@
 from pathlib import Path
 from io import BytesIO
 from zipfile import ZipFile
-from PIL import Image,ImageDraw
+from storiesonhand_web.raster import Image
 import json,tempfile,unittest,hashlib
 from unittest.mock import Mock
 from storiesonhand_web.comic_pages import boundaries,paginate,verify,compact,MARKER
@@ -33,8 +33,7 @@ class ComicPagesTests(unittest.TestCase):
 
     def test_tall_strip_becomes_contiguous_portrait_pages_at_quiet_gutters(self):
         with Image.new('RGB',(100,1000),'white') as image:
-            d=ImageDraw.Draw(image)
-            for y in range(0,1000,145):d.rectangle((0,y,99,min(y+125,999)),fill=(y%255,55,150))
+            for y in range(0,1000,145):image.rectangle((0,y,99,min(y+125,999)),fill=(y%255,55,150))
             cuts=boundaries(image);self.assertEqual(cuts[0],0);self.assertEqual(cuts[-1],1000)
             self.assertTrue(all(0<b-a<=190 for a,b in zip(cuts,cuts[1:])))
             self.assertTrue(all(image.getpixel((30,y))==(255,255,255) for y in cuts[1:-1]))

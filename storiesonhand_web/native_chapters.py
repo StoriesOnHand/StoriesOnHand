@@ -6,7 +6,7 @@ from zipfile import ZipFile,ZIP_STORED
 from xml.etree import ElementTree
 from defusedxml import ElementTree as SafeET
 import json,re,threading,time,uuid
-from PIL import Image
+from .raster import Image
 from storiesonhand_core.acquisition import Jobs,now
 from .comic_pages import jpeg_page,dimensions,MAX_TOTAL_PIXELS
 from .native_reading import NativeReading,SOURCES

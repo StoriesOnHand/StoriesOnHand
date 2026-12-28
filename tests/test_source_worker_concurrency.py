@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 import copy,json,threading,time
 
-from PIL import Image
+from storiesonhand_web.raster import Image
 from test_administration import AdministrationFixture
 from test_public_imports import epub
 from test_native_reading import TITLE,SERIES,CHAPTER

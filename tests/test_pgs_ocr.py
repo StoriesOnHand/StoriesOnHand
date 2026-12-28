@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw, ImageFont
+from storiesonhand_web.raster import Image
 from storiesonhand_web.pgs_ocr import decode_bitmap,export,images,recognize
 
 
@@ -17,12 +17,25 @@ def segment(kind,pts,value=b''):
 
 
 def sample():
-    canvas=Image.new('1',(390,52),0)
-    ImageDraw.Draw(canvas).text((10,7),'STORY TEST',font=ImageFont.load_default(size=32),fill=1)
+    # Independently drawn glyphs, no installed fonts or renderer required.
+    glyphs = {
+        'S': (15,16,16,14,1,1,30), 'T': (31,4,4,4,4,4,4),
+        'O': (14,17,17,17,17,17,14), 'R': (30,17,17,30,20,18,17),
+        'Y': (17,17,10,4,4,4,4), 'E': (31,16,16,30,16,16,31),
+        ' ': (0,)*7,
+    }
+    width, height = 390, 52
+    pixels = bytearray(width * height)
+    for index, letter in enumerate('STORY TEST'):
+        for y, row in enumerate(glyphs[letter]):
+            for x in range(5):
+                if row & (16 >> x):
+                    for dy in range(5):
+                        offset = (7 + y*5 + dy)*width + 10 + index*30 + x*5
+                        pixels[offset:offset+5] = b'\x01'*5
     encoded=bytearray()
-    pixels=list(canvas.get_flattened_data())
-    for start in range(0,len(pixels),canvas.width):
-        values=pixels[start:start+canvas.width]
+    for start in range(0,len(pixels),width):
+        values=pixels[start:start+width]
         col=0
         while col<len(values):
             if values[col]:
@@ -37,12 +50,21 @@ def sample():
     composition=fixed+struct.pack('>HBBBB',1,128,0,0,1)+struct.pack('>HBBHH',1,0,0,10,10)
     cleared=fixed+struct.pack('>HBBBB',2,0,0,0,0)
     palette=bytes([0,0,0,0,128,128,0,1,255,128,128,255])
-    image=struct.pack('>HBB',1,0,0xC0)+(len(encoded)+4).to_bytes(3,'big')+struct.pack('>HH',*canvas.size)+encoded
+    image=struct.pack('>HBB',1,0,0xC0)+(len(encoded)+4).to_bytes(3,'big')+struct.pack('>HH',width,height)+encoded
     return (segment(0x16,1000,composition)+segment(0x14,1000,palette)+segment(0x15,1000,image)+
             segment(0x80,1000)+segment(0x16,2200,cleared)+segment(0x80,2200))
 
 
 class PgsTests(unittest.TestCase):
+    def test_multiple_events_keep_distinct_intervals(self):
+        first = sample()
+        from storiesonhand_web.pgs_ocr import segment_iterator
+        second = b''.join(segment(kind, stamp+2000, bytes(data))
+                          for stamp, kind, data in segment_iterator(first))
+        cues = images(first + second, 0, 5000)
+        self.assertEqual([(a, b) for a, b, _ in cues], [(1000, 2200), (3000, 4200)])
+        self.assertEqual(decode_bitmap(*cues[0][2]), decode_bitmap(*cues[1][2]))
+
     def test_exact_times_and_bitmap_and_truncated_stream(self):
         raw=sample()
         start,end,bitmap=images(raw,1200,2000)[0]
@@ -67,7 +89,21 @@ class PgsTests(unittest.TestCase):
             with video.open('rb') as stream,patch('storiesonhand_web.pgs_ocr.recognize',return_value='STORY TEST'):
                 srt=export(stream,1,0,4,'eng')
             self.assertIn(b'00:00:01,000 --> 00:00:02,200',srt)
+            with video.open('rb') as stream:
+                actual = export(stream,1,0,4,'eng')
+            self.assertIn(b'00:00:01,000 --> 00:00:02,200',actual)
+            self.assertIn(b'STORY TEST',actual.upper())
             self.assertEqual(video.read_bytes(),original)
+
+    def test_unsupported_layout_and_ocr_failure(self):
+        from storiesonhand_web.services import ServiceError
+        data = bytearray(sample())
+        data[13+10] = 2
+        with self.assertRaises(ValueError):
+            images(bytes(data),0,4000)
+        with patch('storiesonhand_web.pgs_ocr.subprocess.run',side_effect=OSError):
+            with self.assertRaises(ServiceError):
+                recognize(b'', 'eng', 9)
 
     @unittest.skipUnless(shutil.which('tesseract'),'Tesseract required for local OCR')
     def test_real_tesseract_recognizes_synthetic_pgs_text(self):
