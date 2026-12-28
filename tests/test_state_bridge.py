@@ -83,7 +83,8 @@ def fixture(root, proofs=None):
                session_secret=secrets.token_hex(32), disable_background=True,
                owner=dict(username='owner', password_hash=generate_password_hash(secrets.token_urlsafe())),
                engine=dict(test_library=str(root.parent/'fictional-library')))
-    (root/'settings.json').write_text(json.dumps(cfg))
+    # The offline bundle names the container mount, never a host fixture path.
+    (root/'settings.json').write_text(json.dumps(dict(cfg,data_dir='/data')))
     create_app(cfg)
     sentinel = {'tmdb_key':secrets.token_hex(16)}
     (root/'connections.enc').write_bytes(ConnectionSettings(cfg, root).cipher.encrypt(json.dumps(sentinel).encode()))

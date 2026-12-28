@@ -168,7 +168,7 @@ def check_dir(root,kind):
     from .connections import ConnectionSettings
     from .instance_settings import InstanceSettings
     cfg = json.loads((root/'settings.json').read_bytes())
-    require(cfg.get('data_dir','/data') in ('/data',str(root)) or cfg.get('disable_background') is True)
+    require(cfg.get('data_dir','/data') == '/data')
     cfg['data_dir'] = str(root)
     ConnectionSettings(cfg,root)
     InstanceSettings(cfg)
