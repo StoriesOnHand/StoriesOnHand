@@ -63,6 +63,67 @@ class ImportRecoveryTests(unittest.TestCase):
         with patch.object(Services,'progress',self.progress):self.engine.poll(self.db,self.job())
         self.assertEqual(self.job()['state'],'blocked');self.assertEqual(self.job()['client_id'],'sabnzbd:fictional-completed')
 
+    def test_shared_pack_retry_only_restores_the_selected_missing_episode(self):
+        from storiesonhand_core.seasons import SeasonRequests
+        db=self.db;lib=Library(db);jobs=self.jobs
+        item=dict(kind='tv',provider='tmdb',providerId='765',title='Sampleton',ref='tmdb:tv:765',destination='TV Shows')
+        cid=lib.catalog(kind='tv',provider='tmdb',provider_id='765',title=item['title'],metadata=item)
+        full=lib.request(Principal(1,True,True),cid);partial=lib.request(Principal(self.member,True),cid)
+        episodes=[dict(key=f's01e{n:02}',season=1,episode=n) for n in (1,2)]
+        for request_id in (full,partial):
+            ids=[jobs.enqueue(request_id,cid,unit.copy()) for unit in episodes]
+            pack=jobs.enqueue(request_id,cid,dict(key='season-pack:1',season=1,_pack=episodes))
+        with db:SeasonRequests(db).unmonitor(partial,1,1)
+        jobs.releases(pack,[dict(provider='fixture',guid='pack',title='Sampleton.S01.720p.WEB-DL',protocol='usenet',size=2000000)])
+        release=db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(pack,)).fetchone()[0]
+        jobs.update(pack,state='importing',selected_release=release,client_id='sabnzbd:pack')
+        def row(jid):return db.execute('SELECT * FROM acquisition_job WHERE id=?',(jid,)).fetchone()
+        folder=self.downloads/'pack';folder.mkdir()
+        for n in (1,2):(folder/f'Sampleton.S01E{n:02}.mp4').write_bytes(bytes([n])*1024)
+        engine=self.engine;source='/data/downloads/pack'
+        def copy(job,_,item,**kw):
+            path=kw['local_source'];target=self.library/path.name
+            with kw['publication_guard']():
+                with target.open('xb') as file:file.write(path.read_bytes())
+            return [path.name]
+        self.library.mkdir()
+        with patch.object(Engine,'validate_file'),patch.object(Engine,'import_files',side_effect=copy) as publish:
+            SeasonPacks(engine).import_pack(db,row(pack),source,item)
+            first,second=[self.library/json.loads(row(j)['imported'])['files'][0] for j in ids]
+            first.unlink()
+            self.assertFalse(engine.import_retry_jobs(db,partial))
+            second.unlink();publish.reset_mock()
+            self.assertEqual([j['id'] for j in engine.import_retry_jobs(db,partial)],ids[1:])
+            before=dict(row(ids[0]));receipt=dict(row(pack))
+            with patch.object(Services,'progress',return_value=dict(state='importing',path=source)) as progress:
+                self.assertEqual(engine.retry_import(db,partial),1)
+                self.assertEqual(engine.retry_import(db,partial),0)
+                Engine(self.config,self.catalog).poll(db,row(ids[1]))
+                self.assertEqual([call.args[:2] for call in progress.call_args_list],[('sabnzbd:pack',f'{pack}-{release}')]*2)
+            self.assertEqual(publish.call_count,1)
+            self.assertEqual(dict(row(pack)),receipt);self.assertEqual(dict(row(ids[0])),before)
+            self.assertFalse(first.exists());self.assertEqual(second.read_bytes(),(folder/second.name).read_bytes())
+            self.assertEqual(row(ids[1])['state'],'available');self.assertIsNone(row(ids[1])['client_id'])
+            self.assertFalse(engine.import_retry_jobs(db,partial))
+            second.unlink();publish.reset_mock()
+            with patch.object(Services,'progress',return_value=dict(state='importing',path=source)):
+                self.assertEqual(engine.retry_import(db,partial),1)
+                with db:db.execute('DELETE FROM job_subscription WHERE job_id=? AND request_id=?',(ids[1],partial))
+                Engine(self.config,self.catalog).poll(db,row(ids[1]))
+                publish.assert_not_called();self.assertFalse(second.exists())
+                self.assertEqual(row(ids[1])['state'],'blocked')
+                jobs.update(self.job_id,state='available')  # Release the unrelated fixture's worker slot.
+                self.assertEqual(engine.retry_import(db,full),2)
+                jobs.update(pack,client_id='sabnzbd:changed')
+                Engine(self.config,self.catalog).poll(db,row(ids[1]))
+                publish.assert_not_called();self.assertFalse(second.exists())
+                self.assertEqual(row(ids[1])['state'],'blocked')
+                jobs.update(pack,client_id='sabnzbd:pack')
+                (folder/first.name).write_bytes(b'changed')
+                Engine(self.config,self.catalog).poll(db,row(ids[0]))
+                publish.assert_not_called();self.assertFalse(first.exists())
+                self.assertEqual(row(ids[0])['state'],'blocked')
+
     def test_restored_mount_retries_shared_completed_copy_without_search_or_submission(self):
         self.block_import();self.library.mkdir()
         with patch.object(Services,'progress',self.progress),patch.object(Services,'search') as search,patch.object(Services,'submit') as submit,patch('storiesonhand_web.engine.shutil.disk_usage') as disk:

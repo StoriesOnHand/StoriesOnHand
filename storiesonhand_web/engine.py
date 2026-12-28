@@ -1079,15 +1079,18 @@ class Engine:
                 and bool(data['files']) and not video_import_present(self.config,job['imported']))
 
     def import_retry_jobs(self,db,request_id):
+        from .season_packs import SeasonPacks
         rows=db.execute("""SELECT j.* FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
             JOIN catalog c ON c.id=j.catalog_id
             WHERE s.request_id=? AND j.detached=0 AND (j.state='blocked' OR
                 (j.state='available' AND c.kind IN ('tv','anime','movie') AND j.unit_key NOT LIKE 'season-pack:%'))
             AND (j.client_id LIKE 'sabnzbd:%' OR j.client_id LIKE 'qbittorrent:%'
-                OR j.client_id LIKE 'qbittorrent-shared:%' OR j.client_id LIKE 'suwayomi:%')
+                OR j.client_id LIKE 'qbittorrent-shared:%' OR j.client_id LIKE 'suwayomi:%'
+                OR (j.client_id IS NULL AND c.kind IN ('tv','anime') AND j.imported LIKE '%"packOwner"%'))
             ORDER BY j.id""",(request_id,)).fetchall()
         rows=SeasonRequests(db).selected_jobs(request_id,rows)
-        return [row for row in rows if row['state']=='blocked' or self.missing_download(row)]
+        return [row for row in rows if ((row['state']=='blocked' and row['client_id']) or self.missing_download(row))
+                and (row['client_id'] or SeasonPacks.receipt(db,row))]
 
     def retry_import(self,db,request_id,*,actor_id=None,expected_created=None):
         """Resume only verified completed client jobs; never enqueue a new copy."""
@@ -1116,7 +1119,8 @@ class Engine:
             active=db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]
             if pending and active>=2:raise ValueError('Two downloads or imports are already active. Retry import when a slot is free.')
             selected=pending[:max(0,2-active)]
-            reviewed_profiles={}
+            from .season_packs import SeasonPacks
+            reviewed_profiles={};packs={}
             for job in selected:
                 item=self.item(db,job)
                 if not actor_permitted(item) or not self.permitted(db,job,item):raise PermissionError('Content restrictions prevent this import.')
@@ -1128,7 +1132,13 @@ class Engine:
                     if not source:raise ValueError('The original selected copy needs administrator review.')
                     assessment=assess(json.loads(source[0]),checked,json.loads(job['unit']))
                     if not assessment.get('eligible',False):raise ValueError('The completed copy does not meet the current profile. Choose another version or restore the intended profile.')
-                try:progress=self.download_progress(db, job)
+                receipt=job
+                if not job['client_id']:
+                    receipt=SeasonPacks.receipt(db,job)
+                    if not receipt or not self.current_job(db,receipt,checked,states=('expanded',)):
+                        raise ValueError('The original pack is no longer available for this episode.')
+                    packs[job['id']]=receipt
+                try:progress=self.download_progress(db,receipt)
                 except Exception:raise ValueError('The completed download could not be confirmed. Check the client before retrying import.') from None
                 if progress.get('state')!='importing' or not progress.get('path'):
                     raise ValueError('The client has not confirmed a completed download. Check it before retrying import.')
@@ -1150,10 +1160,21 @@ class Engine:
                             or current['selected_release']!=job['selected_release'] or current['unit']!=job['unit']):
                         raise ValueError('The request changed. Refresh before retrying import.')
                     item=self.item(db,current)
+                    if job['id'] in packs:
+                        parent=packs[job['id']]
+                        if (SeasonPacks.receipt(db,current)!=parent or not self.missing_download(current)
+                                or not self.current_job(db,parent,item,states=('expanded',))):
+                            raise ValueError('The original pack changed. Refresh before retrying import.')
                     if not actor_permitted(item) or not self.permitted(db,current,item,local_only=True):raise PermissionError('Content restrictions prevent this import.')
                     if reviewed_profiles[job['id']] and self.profile_signature(db,item)!=reviewed_profiles[job['id']]:raise ValueError('The profile changed while checking this import. Retry with the current settings.')
                 for job in selected:
-                    unit=json.loads(job['unit']);unit['_retryImport']=True
+                    unit=json.loads(job['unit'])
+                    if job['id'] in packs:
+                        parent=packs[job['id']]
+                        unit['_packRetry']={'receipt':hashlib.sha256(parent['client_id'].encode()).hexdigest(),
+                                            'profile':reviewed_profiles[job['id']], 'request':request_id,
+                                            'created':db.execute('SELECT created_at FROM request WHERE id=?',(request_id,)).fetchone()[0]}
+                    else:unit['_retryImport']=True
                     if unit.get('_profileAtSubmission'):unit['_profileAtSubmission']=reviewed_profiles[job['id']]
                     db.execute("UPDATE acquisition_job SET state='importing',unit=?,progress=100,message=?,updated=? WHERE id=?",
                         (json.dumps(unit),'Retrying validation and import of the completed download. Existing files are kept.',now(),job['id']))
@@ -1174,10 +1195,41 @@ class Engine:
         release = json.loads(row[0])
         return self.services.progress(identity, f"{job['id']}-{selected}", release.get('infoHash'))
 
+    def recover_pack_episode(self,db,job,retry):
+        from .season_packs import SeasonPacks
+        try:
+            item=self.with_profile(db,self.item(db,job))
+            parent=SeasonPacks.receipt(db,job)
+            if (not parent or not SeasonPacks.still_requested(db,job)
+                    or not self.missing_download(job) or retry['profile']!=item['_profileSignature']
+                    or hashlib.sha256(parent['client_id'].encode()).hexdigest()!=retry['receipt']
+                    or not self.current_job(db,parent,item,states=('expanded',))
+                    or not self.current_job(db,job,item,states=('importing',))):
+                raise JobChanged('Pack recovery is no longer current.')
+            progress=self.download_progress(db,parent)
+            if progress.get('state')!='importing' or not progress.get('path'):
+                raise JobChanged('The completed pack could not be confirmed.')
+            SeasonPacks(self).import_pack(db,parent,progress['path'],item,recovery=job)
+        except Exception as error:
+            # This child never owns the download. Do not stop it, search for
+            # another release, or leave a failed recovery in the worker loop.
+            with db:
+                if not db.in_transaction:db.execute('BEGIN IMMEDIATE')
+                current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
+                if current==job:
+                    if not isinstance(error,JobChanged):
+                        self.events.record('import.failed',error,action='import',job_id=job['id'],db=db)
+                    unit=json.loads(job['unit']);unit.pop('_packRetry')
+                    db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
+                    Jobs(db).update_in_transaction(job['id'],state='blocked',message='Pack recovery needs review. Existing files were kept.')
+
     def poll(self,db,job):
         if self.video_operation_busy(db,job['catalog_id']):return
         if (job['client_id'] or '').startswith(('public:','native-chapter:')):return
-        jobs=Jobs(db);retry_import=bool(json.loads(job['unit']).get('_retryImport'))
+        unit=json.loads(job['unit'])
+        if unit.get('_packRetry') and job['client_id'] is None:
+            return self.recover_pack_episode(db,job,unit['_packRetry'])
+        jobs=Jobs(db);retry_import=bool(unit.get('_retryImport'))
         try:
             if not self.permitted(db,job,self.item(db,job),allow_blocked=not retry_import):
                 try:self.services.stop_owned(job['client_id'])
@@ -1334,7 +1386,7 @@ class Engine:
             if prefix and not series_prefix_matches(prefix, item):
                 raise InvalidDownload('The filename identifies a different series or premiere year. The source was kept.')
 
-    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None):
+    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None,pack_target=None):
         # Every source path must resolve inside its approved mount.
         from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
         mapping_signature=fingerprint(self.config)
@@ -1420,6 +1472,11 @@ class Engine:
         destination=delivery.destination(item,dict(job),**({'preview':True} if reviewing else {}))
         targets={file:destination/delivery.filename(file,item,dict(job),video_source=video_source,
                                                    **({'reviewed':True} if reviewing else {})) for file in files}
+        if pack_target is not None:
+            recorded=pack_target
+            if (recorded.get('root')!=('library' if delivery.enabled else 'test')
+                    or recorded.get('files')!=[str(target.relative_to(delivery.root)) for target in targets.values()]):
+                raise JobChanged('The original episode destination changed.')
         if audio_records:
             from storiesonhand_core.audiobook_order import tagged_order,path_sequence,agrees_with_tags
             ordered_files=sorted(files)

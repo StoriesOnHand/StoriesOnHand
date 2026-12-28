@@ -88,9 +88,40 @@ class SeasonPacks:
             if any(self.engine.existing_path(p).is_file() for p in self.engine.config.get('existing_inventory',{}).get(key,[])):return False
         return True
 
-    def import_pack(self,db,job,source,item):
+    @staticmethod
+    def still_requested(db,child):
+        from storiesonhand_core.request_policy import allowed
+        from storiesonhand_core.seasons import SeasonRequests
+        retry=json.loads(child['unit'])['_packRetry']
+        request=retry['request']
+        return (db.execute("""SELECT 1 FROM job_subscription s JOIN request r ON r.id=s.request_id
+                WHERE s.job_id=? AND r.id=? AND r.created_at=?""",(child['id'],request,retry['created'])).fetchone()
+                and allowed(db,request) and SeasonRequests(db).selected_jobs(request,[child]))
+
+    @staticmethod
+    def receipt(db,child):
+        # A pack baseline is not a client receipt. Only its exact expanded
+        # parent can confirm completion; never borrow another covering pack.
+        if child['client_id'] is not None or not child['imported']:return None
+        data=json.loads(child['imported'])
+        if not isinstance(data,dict) or data.get('episodeRange'):return None
+        owner=data.get('packOwner')
+        if not isinstance(owner,dict) or type(owner.get('parentJob')) is not int:return None
+        parent=db.execute("""SELECT p.* FROM acquisition_job p
+            JOIN acquisition_release r ON r.job_id=p.id AND r.id=p.selected_release
+            WHERE p.id=? AND p.catalog_id=? AND p.scope_key=? AND p.language_key=?
+            AND p.unit_key LIKE 'season-pack:%' AND p.state='expanded' AND p.detached=0
+            AND (p.client_id GLOB 'sabnzbd:?*' OR p.client_id GLOB 'qbittorrent:?*'
+                OR p.client_id GLOB 'qbittorrent-shared:?*')""",
+            (owner['parentJob'],child['catalog_id'],child['scope_key'],child['language_key'])).fetchone()
+        if (parent and parent['selected_release']==owner.get('release')
+                and hashlib.sha256(parent['unit'].encode()).hexdigest()==owner.get('manifest')):
+            return parent
+
+    def import_pack(self,db,job,source,item,*,recovery=None):
         from .engine import JobChanged
-        if job['state']!='importing' or not self.engine.current_job(db,job,item,states=('importing',),require_enabled=False):
+        states=('expanded',) if recovery else ('importing',)
+        if job['state'] not in states or not self.engine.current_job(db,job,item,states=states,require_enabled=bool(recovery)):
             raise JobChanged('This pack is no longer reserved for import.')
         from .download_paths import resolve,job_client,fingerprint
         signature=fingerprint(self.engine.config)
@@ -131,6 +162,10 @@ class SeasonPacks:
         from storiesonhand_core.episode_identity import RANGE,combined
         for path,group in groups.items():
             first=group[0]
+            if recovery:
+                # Reconcile the complete manifest but never replay other files
+                # or restore a range on behalf of a single episode.
+                if len(group)!=1 or recovery['unit_key']!=f"s{first['season']:02}e{first['episode']:02}":continue
             # Only reconcile() can establish this range-to-library mapping.
             verified_span=combined(path.stem) if len(group)>1 else None
             child_unit={k:v for k,v in unit.items() if k not in ('_pack','runtime','key','_packSeasons')}
@@ -147,7 +182,11 @@ class SeasonPacks:
                     (job['catalog_id'],job['language_key'],job['scope_key'],key)).fetchone()
                 if not child:raise ServiceError('A requested pack episode is no longer active.')
                 previous=json.loads(child['imported']) if child['imported'] else {}
-                if child['client_id'] is not None or (child['state'] not in ('queued','waiting','retrying') and not (child['state']=='available' and previous.get('packOwner')==owner)):
+                if recovery:
+                    if (dict(child)!=dict(recovery) or child['state']!='importing' or previous.get('packOwner')!=owner
+                            or not self.engine.missing_download(child)):
+                        raise JobChanged('The episode or its original pack source changed.')
+                elif child['client_id'] is not None or (child['state'] not in ('queued','waiting','retrying') and not (child['state']=='available' and previous.get('packOwner')==owner)):
                     raise JobChanged('An episode is reserved elsewhere or already has an unrelated copy. Pack sources were kept.')
                 children.append(child)
             checked=dict(item);baseline=None
@@ -171,6 +210,7 @@ class SeasonPacks:
             self.engine.check_series_file(path, checked)
             self.engine.validate_file(path,item['kind'],checked)
             prepared.append((path,children,child_unit,checked,baseline,owner,verified_span))
+        if recovery and len(prepared)!=1:raise JobChanged('The pack no longer identifies one matching episode.')
         for path,children,child_unit,checked,baseline,owner,verified_span in prepared:
             # Hardlink publication legitimately changes ctime and link count. Device, inode,
             # file size and modification time must remain fixed even across that operation.
@@ -180,7 +220,9 @@ class SeasonPacks:
             expected_source=stable_source()
             @contextmanager
             def publish():
-                with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):
+                with self.engine.publication_guard(db,job,item,states=states,require_enabled=bool(recovery)):
+                    if recovery and (self.receipt(db,recovery)!=job or not self.still_requested(db,recovery)):
+                        raise JobChanged('The pack receipt or request changed.')
                     if fingerprint(self.engine.config)!=signature:raise JobChanged('Download path settings changed. Review the completed pack before importing.')
                     if stable_source()!=expected_source:raise JobChanged('A pack source changed before publication.')
                     for child in children:
@@ -189,6 +231,11 @@ class SeasonPacks:
                     yield
             if source_identity(path,folder)!=owner['source']:raise JobChanged('A pack source changed after validation.')
             carrier=dict(children[0])
+            if recovery:
+                # Initial delivery precedes creation of the episode baseline.
+                # Its new release ID must not redirect the retry to another path.
+                carrier['selected_release']=None
+
             range_metadata={}
             if len(children)>1:
                 # The on-disk file covers the range; each persistent child keeps its individual identity.
@@ -204,7 +251,8 @@ class SeasonPacks:
                     range_metadata.update(absolute=numbers[0],absoluteEnd=numbers[-1])
                 else:range_metadata.update(absolute=None,absoluteEnd=None)
                 carrier['unit']=json.dumps(dict(first_unit,**range_metadata))
-            copied=self.engine.import_files(carrier,None,checked,local_source=path,publication_guard=publish,verified_pack_span=verified_span)
+            copied=self.engine.import_files(carrier,None,checked,local_source=path,publication_guard=publish,verified_pack_span=verified_span,
+                                            **({'pack_target':json.loads(recovery['imported'])} if recovery else {}))
             owner=dict(owner,source=source_identity(path,folder))
             imported={'existing':False,'root':'library' if delivery.enabled else 'test','files':copied,'packOwner':owner}
             if range_metadata:imported['episodeRange']=range_metadata
@@ -212,11 +260,15 @@ class SeasonPacks:
                 # Keep all episode credits and baseline release links in the same transaction.
                 for child in children:
                     release_id=child['selected_release']
-                    if baseline:
+                    if recovery:
+                        unit=json.loads(child['unit']);unit.pop('_packRetry')
+                        db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),child['id']))
+                    elif baseline:
                         child_release=dict(baseline,guid=baseline['guid']+':episode:'+str(json.loads(child['unit'])['episode']))
                         release_id=jobs.record_release(child['id'],child_release)
                     jobs.update_in_transaction(child['id'],state='available',progress=100,imported=json.dumps(imported),
                                                selected_release=release_id,message='Ready from a verified season pack.')
+        if recovery:return
         with self.engine.publication_guard(db,job,item,states=('importing',),require_enabled=False):
             from storiesonhand_core.release_management import record
             jobs.update_in_transaction(job['id'],state='expanded',progress=100,message='Season pack imported. All verified episodes are ready.')
