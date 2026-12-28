@@ -16,3 +16,4 @@ secrets/
 *.p12
 *.pfx
 dist/
+/storiesonhand_web/static/hub/

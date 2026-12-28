@@ -414,7 +414,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if request.endpoint=='offline_audiobooks':
             response.headers['Content-Security-Policy']+="; media-src 'self' blob:"
         cover_response=bool(re.fullmatch(r'/api/catalog/\d+/cover',request.path) and response.status_code in (200,304))
-        response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') else 'no-cache'
+        response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') or response.cache_control.no_store else 'no-cache'
         if cover_response:response.vary.add('Cookie')
         return response
 
@@ -504,10 +504,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/instance')
     @app.get('/calendar')
     @app.get('/wanted')
+    @app.get('/releases')
     @app.get('/backups')
     @app.get('/lists')
     @app.get('/library-tools')
     def index(legacy=None):
+        if request.path.rstrip('/') in ('', '/login', '/search', '/discover', '/library', '/watchlist', '/requests',
+                                        '/calendar', '/wanted', '/releases', '/issues', '/settings') and load_user():
+            response = app.send_static_file('hub/index.html')
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         return app.send_static_file('index.html')
 
     @app.get('/offline-audiobooks/')
@@ -554,7 +560,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if 'csrf' not in session:
             session['csrf'] = secrets.token_urlsafe(24)
         return jsonify(user={'id':user['id'],'name':user['display_name'],'username':user['username'],'admin':bool(user['is_admin']),
-                            'capabilities':capabilities(db(),account())}
+                            'canRequest':bool(user['can_request']), 'capabilities':capabilities(db(),account())}
                        if user else None, providers=media.enabled(),csrf=session['csrf'],testing=False,downloadsEnabled=downloads_enabled(),
                        setupRequired=bool(user and user['is_admin'] and onboarding_required(db(),config)),sharedLibrary=config.get('engine',{}).get('import_mode')=='shared-library',readingLibraries=public_readers(config) if user else [],nativeReadingSources=config.get('native_reading_sources',[]) if user else [],contentPolicy=g.content_policies.get(user['id']) if user else None,visibleMediaKinds=MediaTypes(db()).get() if user else None,instance=instance_settings.public())
 
@@ -2181,7 +2187,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @authenticated
     def get_preferences():
         preferences=LanguagePreferences(db());identity=account().id
-        return jsonify(**preferences.settings(identity),requestLanguage=preferences.policy(identity),languages=LANGUAGES)
+        settings = preferences.settings(identity)
+        settings.setdefault('interfaceMode', 'pro')
+        return jsonify(**settings,requestLanguage=preferences.policy(identity),languages=LANGUAGES)
 
     @app.get('/api/media-types')
     @authenticated
@@ -2211,7 +2219,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             raise ValueError('Choose a supported discovery language.')
         preferences=LanguagePreferences(db());identity=account().id;settings=preferences.settings(identity)
         settings.update({key:body[key] for key in ('recommendationsEnabled','hideRequested')})
-        for key in ('preferredLanguage','foreignAudio','discoveryRegion','discoveryLanguage'):
+        if 'interfaceMode' in body and body['interfaceMode'] not in ('simple', 'pro'):
+            return jsonify(message='Choose Simple or Pro.'), 400
+        for key in ('preferredLanguage','foreignAudio','discoveryRegion','discoveryLanguage','interfaceMode'):
             if key in body:settings[key]=body[key]
         preferences.save(identity,settings)
         return jsonify(ok=True,message='Your preferences have been saved.')

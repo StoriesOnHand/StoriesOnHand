@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Signed-in video hub
+
+The React client adapts the owner-supplied Stories on Hand video hub from
+[the public project](https://github.com/StoriesOnHand/StoriesOnHand/tree/a0d2054d75d223b969edcc9bac31fb3203f6bac2/ui)
+for the original Python service. Its runtime, icons, CSS and bundled fonts
+are covered by the [included notices](licenses/Video-Hub.txt).
+
 Stories on Hand is an independent project. The following notices apply to reused
 material; the original reference application trees are not included or required.
 

@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readRoute, routePath, pageRows } from '../src/navigation.ts';
+
+const route = path => readRoute(new URL(path, 'http://localhost'));
+test('page links, settings, search and detail survive browser history and reload', () => {
+  for (const link of ['/', '/search?q=Two+Titles&kind=movie', '/library?kind=tv', '/settings?tab=quality', '/requests', '/calendar', '/discover?title=42', '/issues?report=55']) {
+    const original = route(link);
+    assert.deepEqual(route(routePath(original)),original);
+  }
+  assert.equal(route('/discover?title=42').selected,'42');
+  assert.equal(route('/settings?tab=quality').tab,'quality');
+  assert.equal(route('/search?q=Two+Titles').term,'Two Titles');
+  assert.equal(route('/discover?title=-3').selected,undefined);
+  assert.equal(route('/library?kind=book').kind,'all');
+  assert.equal(route('/unknown').view,'discover');
+});
+
+test('multi-kind Discover continues each stream separately and refreshes visible records', () => {
+  const movie = {kind:'movie',catalogId:41,requestedGlobally:false};
+  const series = {kind:'tv',catalogId:35};
+  const refreshed = {...movie,requestedGlobally:true};
+  const first = pageRows([], [{items:[movie],hasMore:true},{items:[series],hasMore:false}]);
+  const next = pageRows(first.items,[{items:[refreshed],hasMore:false}]);
+  assert.equal(first.hasMore,true);
+  assert.equal(next.hasMore,false);
+  assert.deepEqual(next.items,[refreshed,series]);
+});

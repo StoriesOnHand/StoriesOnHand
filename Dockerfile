@@ -1,3 +1,10 @@
+FROM node:24-bookworm-slim AS hub
+WORKDIR /src/ui
+COPY ui/package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY ui ./
+RUN npm run lint && npm test && npm run build
+
 FROM python:3.13-slim@sha256:2d44738ebf4ce5f63b9d9ea871e9c7cfdc0426f7b0c97cac915fd88ded1d86bb
 ARG APP_VERSION=0.7.0-beta.6
 ARG APP_REVISION=unknown
@@ -13,6 +20,8 @@ COPY requirements.txt requirements-server.txt ./
 RUN pip install --no-cache-dir -r requirements-server.txt
 COPY storiesonhand_core ./storiesonhand_core
 COPY storiesonhand_web ./storiesonhand_web
+COPY ui ./ui
+COPY --from=hub /src/storiesonhand_web/static/hub ./storiesonhand_web/static/hub
 COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md /app/legal/
 COPY licenses ./licenses
 COPY Dockerfile compose.yaml compose.starter.yaml compose.build.yaml compose.public.example.yaml compose.libraries.example.yaml .env.example .dockerignore README.md LICENSE NOTICE.md THIRD_PARTY_NOTICES.md DISCLAIMER.md AI_DISCLOSURE.md SECURITY.md CONTRIBUTING.md PUBLIC_RELEASE.md REPLACEMENT_REVIEW.md DEVELOPMENT_STATUS.md source-provenance.json ./

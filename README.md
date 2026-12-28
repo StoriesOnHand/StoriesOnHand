@@ -1,5 +1,17 @@
 # Stories on Hand
 
+> **Python UI development branch.** This is the original 0.7.0-beta.6 Python
+> server with a signed-in video hub for movies, TV and anime. The older
+> installation and feature guide below describes the base release, not a
+> published image of this branch. Do not point a test build at existing data.
+
+For a source build, use Node 24 and run `npm ci --ignore-scripts`,
+`npm run lint`, `npm test` and `npm run build` from `ui/` before starting
+Python or running `python -m unittest discover -s tests` at repository root.
+The Dockerfile builds the client automatically. Authentication uses the existing
+session and CSRF checks. Transfers reflect loaded requests, not a separate
+downloader console. Advanced setup remains on the Python administration pages.
+
 ![Stories on Hand](docs/images/stories-wordmark.png)
 
 **Your reading and watching, together.**

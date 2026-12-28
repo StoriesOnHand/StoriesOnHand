@@ -179,6 +179,10 @@ function updatesPage(main) {
 }
 
 function showApp() {
+  if (!state.demo && /^\/(?:login|search|discover|library|watchlist|requests|calendar|wanted|releases|issues|settings)?\/?$/.test(location.pathname)) {
+    location.replace(location.pathname.startsWith('/login') ? '/discover' : location.href);
+    return;
+  }
   state.authEpoch++;
   setTimeout(notificationBadge,0);
   document.body.classList.toggle('is-demo',!!state.demo);

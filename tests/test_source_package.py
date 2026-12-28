@@ -23,7 +23,12 @@ class SourcePackageTests(unittest.TestCase):
                                  'storiesonhand_web/data/TRaSH-MIT.txt'):
                     self.assertEqual(archive.extractfile('storiesonhand/'+relative).read(),
                                      (ROOT/relative).read_bytes())
-                self.assertFalse(any('/components/' in name for name in names))
+                self.assertEqual({name for name in names if '/components/' in name},
+                                 {'storiesonhand/'+path.relative_to(ROOT).as_posix()
+                                  for path in (ROOT/'ui/src/components').glob('*.tsx')})
+                for relative in ('ui/package-lock.json', 'ui/src/components/AppShell.tsx', 'licenses/Video-Hub.txt'):
+                    self.assertEqual(archive.extractfile('storiesonhand/'+relative).read(), (ROOT/relative).read_bytes())
+                self.assertFalse(any('/node_modules/' in name for name in names))
                 self.assertFalse(any(Path(name).name in ('settings.json', 'connections.enc') for name in names))
 
     def test_image_copies_required_notices_and_licenses_before_packaging(self):
