@@ -32,6 +32,8 @@ export type MediaStatus =
   | 'requestable';
 
 export interface Episode {
+  page: number;
+  canMonitor: boolean;
   id: string;
   season: number;
   number: number;

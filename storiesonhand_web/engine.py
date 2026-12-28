@@ -1086,6 +1086,7 @@ class Engine:
             AND (j.client_id LIKE 'sabnzbd:%' OR j.client_id LIKE 'qbittorrent:%'
                 OR j.client_id LIKE 'qbittorrent-shared:%' OR j.client_id LIKE 'suwayomi:%')
             ORDER BY j.id""",(request_id,)).fetchall()
+        rows=SeasonRequests(db).selected_jobs(request_id,rows)
         return [row for row in rows if row['state']=='blocked' or self.missing_download(row)]
 
     def retry_import(self,db,request_id,*,actor_id=None,expected_created=None):
@@ -1142,7 +1143,8 @@ class Engine:
                 for job in selected:
                     current=db.execute('''SELECT j.* FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
                         JOIN request r ON r.id=s.request_id WHERE j.id=? AND s.request_id=?''',(job['id'],request_id)).fetchone()
-                    if (not current or current['detached'] or current['state']!=job['state'] or current['client_id']!=job['client_id']
+                    if (not current or current['detached'] or not SeasonRequests(db).selected_jobs(request_id,[current])
+                            or current['state']!=job['state'] or current['client_id']!=job['client_id']
                             or current['imported']!=job['imported']
                             or (current['state']=='available' and not self.missing_download(current))
                             or current['selected_release']!=job['selected_release'] or current['unit']!=job['unit']):

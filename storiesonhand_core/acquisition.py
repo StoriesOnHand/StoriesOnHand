@@ -365,7 +365,8 @@ class Jobs:
         return transfers
 
     def summary(self,request_id,*,import_present=None):
-        rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key,j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
+        rows=self.db.execute("SELECT j.state,j.progress,j.message,j.unit_key,j.imported,CASE WHEN j.unit_key<>'title' THEN j.unit END AS unit FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id WHERE s.request_id=? AND j.detached=0 AND j.state<>'expanded' AND j.unit_key NOT LIKE 'season-pack:%' ORDER BY j.id",(request_id,)).fetchall()
+        rows=SeasonRequests(self.db).selected_jobs(request_id,rows)
         if not rows:return {'state':'saved','progress':0,'message':'Saved before downloads were enabled. Use Start request to begin.','total':0,'ready':0}
         if import_present:
             rows=[dict(row,state='missing',progress=0,message='Imported video no longer found. Check the library.')

@@ -110,6 +110,14 @@ class SeasonRequests:
                 ON CONFLICT(request_id) DO UPDATE SET revision=excluded.revision""",
                 (request_id,fingerprint(policy),request_id))
 
+    def selected_jobs(self,request_id,rows):
+        # Retained files stay subscribed for history, not for personal retries.
+        if not rows or all(row['unit_key']=='title' for row in rows):
+            return rows
+        scope=self.get(request_id)
+        if not scope:return rows
+        return [row for row in rows if row['unit_key']=='title' or includes_unit(scope,json.loads(row['unit']))]
+
     def unmonitor(self,request_id,season,number):
         policy=self.get(request_id)
         if not includes(policy,season,number):return

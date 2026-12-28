@@ -114,6 +114,26 @@ class SeasonScopeTests(unittest.TestCase):
         self.select(self.a,[1])
         self.assertTrue(includes(self.scope.get(self.a),1,1))
 
+    def test_retained_episode_is_not_a_missing_request_for_an_excluded_viewer(self):
+        self.select(self.a,[1]);self.select(self.b,[1])
+        for number in (1,2):
+            unit=dict(key=f's01e{number:02}',season=1,episode=number)
+            job=self.jobs.enqueue(self.a,self.catalog,unit)
+            self.jobs.enqueue(self.b,self.catalog,unit)
+            self.jobs.releases(job,[dict(provider='fixture',guid=str(number),title='Example',protocol='usenet')])
+            release=self.db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(job,)).fetchone()[0]
+            self.jobs.update(job,state='available',selected_release=release,client_id=f'sabnzbd:{job}',
+                             imported=json.dumps({'files':[f'{number}.mp4']}))
+        with self.db:self.scope.unmonitor(self.a,1,1)
+        def pending(owner):
+            return [row['unit_key'] for row in self.engine.import_retry_jobs(self.db,owner)]
+        def summary(owner):
+            return self.jobs.summary(owner,import_present=lambda encoded:False)['total']
+        self.assertEqual((pending(self.a),summary(self.a)),(['s01e02'],1))
+        self.assertEqual((pending(self.b),summary(self.b)),(['s01e01','s01e02'],2))
+        self.select(self.a,[1])
+        self.assertEqual(pending(self.a),pending(self.b))
+
     def test_restart_resumes_scope_change_before_worker_checks_the_series(self):
         self.select(self.a,[1])
         first=self.jobs.enqueue(self.a,self.catalog)

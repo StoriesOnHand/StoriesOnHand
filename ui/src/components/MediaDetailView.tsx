@@ -56,7 +56,8 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
       if (controller.signal.aborted) return;
       const entries = rows(data.items).filter(e=>e.season===season && validId(e.number)).map(e=>({
         id:`${season}:${e.number}`,season,number:e.number,title:text(e.name),airDate:text(e.airDate),
-        downloaded:e.inLibrary===true,monitored:data.canMonitor===true && e.requestedByYou===true,
+        page, canMonitor:data.canMonitor===true && typeof e.requestedByYou==='boolean',
+        downloaded:e.inLibrary===true,monitored:e.requestedByYou===true,
         quality:e.inLibrary ? 'Downloaded' : e.requestedByYou ? 'Requested' : 'Not in library',
       }));
       setEpisodes(entries); setMore(data.hasMore===true); setMessage(entries.length ? '' : 'No listed episodes.');
@@ -228,14 +229,15 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
-                    disabled={!ep.monitored}
+                    disabled={!ep.canMonitor}
                     onClick={() => onToggleEpisodeMonitor(item.id, ep)}
-                    className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
+                    className={`size-11 grid place-items-center rounded-lg border transition-colors shrink-0 ${
                       ep.monitored
                         ? 'bg-primary/15 border-primary/35 text-primary'
                         : 'glass-well text-on-surface-variant/60 hover:text-on-surface'
                     }`}
-                    title={ep.monitored ? 'Unmonitor episode' : 'Not monitored'}
+                    title={!ep.canMonitor ? 'Monitoring unavailable' : ep.monitored ? 'Unmonitor episode' : 'Request episode'}
+                    aria-label={`${!ep.canMonitor ? 'Monitoring unavailable for' : ep.monitored ? 'Unmonitor' : 'Request'} S${ep.season}E${ep.number}`}
                   >
                     {ep.monitored ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                   </button>

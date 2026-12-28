@@ -165,7 +165,15 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     if (item?.canMonitor) void change(`admin/titles/${id}/monitor`,{policy:item.monitored?'none':'all',monitorNew:item.monitored?'none':'all'},'Monitoring updated.');
   };
   const handleToggleEpisodeMonitor = (id:string,episode:import('./types/glassarr').Episode) => {
-    if (data?.selectedMedia?.id===id && episode.monitored && confirm(`Stop monitoring S${episode.season}E${episode.number}?`)) void change(`catalog/${id}/episodes/unmonitor`,{season:episode.season,episode:episode.number},'Monitoring stopped.');
+    if (data?.selectedMedia?.id!==id || !episode.canMonitor) return;
+    const {season,number,page} = episode;
+    if (episode.monitored) {
+      if (confirm(`Stop monitoring S${season}E${number}?`)) {
+        void change(`catalog/${id}/episodes/unmonitor`,{season,episode:number,page},'Monitoring stopped.');
+      }
+    } else if (confirm(`Request S${season}E${number} for your account?`)) {
+      void change('requests',{catalogId:Number(id),seasonSelection:{seasons:[],episodeSelection:{season,page,numbers:[number]}}},'Episode requested.');
+    }
   };
   const decide = (id:string,decision:string) => {
     if (data?.requests.some(r=>r.id===id && r.status==='pending' && r.canManage)) void change(`admin/requests/${id}/decision`,{decision},'Request updated.');
