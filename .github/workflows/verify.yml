@@ -62,7 +62,25 @@ jobs:
         run: |
           docker build --no-cache --build-arg APP_REVISION="$GITHUB_SHA" -t raster:trial .
           offline() { docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 raster:trial "$@"; }
-          offline python -m pip check
+          docker image inspect --format '{{.Id}}' raster:trial | tee "$RUNNER_TEMP/runtime.id"
+          docker build --target installer -t raster:installer .
+          mkdir "$RUNNER_TEMP/checker"
+          docker run --network none --rm -v "$RUNNER_TEMP/checker:/checker" raster:installer bash -ec '
+            grep setuptools /usr/local/lib/python3.13/site-packages/pip/_vendor/vendor.txt
+            cp -r /usr/local/lib/python3.13/site-packages/pip /checker/'
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 -v "$RUNNER_TEMP/checker:/checker:ro" -e PYTHONPATH=/checker raster:trial python -m pip check
+          offline python -c 'import importlib.util as u; assert not any(u.find_spec(n) for n in ("pip", "setuptools", "ensurepip"))'
+          offline bash -ec '
+            cd /opt/runtime
+            sha256sum -c manifest.sha256 --quiet
+            sha256sum -c media.txt
+            cat media.txt upgrades.txt sources.txt locations.txt manifest.sha256 python.txt ffmpeg.txt tesseract.txt
+            python -c "import json; [print(\"Wheel\", p[\"download_info\"][\"url\"], p[\"download_info\"][\"archive_info\"][\"hash\"]) for p in json.load(open(\"python.json\"))[\"install\"]]"
+            cat packages.tsv candidates.txt
+            ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=10 -f lavfi -i sine -t 1 -c:v libx264 -c:a aac /tmp/test.mp4
+            test "$(ffprobe -v error -select_streams v -show_entries stream=codec_name -of csv=p=0 /tmp/test.mp4)" = h264
+            ffmpeg -v error -xerror -i /tmp/test.mp4 -f null -'
+          offline python -B -m unittest discover -s tests -p test_video_hub.py
           offline python -B scripts/check_raster.py
           offline ffmpeg -version
           offline tesseract --list-langs | grep -qx eng

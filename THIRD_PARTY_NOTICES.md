@@ -59,5 +59,14 @@ Import fingerprints and the guide snapshot revision are retained in
 account databases and personal media are excluded.
 
 [NOTICE.md](NOTICE.md) also covers fonts, publisher artwork, public metadata and
-other attribution. No affiliation or endorsement by these projects is implied.
+other attribution. The Linux image includes Debian FFmpeg, Tesseract and dependencies. See
+`/opt/runtime/` for installed binary/source versions, dependency edges, copied
+copyright notices (also see `/usr/share/common-licenses`), build configuration,
+FFmpeg and Tesseract sources under `media/`, and Python installation records.
+`locations.txt` is a build-time Debian source index, **not** a source offer.
+Before distribution, preserve and provide corresponding sources and build
+materials for the full applicable set alongside each image, verify bundled
+components and Python/UI notices, and review codec rights in target jurisdictions.
+
+No affiliation or endorsement by these projects is implied.
 Stories on Hand does not distribute Sonarr, Radarr or Prowlarr program source.

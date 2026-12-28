@@ -19,6 +19,7 @@ from collections import Counter
 from pathlib import Path
 report = json.loads(Path('report.json').read_bytes())
 print('Image', report['Metadata']['ImageID'], report['Metadata']['OS'])
+assert report['Metadata']['ImageID'] == Path('runtime.id').read_text().strip()
 packages = set()
 counts = Counter()
 for row in report['Results']:
@@ -27,6 +28,8 @@ for row in report['Results']:
     if row.get('Vulnerabilities'):
         print('Target', row['Target'])
     for v in row.get('Vulnerabilities', []):
+        if row['Type'] != 'debian':
+            print('Location', v.get('PkgPath'), v.get('PkgID'))
         print('FINDING', row['Type'], v['PkgName'], v['InstalledVersion'], v['VulnerabilityID'], v['Severity'], v.get('FixedVersion', '-'))
         counts[v['Severity']] += 1
 print('Debian packages', len(packages), 'findings', dict(counts))
