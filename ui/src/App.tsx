@@ -16,6 +16,7 @@ import { WantedView } from './components/WantedView';
 import { CalendarView } from './components/CalendarView';
 import { ReleasesView } from './components/ReleasesView';
 import { IssuesView } from './components/IssuesView';
+import {EpisodeOrder} from './components/EpisodeOrder';
 import {Removal,Setup} from './components/Setup';
 import { SettingsView } from './components/SettingsView';
 import { ToastContainer } from './components/Toast';
@@ -332,6 +333,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         )}
 
         {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&['tv','anime'].includes(selectedMedia.kind)&&<EpisodeOrder key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id}/>}
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
