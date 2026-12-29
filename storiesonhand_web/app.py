@@ -419,7 +419,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='Not found'),404
         if request.endpoint=='static':
             name=request.view_args['filename']
-            if '..' in name.split('/') or not (name.startswith('hub/') or name in ('providers/plex.svg','providers/emby.svg','providers/jellyfin.svg') or name in ('video-login.html','video-login.css','video-login.js')):
+            if '..' in name.split('/') or not (name.startswith('hub/') or name in ('providers/plex.svg','providers/emby.svg','providers/jellyfin.svg') or name in ('stories-icon.png','video-login.html','video-login.css','video-login.js')):
                 return jsonify(message='Not found'),404
         if request.args.get('kind','').casefold() in {'book','audiobook','manga','manhwa','comic','webtoon'}:
             return jsonify(message='Not found'),404
@@ -850,6 +850,19 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='Choose a media type.'), 400
         if kind not in MediaTypes(db()).get():return jsonify(items=[],personalized=False,hidden=True,hasMore=False,total=0,page=1,message='This media type is hidden by the administrator.')
         principal=account();connection=db()
+        if video_only and kind in ('movie','tv','anime') and isinstance(catalogs,Catalog) and (request.args.get('quick')=='1' or not catalogs.tmdb_key):
+            from .keyless import SHELVES,discover as fast_discover
+            shelf=request.args.get('shelf','')
+            if shelf and shelf not in SHELVES:raise ValueError('Unknown category.')
+            page=int(request.args.get('page',1));size=int(request.args.get('per_page',24))
+            if not 1<=page<=20 or not 12<=size<=60:raise ValueError('Choose a valid page.')
+            remote_page=page if catalogs.tmdb_key else 1
+            pool=catalogs.cached(('quick',kind,shelf,bool(catalogs.tmdb_key),remote_page),lambda:fast_discover(catalogs,kind,shelf,remote_page),ttl=1800)
+            visible=filter_content(pool)
+            if catalogs.tmdb_key:
+                return jsonify(items=remember(visible),personalized=False,hasMore=bool(pool) and page<20,page=page,total=len(visible))
+            offset=(page-1)*size
+            return jsonify(items=remember(visible[offset:offset+size]),personalized=False,hasMore=offset+size<len(visible),page=page,total=len(visible))
         history=[json.loads(row[0]) for row in connection.execute('''SELECT c.metadata FROM catalog c JOIN request r
                   ON r.catalog_id=c.id WHERE r.owner_id=? ORDER BY r.id''',(principal.id,))]
         # Legacy histories are linked only by verified provider/server/account IDs.
@@ -1830,7 +1843,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return jsonify(testing=False, sharedLibrary=shared,downloadsEnabled=downloads_enabled(),engineConfigured=bool(config.get('engine',{}).get('configured')),
                        testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
                        serviceLinks=service_links(),
-                       catalogs={'movies': bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
+                       catalogs={'movies': video_only or bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
                        searchConnector={'name':'Built-in indexers','configured':any(x['enabled'] for x in config['_direct'])} if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
@@ -2347,6 +2360,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             raise ValueError('Choose a supported discovery language.')
         preferences=LanguagePreferences(db());identity=account().id;settings=preferences.settings(identity)
         settings.update({key:body[key] for key in ('recommendationsEnabled','hideRequested')})
+        if 'videoShelves' in body:
+            from .keyless import SHELVES
+            value=body['videoShelves']
+            if not isinstance(value,str) or len(value)>256 or value and not set(value.split(','))<=SHELVES:raise ValueError('Choose valid categories.')
+            settings['videoShelves']=value
         if 'interfaceMode' in body and body['interfaceMode'] not in ('simple', 'pro'):
             return jsonify(message='Choose Simple or Pro.'), 400
         for key in ('preferredLanguage','foreignAudio','discoveryRegion','discoveryLanguage','interfaceMode'):

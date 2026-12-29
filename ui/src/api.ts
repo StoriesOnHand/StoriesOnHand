@@ -106,15 +106,19 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     }
     return {items,hasMore:last.hasMore === true,total:last.total};
   }
+  const now=new Date();
+  const month=String(now.getMonth()+1).padStart(2,'0');
+  const monthStart=now.getFullYear()+'-'+month+'-01';
+  const days=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
   const empty = {items:[] as Row[],hasMore:false,total:undefined};
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail] = await Promise.all([
-    section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty),
-    section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty),
-    section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty),
-    section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty),
-    allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty) : empty,
-    allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty) : empty,
-    view === 'discover' || view === 'calendar' ? section('Calendar',get(`calendar?days=${view === 'calendar' ? 30 : 7}&filter=tracked`),{}) : {},
+    ['library', 'detail'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
+    ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
+    ['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view) ? section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
+    ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
+    ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',depth),empty) : empty,
+    ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',depth),empty) : empty,
+    view === 'calendar' ? section('Calendar',get(`calendar?start=${monthStart}&days=${days}`),{}) : {},
     [] as Row[],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
   ]);
@@ -129,7 +133,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     if (term) items = await search(term,kind,signal);
     else {
       const selected = enabled.filter((k:MediaKind)=>kind === 'all' || kind === k);
-      const feeds = await Promise.all(selected.map(k => section(`Discover (${k})`,pages(`discover?kind=${k}&per_page=24`,depth),empty)));
+      const feeds = await Promise.all(selected.map(k => section(`Discover (${k})`,pages(`discover?kind=${k}&per_page=24&quick=1&shelf=${encodeURIComponent(route.shelf||"")}`,depth),empty)));
       const combined = pageRows([],feeds);
       items = combined.items;
       hasMore = combined.hasMore && depth < 20;
@@ -141,8 +145,8 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const selectedMedia = media.find(i=>i.id===route.selected);
   const candidates = requests.filter(r=> !['pending','declined','ready','waiting'].includes(r.status) && (view!=='detail' || r.mediaId===route.selected));
   const emptyResults = {releases:[],searchJobs:[]};
-  const {releases,searchJobs} = user.admin && ['detail','releases','discover'].includes(view) ? await section('Releases',
-    releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
+  const {releases,searchJobs} = user.admin && ['detail','releases'].includes(view) ? await section('Releases',
+    releaseResults(candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
   return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
     transfers:transferQueue(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
     libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};

@@ -2,7 +2,7 @@ import {Admin} from './Admin';
 import React, { useMemo, useState } from 'react';
 import { Check, CheckCircle2, Database, FolderOpen, Search, Server, SlidersHorizontal, Sparkles, Users, X } from 'lucide-react';
 import type { InterfaceMode, SettingsTab } from '../types/glassarr';
-import { text, type Row } from '../hub';
+import { shelves, chosenShelves, text, type Row } from '../hub';
 
 interface SettingsViewProps {
   csrf:string;
@@ -14,7 +14,7 @@ interface SettingsViewProps {
   loading: boolean;
   saving: boolean;
   savedVisible: boolean;
-  save: (patch: Partial<{ interfaceMode: InterfaceMode; hideRequested: boolean; recommendationsEnabled: boolean; discoveryRegion: string }>) => void;
+  save: (patch: Partial<{ videoShelves:string; interfaceMode: InterfaceMode; hideRequested: boolean; recommendationsEnabled: boolean; discoveryRegion: string }>) => void;
   onSignOut: () => void;
 }
 
@@ -162,6 +162,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div className="lg:col-span-5 space-y-5">
             <GlassCard className="space-y-3">
+              <h2 className="font-display font-semibold text-base">Discover categories</h2>
+              <p className="text-sm text-on-surface-variant">Choose the shortcuts on your own Discover page.</p>
+              <fieldset disabled={saving} className="grid grid-cols-2 gap-3">{Object.entries(shelves).map(([id,label])=>{
+                const selected=chosenShelves(preferences);
+                return <label key={id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(id)} onChange={e=>save({videoShelves:(e.target.checked?[...selected,id]:selected.filter(k=>k!==id)).join(',')})}/>{label}</label>
+              })}</fieldset>
               <h2 className="font-display font-semibold text-base">Discovery</h2>
               <fieldset className="divide-y divide-white/[0.06]" disabled={saving}>
                 <ToggleRow label="Recommendations" description="Personalize discovery with your activity."

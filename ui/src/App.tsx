@@ -3,7 +3,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
-import { issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { calendarEvents, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { LocalSubtitles } from './components/LocalSubtitles';
 import { AppShell } from './components/AppShell';
 import { CommandPalette } from './components/CommandPalette';
 import { DiscoverView } from './components/DiscoverView';
@@ -54,6 +55,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const activeSettingsTab = user.admin ? route.tab : 'general';
   const [depth,setDepth] = useState(1);
   const [selectedJob,setSelectedJob] = useState(0);
+  const [week,weekChanged]=useState<ReturnType<typeof calendarEvents>>([]);
   const [revision,setRevision] = useState(0);
   const [snapshot,setSnapshot] = useState<{key:string;data:Data}>();
   const [loading,setLoading] = useState(true);
@@ -111,6 +113,14 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     return ()=>controller.abort();
   },[session,route,depth,revision,key,selectedJob]);
 
+  useEffect(()=>{
+    if(activeView!=='discover'||!data||term)return;
+    const ctrl=new AbortController();
+    const timer=window.setTimeout(()=>{api('calendar?days=7',ctrl.signal).then(r=>{
+      if(!ctrl.signal.aborted)weekChanged(calendarEvents(rows(r.items)).filter(e=>visible(session).includes(e.kind)));
+    }).catch(()=>{if(!ctrl.signal.aborted)weekChanged([])});},800);
+    return ()=>{window.clearTimeout(timer);ctrl.abort()};
+  },[activeView,session,!!data,term]);
   const navigate = (next:Route) => {
     history.replaceState({...history.state,depth},'',location.href);
     history.pushState({fromHub:true,depth:1},'',routePath(next));
@@ -118,7 +128,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     document.querySelector('main')?.scrollTo(0,0); window.scrollTo(0,0);
   };
   const handleNavigate = (view:AppView,opts?:{kind?:Filter;settingsTab?:SettingsTab}) => navigate({view,kind:opts?.kind ?? 'all',tab:opts?.settingsTab ?? 'general',term:''});
-  const setKindFilter = (kind:Filter) => navigate({...route,kind});
+  const setKindFilter = (kind:Filter) => navigate({...route,kind,shelf:undefined});
   const handleSelectMedia = (id:string) => {
     if (validId(Number(id))) navigate({view:'detail',kind:kindFilter,selected:id,term:'',tab:'general'});
   };
@@ -248,6 +258,10 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
+        {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="flex flex-wrap gap-2 mb-5">
+          {['',...chosenShelves(preferences)].map(k=><button key={k} className={actionStyle+(k===(route.shelf||'')?' bg-primary/20 text-primary':'')} aria-pressed={k===(route.shelf||'')} onClick={()=>navigate({view:'discover',tab:'general',term:'',kind:k==='asian-movies'?'movie':k==='asian-tv'||k==='k-drama'?'tv':'all',shelf:k||undefined})}>{shelves[k]||'Browse all'}</button>)}
+          <button className={actionStyle} onClick={()=>handleNavigate('calendar')}>Release calendar</button>
+        </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
         {!data && loading && <p role="status" className="text-sm text-on-surface-variant">Loading…</p>}
@@ -266,7 +280,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
             releases={user.admin?state.releases:[]}
             transfers={state.transfers}
             requests={state.requests}
-            calendar={state.calendar}
+            calendar={week}
             kindFilter={kindFilter}
             interfaceMode={state.interfaceMode}
             enabledKinds={state.enabledKinds}
@@ -307,6 +321,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           />
         )}
 
+        {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
             requests={state.requests}
