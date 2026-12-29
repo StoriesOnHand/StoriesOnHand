@@ -66,14 +66,18 @@ export function Removal({id,csrf,refresh}:{id:string;csrf:string;refresh:()=>voi
 }
 
 export function Recycle({act,busy}:{act:(path:string,body:Row)=>Promise<Row>;busy:boolean}){
+ const [storage,access]=useState<Row>();
  const [data,set]=useState<Row>(),[days,change]=useState(''),[remove,toggle]=useState(false),[offset,page]=useState(0),[err,say]=useState(''),[tick,update]=useState(0);
  useEffect(()=>{
   const c=new AbortController();
-  Promise.all([api('admin/library/recycle-bin?offset='+offset,c.signal),api('admin/removal-default',c.signal)]).then(([v,d])=>{if(!c.signal.aborted){set(v);change(String(v.retentionDays));toggle(d.removeRequests);say('')}}).catch(e=>{if(!c.signal.aborted)say(e.message)});
+  Promise.all([api('admin/library/recycle-bin?offset='+offset,c.signal),api('admin/removal-default',c.signal),api('admin/library/setup',c.signal)]).then(([v,d,s])=>{if(!c.signal.aborted){access(s);set(v);change(String(v.retentionDays));toggle(d.removeRequests);say('')}}).catch(e=>{if(!c.signal.aborted)say(e.message)});
   return ()=>c.abort()
  },[offset,tick]);
  const reload=()=>update(x=>x+1);
- return <article><h2>Recycle bin</h2><p role="alert">{err}</p>
+ return <article>{storage?.mode==='isolated'&&<><h2>Library access</h2>
+ <p>Imports currently stay in a test folder. Mount a writable media directory at /library to use your shared library.</p>
+ <button disabled={busy} onClick={async()=>{if(confirm('Allow imports into your writable library folders? Existing files will stay in place.')){await act('video-storage',{allowLibraryWrites:true});reload()}}}>Enable shared imports</button></>}
+ <h2>Recycle bin</h2><p role="alert">{err}</p>
  <button onClick={reload}>Refresh</button>
  {data&&<fieldset disabled={busy}>
  <label>Keep removed files for 1–30 days<input type="number" min="1" max="30" value={days} onChange={e=>change(e.target.value)}/></label>

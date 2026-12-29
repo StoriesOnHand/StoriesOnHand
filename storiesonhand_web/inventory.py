@@ -404,7 +404,7 @@ class LibraryInventory:
   return result
 
  def start(self):
-  if self.started or self.config.get('disable_background') or not self.config.get('library_inventory',{}).get('enabled'):return
+  if self.started or (self.config.get('disable_background') and not self.config.get('_video_worker')) or not self.config.get('library_inventory',{}).get('enabled'):return
   self.started=True
   def run():
    while True:

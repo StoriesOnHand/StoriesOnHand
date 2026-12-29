@@ -158,6 +158,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     with closing(sqlite3.connect(database)) as check:
         if config.get('disable_background') and Jobs(check).enabled() and check.execute("SELECT 1 FROM engine_setting WHERE key='new-video-only'").fetchone():
             config['_video_worker']=True
+    if config.get('_video_worker'):inventory.start()
     directory=UserDirectory(config)
     directory.start()
     if not video_only:
@@ -1989,6 +1990,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 db().execute("INSERT OR IGNORE INTO engine_setting(key,value) VALUES('new-video-only','true')")
                 db().execute("INSERT OR IGNORE INTO engine_setting(key,value) VALUES('video-first-id',?)",(str(db().execute("SELECT COALESCE(MAX(id),0)+1 FROM request").fetchone()[0]),))
             config['_video_worker']=True
+            inventory.start()
             engine.start()
         Jobs(db()).set_enabled(enabled)
         engine.events.record('engine.resumed' if enabled else 'engine.paused')
@@ -2721,6 +2723,15 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         register_providers(app,config,administrator)
     engine.start()
     boot_time=time.monotonic()
+    @app.post('/api/admin/video-storage')
+    @administrator
+    def enable_video_storage():
+        if not video_only or request.get_json()!=dict(allowLibraryWrites=True):
+            raise ValueError('Review library write access first.')
+        if library_setup.describe()['mode']!='isolated':
+            raise ValueError('Library access already configured.')
+        return jsonify(**library_setup.save_storage(db(),account(),dict(mode='shared-library',allowLibraryWrites=True)))
+
     @app.get('/api/admin/video-system')
     @administrator
     def video_system():

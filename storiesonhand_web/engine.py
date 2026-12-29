@@ -159,7 +159,7 @@ class Engine:
         while not self.stop.is_set():
             if time.monotonic()>=next_diagnostic_prune:
                 self.events.prune();next_diagnostic_prune=time.monotonic()+3600
-            if not self.config.get('disable_background') and time.monotonic()>=next_recycle_cleanup:
+            if (not self.config.get('disable_background') or self.config.get('_video_worker')) and time.monotonic()>=next_recycle_cleanup:
                 next_recycle_cleanup=time.monotonic()+60
                 acquired=self.video_library_lock.acquire(blocking=False)
                 try:
