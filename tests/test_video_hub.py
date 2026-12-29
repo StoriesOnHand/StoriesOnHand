@@ -86,6 +86,19 @@ class VideoHub(unittest.TestCase):
                 self.assertEqual(get(url+'&q=John%E2%80%99s').json['items'],second['items'])
                 self.assertEqual(get(url+'&kind=tv').json['items'],[])
                 self.assertFalse(second['items'][0]['requestedByYou'])
+                from storiesonhand_core.library import Principal
+                with closing(sqlite3.connect(Path(root,'gather.sqlite3'))) as db, db:
+                    db.row_factory=sqlite3.Row
+                    Library(db).request(Principal(1,True,True),cid)
+                requests='/api/requests?page=1&q=Johns'
+                match=get(requests).json['items'][0]
+                self.assertEqual(match['state'],'available')
+                self.assertFalse(match.get('canStart'))
+                self.assertEqual(get(requests+'&status=ready').json['total'],1)
+                self.assertEqual(get(requests+'&status=saved').json['total'],0)
+                Path(root,'3.mkv').unlink()
+                self.assertEqual(get(requests+'&status=ready').json['total'],0)
+                self.assertEqual(get(requests+'&status=saved').json['total'],1)
             self.assertTrue(Path(root, 'gather.sqlite3').is_file())
             expected = ({'movies':True, 'tv':True, 'anime':True} if video_only else
                         {'movies':False, 'books':True, 'illustrated':True})

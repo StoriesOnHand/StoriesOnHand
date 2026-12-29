@@ -208,6 +208,14 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             result.append({'name':value.get('name',key.replace('_',' ').title()),'url':url})
         return result
 
+    def saved_movie_present(identity,item):
+        # Generic inventory does not prove a specific cut or a 4K request.
+        if not video_only or item.get('kind')!='movie' or not item.get('ref'):
+            return False
+        row=db().execute("""SELECT catalog_id FROM request
+            WHERE id=? AND variant='standard' AND edition='any'""",(identity,)).fetchone()
+        return bool(row and viewer_availability().get(item,row[0])['inLibrary'])
+
     def request_summary(identity,item):
         from storiesonhand_core.request_policy import state as approval_state
         approval=approval_state(db(),identity)
@@ -226,6 +234,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             historical=imported_summary(db(),identity,item,inventory)
             if historical is None:historical=reading_history_summary(db(),identity,item,inventory)
             if historical is not None:return historical
+            if saved_movie_present(identity,item):
+                return dict(state='available',progress=100,ready=1,total=1,
+                            retryImport=False,message='Already in your library.')
         return summary
 
     def history_paths(row):
@@ -269,12 +280,14 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if status in ('downloading','importing'):
                 return bool(active and transfers) and any(
                     transfers.get(job_id) == status for job_id in job_service()._visible_active_ids(identity))
+            if status in ('ready','saved') and not active and identity not in historical:
+                present=saved_movie_present(identity,metadata[identity])
+                return present if status=='ready' else not present
             if status == 'ready':
                 if 'available' not in active and identity not in historical:
                     return False
                 return request_summary(identity, metadata[identity])['state'] == 'available'
-            if status == 'saved':
-                return not active and identity not in historical
+            if status == 'saved':return False
             if status == 'attention' and 'available' in active:
                 if request_summary(identity, metadata[identity])['state'] == 'missing':
                     return True
