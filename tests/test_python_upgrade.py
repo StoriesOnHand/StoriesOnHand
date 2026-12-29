@@ -63,3 +63,39 @@ class UpgradeTests(unittest.TestCase):
         self.sql("INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,updated) VALUES(1,'title','{}','uncertain','now')")
         with self.assertRaises(UpgradeError):prepare(self.data,self.config,self.dest)
         self.assertFalse(self.dest.exists())
+
+
+    def boot(self):
+        from storiesonhand_web import runtime
+        self.cfg['data_dir']=str(self.data)
+        settings=self.config/'settings.json'
+        settings.write_text(json.dumps(self.cfg))
+        with patch.dict('os.environ', STORIESONHAND_DATA_DIR=str(self.data),STORIESONHAND_CONFIG=str(settings)):
+            import os
+            os.environ.pop('STORIESONHAND_VIDEO_ONLY',None)
+            return runtime.create_app()
+
+    def test_legacy_startup_once(self):
+        self.sql("DELETE FROM engine_setting WHERE key='video-startup-v1'")
+        (self.data/'connections-test.enc').write_bytes(b'opaque')
+        self.assertEqual(self.boot().test_client().get('/health').status_code,200)
+        [backup]=self.data.glob('before-video-*')
+        self.assertEqual((backup/'connections-test.enc').read_bytes(),b'opaque')
+        with closing(sqlite3.connect(backup/DB)) as db:
+            self.assertEqual(dict(db.execute('SELECT * FROM engine_setting'))['enabled'],'true')
+        with closing(sqlite3.connect(self.data/DB)) as db:
+            flags=dict(db.execute('SELECT * FROM engine_setting'))
+            self.assertEqual(flags['enabled'],'false')
+            self.assertEqual(flags['video-first-id'],'100')
+        self.sql("UPDATE engine_setting SET value='true' WHERE key='enabled'")
+        self.boot()
+        self.assertEqual(list(self.data.glob('before-video-*')),[backup])
+        with closing(sqlite3.connect(self.data/DB)) as db:
+            self.assertEqual(dict(db.execute('SELECT * FROM engine_setting'))['enabled'],'true')
+
+    def test_invalid_store_not_touched_on_boot(self):
+        self.sql('UPDATE schema_version SET version=15')
+        before=(self.data/DB).read_bytes()
+        with self.assertRaises(RuntimeError):self.boot()
+        self.assertEqual((self.data/DB).read_bytes(),before)
+        self.assertFalse(list(self.data.glob('before-video-*')))

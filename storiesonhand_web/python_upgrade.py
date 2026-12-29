@@ -88,6 +88,44 @@ def prepare(data, config, destination=None):
     return counts
 
 
+def upgrade_on_start(root, settings):
+    """Called only after native preflight, before starting any workers."""
+    with closing(sqlite3.connect((root/DB).as_uri()+'?mode=rw', uri=True)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM engine_setting WHERE key='video-startup-v1'").fetchone():
+            return
+        check(not db.execute("SELECT 1 FROM acquisition_job WHERE detached=0 AND state IN ('searching','expanding','submitting','uncertain','downloading','importing') LIMIT 1").fetchone(),
+              'Finish active transfers on the previous image before upgrading.')
+        check(not db.execute('SELECT 1 FROM release_selection LIMIT 1').fetchone(),
+              'Resolve pending selections on the previous image before upgrading.')
+        files = [settings, *root.glob('*.enc')]
+        check(all(p.is_file() and not p.is_symlink() and p.stat().st_nlink == 1 for p in files),
+              'Unsupported private configuration files.')
+        size = (root/DB).stat().st_size + sum(p.stat().st_size for p in files)
+        check(shutil.disk_usage(root).free > size + 1048576, 'Insufficient space for the upgrade backup.')
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            folder = Path(tmp)
+            for source in files:
+                target = folder/source.name
+                shutil.copyfile(source, target)
+                target.chmod(0o600)
+                check(filecmp.cmp(source, target, shallow=False), 'Backup verification failed.')
+            with closing(sqlite3.connect((root/DB).as_uri()+'?mode=ro', uri=True)) as reader, \
+                    closing(sqlite3.connect(folder/DB)) as copy:
+                reader.backup(copy)
+                check(copy.execute('PRAGMA integrity_check').fetchall()==[('ok',)], 'Backup integrity check failed.')
+            (folder/DB).chmod(0o600)
+            backup = root/('before-video-'+os.urandom(6).hex())
+            folder.rename(backup)
+        first = db.execute('SELECT coalesce(max(id),0)+1 FROM request').fetchone()[0]
+        db.executemany('INSERT OR REPLACE INTO engine_setting(key,value) VALUES(?,?)',
+                       [('enabled','false'),('release-feed-enabled','false'),('new-video-only','true'),
+                        ('video-startup-v1',backup.name)])
+        db.execute("INSERT OR IGNORE INTO engine_setting VALUES('video-first-id',?)",(str(first),))
+        print('Python database upgraded. Private rollback copy:', backup.name,
+              'Downloads and release feed paused. Review settings before enabling.', flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare',action='store_true',help='Stage a paused copy under /upgrade/candidate')

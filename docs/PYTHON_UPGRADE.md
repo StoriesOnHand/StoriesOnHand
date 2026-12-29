@@ -2,26 +2,24 @@
 
 This guide covers recognized native Python v13 databases, including the Python base used before the Rust branch. Forgejo is a hosting service, so its name alone cannot identify the database format. For other schemas or Rust installations see [database admission](STATE.md).
 
-## Quick copy for the old GitHub Python stack
+## Standard old GitHub Python install
 
-Use this on a local Linux Docker host with the original two services, stock `compose.yaml`, `./config`, `./data` and no other overrides. Custom layouts should use the manual steps below. Finish transfers, stop all writers and verify an independent backup first. Keep the previous Compose file and image. Save [upgrade-python.sh](../scripts/upgrade-python.sh) alongside your old Compose file. From that folder run
+The app handles the upgrade at startup. Keep your existing project, data, config and media mounts. The original GitHub Python Compose file already uses the correct GHCR image on both services. If yours still names Forgejo, change those image references to `ghcr.io/storiesonhand/storiesonhand:latest`. No separate migration script or new flag is required.
 
-```sh
-docker compose stop && sh upgrade-python.sh
-```
-
-This tags the previous image for rollback, pulls latest and checks the old database. The isolated upgrade mounts the original folders read-only and creates a paused copy. It writes a separate Compose override for both services. No service starts. If it stops with an error, keep the originals and follow the manual checks below. Never delete database sidecars.
-
-Compare the printed counts. For the first start, isolate external services and review media mounts as described below. Save the original Compose file outside the project before making the override permanent. Check that the image still matches the tested copy and start it with
+1. Finish active transfers and pending release selections. Record the old image ID, stop the project and verify a private backup of data and configuration. Keep the previous image available.
+2. In the existing Compose directory run
 
 ```sh
-test "$(cat compose.python-copy.id)" = "$(docker image inspect ghcr.io/storiesonhand/storiesonhand:latest --format '{{.Id}}')" &&
-  docker compose -f compose.yaml -f compose.python-copy.yaml up -d --pull never storiesonhand
+docker compose pull && docker compose up -d storiesonhand
 ```
 
-Keep using both files together. After verification, if no override exists, rename `compose.python-copy.yaml` to `compose.override.yaml` for automatic use with plain `docker compose`. Check the resolved paths with `docker compose config` privately. A manager that explicitly loads only one file needs the override merged into its stack. Running the old file alone can reopen the original database. For rollback stop the new stack with both files, then use only the original file with the printed original image ID for both services and `--pull never`.
+3. Check the startup logs, sign in, and check users, requests, folders and clients. Review old jobs before enabling downloads and the release feed. Resume only what you want.
 
-## Does my Compose file need to change?
+On the original stock layout (native v13, no explicit video flag), the container checks the database before starting workers, saves the database, settings and encrypted connection files in a private `/data/before-video-*` folder and switches to video mode. It keeps an existing request cutoff or sets it after the last old request. Downloads and the release feed pause once. The app records completion in SQLite so later restarts preserve your choices. Explicit video settings and converted databases keep their existing startup path.
+
+If startup refuses the database, do not initialize a new one. Keep the logs private. Stop the new stack, restore the verified pre-update backup and run the previous image on both services. A backup stored inside the same data volume cannot protect against volume loss.
+
+## Optional offline rehearsal for custom deployments
 
 Compare these settings with the old Python stack. Keep the existing ports, networks, reverse proxy, media paths and client mappings. For Forgejo image references, change the image on both the app and any setup service. Merge the video-only setting into the existing environment. After preparing the copy, point both services at the candidate private directories. Keep media mounts off the setup service.
 

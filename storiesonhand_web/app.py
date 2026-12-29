@@ -115,6 +115,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     pending_pins={}
     attempts, attempt_lock = defaultdict(deque), threading.Lock()
     database = data / 'gather.sqlite3'
+    fresh_video = video_only and not database.exists()
     with closing(sqlite3.connect(database)) as connection:
         Library(connection)
         Accounts(connection,owner)
@@ -127,6 +128,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         connection.executescript(READER_ACCOUNT_SCHEMA)
         ContentPolicies(connection)
         apply_schema(connection)
+        if fresh_video:
+            connection.execute("INSERT OR IGNORE INTO engine_setting VALUES('video-startup-v1','fresh')")
         # Changing the owner password in settings signs out every owner session.
         fingerprint=hashlib.sha256(('storiesonhand-owner-password\0'+str(owner.get('password_hash',''))).encode()).hexdigest()
         stored=connection.execute("SELECT value FROM engine_setting WHERE key='owner-password-fingerprint'").fetchone()
