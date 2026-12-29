@@ -4,7 +4,7 @@ import { calendarMonth, readRoute, routePath, pageRows } from '../src/navigation
 
 const route = path => readRoute(new URL(path, 'http://localhost'));
 test('page links, settings, search and detail survive browser history and reload', () => {
-  for (const link of ['/', '/search?q=Two+Titles&kind=movie', '/library?kind=tv', '/settings?tab=quality', '/requests', '/calendar', '/discover?title=42', '/issues?report=55']) {
+  for (const link of ['/', '/search?q=Two+Titles&kind=movie', '/library?kind=tv', '/library?q=John%27s&kind=movie', '/settings?tab=quality', '/requests', '/calendar', '/discover?title=42', '/issues?report=55']) {
     const original = route(link);
     assert.deepEqual(route(routePath(original)),original);
   }

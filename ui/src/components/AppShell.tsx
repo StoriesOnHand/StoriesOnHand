@@ -32,8 +32,6 @@ import {
 interface AppShellProps {
   activeView: AppView;
   userName: string;
-  libraryCount?: number;
-  readyCount: number;
   activeSettingsTab: SettingsTab;
   kindFilter: MediaKind | 'all';
   interfaceMode: InterfaceMode;
@@ -59,8 +57,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeView,
   activeSettingsTab,
   userName,
-  libraryCount,
-  readyCount,
   kindFilter,
   interfaceMode,
   enabledKinds,
@@ -122,8 +118,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={() => onNavigate('discover', { kind: 'all' })}
             className="flex items-center gap-3 text-left group focus:outline-none"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary/30 via-primary/15 to-tertiary/25 border border-primary/35 shadow-[0_0_20px_rgba(137,206,255,0.18)] flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
-              <Sparkles className="w-4 h-4 text-primary" aria-hidden="true" />
+            <div className="w-10 h-9 flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
+              <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
             </div>
             <div className="min-w-0">
               <div className="font-display font-semibold text-[15px] tracking-tight text-on-surface leading-tight truncate">
@@ -254,26 +250,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <button
             type="button"
-            onClick={() => onNavigate('settings', { settingsTab: 'libraries' })}
-            className="w-full text-left rounded-2xl p-3 bg-surface-container/65 border border-outline-variant/30 hover:border-primary/40 transition-colors"
+            onClick={() => onNavigate('library', { kind: 'all' })}
+            className="w-full flex items-center gap-3 text-left rounded-2xl p-3 bg-surface-container/65 border border-outline-variant/30 hover:border-primary/40 transition-colors"
           >
-            <div className="flex items-center justify-between text-xs mb-2">
-              <span className="flex items-center gap-1.5 text-on-surface font-medium">
-                <HardDrive className="w-3.5 h-3.5 text-primary" />
-                Library
-              </span>
-              <span className="font-mono text-[11px] text-primary">{libraryCount ?? '—'}</span>
-            </div>
-            <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden mb-2">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-primary to-tertiary"
-                style={{ width: `${libraryCount ? Math.min(100, 100 * readyCount / libraryCount) : 0}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-on-surface-variant font-mono">
-              <span>{readyCount} available on page</span>
-
-            </div>
+            <HardDrive className="w-5 h-5 text-primary" />
+            <span className="text-sm font-medium">Browse library</span>
+            <span aria-hidden="true" className="ml-auto text-primary">→</span>
           </button>
         </div>
       </aside>
@@ -287,10 +269,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('discover', { kind: 'all' })}
-              className="lg:hidden w-8 h-8 rounded-xl bg-primary/20 border border-primary/35 flex items-center justify-center shrink-0"
+              className="lg:hidden w-10 h-10 flex items-center justify-center shrink-0"
               aria-label="Stories on Hand Home"
             >
-              <Sparkles className="w-4 h-4 text-primary" aria-hidden="true" />
+              <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
             </button>
 
             <div role="group" aria-label="Media type" className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">

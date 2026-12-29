@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="storiesonhand_web/site/spark.svg" width="52" alt="">
+  <img src="storiesonhand_web/static/stories-mark.png" width="52" alt="">
   <h1>Stories on Hand</h1>
   <p><strong>Discover movies, TV and anime. Request a title. Follow it all the way to your library.</strong></p>
   <p><a href="https://storiesonhand.com">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>

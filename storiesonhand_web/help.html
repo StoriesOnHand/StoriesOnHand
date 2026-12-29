@@ -1,3 +1,40 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Stories on Hand help: installation, requests, reading apps, library folders and troubleshooting."><title>Help · Stories on Hand</title><link rel="icon" href="/brand-assets/stories-icon.png" type="image/png"><link rel="stylesheet" href="/help-assets/help.css"><link rel="stylesheet" href="/brand-assets/brand.css"><script src="/help-assets/help-ui.js" defer></script></head>
-<body class="help-site"><a class="help-skip" href="#help-articles">Skip to topics</a><header class="help-site-header"><a class="soh-brand soh-brand-wordmark" href="/" aria-label="Stories on Hand home"><img src="/brand-assets/stories-wordmark.png" alt="Stories on Hand" width="216" height="27"></a><nav aria-label="Help navigation"><a href="/">Home</a><a href="/help/guide.md" download>Download guide</a></nav></header><main class="help-site-main"><header class="help-intro"><p class="help-eyebrow">HELP & GUIDES</p><h1>Help & documentation</h1><p>Set up your server, find your next story or work out what needs attention.</p><label for="help-page-search">Search the guide</label><input id="help-page-search" type="search" placeholder="Try folders, subtitles or reader accounts" maxlength="100" autocomplete="off"></header><p id="help-page-status" class="help-status" aria-live="polite"></p><div class="help-guide-layout"><select class="help-page-topics" data-help-page-topics aria-label="Jump to a help topic">{% for section in guide.sections %}<option value="{{ section.id }}">{{ section.title }}</option>{% endfor %}</select><nav class="help-toc" aria-label="Guide topics">{% for section in guide.sections %}<a href="#{{ section.id }}" data-help-toc="{{ section.id }}">{{ section.title }}</a>{% endfor %}</nav><div id="help-articles">{% for section in guide.sections %}<section class="help-article" id="{{ section.id }}" data-help-article><h2>{{ section.title }}</h2>{{ section.html|safe }}<a class="help-top-link" href="#help-page-search">Back to search ↑</a></section>{% endfor %}<p id="help-page-empty" hidden>No matching topics. Try a shorter word, or clear the search to browse everything.</p></div></div></main><footer class="help-site-footer"><a class="soh-brand soh-brand-small" href="/" aria-label="Stories on Hand home"><img src="/brand-assets/stories-mark.png" alt="" width="24" height="16"><span>Stories on Hand</span></a><span>Read the <a href="/disclaimer">responsible-use notice</a> and <a href="/license">license</a>. This guide contains no private account or server configuration.</span></footer></body></html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Help center · Stories on Hand</title>
+<meta name="description" content="Find a show, follow a request, connect your media server or fix a stalled import.">
+<link rel="icon" href="/brand-assets/stories-icon.png">
+<link rel="stylesheet" href="/help-assets/center.css?v=2">
+<script src="/help-assets/help-ui.js?v=2" defer></script>
+</head>
+<body>
+<a class="skip" href="#help-articles">Skip to topics</a>
+<header><a class="brand" href="/"><img src="/brand-assets/stories-mark.png" width="40" alt="">Stories on Hand</a>
+<a href="/help/guide.md" download>Download guide ↓</a></header>
+<main>
+<div class="intro">
+<div><span class="label">Help center</span><h1>How can we help?</h1>
+<label for="help-page-search">Search the guide</label>
+<div class="search"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="help-page-search" type="search" placeholder="Try seeding, folders or a stuck request" maxlength="100" autocomplete="off"></div>
+<nav class="quick" aria-label="Shortcuts"><a href="#request-status-and-troubleshooting">Fix a request</a><a href="#administrator-setup-checklist">Set up a server</a><a href="#version-and-updates">Update the app</a></nav></div>
+<img class="preview" src="/help-assets/discover.jpg" alt="Discover in Stories on Hand">
+</div>
+<p id="help-page-status" role="status"></p>
+<div class="layout">
+<select data-help-page-topics aria-label="Jump to a help topic"><option value="">Browse topics</option>{% for section in guide.sections %}<option value="{{ section.id }}">{{ section.title }}</option>{% endfor %}</select>
+<nav class="topics" aria-label="Guide topics">{% for section in guide.sections %}
+{% if loop.index in [1,12,16,22,26,31] %}<strong>{{ {1:'Using the app',12:'Server setup',16:'Media & quality',22:'Downloads & storage',26:'Household & migration',31:'Maintenance'}[loop.index] }}</strong>{% endif %}
+<a href="#{{ section.id }}" data-help-toc="{{ section.id }}">{{ section.title }}</a>{% endfor %}</nav>
+<div id="help-articles">
+{% for section in guide.sections %}
+<section id="{{ section.id }}" data-help-article>
+<h2><a href="#{{ section.id }}">{{ section.title }}</a></h2>
+{% if section.id in ['requests','quality-profiles-hd-and-4k'] %}<a class="shot" href="/help-assets/{{ 'requests' if section.id=='requests' else 'options' }}.jpg"><img loading="lazy" src="/help-assets/{{ 'requests' if section.id=='requests' else 'options' }}.jpg" alt="Enlarge the {{ section.title }} mobile example"></a>{% endif %}
+{{ section.html|safe }}
+<a class="back" href="#help-page-search">Back to search ↑</a>
+</section>{% endfor %}
+<p id="help-page-empty" hidden>No topics matched. Try a title, a setting or a shorter phrase. <button type="button" id="reset-search">Clear search</button></p>
+</div></div>
+</main>
+<footer><a href="/"><img src="/brand-assets/stories-wordmark.png" width="154" alt="Stories on Hand"></a><a href="/disclaimer">Responsible use</a><a href="/license">License</a></footer>
+</body></html>

@@ -110,7 +110,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const scope=route.household && allowed(user,'requests.view') ? '&scope=all' : '';
   const empty = {items:[] as Row[],hasMore:false,total:undefined};
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail, queue] = await Promise.all([
-    ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
+    ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view==='library' ? `&view=available&q=${encodeURIComponent(term)}` : ''}${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
     (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${view==='requests' && route.requestStatus ? '&status='+encodeURIComponent(route.requestStatus) : ''}${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
     ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
@@ -149,5 +149,5 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     releaseResults(candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
   return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
     transfers:transferQueue(queue ? cards(queue.items) : requests), calendar:calendarEvents(calendar.items.sort((a,b)=>text(a.date).localeCompare(text(b.date)))).filter(e=>enabled.includes(e.kind)),
-    libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};
+    };
 }

@@ -260,8 +260,6 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
       <AppShell
         activeView={activeView}
         userName={text(user.name) || text(user.username)}
-        readyCount={data?.readyCount ?? 0}
-        libraryCount={data?.libraryCount}
         activeSettingsTab={activeSettingsTab}
         kindFilter={kindFilter}
         interfaceMode={state.interfaceMode}
@@ -325,7 +323,9 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         )}
 
         {(activeView === 'library' || activeView === 'watchlist') && (
-          <LibraryView
+          <LibraryView key={key}
+            initialSearch={term}
+            onSearch={q=>navigate({...route,term:q.trim().slice(0,150)})}
             mode={activeView === 'watchlist' ? 'watchlist' : 'library'}
             media={state.media}
             kindFilter={kindFilter}

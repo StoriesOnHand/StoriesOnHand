@@ -24,6 +24,8 @@ import { MediaPoster } from './MediaPoster';
 
 interface LibraryViewProps {
   mode: 'library' | 'watchlist';
+  initialSearch:string;
+  onSearch:(q:string)=>void;
   media: MediaItem[];
   kindFilter: MediaKind | 'all';
   enabledKinds: Record<MediaKind, boolean>;
@@ -34,10 +36,10 @@ interface LibraryViewProps {
   onRequestUpgrade: (id: string) => void;
 }
 
-type StatusFilter = 'all' | 'available' | 'downloading' | 'upgrade_wanted' | 'requestable';
+type StatusFilter = 'all' | 'partial' | 'available' | 'downloading' | 'upgrade_wanted' | 'requestable';
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
-  mode,
+  mode, initialSearch, onSearch,
   media,
   kindFilter,
   enabledKinds,
@@ -47,7 +49,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onToggleMonitor,
   onRequestUpgrade,
 }) => {
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -63,7 +65,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       if (mode === 'watchlist' && !item.watchlisted) return false;
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (q) {
+      if (mode==='watchlist' && q) {
         const hit =
           matchesTitle(item.title, q) ||
           item.genres.some((g) => g.toLowerCase().includes(q)) ||
@@ -84,7 +86,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const subtitleText =
     mode === 'watchlist'
               ? 'Saved Movies, TV Shows, and Anime'
-      : 'Unified video library for Movies, TV Shows, and Anime';
+      : 'Movies and episodes found in your household library';
 
   const kindTabs: { id: MediaKind | 'all'; label: string; icon?: React.ComponentType<{ className?: string }> }[] = [
     { id: 'all', label: 'All' },
@@ -105,16 +107,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto">
-          <div className="relative flex-1 md:w-64">
+          <form className="relative flex-1 md:w-64" onSubmit={e=>{e.preventDefault();if(mode==='library')onSearch(search)}}>
             <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
-              type="text"
+              type="search" aria-label="Search library" maxLength={150}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter by title, genre, studio…"
+              onChange={(e) => {setSearch(e.target.value);if(!e.target.value && initialSearch)onSearch('')}}
+              placeholder={mode==='library'?'Search all titles…':'Filter watchlist…'}
               className="w-full pl-10 pr-4 py-2 rounded-xl glass-well text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary/50"
             />
-          </div>
+          </form>
+          {mode==='library' && <button className="text-sm text-primary py-2" onClick={()=>onSearch(search)}>Search</button>}
 
           {/* Grid / List View Switcher */}
           <div className="inline-flex items-center p-1 rounded-xl glass-well shrink-0">
@@ -176,8 +179,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             [
               { id: 'all', label: 'All status' },
               { id: 'available', label: 'Available' },
-              { id: 'downloading', label: 'Downloading' },
-              { id: 'upgrade_wanted', label: 'Upgrade' },
+              ...(mode==='library' ? [{id:'partial',label:'Partial'}] : [{ id: 'downloading', label: 'Downloading' },{ id: 'upgrade_wanted', label: 'Upgrade' }]),
             ] as { id: StatusFilter; label: string }[]
           ).map((st) => (
             <button
@@ -205,7 +207,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <p className="text-sm text-on-surface-variant mt-1">
             {mode === 'watchlist'
               ? 'Bookmark titles from Discover or My Library to track them here.'
-              : 'Try adjusting your media or status filters.'}
+              : initialSearch || statusFilter!=='all' || kindFilter!=='all' ? 'Clear your search or filters to see more titles.' : 'No matched video files yet. Check the media server connection and library paths in Settings.'}
           </p>
         </div>
       ) : layout === 'grid' ? (

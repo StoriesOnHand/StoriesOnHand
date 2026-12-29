@@ -2,7 +2,24 @@
 
 This guide covers recognized native Python v13 databases, including the Python base used before the Rust branch. Forgejo is a hosting service, so its name alone cannot identify the database format. For other schemas or Rust installations see [database admission](STATE.md).
 
-## Does my Compose file need to change?
+## Standard old GitHub Python install
+
+The app handles the upgrade at startup. Keep your existing project, data, config and media mounts. The original GitHub Python Compose file already uses the correct GHCR image on both services. If yours still names Forgejo, change those image references to `ghcr.io/storiesonhand/storiesonhand:latest`. No separate migration script or new flag is required.
+
+1. Finish active transfers and pending release selections. Record the old image ID, stop the project and verify a private backup of data and configuration. Keep the previous image available.
+2. In the existing Compose directory run
+
+```sh
+docker compose pull && docker compose up -d storiesonhand
+```
+
+3. Check the startup logs, sign in, and check users, requests, folders and clients. Review old jobs before enabling downloads and the release feed. Resume only what you want.
+
+On the original stock layout (native v13, no explicit video flag), the container checks the database before starting workers, saves the database, settings and encrypted connection files in a private `/data/before-video-*` folder and switches to video mode. It keeps an existing request cutoff or sets it after the last old request. Downloads and the release feed pause once. The app records completion in SQLite so later restarts preserve your choices. Explicit video settings and converted databases keep their existing startup path.
+
+If startup refuses the database, do not initialize a new one. Keep the logs private. Stop the new stack, restore the verified pre-update backup and run the previous image on both services. A backup stored inside the same data volume cannot protect against volume loss.
+
+## Optional offline rehearsal for custom deployments
 
 Compare these settings with the old Python stack. Keep the existing ports, networks, reverse proxy, media paths and client mappings. For Forgejo image references, change the image on both the app and any setup service. Merge the video-only setting into the existing environment. After preparing the copy, point both services at the candidate private directories. Keep media mounts off the setup service.
 
