@@ -180,7 +180,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             [
               { id: 'all', label: 'All status' },
               { id: 'available', label: 'Available' },
-              ...(mode==='library' ? [{id:'partial',label:'Partial'}] : [{ id: 'downloading', label: 'Downloading' },{ id: 'upgrade_wanted', label: 'Upgrade' }]),
+              ...(mode==='library' ? [{id:'partial',label:'Partially available'}] : [{ id: 'downloading', label: 'Downloading' },{ id: 'upgrade_wanted', label: 'Upgrade' }]),
             ] as { id: StatusFilter; label: string }[]
           ).map((st) => (
             <button

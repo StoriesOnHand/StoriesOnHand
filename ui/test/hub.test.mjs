@@ -142,3 +142,15 @@ test('release choices require a matching job, configured client and idle selecti
   assert.equal(choice().grabbed,false);
   assert.equal(choice().selectable,false);
 });
+
+test('partial episode availability preserves request actions and approval state', () => {
+  for (const kind of ['tv','anime']) {
+    const r={kind,ready:2,total:8,state:'saved',canStart:true,created_at:'2026-01-01'};
+    const saved=requestItem(r,true);
+    assert.match(saved.statusText,/^Partially available.*Saved/);
+    assert.equal(saved.canStart,true);
+    assert.equal(requestItem({...r,state:'partial'},true).statusText,'Partially available');
+    for (const patch of [{ready:0},{ready:103,total:103},{kind:'movie'},{approval:'pending'},{total:null}])
+      assert.doesNotMatch(requestItem({...r,...patch},true).statusText,/Partially available/);
+  }
+});

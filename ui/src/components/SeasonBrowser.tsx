@@ -1,3 +1,4 @@
+import { cardLabel } from '../status';
 import React, {useEffect, useState} from 'react';
 import {ChevronDown, Eye, EyeOff} from 'lucide-react';
 import {api} from '../api';
@@ -39,11 +40,12 @@ export function SeasonBrowser({id,onToggle,refreshKey}:Props){
   },[id,reload,refreshKey]);
   const regular=seasons.filter(s=>s.number>0);
   const have=regular.reduce((n,s)=>n+s.available.length,0);
+  const known=regular.length>0 && regular.every(s=>s.total!=null && s.available.length<=s.total) && regular.some(s=>Number(s.total)>0);
   const total=regular.reduce((n,s)=>n+(s.total||0),0);
   return <section className="glass-panel rounded-2xl p-3 sm:p-5 min-w-0">
     <div className="flex flex-wrap gap-2 items-center justify-between pb-3">
       <h2 className="font-display text-lg font-semibold">Episodes</h2>
-      {regular.length>0 && <span className="text-sm text-primary">{have}{total>0 && regular.every(s=>s.total!=null && s.available.length<=s.total)?` of ${total}`:''} in library</span>}
+      {regular.length>0 && <span className="text-sm text-primary">{known && have>0 && have<total && <strong className="block">{cardLabel.partial}</strong>}{have}{known?` of ${total}`:''} in library</span>}
     </div>
     {status && <p role="status" className="text-sm text-on-surface-variant">{status}
       {!status.includes('…') && <button type="button" className="ml-3 text-primary" onClick={()=>retry(n=>n+1)}>Retry</button>}</p>}
