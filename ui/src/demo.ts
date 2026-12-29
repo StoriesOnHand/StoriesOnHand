@@ -1,0 +1,54 @@
+import type {Row} from './hub';
+
+// The demo API has no write routes. Keep each visitor's examples in memory.
+export function createDemo() {
+  const titles=new Map<number,Row>();
+  const requests=new Map<number,Row>();
+  const watches=new Map<number,boolean>();
+  function apply(path:string,data:Row) {
+    const [route,query]=path.split('?');
+    const params=new URLSearchParams(query);
+    function decorate(r:Row) {
+      if(!r?.catalogId)return r;
+      titles.set(r.catalogId,r);
+      const req=requests.get(r.catalogId);
+      return {...r,watchlisted:watches.get(r.catalogId)??r.watchlisted,
+        ...(req?{requestedByYou:true,requestedGlobally:true,requestId:req.id}:{})};
+    }
+    if(route==='admin/connections/configuration')return {...data,items:[
+      {id:'plex',name:'Demo cinema',configured:true,group:'Service status',fields:{url:'https://cinema.invalid'}},
+      {id:'qbittorrent',name:'Demo downloads',configured:false,group:'Downloads',fields:{url:'https://downloads.invalid',save_path:'/demo/incoming'}}
+    ]};
+    if(/^catalog\/\d+$/.test(route)) {
+      const item=decorate(data.item);
+      return {...data,item,requestId:item.requestId??data.requestId,watchlisted:item.watchlisted};
+    }
+    if(!['discover','search','requests','watchlist','library'].includes(route))return data;
+    let items:Row[]=data.items.map(decorate);
+    if(route==='watchlist'){
+      items=items.filter(i=>i.watchlisted);
+      for(const [id,on] of watches)if(on&&!items.some(i=>i.catalogId===id))items.unshift(decorate(titles.get(id)!));
+    }
+    if(route==='requests' && ['all','waiting'].includes(params.get('status')||'all')){
+      const kind=params.get('kind');
+      for(const r of requests.values())if((!kind||kind==='all'||kind===r.kind)&&r.title.toLowerCase().includes((params.get('q')||'').toLowerCase()))items.unshift(r);
+    }
+    return {...data,items,total:items.length};
+  }
+  function change(path:string,body:Row) {
+    const match=/^catalog\/(\d+)\/watchlist$/.exec(path);
+    if(match && titles.has(Number(match[1]))) {
+      watches.set(Number(match[1]),!!body.enabled);
+      return {ok:true};
+    }
+    const title=titles.get(body.catalogId);
+    if(path==='requests' && title && !title.inLibrary && !title.requestedByYou) {
+      const id=10000+body.catalogId;
+      requests.set(body.catalogId,{...title,id,importedHistory:true,state:'waiting',owner:'Demo Visitor',mine:true,
+        variant:body.profileId===2?'4k':'standard',created_at:new Date().toISOString(),message:'Demo request. No download will start.'});
+      return {id,ok:true};
+    }
+    throw Error('This action is disabled in the demo. No changes were made.');
+  }
+  return {apply,change};
+}

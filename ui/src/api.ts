@@ -1,8 +1,11 @@
+import {createDemo} from './demo.ts';
+let demo: ReturnType<typeof createDemo> | undefined;
 import type { HouseholdRequest, MediaKind, SettingsTab } from './types/glassarr';
 import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, transferQueue, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
 import { calendarMonth, pageRows, type Route } from './navigation.ts';
 
 export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row; method?:'POST'|'DELETE'}): Promise<Row> {
+  if(demo && mutation)return demo.change(path,mutation.body);
   const response = await fetch(`/api/${path}`, {
     credentials: 'same-origin', cache: 'no-store', signal,
     ...(mutation && {method:mutation.method ?? 'POST', headers:{'content-type':'application/json','x-csrf-token':mutation.csrf}, body:JSON.stringify(mutation.body)}),
@@ -13,7 +16,8 @@ export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:s
   }
   const data = response.status === 204 ? {} : await response.json();
   if (!response.ok) throw Error(text(data.message) || `Request failed (${response.status}).`);
-  return data;
+  if(path==='session') demo=data.demo===true ? createDemo() : undefined;
+  return demo ? demo.apply(path,data) : data;
 }
 
 // View-only projection. Never change the authenticated account or another tab.

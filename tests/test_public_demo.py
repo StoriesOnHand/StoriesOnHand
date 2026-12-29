@@ -9,6 +9,20 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_demo_hub_and_role_data(self):
+        with self.client.get('/discover') as page:
+            self.assertIn(b'/assets/hub/',page.data)
+        session=self.client.get('/api/session').json
+        self.assertEqual(session['visibleMediaKinds'],['movie','tv','anime'])
+        self.assertTrue(session['user']['admin'] and session['user']['canRequest'])
+        self.assertEqual(self.client.get('/api/catalog/101/seasons').json['items'][0]['available'],[1,2,3])
+        partial=next(r for r in self.client.get('/api/requests').json['items'] if r['state']=='partial')
+        self.assertEqual((partial['ready'],partial['total']),(3,30))
+        self.assertEqual(self.client.get('/api/requests/13/releases').status_code,200)
+        self.assertEqual(len(self.client.get('/api/requests?status=downloading').json['items']),1)
+        for route in ('video-system','video-indexers','provider-catalog','library/recycle-bin','removal-default'):
+            self.assertTrue(self.client.get('/api/admin/'+route).json['readOnly'])
+
     def test_demo_cannot_create_requests_or_change_any_accounts(self):
         for path in ('/api/requests','/api/admin/engine','/api/login','/api/admin/users/1/access','/api/admin/connections/configuration'):
             for method in ('POST','PUT','DELETE','PATCH'):

@@ -280,6 +280,11 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
+        {session.demo && <aside className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-4 px-4 py-3 rounded-xl border border-primary/25 bg-primary/10 text-sm">
+          <strong className="text-primary">Demo · {interfaceMode==='pro'?'Pro':'Simple'}</strong>
+          <span>Try the top switch, requests and watchlist. Changes last until refresh. Never enter real credentials.</span>
+          <button className="underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
+        </aside>}
         {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="discover-tools">
           <label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
             <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
