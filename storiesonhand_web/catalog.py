@@ -183,6 +183,17 @@ class Catalog:
         return dict(item, ref=ref(item), destination=destination(item))
 
     def video_search(self, query, kind):
+        if self.config.get('_video_only'):
+            if self.tmdb_key:
+                try:return self._tmdb_search(query,kind)
+                except CatalogUnavailable:pass
+            from .keyless import feed
+            scope=['movie','tv'] if kind=='all' else [kind]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return [item for group in pool.map(lambda k:feed(k,term=query),scope) for item in group if kind=='all' or item['kind']==kind]
+        return self._tmdb_search(query,kind)
+
+    def _tmdb_search(self,query,kind):
         path = 'search/' + (kind if kind in ('movie', 'tv') else 'multi')
         result = self.tmdb(path, query=query, include_adult='false')
         items = [self.video(row, kind if kind in ('movie', 'tv') else None) for row in result.get('results', [])]
@@ -309,6 +320,9 @@ class Catalog:
 
     def details(self, item, *, allow_mature=False):
         item = dict(item)
+        if item['provider']=='cinemeta':
+            from .keyless import details
+            return self.cached(('cinemeta',item['ref']),lambda:details(item),ttl=3600)
         if item['provider'] == 'tmdb':
             def fetch_details():
                 checked = time.time()

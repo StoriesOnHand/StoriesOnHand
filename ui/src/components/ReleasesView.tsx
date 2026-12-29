@@ -76,7 +76,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
             Releases & Indexers
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Search Prowlarr or filter saved results for active requests
+            Search indexers or filter saved results for active requests
           </p>
         </div>
 
@@ -109,8 +109,8 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
           </div>
           {job?.uncertain && <Recovery key={`${job.id}:${job.releaseId}`} job={job} onRecover={onRecover} />}
           <p className="text-on-surface-variant">{!job ? 'Choose a request or episode to search.' :
-            !job.configured ? 'Connect Prowlarr to search.' :
-            `Search via Prowlarr · Configured download protocols: ${job.protocols.join(', ') || 'none'}`}</p>
+            !job.configured ? 'Enable an indexer to search.' :
+            `Built-in search · Configured download protocols: ${job.protocols.join(', ') || 'none'}`}</p>
         </section>
       )}
 

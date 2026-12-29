@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Stories on Hand</title><link rel="stylesheet" href="/assets/video-login.css">
+<script defer src="/assets/video-login.js"></script></head>
+<body><main><header><img width="54" height="36" src="/assets/stories-icon.png" alt=""> Stories on Hand</header>
+<h1>Sign in</h1><p>Movies, TV shows and anime</p>
+<div id="providers" aria-label="Sign-in options"></div>
+<form><label>Username<input name="username" autocomplete="username" required></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+<button id="submit" disabled>Sign in</button></form>
+<details><summary>Use invitation</summary><form id="join"><label>Invitation code<input name="code" required autocomplete="off"></label><label>New password<input name="password" required type="password" minlength="12" autocomplete="new-password"></label><button>Join household</button></form></details><p role="alert" id="error"></p></main></body></html>

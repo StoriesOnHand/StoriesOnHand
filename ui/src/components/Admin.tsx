@@ -1,0 +1,213 @@
+import {useState,useEffect} from 'react';
+import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';
+import {api} from '../api';
+import type {Row} from '../hub';
+import './Admin.css';
+import {ProviderCatalog} from './ProviderCatalog';
+
+const labels:Record<string,string>={movie:'Movies',tv:'TV shows',anime:'Anime',url:'Server URL',username:'Username',save_path:'Save path',model:'Model',remote_download_root:'Remote download folder',local_download_root:'Local download folder'};
+const video=['movie','tv','anime'];
+type Action = (path:string,body:Row)=>Promise<Row>;
+type Props={data:Row;act:Action;busy:boolean;reload:()=>void;user:Row};
+export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
+ const [data,set]=useState<Row>(),[version,update]=useState(0),[msg,say]=useState(''),[busy,wait]=useState(false),[failed,fail]=useState(false);
+ function reload(){update(x=>x+1)}
+ useEffect(()=>{
+   const ctrl=new AbortController();
+   const read=(p:string)=>api('admin/'+p,ctrl.signal);
+   const job=tab==='household'?Promise.all([read('users'),read('request-policy')]).then(([s,rules])=>({...s,rules})):tab==='system'?Promise.all([read('video-system'),read('problems'),read('backups')]).then(([s,problems,backups])=>({...s,problems,backups})):tab==='indexers'?read('video-indexers'):tab==='libraries'?read('profiles'):tab==='quality'?Promise.all([read('profiles'),read('guides')]).then(([p,g])=>({...p,guides:g})):read(tab==='connections'?'connections/configuration':'users');
+   job.then(x=>{if(!ctrl.signal.aborted)set(x)}).catch(e=>{if(!ctrl.signal.aborted){fail(true);say(e.message)}});
+   return ()=>ctrl.abort();
+ },[tab,version]);
+ async function act(path:string,body:Row){
+   wait(true);say('');fail(false);
+   try{const res=await api('admin/'+path,undefined,{csrf,body});say(res.message||'Saved');return res}
+   catch(e){fail(true);say((e as Error).message);return {}}
+   finally{wait(false)}
+ }
+ const props={data:data||{},act,busy,reload,user};
+ return <section className="studio">
+ {msg&&<div role="status" className={failed?'notice bad':'notice'}>{msg}<button onClick={()=>say('')} aria-label="Dismiss">×</button></div>}
+ {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<Libraries {...props}/>:tab==='quality'?<Quality {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
+ </section>
+}
+function Connections({data,act,busy,reload}:Props){
+ const [selected,pick]=useState(''),[query,filter]=useState('');
+ const [scope,group]=useState('All');
+ const items:Row[]=data.items, current=items.find(i=>i.id===selected)??items[0];
+ const [secret,change]=useState(''),[fields,edit]=useState<Row>({});
+ function select(i:Row){pick(i.id);change('');edit({})}
+ async function send(save:boolean){
+   const r=await act('connections/'+current.id+(save?'':'/test'),{...current.fields,...fields,...(secret?{credential:secret}:{})});
+   if(r.ok&&save){change('');edit({});reload()}
+ }
+ return <div className="split"><aside><h2>Connections</h2><p>{items.filter(i=>i.configured).length} of {items.length} configured</p>
+ <input aria-label="Filter services" placeholder="Find a service" value={query} onChange={e=>filter(e.target.value)}/>
+ <div className="actions">{['All','Saved','Set up'].map(s=><button key={s} aria-pressed={scope===s} onClick={()=>group(s)}>{s}</button>)}</div>
+ <div className="picker">{items.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())&&(scope==='All'||(scope==='Saved')===!!x.configured)).sort((a,b)=>Number(b.configured)-Number(a.configured)||a.group?.localeCompare(b.group)).map(i=><button key={i.id} aria-pressed={i===current} onClick={()=>select(i)}><PlugZap size={17}/>{i.name}<small>{i.configured?'Saved':'Set up'}</small></button>)}</div></aside>
+ <article><small>{current.group} · {current.configured?'Configured':'Setup'}</small><h2>{current.name}</h2>
+ <p>{current.group==='Service status'?'Check service availability from this server. Playback analytics, invitations and live TV stay in the original service.':current.id==='tmdb'?'Optional. Browse and search without a key. Add TMDB for more detailed filters, credits and episode data.':current.group==='Subtitles'?'Optional. Local files and embedded text tracks work without keys. This service may require an account.':current.group==='Downloads'?'Map the folder your client sees to the same folder inside Stories on Hand.':'Test the service before saving. Your current settings stay active until verification succeeds.'}</p>
+ <form key={current.id} onSubmit={e=>{e.preventDefault();void send(true)}} autoComplete="off">
+ <fieldset disabled={busy}>
+ {Object.keys(current.fields).sort((a,b)=>Number(b==='url')-Number(a==='url')).map(k=><label key={k}>{labels[k]||k}<input value={fields[k]??current.fields[k]??''} readOnly={k==='url'&&['tmdb','opensubtitles','subdl'].includes(current.id)} onChange={e=>edit({...fields,[k]:e.target.value})}/></label>)}
+ {current.credentialField&&<label>{current.credentialField==='password'?'Password':'API key or token'}<input type="password" autoComplete="new-password" value={secret} onChange={e=>change(e.target.value)} placeholder={current.credentialConfigured?'Saved · leave blank to keep':current.id==='tmdb'||current.group==='Subtitles'?'Optional service credential':'Enter credential'}/></label>}
+ {current.id==='sabnzbd'&&<p>Saving creates the gather category if missing.</p>}
+ <div className="actions"><button type="button" onClick={()=>send(false)}>Test connection</button><button className="primary">{busy?'Checking…':'Verify & save'}</button></div>
+ </fieldset></form></article></div>
+}
+function Household({data,user,act,busy,reload}:Props){
+ const [id,select]=useState(0);
+ const items:Row[]=data.items;
+ const current=items.find(x=>x.id===id);
+ return <div className="roster"><article><h2>Household members</h2><p>{items.length} members · {items.reduce((n,i)=>n+i.accounts.length,0)} linked sign-ins</p>
+ <div className="members">{items.map(i=>{
+ const Icon=i.id===1?Crown:i.is_admin?ShieldCheck:UserRound;
+ return <button key={i.id} aria-expanded={i===current} onClick={()=>select(id===i.id?0:i.id)}><span className={'avatar color'+(i.id%4)}>{(i.display_name||i.username).slice(0,1).toUpperCase()}</span>
+ <span><strong><Icon size={14}/>{i.display_name||i.username}</strong><small>{i.disabled?'Disabled':i.id===1?'Owner':i.is_admin?'Administrator':i.can_request?'Member':'Viewer'}</small>
+ <span className="providers">{i.accounts.map((a:Row,j:number)=><span key={j}>{['plex','jellyfin','emby'].includes(a.provider)&&<img src={'/assets/providers/'+a.provider+'.svg'} alt={a.provider}/>}</span>)}</span></span><ChevronRight size={16}/></button>})}</div>
+ {current&&<Member key={current.id} {...{current,user,act,busy,reload}}/>}</article><Rules {...{data,user,act,busy,reload}}/></div>
+}
+function Member({current:c,user,act,busy,reload}:Omit<Props,'data'>&{current:Row}){
+ const [access,set]=useState({isAdmin:!!c.is_admin,canRequest:!!c.can_request,disabled:!!c.disabled});
+ const [policy,edit]=useState<Row>(c.contentPolicy);
+ const protectedUser=c.id===1||user.id===c.id;
+ useEffect(()=>{document.getElementById('member-edit')?.scrollIntoView({block:'nearest'})},[]);
+ return <article id="member-edit"><h2>{c.display_name||c.username}</h2>
+ <fieldset disabled={busy||protectedUser}><legend>Access</legend>
+ {(['isAdmin','canRequest','disabled'] as const).map((k,i)=><label key={k}><input type="checkbox" checked={access[k]} onChange={e=>set({...access,[k]:e.target.checked})}/>{['Administrator','Can request titles','Disable sign-in'][i]}</label>)}
+ {protectedUser?<p>Owner and current administrator access is protected.</p>:<button className="primary" onClick={async()=>{if((access.isAdmin&&!c.is_admin||access.disabled&&!c.disabled)&&!confirm('Apply this access change to '+c.display_name+'?'))return;if((await act('users/'+c.id+'/access',access)).ok)reload()}}>Save access</button>}</fieldset>
+ <fieldset disabled={busy}><legend>Viewing limits</legend>
+ <label>Age limit<input type="number" min="0" max="100" placeholder="No age limit" value={policy.age??''} onChange={e=>edit({...policy,age:e.target.value===''?null:Number(e.target.value)})}/></label>
+ {video.map(k=><label key={k}><input type="checkbox" checked={policy.allowedKinds.includes(k)} onChange={e=>edit({...policy,allowedKinds:e.target.checked?[...policy.allowedKinds,k]:policy.allowedKinds.filter((v:string)=>v!==k)})}/>{labels[k]}</label>)}
+ {['movieRating','tvRating'].map((k,i)=><label key={k}>{i?'TV rating':'Movie rating'}<select value={policy[k]??''} onChange={e=>edit({...policy,[k]:e.target.value||null})}><option value="">Use age limit</option>{(i?['TV-Y','TV-G','TV-Y7','TV-Y7-FV','TV-PG','TV-14','TV-MA']:['G','PG','PG-13','R','NC-17']).map(r=><option key={r}>{r}</option>)}</select></label>)}
+ <button className="primary" onClick={async()=>{const {age,allowedKinds,movieRating,tvRating}=policy;const r=await act('users/'+c.id+'/content-policy',{age,allowedKinds,movieRating,tvRating});if(r.ok){reload();edit({...policy,...r.contentPolicy})}}}>Save limits</button>
+ </fieldset></article>
+}
+function Policy({profile,act,reload,busy}:{profile:Row;act:Action;reload:()=>void;busy:boolean}){
+ const d=profile.definition??{};
+ const [rules,change]=useState<Row>({sizes:[],upgrades:false,seasonPacks:false,corrections:'ignore',...d.videoPolicy});
+ const options:string[]=(d.profile?.items??[]).flatMap((tier:Row)=>tier.items??[tier.name]).filter((x:unknown)=>typeof x==='string');
+ const available=options.filter(q=>!rules.sizes.some((s:Row)=>s.quality===q));
+ const update=(i:number,key:string,value:string|number)=>change({...rules,sizes:rules.sizes.map((s:Row,j:number)=>i===j?{...s,[key]:value}:s)});
+ return <article><small>Selected profile</small><h2>{profile.name}</h2>
+ <fieldset disabled={busy}>
+ <div className="actions">
+ <label><input type="checkbox" disabled={!d.acquisitionReady||!d.profile?.upgradeAllowed} checked={rules.upgrades} onChange={e=>change({...rules,upgrades:e.target.checked})}/> Monitor upgrades</label>
+ {profile.mediaTypes.some((m:string)=>m!=='movie')&&<label><input type="checkbox" checked={rules.seasonPacks} onChange={e=>change({...rules,seasonPacks:e.target.checked})}/> Search season packs</label>}
+ <label>Corrected releases<select value={rules.corrections} onChange={e=>change({...rules,corrections:e.target.value})}>{['ignore','prefer','upgrade'].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+ </div>
+ <details><summary>Quality sizes · {rules.sizes.length} rules</summary>
+ <p>Set MB per minute for each quality. A two-hour movie at 50 MB/min is about 6 GB.</p>
+ {rules.sizes.map((s:Row,i:number)=><div key={i} className="policy-row"><label>Quality<select value={s.quality} onChange={e=>update(i,'quality',e.target.value)}>{[s.quality,...available].map(q=><option key={q}>{q}</option>)}</select></label>
+ {['minimum','preferred','maximum'].map(k=><label key={k}>{k}<input type="number" min="0" max="5000" value={s[k]} onChange={e=>update(i,k,Number(e.target.value))}/></label>)}
+ <button onClick={()=>change({...rules,sizes:rules.sizes.filter((_:Row,j:number)=>j!==i)})}>Remove</button></div>)}
+ {available.length>0?<button onClick={()=>change({...rules,sizes:[...rules.sizes,{quality:available[0],minimum:0,preferred:50,maximum:150}]})}>Add quality rule</button>:!options.length&&<p>Activate a guide preset to use named quality tiers.</p>}</details>
+ <button className="primary" onClick={async()=>{if((await act('profiles/'+profile.id+'/video-policy',rules)).policy)reload()}}>Save profile rules</button>
+ </fieldset></article>
+}
+function Quality({data,act,busy,reload}:Props){
+ const [scoreQuery,find]=useState(''),[changed,only]=useState(false);
+ const [kind,choose]=useState('movie'),[query,filter]=useState(''),[selected,pick]=useState<Row>(),[review,show]=useState<Row>(),[max,limit]=useState(''),[scores,score]=useState<Row>({}),[dirty,mark]=useState(false);
+ const profiles:Row[]=data.profiles.filter((x:Row)=>x.mediaTypes.includes(kind));
+ const guide:Row[]=data.guides.profiles.filter((x:Row)=>x.application===(kind==='movie'?'radarr':'sonarr')&&x.name.toLowerCase().includes(query.toLowerCase()));
+ const [defaultId,setDefault]=useState<number>();
+ const active=defaultId??data.defaults[kind];
+ const profile=profiles.find(p=>p.id===active);
+ const payload=(g:Row)=>({path:g.path,revision:data.guides.revision,maxSizeGB:max?Number(max):null,scores});
+ async function preview(g:Row,fresh=false){
+   if(fresh){pick(g);limit('');score({});show(undefined)}
+   const result=await act('guides/preview',fresh?{path:g.path,revision:data.guides.revision}:payload(g));
+   if(result.digest){show(result);mark(false)}
+ }
+ return <>
+ <div className="profile-head"><div><small>Quality studio · TRaSH Guides</small><h2>Quality profiles</h2></div><span>{guide.length} presets</span></div>
+ <div className="profile-grid">{profiles.map(p=><button key={p.id} aria-pressed={p.id===active} onClick={()=>setDefault(p.id)}><ShieldCheck size={18}/><strong>{p.name}</strong><small>{p.id===data.defaults[kind]?'Default':p.id===active?'Selected':'Select'}</small></button>)}</div>
+ <fieldset disabled={busy}><div className="actions">{video.map((k,i)=>{const Icon=[Clapperboard,Tv,Sparkles][i];return <button key={k} aria-pressed={kind===k} onClick={()=>{choose(k);setDefault(undefined);pick(undefined);show(undefined);filter('')}}><Icon size={16}/>{labels[k]}</button>})}</div>
+ <div className="actions"><label className="grow">Default profile<select value={active??''} onChange={e=>setDefault(Number(e.target.value))}><option disabled value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+ <button className="primary" disabled={!active||active===data.defaults[kind]} onClick={async()=>{if((await act('profiles/defaults',{kind,profileId:active})).ok)reload()}}>Set default</button></div></fieldset>
+ {profile&&<Policy key={profile.id} {...{profile,act,reload,busy}}/>}
+ <div className="split"><aside><small>TRaSH Guides · {data.guides.snapshotDate}</small><h2>{kind==='movie'?'Radarr':'Sonarr'} presets</h2>
+ <input aria-label="Search presets" placeholder="Search profiles" value={query} onChange={e=>filter(e.target.value)}/>
+ <div className="picker">{guide.map(g=><button key={g.path} disabled={busy} aria-pressed={g.path===selected?.path} onClick={()=>preview(g,true)}><span>{g.name}<small>{g.formatCount} formats · {g.cutoff}</small></span></button>)}{!guide.length&&<p>No matching presets</p>}</div></aside>
+ <article>{selected?<><small>Profile review</small><h2>{selected.name}</h2><p>{selected.description}</p>
+ <fieldset disabled={busy}>{review&&<>
+ <div className="chips">{selected.qualities.map((q:string)=><span key={q}>{q}</span>)}</div>
+ <p>Upgrade cutoff · {review.cutoff} &nbsp; Minimum score · {review.minFormatScore??0}</p>
+ <label>Maximum size (GB)<input type="number" min="0.1" max="500" step=".1" placeholder="Use guide default" value={max} onChange={e=>{limit(e.target.value);mark(true)}}/></label>
+ <details open><summary>Custom format scores ({review.customFormats.length})</summary>
+ <input aria-label="Find a format" placeholder="Find a format" value={scoreQuery} onChange={e=>find(e.target.value)}/>
+ <div className="actions"><button onClick={()=>only(!changed)} aria-pressed={changed}>Modified only</button><button disabled={!Object.keys(scores).length} onClick={()=>{score({});mark(true)}}>Reset scores</button></div>
+ <div className="scores">{review.customFormats.filter((f:Row)=>f.name.toLowerCase().includes(scoreQuery.toLowerCase())&&(!changed||(scores[f.id]??f.guideScore)!==f.guideScore)).map((f:Row)=><label key={f.id}><span>{f.name}<small>Guide {f.guideScore}</small></span><input type="number" value={scores[f.id]??f.guideScore} onChange={e=>{score({...scores,[f.id]:Number(e.target.value)});mark(true)}}/></label>)}</div></details>
+ {review.blockers?.map((b:unknown,i:number)=><p key={i}>{String(b)}</p>)}
+ </>}
+ <div className="actions"><button onClick={()=>preview(selected)}>Review changes</button>
+ <button className="primary" disabled={!review?.ready||dirty} onClick={async()=>{const r=await act('profiles/import',{...payload(selected),digest:review?.digest});if(r.id){setDefault(r.id);reload();mark(true)}}}>Activate profile</button></div>
+ <p>Activation adds or updates the preset. Set it as default above to use it.</p>
+ </fieldset></>:<><SlidersHorizontal/><h2>{profiles.find(p=>p.id===active)?.name||'Select a preset'}</h2><p>{profiles.find(p=>p.id===active)?.description}</p><p>Select a guide to inspect its qualities, score rules and size limit.</p></>}</article></div></>
+}
+function Indexers({data,act,reload,busy}:Props){
+ const [row,set]=useState<Row>({type:'newznab'});
+ const send=async(action:string,item:Row)=>{
+   if(action==='remove'&&!confirm('Remove this direct indexer?'))return;
+   const r=await act('video-indexers/'+action,item);
+   if(r.ok&&action!=='test'){set({type:'newznab'});reload()}
+ };
+ return <><ProviderCatalog act={act} busy={busy}/><div className="split">
+ <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
+ <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
+ <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
+ {data.available?.length>0&&<><h3>From this server</h3><p>Import settings once. Disabled sources stay off.</p>{data.available.map((p:Row)=><button key={p.source} disabled={busy} onClick={()=>send('import',{source:p.source})}>Import {p.name} · {p.enabled?'On':'Off'}</button>)}</>}
+ <div className="picker">{data.items.map((i:Row)=><button key={i.id} onClick={()=>set(i)} aria-pressed={i.id===row.id}>{i.name}<small>{i.enabled?'On':'Off'}</small></button>)}</div></aside>
+ <article><h2>{row.id?'Edit indexer':'Connect an indexer'}</h2>
+ <fieldset disabled={busy}>{['newznab','torznab'].includes(row.type)?<label>Protocol<select value={row.type} onChange={e=>set({...row,type:e.target.value})}><option value="newznab">Newznab · Usenet</option><option value="torznab">Torznab · Torrent</option></select></label>:<p>Native tracker · {row.type}</p>}
+ {(row.type==='nyaa'?['name']:['name','url','credential']).map((k,i)=><label key={k}>{['Display name','HTTPS API endpoint',row.type==='newznab'||row.type==='torznab'?'API key':'Access token'][i]}<input readOnly={k==='url'&&!['newznab','torznab'].includes(row.type)} autoComplete="off" type={i===2?'password':'text'} value={row[k]||''} onChange={e=>set({...row,[k]:e.target.value})} placeholder={i===1?'https://indexer.example/api':i===2&&row.id?'Leave blank to keep saved key':''}/></label>)}
+ <div className="actions"><button onClick={()=>send('test',row)}>Test</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
+ {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
+ <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div></>
+}
+function System({data,act,reload,busy}:Props){
+ const [minutes,set]=useState(data.seedMinutes??'');
+ const [hold,delay]=useState(String(data.holdMinutes??0));
+ return <><div className="members">{[['Python',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
+ <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
+ <fieldset disabled={busy}><div className="actions">
+ <button onClick={reload}>Refresh status</button>
+ <button onClick={()=>act('users/sync',{})}>Sync household</button>
+ <button onClick={async()=>{if(!data.downloads&&!confirm(data.worker?'Resume eligible requests?':'Enable automatic searches and downloads for future requests only? Previously saved requests stay on hold.'))return;if((await act('engine',{enabled:!data.downloads,futureOnly:true})).ok)reload()}}>{data.downloads?'Pause downloads':data.worker?'Resume downloads':'Enable future requests'}</button></div>
+ </fieldset></article><article><small>Storage · qBittorrent</small><h2>After a torrent finishes</h2>
+ <fieldset disabled={busy}><label>Wait before library import (minutes)<input type="number" min="0" max="525600" step="1" value={hold} onChange={e=>delay(e.target.value)}/></label>
+ <div className="actions">{[0,60,360,1440,4320,10080].map((m,i)=><button key={m} aria-pressed={Number(hold)===m} onClick={()=>delay(String(m))}>{['Immediately','1 hour','6 hours','1 day','3 days','1 week'][i]}</button>)}</div>
+ <p>Time starts at completion in qBittorrent. Changes also apply to waiting torrents. The original stays under client control. Usenet is unaffected.</p>
+ <button className="primary" disabled={!hold||Number(hold)===data.holdMinutes} onClick={async()=>{if((await act('video-system',{holdMinutes:Number(hold)})).ok)reload()}}>Save import delay</button></fieldset>
+ <fieldset disabled={busy}><legend>Torrent seeding</legend><label>Seeding time in minutes<input type="number" min="1" max="525600" placeholder="Use qBittorrent default" value={minutes} onChange={e=>set(e.target.value)}/></label><p>Applies to new torrents. qBittorrent controls what happens when the limit is reached.</p>
+ <button className="primary" onClick={async()=>{if((await act('video-system',{seedMinutes:minutes===''?null:Number(minutes)})).ok)reload()}}>Save seeding limit</button></fieldset>
+ <h2>Database & storage</h2><p>SQLite · {data.journal} · {data.dbMB} MB · {data.freeGB} GB free on the data drive</p>
+ <p>Server process up for {data.minutes} min · {data.jobs} jobs · {data.backups.items.length} backups</p>
+ <div className="actions"><button disabled={busy} onClick={async()=>{if(confirm('Create one application backup using your existing retention policy?')&&(await act('backups',{})).ok)reload()}}>Back up now</button></div>
+ <h2>Diagnostics</h2><p>Build {data.revision?.slice(0,8)} · {data.problems?.open??0} open issues</p>
+ {(data.problems?.items||[]).slice(0,8).map((i:Row)=><p key={i.reference}>{i.component} · {i.title||i.message||i.reference}</p>)}</article></>
+}
+function Libraries({data,act,reload,busy}:Props){
+ const [f,set]=useState<Row>({kind:'movie'});
+ return <div className="split"><aside><h2>Library folders</h2><button onClick={()=>set({kind:'movie'})}>+ Add folder</button><div className="picker">{(data.folders||[]).filter((i:Row)=>video.includes(i.kind)).map((i:Row)=><button key={i.id} aria-pressed={f.id===i.id} onClick={()=>set({name:i.name,path:i.path,kind:i.kind,id:i.id,profileId:i.profile_id})}><span>{i.name}<small>{i.path}</small></span></button>)}</div></aside>
+ <article><h2>{f.id?'Edit folder':'New folder'}</h2><fieldset disabled={busy}>
+ <label>Category<select value={f.kind} onChange={e=>set({...f,kind:e.target.value,profileId:null})}>{video.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select></label>
+ {['name','path'].map(k=><label key={k}>{k==='name'?'Folder name':'Mounted video path'}<input value={f[k]||''} onChange={e=>set({...f,[k]:e.target.value})}/></label>)}
+ <label>Quality<select value={f.profileId||''} onChange={e=>set({...f,profileId:Number(e.target.value)||null})}><option value="">Use default</option>{data.profiles.filter((i:Row)=>i.mediaTypes.includes(f.kind)).map((i:Row)=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
+ <button className="primary" onClick={async()=>{const {id,...body}=f;if((await act(id?'video-folders/'+id:'folders',body)).message){reload();set({kind:'movie'})}}}>Save folder</button></fieldset></article></div>
+}
+function Rules({data,act,busy,reload}:Props){
+ const [rules,set]=useState(data.rules.settings),[code,reveal]=useState(''),[username,name]=useState(''),[displayName,display]=useState('');
+ return <div><article><h2>Invite a member</h2><fieldset disabled={busy}>
+ <label>Display name<input value={displayName} onChange={e=>display(e.target.value)}/></label>
+ <label>Username<input value={username} onChange={e=>name(e.target.value)}/></label>
+ <button onClick={async()=>{reveal('');const r=await act('local-invitations',{username,displayName});if(r.code)reveal(r.code)}}>Create private invitation</button>
+ {code&&<><p>Share privately. The member chooses “Use invitation” on the sign-in page within 24 hours.</p><input readOnly aria-label="One-time invitation" value={code} onFocus={e=>e.target.select()}/><button onClick={()=>reveal('')}>Hide code</button></>}
+ </fieldset></article><article><h2>Request rules</h2><fieldset disabled={busy}>
+ <label><input type="checkbox" checked={rules.approvalRequired} onChange={e=>set({...rules,approvalRequired:e.target.checked})}/>Require approval</label>
+ <label><input type="checkbox" checked={rules.approve4k} onChange={e=>set({...rules,approve4k:e.target.checked})}/>Require approval for 4K</label>
+ {video.map(k=><label key={k}>{labels[k]} per {rules.periodDays[k]} days<input type="number" min="0" value={rules.weeklyLimits[k]} onChange={e=>set({...rules,weeklyLimits:{...rules.weeklyLimits,[k]:Number(e.target.value)}})}/></label>)}
+ <p>Zero means unlimited. Individual limits take precedence.</p>
+ <button className="primary" onClick={async()=>{if((await act('request-policy',{settings:rules})).settings)reload()}}>Save request rules</button>
+ </fieldset></article></div>
+}

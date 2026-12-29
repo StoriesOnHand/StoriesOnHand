@@ -12,6 +12,7 @@ export type AppView =
 
 export type SettingsTab =
   | 'general'
+  | 'indexers'
   | 'connections'
   | 'libraries'
   | 'quality'

@@ -11,13 +11,15 @@ export function preferenceUpdate(current: Row, patch: Row) {
   }
   return { recommendationsEnabled, hideRequested, ...patch };
 }
+export const shelves:Record<string,string>={'asian-movies':'Asian movies','asian-tv':'Asian TV','k-drama':'Korean dramas',family:'Family',animation:'Animation',documentary:'Documentaries',horror:'Horror',comedy:'Comedy',action:'Action','sci-fi':'Science fiction'};
+export const chosenShelves=(prefs:Row)=>String(prefs.videoShelves??'asian-movies,asian-tv,k-drama,family,documentary').split(',').filter(k=>Object.hasOwn(shelves,k));
 export const kinds: MediaKind[] = ['movie', 'tv', 'anime'];
 export const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 export const video = (r: Row) => r && kinds.includes(r.kind) && validId(r.catalogId);
 export const rows = (v: unknown): Row[] => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
 export const text = (x: unknown) => typeof x === 'string' ? x.trim() : '';
 const number = (x: unknown) => typeof x === 'number' && Number.isFinite(x) ? x : undefined;
-const art = (x: unknown) => /^(?:\/(?!\/)|https:\/\/image\.tmdb\.org\/)/i.test(text(x)) ? text(x) : '';
+const art = (x: unknown) => /^(?:\/(?!\/)|https:\/\/(?:image\.tmdb\.org|images\.metahub\.space)\/)/i.test(text(x)) ? text(x) : '';
 const joined = (parts: unknown[]) => parts.map(text).filter(Boolean).join(' · ');
 const label = (x: unknown) => text(x).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 const dateLabel = (x: unknown) => {
@@ -98,12 +100,12 @@ export function calendarEvents(items: Row[]): CalendarEvent[] {
   return items.filter(video).flatMap((r): CalendarEvent[] => {
     if (!/^\d{4}-\d\d-\d\d$/.test(r.date)) return [];
     const day = new Date(`${r.date}T12:00:00`);
-    const unit = r.episode != null ? `S${r.season}E${r.episode}` : label(r.releaseType);
+    const unit = r.episode != null ? `S${r.season}E${r.episode}` : text(r.label)||label(r.releaseType);
     return [{ id: `${r.catalogId}:${r.date}:${unit}`, mediaId: String(r.catalogId), title: text(r.title), kind: r.kind,
       dayNumber: day.getDate(), dayGroupLabel: day.toLocaleDateString(undefined, {weekday:'long',month:'short',day:'numeric'}),
       dayTag: day.toLocaleDateString(undefined, {weekday:'short'}), posterUrl: art(r.cover), badgeText: unit || label(r.kind),
       badgeTone: r.kind === 'movie' ? 'tertiary' : 'primary', metaText: joined([unit, r.episodeTitle]),
-      statusText: text(r.releaseSummary) || label(r.state), statusTone: r.state === 'available' ? 'success' : 'neutral', actionType:'detail' }];
+      statusText: text(r.releaseSummary) || label(r.status??r.state), statusTone: r.state === 'available' ? 'success' : 'neutral', actionType:'detail' }];
   });
 }
 
@@ -125,7 +127,7 @@ export function releaseItems(page: Row, req: HouseholdRequest, allowed: boolean)
     const reason = job.pendingRelease === r.id ? 'Selection pending' :
       job.pendingRelease || active || ['submitting','uncertain','available'].includes(job.state) ? 'Check current transfer' :
       !match ? text(r.assessment?.reasons?.[0]) || 'Not selectable' :
-      page.searchConfigured !== true ? 'Connect Prowlarr' :
+      page.searchConfigured !== true ? 'Enable an indexer' :
       page.acquisitionEnabled !== true ? 'Acquisition paused' :
       !page.protocols?.includes(r.protocol) ? 'No matching download client' : '';
     const eligible = !reason;

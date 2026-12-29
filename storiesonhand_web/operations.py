@@ -153,7 +153,7 @@ class Calendar:
         end = start + timedelta(days=days)
         scope = '' if owner_id is None else ' AND r.owner_id=?'
         titles = db.execute('''SELECT DISTINCT c.id,c.kind,c.provider_id,c.title,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id
-            WHERE c.provider='tmdb' AND c.kind IN ('movie','tv','anime')''' + scope + ' ORDER BY c.id DESC LIMIT 200',
+            WHERE c.provider IN ('tmdb','cinemeta') AND c.kind IN ('movie','tv','anime')''' + scope + ' ORDER BY c.id DESC LIMIT 200',
                             () if owner_id is None else (owner_id,)).fetchall()
         titles = [row for row in titles if visible(db, principal, row['metadata'])]
         # Readiness belongs to subscribed request variants/languages, not every
@@ -165,6 +165,20 @@ class Calendar:
         def collect(row):
             metadata = json.loads(row['metadata']);found = []
             base = {'catalogId': row['id'], 'title': row['title'], 'kind': row['kind'], 'cover': metadata.get('cover')}
+            if metadata.get('provider')=='cinemeta':
+                from .keyless import fetch
+                kind='movie' if row['kind']=='movie' else 'series'
+                if not re.fullmatch(r'tt[0-9]{6,12}',row['provider_id']):return []
+                try:
+                    data=self.catalogs.cached(('airings',kind,row['provider_id']),lambda:fetch('meta/'+kind+'/'+row['provider_id']).get('meta',{}),ttl=21600)
+                except Exception:return []
+                for v in ([data] if kind=='movie' else data.get('videos') or []):
+                    when=str(v.get('released') or v.get('firstAired') or '')[:10]
+                    if start.isoformat()<=when<end.isoformat():
+                        found.append(dict(base,date=when,season=v.get('season'),episode=v.get('episode'),
+                                          episodeTitle=v.get('name') if kind!='movie' else None,
+                                          status='upcoming' if when>date.today().isoformat() else 'released'))
+                return found
             if row['kind'] == 'movie':
                 data = self.tmdb(row['provider_id'], 'movie/' + row['provider_id'])
                 when = data.get('release_date')

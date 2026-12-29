@@ -1,3 +1,4 @@
+FROM ghcr.io/hotio/prowlarr@sha256:c882910eed226799a82dd7884882b90ab5c5aed96b22a8fe231c039d89b89284 AS indexer
 FROM node:24-bookworm-slim AS hub
 WORKDIR /src/ui
 COPY ui/package*.json ./
@@ -39,6 +40,9 @@ RUN python -m pip uninstall -y pip && rm -rf /usr/local/lib/python3.13/ensurepip
 # Ship only the prepared rootfs, not installer layers or bundled bootstrap wheels.
 FROM scratch
 COPY --from=prepared / /
+COPY --from=indexer /app/bin/ /opt/indexer/
+ADD --checksum=sha256:1f842c3eb5e6eb3f1143f5f5bf145cbea024e225e8ddc175af0f226dbad54c5b https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/refs/tags/v3.1.0.5799 /opt/indexer-source.tar.gz
+RUN chmod 444 /opt/indexer-source.tar.gz
 ARG APP_VERSION=0.7.2
 ARG APP_REVISION=unknown
 ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 LD_LIBRARY_PATH=/opt/vips/lib \

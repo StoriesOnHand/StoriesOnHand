@@ -1,8 +1,11 @@
+import React from 'react';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
-import { issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { calendarEvents, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { LocalSubtitles } from './components/LocalSubtitles';
+import { MediaPoster } from './components/MediaPoster';
 import { AppShell } from './components/AppShell';
 import { CommandPalette } from './components/CommandPalette';
 import { DiscoverView } from './components/DiscoverView';
@@ -45,17 +48,22 @@ export default function App() {
 
 function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;onPreferences:(p:Row)=>void}) {
   const user = session.user;
-  const [route,setRoute] = useState(currentRoute);
+  const [requestedRoute,setRoute] = useState(currentRoute);
+  const route:Route = React.useMemo(():Route=>user.admin ? requestedRoute :
+    ['wanted','releases'].includes(requestedRoute.view) ? {...requestedRoute,view:'discover',tab:'general'} :
+    {...requestedRoute,tab:'general'},[user.admin,requestedRoute]);
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = user.admin ? route.tab : 'general';
   const [depth,setDepth] = useState(1);
   const [selectedJob,setSelectedJob] = useState(0);
+  const [week,weekChanged]=useState<ReturnType<typeof calendarEvents>>([]);
   const [revision,setRevision] = useState(0);
   const [snapshot,setSnapshot] = useState<{key:string;data:Data}>();
   const [loading,setLoading] = useState(true);
   const [failure,setFailure] = useState('');
   const [commandOpen, setCommandOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [matchedQuery,doneSearching]=useState('');
   const [matches,setMatches] = useState<Row[]>();
   const [saved,setSaved] = useState(false);
   const [saving,setSaving] = useState(false);
@@ -107,6 +115,14 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     return ()=>controller.abort();
   },[session,route,depth,revision,key,selectedJob]);
 
+  useEffect(()=>{
+    if(activeView!=='discover'||!data||term)return;
+    const ctrl=new AbortController();
+    const timer=window.setTimeout(()=>{api('calendar?days=7',ctrl.signal).then(r=>{
+      if(!ctrl.signal.aborted)weekChanged(calendarEvents(rows(r.items)).filter(e=>visible(session).includes(e.kind)));
+    }).catch(()=>{if(!ctrl.signal.aborted)weekChanged([])});},800);
+    return ()=>{window.clearTimeout(timer);ctrl.abort()};
+  },[activeView,session,!!data,term]);
   const navigate = (next:Route) => {
     history.replaceState({...history.state,depth},'',location.href);
     history.pushState({fromHub:true,depth:1},'',routePath(next));
@@ -114,17 +130,17 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     document.querySelector('main')?.scrollTo(0,0); window.scrollTo(0,0);
   };
   const handleNavigate = (view:AppView,opts?:{kind?:Filter;settingsTab?:SettingsTab}) => navigate({view,kind:opts?.kind ?? 'all',tab:opts?.settingsTab ?? 'general',term:''});
-  const setKindFilter = (kind:Filter) => navigate({...route,kind});
+  const setKindFilter = (kind:Filter) => navigate({...route,kind,shelf:undefined});
   const handleSelectMedia = (id:string) => {
     if (validId(Number(id))) navigate({view:'detail',kind:kindFilter,selected:id,term:'',tab:'general'});
   };
   const showSearch = (query:string) => navigate({view:'discover',kind:'all',term:query,tab:'general'});
   const searchPopup = useCallback((query:string)=>{
-    popup.current?.abort();
+    popup.current?.abort();doneSearching('');
     if (query.length < 2) {setMatches(undefined);return;}
     const controller = new AbortController(); popup.current = controller;
-    search(query,'all',controller.signal).then(items=>{if (!controller.signal.aborted) setMatches(items);})
-      .catch(e=>{if (!controller.signal.aborted) {setMatches([]);toast(message(e),'warning');}});
+    search(query,'all',controller.signal).then(items=>{if (!controller.signal.aborted){setMatches(items);doneSearching(query);}})
+      .catch(e=>{if (!controller.signal.aborted) {setMatches([]);doneSearching(query);toast(message(e),'warning');}});
   },[toast]);
 
   const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
@@ -158,7 +174,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   };
   const handleRequestMedia = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
-    if (item?.canRequest && item.cardState==='requestable') void change('requests',{catalogId:Number(id)},'Request submitted.');
+    if (!item?.canRequest || item.cardState!=='requestable') {toast('Refresh the title to check request availability.','warning');return;}
+    void change('requests',{catalogId:Number(id)},'Request submitted.').then(ok=>{if(ok)handleNavigate('requests')});
   };
   const handleToggleMonitor = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
@@ -214,7 +231,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const signOut = async ()=>{
     try {await post('logout',{}); location.replace('/login');} catch(e) {toast(message(e),'warning');}
   };
-  const interfaceMode:InterfaceMode = preferences.interfaceMode==='simple' ? 'simple' : 'pro';
+  const interfaceMode:InterfaceMode = user.admin ? 'pro' : 'simple';
   const enabledKinds = Object.fromEntries(kinds.map(k=>[k,visible(session).includes(k)])) as Record<MediaKind,boolean>;
   const state = {media:data?.media ?? [],releases:data?.releases ?? [],transfers:data?.transfers ?? [],requests:data?.requests ?? [],
     calendar:data?.calendar ?? [],issues:data?.issues ?? [],wanted:data?.wanted ?? [],interfaceMode,enabledKinds};
@@ -243,6 +260,10 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
+        {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="flex flex-wrap gap-2 mb-5">
+          {['',...chosenShelves(preferences)].map(k=><button key={k} className={actionStyle+(k===(route.shelf||'')?' bg-primary/20 text-primary':'')} aria-pressed={k===(route.shelf||'')} onClick={()=>navigate({view:'discover',tab:'general',term:'',kind:k==='asian-movies'?'movie':k==='asian-tv'||k==='k-drama'?'tv':'all',shelf:k||undefined})}>{shelves[k]||'Browse all'}</button>)}
+          <button className={actionStyle} onClick={()=>handleNavigate('calendar')}>Release calendar</button>
+        </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
         {!data && loading && <p role="status" className="text-sm text-on-surface-variant">Loading…</p>}
@@ -255,13 +276,19 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           <h2 className="font-display text-lg">{term ? 'No matching titles' : 'No titles to show yet'}</h2>
           <button className={actionStyle+' mt-3'} onClick={()=>setCommandOpen(true)}>Search titles</button>
         </div>}
-        {activeView === 'discover' && (
+        {term&&activeView==='discover'&&<section aria-label="Search results" className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-4">
+          {state.media.map(item=><button key={item.id} className="text-left min-w-0 self-start" onClick={()=>handleSelectMedia(item.id)}>
+            <div className="aspect-[2/3] rounded-xl overflow-hidden bg-surface-container"><MediaPoster src={item.posterUrl} alt="" title={item.title}/></div>
+            <strong className="block mt-2 line-clamp-2">{item.title}</strong><span className="text-xs text-on-surface-variant">{item.year} · {item.kind==='movie'?'Movie':item.kind==='tv'?'TV':'Anime'}</span>
+          </button>)}
+        </section>}
+        {activeView === 'discover' && !term && (
           <DiscoverView
             media={state.media}
-            releases={state.releases}
+            releases={user.admin?state.releases:[]}
             transfers={state.transfers}
             requests={state.requests}
-            calendar={state.calendar}
+            calendar={week}
             kindFilter={kindFilter}
             interfaceMode={state.interfaceMode}
             enabledKinds={state.enabledKinds}
@@ -291,7 +318,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView === 'detail' && selectedMedia && (
           <MediaDetailView key={selectedMedia.id}
             item={selectedMedia}
-            releases={state.releases}
+            releases={user.admin?state.releases:[]}
             onRequest={handleRequestMedia}
             onBack={() => history.state?.fromHub ? history.back() : handleNavigate('discover')}
             onToggleWatchlist={handleToggleWatchlist}
@@ -302,6 +329,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           />
         )}
 
+        {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
             requests={state.requests}
@@ -349,10 +377,10 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
               return false;
             }}
             onSearch={id=>change(`admin/jobs/${id}/search`,{},'Indexer search complete.')}
-            releases={state.releases}
+            releases={user.admin?state.releases:[]}
             onGrabRelease={handleGrabRelease}
             onOpenIndexerSettings={() =>
-              handleNavigate('settings', { settingsTab: 'connections' })
+              handleNavigate('settings', { settingsTab: 'indexers' })
             }
           />
         )}
@@ -370,7 +398,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
 
 
         {activeView === 'settings' && (
-          <SettingsView activeTab={activeSettingsTab} user={user} preferences={preferences} settings={data.settings}
+          <SettingsView csrf={session.csrf} activeTab={activeSettingsTab} user={user} preferences={preferences} settings={data.settings}
             loading={loading} saving={saving} savedVisible={saved} save={save} onSignOut={signOut}
             onSelectTab={settingsTab=>handleNavigate('settings',{settingsTab})} />
         )}
@@ -391,12 +419,12 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         </div>}
       </AppShell>
 
-      <CommandPalette
+      <CommandPalette admin={!!user.admin}
         open={commandOpen}
         media={matches ? toMedia(matches,session,data?.watched ?? new Set<number>()) : state.media}
-        onSearch={searchPopup}
+        remoteQuery={matchedQuery} onSearch={searchPopup}
         onFullSearch={showSearch}
-        releases={state.releases}
+        releases={user.admin?state.releases:[]}
         onClose={() => setCommandOpen(false)}
         onSelectMedia={handleSelectMedia}
         onNavigate={handleNavigate}
