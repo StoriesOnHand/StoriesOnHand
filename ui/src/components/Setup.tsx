@@ -67,6 +67,40 @@ export function Removal({id,csrf,refresh}:{id:string;csrf:string;refresh:()=>voi
 
 export function Recycle({act,busy}:{act:(path:string,body:Row)=>Promise<Row>;busy:boolean}){
  const [storage,access]=useState<Row>();
+ const [task,track]=useState(''),[notice,report]=useState(''),[offline,interrupt]=useState(false);
+ useEffect(()=>{
+  if(!task||offline)return;
+  const c=new AbortController();
+  let timer=0;
+  async function check(){
+   try{
+    const result=await api('admin/library/operations/'+encodeURIComponent(task),c.signal);
+    if(c.signal.aborted)return;
+    if(['queued','running'].includes(result.state)){
+     timer=window.setTimeout(check,1500);
+     return;
+    }
+    if(result.state==='complete')report(result.result.message||'Library updated.');
+    else{report('');say(result.result?.message||'Check the recycle bin before trying again.')}
+    track('');
+    if(result.state==='complete')update(x=>x+1);
+   }catch{
+    if(!c.signal.aborted){interrupt(true);report('Status unavailable. Check again without repeating the operation.')}
+   }
+  }
+  void check();
+  return ()=>{c.abort();clearTimeout(timer)};
+ },[task,offline]);
+ async function operate(i:Row,operation:'restore'|'purge'){
+  const restore=operation==='restore';
+  if(!confirm(restore?'Restore files for '+i.title+'?':'Permanently delete retained files for '+i.title+'? This cannot be undone.'))return;
+  say('');report('');
+  const r=await act('library/recycle-bin/'+i.id+'/'+operation,{confirmation:i.title});
+  if(r.taskId){
+   report((restore?'Restoring ':'Permanently deleting ')+i.title+'…');
+   track(r.taskId);
+  }
+ }
  const [data,set]=useState<Row>(),[days,change]=useState(''),[remove,toggle]=useState(false),[offset,page]=useState(0),[err,say]=useState(''),[tick,update]=useState(0);
  useEffect(()=>{
   const c=new AbortController();
@@ -78,16 +112,23 @@ export function Recycle({act,busy}:{act:(path:string,body:Row)=>Promise<Row>;bus
  <p>Imports currently stay in a test folder. Mount a writable media directory at /library to use your shared library.</p>
  <button disabled={busy} onClick={async()=>{if(confirm('Allow imports into your writable library folders? Existing files will stay in place.')){await act('video-storage',{allowLibraryWrites:true});reload()}}}>Enable shared imports</button></>}
  <h2>Recycle bin</h2><p role="alert">{err}</p>
- <button onClick={reload}>Refresh</button>
- {data&&<fieldset disabled={busy}>
- <label>Keep removed files for 1–30 days<input type="number" min="1" max="30" value={days} onChange={e=>change(e.target.value)}/></label>
- <p>Applies to existing items too. Expired files are permanently removed.</p>
- <button disabled={+days===data.retentionDays||!Number.isInteger(+days)||+days<1||+days>30} onClick={async()=>{if(+days<data.retentionDays&&!confirm('Shortening retention may permanently delete older items. Continue?'))return;await act('library/recycle-bin/policy',{retentionDays:+days});reload()}}>Save retention</button>
+ <p role="status">{notice}</p>
+ {offline&&<button onClick={()=>interrupt(false)}>Check status</button>}
+ <button disabled={busy||!!task} onClick={reload}>Refresh</button>
+ {data&&<fieldset disabled={busy||!!task}>
+ <label>Keep removed files for 0–30 days<input type="number" min="0" max="30" value={days} onChange={e=>change(e.target.value)}/></label>
+ <p>{days==='0'?'Zero disables the recycle bin. Retained files expire immediately and future removals are permanent.':'Applies to existing items too. Expired files are permanently removed.'}</p>
+ <button disabled={+days===data.retentionDays||!Number.isInteger(+days)||days===''||+days<0||+days>30} onClick={async()=>{if(+days<data.retentionDays&&!confirm(+days===0?'Disable the recycle bin and expire all retained files immediately? This cannot be undone.':'Shortening retention may permanently delete older items. Continue?'))return;await act('library/recycle-bin/policy',{retentionDays:+days});reload()}}>Save retention</button>
  <label><input type="checkbox" checked={remove} onChange={e=>toggle(e.target.checked)}/> Select matching household requests for removal by default</label>
  <button onClick={async()=>{await act('removal-default',{removeRequests:remove});reload()}}>Save request preference</button>
  {!data.items.length&&<p>No retained files on this page.</p>}
- {data.items.map((i:Row)=><div key={i.id}><strong>{i.title}</strong> · {i.fileCount} files · expires {new Date(i.expiresAt*1000).toLocaleDateString()}
- <button onClick={async()=>{if(confirm('Restore files for '+i.title+'?')){await act('library/recycle-bin/'+i.id+'/restore',{confirmation:i.title});reload()}}}>Restore</button></div>)}
+ {data.items.map((i:Row)=><div className="retained-media" key={i.id}>
+ <strong>{i.title}</strong>
+ <small>{i.fileCount} {i.fileCount===1?'file':'files'} · {i.state==='purging'?'Permanent cleanup started':i.state==='review'?'Interrupted removal · review before restoring':'Expires '+new Date(i.expiresAt*1000).toLocaleString()}</small>
+ <div className="actions">
+ <button disabled={i.state==='purging'} onClick={()=>operate(i,'restore')}>Restore</button>
+ {['recycled','purging'].includes(i.state)&&<button className="permanent" onClick={()=>operate(i,'purge')}>{i.state==='purging'?'Resume cleanup':'Delete permanently'}</button>}
+ </div></div>)}
  {offset>0&&<button onClick={()=>page(offset-50)}>Previous</button>}
  {data.hasMore&&<button onClick={()=>page(offset+50)}>Next</button>}</fieldset>}</article>
 }

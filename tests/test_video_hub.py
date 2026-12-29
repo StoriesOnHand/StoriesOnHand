@@ -30,6 +30,7 @@ class VideoHub(unittest.TestCase):
             session = get('/api/session').json
             self.assertTrue(session['user']['admin'])
             self.assertTrue(Path(root, 'gather.sqlite3').is_file())
+            self.assertEqual(get('/api/admin/settings').json['catalogs'], {'movies':True, 'tv':True, 'anime':True})
             prefs = get('/api/preferences').json
             def save_mode(mode):
                 return client.post('/api/preferences', base_url=origin, headers={
