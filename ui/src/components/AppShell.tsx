@@ -32,8 +32,6 @@ import {
 interface AppShellProps {
   activeView: AppView;
   userName: string;
-  libraryCount?: number;
-  readyCount: number;
   activeSettingsTab: SettingsTab;
   kindFilter: MediaKind | 'all';
   interfaceMode: InterfaceMode;
@@ -59,8 +57,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeView,
   activeSettingsTab,
   userName,
-  libraryCount,
-  readyCount,
   kindFilter,
   interfaceMode,
   enabledKinds,
@@ -254,26 +250,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <button
             type="button"
-            onClick={() => onNavigate('settings', { settingsTab: 'libraries' })}
-            className="w-full text-left rounded-2xl p-3 bg-surface-container/65 border border-outline-variant/30 hover:border-primary/40 transition-colors"
+            onClick={() => onNavigate('library', { kind: 'all' })}
+            className="w-full flex items-center gap-3 text-left rounded-2xl p-3 bg-surface-container/65 border border-outline-variant/30 hover:border-primary/40 transition-colors"
           >
-            <div className="flex items-center justify-between text-xs mb-2">
-              <span className="flex items-center gap-1.5 text-on-surface font-medium">
-                <HardDrive className="w-3.5 h-3.5 text-primary" />
-                Library
-              </span>
-              <span className="font-mono text-[11px] text-primary">{libraryCount ?? '—'}</span>
-            </div>
-            <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden mb-2">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-primary to-tertiary"
-                style={{ width: `${libraryCount ? Math.min(100, 100 * readyCount / libraryCount) : 0}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-on-surface-variant font-mono">
-              <span>{readyCount} available on page</span>
-
-            </div>
+            <HardDrive className="w-5 h-5 text-primary" />
+            <span className="text-sm font-medium">Browse library</span>
+            <span aria-hidden="true" className="ml-auto text-primary">→</span>
           </button>
         </div>
       </aside>
