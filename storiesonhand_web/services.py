@@ -354,6 +354,15 @@ class Services:
         p={'url':origin,'protocol':release['protocol'],'id':release['providerId'],'direct':direct}
         if not self.safe_link(p,release['url']):raise ServiceError('Release link is outside its configured provider.')
         if release['protocol']=='usenet':
+            # Check before fetching the NZB. An earlier add can have succeeded
+            # even if its response was lost or the client was slow to list it.
+            if self.config.get('_video_only'):
+                try:
+                    receipt = self.recover_submission(release, job_id)
+                except ServiceError:
+                    raise SubmissionUncertain('Could not verify the SABnzbd queue and history. Check the client before retrying.') from None
+                if receipt:
+                    return receipt
             content=self.payload(p,release['url'])
             try:
                 root=ET.fromstring(content)
@@ -436,8 +445,16 @@ class Services:
             if release['protocol']=='usenet':
                 name='Stories on Hand-'+str(job_id);found=set()
                 for mode in ('queue','history'):
-                    data=self.sab(mode,search=name,limit=1000).get(mode)
+                    reply = self.sab(mode, search=name, limit=1000)
+                    if not isinstance(reply, dict) or reply.get('error') or reply.get('status') is False:
+                        raise ServiceError(unclear)
+                    data = reply.get(mode)
                     if not isinstance(data,dict) or not isinstance(data.get('slots'),list) or len(data['slots'])>=1000:raise ServiceError(unclear)
+                    if data.get('error') or data.get('status') is False:
+                        raise ServiceError(unclear)
+                    count = data.get('noofslots', len(data['slots']))
+                    if not str(count).isascii() or not str(count).isdigit() or int(count) != len(data['slots']):
+                        raise ServiceError(unclear)
                     for row in data['slots']:
                         label=row.get('filename' if mode=='queue' else 'name');category=row.get('cat' if mode=='queue' else 'category');identity=row.get('nzo_id')
                         if not isinstance(label,str) or not label or not isinstance(category,str) or not isinstance(identity,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',identity):raise ServiceError(unclear)
@@ -452,6 +469,14 @@ class Services:
                 response=session.get(base+'/api/v2/torrents/info',params={'tag':tag},timeout=(3,10),allow_redirects=False)
                 if response.status_code!=200:raise ServiceError(unclear)
                 rows=response.json()
+                # A removed tag cannot prove absence. Never adopt an unrelated
+                # torrent by hash or clear an existing but untagged transfer.
+                expected = release.get('infoHash')
+                if rows == [] and expected:
+                    if not isinstance(expected, str) or not re.fullmatch(r'(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})', expected):
+                        raise ServiceError(unclear)
+                    if self.qb_submission_lookup(session, base, {'hashes': expected}):
+                        raise ServiceError(unclear)
             if not isinstance(rows,list) or len(rows)>1:raise ServiceError(unclear)
             if not rows:return None
             row=rows[0];expected=release.get('infoHash')
