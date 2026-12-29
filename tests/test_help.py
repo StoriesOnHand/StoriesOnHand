@@ -22,6 +22,19 @@ class HelpTests(unittest.TestCase):
         links=re.findall(r'href="/help#([^"]+)"',''.join(row['html'] for row in data['sections']))
         self.assertTrue(set(links)<=ids)
 
+    def test_video_guide_and_illustrations(self):
+        client=create_site().test_client()
+        page=client.get('/help').get_data(as_text=True)
+        for label in ('Choose release','Force download','Retry cooldown','Recycle bin','Torrent seeding'):
+            self.assertIn(label,page)
+        self.assertNotIn('reader accounts',page)
+        for target in re.findall(r'href="#([a-z0-9-]+)"',page):
+            self.assertIn('id="'+target+'"',page)
+        for name in ('discover.jpg','requests.jpg','options.jpg','center.css','body.ttf','heading.ttf'):
+            with client.get('/help-assets/'+name) as asset:
+                self.assertEqual(asset.status_code,200)
+        self.assertEqual(client.get('/help-assets/other.jpg').status_code,404)
+
     def test_renderer_escapes_html_and_rejects_non_help_links(self):
         text=render_body('<img src=x onerror=bad>\n\n[unsafe](javascript:bad) [remote](https://example.invalid) [files](../private)')
         self.assertNotIn('<img',text);self.assertNotIn('href=',text)
