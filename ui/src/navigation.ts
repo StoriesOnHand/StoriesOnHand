@@ -2,9 +2,9 @@ import type { AppView, MediaKind, SettingsTab } from './types/glassarr';
 import { kinds, mergePages, rows, validId, type Row } from './hub.ts';
 
 const views: AppView[] = ['discover','library','watchlist','requests','calendar','wanted','releases','issues','settings'];
-const tabs: SettingsTab[] = ['general','connections','libraries','quality','household','system'];
+const tabs: SettingsTab[] = ['general','connections','indexers','libraries','quality','household','system'];
 export type Filter = MediaKind | 'all';
-export type Route = { view: AppView; tab: SettingsTab; kind: Filter; term: string; selected?: string; report?: string };
+export type Route = { view: AppView; tab: SettingsTab; kind: Filter; term: string; selected?: string; shelf?:string; report?: string };
 export function readRoute(url: URL): Route {
   const params = url.searchParams;
   const requested = url.pathname.slice(1) as AppView;
@@ -16,12 +16,14 @@ export function readRoute(url: URL): Route {
   };
   const selected = localId('title');
   const view = selected ? 'detail' : views.includes(requested) ? requested : 'discover';
-  return {view, selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
+  const shelf=params.get('shelf');
+  return {view,...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
     kind: kinds.includes(kind) ? kind : 'all', report: view === 'issues' ? localId('report') : undefined,
     term: url.pathname === '/search' ? (params.get('q') ?? '').trim().slice(0,150) : ''};
 }
 export function routePath(route: Route): string {
   const params = new URLSearchParams();
+  if(route.shelf)params.set('shelf',route.shelf);
   if (route.term) params.set('q',route.term);
   if (route.kind !== 'all') params.set('kind',route.kind);
   if (route.view === 'detail' && route.selected) params.set('title',route.selected);

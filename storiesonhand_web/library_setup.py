@@ -77,7 +77,7 @@ class LibrarySetup:
     def describe(self):
         return {'mode':self.config.get('engine',{}).get('import_mode','isolated'),'roots':[{'path':str(p),'available':p.is_dir(),'writable':p.is_dir() and os.access(p,os.W_OK),'library':p==self.root} for p in self.roots()],'writeRoots':[str(p) for p in self.approved()],'categories':CATEGORY_NAMES,
                 'testFolder':self.config.get('engine',{}).get('test_library','/testing'),
-                'videoCatalogConfigured':bool(self.config.get('tmdb_key')),
+                'videoCatalogConfigured':bool(self.config.get('_video_only') or self.config.get('tmdb_key')),
                 'videoServerConfigured':any(value.get('server_id') for value in self.config.get('media_providers',{}).values())}
     def save_storage(self,db,actor,body):
         with ExitStack() as locks:

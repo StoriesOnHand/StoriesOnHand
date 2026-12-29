@@ -50,10 +50,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
-            Calendar & Airings
+            Release calendar
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Upcoming episodes, anime premieres, and digital 4K movie drops
+            Tracked movies, TV episodes and anime premieres
           </p>
         </div>
 

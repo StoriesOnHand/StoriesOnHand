@@ -123,7 +123,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             className="flex items-center gap-3 text-left group focus:outline-none"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary/30 via-primary/15 to-tertiary/25 border border-primary/35 shadow-[0_0_20px_rgba(137,206,255,0.18)] flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
-              <Sparkles className="w-4 h-4 text-primary" />
+              <img src="/assets/stories-icon.png" className="w-full h-full object-contain" alt=""/>
             </div>
             <div className="min-w-0">
               <div className="font-display font-semibold text-[15px] tracking-tight text-on-surface leading-tight truncate">
@@ -203,17 +203,17 @@ export const AppShell: React.FC<AppShellProps> = ({
               Manage
             </div>
             <div className="mt-1 space-y-1">
-              <SidebarButton
+              {interfaceMode==='pro' && <SidebarButton
                 icon={ListChecks}
                 label="Wanted"
                 active={isNavActive('wanted')}
                 badge={wantedCount > 0 ? wantedCount : undefined}
                 badgeTone="primary"
                 onClick={() => onNavigate('wanted')}
-              />
+              />}
               <SidebarButton
                 icon={Calendar}
-                label="Calendar"
+                label="Release calendar"
                 active={isNavActive('calendar')}
                 onClick={() => onNavigate('calendar')}
               />
@@ -233,12 +233,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                 badgeTone="warning"
                 onClick={() => onNavigate('issues')}
               />
-              <SidebarButton
+              {interfaceMode==='pro' && <SidebarButton
                 icon={Activity}
                 label="Activity"
                 active={activeView === 'settings' && activeSettingsTab === 'system'}
                 onClick={() => onNavigate('settings', { settingsTab: 'system' })}
-              />
+              />}
             </div>
           </div>
         </nav>
@@ -290,7 +290,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               className="lg:hidden w-8 h-8 rounded-xl bg-primary/20 border border-primary/35 flex items-center justify-center shrink-0"
               aria-label="Stories on Hand Home"
             >
-              <Sparkles className="w-4 h-4 text-primary" />
+              <img src="/assets/stories-icon.png" className="w-full h-full object-contain" alt=""/>
             </button>
 
             <div role="group" aria-label="Media type" className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
@@ -348,11 +348,11 @@ export const AppShell: React.FC<AppShellProps> = ({
               <Search className="w-4 h-4" />
             </button>
 
-            {/* Live Queue Popover */}
-            <div className="relative" ref={queueRef}>
+            {interfaceMode==='pro' && <>
+            <div className="sm:relative" ref={queueRef}>
               <button
                 type="button"
-                onClick={() => setQueueOpen((prev) => !prev)}
+                aria-label="Live download queue" aria-expanded={queueOpen} onClick={() => setQueueOpen((prev) => !prev)}
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all ${
                   queueOpen || transfers.length > 0
                     ? 'bg-surface-container/80 border-primary/35 text-on-surface hover:border-primary/55'
@@ -376,7 +376,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </button>
 
               {queueOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-surface-container-high/95 backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
+                <div className="absolute inset-x-3 top-full mt-2 max-h-[65dvh] overflow-y-auto overscroll-contain sm:left-auto sm:right-0 sm:w-96 rounded-2xl bg-surface-container-high backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
                   <div className="flex items-center justify-between mb-3">
                     <div>
                       <div className="text-sm font-display font-semibold text-on-surface">
@@ -451,33 +451,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
             </div>
 
-            {/* Pro / Simple Mode Toggle */}
-            <div className="hidden sm:inline-flex items-center p-0.5 rounded-xl bg-surface-container/70 border border-outline-variant/30">
-              <button
-                type="button"
-                onClick={() => onToggleInterfaceMode('pro')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-all ${
-                  interfaceMode === 'pro'
-                    ? 'bg-primary/20 text-primary'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                Pro
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleInterfaceMode('simple')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
-                  interfaceMode === 'simple'
-                    ? 'bg-tertiary/20 text-tertiary'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                Simple
-              </button>
-            </div>
-
+            </>}
+            <span className="hidden sm:block text-xs uppercase tracking-widest text-primary">{interfaceMode}</span>
             {/* Account Button */}
             <button
               type="button"
@@ -516,7 +491,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             icon: React.ComponentType<{ className?: string }>;
             badge?: number;
           }[]
-        ).map(({ view, label, icon: Icon, badge }) => {
+        ).filter(i=>interfaceMode==='pro'||i.view!=='wanted').map(({ view, label, icon: Icon, badge }) => {
           const active =
             view === 'settings' ? activeView === 'settings' : activeView === view;
           return (

@@ -25,6 +25,7 @@ from storiesonhand_core.content_policy import ContentPolicies
 from storiesonhand_core.languages import policy_key,language,verify_streams
 from storiesonhand_core import chapter_scope
 from storiesonhand_core.seasons import SeasonRequests,includes,includes_unit,fingerprint
+from . import video_guard
 from .services import Services,ServiceError,SubmissionUncertain,InvalidDownload,DownloadLanguageMismatch,DownloadClientUnavailable,DownloadNotPresent
 from .library_delivery import LibraryDelivery
 
@@ -118,7 +119,7 @@ class Engine:
         return held
 
     def start(self):
-        if self.config.get('disable_background') or not self.config.get('engine',{}).get('configured'):return
+        if (self.config.get('disable_background') and not self.config.get('_video_worker')) or not self.config.get('engine',{}).get('configured'):return
         thread=threading.Thread(target=self.run,name='gather-acquisition',daemon=True);thread.start()
 
     def _wait_worker_lock(self,guard):
@@ -158,7 +159,7 @@ class Engine:
         while not self.stop.is_set():
             if time.monotonic()>=next_diagnostic_prune:
                 self.events.prune();next_diagnostic_prune=time.monotonic()+3600
-            if time.monotonic()>=next_recycle_cleanup:
+            if (not self.config.get('disable_background') or self.config.get('_video_worker')) and time.monotonic()>=next_recycle_cleanup:
                 next_recycle_cleanup=time.monotonic()+60
                 acquired=self.video_library_lock.acquire(blocking=False)
                 try:
@@ -339,7 +340,8 @@ class Engine:
                     with db:
                         from storiesonhand_core.release_timing import wake_waiters
                         wake_waiters(db,now=stamp)
-                    with db:db.execute("UPDATE acquisition_job SET state='queued' WHERE state='waiting' AND updated<? AND detached=0",(cutoff,))
+                    retry_cutoff=(datetime.now(timezone.utc)-timedelta(minutes=video_guard.minutes(db))).isoformat() if self.config.get('_video_only') else cutoff
+                    with db:db.execute("UPDATE acquisition_job SET state='queued' WHERE state='waiting' AND updated<? AND detached=0",(retry_cutoff,))
                     count=db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]
                     if count>=2:return
                     held=tuple(sorted(self.video_held_catalogs(db)));placeholders=','.join('?' for _ in held) or '-1'
@@ -403,7 +405,9 @@ class Engine:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collection_request_member'").fetchone():return
         pending=db.execute('''SELECT DISTINCT r.id,r.catalog_id FROM collection_request_member m
             JOIN request r ON r.id=m.request_id LEFT JOIN job_subscription s ON s.request_id=r.id
-            WHERE s.job_id IS NULL AND NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved') ORDER BY r.id LIMIT 20''').fetchall()
+            WHERE s.job_id IS NULL
+            AND r.id>=coalesce((select cast(value as integer) from engine_setting where key='video-first-id'),0)
+            AND NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved') ORDER BY r.id LIMIT 20''').fetchall()
         for row in pending:Jobs(db).enqueue(row['id'],row['catalog_id'])
 
     def enqueue_saved_requests(self,db):
@@ -415,11 +419,11 @@ class Engine:
         pending=db.execute('''SELECT r.id,r.owner_id,r.catalog_id,c.metadata,coalesce(m.manual,0) AS manual
             FROM request r JOIN request_state s ON s.request_id=r.id JOIN catalog c ON c.id=r.catalog_id
             LEFT JOIN saved_request_start m ON m.request_id=r.id
-            WHERE s.state='saved' AND s.origin='gather-test' AND r.id>?
+            WHERE s.state='saved' AND s.origin='gather-test' AND r.id>? AND r.id>=coalesce((select cast(value as integer) from engine_setting where key='video-first-id'),0) AND (?=0 OR c.kind IN ('movie','tv','anime'))
             AND (m.request_id IS NULL OR m.pending=1)
             AND NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved')
             AND NOT EXISTS(SELECT 1 FROM job_subscription j WHERE j.request_id=r.id)
-            ORDER BY r.id LIMIT 20''',(self.saved_request_cursor,)).fetchall()
+            ORDER BY r.id LIMIT 20''',(self.saved_request_cursor,int(bool(self.config.get('_video_only'))))).fetchall()
         if not pending:self.saved_request_cursor=0;return 0
         from .library_removal import retired
         policies=ContentPolicies(db);started=0;deadline=time.monotonic()+.25
@@ -616,6 +620,11 @@ class Engine:
         manual=unit.get('manual') or unit.get('_pickedManually')
         state='manual' if manual else 'retrying' if failures<3 else 'waiting'
         suffix=' Choose another version.' if manual else ' Trying another matching copy automatically.' if failures<3 else ' Three copies failed; another search will run in six hours.'
+        if self.config.get('_video_only'):
+            with db:video_guard.mark(db,job,'failure')
+            if not manual:
+                state='waiting'
+                suffix=f' Waiting {video_guard.minutes(db)} minutes before retrying.'
         jobs.update(job['id'],state=state,client_id=None,progress=0,message=message+suffix)
 
     def process(self,db,job):
@@ -696,7 +705,7 @@ class Engine:
             if item['kind'] in ('tv','anime') and job['unit_key']=='title':
                 jobs.update(job['id'],state='expanding',message='Checking aired episodes')
                 expected_state='expanding'
-                today=datetime.now(timezone.utc).date().isoformat();count=0
+                today=(video_guard.today() if self.config.get('_video_only') else datetime.now(timezone.utc).date()).isoformat();count=0
                 if 'seasons' not in unit:
                     scope=unit.get('_tvScope')
                     if scope and scope.get('mode')=='selected' and not (scope['seasons'] or scope.get('episodes') or scope['futureSeasons']):
@@ -825,6 +834,7 @@ class Engine:
             expected_state='searching'
             rejected={row[0] for row in db.execute('SELECT fingerprint FROM acquisition_release WHERE job_id=? AND rejected=1',(job['id'],))}
             rejected.update(release_management.blocked_fingerprints(db))
+            video_guard.search(self,db,job,item)
             releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
             if superseded():return
             jobs.releases(job['id'],releases)
@@ -885,6 +895,7 @@ class Engine:
             item=self.ensure_runtime(db,job,self.with_profile(db,self.item(db,job)))
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
             self.reassess(db,job,item)
+            video_guard.search(self,db,job,item)
             releases,responded=self.services.search(item,json.loads(job['unit']),broaden=True)
             Jobs(db).releases(job_id,releases)
             choices=Jobs(db).choices(job_id)
@@ -950,6 +961,8 @@ class Engine:
                 if delay:
                     hold(jobs,job['id'],delay+'. Stories on Hand checks again automatically.','age',due)
                     return
+            if self.config.get('_video_only'):
+                video_guard.reserve(db,live,self.item(db,live),'submit')
             if release_management.blocked_release(db,job['id'],release_id):raise JobChanged('This release was blocked before submission.')
             fresh_release=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job['id'])).fetchone()
             if not fresh_release or fresh_release[1] or fresh_release[0]!=row[0]:raise JobChanged('The release changed. Search again before submitting.')

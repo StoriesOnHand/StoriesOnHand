@@ -174,8 +174,8 @@ class Services:
         with ThreadPoolExecutor(max_workers=6) as pool:return list(pool.map(check,targets))
 
     def search(self,item,unit,*,broaden=False,rejected=frozenset()):
-        connector=self.config.get('indexer_connector')
-        if not connector:raise ServiceError('Connect Prowlarr in your server configuration first.')
+        connector=self.config.get('_builtin') or self.config.get('indexer_connector')
+        if not connector and not any(x['enabled'] for x in self.config.get('_direct',[])):raise ServiceError('Configure a direct indexer or Prowlarr first.')
         kind=item['kind']
         category=2000 if kind=='movie' else 5000 if kind in ('tv','anime') else 3030 if kind=='audiobook' else 7020 if kind=='book' else 7030
         titles=list(dict.fromkeys([item['title'],*item.get('aliases',[])]))[:4]
@@ -215,19 +215,24 @@ class Services:
         else:queries=queries[:4]
         if not queries:raise ServiceError('A searchable catalog title is required.')
         def fetch(query):
+            from . import video_indexers
+            direct,ok=video_indexers.search(self.config,query,category,self.safe_link)
             try:
+                if not connector:raise ServiceError()
                 with closing(requests.get(connector['url'].rstrip('/')+'/api/v1/search',headers={'X-Api-Key':connector['api_key']},
                                params={'query':query,'type':'search','categories':category},timeout=(3,12),allow_redirects=False,stream=True)) as response:
                     if response.status_code != 200:
                         raise ServiceError()
                     rows = read_json(response, 12_000_000)
                 if not isinstance(rows,list):raise ServiceError()
-            except (requests.RequestException,ValueError,TypeError,ServiceError):return [],False
+            except (requests.RequestException,ValueError,TypeError,ServiceError):
+                if not ok:return [],False
+                rows=[]
             results=[]
-            for row in rows[:2000]:
+            for row in direct+rows[:2000]:
                 try:
                     protocol=row.get('protocol');link=row.get('magnetUrl') or row.get('downloadUrl') or ''
-                    if protocol not in ('usenet','torrent') or not self.safe_link({'url':connector['url'],'protocol':protocol},link):continue
+                    if protocol not in ('usenet','torrent') or (not link.startswith('direct:') and (not connector or not self.safe_link({'url':connector['url'],'protocol':protocol},link))):continue
                     provider=row.get('indexer','Prowlarr')
                     if not isinstance(provider,str) or not provider.strip() or not isinstance(row.get('title'),str):continue
                     release={'provider':provider,'providerId':row.get('indexerId'),'protocol':protocol,
@@ -338,7 +343,15 @@ class Services:
             return 'suwayomi:'+str(chapter)
         if release['protocol'] not in self.download_protocols():
             raise DownloadClientUnavailable('Configure a matching download client before submitting this release.')
-        p={'url':self.config['indexer_connector']['url'],'protocol':release['protocol'],'id':release['providerId']}
+        direct=release['url'].startswith('direct:')
+        if direct:
+            from .video_indexers import resolve
+            try:
+                origin,link=resolve(self.config,release['url'])
+                release=dict(release,url=link)
+            except Exception:raise ServiceError('Re-run this search with an enabled direct indexer.') from None
+        else:origin=(self.config.get('_builtin') or self.config['indexer_connector'])['url']
+        p={'url':origin,'protocol':release['protocol'],'id':release['providerId'],'direct':direct}
         if not self.safe_link(p,release['url']):raise ServiceError('Release link is outside its configured provider.')
         if release['protocol']=='usenet':
             content=self.payload(p,release['url'])
@@ -379,6 +392,8 @@ class Services:
                 raise DownloadClientUnavailable('The download client returned an unexpected torrent identity. Nothing was submitted.')
             if not existing:
                 data={'category':'gather','tags':tag,'savepath':self.config['download_clients']['qbittorrent']['save_path'],'autoTMM':'false'}
+                if self.config.get('_seed_minutes') is not None:
+                    data['seedingTimeLimit']=str(self.config['_seed_minutes'])
                 files=None
                 if release['url'].startswith('magnet:'):data['urls']=release['url']
                 else:
@@ -465,7 +480,12 @@ class Services:
         else:raise ServiceError('This download is shared with another app or source. Stop it there before changing versions.')
 
     def payload(self,provider,url):
-        connector=self.config['indexer_connector'];headers={'X-Api-Key':connector['api_key']}
+        if provider.get('direct'):
+            from .video_indexers import get_bytes
+            if not self.safe_link(provider,url):raise ServiceError('Indexer address changed.')
+            try:return get_bytes(url)
+            except Exception:raise ServiceError('Direct download metadata unavailable.') from None
+        connector=self.config.get('_builtin') or self.config['indexer_connector'];headers={'X-Api-Key':connector['api_key']}
         if not self.safe_link(provider,url) or url.startswith('magnet:'):raise ServiceError('The download must begin through Prowlarr.')
         allowed_host=None
         try:
@@ -577,6 +597,15 @@ class Services:
             return {'state':'blocked','progress':100,'eta_seconds':None,
                     'message':'qBittorrent completed this job without a file location. Check its folders, then retry import.'}
         settling=value==1 and not done
+        hold=self.config.get('_torrent_hold',0)
+        if done and hold:
+            completed=slot.get('completion_on')
+            if type(completed) not in (int,float) or not math.isfinite(completed) or completed<=0:
+                return dict(state='blocked',progress=100,eta_seconds=None,message='Missing torrent completion time. Check qBittorrent before retrying import.')
+            remaining=math.ceil(completed+hold*60-time.time())
+            if remaining>0:
+                return dict(state='downloading',progress=100,eta_seconds=remaining,path=None,
+                            message=f'Torrent complete. Library import in {math.ceil(remaining/60)} min.')
         return {'state':'importing' if done else 'downloading','progress':value*100,
                 'eta_seconds':None if value==1 else download_eta(client,slot),'path':path,
                 'message':'Checking downloaded files' if done else

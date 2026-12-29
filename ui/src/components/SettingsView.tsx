@@ -1,9 +1,11 @@
+import {Admin} from './Admin';
 import React, { useMemo, useState } from 'react';
 import { Check, CheckCircle2, Database, FolderOpen, Search, Server, SlidersHorizontal, Sparkles, Users, X } from 'lucide-react';
 import type { InterfaceMode, SettingsTab } from '../types/glassarr';
-import { text, type Row } from '../hub';
+import { shelves, chosenShelves, text, type Row } from '../hub';
 
 interface SettingsViewProps {
+  csrf:string;
   activeTab: SettingsTab;
   onSelectTab: (tab: SettingsTab) => void;
   user: Row;
@@ -12,7 +14,7 @@ interface SettingsViewProps {
   loading: boolean;
   saving: boolean;
   savedVisible: boolean;
-  save: (patch: Partial<{ interfaceMode: InterfaceMode; hideRequested: boolean; recommendationsEnabled: boolean; discoveryRegion: string }>) => void;
+  save: (patch: Partial<{ videoShelves:string; interfaceMode: InterfaceMode; hideRequested: boolean; recommendationsEnabled: boolean; discoveryRegion: string }>) => void;
   onSignOut: () => void;
 }
 
@@ -24,6 +26,7 @@ const TABS: {
 }[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal, keywords: 'account profile mode pro simple notifications updates movies tv anime sections' },
   { id: 'connections', label: 'Connections', icon: Server, keywords: 'plex jellyfin tmdb opensubtitles indexers usenet torrent newznab torznab download wireguard' },
+  { id: 'indexers', label: 'Indexers', icon: Search, keywords: 'direct newznab torznab indexer' },
   { id: 'libraries', label: 'Libraries', icon: FolderOpen, keywords: 'folders paths storage scan auto-import recycle bin delete restore radarr sonarr seerr migrate import' },
   { id: 'quality', label: 'Quality', icon: Sparkles, keywords: 'profiles 4k 1080p remux anime dual-audio subtitles languages sdh import lists trakt anilist imdb blocklist' },
   { id: 'household', label: 'Household', icon: Users, keywords: 'users members invite roles auto-approve quota policies rules webhook discord alerts' },
@@ -31,7 +34,7 @@ const TABS: {
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
-  activeTab, onSelectTab, user, preferences, settings, loading, saving, savedVisible, save, onSignOut,
+  activeTab, csrf, onSelectTab, user, preferences, settings, loading, saving, savedVisible, save, onSignOut,
 }) => {
   const [filterQuery, setFilterQuery] = useState('');
   const [region, setRegion] = useState(text(preferences.discoveryRegion));
@@ -128,6 +131,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         })}
       </div>
 
+      {user.admin && activeTab==='general' && <a className="block mb-5 rounded-2xl border border-primary/25 p-4 text-primary" href="/setup">Open guided setup →</a>}
       {/* 1. GENERAL */}
       {activeTab === 'general' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -152,57 +156,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
 
-              <div className="space-y-2.5 pt-3 border-t border-white/[0.06]">
-                <div className="text-xs font-mono uppercase tracking-wider text-on-surface-variant">
-                  Interface Density
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(
-                    [
-                      {
-                        id: 'pro',
-                        title: 'Pro Mode',
-                        desc: 'Shows Releases tab, indexer search, and download metrics.',
-                      },
-                      {
-                        id: 'simple',
-                        title: 'Simple Mode',
-                        desc: 'Clean streaming hub focused on Discover, Library & Requests.',
-                      },
-                    ] as const
-                  ).map((m) => {
-                    const active = preferences.interfaceMode === m.id;
-                    return (
-                      <button
-                        key={m.id} disabled={saving} aria-pressed={active}
-                        type="button"
-                        onClick={() => {
-                          save({ interfaceMode: m.id });
-                        }}
-                        className={`text-left rounded-2xl p-3.5 border transition-all ${
-                          active
-                            ? 'bg-primary/15 border-primary/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-                            : 'glass-well hover:border-white/[0.15]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-display font-semibold text-sm text-on-surface">
-                            {m.title}
-                          </span>
-                          {active && <CheckCircle2 className="w-4 h-4 text-primary" />}
-                        </div>
-                        <p className="text-xs text-on-surface-variant mt-1">{m.desc}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <p className="text-sm text-on-surface-variant">{user.admin?'Pro · Administrator':'Simple · Household member'}</p>
             </GlassCard>
 
             <button type="button" className="glass-well px-4 py-3 rounded-xl text-sm" onClick={onSignOut}>Sign out</button>
           </div>
           <div className="lg:col-span-5 space-y-5">
             <GlassCard className="space-y-3">
+              <h2 className="font-display font-semibold text-base">Discover categories</h2>
+              <p className="text-sm text-on-surface-variant">Choose the shortcuts on your own Discover page.</p>
+              <fieldset disabled={saving} className="grid grid-cols-2 gap-3">{Object.entries(shelves).map(([id,label])=>{
+                const selected=chosenShelves(preferences);
+                return <label key={id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(id)} onChange={e=>save({videoShelves:(e.target.checked?[...selected,id]:selected.filter(k=>k!==id)).join(',')})}/>{label}</label>
+              })}</fieldset>
               <h2 className="font-display font-semibold text-base">Discovery</h2>
               <fieldset className="divide-y divide-white/[0.06]" disabled={saving}>
                 <ToggleRow label="Recommendations" description="Personalize discovery with your activity."
@@ -221,19 +187,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       )}
-      {activeTab !== 'general' && user.admin && (
-        <GlassCard className="space-y-4">
-          <h2 className="font-display text-lg font-semibold">{TABS.find(tab => tab.id === activeTab)?.label}</h2>
-          <div className="divide-y divide-white/[0.06]">
-            {loading ? <p role="status">Loading…</p> : settings.length ? settings.map((row, index) => (
-              <div key={index} className="flex items-center justify-between gap-4 py-3">
-                <div className="text-sm font-medium break-words min-w-0">{row.label}</div>
-                <div className="text-xs text-on-surface-variant text-right break-words min-w-0">{row.value}</div>
-              </div>
-            )) : <p className="text-sm text-on-surface-variant">No entries to display.</p>}
-          </div>
-        </GlassCard>
-      )}
+      {user.admin && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}
     </div>
   );
 };

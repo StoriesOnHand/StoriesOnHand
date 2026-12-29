@@ -208,7 +208,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 type="button"
                 onClick={handleHeroPrev}
                 aria-label="Previous featured title"
-                className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#0C1217]/75 backdrop-blur-xl border border-white/15 text-on-surface hover:text-primary hover:border-primary/50 hover:bg-[#0C1217]/90 shadow-xl flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover/hero:opacity-100 focus:opacity-100 transition-all"
+                className="absolute left-3 sm:left-4 top-3 sm:top-1/2 sm:-translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#0C1217]/75 backdrop-blur-xl border border-white/15 text-on-surface hover:text-primary hover:border-primary/50 hover:bg-[#0C1217]/90 shadow-xl flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover/hero:opacity-100 focus:opacity-100 transition-all"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -216,7 +216,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 type="button"
                 onClick={handleHeroNext}
                 aria-label="Next featured title"
-                className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#0C1217]/75 backdrop-blur-xl border border-white/15 text-on-surface hover:text-primary hover:border-primary/50 hover:bg-[#0C1217]/90 shadow-xl flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover/hero:opacity-100 focus:opacity-100 transition-all"
+                className="absolute right-3 sm:right-4 top-3 sm:top-1/2 sm:-translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#0C1217]/75 backdrop-blur-xl border border-white/15 text-on-surface hover:text-primary hover:border-primary/50 hover:bg-[#0C1217]/90 shadow-xl flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover/hero:opacity-100 focus:opacity-100 transition-all"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
@@ -224,7 +224,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           )}
 
           {/* Hero Content Overlay */}
-          <div className="relative z-10 w-full p-6 sm:p-8 lg:p-11 flex flex-col gap-5">
+          <div className="relative z-10 w-full p-5 pt-16 sm:p-8 lg:p-11 flex flex-col gap-5">
             <div className="max-w-2xl space-y-4">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="px-2.5 py-1 rounded-lg bg-primary/20 border border-primary/40 text-primary font-medium inline-flex items-center gap-1.5 backdrop-blur-md">

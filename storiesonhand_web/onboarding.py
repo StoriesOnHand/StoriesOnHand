@@ -53,7 +53,7 @@ def register(app,config,db,account,administrator,connections,library_setup):
         database=db()
         with database:
             database.execute('BEGIN IMMEDIATE');LibrarySetup.admin(database,account())
-            skipped=not bool(config.get('tmdb_key'))
+            skipped=not config.get('_video_only') and not bool(config.get('tmdb_key'))
             needs_video=bool(set(MediaTypes(database).get())&{'movie','tv','anime'})
             if skipped and needs_video and body.get('skipVideoCatalog') is not True:return jsonify(message='Connect TMDB for movie, TV and anime search, or explicitly choose to continue without video search for now.',requiresTmdb=True),400
             for key,value in (('onboarding-complete','1'),('onboarding-video-skipped','1' if skipped else '0')):

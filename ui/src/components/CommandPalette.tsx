@@ -14,6 +14,8 @@ import { AppView, MediaItem, MediaKind, ReleaseItem, SettingsTab } from '../type
 import { KIND_SINGULAR } from '../data/labels';
 
 interface CommandPaletteProps {
+  admin:boolean;
+  remoteQuery?: string;
   open: boolean;
   media: MediaItem[];
   releases: ReleaseItem[];
@@ -24,7 +26,7 @@ interface CommandPaletteProps {
   onFullSearch: (term: string) => void;
 }
 
-const SETTINGS_QUICK_LINKS: { tab: SettingsTab; label: string; hint: string }[] = [
+const ALL_SETTINGS: { tab: SettingsTab; label: string; hint: string }[] = [
   { tab: 'general', label: 'General & Account', hint: 'Profile, Pro/Simple mode, notifications & updates' },
   { tab: 'connections', label: 'Connections & Indexers', hint: 'Plex, Jellyfin, Usenet & Torrent indexers' },
   { tab: 'libraries', label: 'Libraries & Storage', hint: 'Media folders, recycle bin & Sonarr/Radarr/Seerr import' },
@@ -33,7 +35,7 @@ const SETTINGS_QUICK_LINKS: { tab: SettingsTab; label: string; hint: string }[] 
   { tab: 'system', label: 'System & Backups', hint: 'Active queue, scheduled tasks, diagnostics & backups' },
 ];
 
-const NAV_QUICK_LINKS: { view: AppView; label: string; hint: string }[] = [
+const ALL_NAV: { view: AppView; label: string; hint: string }[] = [
   { view: 'discover', label: 'Discover Hub', hint: 'Spotlight & library shelves' },
   { view: 'library', label: 'My Library', hint: 'Movies, TV Shows & Anime' },
   { view: 'watchlist', label: 'Watchlist', hint: 'Your saved titles' },
@@ -45,12 +47,12 @@ const NAV_QUICK_LINKS: { view: AppView; label: string; hint: string }[] = [
 ];
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
-  open,
+  admin,open,
   media,
   releases,
   onClose,
   onSelectMedia,
-  onNavigate, onSearch, onFullSearch,
+  onNavigate, onSearch, onFullSearch,remoteQuery,
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -81,6 +83,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const matchedMedia = useMemo(() => {
     if (!q) return media.slice(0, 4);
+    if(q.length>=2)return remoteQuery===query.trim()?media.slice(0,12):[];
     return media
       .filter(
         (m) =>
@@ -89,14 +92,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           KIND_SINGULAR[m.kind].toLowerCase().includes(q)
       )
       .slice(0, 6);
-  }, [media, q]);
+  }, [media, q,remoteQuery,query]);
 
   const matchedSettings = useMemo(() => {
+    const SETTINGS_QUICK_LINKS = admin ? ALL_SETTINGS : ALL_SETTINGS.filter(i=>i.tab==='general');
     if (!q) return SETTINGS_QUICK_LINKS;
     return SETTINGS_QUICK_LINKS.filter(
       (s) => s.label.toLowerCase().includes(q) || s.hint.toLowerCase().includes(q)
     );
-  }, [q]);
+  }, [q,admin]);
 
   const matchedReleases = useMemo(() => {
     if (!q) return [];
@@ -111,11 +115,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [releases, q]);
 
   const matchedNav = useMemo(() => {
+    const NAV_QUICK_LINKS = admin ? ALL_NAV : ALL_NAV.filter(i=>!['wanted','releases'].includes(i.view));
     if (!q) return NAV_QUICK_LINKS.slice(0, 4);
     return NAV_QUICK_LINKS.filter(
       (n) => n.label.toLowerCase().includes(q) || n.hint.toLowerCase().includes(q)
     );
-  }, [q]);
+  }, [q,admin]);
 
   if (!open) return null;
 
@@ -148,12 +153,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
               onKeyDown={event => {
-                if (event.key === 'Enter' && query.trim()) {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && query.trim().length>=2) {
                   event.preventDefault(); onFullSearch(query.trim()); onClose();
                 }
               }}
             placeholder="Jump to a title, release, or setting…"
-            className="flex-1 bg-transparent text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none"
+            maxLength={150} enterKeyHint="search" className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none"
           />
           <button
             type="button"
@@ -165,7 +170,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         <div className="max-h-[62vh] overflow-y-auto p-3 space-y-4">
-          {!hasResults && (
+          {q.length>=2&&<button type="button" className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-3 text-primary bg-primary/10 text-left" onClick={()=>{onFullSearch(query.trim());onClose()}}><span className="truncate">Search all titles for “{query.trim()}”</span><ArrowRight className="shrink-0" size={18}/></button>}
+          {q.length>=2&&remoteQuery!==query.trim()&&<p role="status" className="px-3">Searching…</p>}
+          {!hasResults && remoteQuery===query.trim() && (
             <div className="py-10 text-center text-sm text-on-surface-variant">
               No matching titles, releases, or settings for “{query}”.
             </div>

@@ -199,3 +199,69 @@ jobs:
         env:
           COMPOSE_PROJECT_NAME: soh-ci
         run: docker compose -f compose.starter.yaml down --volumes
+
+  build-latest:
+    needs: [boundary, verify]
+    if: github.repository == 'StoriesOnHand/StoriesOnHand' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-latest, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      IMAGE: ghcr.io/storiesonhand/storiesonhand
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Require a merged release from this repository's dev branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -e 'any(.[]; .merged_at != null and .merge_commit_sha == env.GITHUB_SHA and .base.ref == "main" and .head.ref == "dev" and .head.repo.full_name == env.GITHUB_REPOSITORY)'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test native image before staging
+        run: |
+          docker build --build-arg APP_REVISION="$GITHUB_SHA" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t candidate .
+          test "$(docker inspect -f '{{.Architecture}}' candidate)" = "$ARCH"
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 -e STORIESONHAND_VIDEO_ONLY=1 candidate python -B -m unittest discover -s tests -p test_video_hub.py
+      - name: Stage tested image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$IMAGE:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          docker tag candidate "$ref"
+          docker push "$ref"
+
+  publish-latest:
+    needs: build-latest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/storiesonhand/storiesonhand
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Promote both tested architectures together while main is current
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          refs=()
+          for arch in amd64 arm64; do
+            ref="$IMAGE:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$arch"
+            docker pull --platform "linux/$arch" "$ref"
+            test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+            refs+=("$(docker inspect -f '{{index .RepoDigests 0}}' "$ref")")
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
+          docker buildx imagetools create -t "$IMAGE:latest" "${refs[@]}"
+          docker buildx imagetools inspect --raw "$IMAGE:latest" |
+            jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | sort == ["amd64","arm64"]'

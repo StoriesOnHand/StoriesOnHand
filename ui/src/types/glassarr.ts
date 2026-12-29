@@ -12,6 +12,7 @@ export type AppView =
 
 export type SettingsTab =
   | 'general'
+  | 'indexers'
   | 'connections'
   | 'libraries'
   | 'quality'
@@ -124,6 +125,7 @@ export interface HouseholdRequest {
   canManage: boolean;
   createdAt: string;
   canRemove: boolean;
+  canStart: boolean;
   canRetryImport: boolean;
   statusText: string;
   nextCheck?: string;
