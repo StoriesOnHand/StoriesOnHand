@@ -29,7 +29,23 @@ def register(app,db,account,authenticated,catalog_item,engine):
         identity=request.args.get('catalogId',type=int)
         if not identity:raise ValueError('Choose a video title.')
         item=catalog_item(identity)
-        return jsonify(kind=item['kind'],**visible(RequestOptions(db()),identity))
+        choices=visible(RequestOptions(db()),identity)
+        if choices['canConfigure']:
+            from storiesonhand_core.profiles import Profiles,library_folder
+            profiles=Profiles(db())
+            folder=library_folder(db(),item)
+            default=profiles.defaults().get(item['kind'])
+            choices['automaticFolderId']=folder['id'] if folder else None
+            choices['defaultProfileId']=default
+            effective={row['id']:row['effectiveProfileId'] for row in profiles.folders()}
+            for entry in choices['folders']:
+                entry['profileId']=effective.get(entry['id'])
+            definitions={row['id']:row['definition'] for row in profiles.all()}
+            for entry in choices['profiles']:
+                definition=definitions[entry['id']]
+                entry['resolutions']=definition.get('allowedResolutions',[])
+                entry['preferred']=definition.get('preferredResolution')
+        return jsonify(kind=item['kind'],**choices)
 
     @app.get('/api/requests/<int:identity>/options')
     @authenticated

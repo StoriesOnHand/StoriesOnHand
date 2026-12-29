@@ -16,6 +16,7 @@ import { MediaDetailView } from './components/MediaDetailView';
 import { RequestsView } from './components/RequestsView';
 import { WantedView } from './components/WantedView';
 import { CalendarView } from './components/CalendarView';
+import { RequestDialog } from './components/RequestDialog';
 import { ReleasesView } from './components/ReleasesView';
 import { IssuesView } from './components/IssuesView';
 import {EpisodeOrder} from './components/EpisodeOrder';
@@ -60,6 +61,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = user.admin ? route.tab : 'general';
   const [depth,setDepth] = useState(1);
+  const [draft,setDraft]=useState<{id:string;title:string;episode?:Row}>();
   const [selectedJob,setSelectedJob] = useState(0);
   const [week,weekChanged]=useState<ReturnType<typeof calendarEvents>>([]);
   const [revision,setRevision] = useState(0);
@@ -180,6 +182,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const handleRequestMedia = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
     if (!item?.canRequest || item.cardState!=='requestable') {toast('Refresh the title to check request availability.','warning');return;}
+    if(user.admin){setDraft({id,title:item.title});return}
     void change('requests',{catalogId:Number(id)},'Request submitted.').then(ok=>{if(ok)handleNavigate('requests')});
   };
   const handleToggleMonitor = (id:string) => {
@@ -193,6 +196,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
       if (confirm(`Stop monitoring S${season}E${number}?`)) {
         void change(`catalog/${id}/episodes/unmonitor`,{season,episode:number,page},'Monitoring stopped.');
       }
+    } else if(user.admin){
+      setDraft({id,title:`${data.selectedMedia.title} · S${season}E${number}`,episode:{seasons:[],episodeSelection:{season,page,numbers:[number]}}});
     } else if (confirm(`Request S${season}E${number} for your account?`)) {
       void change('requests',{catalogId:Number(id),seasonSelection:{seasons:[],episodeSelection:{season,page,numbers:[number]}}},'Episode requested.');
     }
@@ -246,6 +251,12 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
 
   return (
     <>
+      {draft && user.admin && <RequestDialog id={draft.id} title={draft.title} close={()=>setDraft(undefined)}
+        submit={async options=>{
+          const ok=await change('requests',{catalogId:Number(draft.id),...options,...(draft.episode?{seasonSelection:draft.episode}:{})},'Request submitted.');
+          if(ok){setDraft(undefined);handleNavigate('requests')}
+          return ok;
+        }}/>}
       <AppShell
         activeView={activeView}
         userName={text(user.name) || text(user.username)}

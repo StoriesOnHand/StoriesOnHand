@@ -20,6 +20,8 @@ class RequestOptions:
 
     def snapshot(self,request_id):
         value=self.get(request_id)
+        if value.get('useProfileQuality'):
+            return dict(value,variant=None)
         return value if value['variant']=='4k' or 'edition' in value or self.db.execute('SELECT 1 FROM request_options WHERE request_id=?',(request_id,)).fetchone() else None
 
     def fingerprint(self,request_id):
@@ -51,6 +53,10 @@ class RequestOptions:
         profile_id,folder_id=body.get('profileId'),body.get('folderId')
         value={'variant':variant,'profileId':profile_id,'folderId':folder_id}
         if edition!='any':value['edition']=edition
+        if body.get('useProfileQuality') is True:
+            if variant!='standard' or not (folder_id or profile_id):
+                raise ValueError('Choose a folder or profile to inherit quality.')
+            value['useProfileQuality']=True
         if existing:
             if self.get(request_id)!=value:
                 raise ValueError('There is already a request for this quality and cut. Edit it under Requests.')
@@ -80,6 +86,7 @@ class RequestOptions:
         if not isinstance(body,dict) or set(body)-{'variant','profileId','folderId','edition'}:raise ValueError('Choose supported request options.')
         previous=self.get(request_id)
         value={'variant':body.get('variant',row[1]),'profileId':body.get('profileId',previous['profileId']),'folderId':body.get('folderId',previous['folderId'])}
+        if previous.get('useProfileQuality'):value['useProfileQuality']=True
         edition=body.get('edition',previous.get('edition','any'))
         from .video_editions import EDITIONS
         if not isinstance(edition,str) or edition not in EDITIONS or (row[2]!='movie' and edition!='any'):raise ValueError('Choose a supported movie edition.')

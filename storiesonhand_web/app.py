@@ -1517,7 +1517,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             # Validate choices before creating or charging the request.
             choices=RequestOptions(db()).choices(identity)
             options=body['options']
-            if not isinstance(options,dict) or set(options)-{'profileId','folderId','edition'}:raise ValueError('Choose approved request options.')
+            if not isinstance(options,dict) or set(options)-{'profileId','folderId','edition','useProfileQuality'} or type(options.get('useProfileQuality',False)) is not bool:raise ValueError('Choose approved request options.')
             if 'edition' in options and options['edition'] not in [row['id'] for row in choices['editions']]:raise ValueError('Choose a listed movie edition.')
             edition=options.get('edition','any')
             if options:
@@ -1559,6 +1559,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             from storiesonhand_core.request_policy import state as approval_state
             status=approval_state(db(),request_id)
             return jsonify(id=request_id,status=status,downloadsEnabled=enabled,message='Waiting for administrator approval.' if status=='pending' else 'This request was declined by an administrator.'),201
+        if enabled and manual and previous is None:
+            return jsonify(id=request_id,status='manual',downloadsEnabled=True,
+                           message='Request saved. Use Choose release to select a copy.'),201
         return jsonify(id=request_id, status='queued' if enabled else 'saved', downloadsEnabled=enabled,
                        message='Request queued. Stories on Hand will search your providers and choose a matching copy.' if enabled else 'Saved to Stories on Hand. Requests are currently paused.'), 201
 

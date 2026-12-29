@@ -560,7 +560,7 @@ class Engine:
         if profile['definition'].get('source') and not (profile['definition'].get('acquisitionReady') is True and profile['definition'].get('implementationStatus')=='custom-formats-v1'):
             raise ProfileUnavailable('The selected imported profile is a draft. Review and activate its supported rules before downloading.')
         definition=dict(profile['definition'])
-        if options and not definition.get('source'):
+        if options and options.get('variant') and not definition.get('source'):
             definition['allowedResolutions']=[2160] if options['variant']=='4k' else [480,720,1080]
             definition['preferredResolution']=2160 if options['variant']=='4k' else min(1080,definition.get('preferredResolution',1080))
         return dict(item,_quality=definition,_profileSignature=self.profile_signature(db,item))

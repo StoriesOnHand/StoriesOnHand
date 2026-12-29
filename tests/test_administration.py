@@ -294,6 +294,23 @@ class RequestOptionApiTests(AdministrationFixture):
         with self.assertRaises(ValueError):Accounts(self.db,self.config['owner']).merge(Principal(1,is_admin=True),target_id=self.member,source_ids=[self.other])
         self.assertEqual(self.db.execute('SELECT count(*) FROM request WHERE id IN (?,?)',(first,second)).fetchone()[0],2)
 
+    def test_profile_resolution_with_explicit_routing(self):
+        from storiesonhand_core.request_options import RequestOptions
+        self.admin=self.delegate
+        with self.db:self.db.execute('UPDATE gather_user SET is_admin=1 WHERE id=?',(self.admin,))
+        choices=self.get(self.admin,'/api/request-options?catalogId='+str(self.catalog)).json
+        self.assertTrue(choices['canConfigure'])
+        self.assertNotIn('path',json.dumps(choices))
+        profile=choices['defaultProfileId']
+        self.assertIn(profile,[p['id'] for p in choices['profiles']])
+        body={'catalogId':self.catalog,'options':{'profileId':profile,'useProfileQuality':True}}
+        self.assertEqual(self.post(self.member,'/api/requests',body).status_code,403)
+        saved=self.post(self.admin,'/api/requests',body)
+        self.assertEqual(saved.status_code,201)
+        routing=RequestOptions(self.db).snapshot(saved.json['id'])
+        self.assertIsNone(routing['variant'])
+        self.assertEqual(routing['profileId'],profile)
+
     def test_separate_variants_and_profile_options_are_owner_scoped(self):
         profiles=Profiles(self.db);movie_profile=profiles.defaults()['movie']
         first=self.post(self.member,'/api/requests',{'catalogId':self.catalog,'variant':'standard','options':{}})
