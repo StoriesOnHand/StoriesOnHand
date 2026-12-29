@@ -26,3 +26,9 @@ test('multi-kind Discover continues each stream separately and refreshes visible
   assert.equal(next.hasMore,false);
   assert.deepEqual(next.items,[refreshed,series]);
 });
+
+test('request search retains the request page and type filter', () => {
+  const route = readRoute(new URL('https://video.test/requests?q=Bob%E2%80%99s+Burgers&kind=tv'));
+  assert.equal(route.requestTitle, 'Bob’s Burgers');
+  assert.equal(routePath(route), '/requests?q=Bob%E2%80%99s+Burgers&kind=tv');
+});

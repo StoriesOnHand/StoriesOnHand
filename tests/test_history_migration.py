@@ -332,6 +332,22 @@ class MigrationWebTests(unittest.TestCase):
         status=service.status(1,preview['planId']);self.assertEqual(status['status'],'completed');self.assertEqual(status['result']['metadataUnavailable'],1)
         with closing(service.connect()) as db:self.assertEqual(db.execute('SELECT count(*) FROM request').fetchone()[0],0)
 
+    def test_title_filter_before_pagination_is_owner_scoped(self):
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db, db:
+            lib = Library(db)
+            for i, title in enumerate(["Ocean's Eleven", "Another", "Ocean's Twelve"]):
+                metadata = dict(item(), title=title, providerId=str(i+10), ref='tmdb:movie:'+str(i+10))
+                cid = lib.catalog(kind='movie', provider='tmdb', provider_id=str(i+10),
+                                  title=title, metadata=metadata)
+                lib.request(Principal(1 if i==2 else 2, True), cid)
+        self.login(2)
+        for query in ['Oceans', 'Ocean’s', "Ocean's"]:
+            result = self.client.get('/api/requests', base_url='https://gather.test',
+                                     query_string={'page':1, 'per_page':1, 'q':query})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json['total'], 1)
+            self.assertEqual(result.json['items'][0]['title'], "Ocean's Eleven")
+
     def test_paginating_keeps_a_collection_together(self):
         with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
             lib=Library(db);members=[]

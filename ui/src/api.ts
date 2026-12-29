@@ -114,7 +114,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail] = await Promise.all([
     ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
-    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
+    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
     ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',depth),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',depth),empty) : empty,
