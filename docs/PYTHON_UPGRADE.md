@@ -2,6 +2,25 @@
 
 This guide covers recognized native Python v13 databases, including the Python base used before the Rust branch. Forgejo is a hosting service, so its name alone cannot identify the database format. For other schemas or Rust installations see [database admission](STATE.md).
 
+## Quick copy for the old GitHub Python stack
+
+Use this on a local Linux Docker host with the original two services, stock `compose.yaml`, `./config`, `./data` and no other overrides. Custom layouts should use the manual steps below. Finish transfers, stop all writers and verify an independent backup first. Keep the previous Compose file and image. Save [upgrade-python.sh](../scripts/upgrade-python.sh) alongside your old Compose file. From that folder run
+
+```sh
+docker compose stop && sh upgrade-python.sh
+```
+
+This tags the previous image for rollback, pulls latest and checks the old database. The isolated upgrade mounts the original folders read-only and creates a paused copy. It writes a separate Compose override for both services. No service starts. If it stops with an error, keep the originals and follow the manual checks below. Never delete database sidecars.
+
+Compare the printed counts. For the first start, isolate external services and review media mounts as described below. Save the original Compose file outside the project before making the override permanent. Check that the image still matches the tested copy and start it with
+
+```sh
+test "$(cat compose.python-copy.id)" = "$(docker image inspect ghcr.io/storiesonhand/storiesonhand:latest --format '{{.Id}}')" &&
+  docker compose -f compose.yaml -f compose.python-copy.yaml up -d --pull never storiesonhand
+```
+
+Keep using both files together. After verification, if no override exists, rename `compose.python-copy.yaml` to `compose.override.yaml` for automatic use with plain `docker compose`. Check the resolved paths with `docker compose config` privately. A manager that explicitly loads only one file needs the override merged into its stack. Running the old file alone can reopen the original database. For rollback stop the new stack with both files, then use only the original file with the printed original image ID for both services and `--pull never`.
+
 ## Does my Compose file need to change?
 
 Compare these settings with the old Python stack. Keep the existing ports, networks, reverse proxy, media paths and client mappings. For Forgejo image references, change the image on both the app and any setup service. Merge the video-only setting into the existing environment. After preparing the copy, point both services at the candidate private directories. Keep media mounts off the setup service.
