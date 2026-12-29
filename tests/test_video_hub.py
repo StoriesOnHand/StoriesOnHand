@@ -1,4 +1,5 @@
 """Exercise the built video UI only against a disposable real application."""
+import os
 import secrets
 import tempfile
 import unittest
@@ -10,6 +11,12 @@ from storiesonhand_web.app import create_app
 
 class VideoHub(unittest.TestCase):
     def test_authenticated_routes(self):
+        from unittest.mock import patch
+        for mode in ('0', '1'):
+            with self.subTest(video_only=mode), patch.dict(os.environ, STORIESONHAND_VIDEO_ONLY=mode):
+                self.check_routes(mode == '1')
+
+    def check_routes(self, video_only):
         with tempfile.TemporaryDirectory() as root:
             origin = 'http://127.0.0.1'
             password = secrets.token_urlsafe(24)
@@ -30,7 +37,9 @@ class VideoHub(unittest.TestCase):
             session = get('/api/session').json
             self.assertTrue(session['user']['admin'])
             self.assertTrue(Path(root, 'gather.sqlite3').is_file())
-            self.assertEqual(get('/api/admin/settings').json['catalogs'], {'movies':True, 'tv':True, 'anime':True})
+            expected = ({'movies':True, 'tv':True, 'anime':True} if video_only else
+                        {'movies':False, 'books':True, 'illustrated':True})
+            self.assertEqual(get('/api/admin/settings').json['catalogs'], expected)
             prefs = get('/api/preferences').json
             def save_mode(mode):
                 return client.post('/api/preferences', base_url=origin, headers={
