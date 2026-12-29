@@ -58,3 +58,16 @@ def search(engine, db, job, item):
         with db:
             db.execute('BEGIN IMMEDIATE')
             reserve(db, job, item, 'search')
+
+
+def retry_details(db, request_id):
+    # Return only failed copies for this request. Provider responses can include secrets.
+    rows = db.execute('''SELECT DISTINCT j.unit_key, j.message, f.value
+        FROM acquisition_job j JOIN job_subscription s ON j.id=s.job_id
+        JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
+        JOIN engine_setting f ON f.key='video-attempt:'||j.catalog_id||':'||j.unit_key||':failure'
+        WHERE s.request_id=? AND j.detached=0 AND j.state='waiting' AND r.rejected=1
+        ORDER BY j.unit_key''',(request_id,)).fetchall()
+    delay=minutes(db)*60
+    return [dict(unit=unit.upper(),reason='Incomplete Usenet copy' if message.startswith('SABnzbd could not complete') else 'Copy failed',
+                 retryAt=int(float(value)+delay)) for unit,message,value in rows]

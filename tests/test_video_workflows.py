@@ -33,6 +33,103 @@ class VideoWorkflowTests(unittest.TestCase):
         self.engine=Engine(self.config,None,self.inventory)
         self.record={'streams':[{'codec_type':'video','codec_name':'h264','width':1920,'height':1080}],'format':{'duration':'120'}}
 
+    def test_managed_seed_client_submission(self):
+        from unittest.mock import MagicMock
+        services=self.engine.services
+        self.config.update(_managed_seeds=True,_seed_minutes=43200,
+                           indexer_connector={'url':'https://fixture.invalid'},
+                           download_clients={'qbittorrent':{'save_path':'/data/downloads/gather'}})
+        client=MagicMock()
+        self.enterContext(patch.object(services,'qb',return_value=(client,'https://fixture.invalid')))
+        self.enterContext(patch.object(services,'download_protocols',return_value=['torrent']))
+        self.enterContext(patch.object(services,'safe_link',return_value=True))
+        self.enterContext(patch.object(services,'qb_submission_lookup',return_value=[]))
+        self.enterContext(patch.object(services,'confirm_qb_add'))
+        services.submit(dict(protocol='torrent',providerId=1,url='magnet:fixture'),'1-2')
+        data=client.post.call_args.kwargs['data']
+        self.assertEqual(data['savepath'],'/data/downloads/gather/gather-1-2')
+        self.assertEqual(data['ratioLimit'],'-1')
+        self.assertEqual(data['inactiveSeedingTimeLimit'],'-1')
+        self.assertEqual(data['shareLimitAction'],'Stop')
+        self.assertEqual(data['seedingTimeLimit'],'43200')
+
+    def test_immediate_link_and_verified_seed_retirement(self):
+        from unittest.mock import MagicMock
+
+        self.config.update(_video_only=True, _torrent_hold=0,_managed_seeds=True,_seed_minutes=43200, download_clients={'qbittorrent':{'url':'https://fixture.invalid','save_path':'/data/downloads'}})
+        self.inventory.matches.return_value = []
+        request = self.request()
+        jid = self.jobs.enqueue(request, self.identity)
+        self.jobs.set_enabled(True)
+        def current():
+            return self.db.execute('SELECT * FROM acquisition_job WHERE id=?', (jid,)).fetchone()
+        release = dict(title='Fictional.Movie.2024.1080p.WEB-DL.x264', protocol='torrent',
+                       size=6*1024**3, seeders=20, provider='Fixture', providerId=1,
+                       guid='fictional', fetched=time.time(), url='https://fixture.invalid/video')
+        release['assessment'] = assess(release, self.item, {})
+        self.jobs.releases(jid, [release])
+        rid = self.jobs.choices(jid)[0]['id']
+        tag = f'gather-{jid}-{rid}'
+        disk = self.enterContext(patch('storiesonhand_web.engine.shutil.disk_usage'))
+        disk.return_value.free = 1024**4
+        submit = self.enterContext(patch.object(self.engine.services,'submit',return_value='qbittorrent:'+tag))
+        self.engine.dispatch(self.db,current(),rid)
+        self.assertEqual(current()['state'],'downloading',current()['message'])
+        (self.downloads/tag).mkdir()
+        source = self.downloads / tag / 'native.mkv'
+        payload = b'fictional movie' * 1000
+        source.write_bytes(payload)
+        session = MagicMock()
+        session.get.return_value.status_code = 200
+        slot = dict(hash='a'*40, tags=tag, category='gather', state='uploading',
+                    progress=1, completion_on=int(time.time()), save_path='/data/downloads/'+tag,content_path='/data/downloads/'+tag+'/native.mkv')
+        session.get.return_value.json.return_value = [slot]
+        self.enterContext(patch.object(self.engine.services,'qb',return_value=(session,'https://fixture.invalid')))
+        self.enterContext(patch.object(self.engine,'validate_file',return_value=self.record))
+        self.engine.poll(self.db,current())
+        self.assertEqual(current()['state'],'available',current()['message'])
+        target, = self.movies.rglob('*.mkv')
+        self.assertEqual(target.read_bytes(),payload)
+
+        from storiesonhand_web.seeding import finish_seeds
+        self.assertTrue(source.samefile(target))
+        slot.update(state='stoppedUP',seeding_time=2591999,completion_on=int(time.time())-2592002)
+        files=[dict(name='native.mkv',size=len(payload),progress=1)]
+        def get(url,**kwargs):
+            result=Mock(status_code=200)
+            result.json.return_value=files if url.endswith('/files') else [slot]
+            return result
+        session.get.side_effect=get
+        session.post.return_value.status_code=200
+        def check():
+            finish_seeds(self.engine,self.db)
+        check()
+        session.post.assert_not_called()
+        slot.update(seeding_time=2592001,state='uploading')
+        check()
+        slot.update(state='stoppedUP',tags=tag+',other')
+        check()
+        slot.update(tags=tag)
+        extra=source.with_name('extra')
+        extra.write_bytes(b'unrelated')
+        files.append(dict(name='extra',size=9,progress=1))
+        check()
+        files.pop()
+        target.unlink()
+        check()
+        session.post.assert_not_called()
+        os.link(source,target)
+        check()
+        session.post.assert_not_called()
+        extra.rename(self.root/'unrelated')
+        check()
+        check()
+        session.post.assert_called_once()
+        self.assertEqual(session.post.call_args.kwargs['data'],{'hashes':'a'*40,'deleteFiles':'true'})
+        source.unlink()
+        self.assertEqual(target.read_bytes(),payload)
+        self.assertEqual((self.root/'unrelated').read_bytes(),b'unrelated')
+
     def test_request_hold_import_recycle_restore(self):
         from unittest.mock import MagicMock
         from storiesonhand_web.library_removal import LibraryRemoval

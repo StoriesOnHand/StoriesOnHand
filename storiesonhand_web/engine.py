@@ -155,6 +155,7 @@ class Engine:
             db.execute("UPDATE acquisition_job SET state='queued',client_id=NULL WHERE client_id LIKE 'public:%' AND state IN ('downloading','importing') AND detached=0")
             db.execute("UPDATE acquisition_job SET state='queued',client_id=NULL WHERE client_id LIKE 'native-chapter:%' AND state IN ('downloading','importing') AND detached=0")
         self.release_feed.start()
+        next_seed_check=0
         next_recycle_cleanup=0
         while not self.stop.is_set():
             if time.monotonic()>=next_diagnostic_prune:
@@ -173,6 +174,15 @@ class Engine:
                 except Exception as error:self.events.record('recycle.failed',error,component='engine')
                 finally:
                     if acquired:self.video_library_lock.release()
+            if (self.config.get('_managed_seeds') and time.monotonic()>=next_seed_check
+                    and (not self.config.get('disable_background') or self.config.get('_video_worker'))):
+                next_seed_check=time.monotonic()+600
+                try:
+                    from .seeding import finish_seeds
+                    with closing(self.connection()) as seeds:
+                        finish_seeds(self,seeds)
+                except Exception as error:
+                    self.events.record('seeding.failed',error,component='engine')
             try:self.tick()
             except Exception as error:self.events.record('engine.failed',error,component='engine')
             self.wake.wait(15);self.wake.clear()
@@ -978,6 +988,9 @@ class Engine:
             if db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]>=2:raise ServiceError('Two downloads are already active.')
             unit=json.loads(job['unit']);unit.pop('_retryImport',None);unit.pop('_submissionReviewHold',None)
             if checked.get('_profileSignature'):unit['_profileAtSubmission']=checked['_profileSignature']
+            unit.pop('_managedSeed',None)
+            if self.config.get('_managed_seeds') and release.get('protocol')=='torrent':
+                unit['_managedSeed']={'minutes':self.config['_seed_minutes'],'release':release_id}
             if manual:unit['_pickedManually']=True
             db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
             # Consume the intent in the same commit as the crash marker. A
@@ -1273,12 +1286,26 @@ class Engine:
                 jobs.update(job['id'],state='blocked',message='Content restrictions prevent this request. Existing files were kept.');return
             job=current
             client_observation.clear(db,job)
+            observed_hash=progress.pop('_observedHash',None)
+            if observed_hash and '_managedSeed' in unit:
+                policy=unit['_managedSeed']
+                if policy.get('hash', observed_hash)!=observed_hash:
+                    jobs.update(job['id'],state='blocked',message='Torrent identity changed. Review the client.')
+                    return
+                policy['hash']=observed_hash
+                with db:
+                    if not db.execute('UPDATE acquisition_job SET unit=? WHERE id=? AND unit=? AND detached=0',
+                                      (json.dumps(unit),job['id'],job['unit'])).rowcount:return
             source=progress.pop('path',None)
             if retry_import and (progress.get('state')!='importing' or not source):
                 jobs.update(job['id'],state='blocked',message='The completed download could not be confirmed. Check the client before retrying import.');return
             jobs.update(job['id'],**progress)
             if progress['state']=='failed':
-                self.retry_failure(db,job,'The download client reported a failed copy.');return
+                reason='The download client reported a failed copy.'
+                if progress.get('message')=='SABnzbd could not complete this copy.':
+                    reason='SABnzbd could not complete this copy.'
+                self.retry_failure(db,job,reason)
+                return
             if progress['state']=='importing' and source:
                 job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
                 item=self.with_profile(db,self.item(db,job))
@@ -1527,6 +1554,8 @@ class Engine:
             with closing(sqlite3.connect(self.database)) as settings:
                 if settings.execute("SELECT 1 FROM sqlite_master WHERE name='engine_setting'").fetchone():
                     row=settings.execute("SELECT value FROM engine_setting WHERE key='video-hardlink-imports'").fetchone();hardlinks=bool(row and row[0]=='true')
+                    if self.config.get('_managed_seeds') and job_client(job)=='qbittorrent':
+                        hardlinks=True
                     from . import video_nfo
                     if video_nfo.enabled(settings):
                         nfo=video_nfo.document(item,json.loads(dict(job).get('unit') or '{}'))
@@ -1567,7 +1596,10 @@ class Engine:
                 try:
                     linked=False
                     if hardlinks:
-                        try:os.link(file,temp,follow_symlinks=False);linked=True;owned=before
+                        try:
+                            from .seeding import stage_link
+                            stage_link(file,temp)
+                            linked=True;owned=before
                         except OSError as error:
                             if error.errno not in (errno.EXDEV,errno.EPERM,errno.EACCES,errno.EROFS,errno.ENOSYS,errno.ENOTSUP,getattr(errno,'EOPNOTSUPP',errno.ENOTSUP)):raise
                     if linked:

@@ -1,0 +1,145 @@
+"""Retire only owned, completed torrents whose entire contents remain linked."""
+import errno
+import json
+import os
+from pathlib import Path
+import time
+
+from .download_paths import resolve
+from .library_delivery import LibraryDelivery
+
+
+def stage_link(source, stage):
+    try:
+        os.link(source, stage, follow_symlinks=False)
+    except OSError as error:
+        # Docker split mounts can expose the same filesystem as different mounts.
+        # The optional common view must identify the exact same source and parent.
+        if error.errno not in (errno.EXDEV, errno.EROFS) or not os.getenv("SOH_LINK_ROOT"):
+            raise
+        root = Path(os.environ["SOH_LINK_ROOT"])
+        if not source.is_relative_to("/downloads/torrents/gather") or not stage.is_relative_to("/library/video"):
+            raise
+        src = root / source.relative_to("/")
+        parent = root / "library" / stage.parent.relative_to("/library/video")
+        if (not root.is_absolute() or src.resolve() != src or parent.resolve() != parent
+                or not src.samefile(source) or not parent.samefile(stage.parent)):
+            raise
+        os.link(src, parent / stage.name, follow_symlinks=False)
+
+
+def ready(slot, tag, policy):
+    minutes = policy.get("minutes")
+    elapsed = slot.get("seeding_time")
+    completed = slot.get("completion_on")
+    return (type(minutes) is int and 1 <= minutes <= 525600
+            and slot.get("hash") == policy.get("hash")
+            and slot.get("category") == "gather" and slot.get("tags") == tag
+            and slot.get("progress") == 1 and slot.get("state") in ("pausedUP", "stoppedUP")
+            and type(completed) is int and 0 < completed <= time.time() - minutes * 60
+            and type(elapsed) is int and elapsed >= minutes * 60)
+
+
+def intact(folder, content, library, files, manifest):
+    """Reject partial imports, extras, symlinks, path traversal and replaced files."""
+    if not files or not manifest or content.parent != folder or not folder.is_dir():
+        return False
+    def identity(path):
+        st = path.lstat()
+        if path.resolve() != path or not path.is_file() or st.st_nlink < 2 or not st.st_size:
+            return None
+        return st.st_dev, st.st_ino, st.st_size
+    retained = set()
+    for name in files:
+        path = library / name
+        if not path.is_relative_to(library) or path.is_relative_to(folder) or ".." in path.parts:
+            return False
+        key = identity(path)
+        if key:
+            retained.add(key)
+    if not retained or any(path != content for path in folder.iterdir()):
+        return False
+    listed = set()
+    for entry in manifest:
+        path = folder / entry["name"]
+        if (not path.is_relative_to(content) or ".." in path.parts or entry.get("progress") != 1
+                or entry.get("size",0) <= 0):
+            return False
+        key = identity(path)
+        if not key or key not in retained or key[2] != entry["size"]:
+            return False
+        listed.add(path)
+    actual = {content} if content.is_file() else {p for p in content.rglob("*") if p.is_symlink() or not p.is_dir()}
+    return listed == actual
+
+
+def retained_paths(db, job):
+    if job["state"] == "available":
+        records = [json.loads(job["imported"] or "{}")]
+    else:
+        records = [json.loads(row[0]) for row in db.execute("""
+            SELECT imported FROM acquisition_job WHERE detached=0 AND state='available'
+            AND json_valid(imported) AND json_extract(imported,'$.packOwner.parentJob')=?
+            AND json_extract(imported,'$.packOwner.release')=?""", (job["id"],job["selected_release"]))]
+    return [name for record in records if record.get("root")=="library" and not record.get("existing")
+            for name in record.get("files", [])]
+
+
+def finish_seeds(engine, db):
+    jobs = db.execute("""
+        SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('available','expanded')
+        AND client_id LIKE 'qbittorrent:gather-%' AND json_extract(unit,'$._managedSeed.hash') IS NOT NULL
+        AND json_extract(unit,'$._managedSeed.removed') IS NULL""").fetchall()
+    if not jobs:
+        return
+    services = engine.services
+    delivery = LibraryDelivery(engine.config)
+    if not delivery.enabled:
+        return
+    session, base = services.qb()
+    with session:
+        slots = services.qb_submission_lookup(session,base,{"category":"gather"})
+        for job in jobs:
+            unit = json.loads(job["unit"])
+            policy = unit["_managedSeed"]
+            tag = f"gather-{job['id']}-{job['selected_release']}"
+            if policy["release"] != job["selected_release"] or job["client_id"] != "qbittorrent:"+tag:
+                continue
+            candidates = [s for s in slots if services.matches_torrent(s,tag)]
+            if len(candidates)!=1 or not ready(candidates[0],tag,policy):
+                continue
+            info = candidates[0]
+            digest = info["hash"]
+            if db.execute("SELECT 1 FROM acquisition_job WHERE id!=? AND detached=0 AND client_id IN (?,?)",
+                          (job["id"],job["client_id"],"qbittorrent-shared:"+digest)).fetchone():
+                continue
+            settings = engine.config["download_clients"]["qbittorrent"]
+            if info.get("save_path","").rstrip("/") != settings["save_path"].rstrip("/")+"/"+tag:
+                continue
+            _,folder = resolve(engine.config,"qbittorrent",info["save_path"])
+            _,content = resolve(engine.config,"qbittorrent",info["content_path"])
+            response = session.get(base+"/api/v2/torrents/files",params={"hash":digest},timeout=10,allow_redirects=False)
+            if response.status_code!=200:
+                continue
+            manifest = response.json()
+            if not isinstance(manifest,list) or not manifest:
+                continue
+            fresh = services.qb_submission_lookup(session,base,{"hashes":digest})
+            if len(fresh)!=1 or not ready(fresh[0],tag,policy) or any(
+                    fresh[0].get(k)!=info.get(k) for k in ("content_path","save_path","completion_on")):
+                continue
+            with engine.video_library_lock, db:
+                db.execute("BEGIN IMMEDIATE")
+                live = db.execute("SELECT * FROM acquisition_job WHERE id=?",(job["id"],)).fetchone()
+                if not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds"):
+                    continue
+                try:
+                    if not intact(folder,content,delivery.root,retained_paths(db,job),manifest):
+                        continue
+                except (OSError,ValueError,KeyError,TypeError):
+                    continue
+                result = session.post(base+"/api/v2/torrents/delete",data={"hashes":digest,"deleteFiles":"true"},
+                                      timeout=10,allow_redirects=False)
+                if result.status_code==200:
+                    policy["removed"]=int(time.time())
+                    db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps(unit),job["id"]))

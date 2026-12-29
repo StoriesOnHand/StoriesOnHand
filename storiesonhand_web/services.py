@@ -401,6 +401,10 @@ class Services:
                 raise DownloadClientUnavailable('The download client returned an unexpected torrent identity. Nothing was submitted.')
             if not existing:
                 data={'category':'gather','tags':tag,'savepath':self.config['download_clients']['qbittorrent']['save_path'],'autoTMM':'false'}
+                if self.config.get('_managed_seeds'):
+                    # Do not inherit a lower global ratio or inactivity cutoff.
+                    data['savepath']=data['savepath'].rstrip('/')+'/'+tag
+                    data.update(ratioLimit='-1', inactiveSeedingTimeLimit='-1', shareLimitAction='Stop')
                 if self.config.get('_seed_minutes') is not None:
                     data['seedingTimeLimit']=str(self.config['_seed_minutes'])
                 files=None
@@ -589,7 +593,9 @@ class Services:
                             'message':'SABnzbd completed this job without a file location. Check its folders, then retry import.'}
                 return {'state':'importing','progress':100,'path':source,'eta_seconds':None,'message':'Checking downloaded files'}
             if status=='Failed':
-                return {'state':'failed','progress':0,'eta_seconds':None,'message':'Download failed. An admin can choose another release.'}
+                incomplete='cannot be completed' in str(slot.get('fail_message','')).casefold()
+                return {'state':'failed','progress':0,'eta_seconds':None,
+                        'message':'SABnzbd could not complete this copy.' if incomplete else 'Download failed. An admin can choose another release.'}
             # History contains in-progress repair and unpack jobs as well.
             return {'state':'downloading','progress':100,'eta_seconds':None,
                     'message':'SABnzbd is still processing the download. Waiting for completion.'}
@@ -631,7 +637,8 @@ class Services:
             if remaining>0:
                 return dict(state='downloading',progress=100,eta_seconds=remaining,path=None,
                             message=f'Torrent complete. Library import in {math.ceil(remaining/60)} min.')
-        return {'state':'importing' if done else 'downloading','progress':value*100,
+        seed = {'_observedHash':slot['hash']} if done and client=='qbittorrent' and self.config.get('_managed_seeds') else {}
+        return {**seed,'state':'importing' if done else 'downloading','progress':value*100,
                 'eta_seconds':None if value==1 else download_eta(client,slot),'path':path,
                 'message':'Checking downloaded files' if done else
                 'Waiting for qBittorrent to finish checking or moving files' if settling else 'Downloading in qBittorrent'}
