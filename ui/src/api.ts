@@ -48,6 +48,7 @@ async function loadSettings(tab:SettingsTab, signal:AbortSignal) {
       return [{label:'Library imports',value:data.libraryImports ? 'Shared library' : 'Isolated'},
         {label:'Configured services',value:data.configuredServices},{label:'Recycle retention',value:`${data.retentionDays} days`}];
     }
+    case 'logs':
     case 'general': return [];
   }
 }

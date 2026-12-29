@@ -2,7 +2,7 @@ import type { AppView, MediaKind, SettingsTab } from './types/glassarr';
 import { kinds, mergePages, rows, validId, type Row } from './hub.ts';
 
 const views: AppView[] = ['discover','library','watchlist','requests','calendar','wanted','releases','issues','settings'];
-const tabs: SettingsTab[] = ['general','connections','indexers','libraries','quality','household','system'];
+const tabs: SettingsTab[] = ['general','connections','indexers','libraries','quality','household','system','logs'];
 export type Filter = MediaKind | 'all';
 export type Route = { view: AppView; tab: SettingsTab; kind: Filter; term: string; month?: string; household?: boolean; requestTitle?: string; requestStatus?: string; selected?: string; shelf?:string; report?: string };
 export function readRoute(url: URL): Route {
