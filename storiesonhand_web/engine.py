@@ -302,7 +302,9 @@ class Engine:
                         for selection in db.execute('SELECT * FROM release_selection ORDER BY rowid').fetchall():
                             job=db.execute('SELECT * FROM acquisition_job WHERE id=? AND detached=0',(selection['job_id'],)).fetchone()
                             if not job:
-                                with db:db.execute('DELETE FROM release_selection WHERE job_id=?',(selection['job_id'],))
+                                with db:
+                                    db.execute('DELETE FROM engine_setting WHERE key=?',(f"video-force:{selection['job_id']}:{selection['release_id']}",))
+                                    db.execute('DELETE FROM release_selection WHERE job_id=?',(selection['job_id'],))
                                 continue
                             if active>=2 and job['state'] not in ('downloading','importing'):continue
                             if self.video_operation_busy(db,job['catalog_id']):continue
@@ -315,7 +317,9 @@ class Engine:
                                         state=CASE WHEN state IN ('queued','retrying','searching','waiting') THEN 'manual' ELSE state END
                                         WHERE id=? AND detached=0""",
                                         ('The chosen version needs attention. Refresh versions or check the download client.',now(),job['id']))
-                            with db:db.execute('DELETE FROM release_selection WHERE job_id=? AND release_id=?',(selection['job_id'],selection['release_id']))
+                            with db:
+                                db.execute('DELETE FROM engine_setting WHERE key=?',(f"video-force:{selection['job_id']}:{selection['release_id']}",))
+                                db.execute('DELETE FROM release_selection WHERE job_id=? AND release_id=?',(selection['job_id'],selection['release_id']))
                             break
                     active=db.execute("SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing') ORDER BY id LIMIT 2").fetchall()
                     for job in active:
@@ -987,8 +991,9 @@ class Engine:
                     hold(jobs,job['id'],delay+'. Stories on Hand checks again automatically.','age',due)
                     return
             if self.config.get('_video_only'):
-                force = db.execute('SELECT actor_id,fingerprint FROM video_force_selection WHERE job_id=? AND release_id=?',
-                                   (job['id'],release_id)).fetchone() if manual and pending else None
+                marker = db.execute('SELECT value FROM engine_setting WHERE key=?',
+                                    (f"video-force:{job['id']}:{release_id}",)).fetchone() if manual and pending else None
+                force = json.loads(marker[0]) if marker else None
                 if force:
                     video_guard.manual_target(db,live,self.item(db,live),force[0])
                     if release_management.fingerprint(release)!=force[1]:
@@ -1007,6 +1012,7 @@ class Engine:
             db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
             # Consume the intent in the same commit as the crash marker. A
             # restart must never replay it after a client absence review.
+            db.execute('DELETE FROM engine_setting WHERE key=?',(f"video-force:{job['id']}:{release_id}",))
             db.execute('DELETE FROM release_selection WHERE job_id=?',(job['id'],))
             jobs.update_in_transaction(job['id'],state='submitting',selected_release=release_id,message='Sending the selected release')
         try:
@@ -1098,10 +1104,12 @@ class Engine:
                         raise ValueError('This copy previously failed. Choose another release.')
                     if data.get('protocol') not in self.services.download_protocols():
                         raise ValueError('Configure the matching download client first.')
-                if not pending:db.execute('INSERT INTO release_selection VALUES(?,?,?)',(job_id,release_id,int(replace)))
-                if actor is not None:
-                    db.execute('INSERT INTO video_force_selection VALUES(?,?,?,?)',
-                               (job_id,release_id,actor,release_management.fingerprint(data)))
+                if not pending:
+                    db.execute('INSERT INTO release_selection VALUES(?,?,?)',(job_id,release_id,int(replace)))
+                    db.execute('DELETE FROM engine_setting WHERE key GLOB ?', (f'video-force:{job_id}:*',))
+                    if actor is not None:
+                        db.execute('INSERT INTO engine_setting(key,value) VALUES(?,?)',
+                                   (f'video-force:{job_id}:{release_id}',json.dumps([actor,release_management.fingerprint(data)])))
         self.wake.set()
 
     def perform_selection(self,db,job,release_id,replace):

@@ -39,11 +39,6 @@ CREATE TABLE IF NOT EXISTS engine_setting(key TEXT PRIMARY KEY,value TEXT NOT NU
 CREATE TABLE IF NOT EXISTS job_subscription(request_id INTEGER NOT NULL,job_id INTEGER NOT NULL,
  PRIMARY KEY(request_id,job_id));
 CREATE TABLE IF NOT EXISTS release_selection(job_id INTEGER PRIMARY KEY,release_id INTEGER NOT NULL,replace_active INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS video_force_selection(
- job_id INTEGER PRIMARY KEY REFERENCES release_selection(job_id) ON DELETE CASCADE,
- release_id INTEGER NOT NULL, actor_id INTEGER NOT NULL, fingerprint TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS clear_video_force AFTER DELETE ON release_selection
- BEGIN DELETE FROM video_force_selection WHERE job_id=OLD.job_id; END;
 CREATE TABLE IF NOT EXISTS request_language(request_id INTEGER PRIMARY KEY REFERENCES request(id) ON DELETE CASCADE,policy TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS acquisition_upgrade(job_id INTEGER PRIMARY KEY,next_check REAL NOT NULL DEFAULT 0,
  previous TEXT,message TEXT NOT NULL DEFAULT '');

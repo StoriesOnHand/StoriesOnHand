@@ -127,7 +127,7 @@ class JobRecoveryTests(JobFixture,unittest.TestCase):
         with patch.object(self.engine.services,'submit',return_value='sabnzbd:fixture') as submit,patch.object(self.engine,'poll'):
             self.engine.tick()
             submit.assert_called_once()
-            self.assertEqual(self.db.execute('SELECT count(*) FROM video_force_selection').fetchone()[0],0)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM engine_setting WHERE key GLOB "video-force:*"').fetchone()[0],0)
             with self.assertRaises(ValueError):force()
             with self.assertRaises(ServiceError):video_guard.reserve(self.db,self.state(),self.item,'submit')
 
