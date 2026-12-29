@@ -215,7 +215,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if summary['state'] in ('downloading','partial'):
             summary['transfers']=jobs.transfers(request_id=identity,include_job_id=True)
         summary['retryImport']=bool(engine.import_retry_jobs(db(),identity))
-        if item['kind'] in ('tv','anime','movie') and summary['state'] in ('waiting','partial','monitoring'):
+        if item['kind'] in ('tv','anime','movie') and summary['state'] in ('waiting','partial','monitoring','importing','downloading','blocked','failed'):
             from .video_guard import retry_details
             details=retry_details(db(),identity)
             if details:summary['retryDetails']=details
@@ -240,6 +240,44 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         dates.extend(row[0] for row in db().execute('SELECT created_at FROM history_import WHERE request_id=? UNION ALL SELECT created_at FROM reading_history_import WHERE request_id=?',(identity,identity)))
         return {'requested_at':min(dates),'last_requested_at':max(dates)}
 
+    def filter_request_status(rows, metadata, status):
+        # Filter authorized titles before pagination. A series can have episodes
+        # in different stages at the same time, including an active season pack.
+        states = {
+            'pending': {'pending'}, 'saved': {'saved'}, 'waiting': {'waiting'},
+            'downloading': {'downloading'}, 'importing': {'importing'},
+            'attention': {'failed','blocked','manual','uncertain','missing'},
+            'ready': {'available'},
+        }
+        if status not in states:
+            raise ValueError('Choose a valid request status.')
+        approvals = dict(db().execute("SELECT request_id,state FROM request_approval WHERE state!='approved'"))
+        stages = {}
+        for identity, state in db().execute('''SELECT DISTINCT s.request_id,j.state
+                FROM job_subscription s JOIN acquisition_job j ON j.id=s.job_id
+                WHERE j.detached=0 AND j.state!='expanded' '''):
+            stages.setdefault(identity, set()).add(state)
+        historical = {r[0] for r in db().execute('SELECT request_id FROM history_import UNION SELECT request_id FROM reading_history_import')}
+        transfers = dict(db().execute("SELECT id,state FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing')"))
+        def matches(identity):
+            if identity in approvals:
+                return approvals[identity] in states[status]
+            active = stages.get(identity, set())
+            if status in ('downloading','importing'):
+                return bool(active and transfers) and any(
+                    transfers.get(job_id) == status for job_id in job_service()._visible_active_ids(identity))
+            if status == 'ready':
+                if 'available' not in active and identity not in historical:
+                    return False
+                return request_summary(identity, metadata[identity])['state'] == 'available'
+            if status == 'saved':
+                return not active and identity not in historical
+            if status == 'attention' and 'available' in active:
+                if request_summary(identity, metadata[identity])['state'] == 'missing':
+                    return True
+            return bool(active & states[status])
+        return [row for row in rows if matches(row['id'])]
+
     def page_requests(rows,principal,kind,owner_filter=None):
         if 'page' not in request.args:return rows,{},None
         page=int(request.args.get('page',1));size=int(request.args.get('per_page',40))
@@ -250,6 +288,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             for row in db().execute('SELECT r.id,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id IN ('+','.join('?' for _ in ids)+')',ids):metadata[row['id']]=json.loads(row['metadata'])
         allowed_refs={item['ref'] for item in filter_content(list(metadata.values()))}
         rows=[row for row in rows if metadata[row['id']]['ref'] in allowed_refs]
+        status = request.args.get('status', 'all')
+        if status != 'all':
+            rows = filter_request_status(rows, metadata, status)
         by_id={row['id']:row for row in rows};grouped=set();units=[]
         all_scope=(request.args.get('scope')=='all' or owner_filter is not None) and privilege(db(),principal,'requests.view')
         for group in db().execute('''SELECT g.id,g.owner_id,c.metadata FROM collection_request g JOIN catalog c ON c.id=g.root_catalog_id

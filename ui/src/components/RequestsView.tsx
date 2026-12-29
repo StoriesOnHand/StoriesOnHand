@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React from 'react';
 import { Check, X, Plus, Clock, CheckCircle2, Inbox, Ban } from 'lucide-react';
 import { HouseholdRequest, MediaKind } from '../types/glassarr';
 import { KIND_SINGULAR } from '../data/labels';
@@ -6,6 +6,8 @@ import { MediaPoster } from './MediaPoster';
 
 interface RequestsViewProps {
   query: string;
+  status: string;
+  onStatus: (value:string)=>void;
   onSearch: (title: string) => void;
   requests: HouseholdRequest[];
   onRemove: (id: string, createdAt: string) => void;
@@ -17,10 +19,13 @@ interface RequestsViewProps {
   onSelectMedia: (mediaId: string) => void;
 }
 
-type RequestTab = 'all' | 'pending' | 'downloading' | 'ready';
+const filters = [
+  ['all','All'], ['pending','Pending'], ['saved','Saved'], ['waiting','Waiting'],
+  ['downloading','Downloading'], ['importing','Importing'], ['attention','Needs attention'], ['ready','Ready'],
+];
 
 export const RequestsView: React.FC<RequestsViewProps> = ({
-  requests, query, onSearch,
+  requests, query, onSearch, status, onStatus,
   onRemove,
   onStart, onRetryImport,
   onApprove,
@@ -28,23 +33,6 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   onCreateRequest,
   onSelectMedia,
 }) => {
-  const [tab, setTab] = useState<RequestTab>('all');
-  const counts = useMemo(
-    () => ({
-      all: requests.length,
-      pending: requests.filter((r) => r.status === 'pending').length,
-      downloading: requests.filter((r) => r.status === 'downloading').length,
-      ready: requests.filter((r) => r.status === 'ready').length,
-    }),
-    [requests]
-  );
-
-  const visible = useMemo(() => {
-    if (tab === 'all') return requests;
-    return requests.filter((r) => r.status === tab);
-  }, [requests, tab]);
-
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -53,7 +41,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
             Household Requests
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Review member requests across Movies, TV Shows, and Anime
+            Filter by episode or movie status. A series can appear in more than one view.
           </p>
         </div>
 
@@ -70,52 +58,44 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
       <form role="search" key={query} className="glass-panel flex items-center gap-2 rounded-2xl p-2"
         onSubmit={event=>{
           event.preventDefault();
-          setTab('all');
           onSearch(String(new FormData(event.currentTarget).get('title') || '').trim());
         }}>
         <input type="search" name="title" defaultValue={query} maxLength={150}
           aria-label="Search all requests" placeholder="Search all requests"
           className="min-w-0 flex-1 bg-transparent px-2 py-2 text-base text-on-surface"/>
         {query && <button type="button" aria-label="Clear request search" className="p-2"
-          onClick={()=>{setTab('all');onSearch('')}}><X size={18}/></button>}
+          onClick={()=>onSearch('')}><X size={18}/></button>}
         <button type="submit" className="rounded-xl bg-primary px-4 py-3 text-xs font-semibold text-on-primary">Search</button>
       </form>
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: 'all', label: 'All', count: counts.all },
-            { id: 'pending', label: 'Pending', count: counts.pending },
-            { id: 'downloading', label: 'Downloading', count: counts.downloading },
-            { id: 'ready', label: 'Ready', count: counts.ready },
-          ] as { id: RequestTab; label: string; count: number }[]
-        ).map((t) => (
+        {filters.map(([id,label]) => (
           <button
-            key={t.id}
+            key={id}
+            aria-pressed={status===id}
             type="button"
-            onClick={() => setTab(t.id)}
+            onClick={() => onStatus(id)}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 border transition-all ${
-              tab === t.id
+              status === id
                 ? 'bg-primary/20 border-primary/40 text-primary'
                 : 'bg-surface-container/60 border-outline-variant/30 text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <span>{t.label}</span>
-            <span className="font-mono text-[11px] opacity-80">{t.count}</span>
+            {label}
           </button>
         ))}
       </div>
 
       {/* Requests List */}
       <div className="space-y-3">
-        {visible.length === 0 ? (
+        {requests.length === 0 ? (
           <div className="rounded-3xl p-12 text-center bg-surface-container/60 border border-outline-variant/30">
             <Inbox className="w-8 h-8 text-on-surface-variant/60 mx-auto mb-2" />
-            <div className="font-display font-semibold text-on-surface">No requests here</div>
+            <div className="font-display font-semibold text-on-surface">No matching requests</div>
           </div>
         ) : (
-          visible.map((req) => (
+          requests.map((req) => (
             <div
               key={req.id}
               className="rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
