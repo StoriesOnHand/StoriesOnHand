@@ -30,6 +30,7 @@ import {
 } from '../types/glassarr';
 
 interface AppShellProps {
+  searchBar?:React.ReactNode;
   activeView: AppView;
   userName: string;
   libraryCount?: number;
@@ -55,7 +56,15 @@ const BROWSE_KINDS: { kind: MediaKind; label: string; icon: React.ComponentType<
   { kind: 'anime', label: 'Anime', icon: Sparkles },
 ];
 
+function HubBrand(){
+  return <span className="hub-brand">
+    <img width="36" height="36" alt="" src="/assets/hub/hub-mark.svg"/>
+    <span><strong>Stories on Hand</strong><small>All-in-One Media</small></span>
+  </span>
+}
+
 export const AppShell: React.FC<AppShellProps> = ({
+  searchBar,
   activeView,
   activeSettingsTab,
   userName,
@@ -122,7 +131,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={() => onNavigate('discover', { kind: 'all' })}
             className="flex items-center gap-3 text-left group focus:outline-none"
           >
-            <img src="/assets/stories-wordmark.png" width="182" alt="Stories on Hand"/>
+            <HubBrand/>
           </button>
         </div>
 
@@ -271,16 +280,16 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Main Content Area */}
       <div className="relative z-10 flex-1 flex flex-col lg:pl-64 min-w-0">
         {/* Sticky Frosted Top Bar */}
-        <header className="sticky top-0 z-20 px-4 lg:px-8 py-2.5 xl:py-0 xl:min-h-16 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2 bg-surface/75 backdrop-blur-2xl border-b border-outline-variant/25">
+        <header data-page={activeView} className="sticky top-0 z-20 px-4 lg:px-8 py-2.5 xl:py-0 xl:min-h-16 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2 bg-surface/75 backdrop-blur-2xl border-b border-outline-variant/25">
           {/* Left: Mobile Brand + Media Kind Switcher */}
           <div className="contents">
             <button
               type="button"
               onClick={() => onNavigate('discover', { kind: 'all' })}
-              className="lg:hidden flex h-10 min-w-0 w-[min(38vw,172px)] items-center"
+              className="lg:hidden flex h-10 min-w-0 items-center"
               aria-label="Stories on Hand Home"
             >
-              <img src="/assets/stories-wordmark.png" className="w-full h-auto" alt=""/>
+              <HubBrand/>
             </button>
 
             <div role="group" aria-label="Media type" className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
@@ -312,6 +321,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
+          {searchBar}
           {/* Center: Global Search / Command Palette Trigger */}
           <button
             type="button"
@@ -349,6 +359,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     : 'bg-surface-container/60 border-outline-variant/30 text-on-surface-variant hover:text-on-surface'
                 }`}
               >
+                <Download size={15} className="sm:hidden"/>
                 <span className="relative flex h-2 w-2">
                   {transfers.length > 0 && (
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
@@ -442,17 +453,15 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             </>}
-            <span className="hidden sm:block text-xs uppercase tracking-widest text-primary">{interfaceMode}</span>
+            <span className="hub-mode"><SlidersHorizontal size={14}/>{interfaceMode==='pro'?'Pro':'Simple'}</span>
             {/* Account Button */}
             <button
               type="button"
               onClick={() => onNavigate('settings', { settingsTab: 'general' })}
-              className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl bg-surface-container/75 border border-outline-variant/35 hover:border-primary/45 transition-colors"
-              title="General & Account settings"
+              className="flex items-center gap-2 p-2 rounded-full bg-surface-container/75 border border-outline-variant/35 hover:border-primary/45 transition-colors"
+              aria-label="Settings and account" title="General & Account settings"
             >
-              <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-primary/30 to-tertiary/30 border border-primary/40 flex items-center justify-center text-[11px] font-semibold text-on-surface">
-                <User className="w-3.5 h-3.5 text-primary" />
-              </div>
+              <Settings size={18} className="text-on-surface-variant"/>
               <span className="hidden xl:inline max-w-32 truncate text-xs font-medium text-on-surface">{userName}</span>
             </button>
           </div>
@@ -471,29 +480,25 @@ export const AppShell: React.FC<AppShellProps> = ({
         {(
           [
             { view: 'discover', label: 'Discover', icon: Compass },
-            { view: 'library', label: 'Library', icon: Library },
+            ...(enabledKinds.movie?[{view:'library',kind:'movie',label:'Movies',icon:Film}]:[]),
+            ...(enabledKinds.tv?[{view:'library',kind:'tv',label:'Series',icon:Tv}]:[]),
+            ...(interfaceMode==='pro'?[{view:'releases',label:'Releases',icon:Search}]:[]),
             { view: 'requests', label: 'Requests', icon: Inbox, badge: pendingRequestsCount },
-            { view: 'wanted', label: 'Wanted', icon: ListChecks, badge: wantedCount },
-            { view: 'settings', label: 'Settings', icon: Settings },
+
           ] as {
-            view: AppView;
+            view: AppView; kind?:MediaKind;
             label: string;
             icon: React.ComponentType<{ className?: string }>;
             badge?: number;
           }[]
-        ).filter(i=>interfaceMode==='pro'||i.view!=='wanted').map(({ view, label, icon: Icon, badge }) => {
-          const active =
-            view === 'settings' ? activeView === 'settings' : activeView === view;
+        ).map(({ view, kind, label, icon: Icon, badge }) => {
+          const active = activeView===view && (!kind || kind===kindFilter);
           return (
             <button
-              key={view}
+              key={label}
+              aria-current={active?'page':undefined}
               type="button"
-              onClick={() =>
-                onNavigate(
-                  view,
-                  view === 'settings' ? { settingsTab: 'general' } : { kind: 'all' }
-                )
-              }
+              onClick={() => onNavigate(view,{kind:kind||'all'})}
               className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 rounded-xl transition-colors ${
                 active ? 'text-primary' : 'text-on-surface-variant'
               }`}
