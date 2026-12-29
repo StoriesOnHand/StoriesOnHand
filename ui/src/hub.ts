@@ -81,6 +81,7 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
     requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
     createdAt: text(r.created_at),
     canRemove: r.mine === true && r.canDelete === true && !!text(r.created_at),
+    retryDetails: rows(r.retryDetails).map(d=>({unit:text(d.unit),reason:text(d.reason),retryAt:Number(d.retryAt)})),
     canStart: state==='saved' && r.canStart===true && !!text(r.created_at),
     canRetryImport: r.mine === true && r.retryImport === true,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,

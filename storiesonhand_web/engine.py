@@ -1301,7 +1301,11 @@ class Engine:
                 jobs.update(job['id'],state='blocked',message='The completed download could not be confirmed. Check the client before retrying import.');return
             jobs.update(job['id'],**progress)
             if progress['state']=='failed':
-                self.retry_failure(db,job,'The download client reported a failed copy.');return
+                reason='The download client reported a failed copy.'
+                if progress.get('message')=='SABnzbd could not complete this copy.':
+                    reason='SABnzbd could not complete this copy.'
+                self.retry_failure(db,job,reason)
+                return
             if progress['state']=='importing' and source:
                 job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
                 item=self.with_profile(db,self.item(db,job))

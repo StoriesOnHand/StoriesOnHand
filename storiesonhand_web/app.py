@@ -215,6 +215,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if summary['state'] in ('downloading','partial'):
             summary['transfers']=jobs.transfers(request_id=identity,include_job_id=True)
         summary['retryImport']=bool(engine.import_retry_jobs(db(),identity))
+        if item['kind'] in ('tv','anime','movie') and summary['state'] in ('waiting','partial','monitoring'):
+            from .video_guard import retry_details
+            details=retry_details(db(),identity)
+            if details:summary['retryDetails']=details
         if summary['state']=='saved':
             historical=imported_summary(db(),identity,item,inventory)
             if historical is None:historical=reading_history_summary(db(),identity,item,inventory)
@@ -1898,6 +1902,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/admin/migration/seerr/<plan>')
     @administrator
     def history_status(plan):return jsonify(migration.status(account().id,plan))
+
+    @app.post('/api/admin/migration/arr/transfers')
+    @administrator
+    def arr_transfers():
+        from .arr_transfers import transfer
+        return jsonify(transfer(db(),config,engine.services,request.get_json(silent=True)))
 
     @app.get('/api/admin/migration/arr')
     @administrator
