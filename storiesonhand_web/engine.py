@@ -706,12 +706,20 @@ class Engine:
                 jobs.update(job['id'],state='expanding',message='Checking aired episodes')
                 expected_state='expanding'
                 today=(video_guard.today() if self.config.get('_video_only') else datetime.now(timezone.utc).date()).isoformat();count=0
+                schedule = None
+                if item.get('provider') == 'cinemeta':
+                    from .keyless import episode_schedule
+                    schedule = episode_schedule(self.catalog, item['providerId'])
                 if 'seasons' not in unit:
                     scope=unit.get('_tvScope')
                     if scope and scope.get('mode')=='selected' and not (scope['seasons'] or scope.get('episodes') or scope['futureSeasons']):
                         jobs.update(job['id'],state='expanded',message='Episode monitoring is off for this request.')
                         return
-                    data=self.catalog.tmdb('tv/'+item['providerId'])
+                    if schedule is None:
+                        data=self.catalog.tmdb('tv/'+item['providerId'])
+                    else:
+                        data={'seasons':[dict(season_number=n,air_date=min(e['air_date'] for e in episodes))
+                                         for n,episodes in schedule.items()]}
                     if superseded() or not self.permitted(db,job,self.item(db,job),local_only=True):return
                     unit['ongoing']=data.get('status') not in ('Ended','Canceled')
                     unit['seasons']=[s['season_number'] for s in data.get('seasons',[]) if type(s.get('season_number')) is int and includes(scope,s['season_number']) and s.get('air_date') and s['air_date']<=today]
@@ -720,7 +728,8 @@ class Engine:
                 remaining=list(unit['seasons'])
                 subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
                 for season_number in remaining[:1]:
-                    details=self.catalog.tmdb('tv/'+item['providerId']+'/season/'+str(season_number))
+                    details=({'episodes':schedule.get(season_number,[])} if schedule is not None else
+                             self.catalog.tmdb('tv/'+item['providerId']+'/season/'+str(season_number)))
                     if superseded() or not self.permitted(db,job,self.item(db,job),local_only=True):return
                     subscriptions=[r[0] for r in db.execute('SELECT request_id FROM job_subscription WHERE job_id=?',(job['id'],))]
                     pack_episodes=[]

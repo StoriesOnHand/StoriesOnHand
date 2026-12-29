@@ -195,9 +195,9 @@ function System({data,act,reload,busy}:Props){
  <fieldset disabled={busy}><label>Wait before library import (minutes)<input type="number" min="0" max="525600" step="1" value={hold} onChange={e=>delay(e.target.value)}/></label>
  <div className="actions">{[0,60,360,1440,4320,10080].map((m,i)=><button key={m} aria-pressed={Number(hold)===m} onClick={()=>delay(String(m))}>{['Immediately','1 hour','6 hours','1 day','3 days','1 week'][i]}</button>)}</div>
  <p>Time starts at completion in qBittorrent. Changes also apply to waiting torrents. The original stays under client control. Usenet is unaffected.</p>
- <button className="primary" disabled={!hold||Number(hold)===data.holdMinutes} onClick={async()=>{if((await act('video-system',{holdMinutes:Number(hold)})).ok)reload()}}>Save import delay</button></fieldset>
+ <button className="primary" disabled={!hold||!Number.isInteger(+hold)||+hold<0||+hold>525600||Number(hold)===data.holdMinutes} onClick={async()=>{if((await act('video-system',{holdMinutes:Number(hold)})).ok)reload()}}>Save import delay</button></fieldset>
  <fieldset disabled={busy}><legend>Torrent seeding</legend><label>Seeding time in minutes<input type="number" min="1" max="525600" placeholder="Use qBittorrent default" value={minutes} onChange={e=>set(e.target.value)}/></label><p>Applies to new torrents. qBittorrent controls what happens when the limit is reached.</p>
- <button className="primary" onClick={async()=>{if((await act('video-system',{seedMinutes:minutes===''?null:Number(minutes)})).ok)reload()}}>Save seeding limit</button></fieldset>
+ <button className="primary" disabled={minutes!==''&&(!Number.isInteger(+minutes)||+minutes<1||+minutes>525600)} onClick={async()=>{if((await act('video-system',{seedMinutes:minutes===''?null:Number(minutes)})).ok)reload()}}>Save seeding limit</button></fieldset>
  <h2>Database & storage</h2><p>SQLite · {data.journal} · {data.dbMB} MB · {data.freeGB} GB free on the data drive</p>
  <p>Server process up for {data.minutes} min · {data.jobs} jobs · {data.backups.items.length} backups</p>
  <div className="actions"><button disabled={busy} onClick={async()=>{if(confirm('Create one application backup using your existing retention policy?')&&(await act('backups',{})).ok)reload()}}>Back up now</button></div>

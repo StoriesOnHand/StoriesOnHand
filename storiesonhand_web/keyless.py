@@ -79,6 +79,51 @@ def feed(kind,shelf='',term=''):
         result.append(x)
     return result
 
+def episode_schedule(catalog, identity):
+    """Use only dated, unambiguous episode records from the requested series."""
+    from datetime import date, datetime, timezone
+    from .catalog import CatalogUnavailable
+    if not isinstance(identity, str) or not re.fullmatch(r'tt[0-9]{6,12}', identity):
+        raise CatalogUnavailable()
+    meta = catalog.cached(('airings','series',identity),
+                          lambda:fetch('meta/series/'+identity).get('meta',{}),ttl=21600)
+    if not isinstance(meta,dict) or meta.get('id') != identity or not isinstance(meta.get('videos'),list):
+        raise CatalogUnavailable()
+    by_number = {}
+    for row in meta['videos'][:10000]:
+        if not isinstance(row,dict):
+            continue
+        season, episode = row.get('season'), row.get('episode')
+        if type(season)!=int or type(episode)!=int or not (0<=season<=1000 and 1<=episode<=10000):
+            continue
+        key = season,episode
+        if key in by_number:
+            by_number[key] = None
+            continue
+        by_number[key] = None
+        raw = row.get('released') or row.get('firstAired')
+        if not isinstance(raw,str):
+            continue
+        try:
+            if len(raw)==10:
+                day = date.fromisoformat(raw)
+            else:
+                stamp = datetime.fromisoformat(raw)
+                if stamp.tzinfo is None or stamp > datetime.now(timezone.utc):
+                    continue
+                day = stamp.date()
+        except ValueError:
+            continue
+        by_number[key] = dict(episode_number=episode, air_date=day.isoformat(),
+                              name=str(row.get('name') or '')[:300])
+    groups = {}
+    for (season,_), row in sorted(by_number.items()):
+        if row:
+            groups.setdefault(season,[]).append(row)
+    # This feed has no independent total for proving a whole season pack.
+    return groups
+
+
 def details(item):
     source='movie' if item['kind']=='movie' else 'series'
     if not re.fullmatch(r'tt[0-9]{6,12}',item['providerId']):return item
