@@ -17,6 +17,10 @@ reuse its volumes or initialize a fresh store in place of an existing account.
 See [the state boundary](docs/STATE.md). A source merge or numbered preview
 is not permission to migrate or switch a running service.
 
+## Upgrading an earlier Python installation
+
+Start with the [offline compatibility check](docs/PYTHON_UPGRADE.md). The image can verify an older Python v13 store and prepare a separate copy with downloads paused. Keep the original image and volumes intact.
+
 ## Isolated evaluation
 
 Use an empty directory and unique Compose project for new synthetic testing

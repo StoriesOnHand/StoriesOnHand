@@ -6,7 +6,8 @@
 #   Open http://localhost:18187          # guided setup starts in your browser
 #   Read the one-time code in ./data/setup-code.txt; it is consumed after setup.
 #
-# UPDATING: docker compose pull && docker compose up -d storiesonhand
+# OLDER PYTHON INSTALLS: check docs/PYTHON_UPGRADE.md before changing images.
+# SAME-VERSION UPDATES: docker compose pull && docker compose up -d storiesonhand
 #   (keep ./config, ./data and ./testing; existing configuration is never overwritten)
 #
 # This file runs Stories on Hand only. Run Prowlarr, download clients and
