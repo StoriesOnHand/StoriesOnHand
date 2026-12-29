@@ -1,10 +1,8 @@
 import { cardLabel } from '../status';
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Play,
   Bookmark,
   Download,
-  Sparkles,
   Check,
   Clock,
   ArrowUpRight,
@@ -28,6 +26,14 @@ import {
 } from '../types/glassarr';
 import { KIND_LABELS, KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
+
+function FeatureArt({item}:{item:MediaItem}){
+  const [src,setSrc]=useState(item.backdrop || item.posterUrl);
+  if(!src)return null;
+  const wide=src!==item.posterUrl;
+  return <img className={wide?'feature-wide':'feature-poster'} src={src} alt="" fetchPriority="high"
+    onError={()=>setSrc(wide?item.posterUrl:'')}/>;
+}
 
 interface DiscoverViewProps {
   media: MediaItem[];
@@ -98,7 +104,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   // Auto-advance hero carousel
   useEffect(() => {
-    if (slides.length <= 1 || heroPaused) return;
+    if (slides.length <= 1 || heroPaused || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const timer = window.setInterval(() => {
       setHeroIndex((prev) => (prev + 1) % slides.length);
     }, 6500);
@@ -157,209 +163,44 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const pendingRequests = requests.filter((r) => r.status === 'pending');
 
   const shelfTitle =
-    kindFilter === 'all' ? 'Movies, TV Shows & Anime' : KIND_LABELS[kindFilter];
+    kindFilter === 'all' ? 'Browse titles' : KIND_LABELS[kindFilter];
 
   return (
-    <div className="space-y-8">
-      {/* Full-Width Rotating Cinematic Hero Carousel */}
+    <div className="space-y-5 sm:space-y-7">
       {spotlight && (
-        <section
-          className="group/hero relative rounded-3xl overflow-hidden glass-hero bg-[#090D11] min-h-[380px] sm:min-h-[430px] lg:min-h-[470px] flex items-end"
-          onMouseEnter={() => setHeroPaused(true)}
-          onMouseLeave={() => setHeroPaused(false)}
-          onFocus={() => setHeroPaused(true)}
-          onBlur={() => setHeroPaused(false)}
-          aria-roledescription="carousel"
-          aria-label="Featured Movies, TV Shows, and Anime"
-        >
-          {/* Full-bleed crossfading artwork across the entire hero */}
-          {slides.map((slide, idx) => {
-            const active = idx === safeHeroIndex;
-            return (
-              <div
-                key={slide.id}
-                aria-hidden={!active}
-                className={`absolute inset-0 transition-opacity duration-700 ease-out ${
-                  active ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
-              >
-                <img
-                  src={slide.posterUrl}
-                  alt={slide.title}
-                  className={`w-full h-full object-cover object-center transition-transform duration-[6500ms] ease-out ${
-                    active ? 'scale-105' : 'scale-100'
-                  }`}
-                />
-                <div
-                  className={`absolute inset-0 bg-gradient-to-br ${slide.accentGradient} opacity-45 mix-blend-multiply`}
-                />
-              </div>
-            );
-          })}
-
-          {/* Multi-layer scrim for crisp text legibility across any artwork */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#080C10]/95 via-[#080C10]/72 to-[#080C10]/18 pointer-events-none" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#080C10]/95 via-[#080C10]/30 to-[#080C10]/20 pointer-events-none" />
-
-          {/* Hovering Left / Right Carousel Arrows */}
-          {slides.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={handleHeroPrev}
-                aria-label="Previous featured title"
-                className="absolute left-3 sm:left-4 top-3 sm:top-1/2 sm:-translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#0C1217]/75 backdrop-blur-xl border border-white/15 text-on-surface hover:text-primary hover:border-primary/50 hover:bg-[#0C1217]/90 shadow-xl flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover/hero:opacity-100 focus:opacity-100 transition-all"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleHeroNext}
-                aria-label="Next featured title"
-                className="absolute right-3 sm:right-4 top-3 sm:top-1/2 sm:-translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#0C1217]/75 backdrop-blur-xl border border-white/15 text-on-surface hover:text-primary hover:border-primary/50 hover:bg-[#0C1217]/90 shadow-xl flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover/hero:opacity-100 focus:opacity-100 transition-all"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </>
-          )}
-
-          {/* Hero Content Overlay */}
-          <div className="relative z-10 w-full p-5 pt-16 sm:p-8 lg:p-11 flex flex-col gap-5">
-            <div className="max-w-2xl space-y-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-lg bg-primary/20 border border-primary/40 text-primary font-medium inline-flex items-center gap-1.5 backdrop-blur-md">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Featured
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-on-surface/90 font-mono backdrop-blur-md">
-                  {[KIND_SINGULAR[spotlight.kind], spotlight.year, spotlight.rating, spotlight.runtime].filter(Boolean).join(' · ')}
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-tertiary font-mono inline-flex items-center gap-1 backdrop-blur-md">
-                  <Star className="w-3 h-3 fill-tertiary text-tertiary" />
-                  {spotlight.score.toFixed(1)}
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-success/15 border border-success/35 text-success font-mono backdrop-blur-md">
-                  {spotlight.cardState === 'requestable' && !spotlight.canRequest ? 'Not in Library' : cardLabel[spotlight.cardState]}
-                </span>
-              </div>
-
-              <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-white leading-[1.04] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
-                {spotlight.title}
-              </h1>
-
-              <p className="text-sm sm:text-base text-on-surface/90 max-w-xl leading-relaxed line-clamp-3 drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
-                {spotlight.releaseNote && <span className="block font-medium">{spotlight.releaseNote}</span>}
-                {spotlight.synopsis}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-on-surface-variant">
-                {spotlight.genres.map((g) => (
-                  <span
-                    key={g}
-                    className="px-2 py-0.5 rounded-md bg-white/[0.08] border border-white/[0.1] backdrop-blur-sm"
-                  >
-                    {g}
-                  </span>
-                ))}
-                {spotlight.creatorOrNetwork && (
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-on-surface/85 backdrop-blur-sm">
-                    {spotlight.creatorOrNetwork}
-                  </span>
-                )}
-                <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-primary/90 backdrop-blur-sm">
-                  {[spotlight.formatCodec, spotlight.fileSize].filter(Boolean).join(' · ')}
-                </span>
-              </div>
-
-              {spotlight.status === 'downloading' && (
-                <div className="max-w-sm space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-mono text-primary">
-                    <span>Downloading</span>
-                    <span>{spotlight.progress ?? 0}%</span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
-                    <div
-                      className="h-full rounded-full progress-shimmer"
-                      style={{ width: `${spotlight.progress ?? 0}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onSelectMedia(spotlight.id)}
-                    className="px-5 py-2.5 rounded-xl bg-primary text-[#07131C] font-semibold text-sm inline-flex items-center gap-2 hover:brightness-110 hover:-translate-y-0.5 transition-all shadow-[0_0_26px_rgba(137,206,255,0.3)]"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    Open Details
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleWatchlist(spotlight.id)}
-                    className={`px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center gap-2 backdrop-blur-md transition-all ${
-                      spotlight.watchlisted
-                        ? 'bg-primary/20 border-primary/45 text-primary'
-                        : 'bg-black/40 border-white/15 text-on-surface hover:border-primary/45'
-                    }`}
-                  >
-                    <Bookmark
-                      className={`w-4 h-4 ${spotlight.watchlisted ? 'fill-primary' : ''}`}
-                    />
-                    {spotlight.watchlisted ? 'In Watchlist' : 'Watchlist'}
-                  </button>
-                  {spotlight.canRequest ? (
-                    <button
-                      type="button"
-                      onClick={() => onRequestMedia(spotlight.id)}
-                      className="px-4 py-2.5 rounded-xl bg-tertiary/20 border border-tertiary/40 text-sm font-medium text-tertiary hover:bg-tertiary hover:text-[#181007] transition-colors backdrop-blur-md"
-                    >
-                      Request Title
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onSelectMedia(spotlight.id)}
-                      className="px-4 py-2.5 rounded-xl bg-black/35 border border-white/10 text-sm text-on-surface-variant hover:text-on-surface hover:border-white/25 transition-colors backdrop-blur-md"
-                    >
-                      {spotlight.cardState === 'requestable' ? 'Details' : cardLabel[spotlight.cardState]}
-                    </button>
-                  )}
-                </div>
-              </div>
+        <section className="discover-feature" aria-roledescription="carousel" aria-label="Featured titles"
+          onMouseEnter={() => setHeroPaused(true)} onMouseLeave={() => setHeroPaused(false)}
+          onFocus={() => setHeroPaused(true)} onBlur={() => setHeroPaused(false)}>
+          <FeatureArt key={spotlight.backdrop || spotlight.posterUrl || spotlight.id} item={spotlight}/>
+          <div className="feature-copy">
+            <div className="feature-kicker">
+              {KIND_SINGULAR[spotlight.kind]}
+              {spotlight.cardState !== 'requestable' && spotlight.cardState !== 'unknown' &&
+                <span>{cardLabel[spotlight.cardState]}</span>}
             </div>
-
-            {/* Slide Indicator Dots & Counter */}
-            {slides.length > 1 && (
-              <div className="flex items-center justify-between gap-4 pt-1 border-t border-white/[0.08]">
-                <div className="flex items-center gap-1.5" role="tablist" aria-label="Featured slides">
-                  {slides.map((slide, idx) => {
-                    const active = idx === safeHeroIndex;
-                    return (
-                      <button
-                        key={slide.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        aria-label={`Show ${slide.title}`}
-                        onClick={() => setHeroIndex(idx)}
-                        className={`h-1.5 rounded-full transition-all duration-300 ${
-                          active
-                            ? 'w-8 bg-primary shadow-[0_0_10px_rgba(137,206,255,0.6)]'
-                            : 'w-2 bg-white/30 hover:bg-white/55'
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
-                <span className="text-[11px] font-mono text-on-surface-variant tabular-nums">
-                  {safeHeroIndex + 1} / {slides.length}
-                </span>
-              </div>
-            )}
+            <h1>{spotlight.title}</h1>
+            <div className="feature-facts">
+              {spotlight.score > 0 && <span><Star size={14} fill="currentColor"/>{spotlight.score.toFixed(1)}</span>}
+              {[spotlight.year, spotlight.rating, spotlight.runtime, spotlight.genres[0]].filter(Boolean).join('  ·  ')}
+            </div>
+            {spotlight.releaseNote && spotlight.cardState !== 'available' && <p className="feature-release">{spotlight.releaseNote}</p>}
+            {spotlight.synopsis && <p className="feature-description">{spotlight.synopsis}</p>}
+            {spotlight.status === 'downloading' && <progress aria-label="Download progress" max={100} value={spotlight.progress ?? 0}/>}
+            <div className="feature-actions">
+              <button onClick={()=>onSelectMedia(spotlight.id)}>Details <ArrowUpRight size={17}/></button>
+              {spotlight.canRequest && <button onClick={()=>onRequestMedia(spotlight.id)}>Request</button>}
+              <button aria-label={spotlight.watchlisted?'Remove from Watchlist':'Add to Watchlist'}
+                aria-pressed={spotlight.watchlisted} onClick={()=>onToggleWatchlist(spotlight.id)}>
+                <Bookmark size={18} fill={spotlight.watchlisted?'currentColor':'none'}/>
+                <span>{spotlight.watchlisted?'Saved':'Watchlist'}</span>
+              </button>
+            </div>
           </div>
+          {slides.length>1 && <div className="feature-pager">
+            <button aria-label="Previous featured title" onClick={handleHeroPrev}><ChevronLeft size={19}/></button>
+            <span>{safeHeroIndex+1} / {slides.length}</span>
+            <button aria-label="Next featured title" onClick={handleHeroNext}><ChevronRight size={19}/></button>
+          </div>}
         </section>
       )}
 
@@ -478,9 +319,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <h2 className="font-display text-xl font-semibold text-on-surface">
                 {shelfTitle}
               </h2>
-              <p className="text-xs text-on-surface-variant mt-0.5">
-                Library and request status from Stories on Hand
-              </p>
             </div>
             <button
               type="button"
