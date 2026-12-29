@@ -1,6 +1,7 @@
 """Persistent video release and retry limits, including manual actions."""
 from datetime import date, datetime
 import json
+import math
 import os
 import time
 from zoneinfo import ZoneInfo
@@ -61,13 +62,40 @@ def search(engine, db, job, item):
 
 
 def retry_details(db, request_id):
-    # Return only failed copies for this request. Provider responses can include secrets.
-    rows = db.execute('''SELECT DISTINCT j.unit_key, j.message, f.value
-        FROM acquisition_job j JOIN job_subscription s ON j.id=s.job_id
-        JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
-        JOIN engine_setting f ON f.key='video-attempt:'||j.catalog_id||':'||j.unit_key||':failure'
-        WHERE s.request_id=? AND j.detached=0 AND j.state='waiting' AND r.rejected=1
-        ORDER BY j.unit_key''',(request_id,)).fetchall()
-    delay=minutes(db)*60
-    return [dict(unit=unit.upper(),reason='Incomplete Usenet copy' if message.startswith('SABnzbd could not complete') else 'Copy failed',
-                 retryAt=int(float(value)+delay)) for unit,message,value in rows]
+    delay = minutes(db) * 60
+    details = []
+    for _, unit, message, last in retry_rows(db, request_id):
+        if last is None:
+            continue
+        reason = 'Retry cooldown' if message.startswith('This request is cooling down.') else (
+            'Incomplete Usenet copy' if message.startswith('SABnzbd could not complete') else 'Copy failed')
+        details.append(dict(unit=unit.upper(), reason=reason, retryAt=math.ceil(last + delay)))
+    return details
+
+
+def retry_rows(db, request_id=None):
+    # The guard persists per title and unit even if the subscription changes.
+    scope = '' if request_id is None else '''
+        AND EXISTS (SELECT 1 FROM job_subscription s WHERE s.job_id=j.id AND s.request_id=?)'''
+    return db.execute('''SELECT j.id, j.unit_key, j.message,
+        (SELECT max(CAST(value AS REAL)) FROM engine_setting WHERE key IN (
+            'video-attempt:'||j.catalog_id||':'||j.unit_key||':failure',
+            'video-attempt:'||j.catalog_id||':'||j.unit_key||':search',
+            'video-attempt:'||j.catalog_id||':'||j.unit_key||':submit'))
+        FROM acquisition_job j
+        LEFT JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
+        WHERE j.detached=0 AND j.state='waiting'
+          AND (j.message LIKE 'This request is cooling down.%' OR r.rejected=1)
+        ''' + scope + ' ORDER BY j.unit_key', () if request_id is None else (request_id,)).fetchall()
+
+
+def wake_waiters(db, cutoff):
+    # A blocked attempt is not a new attempt. Never restart the timer on it.
+    threshold = time.time() - minutes(db) * 60
+    db.execute('''UPDATE acquisition_job SET state='queued'
+        WHERE state='waiting' AND updated<? AND detached=0
+          AND coalesce(message,'') NOT LIKE 'This request is cooling down.%' ''', (cutoff,))
+    for job_id, _, message, last in retry_rows(db):
+        if message.startswith('This request is cooling down.') and (last is None or last <= threshold):
+            db.execute("UPDATE acquisition_job SET state='queued' WHERE id=? AND state='waiting' AND detached=0",
+                       (job_id,))
