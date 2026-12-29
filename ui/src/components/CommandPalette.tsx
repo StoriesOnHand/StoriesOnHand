@@ -14,6 +14,7 @@ import { AppView, MediaItem, MediaKind, ReleaseItem, SettingsTab } from '../type
 import { KIND_SINGULAR } from '../data/labels';
 
 interface CommandPaletteProps {
+  admin:boolean;
   open: boolean;
   media: MediaItem[];
   releases: ReleaseItem[];
@@ -24,7 +25,7 @@ interface CommandPaletteProps {
   onFullSearch: (term: string) => void;
 }
 
-const SETTINGS_QUICK_LINKS: { tab: SettingsTab; label: string; hint: string }[] = [
+const ALL_SETTINGS: { tab: SettingsTab; label: string; hint: string }[] = [
   { tab: 'general', label: 'General & Account', hint: 'Profile, Pro/Simple mode, notifications & updates' },
   { tab: 'connections', label: 'Connections & Indexers', hint: 'Plex, Jellyfin, Usenet & Torrent indexers' },
   { tab: 'libraries', label: 'Libraries & Storage', hint: 'Media folders, recycle bin & Sonarr/Radarr/Seerr import' },
@@ -33,7 +34,7 @@ const SETTINGS_QUICK_LINKS: { tab: SettingsTab; label: string; hint: string }[] 
   { tab: 'system', label: 'System & Backups', hint: 'Active queue, scheduled tasks, diagnostics & backups' },
 ];
 
-const NAV_QUICK_LINKS: { view: AppView; label: string; hint: string }[] = [
+const ALL_NAV: { view: AppView; label: string; hint: string }[] = [
   { view: 'discover', label: 'Discover Hub', hint: 'Spotlight & library shelves' },
   { view: 'library', label: 'My Library', hint: 'Movies, TV Shows & Anime' },
   { view: 'watchlist', label: 'Watchlist', hint: 'Your saved titles' },
@@ -45,7 +46,7 @@ const NAV_QUICK_LINKS: { view: AppView; label: string; hint: string }[] = [
 ];
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
-  open,
+  admin,open,
   media,
   releases,
   onClose,
@@ -92,11 +93,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [media, q]);
 
   const matchedSettings = useMemo(() => {
+    const SETTINGS_QUICK_LINKS = admin ? ALL_SETTINGS : ALL_SETTINGS.filter(i=>i.tab==='general');
     if (!q) return SETTINGS_QUICK_LINKS;
     return SETTINGS_QUICK_LINKS.filter(
       (s) => s.label.toLowerCase().includes(q) || s.hint.toLowerCase().includes(q)
     );
-  }, [q]);
+  }, [q,admin]);
 
   const matchedReleases = useMemo(() => {
     if (!q) return [];
@@ -111,11 +113,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [releases, q]);
 
   const matchedNav = useMemo(() => {
+    const NAV_QUICK_LINKS = admin ? ALL_NAV : ALL_NAV.filter(i=>!['wanted','releases'].includes(i.view));
     if (!q) return NAV_QUICK_LINKS.slice(0, 4);
     return NAV_QUICK_LINKS.filter(
       (n) => n.label.toLowerCase().includes(q) || n.hint.toLowerCase().includes(q)
     );
-  }, [q]);
+  }, [q,admin]);
 
   if (!open) return null;
 

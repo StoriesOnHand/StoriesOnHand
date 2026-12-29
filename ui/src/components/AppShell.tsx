@@ -203,14 +203,14 @@ export const AppShell: React.FC<AppShellProps> = ({
               Manage
             </div>
             <div className="mt-1 space-y-1">
-              <SidebarButton
+              {interfaceMode==='pro' && <SidebarButton
                 icon={ListChecks}
                 label="Wanted"
                 active={isNavActive('wanted')}
                 badge={wantedCount > 0 ? wantedCount : undefined}
                 badgeTone="primary"
                 onClick={() => onNavigate('wanted')}
-              />
+              />}
               <SidebarButton
                 icon={Calendar}
                 label="Calendar"
@@ -233,12 +233,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                 badgeTone="warning"
                 onClick={() => onNavigate('issues')}
               />
-              <SidebarButton
+              {interfaceMode==='pro' && <SidebarButton
                 icon={Activity}
                 label="Activity"
                 active={activeView === 'settings' && activeSettingsTab === 'system'}
                 onClick={() => onNavigate('settings', { settingsTab: 'system' })}
-              />
+              />}
             </div>
           </div>
         </nav>
@@ -348,7 +348,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <Search className="w-4 h-4" />
             </button>
 
-            {/* Live Queue Popover */}
+            {interfaceMode==='pro' && <>
             <div className="relative" ref={queueRef}>
               <button
                 type="button"
@@ -451,33 +451,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
             </div>
 
-            {/* Pro / Simple Mode Toggle */}
-            <div className="hidden sm:inline-flex items-center p-0.5 rounded-xl bg-surface-container/70 border border-outline-variant/30">
-              <button
-                type="button"
-                onClick={() => onToggleInterfaceMode('pro')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-all ${
-                  interfaceMode === 'pro'
-                    ? 'bg-primary/20 text-primary'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                Pro
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleInterfaceMode('simple')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
-                  interfaceMode === 'simple'
-                    ? 'bg-tertiary/20 text-tertiary'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                Simple
-              </button>
-            </div>
-
+            </>}
+            <span className="hidden sm:block text-xs uppercase tracking-widest text-primary">{interfaceMode}</span>
             {/* Account Button */}
             <button
               type="button"
@@ -516,7 +491,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             icon: React.ComponentType<{ className?: string }>;
             badge?: number;
           }[]
-        ).map(({ view, label, icon: Icon, badge }) => {
+        ).filter(i=>interfaceMode==='pro'||i.view!=='wanted').map(({ view, label, icon: Icon, badge }) => {
           const active =
             view === 'settings' ? activeView === 'settings' : activeView === view;
           return (

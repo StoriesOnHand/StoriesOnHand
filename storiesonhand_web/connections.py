@@ -36,6 +36,10 @@ CONNECTIONS = {
     'audiobookshelf': ('Audiobookshelf', 'Library apps', 'api_key'),
     'bazarr': ('Bazarr', 'Library apps', None),
 }
+if os.getenv('STORIESONHAND_VIDEO_ONLY')=='1':
+    for service in ('hardcover','suwayomi','kavita','grimmory','audiobookshelf'):
+        CONNECTIONS.pop(service,None)
+
 OVERRIDE_KEYS = ('indexer_connector','download_clients','tmdb_key','hardcover_key','services','media_providers','user_directory','illustrated_sources')
 
 class TmdbProbeError(ServiceError):

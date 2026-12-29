@@ -101,6 +101,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     for (let page=1;page<=limit;page++) {
       last = await get(`${url}${url.includes('?') ? '&' : '?'}page=${page}`);
       items.push(...rows(last.items));
+      if(url.startsWith('requests?')) for(const group of rows(last.collections)) items.push(...rows(group.items));
       if (!last.hasMore) break;
     }
     return {items,hasMore:last.hasMore === true,total:last.total};
@@ -114,7 +115,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',view === 'wanted' ? depth : 1),empty) : empty,
     allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',view === 'wanted' ? depth : 1),empty) : empty,
     view === 'discover' || view === 'calendar' ? section('Calendar',get(`calendar?days=${view === 'calendar' ? 30 : 7}&filter=tracked`),{}) : {},
-    view === 'settings' && user.admin ? section('Settings',loadSettings(tab,signal),[]) : [],
+    [] as Row[],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
   ]);
   const watched = new Set<number>(watchedPage.items.filter(video).map(r=>r.catalogId));
@@ -140,7 +141,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const selectedMedia = media.find(i=>i.id===route.selected);
   const candidates = requests.filter(r=> !['pending','declined','ready','waiting'].includes(r.status) && (view!=='detail' || r.mediaId===route.selected));
   const emptyResults = {releases:[],searchJobs:[]};
-  const {releases,searchJobs} = ['detail','releases','discover'].includes(view) ? await section('Releases',
+  const {releases,searchJobs} = user.admin && ['detail','releases','discover'].includes(view) ? await section('Releases',
     releaseResults(view === 'discover' ? candidates.slice(0,4) : candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
   return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
     transfers:transferQueue(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
