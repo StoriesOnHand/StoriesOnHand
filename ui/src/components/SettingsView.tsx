@@ -131,6 +131,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         })}
       </div>
 
+      {user.admin && activeTab==='general' && <a className="block mb-5 rounded-2xl border border-primary/25 p-4 text-primary" href="/setup">Open guided setup →</a>}
       {/* 1. GENERAL */}
       {activeTab === 'general' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

@@ -1,4 +1,5 @@
 import {useState,useEffect} from 'react';
+import {Recycle} from './Setup';
 import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';
 import {api} from '../api';
 import type {Row} from '../hub';
@@ -28,7 +29,7 @@ export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
  const props={data:data||{},act,busy,reload,user};
  return <section className="studio">
  {msg&&<div role="status" className={failed?'notice bad':'notice'}>{msg}<button onClick={()=>say('')} aria-label="Dismiss">×</button></div>}
- {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<Libraries {...props}/>:tab==='quality'?<Quality {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
+ {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<><Libraries {...props}/><Recycle act={act} busy={busy}/></>:tab==='quality'?<Quality {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
  </section>
 }
 function Connections({data,act,busy,reload}:Props){
@@ -167,6 +168,7 @@ function Indexers({data,act,reload,busy}:Props){
 }
 function System({data,act,reload,busy}:Props){
  const [minutes,set]=useState(data.seedMinutes??'');
+ const [retry,setRetry]=useState(String(data.retryMinutes??360));
  const [hold,delay]=useState(String(data.holdMinutes??0));
  return <><div className="members">{[['Python',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
  <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
@@ -174,6 +176,12 @@ function System({data,act,reload,busy}:Props){
  <button onClick={reload}>Refresh status</button>
  <button onClick={()=>act('users/sync',{})}>Sync household</button>
  <button onClick={async()=>{if(!data.downloads&&!confirm(data.worker?'Resume eligible requests?':'Enable automatic searches and downloads for future requests only? Previously saved requests stay on hold.'))return;if((await act('engine',{enabled:!data.downloads,futureOnly:true})).ok)reload()}}>{data.downloads?'Pause downloads':data.worker?'Resume downloads':'Enable future requests'}</button></div>
+ </fieldset>
+ <fieldset disabled={busy}><legend>Retry cooldown</legend>
+ <p>Movies wait for a confirmed digital or physical release. TV and anime wait for each episode to air. Failed attempts wait before trying again, including after a restart.</p>
+ <label>Minutes between attempts<input type="number" min="1" max="10080" step="1" value={retry} onChange={e=>setRetry(e.target.value)}/></label>
+ <div className="actions">{[30,60,360,720,1440].map((m,i)=><button key={m} aria-pressed={Number(retry)===m} onClick={()=>setRetry(String(m))}>{['30 min','1 hour','6 hours','12 hours','1 day'][i]}</button>)}</div>
+ <button className="primary" disabled={!Number.isInteger(Number(retry))||Number(retry)<1||Number(retry)>10080||Number(retry)===data.retryMinutes} onClick={async()=>{if((await act('video-system',{retryMinutes:Number(retry)})).ok)reload()}}>Save cooldown</button>
  </fieldset></article><article><small>Storage · qBittorrent</small><h2>After a torrent finishes</h2>
  <fieldset disabled={busy}><label>Wait before library import (minutes)<input type="number" min="0" max="525600" step="1" value={hold} onChange={e=>delay(e.target.value)}/></label>
  <div className="actions">{[0,60,360,1440,4320,10080].map((m,i)=><button key={m} aria-pressed={Number(hold)===m} onClick={()=>delay(String(m))}>{['Immediately','1 hour','6 hours','1 day','3 days','1 week'][i]}</button>)}</div>

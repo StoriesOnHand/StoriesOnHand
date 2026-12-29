@@ -1,0 +1,93 @@
+import {useEffect,useState} from 'react';
+import {Admin} from './Admin';
+import {api} from '../api';
+import type {Row} from '../hub';
+
+const steps=[
+ ['connections','Connect your services','Browse without a key. For downloads, test and save a download client. Media servers and metadata keys are optional.'],
+ ['indexers','Choose sources','Enable the indexers you use. Check each connection before continuing.'],
+ ['libraries','Choose library folders','Use a writable folder inside the container for each category you download.'],
+ ['quality','Choose quality','Choose profiles for the formats and sizes you prefer. You can keep the defaults.'],
+ ['review','Review your setup','You can change these settings anytime. Completing setup leaves your download setting unchanged.']
+];
+export function Setup({csrf,user}:{csrf:string;user:Row}){
+ const [step,set]=useState(-1), [msg,say]=useState(''),[busy,wait]=useState(false),[review,show]=useState<Row>();
+ useEffect(()=>{api('admin/setup').then(v=>set(v.completed?0:v.step)).catch(e=>say(e.message))},[]);
+ useEffect(()=>{
+  if(step!==4)return;
+  Promise.all([api('admin/setup'),api('admin/video-indexers')]).then(([s,i])=>show({...s,indexers:i.items.filter((v:Row)=>v.enabled).length})).catch(e=>say(e.message))
+ },[step]);
+ async function move(n:number){
+  wait(true);say('');
+  try{
+   if(n===5){
+    await api('admin/setup/finish',undefined,{csrf,body:{confirm:true}});
+    location.replace('/discover');return
+   }
+   await api('admin/setup/progress',undefined,{csrf,body:{step:n}});
+   show(undefined);set(n);window.scrollTo(0,0)
+  }catch(e){say((e as Error).message)}finally{wait(false)}
+ }
+ const [tab,title,help]=steps[step]||[];
+ return <main className="studio max-w-5xl mx-auto p-4 sm:p-8">
+ <article><small>Stories on Hand · Guided setup</small>
+ {step>=0&&<><progress className="w-full accent-sky-400" max={5} value={step+1}/>
+ <h1 className="text-2xl font-bold">{step+1} / 5 · {title}</h1><p>{help}</p>
+ {review&&<p>{review.connections.filter((r:Row)=>r.configured).length} services configured · {review.indexers} indexers enabled · {review.folders.length} folders · Downloads {review.downloadsEnabled?'enabled':'paused'}</p>}
+ <fieldset disabled={busy} className="actions">
+ {step>0&&<button onClick={()=>move(step-1)}>Back</button>}
+ <button className="primary" onClick={()=>move(step+1)}>{step===4?'Finish setup':'Continue'}</button></fieldset>
+ {step<4&&<small>Save changes below before continuing. Optional steps can be skipped.</small>}</>}
+ <button onClick={()=>{sessionStorage.setItem('setup-later','1');location.assign('/discover')}}>Browse now · resume in Settings</button>
+ <p role="alert">{msg}</p></article>
+ {step>=0&&step<4&&<Admin key={tab} csrf={csrf} tab={tab} user={user}/>}</main>
+}
+
+export function Removal({id,csrf,refresh}:{id:string;csrf:string;refresh:()=>void}){
+ const [plan,set]=useState<Row>(),[busy,wait]=useState(false),[msg,say]=useState('');
+ async function run(remove:boolean){
+  wait(true);say('');
+  try{
+   const body=remove?{planId:plan!.planId,confirmation:plan!.title,requestRevision:plan!.requestRevision,removeRequests:Boolean(plan!.removeRequests)}:{};
+   const v=await api('admin/catalog/'+id+(remove?'/remove-library':'/removal-preview'),undefined,{csrf,body});
+   if(!remove)set(v);else{set(undefined);say(v.message);refresh()}
+  }catch(e){say((e as Error).message);set(undefined)}finally{wait(false)}
+ }
+ return <section className="studio"><article><fieldset disabled={busy}>
+ {!plan?<button onClick={()=>run(false)}>Review library removal</button>:<>
+ <h2>Remove {plan.title}?</h2>
+ <p>{plan.fileCount} matched files · {plan.retentionDays?'Recoverable for '+plan.retentionDays+' days':'Permanent deletion. The recycle bin is disabled.'} Monitoring stops for this title.</p>
+ <details><summary>Review files</summary>{plan.files.map((f:Row)=><p key={f.name} className="break-all">{f.name}</p>)}</details>
+ {plan.requestCount>0&&<label><input type="checkbox" checked={!!plan.removeRequests} onChange={e=>set({...plan,removeRequests:e.target.checked})}/> Also permanently remove {plan.requestCount} matching household requests. Restoring files will not restore requests.</label>}
+ {!plan.canDelete&&<p>{plan.activeDownloads?'Wait for the active transfer to finish.':'No verified files to remove.'}</p>}
+ <button onClick={()=>set(undefined)}>Cancel</button>
+ <button disabled={!plan.canDelete} onClick={()=>run(true)}>{plan.retentionDays?'Move to recycle bin':'Permanently delete files'}</button></>}
+ </fieldset><p role="status">{msg}</p></article></section>
+}
+
+export function Recycle({act,busy}:{act:(path:string,body:Row)=>Promise<Row>;busy:boolean}){
+ const [storage,access]=useState<Row>();
+ const [data,set]=useState<Row>(),[days,change]=useState(''),[remove,toggle]=useState(false),[offset,page]=useState(0),[err,say]=useState(''),[tick,update]=useState(0);
+ useEffect(()=>{
+  const c=new AbortController();
+  Promise.all([api('admin/library/recycle-bin?offset='+offset,c.signal),api('admin/removal-default',c.signal),api('admin/library/setup',c.signal)]).then(([v,d,s])=>{if(!c.signal.aborted){access(s);set(v);change(String(v.retentionDays));toggle(d.removeRequests);say('')}}).catch(e=>{if(!c.signal.aborted)say(e.message)});
+  return ()=>c.abort()
+ },[offset,tick]);
+ const reload=()=>update(x=>x+1);
+ return <article>{storage?.mode==='isolated'&&<><h2>Library access</h2>
+ <p>Imports currently stay in a test folder. Mount a writable media directory at /library to use your shared library.</p>
+ <button disabled={busy} onClick={async()=>{if(confirm('Allow imports into your writable library folders? Existing files will stay in place.')){await act('video-storage',{allowLibraryWrites:true});reload()}}}>Enable shared imports</button></>}
+ <h2>Recycle bin</h2><p role="alert">{err}</p>
+ <button onClick={reload}>Refresh</button>
+ {data&&<fieldset disabled={busy}>
+ <label>Keep removed files for 1–30 days<input type="number" min="1" max="30" value={days} onChange={e=>change(e.target.value)}/></label>
+ <p>Applies to existing items too. Expired files are permanently removed.</p>
+ <button disabled={+days===data.retentionDays||!Number.isInteger(+days)||+days<1||+days>30} onClick={async()=>{if(+days<data.retentionDays&&!confirm('Shortening retention may permanently delete older items. Continue?'))return;await act('library/recycle-bin/policy',{retentionDays:+days});reload()}}>Save retention</button>
+ <label><input type="checkbox" checked={remove} onChange={e=>toggle(e.target.checked)}/> Select matching household requests for removal by default</label>
+ <button onClick={async()=>{await act('removal-default',{removeRequests:remove});reload()}}>Save request preference</button>
+ {!data.items.length&&<p>No retained files on this page.</p>}
+ {data.items.map((i:Row)=><div key={i.id}><strong>{i.title}</strong> · {i.fileCount} files · expires {new Date(i.expiresAt*1000).toLocaleDateString()}
+ <button onClick={async()=>{if(confirm('Restore files for '+i.title+'?')){await act('library/recycle-bin/'+i.id+'/restore',{confirmation:i.title});reload()}}}>Restore</button></div>)}
+ {offset>0&&<button onClick={()=>page(offset-50)}>Previous</button>}
+ {data.hasMore&&<button onClick={()=>page(offset+50)}>Next</button>}</fieldset>}</article>
+}

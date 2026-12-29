@@ -214,6 +214,8 @@ class UpgradeMonitor:
             with db:db.execute("INSERT INTO engine_setting VALUES('upgrade-fallback-next',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(stamp+3600),))
         if (not self.check_actor(db,requested_by,self.engine.item(db,row)) or not self.engine.current_job(db,row,item,states=('available',))
                 or self.engine.video_operation_busy(db,row['catalog_id'])):return
+        from . import video_guard
+        video_guard.search(self.engine,db,row,item)
         releases,_=self.engine.services.search(item,unit)
         upgrades=[r for r in releases if better(item['_quality'],old,r['assessment'])]
         if not upgrades:return
