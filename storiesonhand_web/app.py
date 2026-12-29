@@ -149,10 +149,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     inventory.start()
     engine=Engine(config,catalogs,inventory)
     library_setup.engine=engine
+    config['_managed_seeds']=False
     config['_seed_minutes']=None
     with closing(sqlite3.connect(database)) as settings_db:
         seed=settings_db.execute("SELECT value FROM engine_setting WHERE key='video-seed-minutes'").fetchone()
         if seed:config['_seed_minutes']=json.loads(seed[0])
+        config['_managed_seeds']=bool(settings_db.execute(
+            "SELECT 1 FROM engine_setting WHERE key='video-managed-seeds' AND value='true'").fetchone())
         hold=settings_db.execute("SELECT value FROM engine_setting WHERE key='torrent-hold-minutes'").fetchone()
         config['_torrent_hold']=int(hold[0]) if hold else 0
     with closing(sqlite3.connect(database)) as check:
@@ -2774,7 +2777,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return jsonify(retryMinutes=video_guard.minutes(db()),version=os.getenv('STORIESONHAND_VERSION'),revision=os.getenv('STORIESONHAND_REVISION'),
                        minutes=int((time.monotonic()-boot_time)/60),jobs=db().execute('SELECT count(*) FROM acquisition_job').fetchone()[0],
                        journal=db().execute('PRAGMA journal_mode').fetchone()[0].upper(),freeGB=round(shutil.disk_usage(data).free/1e9,1),dbMB=round(database.stat().st_size/1e6,1),
-                       downloads=downloads_enabled(),holdMinutes=config['_torrent_hold'],seedMinutes=config['_seed_minutes'],
+                       downloads=downloads_enabled(),holdMinutes=config['_torrent_hold'],seedMinutes=config['_seed_minutes'],managedSeeds=config['_managed_seeds'],
                        requests=db().execute('SELECT count(*) FROM request').fetchone()[0],
                        members=db().execute('SELECT count(*) FROM gather_user WHERE merged_into IS NULL').fetchone()[0],
                        direct=sum(x['enabled'] for x in config['_direct']),
@@ -2789,6 +2792,19 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             with db():db().execute("INSERT OR REPLACE INTO engine_setting(key,value) VALUES('video-retry-minutes',?)",(str(value),))
             engine.wake.set()
             return jsonify(ok=True,message='Retry cooldown saved.')
+        if set(request.json)=={'managedSeeds','seedMinutes'}:
+            enabled=request.json['managedSeeds']
+            minutes=request.json['seedMinutes']
+            if type(enabled)!=bool or type(minutes)!=int or not 1<=minutes<=525600:
+                raise ValueError('Choose a valid seeding period.')
+            with db():
+                db().executemany("INSERT OR REPLACE INTO engine_setting(key,value) VALUES(?,?)",
+                    [('video-managed-seeds',json.dumps(enabled)),('video-seed-minutes',str(minutes)),
+                     ('torrent-hold-minutes','0')])
+            config.update(_managed_seeds=enabled,_seed_minutes=minutes,_torrent_hold=0)
+            return jsonify(ok=True,message='Updated seeding policy for new torrents.')
+        if config['_managed_seeds']:
+            raise ValueError('Change the managed seeding policy first.')
         if set(request.json)=={'holdMinutes'}:
             value=request.json['holdMinutes']
             if type(value)!=int or not 0<=value<=525600:
