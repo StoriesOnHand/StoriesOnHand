@@ -1530,6 +1530,14 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 WHERE (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
         else:rows = g.library.requests(account(), kind=kind)
         if owner_filter:rows=[row for row in rows if row['owner_id']==owner_filter]
+        query = request.args.get('q', '').strip()
+        if len(query) > 150:
+            raise ValueError('Search titles with at most 150 characters.')
+        if query:
+            def title_key(value):
+                return re.sub("['‘’ʼ＇]", "", value.casefold())
+            needle = title_key(query)
+            rows = [row for row in rows if needle and needle in title_key(row['title'])]
         rows,page_info,selected_groups=page_requests(rows,principal,kind,owner_filter)
         visible=[]
         for row in rows:

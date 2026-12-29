@@ -5,6 +5,8 @@ import { KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface RequestsViewProps {
+  query: string;
+  onSearch: (title: string) => void;
   requests: HouseholdRequest[];
   onRemove: (id: string, createdAt: string) => void;
   onStart: (id:string, createdAt:string, catalogId:string)=>void;
@@ -18,7 +20,7 @@ interface RequestsViewProps {
 type RequestTab = 'all' | 'pending' | 'downloading' | 'ready';
 
 export const RequestsView: React.FC<RequestsViewProps> = ({
-  requests,
+  requests, query, onSearch,
   onRemove,
   onStart, onRetryImport,
   onApprove,
@@ -64,6 +66,20 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
           New Request
         </button>
       </div>
+
+      <form role="search" key={query} className="glass-panel flex items-center gap-2 rounded-2xl p-2"
+        onSubmit={event=>{
+          event.preventDefault();
+          setTab('all');
+          onSearch(String(new FormData(event.currentTarget).get('title') || '').trim());
+        }}>
+        <input type="search" name="title" defaultValue={query} maxLength={150}
+          aria-label="Search all requests" placeholder="Search all requests"
+          className="min-w-0 flex-1 bg-transparent px-2 py-2 text-base text-on-surface"/>
+        {query && <button type="button" aria-label="Clear request search" className="p-2"
+          onClick={()=>{setTab('all');onSearch('')}}><X size={18}/></button>}
+        <button type="submit" className="rounded-xl bg-primary px-4 py-3 text-xs font-semibold text-on-primary">Search</button>
+      </form>
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center gap-2">

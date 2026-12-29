@@ -346,6 +346,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
+            query={route.requestTitle || ''}
+            onSearch={requestTitle=>navigate({...route,requestTitle})}
             requests={state.requests}
             onStart={(id,savedAt,mediaId)=>void change(`requests/${id}/start`,{savedAt,catalogId:Number(mediaId)},'Request queued.')}
             onRemove={(id,mineCreatedAt) => void change(`requests/${id}`,{mineCreatedAt},'Request removed.','DELETE')}
