@@ -26,6 +26,26 @@ class VisibilityTests(unittest.TestCase):
   data=self.get('/api/requests?scope=all').json
   self.assertEqual([v['id'] for v in data['items']],[self.member_request]);self.assertNotIn('requesters',data)
   self.assertNotIn('owner',data['items'][0]);self.assertNotIn('owner_id',data['items'][0])
+ def test_status_before_pagination_and_after_visibility(self):
+  with self.db:
+   self.db.execute("UPDATE request SET created_at='2001-01-01' WHERE id=?",(self.owner_request,))
+   for unit,state in [('s01e01','waiting'),('s01e02','importing'),('s01e03','blocked')]:
+    job=self.db.execute("INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,updated) VALUES(?,?,'{}',?,'now')",
+                        (self.identity,unit,state)).lastrowid
+    self.db.execute('INSERT INTO job_subscription(request_id,job_id) VALUES(?,?)',(self.owner_request,job))
+  path='/api/requests?scope=all&page=1&per_page=1'
+  self.assertEqual(self.get(path,True).json['items'][0]['id'],self.member_request)
+  for status in ('waiting','importing','attention'):
+   url=path+'&status='+status
+   self.assertEqual(self.get(url).json['total'],0)
+   self.assertEqual([r['id'] for r in self.get(url,True).json['items']],[self.owner_request])
+  self.assertEqual(self.get(path+'&status=saved',True).json['total'],1)
+  self.assertEqual(self.get(path+'&status=unknown',True).status_code,400)
+  with self.db:
+   self.db.execute("INSERT OR REPLACE INTO request_approval(request_id,state) VALUES(?,'pending')",(self.owner_request,))
+  self.assertEqual(self.get(path+'&status=waiting',True).json['total'],0)
+  self.assertEqual(self.get(path+'&status=pending',True).json['total'],1)
+
  def test_owner_filter_is_admin_only_and_effective(self):
   self.assertEqual(self.get('/api/requests?owner=1').status_code,403)
   data=self.get('/api/requests?scope=all&owner='+str(self.member_id),True).json

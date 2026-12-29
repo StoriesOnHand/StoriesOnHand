@@ -27,6 +27,13 @@ test('multi-kind Discover continues each stream separately and refreshes visible
   assert.deepEqual(next.items,[refreshed,series]);
 });
 
+test('request status survives title search and back navigation', () => {
+  const route=readRoute(new URL('https://video.test/requests?status=waiting&q=Dragon&kind=tv'));
+  assert.equal(route.requestStatus,'waiting');
+  assert.equal(routePath(route),'/requests?status=waiting&q=Dragon&kind=tv');
+  assert.equal(readRoute(new URL('https://video.test/requests?status=unknown')).requestStatus,undefined);
+});
+
 test('request search retains the request page and type filter', () => {
   const route = readRoute(new URL('https://video.test/requests?q=Bob%E2%80%99s+Burgers&kind=tv'));
   assert.equal(route.requestTitle, 'Bob’s Burgers');

@@ -4,7 +4,7 @@ import { kinds, mergePages, rows, validId, type Row } from './hub.ts';
 const views: AppView[] = ['discover','library','watchlist','requests','calendar','wanted','releases','issues','settings'];
 const tabs: SettingsTab[] = ['general','connections','indexers','libraries','quality','household','system'];
 export type Filter = MediaKind | 'all';
-export type Route = { view: AppView; tab: SettingsTab; kind: Filter; term: string; month?: string; household?: boolean; requestTitle?: string; selected?: string; shelf?:string; report?: string };
+export type Route = { view: AppView; tab: SettingsTab; kind: Filter; term: string; month?: string; household?: boolean; requestTitle?: string; requestStatus?: string; selected?: string; shelf?:string; report?: string };
 export function readRoute(url: URL): Route {
   const params = url.searchParams;
   const requested = url.pathname.slice(1) as AppView;
@@ -22,7 +22,10 @@ export function readRoute(url: URL): Route {
     ...(params.get('scope')==='all' ? {household:true} : {}),
   } : {};
   const shelf=params.get('shelf');
-  return {view,...calendar,...(view==='requests' && params.get('q') ? {requestTitle:params.get('q')!.trim().slice(0,150)} : {}),...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
+  const status=params.get('status');
+  const requestFilter=view==='requests' && status && ['pending','saved','waiting','downloading','importing','attention','ready'].includes(status)
+    ? {requestStatus:status} : {};
+  return {view,...calendar,...requestFilter,...(view==='requests' && params.get('q') ? {requestTitle:params.get('q')!.trim().slice(0,150)} : {}),...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
     kind: kinds.includes(kind) ? kind : 'all', report: view === 'issues' ? localId('report') : undefined,
     term: url.pathname === '/search' ? (params.get('q') ?? '').trim().slice(0,150) : ''};
 }
@@ -33,6 +36,7 @@ export function routePath(route: Route): string {
     if(route.household)params.set('scope','all');
   }
   if(route.shelf)params.set('shelf',route.shelf);
+  if (route.view === 'requests' && route.requestStatus) params.set('status',route.requestStatus);
   if (route.view === 'requests' && route.requestTitle) params.set('q',route.requestTitle);
   if (route.term) params.set('q',route.term);
   if (route.kind !== 'all') params.set('kind',route.kind);
