@@ -420,7 +420,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='Not found'),404
         if request.endpoint=='static':
             name=request.view_args['filename']
-            if '..' in name.split('/') or not (name.startswith('hub/') or name in ('providers/plex.svg','providers/emby.svg','providers/jellyfin.svg') or name in ('stories-icon.png','video-login.html','video-login.css','video-login.js')):
+            if '..' in name.split('/') or not (name.startswith('hub/') or name in ('providers/plex.svg','providers/emby.svg','providers/jellyfin.svg') or name in ('stories-icon.png','stories-wordmark.png','video-login.html','video-login.css','video-login.js')):
                 return jsonify(message='Not found'),404
         if request.args.get('kind','').casefold() in {'book','audiobook','manga','manhwa','comic','webtoon'}:
             return jsonify(message='Not found'),404
