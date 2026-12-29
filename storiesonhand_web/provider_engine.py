@@ -18,6 +18,30 @@ BIN='/opt/indexer/Prowlarr'
 def code(row):
     return hashlib.sha256(repr((row['implementation'],row['definitionName'],row['name'])).encode()).hexdigest()[:24]
 
+class ProviderError(ValueError):
+    pass
+
+
+def provider_failure(response):
+    # Provider errors can include URLs, credentials or raw HTML. Only send
+    # fixed messages, never the upstream body or the request, to the UI.
+    status = response.status_code
+    detail = response.content[:16384].lower()
+    def mentions(*terms):
+        return any(term in detail for term in terms)
+    if status == 429 or mentions(b'rate limit', b'too many requests', b'query limit'):
+        return 'Provider request limit reached. Wait for the limit to reset before testing again.'
+    if mentions(b'captcha', b'cloudflare', b'challenge', b'two-factor', b'2fa'):
+        return 'Sign in on the provider site and complete its security check. Update any required session fields here, then test again.'
+    if status in (401,403) or mentions(b'credentials', b'unauthorized', b'invalid api', b'login failed', b'authentication failed', b'cookie'):
+        return 'Access denied. Verify your provider login and permissions, then update the required credentials and test again.'
+    if status in (408,504) or mentions(b'timed out', b'timeout'):
+        return 'Provider timed out. Check its address and availability before testing again.'
+    if status in (400,422):
+        return 'Check the provider address, required fields and advanced options, then test again.'
+    return 'Provider unavailable. Check the catalog and provider address before retrying.'
+
+
 class Engine:
     def __init__(self,config):
         self.config=config
@@ -40,7 +64,7 @@ class Engine:
 
     def start(self):
         with self.lock:
-            if self.loading or (self.proc and self.proc.poll() is None and self.schemas):return
+            if self.loading or (self.proc and self.proc.poll() is None and self.schemas and not self.error):return
             self.loading=True
             self.error=False
             threading.Thread(target=self.boot,daemon=True).start()
@@ -86,9 +110,15 @@ class Engine:
                 session.trust_env=False
                 r=session.request(method,ROOT+'/api/v1/indexer'+path,json=body,headers={'X-Api-Key':self.secret},
                                   timeout=(2,30),allow_redirects=False)
-                if not 200<=r.status_code<300:raise ValueError()
+                if not 200<=r.status_code<300:
+                    raise ProviderError(provider_failure(r))
                 return r.json() if r.content else {}
-        except Exception:raise ValueError('Indexer operation failed. Check the provider address, credentials and limits.') from None
+        except ProviderError:
+            raise
+        except requests.Timeout:
+            raise ProviderError('Catalog timed out. Check saved indexers before retrying a change.') from None
+        except (requests.RequestException, ValueError):
+            raise ProviderError('Catalog unavailable. Reload saved indexers before retrying a change.') from None
 
     def configured(self):
         items=self.call('')
@@ -109,6 +139,11 @@ class Engine:
 
 def register(app,config,admin):
     engine=Engine(config)
+
+    @app.errorhandler(ProviderError)
+    def provider_error(error):
+        return jsonify(message=str(error)), 422
+
     @app.get('/api/admin/provider-catalog')
     @admin
     def catalog():
@@ -127,11 +162,11 @@ def register(app,config,admin):
         for f in row['fields']:
             name=f['name']
             if name=='definitionFile' or f['type']=='info' or f.get('hidden')=='hidden':continue
-            secret=f.get('privacy','normal')!='normal' or f['type']=='password' or any(x in name.lower() for x in ('password','cookie','token','passkey','apikey','secret'))
+            secret=f['type']=='cardigannCaptcha' or f.get('privacy','normal')!='normal' or f['type']=='password' or any(x in name.lower() for x in ('password','cookie','token','passkey','apikey','secret','username','email','captcha','totp','2fa'))
             options=[dict(value=x['value'],label=x.get('name',str(x['value']))) for x in f.get('selectOptions') or []]
             if name=='baseUrl' and row.get('indexerUrls'):options=[dict(value=x,label=x) for x in row['indexerUrls']]
             fields.append(dict(name=name,label=f.get('label') or name,advanced=bool(f.get('advanced')),kind='password' if secret else f['type'],
-              options=options,value=None if secret or key.startswith('saved-') and name!='baseUrl' and f['type']=='textbox' else f.get('value')))
+              challenge='captcha' in (name+f['type']).lower(),options=[] if secret else options,value=None if secret or key.startswith('saved-') and name!='baseUrl' and f['type']=='textbox' else f.get('value')))
         return jsonify(name=row['name'],enabled=row.get('enable') if row.get('id') else True,priority=row.get('priority',25),fields=fields)
 
     @app.post('/api/admin/provider-catalog/<key>/<action>')
@@ -160,7 +195,11 @@ def register(app,config,admin):
                     f['value']=v
                 if action=='test' or row['enable']:engine.call('/test','POST',row)
                 if action=='save':engine.call(path,'PUT' if saved else 'POST',row)
-            engine.configured()
+            if action != 'test':
+                try:
+                    engine.configured()
+                except ProviderError:
+                    return jsonify(ok=True,message='Change saved. Reload the catalog to verify the new list.')
             return jsonify(ok=True,message={'test':'Indexer test passed.','save':'Indexer saved.','remove':'Indexer removed.'}[action])
 
     @app.post('/api/admin/provider-retry')
