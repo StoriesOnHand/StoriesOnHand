@@ -122,17 +122,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={() => onNavigate('discover', { kind: 'all' })}
             className="flex items-center gap-3 text-left group focus:outline-none"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary/30 via-primary/15 to-tertiary/25 border border-primary/35 shadow-[0_0_20px_rgba(137,206,255,0.18)] flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
-              <img src="/assets/stories-icon.png" className="w-full h-full object-contain" alt=""/>
-            </div>
-            <div className="min-w-0">
-              <div className="font-display font-semibold text-[15px] tracking-tight text-on-surface leading-tight truncate">
-                Stories on Hand
-              </div>
-              <div className="text-[11px] text-on-surface-variant/80 tracking-wide uppercase font-mono">
-                Video Hub
-              </div>
-            </div>
+            <img src="/assets/stories-wordmark.png" width="182" alt="Stories on Hand"/>
           </button>
         </div>
 
@@ -287,10 +277,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('discover', { kind: 'all' })}
-              className="lg:hidden w-8 h-8 rounded-xl bg-primary/20 border border-primary/35 flex items-center justify-center shrink-0"
+              className="lg:hidden flex h-10 min-w-0 w-[min(38vw,172px)] items-center"
               aria-label="Stories on Hand Home"
             >
-              <img src="/assets/stories-icon.png" className="w-full h-full object-contain" alt=""/>
+              <img src="/assets/stories-wordmark.png" className="w-full h-auto" alt=""/>
             </button>
 
             <div role="group" aria-label="Media type" className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
@@ -477,7 +467,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Mobile 5-Tab Frosted Bottom Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 px-2 bg-surface-container-low/90 backdrop-blur-2xl border-t border-outline-variant/30 flex items-center justify-around">
+      <nav aria-label="Mobile navigation" className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 px-2 bg-surface-container-low/90 backdrop-blur-2xl border-t border-outline-variant/30 flex items-center justify-around">
         {(
           [
             { view: 'discover', label: 'Discover', icon: Compass },

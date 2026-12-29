@@ -1,4 +1,6 @@
 import React from 'react';
+import {CalendarDays,ChevronDown,ListFilter} from 'lucide-react';
+import './components/Discover.css';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { allowed, api, loadView, search, toMedia, visible } from './api';
@@ -263,9 +265,16 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
-        {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="flex flex-wrap gap-2 mb-5">
-          {['',...chosenShelves(preferences)].map(k=><button key={k} className={actionStyle+(k===(route.shelf||'')?' bg-primary/20 text-primary':'')} aria-pressed={k===(route.shelf||'')} onClick={()=>navigate({view:'discover',tab:'general',term:'',kind:k==='asian-movies'?'movie':k==='asian-tv'||k==='k-drama'?'tv':'all',shelf:k||undefined})}>{shelves[k]||'Browse all'}</button>)}
-          <button className={actionStyle} onClick={()=>handleNavigate('calendar')}>Release calendar</button>
+        {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="discover-tools">
+          <label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
+            <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
+              const k=event.target.value;
+              navigate({view:'discover',tab:'general',term:'',kind:k==='asian-movies'?'movie':k==='asian-tv'||k==='k-drama'?'tv':'all',shelf:k||undefined});
+            }}>
+              {['',...chosenShelves(preferences)].map(k=><option key={k} value={k}>{shelves[k]||'Browse all'}</option>)}
+            </select>
+          </label>
+          <button onClick={()=>handleNavigate('calendar')} aria-label="Release calendar"><CalendarDays size={17}/>Calendar</button>
         </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
