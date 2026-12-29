@@ -183,6 +183,16 @@ class Catalog:
         return dict(item, ref=ref(item), destination=destination(item))
 
     def video_search(self, query, kind):
+        term = re.sub("[‘’ʼ＇]", "'", query).strip()
+        plain = term.replace("'", "").strip()
+        if not plain:
+            return []
+        results = self._video_search_once(term, kind)
+        if not results and plain != term and len(plain) >= 2:
+            return self._video_search_once(plain, kind)
+        return results
+
+    def _video_search_once(self, query, kind):
         if self.config.get('_video_only'):
             if self.tmdb_key:
                 try:return self._tmdb_search(query,kind)
