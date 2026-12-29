@@ -593,7 +593,9 @@ class Services:
                             'message':'SABnzbd completed this job without a file location. Check its folders, then retry import.'}
                 return {'state':'importing','progress':100,'path':source,'eta_seconds':None,'message':'Checking downloaded files'}
             if status=='Failed':
-                return {'state':'failed','progress':0,'eta_seconds':None,'message':'Download failed. An admin can choose another release.'}
+                incomplete='cannot be completed' in str(slot.get('fail_message','')).casefold()
+                return {'state':'failed','progress':0,'eta_seconds':None,
+                        'message':'SABnzbd could not complete this copy.' if incomplete else 'Download failed. An admin can choose another release.'}
             # History contains in-progress repair and unpack jobs as well.
             return {'state':'downloading','progress':100,'eta_seconds':None,
                     'message':'SABnzbd is still processing the download. Waiting for completion.'}

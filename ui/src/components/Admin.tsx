@@ -181,6 +181,7 @@ function System({data,act,reload,busy}:Props){
  const [retry,setRetry]=useState(String(data.retryMinutes??360));
  const [hold,delay]=useState(String(data.holdMinutes??0));
  return <><div className="members">{[['Python',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
+ <TransferReview act={act} busy={busy}/>
  <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
  <fieldset disabled={busy}><div className="actions">
  <button onClick={reload}>Refresh status</button>
@@ -232,4 +233,24 @@ function Rules({data,act,busy,reload}:Props){
  <p>Zero means unlimited. Individual limits take precedence.</p>
  <button className="primary" onClick={async()=>{if((await act('request-policy',{settings:rules})).settings)reload()}}>Save request rules</button>
  </fieldset></article></div>
+}
+
+function TransferReview({act,busy}:Pick<Props,'act'|'busy'>){
+ const [report,update]=useState<Row>();
+ async function inspect(apply:boolean,seedGoals=false){
+   const r=await act('migration/arr/transfers',{apply,seedGoals});
+   update(r.items?r:undefined);
+ }
+ return <article><small>Migration</small><h2>Sonarr &amp; Radarr transfers</h2>
+ <p>Match client jobs to the original history. Keep start dates and count time already seeded toward your current goal. The original client retains control of existing files.</p>
+ <div className="actions"><button disabled={busy} onClick={()=>inspect(false)}>Check transfers</button>
+ {report?.items.length>0&&<button disabled={busy} onClick={()=>inspect(true)}>Import or refresh matches</button>}
+ {report?.items.some((r:Row)=>r.remainingSeconds>0)&&<button disabled={busy} onClick={()=>{if(confirm('Add your minimum seed time to eligible running torrents that have a ratio goal? Their existing ratio must also be reached. No files will be deleted.'))void inspect(true,true)}}>Apply minimum seed time</button>}</div>
+ {report&&<><p>{report.items.length} matched · {report.unmatched} unmatched{report.missing.length?' · Unavailable: '+report.missing.join(', '):''}</p>
+ <div style={{maxHeight:'24rem',overflow:'auto'}}>{report.items.map((r:Row)=><div key={r.key} className="notice">
+ <strong>{r.title}</strong><p>{r.source} · {r.client} · {r.progress}% · {r.tracked?'Saved':'Preview'}</p>
+ <small>Started {String(r.started).slice(0,10)}{r.imported?' · Original import '+String(r.imported).slice(0,10):' · No import recorded'}
+ {r.remainingSeconds!=null?' · '+(r.remainingSeconds?Math.ceil(r.remainingSeconds/3600)+' hours left':'Seed goal met'):''}</small>
+ </div>)}</div></>}
+ </article>
 }
