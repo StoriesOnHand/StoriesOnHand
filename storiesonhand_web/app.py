@@ -2413,16 +2413,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def guide_preview():
         from storiesonhand_core.profile_sizes import size_estimate
-        from .guides import plan as guide_plan
+        from .guides import synchronize
         body = request.get_json(silent=True) or {}
         if not isinstance(body,dict) or set(body)-{'path','revision','maxSizeGB','scores'}:raise ValueError('Check the guide review fields.')
         path, revision = body.get('path', ''), body.get('revision', '')
-        plan=guide_plan(account(),path,revision,body.get('maxSizeGB'),body.get('scores'));resolved=json.loads(plan.payload_json);profile=resolved['profile']
+        plan,sync=synchronize(db(),account(),body);resolved=json.loads(plan.payload_json);profile=resolved['profile']
         return jsonify(name=profile['name'], qualities=profile['items'], cutoff=profile['cutoff'],sizeEstimate=size_estimate(profile,path.split('/')[2]),
                        upgradeAllowed=profile.get('upgradeAllowed'), minFormatScore=profile.get('minFormatScore'),
                        customFormats=[{'id':row['id'],'name':row['name'],'score':row['score'],'guideScore':row['guideScore'],'scoreSet':row['scoreSet']} for row in resolved['formats']],
                        defaultGroups=profile.get('storiesAppliedGroups',[]),maxSizeGB=resolved['maxSizeGB'],scores=resolved['scoreOverrides'],blockers=plan.blockers,
-                       revision=revision,digest=plan.digest,ready=plan.ready,previewOnly=True,
+                       revision=revision,digest=sync['digest'],sync=sync,ready=plan.ready,previewOnly=True,
                        message='Review quality, scores and the file limit before activating. Existing files and in-progress downloads are kept.')
 
     @app.get('/api/admin/profiles')
@@ -2661,13 +2661,25 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/admin/profiles/import')
     @administrator
     def save_profile_draft():
-        from .guides import plan as guide_plan,definition as guide_definition
+        from .guides import synchronize,definition as guide_definition
         body=request.get_json(silent=True) or {}
         if not isinstance(body,dict) or set(body)-{'path','revision','maxSizeGB','scores','digest'}:raise ValueError('Check the guide import fields.')
         path,revision=body.get('path',''),body.get('revision','')
-        review=guide_plan(account(),path,revision,body.get('maxSizeGB'),body.get('scores'))
-        definition=guide_definition(account(),review,body.get('digest'))
-        identity=Profiles(db()).save_reviewed_guide(account(),path=path,definition=definition)
+        profiles=Profiles(db())
+        with db():
+            db().execute('BEGIN IMMEDIATE')
+            review,sync=synchronize(db(),account(),body)
+            definition=guide_definition(account(),review,review.digest)
+            identity=sync['profileId']
+            if identity is not None:
+                old=json.loads(db().execute('SELECT definition FROM quality_profile WHERE id=?',(identity,)).fetchone()[0])
+                if 'videoPolicy' in old:definition['videoPolicy']=old['videoPolicy']
+                if old==definition and body.get('digest') in (sync['digest'],review.digest):
+                    return jsonify(id=identity,message='Already up to date. No changes made.'),201
+            if body.get('digest')!=sync['digest']:raise ValueError('Profile changed. Review the differences again.')
+            if identity is not None:
+                db().execute('UPDATE quality_profile SET source_key=? WHERE id=?',('trash:'+path+'@'+revision,identity))
+            identity=profiles.save_reviewed_guide(account(),path=path,definition=definition)
         return jsonify(id=identity,message='Guide profile activated. Choose it as a default or folder override. Existing files are kept.'),201
 
     from .notification_settings import NotificationSettings
