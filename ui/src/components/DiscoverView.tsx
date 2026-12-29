@@ -7,7 +7,6 @@ import {
   Clock,
   ArrowUpRight,
   Search,
-  Star,
   Radio,
   Inbox,
   Calendar as CalendarIcon,
@@ -27,15 +26,8 @@ import {
 import { KIND_LABELS, KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
-function FeatureArt({item}:{item:MediaItem}){
-  const [src,setSrc]=useState(item.backdrop || item.posterUrl);
-  if(!src)return null;
-  const wide=src!==item.posterUrl;
-  return <img className={wide?'feature-wide':'feature-poster'} src={src} alt="" fetchPriority="high"
-    onError={()=>setSrc(wide?item.posterUrl:'')}/>;
-}
-
 interface DiscoverViewProps {
+  more:boolean; loading:boolean; onMore:()=>void;
   media: MediaItem[];
   releases: ReleaseItem[];
   transfers: TransferItem[];
@@ -53,6 +45,7 @@ interface DiscoverViewProps {
 }
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
+  more,loading,onMore,
   media,
   releases,
   transfers,
@@ -69,9 +62,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onNavigate,
 }) => {
   const [releaseSearch, setReleaseSearch] = useState('');
-  const [heroIndex, setHeroIndex] = useState(0);
-  const [heroPaused, setHeroPaused] = useState(false);
-
   // Calendar horizontal scroll state
   const calScrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -92,34 +82,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       return true;
     });
   }, [calendar, kindFilter, enabledKinds]);
-
-  // Reset hero slide when filters change
-  useEffect(() => {
-    setHeroIndex(0);
-  }, [kindFilter, visibleMedia.length]);
-
-  const slides = visibleMedia.slice(0, 8);
-  const safeHeroIndex = slides.length ? heroIndex % slides.length : 0;
-  const spotlight = slides[safeHeroIndex];
-
-  // Auto-advance hero carousel
-  useEffect(() => {
-    if (slides.length <= 1 || heroPaused || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => {
-      setHeroIndex((prev) => (prev + 1) % slides.length);
-    }, 6500);
-    return () => window.clearInterval(timer);
-  }, [slides.length, heroPaused]);
-
-  const handleHeroPrev = useCallback(() => {
-    if (slides.length <= 1) return;
-    setHeroIndex((prev) => (prev - 1 + slides.length) % slides.length);
-  }, [slides.length]);
-
-  const handleHeroNext = useCallback(() => {
-    if (slides.length <= 1) return;
-    setHeroIndex((prev) => (prev + 1) % slides.length);
-  }, [slides.length]);
 
   const updateCalScrollState = useCallback(() => {
     const el = calScrollRef.current;
@@ -162,45 +124,45 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   const pendingRequests = requests.filter((r) => r.status === 'pending');
 
+  const [expanded,expand]=useState(false);
+  const shown=expanded?visibleMedia.length:4;
   const shelfTitle =
-    kindFilter === 'all' ? 'Browse titles' : KIND_LABELS[kindFilter];
+    kindFilter === 'all' ? 'Unified Library' : KIND_LABELS[kindFilter];
 
   return (
     <div className="space-y-5 sm:space-y-7">
-      {spotlight && (
-        <section className="discover-feature" aria-roledescription="carousel" aria-label="Featured titles"
-          onMouseEnter={() => setHeroPaused(true)} onMouseLeave={() => setHeroPaused(false)}
-          onFocus={() => setHeroPaused(true)} onBlur={() => setHeroPaused(false)}>
-          <FeatureArt key={spotlight.backdrop || spotlight.posterUrl || spotlight.id} item={spotlight}/>
-          <div className="feature-copy">
-            <div className="feature-kicker">
-              {KIND_SINGULAR[spotlight.kind]}
-              {spotlight.cardState !== 'requestable' && spotlight.cardState !== 'unknown' &&
-                <span>{cardLabel[spotlight.cardState]}</span>}
+      {/* Media Shelf */}
+      {visibleMedia.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-on-surface">
+                {shelfTitle}
+              </h2>
             </div>
-            <h1>{spotlight.title}</h1>
-            <div className="feature-facts">
-              {spotlight.score > 0 && <span><Star size={14} fill="currentColor"/>{spotlight.score.toFixed(1)}</span>}
-              {[spotlight.year, spotlight.rating, spotlight.runtime, spotlight.genres[0]].filter(Boolean).join('  ·  ')}
-            </div>
-            {spotlight.releaseNote && spotlight.cardState !== 'available' && <p className="feature-release">{spotlight.releaseNote}</p>}
-            {spotlight.synopsis && <p className="feature-description">{spotlight.synopsis}</p>}
-            {spotlight.status === 'downloading' && <progress aria-label="Download progress" max={100} value={spotlight.progress ?? 0}/>}
-            <div className="feature-actions">
-              <button onClick={()=>onSelectMedia(spotlight.id)}>Details <ArrowUpRight size={17}/></button>
-              {spotlight.canRequest && <button onClick={()=>onRequestMedia(spotlight.id)}>Request</button>}
-              <button aria-label={spotlight.watchlisted?'Remove from Watchlist':'Add to Watchlist'}
-                aria-pressed={spotlight.watchlisted} onClick={()=>onToggleWatchlist(spotlight.id)}>
-                <Bookmark size={18} fill={spotlight.watchlisted?'currentColor':'none'}/>
-                <span>{spotlight.watchlisted?'Saved':'Watchlist'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('library', { kind: kindFilter })}
+              className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-1"
+            >
+              View library
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-          {slides.length>1 && <div className="feature-pager">
-            <button aria-label="Previous featured title" onClick={handleHeroPrev}><ChevronLeft size={19}/></button>
-            <span>{safeHeroIndex+1} / {slides.length}</span>
-            <button aria-label="Next featured title" onClick={handleHeroNext}><ChevronRight size={19}/></button>
-          </div>}
+
+          <div className="hub-posters">
+            {visibleMedia.slice(0,shown).map((item) => (
+              <MediaShelfCard
+                key={item.id}
+                item={item}
+                onSelect={() => onSelectMedia(item.id)}
+                onToggleWatchlist={() => onToggleWatchlist(item.id)}
+                onRequest={() => onRequestMedia(item.id)}
+              />
+            ))}
+          </div>
+          {(visibleMedia.length>shown || more)&&<button disabled={loading} className="hub-more"
+            onClick={()=>{expand(true);if(visibleMedia.length<=shown)onMore()}}>{loading?'Loading…':'Show more titles'}</button>}
         </section>
       )}
 
@@ -307,39 +269,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </button>
               ))}
             </div>
-          </div>
-        </section>
-      )}
-
-      {/* Media Shelf */}
-      {visibleMedia.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-semibold text-on-surface">
-                {shelfTitle}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('library', { kind: kindFilter })}
-              className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-1"
-            >
-              View library
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {visibleMedia.map((item) => (
-              <MediaShelfCard
-                key={item.id}
-                item={item}
-                onSelect={() => onSelectMedia(item.id)}
-                onToggleWatchlist={() => onToggleWatchlist(item.id)}
-                onRequest={() => onRequestMedia(item.id)}
-              />
-            ))}
           </div>
         </section>
       )}
@@ -573,7 +502,7 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
           className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
         />
         <div className="absolute inset-x-0 top-0 p-2.5 flex items-center justify-between gap-1 bg-gradient-to-b from-black/75 to-transparent">
-          {statusPill()}
+          {item.cardState!=='unknown'?statusPill():<span/>}
           <button
             type="button"
             onClick={(e) => {
@@ -590,41 +519,14 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
             <Bookmark className={`w-3.5 h-3.5 ${item.watchlisted ? 'fill-current' : ''}`} />
           </button>
         </div>
-        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-[#0A0E12] via-[#0A0E12]/70 to-transparent">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-primary/90">
-            {KIND_SINGULAR[item.kind]} · {item.year}
-          </div>
-          <div className="font-display font-semibold text-sm text-on-surface truncate mt-0.5">
-            {item.title}
-          </div>
-          {episodePct !== null && (
-            <div className="mt-1.5 h-1 rounded-full bg-white/15 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-primary"
-                style={{ width: `${episodePct}%` }}
-              />
-            </div>
-          )}
-        </div>
+        {episodePct!==null && <progress aria-label="Episode progress" className="absolute bottom-0 left-0 w-full h-1" max={100} value={episodePct}/>}
       </div>
-
-      <div className="p-3 flex items-center justify-between gap-2 border-t border-white/[0.06] mt-auto">
-        <span className="text-[11px] font-mono text-on-surface-variant truncate">
-          {item.qualityLabel}
-        </span>
+      <div className="hub-caption">
+        <button onClick={onSelect}>{item.title}</button>
+        <small>{[item.year, item.qualityLabel || KIND_SINGULAR[item.kind]].filter(Boolean).join(' · ')}</small>
         {item.canRequest ? (
-          <button
-            type="button"
-            onClick={onRequest}
-            className="text-[11px] font-medium text-primary hover:underline shrink-0 min-h-11 min-w-11"
-          >
-            Request
-          </button>
-        ) : (
-          <span className="text-[11px] font-mono text-on-surface-variant/80 shrink-0">
-            {item.fileSize}
-          </span>
-        )}
+          <button className="hub-request" onClick={onRequest}>Request</button>
+        ) : null}
       </div>
     </div>
   );
