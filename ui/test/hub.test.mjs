@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.ts';
 import * as hub from '../src/hub.ts';
-import { loadView } from '../src/api.ts';
+import { allowed, viewSessionFor, loadView } from '../src/api.ts';
 
 test('manual picker requires an actionable request', () => {
   const row={kind:'movie',state:'waiting'};
@@ -153,4 +153,15 @@ test('partial episode availability preserves request actions and approval state'
     for (const patch of [{ready:0},{ready:103,total:103},{kind:'movie'},{approval:'pending'},{total:null}])
       assert.doesNotMatch(requestItem({...r,...patch},true).statusText,/Partially available/);
   }
+});
+
+test('Simple view hides elevated capabilities without changing account or promoting members', () => {
+  const session={user:{admin:true,id:4,capabilities:{'requests.view':true},canRequest:true}};
+  const simple=viewSessionFor(session,true);
+  assert.equal(simple.user.id,4);
+  assert.equal(simple.user.canRequest,true);
+  assert.equal(allowed(simple.user,'requests.view'),false);
+  assert.equal(allowed(viewSessionFor(session,false).user,'requests.view'),true);
+  assert.equal(session.user.admin,true);
+  assert.equal(viewSessionFor(simple,false).user.admin,false);
 });

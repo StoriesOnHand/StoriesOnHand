@@ -2918,6 +2918,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         from .help_pages import register as register_help
         register_help(app)
     if video_only:
+        from .branding import register_icons
+        register_icons(app)
         from .video_indexers import register as register_indexers
         register_indexers(app,config,administrator)
         from .provider_engine import register as register_providers

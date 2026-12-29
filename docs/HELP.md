@@ -172,7 +172,7 @@ Use **Select matching household requests for removal by default** if you usually
 
 ## Accounts, privacy and content access
 
-Use **Household** to manage members. Give each person a separate account. **Simple** keeps ordinary tasks easy to find. **Pro** exposes additional controls for administrators. Switching the interface does not grant administrator rights.
+Use **Household** to manage members. Give each person a separate account. **Simple** keeps ordinary tasks easy to find. **Pro** exposes additional controls for administrators. Administrators can use the top bar switch to see the Simple layout while helping a member. Switch back to Pro in the same place. This choice lasts for the tab. You keep your own account, library access and requests. Any actions you take are real.
 
 ## Request policies and delegated roles
 
