@@ -1699,6 +1699,50 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/library')
     @authenticated
     def owned_library():
+        if request.args.get('view')=='available':
+            return available_library()
+        return request_library()
+
+    def available_library():
+        # Filter household inventory before pagination. Never return source paths,
+        # other members' requests or private migration records.
+        kind=request.args.get('kind')
+        page=int(request.args.get('page',1))
+        size=int(request.args.get('per_page',48))
+        query=request.args.get('q','').strip()
+        if not 1<=page<=10000 or not 1<=size<=100 or len(query)>150:
+            raise ValueError('Choose a valid library page and search term.')
+        def key(text):
+            return re.sub("['‘’ʼ＇]", "", text.casefold())
+        needle=key(query)
+        evidence=viewer_availability()
+        kinds=set(MediaTypes(db()).get()).intersection(('movie','tv','anime'))
+        if kind:kinds.intersection_update([kind])
+        refs=set(evidence.inventory)
+        refs.update(re.sub(r':s[0-9]{2,4}e[0-9]{2,5}$','',r) for r in inventory.index)
+        items=[]
+        skip=(page-1)*size
+        allowed=('kind','provider','providerId','ref','title','year','cover','description','backdrop',
+                 'genres','rating','runtime','network','studio','language','seasonList','categories')
+        if kinds:
+            for identity,encoded in db().execute("""SELECT id,metadata FROM catalog
+                    WHERE kind IN ('movie','tv','anime') ORDER BY title COLLATE NOCASE,id"""):
+                item=json.loads(encoded)
+                if item.get('kind') not in kinds or item.get('nativeMigration') or not item.get('ref'):continue
+                if item['ref'] not in refs and identity not in evidence.native:continue
+                if needle and needle not in key(item.get('title','')):continue
+                if not filter_content([item]):continue
+                status=evidence.get(item,identity)
+                if not status['inLibrary']:continue
+                if skip:
+                    skip-=1
+                    continue
+                card={k:item[k] for k in allowed if k in item}
+                items.append(dict(card,**status,catalogId=identity,requestedByYou=identity in g.viewer_requests))
+                if len(items)>size:break
+        return jsonify(items=items[:size],page=page,perPage=size,hasMore=len(items)>size)
+
+    def request_library():
         data=list_requests().get_json();items=[]
         evidence=viewer_availability()
         for row in data['items']:

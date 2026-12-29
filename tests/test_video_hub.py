@@ -32,6 +32,9 @@ class VideoHub(unittest.TestCase):
             config = dict(data_dir=root, public_url=origin, session_secret=secrets.token_urlsafe(40),
                           owner=dict(username='fixture', password_hash=generate_password_hash(password)),
                           disable_background=True, engine=dict(test_library=root))
+            if video_only:
+                config['engine']['existing_root']=root
+                config['existing_inventory']={f'tmdb:movie:{i}':[f'{i}.mkv'] for i in range(4)}
             client = create_app(config).test_client()
             def get(path):
                 response = client.get(path, base_url=origin)
@@ -60,6 +63,29 @@ class VideoHub(unittest.TestCase):
             self.assertEqual(login.status_code, 200)
             session = get('/api/session').json
             self.assertTrue(session['user']['admin'])
+            if video_only:
+                import sqlite3
+                from contextlib import closing
+                from storiesonhand_core.library import Library
+                with closing(sqlite3.connect(Path(root,'gather.sqlite3'))) as db, db:
+                    db.row_factory=sqlite3.Row
+                    lib=Library(db)
+                    for i,title in enumerate(['Absent','Blocked','First',"John's title"]):
+                        item=dict(kind='movie',provider='tmdb',providerId=str(i),title=title,ref=f'tmdb:movie:{i}')
+                        cid=lib.catalog(kind='movie',provider='tmdb',provider_id=str(i),title=title,metadata=item)
+                        if i:Path(root,f'{i}.mkv').write_bytes(b'fixture')
+                        if i==1:db.execute("INSERT INTO blocked_title VALUES(?,?,'today')",(item['ref'],cid))
+                url='/api/library?view=available&per_page=1'
+                first=get(url).json
+                self.assertEqual([x['title'] for x in first['items']],['First'])
+                self.assertTrue(first['hasMore'])
+                second=get(url+'&page=2').json
+                self.assertFalse(second['hasMore'])
+                self.assertEqual(second['items'][0]['title'],"John's title")
+                self.assertNotIn('paths',second['items'][0])
+                self.assertEqual(get(url+'&q=John%E2%80%99s').json['items'],second['items'])
+                self.assertEqual(get(url+'&kind=tv').json['items'],[])
+                self.assertFalse(second['items'][0]['requestedByYou'])
             self.assertTrue(Path(root, 'gather.sqlite3').is_file())
             expected = ({'movies':True, 'tv':True, 'anime':True} if video_only else
                         {'movies':False, 'books':True, 'illustrated':True})
