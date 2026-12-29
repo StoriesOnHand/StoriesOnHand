@@ -1,6 +1,6 @@
 import type { HouseholdRequest, MediaKind, SettingsTab } from './types/glassarr';
 import { calendarEvents, issueItem, kinds, mediaItems, mergePages, releaseItems, requestItem, transferQueue, rows, text, validId, video, wantedItems, type Row } from './hub.ts';
-import { pageRows, type Route } from './navigation.ts';
+import { calendarMonth, pageRows, type Route } from './navigation.ts';
 
 export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:string; body:Row; method?:'POST'|'DELETE'}): Promise<Row> {
   const response = await fetch(`/api/${path}`, {
@@ -106,10 +106,8 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     }
     return {items,hasMore:last.hasMore === true,total:last.total};
   }
-  const now=new Date();
-  const month=String(now.getMonth()+1).padStart(2,'0');
-  const monthStart=now.getFullYear()+'-'+month+'-01';
-  const days=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
+  const month=calendarMonth(route.month);
+  const scope=route.household && allowed(user,'requests.view') ? '&scope=all' : '';
   const empty = {items:[] as Row[],hasMore:false,total:undefined};
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail] = await Promise.all([
     ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
@@ -118,7 +116,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',depth),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',depth),empty) : empty,
-    view === 'calendar' ? section('Calendar',get(`calendar?start=${monthStart}&days=${days}`),{}) : {},
+    view === 'calendar' ? section('Calendar',pages(`calendar?start=${month.key}-01&days=${month.days}${scope}`,depth),empty) : empty,
     [] as Row[],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
   ]);
@@ -126,7 +124,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const requests = requestPage.items.filter(r => video(r) && validId(r.id) && enabled.includes(r.kind)).map(r=>requestItem(r,allowed(user,'requests.approve')));
   const issues = issuesPage.items.filter(r => enabled.includes(r.kind) && validId(r.id)).map(issueItem);
   const wanted = [...wantedItems(missing.items,'missing'),...wantedItems(cutoff.items,'cutoff')].filter(i=>enabled.includes(i.kind));
-  let hasMore = ({library:library.hasMore,watchlist:watchedPage.hasMore,requests:requestPage.hasMore,releases:requestPage.hasMore,
+  let hasMore = ({calendar:calendar.hasMore,library:library.hasMore,watchlist:watchedPage.hasMore,requests:requestPage.hasMore,releases:requestPage.hasMore,
     issues:issuesPage.hasMore,wanted:missing.hasMore || cutoff.hasMore} as Partial<Record<Route['view'],boolean>>)[view] ?? false;
   let items = view === 'watchlist' ? watchedPage.items.map(r=>({...r,watchlisted:true})) : library.items;
   if (view === 'discover') {
@@ -148,6 +146,6 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const {releases,searchJobs} = user.admin && ['detail','releases'].includes(view) ? await section('Releases',
     releaseResults(candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
   return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
-    transfers:transferQueue(requests), calendar:calendarEvents(rows((calendar as Row).items)).filter(e=>enabled.includes(e.kind)),
+    transfers:transferQueue(requests), calendar:calendarEvents(calendar.items.sort((a,b)=>text(a.date).localeCompare(text(b.date)))).filter(e=>enabled.includes(e.kind)),
     libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};
 }

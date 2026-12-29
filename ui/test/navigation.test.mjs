@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readRoute, routePath, pageRows } from '../src/navigation.ts';
+import { calendarMonth, readRoute, routePath, pageRows } from '../src/navigation.ts';
 
 const route = path => readRoute(new URL(path, 'http://localhost'));
 test('page links, settings, search and detail survive browser history and reload', () => {
@@ -31,4 +31,16 @@ test('request search retains the request page and type filter', () => {
   const route = readRoute(new URL('https://video.test/requests?q=Bob%E2%80%99s+Burgers&kind=tv'));
   assert.equal(route.requestTitle, 'Bob’s Burgers');
   assert.equal(routePath(route), '/requests?q=Bob%E2%80%99s+Burgers&kind=tv');
+});
+
+test('calendar keeps month and scope across navigation and ignores malformed dates', () => {
+  const url=new URL('https://video.test/calendar?month=2028-02&scope=all');
+  assert.equal(routePath(readRoute(url)),url.pathname+url.search);
+  for(const month of ['2027-00','2027-13','9999-12','bad']){
+    url.searchParams.set('month',month);
+    assert.equal(readRoute(url).month,undefined);
+  }
+  assert.equal(calendarMonth('2028-02').days,29);
+  assert.equal(calendarMonth('2027-12',1).key,'2028-01');
+  assert.equal(calendarMonth('2028-01',-1).key,'2027-12');
 });

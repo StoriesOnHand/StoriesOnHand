@@ -373,6 +373,9 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
 
         {activeView === 'calendar' && (
           <CalendarView
+            month={route.month}
+            household={allowed(user,'requests.view') ? !!route.household : undefined}
+            onChange={(month,household)=>navigate({...route,month,household})}
             events={state.calendar}
             onSelectMedia={handleSelectMedia}
             onOpenReleases={() => handleNavigate('releases')}
@@ -420,7 +423,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
             onSelectTab={settingsTab=>handleNavigate('settings',{settingsTab})} />
         )}
         {data.hasMore && <div className="flex justify-center py-6">
-          <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : 'Load more'}</button>
+          <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : activeView==='calendar' ? 'Check more tracked titles' : 'Load more'}</button>
         </div>}
         </>}
         {source && <div className="fixed inset-0 z-[100] bg-black/60 grid place-items-center p-4">
