@@ -16,14 +16,14 @@ class VideoHub(unittest.TestCase):
         client = create_site().test_client()
         self.assertEqual(client.get('/').data.count(b'/site-assets/stories-mark.png'), 1)
         square = (static/'stories-icon.png').read_bytes()
-        self.assertIn(b'/brand-assets/stories-icon.png?v=',client.get('/').data)
-        for path in ('/apple-touch-icon.png','/apple-touch-icon-precomposed.png','/assets/hub/hub-mark.svg'):
+        self.assertIn(b'/soh-39f99e6c.png',client.get('/').data)
+        for path in ('/site-assets/spark.svg','/hub-mark.svg?v=sparkle','/soh-39f99e6c.png','/apple-touch-icon.png','/apple-touch-icon-precomposed.png','/assets/hub/hub-mark.svg'):
             with client.get(path) as icon:
                 self.assertEqual(icon.data,square)
         self.assertEqual(client.get('/favicon.ico').data[22:],square)
         with client.get('/site-assets/stories-mark.png') as logo:
             self.assertEqual(logo.data, (static/'stories-mark.png').read_bytes())
-        self.assertIn('/assets/stories-icon.png?v=', (static/'hub/index.html').read_text(encoding='utf8'))
+        self.assertIn('/soh-39f99e6c.png', (static/'hub/index.html').read_text(encoding='utf8'))
 
     def test_authenticated_routes(self):
         from unittest.mock import patch
@@ -53,12 +53,13 @@ class VideoHub(unittest.TestCase):
                 mark = b'/assets/stories-mark.png'
                 if video_only:
                     self.assertIn(mark, login_page)
-                    self.assertIn(b'/assets/stories-icon.png?v=',login_page)
+                    self.assertIn(b'/soh-39f99e6c.png',login_page)
                     self.assertEqual(get(mark.decode()).mimetype, 'image/png')
                 self.assertNotIn(b'/assets/hub/', login_page.replace(mark, b''))
             check_login()
             square = get('/assets/stories-icon.png').data
-            self.assertEqual(get('/assets/hub/hub-mark.svg').data, square)
+            for legacy in ('/hub-mark.svg?v=sparkle','/assets/hub/hub-mark.svg','/soh-39f99e6c.png'):
+                self.assertEqual(get(legacy).data, square)
             self.assertEqual(get('/apple-touch-icon.png').data, square)
             self.assertEqual(get('/favicon.ico').data[22:], square)
             wordmark = get('/assets/stories-wordmark.png')
