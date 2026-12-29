@@ -30,6 +30,12 @@ class VideoHub(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, path)
                 return response
             self.assertNotIn(b'/assets/hub/', get('/').data)
+            wordmark = get('/assets/stories-wordmark.png')
+            self.assertEqual(wordmark.mimetype, 'image/png')
+            self.assertTrue(wordmark.data.startswith(b'\x89PNG'))
+            if video_only:
+                with client.get('/assets/brand.css', base_url=origin) as unrelated:
+                    self.assertEqual(unrelated.status_code, 404)
             csrf = get('/api/session').json['csrf']
             login = client.post('/api/login', base_url=origin, json=dict(username='fixture', password=password),
                                 headers={'Origin': origin, 'X-CSRF-Token': csrf})
