@@ -127,6 +127,7 @@ export interface HouseholdRequest {
   canRemove: boolean;
   retryDetails?: {unit:string;reason:string;retryAt:number}[];
   canStart: boolean;
+  canPick?: boolean;
   canRetryImport: boolean;
   statusText: string;
   nextCheck?: string;

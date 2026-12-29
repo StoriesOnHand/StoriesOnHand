@@ -41,7 +41,37 @@ def mark(db, job, action):
                (key(job, action), str(time.time())))
 
 
-def reserve(db, job, item, action):
+def manual_target(db, job, item, actor):
+    admin = db.execute('SELECT 1 FROM gather_user WHERE id=? AND is_admin=1 AND disabled=0 AND merged_into IS NULL',
+                       (actor,)).fetchone()
+    if not admin or item['kind'] not in ('movie','tv','anime'):
+        raise ServiceError('Only a video administrator can override the retry timer.')
+    if job['state'] not in ('waiting','manual','queued','retrying','blocked','failed') or job['client_id']:
+        raise ServiceError('Check the current transfer before choosing another copy.')
+    unit = json.loads(job['unit'])
+    if unit.get('_submissionReviewHold') or unit.get('_retryImport') or unit.get('_upgrade'):
+        raise ServiceError('Review the previous submission or retry its import first.')
+    if item['kind'] != 'movie' and job['unit_key'] == 'title':
+        raise ServiceError('Choose a specific episode first.')
+    # A season pack and its child episodes are distinct jobs but cover the same files.
+    def keys(key, value):
+        if '_pack' not in value:
+            return {key}
+        return {'s%02de%02d' % (ep.get('season',value.get('season')),ep['episode']) for ep in value['_pack']}
+    wanted = keys(job['unit_key'], unit)
+    for other_key, other_unit in db.execute('''SELECT unit_key,unit FROM acquisition_job j
+            WHERE catalog_id=? AND id<>? AND detached=0 AND language_key=? AND scope_key=?
+              AND (state IN ('submitting','uncertain','downloading','importing','available') OR
+                   EXISTS(SELECT 1 FROM release_selection s WHERE s.job_id=j.id))''',
+            (job['catalog_id'],job['id'],job['language_key'],job['scope_key'])):
+        if wanted & keys(other_key, json.loads(other_unit)):
+            raise ServiceError('Another copy is already selected, active or in the library.')
+    reason = waiting(db, item, unit)
+    if reason:
+        raise ServiceError(reason)
+
+
+def reserve(db, job, item, action, *, override=False):
     """Caller holds an immediate transaction until the attempt is persisted."""
     reason = waiting(db, item, json.loads(job['unit']))
     if reason:
@@ -49,16 +79,20 @@ def reserve(db, job, item, action):
     last = db.execute("SELECT max(cast(value as real)) FROM engine_setting WHERE key IN (?,?)",
                       (key(job, action), key(job, 'failure'))).fetchone()[0]
     delay = minutes(db)
-    if last is not None and time.time() < last + delay * 60:
+    if not override and last is not None and time.time() < last + delay * 60:
         raise ServiceError(f'This request is cooling down. Attempts are spaced at least {delay} minutes apart.')
     mark(db, job, action)
 
 
-def search(engine, db, job, item):
+def search(engine, db, job, item, *, actor=None):
     if engine.config.get('_video_only'):
         with db:
             db.execute('BEGIN IMMEDIATE')
-            reserve(db, job, item, 'search')
+            if actor is not None:
+                manual_target(db, job, item, actor)
+                if not engine.current_job(db, job, states=(job['state'],)):
+                    raise ValueError('Refresh the request before searching.')
+            reserve(db, job, item, 'search', override=actor is not None)
 
 
 def retry_details(db, request_id):

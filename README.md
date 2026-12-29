@@ -1,61 +1,66 @@
-# Stories on Hand — Python + React
+<div align="center">
+  <img src="storiesonhand_web/site/spark.svg" width="52" alt="">
+  <h1>Stories on Hand</h1>
+  <p><strong>Discover movies, TV and anime. Request a title. Follow it all the way to your library.</strong></p>
+  <p><a href="https://storiesonhand.com">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
+  <a href="https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml"><img alt="Build checks" src="https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="AGPL 3.0 only" src="https://img.shields.io/badge/license-AGPL--3.0-86cfff"></a>
+  <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Docker-amd64%20%C2%B7%20arm64-95e3c4">
+</div>
 
-**Source only.** Image and release publication is on hold pending review of
-codec redistribution, corresponding sources, notices and security advisories.
-The publisher is parked outside `.github/workflows`; reactivation requires a
-separate reviewed change. No preview image is authorized by this merge.
+[![Discover on desktop with a featured movie, watchlist and library shelf](storiesonhand_web/site/discover.jpg)](storiesonhand_web/site/discover.jpg)
 
-This preview restores the Python server and signed-in video hub from
-`python-ui` revision `1a510c236e906f391c308eda2c6d664617278cc9`, based on
-`a2f7ab1687a779748fa60a226196eaaba6d3fb3b`. The previous Rust implementation
-remains in Git at `a0d2054d75d223b969edcc9bac31fb3203f6bac2`.
-The hub is for movies, television and anime. Historical reading records are
-not deleted. Earlier installation guides describe older releases.
+Stories on Hand is a self-hosted video manager for households. Pick a title from the couch, see what’s available and follow each episode through search, download and import. Your media stays on your server.
 
-**Not an in-place upgrade.** Never mount a Rust database in the Python app,
-reuse its volumes or initialize a fresh store in place of an existing account.
-See [the state boundary](docs/STATE.md). A source merge or numbered preview
-is not permission to migrate or switch a running service.
+## From watchlist to movie night
 
-## Isolated evaluation
+| Browse | Choose | Track |
+| :--- | :--- | :--- |
+| ![Mobile Discover](storiesonhand_web/site/mobile.jpg) | ![Admin destination and quality options](storiesonhand_web/site/options.jpg) | ![Mobile request queue](storiesonhand_web/site/requests.jpg) |
+| Explore regional shelves or check the release calendar. | Keep automatic routing, choose HD or 4K, or pick a release as an admin. | Find a waiting episode, check a transfer or retry an import. |
 
-Use an empty directory and unique Compose project for new synthetic testing
-only. Once a numbered preview has been published, verify the matching release
-revision and pin the image by its `ghcr.io/storiesonhand/storiesonhand@sha256:…`
-index digest. Do not use `latest`. The starter binds to loopback, has no media
-mounts and uses private volumes. The host-folder example has a separate
-networkless initializer; keep downloads read-only and library writes disabled.
+*Screenshots show the React app with sample data.*
+
+### What runs where
+
+- **Stories on Hand** handles household requests, approvals, release dates, built-in indexers, quality profiles, folder routing and import tracking.
+- **SABnzbd or qBittorrent** handles transfers. Usenet imports can start on completion. On a shared filesystem, torrents can appear in the library by hard link while the original seeds.
+- **Your media server** handles playback. Keep the same media paths mapped in Plex, Jellyfin or Emby.
+
+## Quick start
+
+> [!IMPORTANT]
+> **Already installed?** Use the [Python upgrade guide](docs/PYTHON_UPGRADE.md) before changing images. Keep the old volumes intact. Rust databases require [separate migration review](docs/STATE.md).
+
+For a **fresh install**, save [compose.starter.yaml](compose.starter.yaml) in an empty directory on a machine with Docker Compose. The starter uses private volumes and listens on the local machine.
 
 ```sh
-docker compose -p soh-python-preview -f compose.starter.yaml up -d
-docker compose -p soh-python-preview -f compose.starter.yaml exec -T storiesonhand cat /data/setup-code.txt
+docker compose -f compose.starter.yaml up -d
+docker compose -f compose.starter.yaml exec -T storiesonhand cat /data/setup-code.txt
 ```
 
-Enter the private setup code at http://localhost:18187. Use HTTPS for remote
-access. Acquisition starts paused. Keep Prowlarr, your download clients and
-media servers separate. TMDB is required for online video discovery.
+Open [localhost:18187](http://localhost:18187), enter the private setup code and create your administrator. Verify your download client and library paths before enabling downloads. Use an HTTPS reverse proxy for remote access.
+
+**Container** · `ghcr.io/storiesonhand/storiesonhand:latest`
+
+[Host folder Compose](compose.yaml) · [Help](https://storiesonhand.com/help) · [Database and rollback](docs/STATE.md)
+
+### When a request stalls
+
+Open **Requests → Waiting** for release dates and retry times. Admins can use **Choose release** to review a specific episode. **Force download** overrides the retry timer for one selection. Home and air dates still apply. If a submission is uncertain, check the client before trying again.
 
 ## Development
 
-Use Python 3.13, `python -m pip install -r requirements-server.txt`, FFmpeg,
-Tesseract with English language data and Node 24. For a source build, use Node 24 and run `npm ci --ignore-scripts`,
-`npm run lint`, `npm test` and `npm run build` from `ui/` before starting
-Python or running `python -m unittest discover -s tests` at repository root.
-The Dockerfile builds the client automatically. Authentication uses the existing
-session and CSRF checks. Transfers reflect loaded requests, not a separate
-downloader console. Advanced setup remains on the Python administration pages.
+Use Python 3.13, Node 24, FFmpeg and Tesseract with English data.
 
-In **Releases**, request managers can choose an active request or episode and
-select **Search indexers**. Search requires Prowlarr, which still manages the
-indexers and their credentials. The protocol list shows configured download
-clients, not a live health check. Search alone does not queue a download.
-When acquisition is enabled, confirm a matching release to submit it through
-SABnzbd (Usenet) or qBittorrent (torrent). A pending selection is not a receipt.
-If submission is unconfirmed, select the affected request or episode in
-**Releases** and choose **Check download client**. A unique matching record
-resumes tracking without a new upload. If no match appears, inspect the queue
-and history before confirming absence. This returns the job to manual review;
-select a release again only if you intend to retry.
+```sh
+python -m pip install -r requirements-server.txt
+cd ui
+npm ci --ignore-scripts
+npm run lint && npm test && npm run build
+cd ..
+python -m unittest discover -s tests
+```
 
 Found a bug? [Open an issue](https://github.com/StoriesOnHand/StoriesOnHand/issues).
 Use fictional examples and remove credentials, private addresses and personal
