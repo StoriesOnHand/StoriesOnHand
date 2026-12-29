@@ -1,3 +1,4 @@
+import { ReleasePicker } from './ReleasePicker';
 import React from 'react';
 import { Check, X, Plus, Clock, CheckCircle2, Inbox, Ban } from 'lucide-react';
 import { HouseholdRequest, MediaKind } from '../types/glassarr';
@@ -5,6 +6,8 @@ import { KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface RequestsViewProps {
+  adminCsrf?:string;
+  onRefresh:()=>void;
   query: string;
   status: string;
   onStatus: (value:string)=>void;
@@ -25,7 +28,7 @@ const filters = [
 ];
 
 export const RequestsView: React.FC<RequestsViewProps> = ({
-  requests, query, onSearch, status, onStatus,
+  requests, query, onSearch, status, onStatus, adminCsrf, onRefresh,
   onRemove,
   onStart, onRetryImport,
   onApprove,
@@ -33,8 +36,11 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   onCreateRequest,
   onSelectMedia,
 }) => {
+  const [picker,setPicker]=React.useState<HouseholdRequest>();
+  const canPick=(req:HouseholdRequest)=>adminCsrf && !!req.mediaId && req.canPick;
   return (
     <div className="space-y-6">
+      {picker && adminCsrf && <ReleasePicker req={picker} csrf={adminCsrf} close={()=>{setPicker(undefined);onRefresh()}}/>}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
@@ -134,10 +140,12 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                   {req.retryDetails?.map(d=><div key={d.unit} className="mt-1 text-xs text-on-surface-variant">
                     {d.unit==='TITLE'?'Movie':d.unit} · {d.reason} · Next attempt after {new Date(d.retryAt*1000).toLocaleString()}
                   </div>)}
-                  {(req.canStart || req.canRemove || req.canRetryImport) && (
+                  {(canPick(req) || req.canStart || req.canRemove || req.canRetryImport) && (
                     <div className="flex flex-wrap gap-2 pt-2 text-xs font-medium">
                       {req.canStart && req.mediaId && <button type="button" className="rounded-xl bg-primary text-on-primary px-4 py-2.5 font-bold"
                         onClick={()=>req.mediaId&&onStart(req.id,req.createdAt,req.mediaId)}>Start request</button>}
+                      {canPick(req) && <button type="button" className="rounded-xl bg-primary/15 text-primary px-4 py-2.5 font-semibold"
+                        onClick={()=>setPicker(req)}>Choose release</button>}
                       {req.canRetryImport && (
                         <button type="button" className="rounded-xl bg-primary/15 text-primary px-3 py-2"
                           onClick={() => onRetryImport(req.id, req.createdAt)}>Retry import</button>

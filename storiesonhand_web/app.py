@@ -1756,6 +1756,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if approval_state(db(),identity)!='approved':
                 raise PermissionError('Only approved requests can start.')
             body=request.get_json(silent=True) or {}
+            if not isinstance(body,dict):raise ValueError('Invalid request mode.')
             if 'savedAt' in body and (body['savedAt']!=row['created_at'] or body.get('catalogId')!=row['catalog_id']
                     or request_summary(identity,json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0]))['state']!='saved'):
                 return jsonify(message='This request changed. Refresh before starting it.'),409
@@ -1763,6 +1764,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             count=engine.retry_import(db(),identity,actor_id=account().id)
             return jsonify(ok=True,message=f'{count} completed download(s) queued for validation and import. No new download was started.')
         item=json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
+        if video_only and body.get('manual') is True:
+            if not account().is_admin:raise PermissionError()
+            if 'savedAt' not in body:raise ValueError('Refresh the saved request first.')
+            engine.remember_start_mode(db(),identity,True,pending=False)
+            engine.enqueue(identity,dict(item,catalogId=row['catalog_id']),manual=True)
+            return jsonify(ok=True,message='Manual search enabled. Choose a release to start.')
         engine.remember_start_mode(db(),identity,False,pending=False)
         engine.enqueue(identity,dict(item,catalogId=row['catalog_id']),manual=False)
         with db():
@@ -1823,7 +1830,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         job=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
         if not job:raise ValueError('Choose an active request job.')
         catalog_item(job['catalog_id'])
-        result=engine.search(identity)
+        body=request.get_json(silent=True) or {}
+        if not isinstance(body,dict):raise ValueError('Invalid search mode.')
+        force = body.get('force', False)
+        if type(force) is not bool:raise ValueError('Invalid search mode.')
+        if force and (not video_only or not account().is_admin):raise PermissionError()
+        result=engine.search(identity,actor=account().id) if force else engine.search(identity)
         # Provider I/O may outlive a permission change or request cancellation.
         if not privilege(db(),account(),'requests.manage'):raise PermissionError()
         current=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
@@ -1844,7 +1856,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if type(release) is not int:raise ValueError('Choose a release from these search results.')
         replace=request.json.get('replace',False)
         if type(replace) is not bool:raise ValueError('Confirm whether to replace the active download.')
-        try:engine.select(identity,release,replace=replace)
+        force=request.json.get('force',False)
+        if type(force) is not bool:raise ValueError('Invalid selection mode.')
+        if force and (not video_only or not account().is_admin):raise PermissionError()
+        try:
+            if force:engine.select(identity,release,replace=replace,actor=account().id)
+            else:engine.select(identity,release,replace=replace)
         except ValueError as error:
             if str(error).startswith('Confirm that you want'):
                 return jsonify(message='A download is already running. Confirm the switch before continuing.',needsConfirmation=True),409

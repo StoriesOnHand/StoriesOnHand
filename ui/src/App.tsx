@@ -346,6 +346,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
+            adminCsrf={user.admin ? session.csrf : undefined} onRefresh={refresh}
             query={route.requestTitle || ''}
             status={route.requestStatus || 'all'}
             onStatus={value=>navigate({...route, requestStatus:value==='all'?undefined:value})}

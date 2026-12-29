@@ -909,7 +909,7 @@ class Engine:
         if not target.is_relative_to(root):raise ServiceError('Existing library path is invalid.')
         return target
 
-    def search(self,job_id):
+    def search(self,job_id,*,actor=None):
         with closing(self.connection()) as db:
             job=db.execute('SELECT * FROM acquisition_job WHERE id=? AND detached=0',(job_id,)).fetchone()
             if not job:raise ValueError('Request is no longer active.')
@@ -919,7 +919,7 @@ class Engine:
             item=self.ensure_runtime(db,job,self.with_profile(db,self.item(db,job)))
             job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
             self.reassess(db,job,item)
-            video_guard.search(self,db,job,item)
+            video_guard.search(self,db,job,item,actor=actor)
             releases,responded=self.services.search(item,json.loads(job['unit']),broaden=True)
             Jobs(db).releases(job_id,releases)
             choices=Jobs(db).choices(job_id)
@@ -987,7 +987,13 @@ class Engine:
                     hold(jobs,job['id'],delay+'. Stories on Hand checks again automatically.','age',due)
                     return
             if self.config.get('_video_only'):
-                video_guard.reserve(db,live,self.item(db,live),'submit')
+                force = db.execute('SELECT actor_id,fingerprint FROM video_force_selection WHERE job_id=? AND release_id=?',
+                                   (job['id'],release_id)).fetchone() if manual and pending else None
+                if force:
+                    video_guard.manual_target(db,live,self.item(db,live),force[0])
+                    if release_management.fingerprint(release)!=force[1]:
+                        raise JobChanged('This release changed. Select it again.')
+                video_guard.reserve(db,live,self.item(db,live),'submit',override=bool(force))
             if release_management.blocked_release(db,job['id'],release_id):raise JobChanged('This release was blocked before submission.')
             fresh_release=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job['id'])).fetchone()
             if not fresh_release or fresh_release[1] or fresh_release[0]!=row[0]:raise JobChanged('The release changed. Search again before submitting.')
@@ -1056,11 +1062,12 @@ class Engine:
                 return {'ok':False,'needsConfirmation':True,'message':'No matching job was found. Check the client queue and history yourself before clearing this submission. Nothing will download automatically.'}
             except Exception:db.rollback();raise
 
-    def select(self,job_id,release_id,replace=False):
+    def select(self,job_id,release_id,replace=False,*,actor=None):
         with closing(self.connection()) as db:
             job=db.execute('SELECT * FROM acquisition_job WHERE id=? AND detached=0',(job_id,)).fetchone()
             if not job:raise ValueError('Request is no longer active.')
-            if not Jobs(db).enabled():raise ValueError('Resume requests before selecting a version.')
+            jobs=Jobs(db)
+            if not jobs.enabled():raise ValueError('Resume requests before selecting a version.')
             release=db.execute('SELECT payload,rejected FROM acquisition_release WHERE id=? AND job_id=?',(release_id,job_id)).fetchone()
             if not release:raise ValueError('Search again before choosing a version.')
             if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release is blocked. Choose a different copy.')
@@ -1083,7 +1090,18 @@ class Engine:
                 pending=db.execute('SELECT release_id,replace_active FROM release_selection WHERE job_id=?',(job_id,)).fetchone()
                 if pending and tuple(pending)!=(release_id,int(replace)):
                     raise ValueError('Another selection is pending. Refresh before choosing a version.')
+                if actor is not None:
+                    if pending or replace or not self.config.get('_video_only'):
+                        raise ValueError('Refresh the current selection before forcing a download.')
+                    video_guard.manual_target(db,job,self.item(db,job),actor)
+                    if release_management.fingerprint(data) in jobs.previous_failures(job_id):
+                        raise ValueError('This copy previously failed. Choose another release.')
+                    if data.get('protocol') not in self.services.download_protocols():
+                        raise ValueError('Configure the matching download client first.')
                 if not pending:db.execute('INSERT INTO release_selection VALUES(?,?,?)',(job_id,release_id,int(replace)))
+                if actor is not None:
+                    db.execute('INSERT INTO video_force_selection VALUES(?,?,?,?)',
+                               (job_id,release_id,actor,release_management.fingerprint(data)))
         self.wake.set()
 
     def perform_selection(self,db,job,release_id,replace):
