@@ -22,3 +22,10 @@ test('a household request is not my request', async () => {
   assert.equal(cardState({...row,requestedByYou:true}),'requested');
   assert.equal(cardState({...row,inLibrary:true}),'available');
 });
+
+test('distinguishes request availability from library playback',async()=>{
+  const {cardLabel}=await import('../src/status.ts');
+  assert.equal(cardLabel.requestable,'Available on request');
+  assert.equal(cardLabel.available,'In Library');
+  assert.equal(cardLabel.requested,'Requested');
+});

@@ -710,12 +710,12 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
       : null;
 
   const statusPill = () => (
-    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-medium backdrop-blur-md ${
+    <span className={`min-w-0 whitespace-normal leading-tight px-2 py-0.5 rounded-md border text-[10px] font-mono font-medium backdrop-blur-md ${
       item.cardState === 'available' ? 'bg-success/20 border-success/35 text-success'
       : item.cardState === 'requested' ? 'bg-primary/25 border-primary/40 text-primary'
       : item.cardState === 'partial' ? 'bg-tertiary/25 border-tertiary/40 text-tertiary'
       : 'bg-surface-container-highest/80 border-white/15 text-on-surface-variant'
-    }`}>{item.cardState === 'requestable' ? (item.canRequest ? 'Requestable' : 'Not in Library') : cardLabel[item.cardState]}</span>
+    }`}>{item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState]}</span>
   );
 
   return (

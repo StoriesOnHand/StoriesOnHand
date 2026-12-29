@@ -141,7 +141,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
               <span className="text-xs text-on-surface-variant">{item.releaseNote || item.qualityLabel}</span>
               {item.canRequest ? (
                 <button type="button" onClick={() => onRequest(item.id)} className="bg-primary text-on-primary rounded-xl px-4 py-2 min-h-11 text-sm font-semibold">Request</button>
-              ) : <span className="rounded-lg border border-primary/35 bg-primary/15 px-2.5 py-1 text-xs text-primary" role="status">{item.cardState === 'requestable' ? 'Not in Library' : cardLabel[item.cardState]}</span>}
+              ) : <span className="rounded-lg border border-primary/35 bg-primary/15 px-2.5 py-1 text-xs text-primary" role="status">{(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}</span>}
             </div>
 
             {/* Technical Specs Strip */}
@@ -154,7 +154,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
                 value={
                   item.unitsTotal !== undefined
                     ? `${item.unitsHave ?? 0}/${item.unitsTotal} ${item.unitLabel ?? 'Ep'}`
-                    : cardLabel[item.cardState]
+                    : (item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])
                 }
               />
             </div>

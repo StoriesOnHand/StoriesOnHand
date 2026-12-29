@@ -243,7 +243,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           : 'bg-black/50 border-white/15 text-on-surface-variant'
                       }`}
                     >
-                      {cardLabel[item.cardState]}
+                      {(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}
                     </span>
 
                     <button
