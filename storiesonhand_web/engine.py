@@ -415,11 +415,11 @@ class Engine:
         pending=db.execute('''SELECT r.id,r.owner_id,r.catalog_id,c.metadata,coalesce(m.manual,0) AS manual
             FROM request r JOIN request_state s ON s.request_id=r.id JOIN catalog c ON c.id=r.catalog_id
             LEFT JOIN saved_request_start m ON m.request_id=r.id
-            WHERE s.state='saved' AND s.origin='gather-test' AND r.id>? AND r.id>=coalesce((select cast(value as integer) from engine_setting where key='video-first-id'),0) AND c.kind IN ('movie','tv','anime')
+            WHERE s.state='saved' AND s.origin='gather-test' AND r.id>? AND r.id>=coalesce((select cast(value as integer) from engine_setting where key='video-first-id'),0) AND (?=0 OR c.kind IN ('movie','tv','anime'))
             AND (m.request_id IS NULL OR m.pending=1)
             AND NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved')
             AND NOT EXISTS(SELECT 1 FROM job_subscription j WHERE j.request_id=r.id)
-            ORDER BY r.id LIMIT 20''',(self.saved_request_cursor,)).fetchall()
+            ORDER BY r.id LIMIT 20''',(self.saved_request_cursor,int(bool(self.config.get('_video_only'))))).fetchall()
         if not pending:self.saved_request_cursor=0;return 0
         from .library_removal import retired
         policies=ContentPolicies(db);started=0;deadline=time.monotonic()+.25

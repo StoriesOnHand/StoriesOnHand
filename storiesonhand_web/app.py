@@ -90,6 +90,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             engine_cfg=config['engine']
             if 'library_write_roots' in engine_cfg:
                 engine_cfg['library_write_roots']=[x for x in engine_cfg['library_write_roots'] if x!='/library/reading']
+        config['_video_only']=True
+        config.pop('indexer_connector',None)
         config['illustrated_sources']={}
         config['native_reading_sources']=[]
         config['hardcover_key']=''
@@ -151,10 +153,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     with closing(sqlite3.connect(database)) as settings_db:
         seed=settings_db.execute("SELECT value FROM engine_setting WHERE key='video-seed-minutes'").fetchone()
         if seed:config['_seed_minutes']=json.loads(seed[0])
+        hold=settings_db.execute("SELECT value FROM engine_setting WHERE key='torrent-hold-minutes'").fetchone()
+        config['_torrent_hold']=int(hold[0]) if hold else 0
     with closing(sqlite3.connect(database)) as check:
         if config.get('disable_background') and Jobs(check).enabled() and check.execute("SELECT 1 FROM engine_setting WHERE key='new-video-only'").fetchone():
             config['_video_worker']=True
-    engine.start()
     directory=UserDirectory(config)
     directory.start()
     if not video_only:
@@ -1702,7 +1705,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         selected=request.args.get('jobId',type=int) or (rows[0]['id'] if rows else None)
         if selected is not None and selected not in [r['id'] for r in rows]:return jsonify(message='Unknown episode or request.'),404
         from storiesonhand_core.reading_identity import EditionRequests
-        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=bool(config.get('indexer_connector')),
+        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=any(x['enabled'] for x in config['_direct']) if video_only else bool(config.get('indexer_connector')),
                        acquisitionEnabled=downloads_enabled(),protocols=engine.services.download_protocols(),
                        items=jobs.choices(selected) if selected else [],preparing=not rows and kind in ('tv','anime'),downloadPreference=jobs.preference(),kind=kind)
     if not video_only:
@@ -1828,7 +1831,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
                        serviceLinks=service_links(),
                        catalogs={'movies': bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
-                       searchConnector={'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
+                       searchConnector={'name':'Built-in indexers','configured':any(x['enabled'] for x in config['_direct'])} if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
                        releaseFeedEnabled=Jobs(db()).feed_enabled(),
@@ -1958,7 +1961,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         enabled=request.json.get('enabled')
         if type(enabled) is not bool:raise ValueError('Choose pause or resume.')
         if enabled and not config.get('engine',{}).get('configured'):raise ValueError('Connections must be configured first.')
-        if enabled and config.get('disable_background') and not config.get('_video_worker'):
+        if video_only and enabled and config.get('disable_background') and not config.get('_video_worker'):
             if request.json.get('futureOnly') is not True:
                 raise ValueError('Confirm activation for new requests only.')
             if db().execute("SELECT 1 FROM acquisition_job WHERE detached=0 LIMIT 1").fetchone():
@@ -2648,8 +2651,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     if not video_only:
         from .help_pages import register as register_help
         register_help(app)
-    from .video_indexers import register as register_indexers
-    if video_only:register_indexers(app,config,administrator)
+    if video_only:
+        from .video_indexers import register as register_indexers
+        register_indexers(app,config,administrator)
+    engine.start()
     boot_time=time.monotonic()
     @app.get('/api/admin/video-system')
     @administrator
@@ -2658,7 +2663,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return jsonify(version=os.getenv('STORIESONHAND_VERSION'),revision=os.getenv('STORIESONHAND_REVISION'),
                        minutes=int((time.monotonic()-boot_time)/60),jobs=db().execute('SELECT count(*) FROM acquisition_job').fetchone()[0],
                        journal=db().execute('PRAGMA journal_mode').fetchone()[0].upper(),freeGB=round(shutil.disk_usage(data).free/1e9,1),dbMB=round(database.stat().st_size/1e6,1),
-                       downloads=downloads_enabled(),seedMinutes=config['_seed_minutes'],
+                       downloads=downloads_enabled(),holdMinutes=config['_torrent_hold'],seedMinutes=config['_seed_minutes'],
                        requests=db().execute('SELECT count(*) FROM request').fetchone()[0],
                        members=db().execute('SELECT count(*) FROM gather_user WHERE merged_into IS NULL').fetchone()[0],
                        direct=sum(x['enabled'] for x in config['_direct']),
@@ -2666,6 +2671,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/admin/video-system')
     @administrator
     def save_seeding():
+        if set(request.json)=={'holdMinutes'}:
+            value=request.json['holdMinutes']
+            if type(value)!=int or not 0<=value<=525600:
+                raise ValueError('Choose a hold between zero and 525600 minutes.')
+            with db():db().execute("INSERT OR REPLACE INTO engine_setting(key,value) VALUES('torrent-hold-minutes',?)",(str(value),))
+            config['_torrent_hold']=value
+            return jsonify(ok=True,message='Torrent library delay saved. Seeding settings are unchanged.')
         value=request.json.get('seedMinutes')
         if set(request.json)!={'seedMinutes'} or value is not None and (type(value)!=int or not 1<=value<=525600):
             raise ValueError('Enter 1 to 525600 minutes or use the client default.')

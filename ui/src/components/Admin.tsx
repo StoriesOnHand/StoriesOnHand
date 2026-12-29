@@ -32,6 +32,7 @@ export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
 }
 function Connections({data,act,busy,reload}:Props){
  const [selected,pick]=useState(''),[query,filter]=useState('');
+ const [scope,group]=useState('All');
  const items:Row[]=data.items, current=items.find(i=>i.id===selected)??items[0];
  const [secret,change]=useState(''),[fields,edit]=useState<Row>({});
  function select(i:Row){pick(i.id);change('');edit({})}
@@ -41,11 +42,13 @@ function Connections({data,act,busy,reload}:Props){
  }
  return <div className="split"><aside><h2>Connections</h2><p>{items.filter(i=>i.configured).length} of {items.length} configured</p>
  <input aria-label="Filter services" placeholder="Find a service" value={query} onChange={e=>filter(e.target.value)}/>
- <div className="picker">{items.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())).map(i=><button key={i.id} aria-pressed={i===current} onClick={()=>select(i)}><PlugZap size={17}/>{i.name}<small>{i.configured?'Saved':'Set up'}</small></button>)}</div></aside>
- <article><small>{current.group}</small><h2>{current.name}</h2>
+ <div className="actions">{['All','Saved','Set up'].map(s=><button key={s} aria-pressed={scope===s} onClick={()=>group(s)}>{s}</button>)}</div>
+ <div className="picker">{items.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())&&(scope==='All'||(scope==='Saved')===!!x.configured)).sort((a,b)=>Number(b.configured)-Number(a.configured)||a.group?.localeCompare(b.group)).map(i=><button key={i.id} aria-pressed={i===current} onClick={()=>select(i)}><PlugZap size={17}/>{i.name}<small>{i.configured?'Saved':'Set up'}</small></button>)}</div></aside>
+ <article><small>{current.group} · {current.configured?'Configured':'Setup'}</small><h2>{current.name}</h2>
+ <p>{current.group==='Downloads'?'Map the folder your client sees to the same folder inside Stories on Hand.':'Test the service before saving. Your current settings stay active until verification succeeds.'}</p>
  <form key={current.id} onSubmit={e=>{e.preventDefault();void send(true)}} autoComplete="off">
  <fieldset disabled={busy}>
- {Object.keys(current.fields).map(k=><label key={k}>{labels[k]||k}<input value={fields[k]??current.fields[k]??''} readOnly={k==='url'&&['tmdb','opensubtitles','subdl'].includes(current.id)} onChange={e=>edit({...fields,[k]:e.target.value})}/></label>)}
+ {Object.keys(current.fields).sort((a,b)=>Number(b==='url')-Number(a==='url')).map(k=><label key={k}>{labels[k]||k}<input value={fields[k]??current.fields[k]??''} readOnly={k==='url'&&['tmdb','opensubtitles','subdl'].includes(current.id)} onChange={e=>edit({...fields,[k]:e.target.value})}/></label>)}
  {current.credentialField&&<label>{current.credentialField==='password'?'Password':'API key or token'}<input type="password" autoComplete="new-password" value={secret} onChange={e=>change(e.target.value)} placeholder={current.credentialConfigured?'Saved · leave blank to keep':'Enter credential'}/></label>}
  {current.id==='sabnzbd'&&<p>Saving creates the gather category if missing.</p>}
  <div className="actions"><button type="button" onClick={()=>send(false)}>Test connection</button><button className="primary">{busy?'Checking…':'Verify & save'}</button></div>
@@ -80,6 +83,7 @@ function Member({current:c,user,act,busy,reload}:Omit<Props,'data'>&{current:Row
  </fieldset></article>
 }
 function Quality({data,act,busy,reload}:Props){
+ const [scoreQuery,find]=useState(''),[changed,only]=useState(false);
  const [kind,choose]=useState('movie'),[query,filter]=useState(''),[selected,pick]=useState<Row>(),[review,show]=useState<Row>(),[max,limit]=useState(''),[scores,score]=useState<Row>({}),[dirty,mark]=useState(false);
  const profiles:Row[]=data.profiles.filter((x:Row)=>x.mediaTypes.includes(kind));
  const guide:Row[]=data.guides.profiles.filter((x:Row)=>x.application===(kind==='movie'?'radarr':'sonarr')&&x.name.toLowerCase().includes(query.toLowerCase()));
@@ -92,7 +96,8 @@ function Quality({data,act,busy,reload}:Props){
    if(result.digest){show(result);mark(false)}
  }
  return <>
- <h2>Quality profiles</h2><p>Choose a default for new searches. Existing files stay in place.</p>
+ <div className="profile-head"><div><small>Quality studio · TRaSH Guides</small><h2>Quality profiles</h2></div><span>{guide.length} presets</span></div>
+ <div className="profile-grid">{profiles.map(p=><button key={p.id} aria-pressed={p.id===active} onClick={()=>setDefault(p.id)}><ShieldCheck size={18}/><strong>{p.name}</strong><small>{p.id===data.defaults[kind]?'Default':p.id===active?'Selected':'Select'}</small></button>)}</div>
  <fieldset disabled={busy}><div className="actions">{video.map((k,i)=>{const Icon=[Clapperboard,Tv,Sparkles][i];return <button key={k} aria-pressed={kind===k} onClick={()=>{choose(k);setDefault(undefined);pick(undefined);show(undefined);filter('')}}><Icon size={16}/>{labels[k]}</button>})}</div>
  <div className="actions"><label className="grow">Default profile<select value={active??''} onChange={e=>setDefault(Number(e.target.value))}><option disabled value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
  <button className="primary" disabled={!active||active===data.defaults[kind]} onClick={async()=>{if((await act('profiles/defaults',{kind,profileId:active})).ok)reload()}}>Set default</button></div></fieldset>
@@ -104,7 +109,10 @@ function Quality({data,act,busy,reload}:Props){
  <div className="chips">{selected.qualities.map((q:string)=><span key={q}>{q}</span>)}</div>
  <p>Upgrade cutoff · {review.cutoff} &nbsp; Minimum score · {review.minFormatScore??0}</p>
  <label>Maximum size (GB)<input type="number" min="0.1" max="500" step=".1" placeholder="Use guide default" value={max} onChange={e=>{limit(e.target.value);mark(true)}}/></label>
- <details><summary>Custom format scores ({review.customFormats.length})</summary><div className="scores">{review.customFormats.map((f:Row)=><label key={f.id}>{f.name}<input type="number" value={scores[f.id]??f.guideScore} onChange={e=>{score({...scores,[f.id]:Number(e.target.value)});mark(true)}}/></label>)}</div></details>
+ <details open><summary>Custom format scores ({review.customFormats.length})</summary>
+ <input aria-label="Find a format" placeholder="Find a format" value={scoreQuery} onChange={e=>find(e.target.value)}/>
+ <div className="actions"><button onClick={()=>only(!changed)} aria-pressed={changed}>Modified only</button><button disabled={!Object.keys(scores).length} onClick={()=>{score({});mark(true)}}>Reset scores</button></div>
+ <div className="scores">{review.customFormats.filter((f:Row)=>f.name.toLowerCase().includes(scoreQuery.toLowerCase())&&(!changed||(scores[f.id]??f.guideScore)!==f.guideScore)).map((f:Row)=><label key={f.id}><span>{f.name}<small>Guide {f.guideScore}</small></span><input type="number" value={scores[f.id]??f.guideScore} onChange={e=>{score({...scores,[f.id]:Number(e.target.value)});mark(true)}}/></label>)}</div></details>
  {review.blockers?.map((b:unknown,i:number)=><p key={i}>{String(b)}</p>)}
  </>}
  <div className="actions"><button onClick={()=>preview(selected)}>Review changes</button>
@@ -120,25 +128,33 @@ function Indexers({data,act,reload,busy}:Props){
    if(r.ok&&action!=='test'){set({type:'newznab'});reload()}
  };
  return <div className="split">
- <aside><h2>Indexers</h2><p>Search directly alongside any configured Prowlarr connection.</p>
- <button onClick={()=>set({type:'newznab'})}>+ Add indexer</button>
+ <aside><h2>Indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
+ <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
+ <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
+ {data.available?.length>0&&<><h3>From this server</h3><p>Import settings once. Disabled sources stay off.</p>{data.available.map((p:Row)=><button key={p.source} disabled={busy} onClick={()=>send('import',{source:p.source})}>Import {p.name} · {p.enabled?'On':'Off'}</button>)}</>}
  <div className="picker">{data.items.map((i:Row)=><button key={i.id} onClick={()=>set(i)} aria-pressed={i.id===row.id}>{i.name}<small>{i.enabled?'On':'Off'}</small></button>)}</div></aside>
  <article><h2>{row.id?'Edit indexer':'Connect an indexer'}</h2>
- <fieldset disabled={busy}><label>Protocol<select value={row.type} onChange={e=>set({...row,type:e.target.value})}><option value="newznab">Newznab · Usenet</option><option value="torznab">Torznab · Torrent</option></select></label>
- {['name','url','credential'].map((k,i)=><label key={k}>{['Display name','HTTPS API endpoint','API key'][i]}<input autoComplete="off" type={i===2?'password':'text'} value={row[k]||''} onChange={e=>set({...row,[k]:e.target.value})} placeholder={i===1?'https://indexer.example/api':i===2&&row.id?'Leave blank to keep saved key':''}/></label>)}
+ <fieldset disabled={busy}>{['newznab','torznab'].includes(row.type)?<label>Protocol<select value={row.type} onChange={e=>set({...row,type:e.target.value})}><option value="newznab">Newznab · Usenet</option><option value="torznab">Torznab · Torrent</option></select></label>:<p>Native tracker · {row.type}</p>}
+ {(row.type==='nyaa'?['name']:['name','url','credential']).map((k,i)=><label key={k}>{['Display name','HTTPS API endpoint',row.type==='newznab'||row.type==='torznab'?'API key':'Access token'][i]}<input readOnly={k==='url'&&!['newznab','torznab'].includes(row.type)} autoComplete="off" type={i===2?'password':'text'} value={row[k]||''} onChange={e=>set({...row,[k]:e.target.value})} placeholder={i===1?'https://indexer.example/api':i===2&&row.id?'Leave blank to keep saved key':''}/></label>)}
  <div className="actions"><button onClick={()=>send('test',row)}>Test</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
  {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
  <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div>
 }
 function System({data,act,reload,busy}:Props){
  const [minutes,set]=useState(data.seedMinutes??'');
+ const [hold,delay]=useState(String(data.holdMinutes??0));
  return <><div className="members">{[['Python',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
  <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
  <fieldset disabled={busy}><div className="actions">
  <button onClick={reload}>Refresh status</button>
  <button onClick={()=>act('users/sync',{})}>Sync household</button>
  <button onClick={async()=>{if(!data.downloads&&!confirm(data.worker?'Resume eligible requests?':'Enable automatic searches and downloads for future requests only? Previously saved requests stay on hold.'))return;if((await act('engine',{enabled:!data.downloads,futureOnly:true})).ok)reload()}}>{data.downloads?'Pause downloads':data.worker?'Resume downloads':'Enable future requests'}</button></div>
- <legend>Torrent seeding</legend><label>Seeding time in minutes<input type="number" min="1" max="525600" placeholder="Use qBittorrent default" value={minutes} onChange={e=>set(e.target.value)}/></label><p>Applies to new torrents. qBittorrent controls what happens when the limit is reached.</p>
+ </fieldset></article><article><small>Storage · qBittorrent</small><h2>After a torrent finishes</h2>
+ <fieldset disabled={busy}><label>Wait before library import (minutes)<input type="number" min="0" max="525600" step="1" value={hold} onChange={e=>delay(e.target.value)}/></label>
+ <div className="actions">{[0,60,360,1440,4320,10080].map((m,i)=><button key={m} aria-pressed={Number(hold)===m} onClick={()=>delay(String(m))}>{['Immediately','1 hour','6 hours','1 day','3 days','1 week'][i]}</button>)}</div>
+ <p>Time starts at completion in qBittorrent. Changes also apply to waiting torrents. The original stays under client control. Usenet is unaffected.</p>
+ <button className="primary" disabled={!hold||Number(hold)===data.holdMinutes} onClick={async()=>{if((await act('video-system',{holdMinutes:Number(hold)})).ok)reload()}}>Save import delay</button></fieldset>
+ <fieldset disabled={busy}><legend>Torrent seeding</legend><label>Seeding time in minutes<input type="number" min="1" max="525600" placeholder="Use qBittorrent default" value={minutes} onChange={e=>set(e.target.value)}/></label><p>Applies to new torrents. qBittorrent controls what happens when the limit is reached.</p>
  <button className="primary" onClick={async()=>{if((await act('video-system',{seedMinutes:minutes===''?null:Number(minutes)})).ok)reload()}}>Save seeding limit</button></fieldset>
  <h2>Database & storage</h2><p>SQLite · {data.journal} · {data.dbMB} MB · {data.freeGB} GB free on the data drive</p>
  <p>Server process up for {data.minutes} min · {data.jobs} jobs · {data.backups.items.length} backups</p>

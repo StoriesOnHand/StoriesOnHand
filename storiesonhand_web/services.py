@@ -597,6 +597,15 @@ class Services:
             return {'state':'blocked','progress':100,'eta_seconds':None,
                     'message':'qBittorrent completed this job without a file location. Check its folders, then retry import.'}
         settling=value==1 and not done
+        hold=self.config.get('_torrent_hold',0)
+        if done and hold:
+            completed=slot.get('completion_on')
+            if type(completed) not in (int,float) or not math.isfinite(completed) or completed<=0:
+                return dict(state='blocked',progress=100,eta_seconds=None,message='Missing torrent completion time. Check qBittorrent before retrying import.')
+            remaining=math.ceil(completed+hold*60-time.time())
+            if remaining>0:
+                return dict(state='downloading',progress=100,eta_seconds=remaining,path=None,
+                            message=f'Torrent complete. Library import in {math.ceil(remaining/60)} min.')
         return {'state':'importing' if done else 'downloading','progress':value*100,
                 'eta_seconds':None if value==1 else download_eta(client,slot),'path':path,
                 'message':'Checking downloaded files' if done else

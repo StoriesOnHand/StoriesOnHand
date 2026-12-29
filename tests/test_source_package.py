@@ -25,7 +25,7 @@ class SourcePackageTests(unittest.TestCase):
                                      (ROOT/relative).read_bytes())
                 self.assertEqual({name for name in names if '/components/' in name},
                                  {'storiesonhand/'+path.relative_to(ROOT).as_posix()
-                                  for path in (ROOT/'ui/src/components').glob('*.tsx')})
+                                  for path in (ROOT/'ui/src/components').glob('*') if path.suffix in ('.tsx','.css')})
                 for relative in ('ui/package-lock.json', 'ui/src/components/AppShell.tsx', 'licenses/Video-Hub.txt'):
                     self.assertEqual(archive.extractfile('storiesonhand/'+relative).read(), (ROOT/relative).read_bytes())
                 self.assertFalse(any('/node_modules/' in name for name in names))

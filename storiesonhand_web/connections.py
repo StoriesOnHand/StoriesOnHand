@@ -37,7 +37,7 @@ CONNECTIONS = {
     'bazarr': ('Bazarr', 'Library apps', None),
 }
 if os.getenv('STORIESONHAND_VIDEO_ONLY')=='1':
-    for service in ('hardcover','suwayomi','kavita','grimmory','audiobookshelf'):
+    for service in ('prowlarr','hardcover','suwayomi','kavita','grimmory','audiobookshelf'):
         CONNECTIONS.pop(service,None)
 
 OVERRIDE_KEYS = ('indexer_connector','download_clients','tmdb_key','hardcover_key','services','media_providers','user_directory','illustrated_sources')
@@ -293,3 +293,4 @@ class ConnectionSettings:
                     os.chmod(temporary,0o600);os.replace(temporary,self.path)
                 finally:temporary.unlink(missing_ok=True)
                 self.overrides=updated;self.config.update(updated)
+                if 'prowlarr' not in CONNECTIONS:self.config.pop('indexer_connector',None)
