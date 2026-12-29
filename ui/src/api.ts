@@ -112,9 +112,9 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const days=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
   const empty = {items:[] as Row[],hasMore:false,total:undefined};
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail] = await Promise.all([
-    ['library', 'detail'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
+    ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
-    ['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view) ? section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
+    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
     ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',depth),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',depth),empty) : empty,

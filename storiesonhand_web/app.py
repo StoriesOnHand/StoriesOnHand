@@ -830,6 +830,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if not 2 <= len(query) <= 150:
             return jsonify(message='Enter at least two characters to search.'), 400
         visible=MediaTypes(db()).get()
+        if video_only:visible=[k for k in visible if k in ('movie','tv','anime')]
         options={'enabled_kinds':visible} if set(visible)!=ALL_KINDS else {}
         if request.args.get('progressive')=='1' and searches is not None:
             flow=request.args.get('flow','')
@@ -1718,7 +1719,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         selected=request.args.get('jobId',type=int) or (rows[0]['id'] if rows else None)
         if selected is not None and selected not in [r['id'] for r in rows]:return jsonify(message='Unknown episode or request.'),404
         from storiesonhand_core.reading_identity import EditionRequests
-        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=any(x['enabled'] for x in config['_direct']) if video_only else bool(config.get('indexer_connector')),
+        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=bool(config.get('_builtin') or any(x['enabled'] for x in config['_direct'])) if video_only else bool(config.get('indexer_connector')),
                        acquisitionEnabled=downloads_enabled(),protocols=engine.services.download_protocols(),
                        items=jobs.choices(selected) if selected else [],preparing=not rows and kind in ('tv','anime'),downloadPreference=jobs.preference(),kind=kind)
     if not video_only:
@@ -1844,7 +1845,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
                        serviceLinks=service_links(),
                        catalogs={'movies': video_only or bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
-                       searchConnector={'name':'Built-in indexers','configured':any(x['enabled'] for x in config['_direct'])} if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
+                       searchConnector={'name':'Built-in indexers','configured':bool(config.get('_builtin') or any(x['enabled'] for x in config['_direct']))} if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
                        releaseFeedEnabled=Jobs(db()).feed_enabled(),
@@ -2672,6 +2673,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     if video_only:
         from .video_indexers import register as register_indexers
         register_indexers(app,config,administrator)
+        from .provider_engine import register as register_providers
+        register_providers(app,config,administrator)
     engine.start()
     boot_time=time.monotonic()
     @app.get('/api/admin/video-system')

@@ -349,10 +349,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
 
             {interfaceMode==='pro' && <>
-            <div className="relative" ref={queueRef}>
+            <div className="sm:relative" ref={queueRef}>
               <button
                 type="button"
-                onClick={() => setQueueOpen((prev) => !prev)}
+                aria-label="Live download queue" aria-expanded={queueOpen} onClick={() => setQueueOpen((prev) => !prev)}
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all ${
                   queueOpen || transfers.length > 0
                     ? 'bg-surface-container/80 border-primary/35 text-on-surface hover:border-primary/55'
@@ -376,7 +376,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </button>
 
               {queueOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-surface-container-high/95 backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
+                <div className="absolute inset-x-3 top-full mt-2 max-h-[65dvh] overflow-y-auto overscroll-contain sm:left-auto sm:right-0 sm:w-96 rounded-2xl bg-surface-container-high backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
                   <div className="flex items-center justify-between mb-3">
                     <div>
                       <div className="text-sm font-display font-semibold text-on-surface">

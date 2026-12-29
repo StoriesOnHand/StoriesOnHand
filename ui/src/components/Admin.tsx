@@ -3,6 +3,7 @@ import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown,
 import {api} from '../api';
 import type {Row} from '../hub';
 import './Admin.css';
+import {ProviderCatalog} from './ProviderCatalog';
 
 const labels:Record<string,string>={movie:'Movies',tv:'TV shows',anime:'Anime',url:'Server URL',username:'Username',save_path:'Save path',model:'Model',remote_download_root:'Remote download folder',local_download_root:'Local download folder'};
 const video=['movie','tv','anime'];
@@ -151,8 +152,8 @@ function Indexers({data,act,reload,busy}:Props){
    const r=await act('video-indexers/'+action,item);
    if(r.ok&&action!=='test'){set({type:'newznab'});reload()}
  };
- return <div className="split">
- <aside><h2>Indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
+ return <><ProviderCatalog act={act} busy={busy}/><div className="split">
+ <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
  <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
  <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
  {data.available?.length>0&&<><h3>From this server</h3><p>Import settings once. Disabled sources stay off.</p>{data.available.map((p:Row)=><button key={p.source} disabled={busy} onClick={()=>send('import',{source:p.source})}>Import {p.name} · {p.enabled?'On':'Off'}</button>)}</>}
@@ -162,7 +163,7 @@ function Indexers({data,act,reload,busy}:Props){
  {(row.type==='nyaa'?['name']:['name','url','credential']).map((k,i)=><label key={k}>{['Display name','HTTPS API endpoint',row.type==='newznab'||row.type==='torznab'?'API key':'Access token'][i]}<input readOnly={k==='url'&&!['newznab','torznab'].includes(row.type)} autoComplete="off" type={i===2?'password':'text'} value={row[k]||''} onChange={e=>set({...row,[k]:e.target.value})} placeholder={i===1?'https://indexer.example/api':i===2&&row.id?'Leave blank to keep saved key':''}/></label>)}
  <div className="actions"><button onClick={()=>send('test',row)}>Test</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
  {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
- <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div>
+ <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div></>
 }
 function System({data,act,reload,busy}:Props){
  const [minutes,set]=useState(data.seedMinutes??'');

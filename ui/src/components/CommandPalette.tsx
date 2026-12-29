@@ -15,6 +15,7 @@ import { KIND_SINGULAR } from '../data/labels';
 
 interface CommandPaletteProps {
   admin:boolean;
+  remoteQuery?: string;
   open: boolean;
   media: MediaItem[];
   releases: ReleaseItem[];
@@ -51,7 +52,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   releases,
   onClose,
   onSelectMedia,
-  onNavigate, onSearch, onFullSearch,
+  onNavigate, onSearch, onFullSearch,remoteQuery,
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -82,6 +83,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const matchedMedia = useMemo(() => {
     if (!q) return media.slice(0, 4);
+    if(q.length>=2)return remoteQuery===query.trim()?media.slice(0,12):[];
     return media
       .filter(
         (m) =>
@@ -90,7 +92,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           KIND_SINGULAR[m.kind].toLowerCase().includes(q)
       )
       .slice(0, 6);
-  }, [media, q]);
+  }, [media, q,remoteQuery,query]);
 
   const matchedSettings = useMemo(() => {
     const SETTINGS_QUICK_LINKS = admin ? ALL_SETTINGS : ALL_SETTINGS.filter(i=>i.tab==='general');
@@ -151,12 +153,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
               onKeyDown={event => {
-                if (event.key === 'Enter' && query.trim()) {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && query.trim().length>=2) {
                   event.preventDefault(); onFullSearch(query.trim()); onClose();
                 }
               }}
             placeholder="Jump to a title, release, or setting…"
-            className="flex-1 bg-transparent text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none"
+            maxLength={150} enterKeyHint="search" className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none"
           />
           <button
             type="button"
@@ -168,7 +170,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         <div className="max-h-[62vh] overflow-y-auto p-3 space-y-4">
-          {!hasResults && (
+          {q.length>=2&&<button type="button" className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-3 text-primary bg-primary/10 text-left" onClick={()=>{onFullSearch(query.trim());onClose()}}><span className="truncate">Search all titles for “{query.trim()}”</span><ArrowRight className="shrink-0" size={18}/></button>}
+          {q.length>=2&&remoteQuery!==query.trim()&&<p role="status" className="px-3">Searching…</p>}
+          {!hasResults && remoteQuery===query.trim() && (
             <div className="py-10 text-center text-sm text-on-surface-variant">
               No matching titles, releases, or settings for “{query}”.
             </div>

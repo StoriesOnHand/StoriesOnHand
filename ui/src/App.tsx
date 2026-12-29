@@ -5,6 +5,7 @@ import { allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
 import { calendarEvents, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
 import { LocalSubtitles } from './components/LocalSubtitles';
+import { MediaPoster } from './components/MediaPoster';
 import { AppShell } from './components/AppShell';
 import { CommandPalette } from './components/CommandPalette';
 import { DiscoverView } from './components/DiscoverView';
@@ -62,6 +63,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   const [failure,setFailure] = useState('');
   const [commandOpen, setCommandOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [matchedQuery,doneSearching]=useState('');
   const [matches,setMatches] = useState<Row[]>();
   const [saved,setSaved] = useState(false);
   const [saving,setSaving] = useState(false);
@@ -134,11 +136,11 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   };
   const showSearch = (query:string) => navigate({view:'discover',kind:'all',term:query,tab:'general'});
   const searchPopup = useCallback((query:string)=>{
-    popup.current?.abort();
+    popup.current?.abort();doneSearching('');
     if (query.length < 2) {setMatches(undefined);return;}
     const controller = new AbortController(); popup.current = controller;
-    search(query,'all',controller.signal).then(items=>{if (!controller.signal.aborted) setMatches(items);})
-      .catch(e=>{if (!controller.signal.aborted) {setMatches([]);toast(message(e),'warning');}});
+    search(query,'all',controller.signal).then(items=>{if (!controller.signal.aborted){setMatches(items);doneSearching(query);}})
+      .catch(e=>{if (!controller.signal.aborted) {setMatches([]);doneSearching(query);toast(message(e),'warning');}});
   },[toast]);
 
   const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
@@ -274,7 +276,13 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           <h2 className="font-display text-lg">{term ? 'No matching titles' : 'No titles to show yet'}</h2>
           <button className={actionStyle+' mt-3'} onClick={()=>setCommandOpen(true)}>Search titles</button>
         </div>}
-        {activeView === 'discover' && (
+        {term&&activeView==='discover'&&<section aria-label="Search results" className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-4">
+          {state.media.map(item=><button key={item.id} className="text-left min-w-0 self-start" onClick={()=>handleSelectMedia(item.id)}>
+            <div className="aspect-[2/3] rounded-xl overflow-hidden bg-surface-container"><MediaPoster src={item.posterUrl} alt="" title={item.title}/></div>
+            <strong className="block mt-2 line-clamp-2">{item.title}</strong><span className="text-xs text-on-surface-variant">{item.year} · {item.kind==='movie'?'Movie':item.kind==='tv'?'TV':'Anime'}</span>
+          </button>)}
+        </section>}
+        {activeView === 'discover' && !term && (
           <DiscoverView
             media={state.media}
             releases={user.admin?state.releases:[]}
@@ -372,7 +380,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
             releases={user.admin?state.releases:[]}
             onGrabRelease={handleGrabRelease}
             onOpenIndexerSettings={() =>
-              handleNavigate('settings', { settingsTab: 'connections' })
+              handleNavigate('settings', { settingsTab: 'indexers' })
             }
           />
         )}
@@ -414,7 +422,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
       <CommandPalette admin={!!user.admin}
         open={commandOpen}
         media={matches ? toMedia(matches,session,data?.watched ?? new Set<number>()) : state.media}
-        onSearch={searchPopup}
+        remoteQuery={matchedQuery} onSearch={searchPopup}
         onFullSearch={showSearch}
         releases={user.admin?state.releases:[]}
         onClose={() => setCommandOpen(false)}

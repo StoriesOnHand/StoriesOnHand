@@ -174,7 +174,7 @@ class Services:
         with ThreadPoolExecutor(max_workers=6) as pool:return list(pool.map(check,targets))
 
     def search(self,item,unit,*,broaden=False,rejected=frozenset()):
-        connector=self.config.get('indexer_connector')
+        connector=self.config.get('_builtin') or self.config.get('indexer_connector')
         if not connector and not any(x['enabled'] for x in self.config.get('_direct',[])):raise ServiceError('Configure a direct indexer or Prowlarr first.')
         kind=item['kind']
         category=2000 if kind=='movie' else 5000 if kind in ('tv','anime') else 3030 if kind=='audiobook' else 7020 if kind=='book' else 7030
@@ -350,7 +350,7 @@ class Services:
                 origin,link=resolve(self.config,release['url'])
                 release=dict(release,url=link)
             except Exception:raise ServiceError('Re-run this search with an enabled direct indexer.') from None
-        else:origin=self.config['indexer_connector']['url']
+        else:origin=(self.config.get('_builtin') or self.config['indexer_connector'])['url']
         p={'url':origin,'protocol':release['protocol'],'id':release['providerId'],'direct':direct}
         if not self.safe_link(p,release['url']):raise ServiceError('Release link is outside its configured provider.')
         if release['protocol']=='usenet':
@@ -485,7 +485,7 @@ class Services:
             if not self.safe_link(provider,url):raise ServiceError('Indexer address changed.')
             try:return get_bytes(url)
             except Exception:raise ServiceError('Direct download metadata unavailable.') from None
-        connector=self.config['indexer_connector'];headers={'X-Api-Key':connector['api_key']}
+        connector=self.config.get('_builtin') or self.config['indexer_connector'];headers={'X-Api-Key':connector['api_key']}
         if not self.safe_link(provider,url) or url.startswith('magnet:'):raise ServiceError('The download must begin through Prowlarr.')
         allowed_host=None
         try:

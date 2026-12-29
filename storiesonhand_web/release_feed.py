@@ -134,7 +134,7 @@ class ReleaseFeed:
             jobs=Jobs(db)
             if not jobs.enabled() or not jobs.feed_enabled():
                 self.cache.clear();self.indexed=[];self.title_index={};self.index_key=None;return
-            connector=self.engine.config.get('indexer_connector')
+            connector=self.engine.config.get('_builtin') or self.engine.config.get('indexer_connector')
             if not connector:return
             # Replacing a connector must discard every old authenticated link.
             key=hashlib.sha256((connector['url']+'\0'+connector['api_key']).encode()).digest()

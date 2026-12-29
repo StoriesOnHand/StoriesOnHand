@@ -70,3 +70,6 @@ components and Python/UI notices, and review codec rights in target jurisdiction
 
 No affiliation or endorsement by these projects is implied.
 Stories on Hand does not distribute Sonarr, Radarr or Prowlarr program source.
+
+## Integrated indexer service
+Prowlarr 3.1.0.5799 from https://github.com/Prowlarr/Prowlarr runs as a separate, unmodified local process. Its GPLv3 license is in /opt/indexer/LICENSE and the corresponding upstream source archive is included at /opt/indexer-source.tar.gz. Provider definitions are maintained at https://github.com/Prowlarr/Indexers.
