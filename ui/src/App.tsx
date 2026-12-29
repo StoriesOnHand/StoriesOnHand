@@ -1,5 +1,5 @@
 import React from 'react';
-import {CalendarDays,ChevronDown,ListFilter,Search} from 'lucide-react';
+import {CalendarDays,ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
@@ -247,16 +247,6 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
   return (
     <>
       <AppShell
-        searchBar={activeView==='discover'&&(<form className="hub-search" role="search" key={term} onSubmit={e=>{
-            e.preventDefault();
-            const q=String(new FormData(e.currentTarget).get('query')||'').trim();
-            if(q.length>=2)showSearch(q);
-            else if(!q)handleNavigate('discover');
-          }}>
-            <button type="button" className="hub-jump" aria-label="Search" title="Quick search and shortcuts" onClick={()=>setCommandOpen(true)}><Search size={19}/></button>
-            <input type="search" name="query" minLength={2} defaultValue={term} placeholder="Search movies, shows, 4K…" aria-label="Search movies and shows"/>
-            <button type="submit">Go</button>
-          </form>)}
         activeView={activeView}
         userName={text(user.name) || text(user.username)}
         readyCount={data?.readyCount ?? 0}
@@ -275,16 +265,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
-        {activeView==='discover'&&<>
-          {!term&&<div className="hub-scopes">
-          <div className="hub-greeting"><h1>Your Media Hub</h1><p>Search, grab, and track movies and series from one built-in library.</p></div>
-          <nav aria-label="Discovery categories" className="discover-tools">
-          {(['all','movie','tv','anime'] as const).filter(k=>k==='all'||state.enabledKinds[k]).map(k=>
-            <button key={k} aria-pressed={kindFilter===k&&!route.shelf} onClick={()=>setKindFilter(k)}>
-              {{all:'Everything',movie:'Movies',tv:'TV Series',anime:'Anime'}[k]}
-            </button>)}
-          <button onClick={()=>handleNavigate('requests')}>Requests</button>
-          {state.interfaceMode==='pro'&&<button className="hub-wanted" onClick={()=>handleNavigate('wanted')}>Wanted</button>}
+        {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="discover-tools">
           <label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
             <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
               const k=event.target.value;
@@ -294,8 +275,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
             </select>
           </label>
           <button onClick={()=>handleNavigate('calendar')} aria-label="Release calendar"><CalendarDays size={17}/>Calendar</button>
-        </nav></div>}
-        </>}
+        </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
         {!data && loading && <p role="status" className="text-sm text-on-surface-variant">Loading…</p>}
@@ -315,7 +295,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           </button>)}
         </section>}
         {activeView === 'discover' && !term && (
-          <DiscoverView more={data.hasMore} loading={loading} onMore={()=>setDepth(n=>n+1)} key={kindFilter+(route.shelf||'')}
+          <DiscoverView
             media={state.media}
             releases={user.admin?state.releases:[]}
             transfers={state.transfers}
@@ -366,6 +346,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
+            query={route.requestTitle || ''}
+            onSearch={requestTitle=>navigate({...route,requestTitle})}
             requests={state.requests}
             onStart={(id,savedAt,mediaId)=>void change(`requests/${id}/start`,{savedAt,catalogId:Number(mediaId)},'Request queued.')}
             onRemove={(id,mineCreatedAt) => void change(`requests/${id}`,{mineCreatedAt},'Request removed.','DELETE')}
@@ -437,7 +419,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
             loading={loading} saving={saving} savedVisible={saved} save={save} onSignOut={signOut}
             onSelectTab={settingsTab=>handleNavigate('settings',{settingsTab})} />
         )}
-        {data.hasMore && (activeView!=='discover'||!!term) && <div className="flex justify-center py-6">
+        {data.hasMore && <div className="flex justify-center py-6">
           <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : 'Load more'}</button>
         </div>}
         </>}
