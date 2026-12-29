@@ -401,6 +401,10 @@ class Services:
                 raise DownloadClientUnavailable('The download client returned an unexpected torrent identity. Nothing was submitted.')
             if not existing:
                 data={'category':'gather','tags':tag,'savepath':self.config['download_clients']['qbittorrent']['save_path'],'autoTMM':'false'}
+                if self.config.get('_managed_seeds'):
+                    # Do not inherit a lower global ratio or inactivity cutoff.
+                    data['savepath']=data['savepath'].rstrip('/')+'/'+tag
+                    data.update(ratioLimit='-1', inactiveSeedingTimeLimit='-1', shareLimitAction='Stop')
                 if self.config.get('_seed_minutes') is not None:
                     data['seedingTimeLimit']=str(self.config['_seed_minutes'])
                 files=None
@@ -631,7 +635,8 @@ class Services:
             if remaining>0:
                 return dict(state='downloading',progress=100,eta_seconds=remaining,path=None,
                             message=f'Torrent complete. Library import in {math.ceil(remaining/60)} min.')
-        return {'state':'importing' if done else 'downloading','progress':value*100,
+        seed = {'_observedHash':slot['hash']} if done and client=='qbittorrent' and self.config.get('_managed_seeds') else {}
+        return {**seed,'state':'importing' if done else 'downloading','progress':value*100,
                 'eta_seconds':None if value==1 else download_eta(client,slot),'path':path,
                 'message':'Checking downloaded files' if done else
                 'Waiting for qBittorrent to finish checking or moving files' if settling else 'Downloading in qBittorrent'}
