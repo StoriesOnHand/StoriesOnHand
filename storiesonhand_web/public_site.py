@@ -55,6 +55,9 @@ def create_site():
     def compose_starter():
         return send_file(ROOT.parent/'compose.starter.yaml',mimetype='application/yaml',as_attachment=True,download_name='compose.yaml')
 
+    @app.get('/site-assets/stories-mark.png')
+    def mark():return send_file(ROOT/'static/stories-mark.png',mimetype='image/png',max_age=86400)
+
     @app.get('/site-assets/stories-brand.svg')
     def brand():return send_file(ROOT/'static/stories-brand.svg',mimetype='image/svg+xml',max_age=86400)
 

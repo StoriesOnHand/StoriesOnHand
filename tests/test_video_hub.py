@@ -10,6 +10,15 @@ from storiesonhand_web.app import create_app
 
 
 class VideoHub(unittest.TestCase):
+    def test_original_logo(self):
+        from storiesonhand_web.public_site import create_site
+        static = Path(__file__).resolve().parents[1]/'storiesonhand_web'/'static'
+        client = create_site().test_client()
+        self.assertEqual(client.get('/').data.count(b'/site-assets/stories-mark.png'), 2)
+        with client.get('/site-assets/stories-mark.png') as logo:
+            self.assertEqual(logo.data, (static/'stories-mark.png').read_bytes())
+        self.assertIn('/assets/stories-mark.png', (static/'hub/index.html').read_text(encoding='utf8'))
+
     def test_authenticated_routes(self):
         from unittest.mock import patch
         for mode in ('0', '1'):
@@ -31,10 +40,11 @@ class VideoHub(unittest.TestCase):
                 return response
             def check_login():
                 login_page = get('/').data
-                mark = b'/assets/hub/hub-mark.svg?v=sparkle'
+                mark = b'/assets/stories-mark.png'
                 if video_only:
                     self.assertIn(mark, login_page)
-                    self.assertIn(b'lucide-sparkles', get(mark.decode()).data)
+                    self.assertEqual(login_page.count(mark), 2)
+                    self.assertEqual(get(mark.decode()).mimetype, 'image/png')
                 self.assertNotIn(b'/assets/hub/', login_page.replace(mark, b''))
             check_login()
             self.assertEqual(get('/assets/hub/hub-mark.svg').mimetype, 'image/svg+xml')

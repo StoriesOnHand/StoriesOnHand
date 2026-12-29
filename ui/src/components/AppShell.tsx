@@ -122,8 +122,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={() => onNavigate('discover', { kind: 'all' })}
             className="flex items-center gap-3 text-left group focus:outline-none"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary/30 via-primary/15 to-tertiary/25 border border-primary/35 shadow-[0_0_20px_rgba(137,206,255,0.18)] flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
-              <Sparkles className="w-4 h-4 text-primary" aria-hidden="true" />
+            <div className="w-10 h-9 flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
+              <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
             </div>
             <div className="min-w-0">
               <div className="font-display font-semibold text-[15px] tracking-tight text-on-surface leading-tight truncate">
@@ -287,10 +287,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('discover', { kind: 'all' })}
-              className="lg:hidden w-8 h-8 rounded-xl bg-primary/20 border border-primary/35 flex items-center justify-center shrink-0"
+              className="lg:hidden w-10 h-10 flex items-center justify-center shrink-0"
               aria-label="Stories on Hand Home"
             >
-              <Sparkles className="w-4 h-4 text-primary" aria-hidden="true" />
+              <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
             </button>
 
             <div role="group" aria-label="Media type" className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
