@@ -405,7 +405,9 @@ class Engine:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collection_request_member'").fetchone():return
         pending=db.execute('''SELECT DISTINCT r.id,r.catalog_id FROM collection_request_member m
             JOIN request r ON r.id=m.request_id LEFT JOIN job_subscription s ON s.request_id=r.id
-            WHERE s.job_id IS NULL AND NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved') ORDER BY r.id LIMIT 20''').fetchall()
+            WHERE s.job_id IS NULL
+            AND r.id>=coalesce((select cast(value as integer) from engine_setting where key='video-first-id'),0)
+            AND NOT EXISTS(SELECT 1 FROM request_approval a WHERE a.request_id=r.id AND a.state<>'approved') ORDER BY r.id LIMIT 20''').fetchall()
         for row in pending:Jobs(db).enqueue(row['id'],row['catalog_id'])
 
     def enqueue_saved_requests(self,db):

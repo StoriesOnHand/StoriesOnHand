@@ -48,3 +48,20 @@ class VideoGuard(unittest.TestCase):
             guard.mark(self.db,self.job,'failure')
             with self.assertRaises(guard.ServiceError):
                 attempt('submit')
+
+    def test_collection_cutoff(self):
+        from storiesonhand_web.engine import Engine
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript('''
+            INSERT INTO engine_setting VALUES ('enabled','true'),('video-first-id','8');
+            CREATE TABLE collection_request_member(request_id);
+            CREATE TABLE request(id,catalog_id);
+            CREATE TABLE job_subscription(job_id,request_id);
+            CREATE TABLE request_approval(request_id,state);
+            INSERT INTO request VALUES(7,70),(8,80),(9,90);
+            INSERT INTO collection_request_member VALUES(7),(8),(9);
+            INSERT INTO request_approval VALUES(9,'pending');
+        ''')
+        with patch('storiesonhand_web.engine.Jobs.enqueue') as enqueue:
+            Engine.enqueue_collections(None,self.db)
+            enqueue.assert_called_once_with(8,80)
