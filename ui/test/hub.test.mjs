@@ -4,6 +4,14 @@ import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.
 import * as hub from '../src/hub.ts';
 import { loadView } from '../src/api.ts';
 
+test('manual picker requires an actionable request', () => {
+  const row={kind:'movie',state:'waiting'};
+  assert.equal(requestItem(row,true).canPick,true);
+  for (const patch of [{state:'downloading'},{state:'saved'},{state:'available'},{approval:'pending'},{importedHistory:true}])
+    assert.equal(requestItem({...row,...patch},true).canPick,false);
+  assert.equal(requestItem({...row,state:'saved',canStart:true},true).canPick,true);
+});
+
 test('request filters leave the personal live queue intact', async t => {
   t.mock.method(globalThis,'fetch',async path=>{
     assert.ok(!path.includes('scope=all'));

@@ -82,6 +82,9 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
     createdAt: text(r.created_at),
     canRemove: r.mine === true && r.canDelete === true && !!text(r.created_at),
     retryDetails: rows(r.retryDetails).map(d=>({unit:text(d.unit),reason:text(d.reason),retryAt:Number(d.retryAt)})),
+    canPick: !r.importedHistory && !['available','pending','declined','removed','imported'].includes(state) &&
+      (state!=='saved' || r.canStart===true) &&
+      (r.kind!=='movie' || !['submitting','uncertain','downloading','importing'].includes(state)),
     canStart: state==='saved' && r.canStart===true && !!text(r.created_at),
     canRetryImport: r.mine === true && r.retryImport === true,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,

@@ -101,6 +101,36 @@ class JobFixture:
     def state(self):return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
 
 class JobRecoveryTests(JobFixture,unittest.TestCase):
+    def test_force_is_one_admin_choice_and_never_skips_dates(self):
+        from storiesonhand_web import video_guard
+        from storiesonhand_core.accounts import Accounts
+        Accounts(self.db,{'username':'owner'})
+        self.config['_video_only']=True
+        self.engine.config['_video_only']=True
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free=1024**4
+        self.enterContext(patch.object(self.engine.services,'download_protocols',return_value=['usenet']))
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='waiting',selected_release=None)
+        with self.db:
+            video_guard.mark(self.db,self.state(),'failure')
+        def force(actor=1):
+            self.engine.select(self.job,self.selected,actor=actor)
+        with self.assertRaises(ServiceError):force()
+        self.item['regionalReleaseDates']={'US':{'home':'2000-01-01'}}
+        with self.db:self.db.execute('UPDATE catalog SET metadata=?',(json.dumps(self.item),))
+        with self.assertRaises(ServiceError):force(999)
+        with self.assertRaises(ServiceError):self.engine.search(self.job)
+        with patch.object(self.engine.services,'search',return_value=([],1)):
+            self.engine.search(self.job,actor=1)
+        force()
+        with self.assertRaises(ValueError):force()
+        with patch.object(self.engine.services,'submit',return_value='sabnzbd:fixture') as submit,patch.object(self.engine,'poll'):
+            self.engine.tick()
+            submit.assert_called_once()
+            self.assertEqual(self.db.execute('SELECT count(*) FROM engine_setting WHERE key GLOB "video-force:*"').fetchone()[0],0)
+            with self.assertRaises(ValueError):force()
+            with self.assertRaises(ServiceError):video_guard.reserve(self.db,self.state(),self.item,'submit')
+
     def test_pending_protocol_survives_refresh_and_worker_restart(self):
         self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free = 1024**4
         self.jobs.set_enabled(True)
