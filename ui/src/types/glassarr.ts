@@ -17,7 +17,8 @@ export type SettingsTab =
   | 'libraries'
   | 'quality'
   | 'household'
-  | 'system';
+  | 'system'
+  | 'logs';
 
 export type InterfaceMode = 'pro' | 'simple';
 

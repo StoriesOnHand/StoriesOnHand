@@ -1,3 +1,4 @@
+import { SeasonBrowser } from './SeasonBrowser';
 import { matchesTitle } from '../titleSearch';
 import { cardLabel } from '../status';
 import React, { useMemo, useState } from 'react';
@@ -179,7 +180,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             [
               { id: 'all', label: 'All status' },
               { id: 'available', label: 'Available' },
-              ...(mode==='library' ? [{id:'partial',label:'Partial'}] : [{ id: 'downloading', label: 'Downloading' },{ id: 'upgrade_wanted', label: 'Upgrade' }]),
+              ...(mode==='library' ? [{id:'partial',label:'Partially available'}] : [{ id: 'downloading', label: 'Downloading' },{ id: 'upgrade_wanted', label: 'Upgrade' }]),
             ] as { id: StatusFilter; label: string }[]
           ).map((st) => (
             <button
@@ -322,7 +323,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         /* Management List View */
         <div className="space-y-3">
           {filtered.map((item) => {
-            const hasEpisodes = item.episodes && item.episodes.length > 0;
+            const hasEpisodes = item.kind !== 'movie';
             const isExpanded = !!expandedIds[item.id];
             const needsUpgrade =
               item.status === 'upgrade_wanted' && item.cutoffTarget;
@@ -462,7 +463,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         type="button"
                         onClick={() => toggleExpanded(item.id)}
                         className="p-2 rounded-xl glass-well text-on-surface-variant hover:text-on-surface"
-                        title="Toggle episodes"
+                        aria-expanded={isExpanded} aria-label={`Episodes for ${item.title}`} title="Toggle episodes"
                       >
                         {isExpanded ? (
                           <ChevronUp className="w-4 h-4" />
@@ -474,37 +475,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 </div>
 
-                {/* Expandable Episodes Panel */}
-                {hasEpisodes && isExpanded && (
-                  <div className="px-4 pb-4 pt-3 border-t border-white/[0.06] bg-black/25 space-y-2">
-                    <div className="text-[11px] font-mono uppercase tracking-wider text-on-surface-variant">
-                      Tracked Episodes
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      {item.episodes!.map((ep) => (
-                        <div
-                          key={ep.id}
-                          className="rounded-xl px-3 py-2 glass-well flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-mono text-primary mr-2">
-                              S{String(ep.season).padStart(2, '0')}E
-                              {String(ep.number).padStart(2, '0')}
-                            </span>
-                            <span className="text-on-surface truncate">{ep.title}</span>
-                          </div>
-                          <span
-                            className={`font-mono text-[11px] shrink-0 ${
-                              ep.downloaded ? 'text-success' : 'text-on-surface-variant'
-                            }`}
-                          >
-                            {ep.quality ?? ep.airDate}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {hasEpisodes && isExpanded && <SeasonBrowser id={item.id} />}
               </div>
             );
           })}

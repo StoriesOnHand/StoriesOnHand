@@ -38,6 +38,10 @@ If the action is missing, check account permissions and ask an administrator to 
 
 ## Seasons, collections and full series
 
+In **Requests**, select **Show episodes** below a series. You can also open its details or expand the row in Library list view. Select a season to show its episodes. Select it again to collapse it. You can leave several seasons open together.
+
+The series total counts regular episodes. **Specials** have their own section. Episode numbers and file status remain visible when a season has a saved episode count but title information is unavailable. Use **Retry** to reload the details.
+
 Check which seasons and episodes are included before confirming. A season can contain both imported and unaired episodes. Review each episode separately before retrying a series. For a movie collection, check each movie’s availability and home release date.
 
 ## Release calendar

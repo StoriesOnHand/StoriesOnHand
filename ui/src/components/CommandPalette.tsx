@@ -33,6 +33,7 @@ const ALL_SETTINGS: { tab: SettingsTab; label: string; hint: string }[] = [
   { tab: 'libraries', label: 'Libraries & Storage', hint: 'Media folders, recycle bin & Sonarr/Radarr/Seerr import' },
   { tab: 'quality', label: 'Quality & Subtitles', hint: '4K/1080p/Anime profiles, subtitles, lists & blocklist' },
   { tab: 'household', label: 'Household & Requests', hint: 'Users, invites, auto-approve policies & webhooks' },
+  { tab: 'logs', label: 'Errors & Logs', hint: 'Diagnostics, warnings and service failures' },
   { tab: 'system', label: 'System & Backups', hint: 'Active queue, scheduled tasks, diagnostics & backups' },
 ];
 

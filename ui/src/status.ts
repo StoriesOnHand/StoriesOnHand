@@ -25,6 +25,6 @@ export function cardState(row: CardEvidence): CardState {
 }
 
 export const cardLabel: Record<CardState, string> = {
-  available: 'In Library', partial: 'Partially in Library', requested: 'Requested',
+  available: 'In Library', partial: 'Partially available', requested: 'Requested',
   requestable: 'Available on request', unknown: 'Status unavailable',
 };

@@ -1,6 +1,7 @@
+import {ErrorsLog} from './ErrorsLog';
 import {Admin} from './Admin';
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Database, FolderOpen, Search, Server, SlidersHorizontal, Sparkles, Users, X } from 'lucide-react';
+import { Check, CheckCircle2, Database, FileWarning, FolderOpen, Search, Server, SlidersHorizontal, Sparkles, Users, X } from 'lucide-react';
 import type { InterfaceMode, SettingsTab } from '../types/glassarr';
 import { shelves, chosenShelves, text, type Row } from '../hub';
 
@@ -30,6 +31,7 @@ const TABS: {
   { id: 'libraries', label: 'Libraries', icon: FolderOpen, keywords: 'folders paths storage scan auto-import recycle bin delete restore radarr sonarr seerr migrate import' },
   { id: 'quality', label: 'Quality', icon: Sparkles, keywords: 'profiles 4k 1080p remux anime dual-audio subtitles languages sdh import lists trakt anilist imdb blocklist' },
   { id: 'household', label: 'Household', icon: Users, keywords: 'users members invite roles auto-approve quota policies rules webhook discord alerts' },
+  { id: 'logs', label: 'Errors & Logs', icon: FileWarning, keywords: 'error history warning problems diagnostics log events' },
   { id: 'system', label: 'System', icon: Database, keywords: 'health database uptime queue transfers scheduled tasks backups snapshot restore' },
 ];
 
@@ -187,7 +189,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       )}
-      {user.admin && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}
+      {user.admin && activeTab==='logs' && <ErrorsLog csrf={csrf}/>}
+      {user.admin && activeTab!=='logs' && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}
     </div>
   );
 };

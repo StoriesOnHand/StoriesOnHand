@@ -1,4 +1,4 @@
-import { cardState } from './status.ts';
+import { cardLabel, cardState } from './status.ts';
 import type { CalendarEvent, HouseholdRequest, IssueItem, MediaItem, MediaKind, ReleaseItem, TransferItem, WantedItem } from './types/glassarr';
 
 // JSON is accepted only at this boundary. Never infer a catalog ID from a provider ID.
@@ -74,8 +74,10 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
     })) : [];
   const status = transfers.length ? 'downloading' : hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
     ['pending','downloading','declined','ready'].includes(state) ? state : 'active';
+  const partial = ['tv','anime'].includes(r.kind) && Number(r.ready)>0 && Number(r.ready)<Number(r.total);
   const statusText = hold ? text(r.release.message) || `Waiting for home release — ${r.release.reason}` :
-    ['pending','declined'].includes(state) ? label(state) : joined([label(state), r.message]);
+    ['pending','declined'].includes(state) ? label(state) :
+    joined([partial ? cardLabel.partial : label(state), partial && state !== 'partial' ? label(state) : '', r.message]);
   return {
     id: String(r.id), mediaId: String(r.catalogId), title: text(r.title), kind: r.kind, posterUrl: art(r.cover),
     requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
