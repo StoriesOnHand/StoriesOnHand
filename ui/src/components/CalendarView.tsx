@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, ArrowRight } from 'lucide-react';
+import { calendarMonth } from '../navigation';
+import { Calendar as CalendarIcon, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { CalendarEvent } from '../types/glassarr';
 import { MediaPoster } from './MediaPoster';
 
 interface CalendarViewProps {
+  month?: string;
+  household?: boolean;
+  onChange: (month?: string, household?: boolean) => void;
   events: CalendarEvent[];
   onSelectMedia: (mediaId: string) => void;
   onOpenReleases: () => void;
@@ -13,26 +17,27 @@ type CalFilter = 'all' | 'series' | 'movies';
 
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
-  events,
+  events, month, household, onChange,
   onSelectMedia,
   onOpenReleases,
 }) => {
   const [filter, setFilter] = useState<CalFilter>('all');
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const today = new Date();
-  const monthDays = Array.from({ length: new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate() }, (_, i) => i + 1);
-  const offset = new Date(today.getFullYear(), today.getMonth(), 1).getDay();
-
-  const filtered = useMemo(() => {
-    return events.filter((ev) => {
-      if (filter === 'series' && ev.kind !== 'tv' && ev.kind !== 'anime') return false;
-      if (filter === 'movies' && ev.kind !== 'movie') return false;
-      if (selectedDay !== null && ev.dayNumber !== selectedDay) return false;
-      return true;
-    });
-  }, [events, filter, selectedDay]);
-
-  const eventDays = useMemo(() => new Set(events.map((e) => e.dayNumber)), [events]);
+  const current = calendarMonth(month);
+  const monthDays = Array.from({length:current.days}, (_,i)=>i+1);
+  const offset = current.date.getDay();
+  const go = (target?:string) => {
+    setSelectedDay(null);
+    onChange(target,household);
+  };
+  const matching = useMemo(() => events.filter(ev =>
+    filter === 'all' || (filter === 'movies' ? ev.kind === 'movie' : ev.kind !== 'movie')
+  ), [events,filter]);
+  const filtered = useMemo(() => matching.filter(ev =>
+    selectedDay === null || ev.dayNumber === selectedDay
+  ),[matching,selectedDay]);
+  const eventDays = useMemo(() => new Set(matching.map(e => e.dayNumber)),[matching]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
@@ -87,7 +92,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-display font-semibold text-base text-on-surface">
               <CalendarIcon className="w-4 h-4 text-primary" />
-              {today.toLocaleDateString(undefined, {month:'long', year:'numeric'})}
+              {current.date.toLocaleDateString(undefined, {month:'long', year:'numeric'})}
             </div>
             {selectedDay !== null && (
               <button
@@ -100,6 +105,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             )}
           </div>
 
+          <div className="flex items-center justify-between text-primary text-sm">
+            <button aria-label="Previous month" disabled={current.key==='1000-01'}
+              className="rounded-xl p-2 hover:bg-primary/10" onClick={()=>go(calendarMonth(month,-1).key)}><ChevronLeft size={20}/></button>
+            <button className="rounded-xl px-4 py-2 hover:bg-primary/10" onClick={()=>go()}>Today</button>
+            <button aria-label="Next month" disabled={current.key==='9999-11'}
+              className="rounded-xl p-2 hover:bg-primary/10" onClick={()=>go(calendarMonth(month,1).key)}><ChevronRight size={20}/></button>
+          </div>
+          {household !== undefined && <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={household} onChange={e=>onChange(month,e.target.checked)}/>
+            Include household requests
+          </label>}
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-mono text-on-surface-variant">
             {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
               <div key={d} className="py-1">
@@ -111,11 +127,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             ))}
             {monthDays.map((day) => {
               const hasEvent = eventDays.has(day);
-              const isToday = day === today.getDate();
+              const isToday = current.key === calendarMonth().key && day === today.getDate();
               const isSelected = selectedDay === day;
               return (
                 <button
                   key={day}
+                  aria-pressed={isSelected}
+                  aria-current={isToday?'date':undefined}
                   type="button"
                   onClick={() => setSelectedDay(isSelected ? null : day)}
                   className={`relative h-9 rounded-xl text-xs font-mono flex flex-col items-center justify-center transition-all ${
@@ -142,7 +160,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         <div className="lg:col-span-8 space-y-5">
           {grouped.length === 0 ? (
             <div className="rounded-3xl p-12 text-center bg-surface-container/60 border border-outline-variant/30 text-sm text-on-surface-variant">
-              No scheduled airings or releases on this date.
+              No releases found for this {selectedDay === null ? 'month' : 'day'} in the loaded titles.
             </div>
           ) : (
             grouped.map(([dayLabel, dayEvents]) => (

@@ -92,6 +92,19 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(self.post('/api/wanted/search', {'jobIds': [identity], 'upgrades': True}).json['count'], 1)
         self.assertEqual(self.db.execute('SELECT next_check FROM acquisition_upgrade WHERE job_id=?', (identity,)).fetchone()[0], 0)
 
+    def test_calendar_pages_and_private_scope(self):
+        from unittest.mock import patch
+        with patch('storiesonhand_web.operations.Calendar.PAGE_SIZE', 1):
+            url = f'/api/calendar?start={TODAY.isoformat()}&days=14&scope=all&page='
+            first, second = [self.owner.get(url+str(i), base_url=BASE).json for i in (1,2)]
+            self.assertTrue(first['hasMore'])
+            self.assertFalse(second['hasMore'])
+            self.assertEqual({e['kind'] for e in first['items']+second['items']}, {'movie','tv'})
+            member = self.member.get(url+'1', base_url=BASE).json
+            self.assertEqual(member['items'], [])
+            self.assertFalse(member['hasMore'])
+            self.assertEqual(self.owner.get(url+'0', base_url=BASE).status_code, 400)
+
     def test_calendar_shows_window_with_file_status(self):
         self.job('tv', 's01e01', 'available')
         result = self.owner.get(f'/api/calendar?start={(TODAY - timedelta(days=7)).isoformat()}&days=14', base_url=BASE).json
