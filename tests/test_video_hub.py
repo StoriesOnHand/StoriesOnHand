@@ -30,6 +30,7 @@ class VideoHub(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, path)
                 return response
             self.assertNotIn(b'/assets/hub/', get('/').data)
+            self.assertEqual(get('/assets/hub/hub-mark.svg').mimetype, 'image/svg+xml')
             wordmark = get('/assets/stories-wordmark.png')
             self.assertEqual(wordmark.mimetype, 'image/png')
             self.assertTrue(wordmark.data.startswith(b'\x89PNG'))
