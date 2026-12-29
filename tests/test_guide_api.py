@@ -67,3 +67,35 @@ class GuideAPITests(unittest.TestCase):
         for invalid in cases:
             invalid.pop('digest',None)
             with self.subTest(invalid=invalid):self.assertEqual(self.post('/api/admin/guides/preview',invalid).status_code,400)
+
+    def test_update_preserves_local_edits_and_rejects_stale_review(self):
+        self.login()
+        path='/api/admin/guides/preview'
+        save='/api/admin/profiles/import'
+        body=self.reviewed()
+        body.pop('digest')
+        key=self.post(path,body).json['customFormats'][0]['id']
+        body['scores'][key]=321
+        body['maxSizeGB']=33
+        identity=self.post(save,dict(body,digest=self.post(path,body).json['digest'])).json['id']
+        base=dict(path=body['path'],revision=body['revision'])
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+            db.execute("UPDATE quality_profile SET source_key=? WHERE id=?",('trash:'+base['path']+'@old',identity))
+        review=self.post(path,base).json
+        self.assertEqual(review['scores'][key],321)
+        self.assertEqual(review['maxSizeGB'],33)
+        self.assertEqual(review['sync']['profileId'],identity)
+        self.assertFalse(review['sync']['changes'])
+        body['scores'][key]=123
+        changed=self.post(path,body).json
+        self.assertEqual(changed['sync']['changes'][0]['previous'],321)
+        self.assertEqual(changed['sync']['changes'][0]['current'],123)
+        policy=dict(upgrades=False,seasonPacks=False,corrections='prefer',sizes=[])
+        self.assertEqual(self.post(f'/api/admin/profiles/{identity}/video-policy',policy).status_code,200)
+        self.assertEqual(self.post(save,dict(body,digest=changed['digest'])).status_code,400)
+        fresh=self.post(path,body).json
+        self.assertTrue(fresh['sync']['keepsPolicy'])
+        self.assertEqual(self.post(save,dict(body,digest=fresh['digest'])).json['id'],identity)
+        active=[p for p in self.get('/api/admin/profiles').json['profiles'] if p['definition'].get('source')]
+        self.assertEqual(len(active),1)
+        self.assertEqual(active[0]['definition']['videoPolicy'],policy)
