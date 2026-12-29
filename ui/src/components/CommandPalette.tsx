@@ -1,3 +1,4 @@
+import { matchesTitle } from '../titleSearch';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Search,
@@ -87,7 +88,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return media
       .filter(
         (m) =>
-          m.title.toLowerCase().includes(q) ||
+          matchesTitle(m.title, q) ||
           m.genres.some((g) => g.toLowerCase().includes(q)) ||
           KIND_SINGULAR[m.kind].toLowerCase().includes(q)
       )
@@ -107,7 +108,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return releases
       .filter(
         (r) =>
-          r.title.toLowerCase().includes(q) ||
+          matchesTitle(r.title, q) ||
           r.indexer.toLowerCase().includes(q) ||
           r.resolution.toLowerCase().includes(q)
       )

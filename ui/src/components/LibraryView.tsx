@@ -1,3 +1,4 @@
+import { matchesTitle } from '../titleSearch';
 import { cardLabel } from '../status';
 import React, { useMemo, useState } from 'react';
 import {
@@ -64,9 +65,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (q) {
         const hit =
-          item.title.toLowerCase().includes(q) ||
+          matchesTitle(item.title, q) ||
           item.genres.some((g) => g.toLowerCase().includes(q)) ||
-          (item.creatorOrNetwork ?? '').toLowerCase().includes(q);
+          matchesTitle(item.creatorOrNetwork ?? '', q);
         if (!hit) return false;
       }
       return true;

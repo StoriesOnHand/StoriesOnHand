@@ -1,3 +1,4 @@
+import { matchesTitle } from '../titleSearch';
 import { cardLabel } from '../status';
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import {
@@ -114,7 +115,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         if (kindFilter !== 'all' && r.kind !== kindFilter) return false;
         if (!q) return true;
         return (
-          r.title.toLowerCase().includes(q) ||
+          matchesTitle(r.title, q) ||
           r.indexer.toLowerCase().includes(q) ||
           r.resolution.toLowerCase().includes(q)
         );
