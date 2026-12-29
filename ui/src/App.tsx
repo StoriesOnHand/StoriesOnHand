@@ -336,6 +336,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView === 'requests' && (
           <RequestsView
             requests={state.requests}
+            onStart={(id,savedAt,mediaId)=>void change(`requests/${id}/start`,{savedAt,catalogId:Number(mediaId)},'Request queued.')}
             onRemove={(id,mineCreatedAt) => void change(`requests/${id}`,{mineCreatedAt},'Request removed.','DELETE')}
             onRetryImport={(id,mineCreatedAt) => void change(`requests/${id}/retry-import`,{mineCreatedAt},'Import queued.')}
             onApprove={handleApproveRequest}
