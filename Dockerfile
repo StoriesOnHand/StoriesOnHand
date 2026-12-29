@@ -66,4 +66,4 @@ LABEL org.opencontainers.image.title="Stories on Hand" org.opencontainers.image.
 USER 1000:1000
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=4s --start-period=10s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
-CMD ["gunicorn", "storiesonhand_web.app:create_app()", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "40", "--error-logfile", "-", "--log-level", "warning"]
+CMD ["gunicorn", "storiesonhand_web.runtime:create_app()", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "40", "--error-logfile", "-", "--log-level", "warning"]
