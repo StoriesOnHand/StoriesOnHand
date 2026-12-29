@@ -233,6 +233,27 @@ class SeasonScopeTests(unittest.TestCase):
         self.assertFalse(self.db.execute('SELECT 1 FROM job_subscription WHERE request_id=? AND job_id=?',(self.a,old)).fetchone())
         self.assertTrue(self.db.execute('SELECT 1 FROM job_subscription WHERE request_id=? AND job_id=?',(self.b,old)).fetchone())
 
+    def test_keyless_tv_uses_only_dated_selected_episodes_without_tmdb(self):
+        self.select(self.a,[2])
+        parent=self.jobs.enqueue(self.a,self.catalog)
+        self.item.update(provider='cinemeta',providerId='tt1234567',ref='cinemeta:tv:tt1234567')
+        with self.db:
+            self.db.execute("UPDATE catalog SET provider='cinemeta',provider_id='tt1234567',metadata=? WHERE id=?",
+                            (json.dumps(self.item),self.catalog))
+        class Catalog:
+            def cached(_,key,operation,**kwargs):
+                return operation()
+        self.engine.catalog=Catalog()
+        videos=[dict(season=s,episode=n,released=d) for s,n,d in [
+            (1,1,'2020-01-01'),(2,1,'2020-01-01T00:00:00Z'),(2,2,'2099-01-01'),
+            (2,3,None),(2,4,'bad'),(2,5,'2020-01-01'),(2,5,'2099-01-01')]]
+        with patch('storiesonhand_web.keyless.fetch',return_value={'meta':{'id':'tt1234567','videos':videos}}) as fetch:
+            self.engine.process(self.db,self.job(parent))
+            fetch.assert_called_once_with('meta/series/tt1234567')
+        self.assertEqual(self.job(parent)['state'],'monitoring',self.job(parent)['message'])
+        keys={r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")}
+        self.assertEqual(keys,{'s02e01'})
+
     def test_selected_season_expands_only_its_aired_episodes_and_keeps_specials_out(self):
         self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog)
         class Catalog:

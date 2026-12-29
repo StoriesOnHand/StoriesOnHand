@@ -1861,7 +1861,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return jsonify(testing=False, sharedLibrary=shared,downloadsEnabled=downloads_enabled(),engineConfigured=bool(config.get('engine',{}).get('configured')),
                        testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
                        serviceLinks=service_links(),
-                       catalogs={'movies': video_only or bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
+                       catalogs={'movies': True, 'tv': True, 'anime': True} if video_only else {'movies': bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
                        searchConnector={'name':'Built-in indexers','configured':bool(config.get('_builtin') or any(x['enabled'] for x in config['_direct']))} if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),

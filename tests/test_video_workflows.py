@@ -33,6 +33,67 @@ class VideoWorkflowTests(unittest.TestCase):
         self.engine=Engine(self.config,None,self.inventory)
         self.record={'streams':[{'codec_type':'video','codec_name':'h264','width':1920,'height':1080}],'format':{'duration':'120'}}
 
+    def test_request_hold_import_recycle_restore(self):
+        from unittest.mock import MagicMock
+        from storiesonhand_web.library_removal import LibraryRemoval
+        from storiesonhand_web.recycle_bin import RecycleBin
+
+        self.config.update(_video_only=True, _torrent_hold=30, download_clients={'qbittorrent':{'url':'https://fixture.invalid'}})
+        self.inventory.matches.return_value = []
+        request = self.request()
+        jid = self.jobs.enqueue(request, self.identity)
+        self.jobs.set_enabled(True)
+        def current():
+            return self.db.execute('SELECT * FROM acquisition_job WHERE id=?', (jid,)).fetchone()
+        release = dict(title='Fictional.Movie.2024.1080p.WEB-DL.x264', protocol='torrent',
+                       size=6*1024**3, seeders=20, provider='Fixture', providerId=1,
+                       guid='fictional', fetched=time.time(), url='https://fixture.invalid/video')
+        release['assessment'] = assess(release, self.item, {})
+        self.jobs.releases(jid, [release])
+        rid = self.jobs.choices(jid)[0]['id']
+        tag = f'gather-{jid}-{rid}'
+        disk = self.enterContext(patch('storiesonhand_web.engine.shutil.disk_usage'))
+        disk.return_value.free = 1024**4
+        submit = self.enterContext(patch.object(self.engine.services,'submit',return_value='qbittorrent:'+tag))
+        self.engine.dispatch(self.db,current(),rid)
+        self.assertEqual(current()['state'],'downloading',current()['message'])
+        source = self.downloads / 'native.mkv'
+        payload = b'fictional movie' * 1000
+        source.write_bytes(payload)
+        session = MagicMock()
+        session.get.return_value.status_code = 200
+        slot = dict(hash='a'*40, tags=tag, category='gather', state='uploading',
+                    progress=1, completion_on=int(time.time()), content_path='/data/downloads/native.mkv')
+        session.get.return_value.json.return_value = [slot]
+        self.enterContext(patch.object(self.engine.services,'qb',return_value=(session,'https://fixture.invalid')))
+        self.enterContext(patch.object(self.engine,'validate_file',return_value=self.record))
+        self.engine.poll(self.db,current())
+        self.assertEqual(current()['state'],'downloading',current()['message'])
+        self.assertEqual(current()['progress'],100)
+        self.assertFalse(list(self.movies.rglob('*.mkv')))
+        slot['completion_on'] -= 1801
+        self.engine.poll(self.db,current())
+        self.assertEqual(current()['state'],'available',current()['message'])
+        target, = self.movies.rglob('*.mkv')
+        self.assertEqual(target.read_bytes(),payload)
+        self.inventory.matches.side_effect = lambda item: [str(target)] if target.exists() else []
+        removal = LibraryRemoval(self.config,self.db,self.inventory)
+        recycle = RecycleBin(removal)
+        recycle.set_policy(self.admin,{'retentionDays':7})
+        plan = removal.preview(self.admin,self.identity,self.item)
+        result = removal.execute(self.admin,self.identity,self.item,plan['planId'],self.item['title'])
+        self.assertFalse(target.exists())
+        self.assertEqual(source.read_bytes(),payload)
+        self.assertEqual(self.jobs.summary(request)['state'],'removed')
+        with self.assertRaises(PermissionError):
+            recycle.restore(Principal(2),result['recycleId'],self.item['title'])
+        recycle.restore(self.admin,result['recycleId'],self.item['title'])
+        self.assertEqual(target.read_bytes(),payload)
+        self.assertEqual(source.read_bytes(),payload)
+        self.assertEqual(self.jobs.summary(request)['state'],'available')
+        submit.assert_called_once()
+        session.post.assert_not_called()
+
     def request(self,variant='standard'):
         return self.lib.request(self.admin,self.identity,variant=variant)
 
