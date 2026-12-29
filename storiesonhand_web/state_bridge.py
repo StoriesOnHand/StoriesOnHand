@@ -129,6 +129,44 @@ def validate(db, cfg, root, kind):
     require(db.execute("SELECT value FROM engine_setting WHERE key='owner-password-fingerprint'").fetchall() == [(fingerprint,)])
 
 
+@contextmanager
+def native_snapshot(root):
+    # A graceful shutdown can leave zero committed frames and an empty WAL.
+    # Only the native runtime accepts this case. Never alter bridge inputs.
+    def stamp():
+        entries = set(root.glob(DB+'*'))
+        path, wal, shm = (root/(DB+suffix) for suffix in ('','-wal','-shm'))
+        require(entries in ({path,wal},{path,wal,shm}))
+        result = []
+        for entry in [root,*sorted(entries)]:
+            info = entry.lstat()
+            require(info.st_uid == os.geteuid() and not info.st_mode & 0o077)
+            if entry == root:
+                require(stat.S_ISDIR(info.st_mode))
+                continue
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+            if entry == wal:require(info.st_size == 0)
+            if entry == shm:require(info.st_size == 32768)
+            result.append((entry,info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns))
+        return result
+
+    import fcntl
+    initial=stamp()
+    # Lock SQLite's pending/reserved/shared range while inspecting a private
+    # copy. Opening/closing a second DB descriptor would release POSIX locks.
+    with (root/DB).open('r+b') as source:
+        fcntl.lockf(source,fcntl.LOCK_EX|fcntl.LOCK_NB,512,0x40000000)
+        require(stamp()==initial)
+        require(os.fstat(source.fileno()).st_ino==initial[0][2])
+        require(source.read(20)[18:20]==b'\x02\x02')
+        source.seek(0)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            copy=Path(tmp)
+            with (copy/DB).open('xb') as out:shutil.copyfileobj(source,out)
+            with inspect(copy) as db:yield db
+            require(stamp()==initial)
+
+
 def preflight(root,cfg):
     try:
         kind = mode()
@@ -139,7 +177,8 @@ def preflight(root,cfg):
         if kind == 'converted':
             stored = json.loads((root/'settings.json').read_bytes())
             require(all(stored[k] == cfg[k] for k in ('owner','session_secret','public_url')))
-        with inspect(root) as db:
+        reader = native_snapshot if kind=='native' and (root/(DB+'-wal')).exists() else inspect
+        with reader(root) as db:
             validate(db,cfg,root,kind)
         if kind == 'converted':
             cfg['disable_background'] = True
