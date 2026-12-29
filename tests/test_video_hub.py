@@ -29,7 +29,14 @@ class VideoHub(unittest.TestCase):
                 self.addCleanup(response.close)
                 self.assertEqual(response.status_code, 200, path)
                 return response
-            self.assertNotIn(b'/assets/hub/', get('/').data)
+            def check_login():
+                login_page = get('/').data
+                mark = b'/assets/hub/hub-mark.svg?v=sparkle'
+                if video_only:
+                    self.assertIn(mark, login_page)
+                    self.assertIn(b'lucide-sparkles', get(mark.decode()).data)
+                self.assertNotIn(b'/assets/hub/', login_page.replace(mark, b''))
+            check_login()
             self.assertEqual(get('/assets/hub/hub-mark.svg').mimetype, 'image/svg+xml')
             wordmark = get('/assets/stories-wordmark.png')
             self.assertEqual(wordmark.mimetype, 'image/png')
@@ -76,7 +83,7 @@ class VideoHub(unittest.TestCase):
             self.assertTrue(session['user']['canRequest'])
             self.assertEqual(client.post('/api/logout', base_url=origin, json={}, headers={
                 'Origin': origin, 'X-CSRF-Token': session['csrf']}).status_code, 200)
-            self.assertNotIn(b'/assets/hub/', get('/').data)
+            check_login()
 
     def test_einstein_and_regional_movie_dates(self):
         from storiesonhand_web.catalog import Catalog
