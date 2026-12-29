@@ -109,19 +109,21 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const month=calendarMonth(route.month);
   const scope=route.household && allowed(user,'requests.view') ? '&scope=all' : '';
   const empty = {items:[] as Row[],hasMore:false,total:undefined};
-  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail] = await Promise.all([
+  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail, queue] = await Promise.all([
     ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
-    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
+    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${view==='requests' && route.requestStatus ? '&status='+encodeURIComponent(route.requestStatus) : ''}${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
     ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing',depth),empty) : empty,
     ['wanted','requests'].includes(view) && allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff',depth),empty) : empty,
     view === 'calendar' ? section('Calendar',pages(`calendar?start=${month.key}-01&days=${month.days}${scope}`,depth),empty) : empty,
     [] as Row[],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
+    view==='requests' ? section('Live queue',pages(`requests?per_page=100&status=downloading${allowed(user,'requests.view') ? '&scope=all' : ''}`),empty) : undefined,
   ]);
   const watched = new Set<number>(watchedPage.items.filter(video).map(r=>r.catalogId));
-  const requests = requestPage.items.filter(r => video(r) && validId(r.id) && enabled.includes(r.kind)).map(r=>requestItem(r,allowed(user,'requests.approve')));
+  const cards = (items:Row[]) => items.filter(r => video(r) && validId(r.id) && enabled.includes(r.kind)).map(r=>requestItem(r,allowed(user,'requests.approve')));
+  const requests = cards(requestPage.items);
   const issues = issuesPage.items.filter(r => enabled.includes(r.kind) && validId(r.id)).map(issueItem);
   const wanted = [...wantedItems(missing.items,'missing'),...wantedItems(cutoff.items,'cutoff')].filter(i=>enabled.includes(i.kind));
   let hasMore = ({calendar:calendar.hasMore,library:library.hasMore,watchlist:watchedPage.hasMore,requests:requestPage.hasMore,releases:requestPage.hasMore,
@@ -146,6 +148,6 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const {releases,searchJobs} = user.admin && ['detail','releases'].includes(view) ? await section('Releases',
     releaseResults(candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
   return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
-    transfers:transferQueue(requests), calendar:calendarEvents(calendar.items.sort((a,b)=>text(a.date).localeCompare(text(b.date)))).filter(e=>enabled.includes(e.kind)),
+    transfers:transferQueue(queue ? cards(queue.items) : requests), calendar:calendarEvents(calendar.items.sort((a,b)=>text(a.date).localeCompare(text(b.date)))).filter(e=>enabled.includes(e.kind)),
     libraryCount:library.total, readyCount:library.items.filter(i=>i.inLibrary === true).length};
 }

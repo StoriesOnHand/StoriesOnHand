@@ -4,6 +4,21 @@ import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.
 import * as hub from '../src/hub.ts';
 import { loadView } from '../src/api.ts';
 
+test('request filters leave the personal live queue intact', async t => {
+  t.mock.method(globalThis,'fetch',async path=>{
+    assert.ok(!path.includes('scope=all'));
+    if (path.includes('status=downloading')) {
+      assert.ok(!path.includes('q=') && !path.includes('kind='));
+      return Response.json({items:[{id:2,kind:'movie',catalogId:3,title:'Active',state:'downloading',transfers:[{jobId:4,percent:51}]}]});
+    }
+    return Response.json({items:[]});
+  });
+  const result=await loadView({user:{capabilities:{}},visibleMediaKinds:['movie','tv']},
+    {view:'requests',kind:'tv',requestTitle:'Other',requestStatus:'saved'},1,new AbortController().signal);
+  assert.equal(result.requests.length,0);
+  assert.equal(result.transfers[0].progress,51);
+});
+
 test('personal requests do not prefetch restricted household queues', async t => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async path => {

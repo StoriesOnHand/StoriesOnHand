@@ -347,6 +347,8 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         {activeView === 'requests' && (
           <RequestsView
             query={route.requestTitle || ''}
+            status={route.requestStatus || 'all'}
+            onStatus={value=>navigate({...route, requestStatus:value==='all'?undefined:value})}
             onSearch={requestTitle=>navigate({...route,requestTitle})}
             requests={state.requests}
             onStart={(id,savedAt,mediaId)=>void change(`requests/${id}/start`,{savedAt,catalogId:Number(mediaId)},'Request queued.')}
