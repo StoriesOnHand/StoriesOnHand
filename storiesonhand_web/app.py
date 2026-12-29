@@ -1550,6 +1550,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not principal.is_admin:
                 row.pop('owner',None);row.pop('owner_id',None)
             row['canManage']=principal.is_admin or privilege(db(),principal,'requests.manage') or own
+            if video_only and row.get('state')=='saved':
+                row['canStart']=row['canManage'] and downloads_enabled() and not row.get('retryImport')
+                if not row['canStart']:
+                    row['message']='Downloads are paused. An administrator can enable them in System.' if not downloads_enabled() else 'Waiting for the requester or an administrator.'
             row['canOpenFiles']=principal.is_admin or own
             row['mine']=own
             row['canDelete']=principal.is_admin or own
@@ -1691,6 +1695,14 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         row=owned_request(identity,manage=True)
         if row is None:return jsonify(message='Request not found.'),404
         if not downloads_enabled():raise ValueError('Requests are paused. Ask an administrator to resume them.')
+        if video_only:
+            from storiesonhand_core.request_policy import state as approval_state
+            if approval_state(db(),identity)!='approved':
+                raise PermissionError('Only approved requests can start.')
+            body=request.get_json(silent=True) or {}
+            if 'savedAt' in body and (body['savedAt']!=row['created_at'] or body.get('catalogId')!=row['catalog_id']
+                    or request_summary(identity,json.loads(db().execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0]))['state']!='saved'):
+                return jsonify(message='This request changed. Refresh before starting it.'),409
         if engine.import_retry_jobs(db(),identity):
             count=engine.retry_import(db(),identity,actor_id=account().id)
             return jsonify(ok=True,message=f'{count} completed download(s) queued for validation and import. No new download was started.')

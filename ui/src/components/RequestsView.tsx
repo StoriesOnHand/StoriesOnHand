@@ -7,6 +7,7 @@ import { MediaPoster } from './MediaPoster';
 interface RequestsViewProps {
   requests: HouseholdRequest[];
   onRemove: (id: string, createdAt: string) => void;
+  onStart: (id:string, createdAt:string, catalogId:string)=>void;
   onRetryImport: (id: string, createdAt: string) => void;
   onApprove: (id: string) => void;
   onDecline: (id: string) => void;
@@ -19,7 +20,7 @@ type RequestTab = 'all' | 'pending' | 'downloading' | 'ready';
 export const RequestsView: React.FC<RequestsViewProps> = ({
   requests,
   onRemove,
-  onRetryImport,
+  onStart, onRetryImport,
   onApprove,
   onDecline,
   onCreateRequest,
@@ -134,8 +135,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     {req.note ? ` · ${req.note}` : ''}
                   </div>
                   <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
-                  {(req.canRemove || req.canRetryImport) && (
+                  {(req.canStart || req.canRemove || req.canRetryImport) && (
                     <div className="flex flex-wrap gap-2 pt-2 text-xs font-medium">
+                      {req.canStart && req.mediaId && <button type="button" className="rounded-xl bg-primary text-on-primary px-4 py-2.5 font-bold"
+                        onClick={()=>req.mediaId&&onStart(req.id,req.createdAt,req.mediaId)}>Start request</button>}
                       {req.canRetryImport && (
                         <button type="button" className="rounded-xl bg-primary/15 text-primary px-3 py-2"
                           onClick={() => onRetryImport(req.id, req.createdAt)}>Retry import</button>

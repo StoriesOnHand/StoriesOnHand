@@ -125,6 +125,7 @@ export interface HouseholdRequest {
   canManage: boolean;
   createdAt: string;
   canRemove: boolean;
+  canStart: boolean;
   canRetryImport: boolean;
   statusText: string;
   nextCheck?: string;
