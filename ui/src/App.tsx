@@ -3,7 +3,7 @@ import {CalendarDays,ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
-import { allowed, api, loadView, search, toMedia, visible } from './api';
+import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
 import { calendarEvents, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
 import { LocalSubtitles } from './components/LocalSubtitles';
@@ -31,6 +31,7 @@ const message = (e:unknown) => e instanceof Error ? e.message : 'Could not reach
 const actionStyle = 'rounded-xl px-4 py-2.5 text-primary border border-primary/30 bg-primary/10 hover:bg-primary/20 disabled:opacity-60';
 
 export default function App() {
+  const [simple,setSimple]=useState(false);
   const [session, setSession] = useState<Row>();
   const [preferences, setPreferences] = useState<Row>();
   const [error,setError] = useState('');
@@ -40,19 +41,25 @@ export default function App() {
       const active = await api('session',controller.signal);
       if (!active.user) { location.replace('/login'); return; }
       const prefs = await api('preferences',controller.signal);
-      if (!controller.signal.aborted) { setSession(active); setPreferences(prefs); }
+      if (!controller.signal.aborted) { setSimple(active.user.admin===true && sessionStorage.getItem('simple-view')===String(active.user.id)); setSession(active); setPreferences(prefs); }
     }
     start().catch(e=>{if (!controller.signal.aborted) setError(message(e));});
     return ()=>controller.abort();
   },[]);
-  if (!session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
+  const viewSession=React.useMemo(()=>session && viewSessionFor(session,simple),[session,simple]);
+  if (!viewSession || !session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
     {error || 'Loading Stories on Hand…'} {error && <button className={actionStyle} onClick={()=>location.reload()}>Try again</button>}
   </div></main>;
   if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user}/>;
-  return <Hub session={session} preferences={preferences} onPreferences={setPreferences} />;
+  function changeView(mode:InterfaceMode) {
+    if(mode==='simple') sessionStorage.setItem('simple-view',String(session!.user.id));
+    else sessionStorage.removeItem('simple-view');
+    setSimple(mode==='simple');
+  }
+  return <Hub key={simple?'simple':'default'} onChangeView={session.user.admin===true?changeView:undefined} session={viewSession} preferences={preferences} onPreferences={setPreferences} />;
 }
 
-function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;onPreferences:(p:Row)=>void}) {
+function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mode:InterfaceMode)=>void;session:Row;preferences:Row;onPreferences:(p:Row)=>void}) {
   const user = session.user;
   const [requestedRoute,setRoute] = useState(currentRoute);
   const route:Route = React.useMemo(():Route=>user.admin ? requestedRoute :
@@ -174,7 +181,6 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     } catch(e) {toast(message(e),'warning');}
     finally {pending.current.delete('preferences');setSaving(false);}
   };
-  const handleToggleInterfaceMode = (interfaceMode:InterfaceMode)=>save({interfaceMode});
   const handleToggleWatchlist = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
     if (item) void change(`catalog/${id}/watchlist`,{enabled:!item.watchlisted},'Watchlist updated.');
@@ -239,7 +245,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
     catch(e) {toast(message(e),'warning');}
   };
   const signOut = async ()=>{
-    try {await post('logout',{}); location.replace('/login');} catch(e) {toast(message(e),'warning');}
+    try {await post('logout',{}); sessionStorage.removeItem('simple-view'); location.replace('/login');} catch(e) {toast(message(e),'warning');}
   };
   const interfaceMode:InterfaceMode = user.admin ? 'pro' : 'simple';
   const enabledKinds = Object.fromEntries(kinds.map(k=>[k,visible(session).includes(k)])) as Record<MediaKind,boolean>;
@@ -270,7 +276,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
         transfers={state.transfers}
         onNavigate={handleNavigate}
         onChangeKindFilter={setKindFilter}
-        onToggleInterfaceMode={handleToggleInterfaceMode}
+        onToggleInterfaceMode={onChangeView}
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 

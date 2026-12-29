@@ -42,7 +42,7 @@ interface AppShellProps {
   transfers: TransferItem[];
   onNavigate: (view: AppView, opts?: { kind?: MediaKind | 'all'; settingsTab?: SettingsTab }) => void;
   onChangeKindFilter: (kind: MediaKind | 'all') => void;
-  onToggleInterfaceMode: (mode: InterfaceMode) => void;
+  onToggleInterfaceMode?: (mode: InterfaceMode) => void;
   onOpenCommandPalette: () => void;
   children: React.ReactNode;
 }
@@ -434,7 +434,16 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             </>}
-            <span className="hidden sm:block text-xs uppercase tracking-widest text-primary">{interfaceMode}</span>
+            {onToggleInterfaceMode && <button type="button" role="switch"
+              aria-label="Pro view" aria-checked={interfaceMode==='pro'}
+              title={interfaceMode==='pro'?'Switch to Simple member view':'Return to Pro admin view'}
+              onClick={()=>onToggleInterfaceMode(interfaceMode==='pro'?'simple':'pro')}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-1.5 text-xs font-semibold text-primary focus-visible:ring-2">
+              <span className="relative h-5 w-8 rounded-full border border-primary/50 bg-primary/10" aria-hidden="true">
+                <span className={'absolute top-0.5 left-0.5 size-3.5 rounded-full transition-transform motion-reduce:transition-none '+(interfaceMode==='pro'?'translate-x-3 bg-primary':'bg-on-surface-variant')}/>
+              </span>
+              {interfaceMode==='pro'?'Pro':'Simple'}
+            </button>}
             {/* Account Button */}
             <button
               type="button"

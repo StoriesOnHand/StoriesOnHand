@@ -16,6 +16,12 @@ export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:s
   return data;
 }
 
+// View-only projection. Never change the authenticated account or another tab.
+export function viewSessionFor(session:Row, simple:boolean):Row {
+  return simple && session.user.admin===true
+    ? {...session,user:{...session.user,admin:false,capabilities:{}}} : session;
+}
+
 export const allowed = (user:Row, capability:string) => user.admin === true || user.capabilities?.[capability] === true;
 export const visible = (session:Row) => kinds.filter(k => session.visibleMediaKinds?.includes(k));
 export const toMedia = (items:Row[], session:Row, watched:Set<number>) => mediaItems(
