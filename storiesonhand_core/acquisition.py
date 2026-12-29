@@ -422,15 +422,30 @@ class Jobs:
         with self.db:
             for release in releases:self.record_release(job_id,release)
 
+    def previous_failures(self,job_id):
+        # Subscriptions can be replaced while a client failure is cooling down.
+        # Carry over only exact failed releases for the same acquisition unit.
+        return {row[0] for row in self.db.execute('''
+            SELECT r.fingerprint FROM acquisition_job j
+            JOIN acquisition_job old ON old.catalog_id=j.catalog_id
+                AND old.unit_key=j.unit_key AND old.scope_key=j.scope_key
+                AND old.language_key=j.language_key AND old.detached=1 AND old.id<j.id
+            JOIN acquisition_release r ON r.job_id=old.id
+            WHERE j.id=? AND r.rejected=1 AND r.failed_at IS NOT NULL
+              AND (old.message LIKE 'The download client reported a failed copy.%'
+                   OR old.message LIKE 'SABnzbd could not complete this copy.%')
+        ''',(job_id,))}
+
     def choices(self,job_id):
         import time
         result=[]
+        previous=self.previous_failures(job_id)
         blocked=release_management.blocked_fingerprints(self.db)
         for row in self.db.execute('SELECT id,payload,rejected,fingerprint FROM acquisition_release WHERE job_id=?',(job_id,)):
             r=json.loads(row['payload'])
             if r.get('baselineOnly'):continue
             if r.get('fetched') and r['fetched']<time.time()-3600:continue
-            if row['rejected']:r['assessment']=dict(r['assessment'],eligible=False,selectable=False,reasons=r['assessment']['reasons']+['This copy previously failed; skipped automatically'])
+            if row['rejected'] or row['fingerprint'] in previous:r['assessment']=dict(r['assessment'],eligible=False,selectable=False,reasons=r['assessment']['reasons']+['This copy previously failed; skipped automatically'])
             if row['fingerprint'] in blocked:
                 r['assessment']=dict(r['assessment'],eligible=False,selectable=False,releaseBlocked=True,reasons=r['assessment']['reasons']+['This release is blocked by an administrator'])
             result.append({key:r.get(key) for key in ('title','provider','protocol','size','seeders','assessment')}|{'id':row['id']})

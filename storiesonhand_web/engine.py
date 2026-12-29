@@ -351,7 +351,11 @@ class Engine:
                         from storiesonhand_core.release_timing import wake_waiters
                         wake_waiters(db,now=stamp)
                     retry_cutoff=(datetime.now(timezone.utc)-timedelta(minutes=video_guard.minutes(db))).isoformat() if self.config.get('_video_only') else cutoff
-                    with db:db.execute("UPDATE acquisition_job SET state='queued' WHERE state='waiting' AND updated<? AND detached=0",(retry_cutoff,))
+                    with db:
+                        if self.config.get('_video_only'):
+                            video_guard.wake_waiters(db,retry_cutoff)
+                        else:
+                            db.execute("UPDATE acquisition_job SET state='queued' WHERE state='waiting' AND updated<? AND detached=0",(retry_cutoff,))
                     count=db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]
                     if count>=2:return
                     held=tuple(sorted(self.video_held_catalogs(db)));placeholders=','.join('?' for _ in held) or '-1'
@@ -852,6 +856,7 @@ class Engine:
             jobs.update(job['id'],state='searching',message='Finding the best matching copy through Prowlarr')
             expected_state='searching'
             rejected={row[0] for row in db.execute('SELECT fingerprint FROM acquisition_release WHERE job_id=? AND rejected=1',(job['id'],))}
+            rejected.update(jobs.previous_failures(job['id']))
             rejected.update(release_management.blocked_fingerprints(db))
             video_guard.search(self,db,job,item)
             releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
@@ -934,7 +939,8 @@ class Engine:
         if not row:raise ValueError('Search again before selecting this release.')
         release=json.loads(row[0])
         if release.get('baselineOnly'):raise ValueError('This record describes an existing library copy. Search for a new version instead.')
-        if row['rejected']:raise ValueError('This version previously failed. Choose a different copy.')
+        if row['rejected'] or release_management.fingerprint(release) in jobs.previous_failures(job['id']):
+            raise ValueError('This version previously failed. Choose a different copy.')
         if release_management.blocked_release(db,job['id'],release_id):raise ValueError('This release is blocked. Choose a different copy.')
         if time.time()-release['fetched']>3600:raise ValueError('These results expired. Search again.')
         from storiesonhand_core.acquisition import assess
