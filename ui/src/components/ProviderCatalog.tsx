@@ -47,16 +47,17 @@ export function ProviderCatalog({act,busy}:Props){
         set(Array.isArray(value)?Array.from(e.target.selectedOptions,o=>parse(o.value)):parse(e.target.value));
      }}><option value="">Select</option>{f.options.map((o:Row)=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
      <input type={f.kind==='password'?'password':f.kind==='number'?'number':'text'} autoComplete="off" placeholder={key.startsWith('saved-')?'Leave blank to keep':''} value={Array.isArray(value)?value.join(','):value} onChange={e=>set(Array.isArray(value)?e.target.value.split(','):f.kind==='number'&&e.target.value!==''?Number(e.target.value):e.target.value)}/>}
-    {f.kind==='cardigannCaptcha'&&<small>Interactive challenges may require provider setup.</small>}
+    {f.challenge&&<small>Complete the security check on the provider site before testing here.</small>}
    </label>
  }
  return <article><small>Built-in catalog · {data.providers.length} providers</small>
  <h2>Find an indexer</h2>
- <div className="actions">{data.configured.map((r:Row)=><button key={r.id} onClick={()=>pick('saved-'+r.id)}>{r.name} · {r.enabled?'On':'Off'}</button>)}</div>
- {key?<><button onClick={()=>pick('')}>← All providers</button>{form?<fieldset disabled={busy}>
+ <div className="actions">{data.configured.map((r:Row)=><button key={r.id} disabled={busy} onClick={()=>pick('saved-'+r.id)}>{r.name} · {r.enabled?'On':'Off'}</button>)}</div>
+ {key?<><button disabled={busy} onClick={()=>pick('')}>← All providers</button>{form?<fieldset disabled={busy}>
  <label>Name<input value={form.name} onChange={e=>edit({...form,name:e.target.value})}/></label>
  <label><input type="checkbox" checked={form.enabled} onChange={e=>edit({...form,enabled:e.target.checked})}/> Enabled</label>
  <label>Priority (1–50)<input type="number" min="1" max="50" value={form.priority} onChange={e=>edit({...form,priority:e.target.value})}/></label>
+ <small>{key.startsWith('saved-')?'Blank fields keep your saved entries. ':''}Use this provider’s own sign-in details if requested. Test checks access without saving.</small>
  {form.fields.filter((f:Row)=>!f.advanced).map(field)}
  <details><summary>Advanced options</summary>{form.fields.filter((f:Row)=>f.advanced).map(field)}</details>
  <div className="actions"><button onClick={()=>send('test')}>Test</button><button className="primary" onClick={()=>send('save')}>Save indexer</button>{key.startsWith('saved-')&&<button onClick={()=>send('remove')}>Remove</button>}</div>
