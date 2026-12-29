@@ -1,3 +1,4 @@
+import { matchesTitle } from '../titleSearch';
 import React, { useMemo, useState } from 'react';
 import { Search, Download, Check, Clock, ShieldCheck, Settings } from 'lucide-react';
 import { MediaKind, ReleaseItem } from '../types/glassarr';
@@ -59,7 +60,7 @@ export const ReleasesView: React.FC<ReleasesViewProps> = ({
       if (kindFilter !== 'all' && r.kind !== kindFilter) return false;
       if (q) {
         return (
-          r.title.toLowerCase().includes(q) ||
+          matchesTitle(r.title, q) ||
           r.indexer.toLowerCase().includes(q) ||
           r.resolution.toLowerCase().includes(q)
         );
