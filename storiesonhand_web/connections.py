@@ -36,7 +36,9 @@ CONNECTIONS = {
     'audiobookshelf': ('Audiobookshelf', 'Library apps', 'api_key'),
     'bazarr': ('Bazarr', 'Library apps', None),
 }
+COMPANIONS={'tracearr':('Tracearr','/health'),'wizarr':('Wizarr','/health'),'dispatcharr':('Dispatcharr','/api/core/version/')}
 if os.getenv('STORIESONHAND_VIDEO_ONLY')=='1':
+    CONNECTIONS.update({k:(name,'Service status',None) for k,(name,_) in COMPANIONS.items()})
     for service in ('prowlarr','hardcover','suwayomi','kavita','grimmory','audiobookshelf'):
         CONNECTIONS.pop(service,None)
 
@@ -143,6 +145,16 @@ class ConnectionSettings:
 
     def probe(self,key,value):
         try:
+            if key in COMPANIONS:
+                from .provider_response import read_json
+                with requests.get(value['url']+COMPANIONS[key][1],timeout=(2,4),allow_redirects=False,stream=True) as response:
+                    if response.status_code!=200:raise ServiceError()
+                    data=read_json(response,65536)
+                    if not isinstance(data,dict):raise ServiceError()
+                    if key=='dispatcharr':
+                        if not data.get('version'):raise ServiceError()
+                    elif str(data.get('status','')).lower() not in ('ok','healthy','up','success'):raise ServiceError()
+                return {}
             if key=='kavita':
                 if value.get('api_key'):
                     NativeReader(key,value).libraries();return {}
