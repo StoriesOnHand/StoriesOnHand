@@ -141,6 +141,8 @@ class Wanted:
 class Calendar:
     """Upcoming and recent episodes and movie releases for requested titles (TMDB metadata)."""
 
+    PAGE_SIZE = 200
+
     def __init__(self, catalogs):
         self.catalogs = catalogs
 
@@ -149,13 +151,18 @@ class Calendar:
         try:return self.catalogs.cached(('calendar', key, path), lambda: self.catalogs.tmdb(path), ttl=21600) or {}
         except Exception:return {}  # one unavailable title must not hide the rest of the calendar
 
-    def entries(self, db, principal, owner_id, start, days):
+    def entries(self, db, principal, owner_id, start, days, *, page=1, paging=None):
         end = start + timedelta(days=days)
         scope = '' if owner_id is None else ' AND r.owner_id=?'
         titles = db.execute('''SELECT DISTINCT c.id,c.kind,c.provider_id,c.title,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id
-            WHERE c.provider IN ('tmdb','cinemeta') AND c.kind IN ('movie','tv','anime')''' + scope + ' ORDER BY c.id DESC LIMIT 200',
+            WHERE c.provider IN ('tmdb','cinemeta') AND c.kind IN ('movie','tv','anime')''' + scope + ' ORDER BY c.id DESC',
                             () if owner_id is None else (owner_id,)).fetchall()
         titles = [row for row in titles if visible(db, principal, row['metadata'])]
+        # Paginate only after applying visibility. Each batch bounds provider lookups.
+        offset = (page - 1) * self.PAGE_SIZE
+        if paging is not None:
+            paging.update(page=page, hasMore=len(titles) > offset + self.PAGE_SIZE)
+        titles = titles[offset:offset + self.PAGE_SIZE]
         # Readiness belongs to subscribed request variants/languages, not every
         # copy of the same catalog title in another account's queue.
         available = {(row[0], row[1]) for row in db.execute("""SELECT DISTINCT j.catalog_id,j.unit_key
@@ -746,7 +753,12 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
         if not 1 <= days <= 62:raise ValueError('Choose between 1 and 62 days.')
         principal = account()
         everyone = request.args.get('scope') == 'all' and privilege(db(), principal, 'requests.view')
-        return jsonify(start=start.isoformat(), days=days, items=calendar.entries(db(), principal, None if everyone else principal.id, start, days))
+        page = int(request.args.get('page', 1))
+        if not 1 <= page <= 10000:raise ValueError('Choose a valid calendar page.')
+        paging = {}
+        items = calendar.entries(db(), principal, None if everyone else principal.id, start, days,
+                                 page=page, paging=paging)
+        return jsonify(start=start.isoformat(), days=days, items=items, **paging)
 
     @app.get('/api/admin/backups')
     @administrator
