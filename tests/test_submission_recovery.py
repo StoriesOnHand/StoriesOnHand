@@ -10,6 +10,39 @@ from owner_fixture import owner_proof
 
 
 class ClientRecoveryTests(unittest.TestCase):
+    def test_video_sab_preflight_outage_and_duplicate_receipt(self):
+        service = Services({'_video_only':True, 'indexer_connector':{'url':'https://fixture.invalid'},
+                            'download_clients':{'sabnzbd':{'url':'https://fixture.invalid','api_key':'fixture'}}})
+        release = dict(protocol='usenet', providerId=1, url='https://fixture.invalid/release')
+        empty = {'queue':{'slots':[], 'noofslots':'0'}}
+        receipt = {'name':'Stories on Hand-1-2','category':'gather','nzo_id':'fixture'}
+        with patch.object(service,'safe_link',return_value=True), patch.object(service,'payload') as fetch, patch.object(service,'call') as add:
+            from storiesonhand_web.services import SubmissionUncertain
+            for failure in (ServiceError('offline'), {'history':{'slots':[], 'noofslots':1}},
+                            {'history':{'slots':[]},'status':False}, {'history':{'slots':[], 'error':'partial'}}):
+                with patch.object(service,'sab',side_effect=[empty, failure]), self.assertRaises(SubmissionUncertain):
+                    service.submit(release,'1-2')
+            with patch.object(service,'sab',side_effect=[empty,{'history':{'slots':[receipt]}}]):
+                self.assertEqual(service.submit(release,'1-2'),'sabnzbd:fixture')
+            fetch.assert_not_called()
+            add.assert_not_called()
+            fetch.return_value = b'<nzb/>'
+            add.return_value.json.return_value = {'status':True, 'nzo_ids':['new']}
+            with patch.object(service,'sab',side_effect=[empty,{'history':{'slots':[]}}]):
+                self.assertEqual(service.submit(release,'1-2'),'sabnzbd:new')
+            add.assert_called_once()
+
+    def test_lost_tag_does_not_clear_existing_hash_or_claim_ownership(self):
+        service = Services({})
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.return_value.status_code = 200
+        session.get.return_value.json.side_effect = [[], [{'hash':'a'*40,'category':'personal'}]]
+        with patch.object(service,'qb',return_value=(session,'https://fixture.invalid')), self.assertRaises(ServiceError):
+            service.recover_submission({'protocol':'torrent','infoHash':'a'*40},'1-2')
+        self.assertEqual(session.get.call_args.kwargs['params'], {'hashes':'a'*40})
+        session.post.assert_not_called()
+
     def test_sab_queue_and_history_are_checked_by_exact_owned_name(self):
         service=Services({})
         with patch.object(service,'sab',side_effect=[{'queue':{'slots':[]}},{'history':{'slots':[{'name':'Stories on Hand-1-2','category':'gather','nzo_id':'fixture'}]}}]) as read:
@@ -271,6 +304,15 @@ class RecoveryApiTests(JobFixture,unittest.TestCase):
             self.assertEqual(response.status_code,400)
             read.assert_not_called()
         self.assertEqual(self.state()['state'],'uncertain')
+
+    def test_video_confirmation_requires_original_release(self):
+        self.config['_video_only'] = True
+        with patch.object(Services,'recover_submission',return_value=None) as read:
+            self.assertEqual(self.post(self.admin,{'confirmAbsent':True}).status_code,400)
+            read.assert_not_called()
+            self.assertEqual(self.state()['state'],'uncertain')
+            self.assertEqual(self.post(self.admin,{'confirmAbsent':True,'releaseId':self.selected}).status_code,200)
+            self.assertEqual(self.state()['state'],'manual')
 
     def test_recovery_api_requires_explicit_absence_review_and_never_adds(self):
         with patch.object(Services,'recover_submission',return_value=None),patch.object(Services,'submit') as submit:
