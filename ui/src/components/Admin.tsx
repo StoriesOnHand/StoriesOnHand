@@ -118,7 +118,7 @@ function Quality({data,act,busy,reload}:Props){
  async function preview(g:Row,fresh=false){
    if(fresh){pick(g);limit('');score({});show(undefined)}
    const result=await act('guides/preview',fresh?{path:g.path,revision:data.guides.revision}:payload(g));
-   if(result.digest){show(result);mark(false)}
+   if(result.digest){show(result);mark(false);score(result.scores??{});limit(String(result.maxSizeGB??''))}
  }
  return <>
  <div className="profile-head"><div><small>Quality studio · TRaSH Guides</small><h2>Quality profiles</h2></div><span>{guide.length} presets</span></div>
@@ -132,6 +132,15 @@ function Quality({data,act,busy,reload}:Props){
  <div className="picker">{guide.map(g=><button key={g.path} disabled={busy} aria-pressed={g.path===selected?.path} onClick={()=>preview(g,true)}><span>{g.name}<small>{g.formatCount} formats · {g.cutoff}</small></span></button>)}{!guide.length&&<p>No matching presets</p>}</div></aside>
  <article>{selected?<><small>Profile review</small><h2>{selected.name}</h2><p>{selected.description}</p>
  <fieldset disabled={busy}>{review&&<>
+ {review.sync?.profileId&&<div className="rounded-xl bg-primary/5 p-3 space-y-2">
+ <strong>Update existing profile · {review.sync.changes.length} format changes</strong>
+ <p>Default and folder assignments stay in place. {review.sync.keepsPolicy?'Local upgrade and size rules are preserved.':''}</p>
+ {review.sync.fields.length>0&&<p>Changed settings · {review.sync.fields.join(', ')}</p>}
+ {review.sync.fields.includes('maxSizeGB')&&<p>Size limit · {review.sync.previousSize} → {review.maxSizeGB} GB</p>}
+ {review.sync.fields.includes('cutoff')&&<p>Cutoff · {review.sync.previousCutoff} → {review.cutoff}</p>}
+ {review.sync.changes.length>0&&<details open><summary>Review differences</summary>
+ <ul className="max-h-64 overflow-auto">{review.sync.changes.map((v:Row,i:number)=><li className="border-t border-white/10 py-2" key={i}>{v.action} · {v.name} · {v.previous??'—'} → {v.current??'—'} {v.rulesChanged?'· Matching rules changed':''}</li>)}</ul></details>}
+ </div>}
  <div className="chips">{selected.qualities.map((q:string)=><span key={q}>{q}</span>)}</div>
  <p>Upgrade cutoff · {review.cutoff} &nbsp; Minimum score · {review.minFormatScore??0}</p>
  <label>Maximum size (GB)<input type="number" min="0.1" max="500" step=".1" placeholder="Use guide default" value={max} onChange={e=>{limit(e.target.value);mark(true)}}/></label>
@@ -142,7 +151,7 @@ function Quality({data,act,busy,reload}:Props){
  {review.blockers?.map((b:unknown,i:number)=><p key={i}>{String(b)}</p>)}
  </>}
  <div className="actions"><button onClick={()=>preview(selected)}>Review changes</button>
- <button className="primary" disabled={!review?.ready||dirty} onClick={async()=>{const r=await act('profiles/import',{...payload(selected),digest:review?.digest});if(r.id){setDefault(r.id);reload();mark(true)}}}>Activate profile</button></div>
+ <button className="primary" disabled={!review?.ready||dirty} onClick={async()=>{const r=await act('profiles/import',{...payload(selected),digest:review?.digest});if(r.id){setDefault(r.id);reload();mark(true)}}}>{review?.sync?.profileId?'Apply reviewed update':'Activate profile'}</button></div>
  <p>Activation adds or updates the preset. Set it as default above to use it.</p>
  </fieldset></>:<><SlidersHorizontal/><h2>{profiles.find(p=>p.id===active)?.name||'Select a preset'}</h2><p>{profiles.find(p=>p.id===active)?.description}</p><p>Select a guide to inspect its qualities, score rules and size limit.</p></>}</article></div></>
 }
