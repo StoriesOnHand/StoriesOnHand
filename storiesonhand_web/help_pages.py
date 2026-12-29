@@ -86,7 +86,12 @@ def register(app):
 
     @routes.get('/help-assets/<name>')
     def help_asset(name):
-        if name not in ('help.css', 'help-ui.js'): abort(404)
+        if name in ('discover.jpg', 'options.jpg', 'requests.jpg'):
+            return send_file(ROOT / 'site' / name, max_age=300)
+        fonts = {'heading.ttf': 'outfit.ttf', 'body.ttf': 'source-sans-3.ttf'}
+        if name in fonts:
+            return send_file(ROOT / 'static' / 'fonts' / fonts[name], max_age=86400)
+        if name not in ('help.css', 'help-ui.js', 'center.css'): abort(404)
         return send_file(ROOT / 'static' / name, max_age=300)
 
     app.register_blueprint(routes)
