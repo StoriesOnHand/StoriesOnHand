@@ -1803,6 +1803,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         catalog_item(job['catalog_id'])
         body=request.get_json(silent=True) or {};confirmed=body.get('confirmAbsent',False)
         if type(confirmed) is not bool:raise ValueError('Confirm whether the download is absent.')
+        if confirmed and config.get('_video_only') and type(body.get('releaseId')) is not int:
+            raise ValueError('Refresh the selected release before clearing this submission.')
         try:return jsonify(engine.recover_submission(identity,confirmed,release_id=body.get('releaseId')))
         except ServiceError:raise ValueError('The client could not be checked reliably. Nothing was cleared or submitted.') from None
 
