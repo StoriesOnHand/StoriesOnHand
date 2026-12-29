@@ -35,6 +35,7 @@ class VideoHub(unittest.TestCase):
             if video_only:
                 config['engine']['existing_root']=root
                 config['existing_inventory']={f'tmdb:movie:{i}':[f'{i}.mkv'] for i in range(4)}
+                config['existing_inventory'].update({'tmdb:tv:99:s01e01':['1.mkv'],'tmdb:tv:99:s02e01':['2.mkv']})
             client = create_app(config).test_client()
             def get(path):
                 response = client.get(path, base_url=origin)
@@ -99,6 +100,22 @@ class VideoHub(unittest.TestCase):
                 Path(root,'3.mkv').unlink()
                 self.assertEqual(get(requests+'&status=ready').json['total'],0)
                 self.assertEqual(get(requests+'&status=saved').json['total'],1)
+                with closing(sqlite3.connect(Path(root,'gather.sqlite3'))) as db, db:
+                    db.row_factory=sqlite3.Row
+                    lib=Library(db)
+                    show=dict(kind='tv',provider='tmdb',providerId='99',title='Fictional Series',ref='tmdb:tv:99',
+                              seasonList=[dict(number=n,episodeCount=1) for n in (0,1,2)])
+                    series=lib.catalog(kind='tv',provider='tmdb',provider_id='99',title=show['title'],metadata=show)
+                    lib.request(Principal(1,True,True),series)
+                seasons=get(f'/api/catalog/{series}/seasons?inventory=1').json['items']
+                self.assertEqual([s['available'] for s in seasons],[[],[1],[1]])
+                url='/api/requests?page=1&q=Fictional'
+                complete=get(url+'&status=ready').json['items'][0]
+                self.assertEqual((complete['state'],complete['ready'],complete['total']),('available',2,2))
+                Path(root,'2.mkv').unlink()
+                incomplete=get(url+'&status=saved').json['items'][0]
+                self.assertEqual((incomplete['ready'],incomplete['total']),(1,2))
+                self.assertEqual(get(url+'&status=ready').json['total'],0)
             self.assertTrue(Path(root, 'gather.sqlite3').is_file())
             expected = ({'movies':True, 'tv':True, 'anime':True} if video_only else
                         {'movies':False, 'books':True, 'illustrated':True})

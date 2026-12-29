@@ -216,6 +216,22 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             WHERE id=? AND variant='standard' AND edition='any'""",(identity,)).fetchone()
         return bool(row and viewer_availability().get(item,row[0])['inLibrary'])
 
+    def series_library_counts(identity,item):
+        if not video_only or item.get('kind') not in ('tv','anime') or not item.get('seasonList'):
+            return None
+        row=db().execute("SELECT catalog_id FROM request WHERE id=? AND variant='standard' AND edition='any'",(identity,)).fetchone()
+        if not row:return None
+        policy=SeasonRequests(db()).get(identity)
+        counts={s['number']:s['episodeCount'] for s in item['seasonList']
+                if type(s.get('number')) is int and type(s.get('episodeCount')) is int and 0<s['episodeCount']<=10000}
+        if policy and any(n not in counts for n in policy.get('seasons',[])):return None
+        available=viewer_availability().video_units(item,row[0])
+        requested={(n,e) for n,count in counts.items() for e in range(1,count+1) if season_included(policy,n,e)}
+        for season,numbers in (policy or {}).get('episodes',{}).items():
+            requested.update((int(season),n) for n in numbers if season_included(policy,int(season),n))
+        if not requested:return None
+        return sum(f's{n:02}e{e:02}' in available for n,e in requested),len(requested)
+
     def request_summary(identity,item):
         from storiesonhand_core.request_policy import state as approval_state
         approval=approval_state(db(),identity)
@@ -230,10 +246,24 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             from .video_guard import retry_details
             details=retry_details(db(),identity)
             if details:summary['retryDetails']=details
+        if summary['state']=='partial':
+            counts=series_library_counts(identity,item)
+            if counts:
+                ready,total=counts
+                message=re.sub(r'^\d+ of \d+ episodes ready',f'{ready} of {total} episodes in your library',summary['message'])
+                summary.update(ready=ready,total=total,progress=round(100*ready/total,1),message=message)
         if summary['state']=='saved':
             historical=imported_summary(db(),identity,item,inventory)
             if historical is None:historical=reading_history_summary(db(),identity,item,inventory)
             if historical is not None:return historical
+            counts=series_library_counts(identity,item)
+            if counts:
+                ready,total=counts
+                if ready==total:
+                    return dict(state='available',progress=100,ready=ready,total=total,
+                                retryImport=False,message=f'{ready} of {total} episodes in your library.')
+                summary.update(ready=ready,total=total,progress=round(100*ready/total,1),
+                               message=f'{ready} of {total} episodes in your library. Remaining episodes are saved.')
             if saved_movie_present(identity,item):
                 return dict(state='available',progress=100,ready=1,total=1,
                             retryImport=False,message='Already in your library.')
@@ -281,7 +311,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return bool(active and transfers) and any(
                     transfers.get(job_id) == status for job_id in job_service()._visible_active_ids(identity))
             if status in ('ready','saved') and not active and identity not in historical:
-                present=saved_movie_present(identity,metadata[identity])
+                counts=series_library_counts(identity,metadata[identity])
+                present=counts[0]==counts[1] if counts else saved_movie_present(identity,metadata[identity])
                 return present if status=='ready' else not present
             if status == 'ready':
                 if 'available' not in active and identity not in historical:
@@ -1299,9 +1330,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def season_preview(identity):
         item=catalog_item(identity)
         if item['kind'] not in ('tv','anime'):raise ValueError('Choose a TV show or anime.')
-        item=catalogs.details(item)
-        if not filter_content([item]):raise PermissionError()
-        remember([item])
+        if request.args.get('inventory')!='1' or not item.get('seasonList'):
+            item=catalogs.details(item)
+            if not filter_content([item]):raise PermissionError()
+            remember([item])
         own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(account().id,identity)).fetchone()
         scopes=SeasonRequests(db());own_scope=scopes.get(own[0]) if own else None
         requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
@@ -1310,7 +1342,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         for season in item.get('seasonList',[]):
             n=season['number']
             available={key for key in units if key.startswith(f's{n:02}e')}
-            rows.append(dict(season,availableEpisodes=len(available),requested=any(season_included(scope,n) for scope in requested),requestedByYou=bool(own and season_included(own_scope,n))))
+            numbers=sorted(int(k.split('e')[1]) for k in available if re.fullmatch(r's[0-9]+e[0-9]+',k))
+            rows.append(dict(season,available=numbers,availableEpisodes=len(available),requested=any(season_included(scope,n) for scope in requested),requestedByYou=bool(own and season_included(own_scope,n))))
         return jsonify(items=rows,selection=own_scope,requestId=own[0] if own else None,ongoing=item.get('status') not in ('Ended','Canceled'))
 
     @app.post('/api/catalog/<int:identity>/episodes/unmonitor')
