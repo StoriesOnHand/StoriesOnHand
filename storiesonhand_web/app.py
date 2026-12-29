@@ -577,6 +577,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             path=request.path.rstrip('/')
             if not load_user():
                 response=app.send_static_file('video-login.html')
+            elif path in ('/setup','/settings/setup'):
+                return redirect('/settings?tab=general&setup=1')
             elif path.startswith('/settings/'):
                 tab={'libraries':'libraries','profiles':'quality','users':'household','server':'system','setup':'connections'}.get(path.split('/')[-1],'general')
                 return redirect('/settings?tab='+tab)
@@ -1895,6 +1897,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def movie_window():
         settings = movie_availability.validate(request.get_json())
+        if video_only and settings['window']!='home':
+            raise ValueError('Movies require a confirmed home release.')
         with db():
             db().execute('BEGIN IMMEDIATE')
             if settings != movie_availability.policy(db()):
@@ -2517,7 +2521,30 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/admin/catalog/<int:identity>/removal-preview')
     @administrator
     def preview_library_removal(identity):
-        return jsonify(LibraryRemoval(config,db(),inventory).preview(account(),identity,removal_item(identity)))
+        plan=LibraryRemoval(config,db(),inventory).preview(account(),identity,removal_item(identity))
+        if video_only:
+            matches=removal_requests(identity)
+            plan.update(requestCount=len(matches),requestRevision=removal_revision(matches),removeRequests=remove_default())
+        return jsonify(plan)
+
+    def removal_requests(identity):
+        return [tuple(row) for row in db().execute('SELECT id,owner_id,created_at FROM request WHERE catalog_id=? ORDER BY id',(identity,))]
+
+    def removal_revision(matches):
+        import hashlib
+        return hashlib.sha256(json.dumps(matches).encode()).hexdigest()
+
+    def remove_default():
+        return bool(db().execute("SELECT 1 FROM engine_setting WHERE key='remove-video-requests' AND value='1'").fetchone())
+
+    @app.route('/api/admin/removal-default',methods=['GET','POST'])
+    @administrator
+    def removal_default():
+        if request.method=='POST':
+            value=request.get_json().get('removeRequests')
+            if type(value)!=bool:raise ValueError('Choose whether to remove requests.')
+            with db():db().execute("INSERT OR REPLACE INTO engine_setting(key,value) VALUES('remove-video-requests',?)",(str(int(value)),))
+        return jsonify(ok=True,removeRequests=remove_default())
 
     @app.post('/api/admin/catalog/<int:identity>/remove-library')
     @administrator
@@ -2529,7 +2556,24 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             actions=VideoLibraryActions(engine,db())
             try:
                 with actions._exclusive():
+                    remove=video_only and body.get('removeRequests') is True
+                    matches=removal_requests(identity) if remove else []
+                    if remove and body.get('requestRevision')!=removal_revision(matches):
+                        raise ValueError('Requests changed. Review the new count before removing files.')
                     result=actions.guard.execute(account(),identity,removal_item(identity),body.get('planId'),body.get('confirmation'))
+                    if matches and result.get('ok'):
+                        try:
+                            with db():
+                                db().execute('BEGIN IMMEDIATE')
+                                actions.guard.authorize(account(),removal_item(identity))
+                                if removal_requests(identity)!=matches:raise ValueError('Requests changed.')
+                                for rid,_,_ in matches:
+                                    Jobs(db()).detach_in_transaction(rid)
+                                    db().execute('DELETE FROM request_state WHERE request_id=?',(rid,))
+                                    db().execute('DELETE FROM request WHERE id=?',(rid,))
+                            result['message']+=f' Removed {len(matches)} matching requests.'
+                        except Exception:
+                            result['message']+=' Request removal could not finish. Requests were kept.'
             except BlockingIOError:raise ServiceError('Another library operation is finishing. Try removal again shortly.') from None
         finally:engine.video_library_lock.release()
         inventory.trigger.set()
@@ -2681,7 +2725,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def video_system():
         import shutil
-        return jsonify(version=os.getenv('STORIESONHAND_VERSION'),revision=os.getenv('STORIESONHAND_REVISION'),
+        from . import video_guard
+        return jsonify(retryMinutes=video_guard.minutes(db()),version=os.getenv('STORIESONHAND_VERSION'),revision=os.getenv('STORIESONHAND_REVISION'),
                        minutes=int((time.monotonic()-boot_time)/60),jobs=db().execute('SELECT count(*) FROM acquisition_job').fetchone()[0],
                        journal=db().execute('PRAGMA journal_mode').fetchone()[0].upper(),freeGB=round(shutil.disk_usage(data).free/1e9,1),dbMB=round(database.stat().st_size/1e6,1),
                        downloads=downloads_enabled(),holdMinutes=config['_torrent_hold'],seedMinutes=config['_seed_minutes'],
@@ -2692,6 +2737,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/admin/video-system')
     @administrator
     def save_seeding():
+        if set(request.json)=={'retryMinutes'}:
+            value=request.json['retryMinutes']
+            if type(value)!=int or not 1<=value<=10080:
+                raise ValueError('Choose a cooldown between 1 and 10080 minutes.')
+            with db():db().execute("INSERT OR REPLACE INTO engine_setting(key,value) VALUES('video-retry-minutes',?)",(str(value),))
+            engine.wake.set()
+            return jsonify(ok=True,message='Retry cooldown saved.')
         if set(request.json)=={'holdMinutes'}:
             value=request.json['holdMinutes']
             if type(value)!=int or not 0<=value<=525600:

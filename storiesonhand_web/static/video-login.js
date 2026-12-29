@@ -21,7 +21,11 @@ async function start(){
   if(s.providers?.length)for(const id of ['local',...s.providers]){
     if(!Object.hasOwn(methods,id))continue;
     const b=document.createElement('button');
-    b.textContent=methods[id];b.value=id;
+    const icon=document.createElement('img');
+    icon.src=id==='local'?'/assets/stories-icon.png':'/assets/providers/'+id+'.svg';
+    icon.width=24;icon.height=24;icon.alt='';
+    b.append(icon,document.createTextNode(methods[id]));b.value=id;
+    b.type='button';
     b.onclick=async()=>{
       if(id!=='plex')return select(id);
       try{const v=await api('auth/plex/start',{});location.assign(v.authorizationUrl);}

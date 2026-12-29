@@ -16,6 +16,7 @@ import { WantedView } from './components/WantedView';
 import { CalendarView } from './components/CalendarView';
 import { ReleasesView } from './components/ReleasesView';
 import { IssuesView } from './components/IssuesView';
+import {Removal,Setup} from './components/Setup';
 import { SettingsView } from './components/SettingsView';
 import { ToastContainer } from './components/Toast';
 
@@ -43,6 +44,7 @@ export default function App() {
   if (!session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
     {error || 'Loading Stories on Hand…'} {error && <button className={actionStyle} onClick={()=>location.reload()}>Try again</button>}
   </div></main>;
+  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user}/>;
   return <Hub session={session} preferences={preferences} onPreferences={setPreferences} />;
 }
 
@@ -329,6 +331,7 @@ function Hub({session,preferences,onPreferences}:{session:Row;preferences:Row;on
           />
         )}
 
+        {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
