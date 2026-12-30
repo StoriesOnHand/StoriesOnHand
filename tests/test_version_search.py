@@ -117,6 +117,15 @@ class VersionSearchTests(unittest.TestCase):
         self.assertIn('Fictional Journey',queries)
         self.assertEqual(len(results),2)
 
+    def test_manual_review_only_for_exact_title_and_adjacent_year(self):
+        result=assess(self.release,self.item,{})
+        self.assertEqual(result['yearReview']['release'],'2001')
+        self.assertFalse(result['eligible'])
+        for title in ['Another.Title.2001','Fictional.Journey.3.2001','Fictional.Journey.1989',
+                      'Fictional.Journey.2001.2003','Fictional.Journey']:
+            self.assertNotIn('yearReview',assess(dict(self.release,title=title+'.1080p'),self.item,{}))
+        self.assertNotIn('yearReview',assess(dict(self.release,identityConflict=True),self.item,{}))
+
     def test_search_reserves_a_slot_for_verified_premiere(self):
         self.item.update(originalYear='2002',releaseYears=['2001','2002'])
         queries,_=self.search(broaden=True)

@@ -71,12 +71,21 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
       {job && releases.map(r=>{
         const a=r.assessment;
         const checks=Array.isArray(a?.reasons)?[...new Set(a.reasons)].join(' · '):'';
+        const review=page.kind==='movie' && a?.yearReview && page.protocols?.includes(r.protocol) ? a.yearReview : null;
         const reason= !a?.identityMatches || !a?.selectable ? checks||'Unsupported release' :
           !page.protocols?.includes(r.protocol)?'No matching download client':'';
         return <article key={r.id} className="rounded-2xl bg-surface p-4 space-y-2">
           <h3 className="font-semibold break-all">{r.title}</h3>
           <p className="text-xs text-on-surface-variant break-words">{[r.protocol,r.provider,a?.quality,r.size>0?(r.size/1073741824).toFixed(2)+' GB':'',r.seeders!=null?r.seeders+' seeds':''].filter(Boolean).join(' · ')}</p>
-          {reason?<p>{reason}</p>:<>
+          {review?<div className="space-y-2 rounded-xl border border-amber-300/30 p-3">
+            <p className="font-semibold text-amber-300">Catalog {review.catalog} · Release {review.release}</p>
+            <p>{checks}</p>
+            <p className="text-xs">Check that this is the same movie. Approval applies to this copy once. Home release rules still apply.</p>
+            <button className={button} disabled={busy||locked(job)||!page.acquisitionEnabled} onClick={()=>{
+              if(confirm(`Download this copy of ${req.title} once?\n\n${r.title}\nCatalog year ${review.catalog} · Release year ${review.release}\n${checks}\n\nThis overrides the year mismatch, automatic preferences and retry timer for this selection only.`))
+                void run(async()=>{await post(`admin/jobs/${job.id}/select`,{releaseId:r.id,force:true,yearReview:review.token});close()});
+            }}>Review year &amp; force download</button>
+          </div>:reason?<p>{reason}</p>:<>
             {!a.eligible && <p className="text-amber-300">{checks||'Outside the automatic quality profile'}</p>}
             <button className={button} disabled={busy||locked(job)||!page.acquisitionEnabled} onClick={()=>{
               if(confirm(`Force download for ${req.title} · ${job.label || job.unit_key}?\n\n${r.title}\n\nSkip this retry timer once${a.eligible?'':' and override automatic preferences'}?`))

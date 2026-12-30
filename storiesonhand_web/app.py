@@ -1982,8 +1982,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         force=request.json.get('force',False)
         if type(force) is not bool:raise ValueError('Invalid selection mode.')
         if force and (not video_only or not account().is_admin):raise PermissionError()
+        review=request.json.get('yearReview')
+        if review is not None and (not force or not isinstance(review,str) or len(review)!=64):
+            raise ValueError('Review the movie year before forcing a selection.')
         try:
-            if force:engine.select(identity,release,replace=replace,actor=account().id)
+            if force:engine.select(identity,release,replace=replace,actor=account().id,**({'year_review':review} if review else {}))
             else:engine.select(identity,release,replace=replace)
         except ValueError as error:
             if str(error).startswith('Confirm that you want'):

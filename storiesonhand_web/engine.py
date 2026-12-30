@@ -966,9 +966,9 @@ class Engine:
             raise ValueError('This version previously failed. Choose a different copy.')
         if release_management.blocked_release(db,job['id'],release_id):raise ValueError('This release is blocked. Choose a different copy.')
         if time.time()-release['fetched']>3600:raise ValueError('These results expired. Search again.')
-        from storiesonhand_core.acquisition import assess
         checked=self.with_profile(db,self.item(db,job))
-        release['assessment']=assess(release,checked,json.loads(job['unit']))
+        review=self.pending_year(db,job,release_id) if manual else None
+        release['assessment']=self.reviewed_assessment(release,checked,job,review)
         if not release['assessment']['identityMatches']:raise ValueError('The title, author, year or episode does not match. This release cannot be sent automatically.')
         if not release['assessment'].get('selectable',True):raise ValueError('This version is unsafe or unsupported. Choose a different copy.')
         if not manual and not release['assessment']['eligible'] and not release['assessment'].get('timingHeld'):raise ValueError('This release does not meet the profile.')
@@ -1013,6 +1013,8 @@ class Engine:
                 marker = db.execute('SELECT value FROM engine_setting WHERE key=?',
                                     (f"video-force:{job['id']}:{release_id}",)).fetchone() if manual and pending else None
                 force = json.loads(marker[0]) if marker else None
+                if review is not None and (not force or len(force)!=3 or force[2]!=review):
+                    raise JobChanged('Year approval expired. Review this release again.')
                 if force:
                     video_guard.manual_target(db,live,self.item(db,live),force[0])
                     if release_management.fingerprint(release)!=force[1]:
@@ -1087,7 +1089,26 @@ class Engine:
                 return {'ok':False,'needsConfirmation':True,'message':'No matching job was found. Check the client queue and history yourself before clearing this submission. Nothing will download automatically.'}
             except Exception:db.rollback();raise
 
-    def select(self,job_id,release_id,replace=False,*,actor=None):
+    def reviewed_assessment(self,release,item,job,review=None):
+        from storiesonhand_core.acquisition import assess
+        unit=json.loads(job['unit'])
+        result=assess(release,item,unit)
+        if review is None:return result
+        year=result.get('yearReview')
+        if not self.config.get('_video_only') or not year or review!=year['token']:
+            raise ValueError('The year or release changed. Refresh and review the copy again.')
+        # No edits to the catalog, job identity or future automatic matching.
+        return assess(release,dict(item,releaseYears=[year['release']]),unit)
+
+    def pending_year(self,db,job,release_id):
+        row=db.execute('''SELECT value FROM engine_setting JOIN release_selection s
+                          ON s.job_id=? AND s.release_id=? WHERE key=?''',
+                       (job['id'],release_id,f"video-force:{job['id']}:{release_id}")).fetchone()
+        marker=json.loads(row[0]) if row else []
+        return marker[2] if len(marker)==3 else None
+
+    def select(self,job_id,release_id,replace=False,*,actor=None,year_review=None):
+        if year_review is not None and actor is None:raise PermissionError()
         with closing(self.connection()) as db:
             job=db.execute('SELECT * FROM acquisition_job WHERE id=? AND detached=0',(job_id,)).fetchone()
             if not job:raise ValueError('Request is no longer active.')
@@ -1097,8 +1118,7 @@ class Engine:
             if not release:raise ValueError('Search again before choosing a version.')
             if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release is blocked. Choose a different copy.')
             data=json.loads(release[0])
-            from storiesonhand_core.acquisition import assess
-            data['assessment']=assess(data,self.with_profile(db,self.item(db,job)),json.loads(job['unit']))
+            data['assessment']=self.reviewed_assessment(data,self.with_profile(db,self.item(db,job)),job,year_review)
             if release['rejected'] or not data['assessment'].get('selectable',True):raise ValueError('This version failed or is unsupported. Choose a different copy.')
             if not data['assessment']['identityMatches']:raise ValueError('The title or episode does not match this request.')
             if time.time()-data['fetched']>3600:raise ValueError('The search results expired. Search again.')
@@ -1128,7 +1148,7 @@ class Engine:
                     db.execute('DELETE FROM engine_setting WHERE key GLOB ?', (f'video-force:{job_id}:*',))
                     if actor is not None:
                         db.execute('INSERT INTO engine_setting(key,value) VALUES(?,?)',
-                                   (f'video-force:{job_id}:{release_id}',json.dumps([actor,release_management.fingerprint(data)])))
+                                   (f'video-force:{job_id}:{release_id}',json.dumps([actor,release_management.fingerprint(data),year_review])))
         self.wake.set()
 
     def perform_selection(self,db,job,release_id,replace):
@@ -1138,8 +1158,7 @@ class Engine:
         if not candidate:raise ValueError('Search again before switching.')
         if release_management.blocked_release(db,job_id,release_id):raise ValueError('This release is blocked. Choose a different copy.')
         release=json.loads(candidate[0])
-        from storiesonhand_core.acquisition import assess
-        release['assessment']=assess(release,self.with_profile(db,self.item(db,job)),json.loads(job['unit']))
+        release['assessment']=self.reviewed_assessment(release,self.with_profile(db,self.item(db,job)),job,self.pending_year(db,job,release_id))
         if candidate['rejected'] or not release['assessment'].get('selectable',True):raise ValueError('Choose a different working version.')
         if not release['assessment']['identityMatches'] or time.time()-release['fetched']>3600:raise ValueError('The chosen version needs a fresh matching search.')
         reserved=sum(3*int(json.loads(row[0]).get('size') or 0) for row in db.execute("SELECT r.payload FROM acquisition_job j JOIN acquisition_release r ON r.id=j.selected_release WHERE j.id<>? AND j.detached=0 AND j.state IN ('downloading','importing','submitting','uncertain')",(job_id,)))
