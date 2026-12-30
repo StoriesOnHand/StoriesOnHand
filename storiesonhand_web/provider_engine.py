@@ -137,6 +137,39 @@ class Engine:
         if key not in self.schemas:raise ValueError('Choose an indexer from the catalog.')
         return self.schemas[key]
 
+def migration_options(engine,connector):
+    from .release_feed import bounded_get
+    import copy
+    records=bounded_get(connector,'/api/v1/indexer',json_body=True)
+    if not isinstance(records,list):raise ProviderError('Invalid provider list.')
+    existing={item['name'].strip().casefold() for item in engine.configured()}
+    result={}
+    for entry in records[:500]:
+        if not isinstance(entry,dict) or type(entry.get('id')) is not int:continue
+        name=entry.get('name')
+        if not isinstance(name,str) or not 1<=len(name.strip())<=100:continue
+        fields={f['name']:f.get('value') for f in (entry.get('fields') or []) if isinstance(f,dict) and isinstance(f.get('name'),str)}
+        matches=[s for s in engine.schemas.values() if s['implementation']==entry.get('implementation')
+                 and s.get('definitionName')==entry.get('definitionName') and s.get('protocol')==entry.get('protocol')
+                 and next((f.get('value') for f in s['fields'] if f['name']=='definitionFile'),None)==fields.get('definitionFile')]
+        reason=''
+        row=None
+        if name.strip().casefold() in existing:reason='Already in the catalog'
+        elif len(matches)!=1:reason='Choose a matching provider manually'
+        else:
+            row=copy.deepcopy(matches[0])
+            priority=entry.get('priority')
+            row.update(name=name.strip(),enable=False,appProfileId=1,priority=priority if type(priority) is int and 1<=priority<=50 else 25)
+            for field in row['fields']:
+                key=field['name']
+                if key=='definitionFile' or field.get('type')=='info':continue
+                value=fields.get(key)
+                if isinstance(value,str) and value and set(value.strip())<=set('*•●'):reason='Re-enter hidden credentials in the catalog'
+                if value is not None:field['value']=value
+        result[entry['id']]=(name,reason,row)
+    return result
+
+
 def register(app,config,admin):
     engine=Engine(config)
 
@@ -201,6 +234,27 @@ def register(app,config,admin):
                 except ProviderError:
                     return jsonify(ok=True,message='Change saved. Reload the catalog to verify the new list.')
             return jsonify(ok=True,message={'test':'Indexer test passed.','save':'Indexer saved.','remove':'Indexer removed.'}[action])
+
+    @app.post('/api/admin/provider-migration')
+    @admin
+    def migrate():
+        from .services import ServiceError
+        connector=config.get('indexer_connector')
+        if not connector:raise ProviderError('No saved Prowlarr connection.')
+        if not engine.schemas:raise ProviderError('Wait for the built-in catalog to load.')
+        body=request.get_json()
+        if not isinstance(body,dict):raise ProviderError('Choose a provider to import.')
+        with engine.lock:
+            try:options=migration_options(engine,connector)
+            except ServiceError:raise ProviderError('Check the saved Prowlarr connection.') from None
+            if not body:
+                return jsonify(items=[dict(id=k,name=n,reason=r) for k,(n,r,_) in options.items()],message='Review providers below.')
+            ident=body.get('id')
+            if type(ident) is not int or ident not in options:raise ProviderError('Refresh the provider list.')
+            name,reason,row=options[ident]
+            if reason or name!=body.get('name'):raise ProviderError(reason or 'Provider changed. Refresh the list.')
+            engine.call('','POST',row)
+            return jsonify(ok=True,message='Imported disabled. Review credentials, restrictions and feed settings before enabling.')
 
     @app.post('/api/admin/provider-retry')
     @admin

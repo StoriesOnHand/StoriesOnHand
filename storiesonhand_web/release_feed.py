@@ -38,6 +38,23 @@ def bounded_get(connector,path,*,params=None,json_body=False):
         raise ServiceError('Prowlarr release feeds are unavailable.') from None
 
 
+def direct_page(config,source):
+    from .video_indexers import get_bytes,cipher
+    row=next((r for r in config.get('_direct',[]) if r.get('enabled') and r['id']==source['direct']),None)
+    if not row:raise ServiceError('Feed disabled.')
+    try:
+        data=get_bytes(row['url'],dict(t='search',extended=1,limit=200,apikey=row['key']))
+        releases=parse(data,source,{'url':row['url']})
+        box=cipher(config)
+        for release in releases:
+            token=box.encrypt(json.dumps([row['id'],release['url']]).encode())
+            release['url']='direct:'+token.decode()
+            release['guid']=hashlib.sha256((row['id']+release['guid']).encode()).hexdigest()
+        return releases
+    except Exception:
+        raise ServiceError('Direct feed unavailable. Check the indexer endpoint and credentials.') from None
+
+
 def sources(connector):
     profiles=bounded_get(connector,'/api/v1/appprofile',json_body=True)
     rows=bounded_get(connector,'/api/v1/indexer',json_body=True)
@@ -135,9 +152,13 @@ class ReleaseFeed:
             if not jobs.enabled() or not jobs.feed_enabled():
                 self.cache.clear();self.indexed=[];self.title_index={};self.index_key=None;return
             connector=self.engine.config.get('_builtin') or self.engine.config.get('indexer_connector')
-            if not connector:return
+            direct=[r for r in self.engine.config.get('_direct',[]) if r.get('enabled') and r.get('type') in ('torznab','newznab')]
+            if not connector and not direct:
+                self.cache.clear();self.sources=[];self.connector_key=None;self.index_key=None
+                return
             # Replacing a connector must discard every old authenticated link.
-            key=hashlib.sha256((connector['url']+'\0'+connector['api_key']).encode()).digest()
+            identity=json.dumps([connector,direct],sort_keys=True) if direct else connector['url']+'\0'+connector['api_key']
+            key=hashlib.sha256(identity.encode()).digest()
             if key!=self.connector_key:
                 self.sources=[];self.cache.clear();self.checked.clear();self.last_discovery=0;self.connector_key=key
                 self.discovery_failed=False;self.failed_sources.clear()
@@ -145,23 +166,29 @@ class ReleaseFeed:
             if stamp-self.last_discovery>=900:
                 self.last_discovery=stamp
                 try:
-                    self.sources=sources(connector)
+                    self.sources=sources(connector) if connector else []
                     self.discovery_failed=False
                 except ServiceError as error:
                     self.engine.events.record('feed.failed',error,component='prowlarr',action='search')
                     self.sources=[];self.cache.clear();self.failed_sources.clear();self.discovery_failed=True
+                for number,row in enumerate(direct,1):
+                    self.sources.append(dict(id=-number,name=row['name'],direct=row['id'],minimumSeeders=1,
+                        protocol='torrent' if row['type']=='torznab' else 'usenet'))
                 allowed={source['id'] for source in self.sources}
                 self.cache={k:v for k,v in self.cache.items() if k in allowed}
                 self.checked={k:v for k,v in self.checked.items() if k in allowed}
                 self.failed_sources.intersection_update(allowed)
-            if self.discovery_failed:
+            if self.discovery_failed and not direct:
                 self.status(db,'Prowlarr feeds are unavailable. Scheduled title searches continue.');return
             due=next((s for s in sorted(self.sources,key=lambda s:self.checked.get(s['id'],0)) if stamp-self.checked.get(s['id'],0)>=900),None)
             if due:
                 self.checked[due['id']]=stamp
                 try:
-                    data=bounded_get(connector,f"/{due['id']}/api",params={'t':'search','extended':1,'limit':200})
-                    self.cache[due['id']]=parse(data,due,connector)
+                    if 'direct' in due:
+                        self.cache[due['id']]=direct_page(self.engine.config,due)
+                    else:
+                        data=bounded_get(connector,f"/{due['id']}/api",params={'t':'search','extended':1,'limit':200})
+                        self.cache[due['id']]=parse(data,due,connector)
                     self.failed_sources.discard(due['id'])
                 except ServiceError as error:
                     self.engine.events.record('feed.failed',error,component='prowlarr',action='search');self.cache.pop(due['id'],None)
@@ -243,4 +270,7 @@ class ReleaseFeed:
             elif self.failed_sources:
                 message=f'{len(self.failed_sources)} of {len(self.sources)} Prowlarr feeds failed their last check. Other feeds and scheduled title searches can continue.'
             else:message='Monitoring new releases through Prowlarr.'
+            if direct:
+                message=message.replace('Prowlarr','indexer')
+                if self.discovery_failed:message='Catalog discovery failed. '+message
             self.status(db,message,matched)

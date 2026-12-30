@@ -45,6 +45,19 @@ class ProblemHistoryTests(unittest.TestCase):
   with self.db:self.events.review(self.db,reference)
   self.assertEqual(self.events.listing(self.db)['total'],0)
   self.events.record('engine.failed',RuntimeError(),job_id=17);self.assertEqual(self.events.listing(self.db)['total'],1)
+ def test_newer_status_does_not_erase_the_incident(self):
+  self.events.record('engine.waiting',job_id=17)
+  self.events.record('inventory.failed')
+  self.db.executescript('''CREATE TABLE acquisition_job(id,state,detached);
+   INSERT INTO acquisition_job VALUES(17,'available',0);
+   CREATE TABLE inventory_status(ok,checked_at);
+   INSERT INTO inventory_status VALUES(1,'2999-01-01');''')
+  result=self.events.listing(self.db)['items']
+  self.assertEqual(len(result),2)
+  self.assertTrue(any('available' in r.get('current','') for r in result))
+  self.assertTrue(any('successfully' in r.get('current','') for r in result))
+  self.db.execute('UPDATE inventory_status SET ok=0')
+  self.assertFalse(any('successfully' in r.get('current','') for r in self.events.listing(self.db)['items']))
  def test_history_is_bounded_and_filters_do_not_change_records(self):
   with patch('storiesonhand_web.diagnostics.LIMIT',5),self.assertLogs('storiesonhand.problems'):
    for index in range(9):self.events.record('engine.failed',RuntimeError(),job_id=index+1)

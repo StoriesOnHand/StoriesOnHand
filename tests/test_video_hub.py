@@ -79,6 +79,10 @@ class VideoHub(unittest.TestCase):
                 def save(path,body):
                     return client.post('/api/admin/'+path,base_url=origin,json=body,headers={'Origin':origin,'X-CSRF-Token':session['csrf']})
                 settings=get('/api/admin/settings')
+                summary=get('/api/admin/effective-settings')
+                self.assertEqual(summary.json,dict(initial_setup_required=settings.json['setupRequired'],
+                    engine=dict(import_mode='shared-library' if settings.json['sharedLibrary'] else 'isolated')))
+                self.assertIn('attachment',summary.headers['Content-Disposition'])
                 self.assertNotIn(b'private-fixture',settings.data)
                 self.assertTrue(settings.json['searchConnector']['legacy'])
                 self.assertTrue(get('/api/admin/video-indexers').json['legacyConnected'])
@@ -89,6 +93,8 @@ class VideoHub(unittest.TestCase):
                 self.assertTrue(status['configured'])
                 self.assertFalse(status['feedSupported'])
                 self.assertEqual(save('release-feed',{'enabled':True}).status_code,400)
+                config['_direct']=[dict(enabled=True,type='torznab')]
+                self.assertTrue(get('/api/admin/settings').json['searchConnector']['feedSupported'])
                 config['_direct']=[]
                 self.assertEqual(save('movie-window',{'country':'GB','fallbackCountry':'NL','window':'home'}).status_code,200)
                 self.assertEqual(get('/api/admin/settings').json['movieWindow']['fallbackCountry'],'NL')

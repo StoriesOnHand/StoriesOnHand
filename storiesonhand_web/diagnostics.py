@@ -156,6 +156,18 @@ class Diagnostics:
         total_pages=max(1,(len(items)+19)//20);page=min(page,total_pages);start=(page-1)*20;totals={0:0,1:0}
         for reviewed,code,count in db.execute('SELECT reviewed,code,count(*) FROM diagnostic_problem WHERE last_at>=? GROUP BY reviewed,code',(time.time()-30*86400,)):
             if code in PROBLEMS and PROBLEMS[code][0]!='info':totals[reviewed]+=count
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for item in items[start:start+20]:
+            job=item['details']['jobId']
+            if job and 'acquisition_job' in tables:
+                current=db.execute('SELECT state,detached FROM acquisition_job WHERE id=?',(job,)).fetchone()
+                if current and current[1]:item['current']='Job detached'
+                elif current and current[0] in ('available','waiting','searching','downloading','monitoring','failed','queued','retrying','importing'):
+                    item['current']='Current job status · '+current[0]
+            if item['code']==CODES['inventory.failed'] and 'inventory_status' in tables:
+                checks=db.execute("SELECT ok,julianday(checked_at)>julianday(?) FROM inventory_status",(item['lastAt'],)).fetchall()
+                if checks and all(ok and later for ok,later in checks):
+                    item['current']='All listed library sources refreshed successfully after this alert.'
         return {'items':items[start:start+20],'total':len(items),'page':page,'totalPages':total_pages,'perPage':20,'open':totals.get(0,0),'reviewed':totals.get(1,0),'components':COMPONENTS,'retentionDays':30,'limit':LIMIT,'redacted':True}
     def review(self,db,reference):
         if not isinstance(reference,str) or not re.fullmatch(r'SOH-[0-9a-f]{16}',reference):raise ValueError('Choose a recorded problem.')

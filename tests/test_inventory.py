@@ -57,6 +57,15 @@ class InventoryTests(unittest.TestCase):
    self.assertEqual(db.execute("SELECT identity FROM inventory_item WHERE source='reading'").fetchall(),[(str(new),)])
    self.assertEqual(db.execute("SELECT ok,count FROM inventory_status WHERE source='reading'").fetchone(),(1,1))
 
+ def test_unused_legacy_manifest_only_skipped_after_successful_media_sync(self):
+  self.config['library_inventory']['manifest_file']='/config/library-manifest.json'
+  with patch.object(self.inventory,'media',return_value=[]),closing(sqlite3.connect(self.inventory.database)) as db:
+   self.inventory.sync()
+   self.assertIsNone(db.execute("SELECT ok FROM inventory_status WHERE source='manifest'").fetchone())
+   with db:db.execute("INSERT INTO inventory_status VALUES('manifest',1,'earlier',0)")
+   for _ in range(2):
+    self.inventory.sync()
+    self.assertEqual(db.execute("SELECT ok FROM inventory_status WHERE source='manifest'").fetchone(),(0,))
  def test_failed_refresh_retains_previous_snapshot_without_diagnostics(self):
   with closing(sqlite3.connect(self.inventory.database)) as db,db:db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('jellyfin','old',json.dumps({'kind':'movie','refs':['tmdb:movie:1'],'paths':[]})))
   with patch.object(self.inventory,'media',side_effect=ValueError('Private diagnostic')):self.inventory.sync()

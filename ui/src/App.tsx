@@ -146,9 +146,19 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   useEffect(()=>{
     if(activeView!=='discover'||!data||term)return;
     const ctrl=new AbortController();
-    const timer=window.setTimeout(()=>{api('calendar?days=7',ctrl.signal).then(r=>{
-      if(!ctrl.signal.aborted)weekChanged(calendarEvents(rows(r.items)).filter(e=>visible(session).includes(e.kind)));
-    }).catch(()=>{if(!ctrl.signal.aborted)weekChanged([])});},800);
+    const timer=window.setTimeout(async()=>{
+      const events:Row[]=[];
+      weekChanged([]);
+      try {
+        for(let page=1;page<=10000&&!ctrl.signal.aborted;page++){
+          const r=await api('calendar?days=7'+(page===1?'':'&page='+page),ctrl.signal);
+          if(ctrl.signal.aborted)return;
+          events.push(...rows(r.items));
+          weekChanged(calendarEvents(events).filter(e=>visible(session).includes(e.kind)));
+          if(!r.hasMore||r.page!==page)break;
+        }
+      } catch { /* retain earlier pages when the next request fails */ }
+    },800);
     return ()=>{window.clearTimeout(timer);ctrl.abort()};
   },[activeView,session,!!data,term]);
   const navigate = (next:Route) => {

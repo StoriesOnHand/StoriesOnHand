@@ -21,7 +21,10 @@ export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:
   if(step!==4)return;
   Promise.all([api('admin/setup'),api('admin/video-indexers'),api('admin/settings')]).then(([s,i,r])=>{
     const code=r.movieWindow?.country||'US';
-    region(code);show({...s,code,fallback:r.movieWindow?.fallbackCountry,indexers:i.items.filter((v:Row)=>v.enabled).length,catalog:i.catalogActive,legacy:i.legacyConnected})
+    let localeRegion:string|undefined;
+    try {localeRegion=new Intl.Locale(navigator.language).region} catch { /* browser has no region */ }
+    const suggestion=r.instanceCountry&&r.instanceCountry!=='US'?r.instanceCountry:localeRegion;
+    region(!r.releaseCountrySet&&/^[A-Z]{2}$/.test(suggestion||'')?suggestion:code);show({...s,code,releaseCountrySet:r.releaseCountrySet,fallback:r.movieWindow?.fallbackCountry,indexers:i.items.filter((v:Row)=>v.enabled).length,catalog:i.catalogActive,legacy:i.legacyConnected})
   }).catch(e=>say(e.message))
  },[step]);
  async function move(n:number){
@@ -29,7 +32,7 @@ export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:
   try{
    if(n===5){
     if(!review||!/^[A-Z]{2}$/.test(country))throw Error('Enter a two-letter release country.');
-    if(country!==review.code)await api('admin/movie-window',undefined,{csrf,body:{window:'home',country,...(review.fallback&&review.fallback!==country?{fallbackCountry:review.fallback}:{})}});
+    if(country!==review.code||!review.releaseCountrySet)await api('admin/movie-window',undefined,{csrf,body:{window:'home',country,...(review.fallback&&review.fallback!==country?{fallbackCountry:review.fallback}:{})}});
     const videoShelves=categories.join(',');
     const current=await api('preferences');
     await api('preferences',undefined,{csrf,body:preferenceUpdate(current,{videoShelves})});
