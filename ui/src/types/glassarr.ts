@@ -11,6 +11,7 @@ export type AppView =
   | 'settings';
 
 export type SettingsTab =
+  | 'updates'
   | 'general'
   | 'indexers'
   | 'connections'

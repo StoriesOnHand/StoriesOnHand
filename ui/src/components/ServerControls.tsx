@@ -1,3 +1,4 @@
+import {SubtitleQueue,FolderLanguages} from './SubtitleQueue';
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import type {Row} from '../hub';
@@ -42,6 +43,10 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
  {value&&<fieldset disabled={busy||!!value.fictional||!!value.readOnly} key={panel+revision}>
  <Controls panel={panel} data={value} save={save}/>
  </fieldset>}
+ {panel==='subtitles'&&value&&!value.fictional&&!value.readOnly&&<>
+ <FolderLanguages settings={value} csrf={csrf}/>
+ <SubtitleQueue csrf={csrf} paused={value.acquisitionPaused}/>
+ </>}
  </article>
 }
 function Controls({panel,data,save}:{panel:string;data:Row;save:Save}){
@@ -85,7 +90,9 @@ function Controls({panel,data,save}:{panel:string;data:Row;save:Save}){
  if(panel==='subtitles')return <><div className="actions">{toggle('Find subtitles','enabled')}{toggle('Forced subtitles','forced')}{toggle('Skip matching audio','skipMatchingAudio')}
  <label>Hearing impaired<select value={v.hearing} onChange={e=>edit('hearing',e.target.value)}>{['any','prefer','exclude'].map(k=><option key={k}>{k}</option>)}</select></label></div>
  <label>Languages · select up to five<select multiple size={6} value={v.languages} onChange={e=>edit('languages',Array.from(e.target.selectedOptions,o=>o.value))}>{Object.entries(v.languagesAvailable||{}).map(([k,n])=><option key={k} value={k}>{String(n)} ({k})</option>)}</select></label>
- {submit('Save subtitle policy','subtitles/settings',{languages:v.languages,enabled:v.enabled,forced:v.forced,hearing:v.hearing,skipMatchingAudio:!!v.skipMatchingAudio,...(v.upgradeDays?{upgradeDays:v.upgradeDays}:{})})}</>;
+ <div className="actions">{field('Verified upgrade window in days (0 disables)','upgradeDays',0,30)}</div>
+ {v.providers?.map((p:Row)=><p key={p.id}>{p.name} · {p.configured?'Configured':'Needs credentials'} · {p.scope}</p>)}
+ {submit('Save subtitle policy','subtitles/settings',{languages:v.languages,enabled:v.enabled,forced:v.forced,hearing:v.hearing,skipMatchingAudio:!!v.skipMatchingAudio,upgradeDays:v.upgradeDays||0})}</>;
  if(panel==='blocklist')return <>{!v.items.length&&<p>No blocked video titles.</p>}{v.items.filter((r:Row)=>['movie','tv','anime'].includes(r.kind)).map((r:Row)=><div className="actions" key={r.id}>{r.title}<button onClick={()=>save('catalog/'+r.id+'/block',{enabled:false})}>Unblock</button></div>)}</>;
  if(panel==='lists')return <>
  <p>Synced lists can create requests automatically. Existing requests remain if a list is removed.</p>

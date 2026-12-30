@@ -28,7 +28,8 @@ interface CommandPaletteProps {
 }
 
 const ALL_SETTINGS: { tab: SettingsTab; label: string; hint: string }[] = [
-  { tab: 'general', label: 'General & Account', hint: 'Profile, Pro/Simple mode, notifications & updates' },
+  { tab:'updates',label:'What’s New',hint:'Release notes, versions and changes' },
+  { tab: 'general', label: 'General & Account', hint: 'Profile, Pro/Simple mode, notifications' },
   { tab: 'connections', label: 'Connections & Indexers', hint: 'Plex, Jellyfin, Usenet & Torrent indexers' },
   { tab: 'libraries', label: 'Libraries & Storage', hint: 'Media folders, recycle bin & Sonarr/Radarr/Seerr import' },
   { tab: 'quality', label: 'Quality & Subtitles', hint: '4K/1080p/Anime profiles, subtitles, lists & blocklist' },
@@ -97,7 +98,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [media, q,remoteQuery,query]);
 
   const matchedSettings = useMemo(() => {
-    const SETTINGS_QUICK_LINKS = admin ? ALL_SETTINGS : ALL_SETTINGS.filter(i=>i.tab==='general');
+    const SETTINGS_QUICK_LINKS = admin ? ALL_SETTINGS : ALL_SETTINGS.filter(i=>i.tab==='general'||i.tab==='updates');
     if (!q) return SETTINGS_QUICK_LINKS;
     return SETTINGS_QUICK_LINKS.filter(
       (s) => s.label.toLowerCase().includes(q) || s.hint.toLowerCase().includes(q)

@@ -15,21 +15,24 @@ def version_key(value):
     major,minor,patch,stage,number=match.groups()
     return (int(major),int(minor),int(patch),0 if stage else 1,{'alpha':0,'beta':1,'rc':2}.get(stage,0),int(number or 0))
 
-def validate_manifest(value):
+def validate_manifest(value,*,max_entries=60):
     if not isinstance(value,dict) or value.get('channel')!='latest':raise ValueError('Invalid update channel')
     rows=value.get('releases')
-    if not isinstance(rows,list) or not 1<=len(rows)<=60:raise ValueError('Invalid release history')
+    if not isinstance(rows,list) or not 1<=len(rows)<=max_entries:raise ValueError('Invalid release history')
     cleaned=[];seen=set()
     for row in rows:
         if not isinstance(row,dict) or version_key(row.get('version')) is None or row['version'] in seen or row.get('severity') not in SEVERITIES:raise ValueError('Invalid release')
         date.fromisoformat(row['date']);changes=row.get('changes')
         if not isinstance(changes,list) or not 1<=len(changes)<=20 or any(not isinstance(text,str) or not 1<=len(text)<=500 for text in changes):raise ValueError('Invalid release notes')
         seen.add(row['version']);cleaned.append({key:row[key] for key in ('version','date','severity','changes')})
+        if 'title' in row:
+            if not isinstance(row['title'],str) or not 1<=len(row['title'].strip())<=100:raise ValueError('Invalid update title')
+            cleaned[-1]['title']=row['title'].strip()
     cleaned.sort(key=lambda row:version_key(row['version']),reverse=True)
     return {'channel':'latest','releases':cleaned}
 
 def bundled_manifest():
-    return validate_manifest(json.loads(Path(__file__).with_name('release_notes.json').read_text(encoding='utf-8')))
+    return validate_manifest(json.loads(Path(__file__).with_name('release_notes.json').read_text(encoding='utf-8')),max_entries=1000)
 
 class ReleaseUpdates:
     def __init__(self,config,*,clock=time.monotonic):

@@ -40,7 +40,13 @@ def create_site():
     @app.get('/updates.json')
     def updates():
         from .updates import bundled_manifest
-        return jsonify(bundled_manifest())
+        # Older clients accept up to 60 releases and 128 KiB per check.
+        from .updates import MAXIMUM
+        data=bundled_manifest()
+        data['releases']=data['releases'][:60]
+        while len(data['releases'])>1 and len(jsonify(data).data)>MAXIMUM:
+            data['releases'].pop()
+        return jsonify(data)
 
     @app.get('/source')
     def source():

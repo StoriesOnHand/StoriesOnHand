@@ -6,6 +6,23 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
  const [videos,list]=useState<Row[]>([]),[files,sidecars]=useState<Row[]>([]),[tracks,show]=useState<Row[]>([]);
  const [current,pick]=useState(''),[status,say]=useState(''),[busy,wait]=useState(false);
  const [offset,page]=useState(0),[more,next]=useState(false);
+ const [nextScan,advance]=useState<{offset:number;upgrade:boolean}>();
+ function queue(upgrade:boolean,offset=0){return run(async()=>{
+   const report=await api(root+'scan',undefined,{csrf,body:{offset,upgrade}});
+   advance(report.hasMore?{offset:report.nextOffset,upgrade}:undefined);
+   say(report.queued+' queued · '+report.existing+' already present');
+ })}
+ const [policy,configure]=useState<Row>(),[languages,codes]=useState<Record<string,string>>({});
+ function loadPolicy(){return run(async()=>{
+   const [settings,rule]=await Promise.all([api('admin/subtitles/settings'),api(root+'preferences')]);
+   codes(settings.languagesAvailable);configure(rule);
+ })}
+ function savePolicy(inherit=false){return run(async()=>{
+   if(!policy)return;
+   const {enabled,forced,hearing,languages,skipMatchingAudio}=policy;
+   const result=await api(root+'preferences',undefined,{csrf,body:inherit?{inherit:true}:{enabled,forced,hearing,languages,skipMatchingAudio:!!skipMatchingAudio}});
+   configure(undefined);say(result.message);
+ })}
  const root='admin/catalog/'+id+'/subtitles/';
  async function run(work:()=>Promise<void>){
    wait(true);say('');
@@ -29,6 +46,29 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
   <p className="text-sm text-on-surface-variant">Find local subtitles and export embedded text tracks without an API key. Your video stays unchanged.</p>
   <fieldset disabled={busy} className="space-y-3 break-words">
   <button className="text-primary" onClick={()=>scan(0)}>Find subtitles</button>
+  <div className="flex flex-wrap gap-4 text-primary">
+   <button onClick={()=>queue(false)}>Search for missing subtitles</button>
+   <button onClick={()=>queue(true)}>Find alternate subtitles</button>
+   {nextScan&&<button onClick={()=>queue(nextScan.upgrade,nextScan.offset)}>Check next files</button>}
+   <a className="underline" href="/settings?tab=system&panel=subtitles">Review subtitle queue</a>
+  </div>
+  <button className="text-primary" onClick={loadPolicy}>Subtitle preferences for this title</button>
+  {policy&&<div className="space-y-3">
+   <p>{policy.overridden?'Custom settings for this title':'Using library and server settings'}</p>
+   {Object.entries({enabled:'Find subtitles',forced:'Forced only',skipMatchingAudio:'Skip matching audio'}).map(([key,label])=><label key={key} className="block">
+     <input type="checkbox" checked={!!policy[key]} onChange={e=>configure({...policy,[key]:e.target.checked})}/> {label}
+   </label>)}
+   <label className="block">Hearing impaired <select className="bg-surface p-2" value={policy.hearing} onChange={e=>configure({...policy,hearing:e.target.value})}>{['prefer','any','exclude'].map(k=><option key={k}>{k}</option>)}</select></label>
+   <label>Languages for this title<select className="bg-surface block w-full p-2" multiple size={6} value={policy.languages}
+    onChange={e=>configure({...policy,languages:Array.from(e.target.selectedOptions,o=>o.value)})}>
+    {Object.entries(languages).map(([code,n])=><option value={code} key={code}>{n} ({code})</option>)}
+   </select></label>
+   <div className="flex flex-wrap gap-4 text-primary">
+    <button disabled={!policy.languages.length||policy.languages.length>5} onClick={()=>savePolicy()}>Save for this title</button>
+    {policy.overridden&&<button onClick={()=>savePolicy(true)}>Use library defaults</button>}
+    <button onClick={()=>configure(undefined)}>Cancel</button>
+   </div>
+  </div>}
   <p role="status">{busy?'Checking files…':status}</p>
   {files.map(f=><div key={f.id}>{f.name}</div>)}
   {videos.map(v=><div key={v.id}><button className="text-primary text-left" onClick={()=>inspect(v.id)}>{v.name} · Inspect tracks</button>

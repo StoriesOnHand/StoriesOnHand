@@ -1,3 +1,5 @@
+import {ReleaseHistory} from './ReleaseHistory';
+import {Newspaper} from 'lucide-react';
 import {CategoryPicker} from './CategoryPicker';
 import {ErrorsLog} from './ErrorsLog';
 import {Admin} from './Admin';
@@ -26,14 +28,15 @@ const TABS: {
   icon: React.ComponentType<{ className?: string }>;
   keywords: string;
 }[] = [
-  { id: 'general', label: 'General', icon: SlidersHorizontal, keywords: 'account profile mode pro simple notifications updates movies tv anime sections' },
+  { id: 'general', label: 'General', icon: SlidersHorizontal, keywords: 'account profile mode pro simple notifications movies tv anime sections' },
+  { id:'updates',label:'What’s New',icon:Newspaper,keywords:'updates versions changes release notes changelog history'},
   { id: 'connections', label: 'Connections', icon: Server, keywords: 'plex jellyfin tmdb opensubtitles indexers usenet torrent newznab torznab download wireguard' },
   { id: 'indexers', label: 'Indexers', icon: Search, keywords: 'direct newznab torznab indexer' },
   { id: 'libraries', label: 'Libraries', icon: FolderOpen, keywords: 'folders paths storage scan auto-import recycle bin delete restore radarr sonarr seerr migrate import' },
   { id: 'quality', label: 'Quality', icon: Sparkles, keywords: 'profiles 4k 1080p remux anime dual-audio subtitles languages sdh import lists trakt anilist imdb blocklist' },
   { id: 'household', label: 'Household', icon: Users, keywords: 'users members invite roles auto-approve quota policies rules webhook discord alerts' },
   { id: 'logs', label: 'Errors & Logs', icon: FileWarning, keywords: 'error history warning problems diagnostics log events' },
-  { id: 'system', label: 'System', icon: Database, keywords: 'health database uptime queue transfers scheduled tasks backups snapshot restore' },
+  { id: 'system', label: 'System', icon: Database, keywords: 'health database uptime queue transfers scheduled tasks backups snapshot restore subtitles sonarr radarr migration import settings' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -42,7 +45,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [region, setRegion] = useState(text(preferences.discoveryRegion));
   const displayName = text(user.name) || text(user.username);
-  const tabs = user.admin ? TABS : TABS.slice(0, 1);
+  const tabs = user.admin ? TABS : TABS.filter(t=>t.id==='general'||t.id==='updates');
   const matchedTabs = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     if (!q) return [];
@@ -186,8 +189,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       )}
+      {activeTab==='updates'&&<ReleaseHistory/>}
       {user.admin && activeTab==='logs' && <ErrorsLog csrf={csrf}/>}
-      {user.admin && activeTab!=='logs' && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}
+      {user.admin && activeTab!=='logs' && activeTab!=='updates' && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}
     </div>
   );
 };

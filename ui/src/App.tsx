@@ -65,9 +65,9 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const [requestedRoute,setRoute] = useState(currentRoute);
   const route:Route = React.useMemo(():Route=>user.admin ? requestedRoute :
     ['wanted','releases'].includes(requestedRoute.view) ? {...requestedRoute,view:'discover',tab:'general'} :
-    {...requestedRoute,tab:'general'},[user.admin,requestedRoute]);
+    {...requestedRoute,tab:requestedRoute.tab==='updates'?'updates':'general'},[user.admin,requestedRoute]);
   const {view:activeView,kind:kindFilter,term} = route;
-  const activeSettingsTab = user.admin ? route.tab : 'general';
+  const activeSettingsTab = route.tab;
   const [depth,setDepth] = useState(1);
   const [draft,setDraft]=useState<{id:string;title:string;episode?:Row}>();
   const [selectedJob,setSelectedJob] = useState(0);

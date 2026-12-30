@@ -23,3 +23,9 @@
 
 .studio .retained-media{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;padding:16px 0;border-top:1px solid var(--line)}
 .studio .retained-media .permanent{color:#ffb3bb}
+
+.studio .review-item{position:static;display:grid;gap:8px;min-width:0;padding:14px;border:1px solid #ffffff14;border-radius:14px;background:#ffffff04;margin:10px 0;overflow-wrap:anywhere}
+.studio .review-item button{justify-self:start}
+.studio details>summary{cursor:pointer;padding-block:12px;font-weight:600;color:#a9dafb}
+.studio form,.studio fieldset{min-inline-size:0}
+.studio .actions label{max-width:100%;min-width:0}
