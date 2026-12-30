@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.23",
+      "title": "Help in the video app",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Open the same searchable help guide from Settings or the sign-in page in video-only installations."
+      ]
+    },
+    {
       "version": "0.9.22",
       "title": "Interactive indexer demo and help",
       "date": "2026-12-30",

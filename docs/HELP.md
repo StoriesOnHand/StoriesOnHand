@@ -81,7 +81,7 @@ Open your profile to check the signed-in account. Check **Issues** for problems 
 
 ## Find a setting
 
-Use **Find a setting** to jump to a task. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
+Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
 
 Open **Settings → System** and choose a task. Use the task selector to switch or **System overview** to return.
 

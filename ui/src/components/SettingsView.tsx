@@ -68,6 +68,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
               Settings
             </h1>
+            <a href="/help" className="text-sm text-primary hover:underline">Help</a>
             <span
               className={`px-2.5 py-0.5 rounded-lg bg-success/15 border border-success/35 text-success text-[11px] font-mono inline-flex items-center gap-1 transition-all duration-200 ${
                 savedVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'
