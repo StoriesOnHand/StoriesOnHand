@@ -21,6 +21,16 @@ from .subtitles import Subtitles,administrator
 def register(app,engine,db,account,admin,catalog_item):
     routes=Blueprint('subtitles',__name__);work=Subtitles(engine);app.extensions['subtitles']=work
 
+    def skipped_groups(row):
+        groups={}
+        for provider,file_id in db().execute(
+                'SELECT provider,file_id FROM subtitle_exclusion WHERE job_id=? ORDER BY provider,file_id',(row['id'],)):
+            groups.setdefault(provider,[]).append(file_id)
+        for provider,files in groups.items():
+            scope=json.dumps(['skipped-provider',account().id,row['id'],row['identity'],provider,files])
+            token=hmac.new(engine.config['session_secret'].encode(),scope.encode(),hashlib.sha256).hexdigest()
+            yield dict(provider=provider,count=len(files),token=token)
+
     def title_context(identity):
         item = catalog_item(identity)
         if item['kind'] not in ('movie','tv','anime'):
@@ -368,6 +378,7 @@ def register(app,engine,db,account,admin,catalog_item):
             preview=db().execute('SELECT before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone() if row['state']=='preview' and row['actor_id']==account().id else None
             return {'id':row['id'],'catalogId':row['catalog_id'],'title':row['title'],'file':Path(row['media']).name,'state':row['state'],'message':row['message'],
                 'language':choice['language'],'forced':choice['forced'],'upgrade':choice.get('upgrade',False),'updated':row['updated'],'attempts':row['attempts'],'excludedCount':row['excluded'],
+                'skippedProviders':list(skipped_groups(row)) if row['excluded'] else [],
                 'timingPreview':{'before':json.loads(preview[0]),'after':json.loads(preview[1]),'expired':preview[2]<time.time()} if preview else None,
                 'candidates':[{key:c[key] for key in ('id','provider','release','language','hearingImpaired','forced','exact','hashMatch')} for c in json.loads(row['candidates'])]}
         return jsonify(items=[public(row) for row in rows],total=total,page=page,totalPages=pages,perPage=20)
@@ -387,9 +398,9 @@ def register(app,engine,db,account,admin,catalog_item):
     @routes.post('/api/admin/subtitles/<identity>/<action>')
     @admin
     def subtitle_action(identity,action):
-        if not re.fullmatch(r'[0-9a-f]{32}',identity) or action not in ('retry','choose','preview','confirm','cancel','exclude','restore-exclusions'):raise ValueError('Choose an existing subtitle job.')
+        if not re.fullmatch(r'[0-9a-f]{32}',identity) or action not in ('retry','choose','preview','confirm','cancel','exclude','restore-exclusions','restore-provider'):raise ValueError('Choose an existing subtitle job.')
         body=request.get_json(silent=True)
-        if not isinstance(body,dict) or set(body)!=({'candidateId','timing'} if action=='preview' else {'candidateId'} if action in ('choose','exclude') else set()):raise ValueError('Check the subtitle action.')
+        if not isinstance(body,dict) or set(body)!=({'token'} if action=='restore-provider' else {'candidateId','timing'} if action=='preview' else {'candidateId'} if action in ('choose','exclude') else set()):raise ValueError('Check the subtitle action.')
         if action=='preview':
             from .subtitle_timing import validate
             timing=validate(body['timing'])
@@ -421,6 +432,13 @@ def register(app,engine,db,account,admin,catalog_item):
                 db().execute("UPDATE subtitle_job SET state='queued',identity=?,message='Saving the reviewed subtitle preview.',due=?,updated=? WHERE id=?",(encoded,time.time(),time.time(),identity))
             else:
                 if action!='cancel' and row['state'] not in ('review','preview','missing','failed','blocked','cancelled'):raise ValueError('Wait for current subtitle work to finish.')
+                if action=='restore-provider':
+                    token=body['token']
+                    if not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{64}',token):
+                        raise ValueError('Select a provider from the subtitle queue.')
+                    group=next((g for g in skipped_groups(row) if hmac.compare_digest(g['token'],token)),None)
+                    if not group:raise ValueError('Skipped matches changed. Refresh the subtitle queue.')
+                    db().execute('DELETE FROM subtitle_exclusion WHERE job_id=? AND provider=?',(identity,group['provider']))
                 if action=='restore-exclusions':
                     db().execute('DELETE FROM subtitle_exclusion WHERE job_id=?',(identity,))
                 selected=None

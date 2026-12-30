@@ -23,6 +23,22 @@ class ReleaseFeedAPITests(unittest.TestCase):
         self.assertEqual(self.post({'enabled':True}).status_code,403)
         self.assertEqual(self.get('/api/admin/settings').status_code,403)
 
+    def test_feed_checks_map_only_enabled_local_names(self):
+        import json
+        from contextlib import closing
+        self.login()
+        engine=self.app.extensions['engine']
+        engine.config['_direct']=[dict(id='private-id',enabled=True,name='Beacon',type='newznab')]
+        checks=[dict(direct='private-id',state='responding',checked=42),
+                dict(direct='removed-id',state='failed',checked=40),
+                dict(id=9,state='pending',checked=None)]
+        with closing(engine.connection()) as db,db:
+            db.execute("INSERT OR REPLACE INTO engine_setting VALUES('release-feed-status',?)",
+                       (json.dumps({'sourceChecks':checks}),))
+        result=self.get('/api/admin/settings').json['releaseFeedStatus']
+        self.assertEqual(result,{'checks':[dict(label='Beacon',state='responding',checked=42),
+                                           dict(label='Prowlarr #9',state='pending',checked=None)]})
+
     def test_admin_toggle_requires_csrf_boolean_and_does_not_enable_downloads(self):
         self.login();self.assertFalse(self.get('/api/admin/settings').json['releaseFeedEnabled'])
         self.assertEqual(self.post({'enabled':True},csrf=False).status_code,403)

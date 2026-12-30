@@ -2,6 +2,25 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.32",
+      "title": "Selective subtitle recovery",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Keep the initial feed status empty until a source has been checked.",
+        "Restore skipped subtitle matches for one provider while keeping the other exclusions on the same job."
+      ]
+    },
+    {
+      "version": "0.9.31",
+      "title": "Indexer health and request reliability",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Identify Stories on Hand on indexer API calls, show individual feed checks, and keep Requests working during concurrent removals."
+      ]
+    },
+    {
       "version": "0.9.30",
       "title": "Reconnect missing transfers",
       "date": "2026-12-30",

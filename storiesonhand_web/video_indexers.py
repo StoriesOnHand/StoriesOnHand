@@ -76,7 +76,7 @@ class IndexerNotice(ValueError):
 
 
 def get_bytes(url, params=None, headers=None):
-    with requests.get(url,params=params,headers=headers or {},timeout=(3,10),stream=True,allow_redirects=False) as response:
+    with requests.get(url,params=params,headers={'User-Agent':'StoriesOnHand (+https://storiesonhand.com)',**(headers or {})},timeout=(3,10),stream=True,allow_redirects=False) as response:
         if response.status_code == 429:
             raise IndexerNotice('Indexer rate limit reached. Wait for the provider limit to reset before testing again.')
         if response.headers.get('cf-mitigated', '').lower() == 'challenge':

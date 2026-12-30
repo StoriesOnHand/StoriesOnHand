@@ -56,6 +56,19 @@ class ReleaseFeedTests(unittest.TestCase):
             <torznab:attr name="seeders" value="10"/>
             </item></channel></rss>'''.encode()
 
+    def test_direct_api_identifies_application_without_replacing_auth(self):
+        from storiesonhand_web.video_indexers import get_bytes
+        with patch('storiesonhand_web.video_indexers.requests.get') as fetch:
+            reply=fetch.return_value.__enter__.return_value
+            reply.status_code=200
+            reply.headers={}
+            reply.iter_content.return_value=[b'<rss/>']
+            self.assertEqual(get_bytes('https://example.invalid/api',headers={'Authorization':'fixture'}),b'<rss/>')
+            headers=fetch.call_args.kwargs['headers']
+            self.assertTrue(headers['User-Agent'].startswith('StoriesOnHand '))
+            self.assertEqual(headers['Authorization'],'fixture')
+            self.assertFalse(fetch.call_args.kwargs['allow_redirects'])
+
     def test_failed_direct_feed_identifies_only_its_local_id_and_clears(self):
         config=self.engine.config
         config.pop('indexer_connector')
@@ -67,6 +80,8 @@ class ReleaseFeedTests(unittest.TestCase):
         with patch('storiesonhand_web.video_indexers.get_bytes',side_effect=ValueError(row['key'])):
             feed.tick()
         self.assertEqual(status()['failedDirectIds'],['local1'])
+        self.assertEqual(status()['sourceChecks'][0]['state'],'failed')
+        self.assertGreater(status()['sourceChecks'][0]['checked'],0)
         event=self.db.execute("SELECT * FROM diagnostic_problem WHERE code='feed.direct'").fetchone()
         self.assertEqual(event['component'],'direct')
         for k in ('url','key','name'):
@@ -76,6 +91,7 @@ class ReleaseFeedTests(unittest.TestCase):
         with patch('storiesonhand_web.release_feed.direct_page',return_value=[]):
             feed.tick()
         self.assertEqual(status()['failedDirectIds'],[])
+        self.assertEqual(status()['sourceChecks'][0]['state'],'responding')
 
     def test_direct_feed_seals_links_and_respects_poll_interval(self):
         from storiesonhand_web.video_indexers import resolve

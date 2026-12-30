@@ -219,6 +219,24 @@ class SubtitleRouteTests(unittest.TestCase):
         self.assertEqual(self.post(route+'/exclude',{'candidateId':'another'}).status_code,200)
         row=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
         self.assertEqual((row['excludedCount'],row['state']),(2,'missing'))
+        groups={g['provider']:g for g in row['skippedProviders']}
+        self.assertEqual(set(groups),{'opensubtitles','gestdown'})
+        self.assertNotIn('fileId',str(groups))
+        target=route+'/restore-provider'
+        body={'token':groups['gestdown']['token']}
+        self.assertEqual(self.client.post(target,json=body,base_url=self.url).status_code,403)
+        self.assertEqual(self.post(target,{'token':'f'*64}).status_code,400)
+        with self.db:
+            self.db.execute("INSERT INTO subtitle_exclusion VALUES(?, 'gestdown','second')",(identity,))
+        self.assertEqual(self.post(target,body).status_code,400)
+        current=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
+        group=next(g for g in current['skippedProviders'] if g['provider']=='gestdown')
+        self.assertEqual(group['count'],2)
+        self.assertEqual(self.post(target,{'token':group['token']}).status_code,200)
+        self.assertEqual([r[0] for r in self.db.execute('SELECT provider FROM subtitle_exclusion')],['opensubtitles'])
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(identity,)).fetchone()[0],'queued')
+        with self.db:
+            self.db.execute("UPDATE subtitle_job SET state='missing' WHERE id=?",(identity,))
         self.assertEqual(self.post(route+'/restore-exclusions',{}).status_code,200)
         self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_exclusion').fetchone()[0],0)
 

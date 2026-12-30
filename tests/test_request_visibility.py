@@ -22,6 +22,15 @@ class VisibilityTests(unittest.TestCase):
   self.owner_request=Library(self.db).request(Principal(1,True),self.identity);self.member_request=Library(self.db).request(Principal(self.member_id,True),self.identity)
  def tearDown(self):self.db.close();self.temp.cleanup()
  def get(self,path,admin=False):return (self.admin if admin else self.member).get(path,base_url='https://gather.test')
+ def test_request_disappears_while_loading(self):
+  stale=Library(self.db).requests(Principal(self.member_id,False))
+  self.assertTrue(stale)
+  with self.db:self.db.execute('DELETE FROM request WHERE id=?',(self.member_request,))
+  with patch.object(Library,'requests',return_value=stale):
+   for path in ('/api/requests','/api/requests?page=1'):
+    response=self.get(path)
+    self.assertEqual(response.status_code,200)
+    self.assertEqual(response.json['items'],[])
  def test_member_payload_has_no_other_names_or_requester_roster(self):
   data=self.get('/api/requests?scope=all').json
   self.assertEqual([v['id'] for v in data['items']],[self.member_request]);self.assertNotIn('requesters',data)

@@ -169,6 +169,8 @@ In the public demo, try **Catalog → Alpine Archive** for success or **Direct i
 
 Use **Find an indexer** to search the built-in catalog. Choose a provider you have permission to use, complete its required fields and test it. Check that it supports the media type you want and that the matching download client is connected.
 
+Open **Settings → System → Release rules** in Pro to see the last check for each monitored feed. **Pending** means the first check is still due. **Responding** means the feed returned a readable response, even if no titles matched. **Failed** means the most recent check failed. Use the indexer connection test before changing credentials. A feed check does not start a download.
+
 The catalog and your configured indexers are different lists. A provider listed in the catalog still needs a working configuration.
 
 ## Folders and existing-library matching
@@ -188,6 +190,8 @@ If searches return results but none qualify, compare resolution, size and langua
 Check the audio language and edition in the release details. A subtitle track does not change the audio language. When a specific edition matters, review the release manually before confirming.
 
 ## Subtitles
+
+In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
 
 Check the player’s subtitle menu first. For external subtitle files, verify that the player can see the file alongside the matching movie or episode. Check the language, episode and timing. If using a subtitle provider, verify its connection and any required credentials.
 

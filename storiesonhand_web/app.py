@@ -340,7 +340,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             ids=[row['id'] for row in rows[start:start+900]]
             for row in db().execute('SELECT r.id,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id IN ('+','.join('?' for _ in ids)+')',ids):metadata[row['id']]=json.loads(row['metadata'])
         allowed_refs={item['ref'] for item in filter_content(list(metadata.values()))}
-        rows=[row for row in rows if metadata[row['id']]['ref'] in allowed_refs]
+        rows=[row for row in rows if row['id'] in metadata and metadata[row['id']]['ref'] in allowed_refs]
         status = request.args.get('status', 'all')
         if status != 'all':
             rows = filter_request_status(rows, metadata, status)
@@ -1671,7 +1671,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         rows,page_info,selected_groups=page_requests(rows,principal,kind,owner_filter)
         visible=[]
         for row in rows:
-            metadata = db().execute('SELECT c.metadata,c.id FROM catalog c JOIN request r ON r.catalog_id=c.id WHERE r.id=?', (row['id'],)).fetchone()
+            metadata = db().execute('SELECT c.metadata,c.id FROM catalog c JOIN request r ON r.catalog_id=c.id WHERE r.id=? AND r.owner_id=? AND c.kind=? AND c.provider=? AND c.provider_id=?',
+                                    (row['id'],row['owner_id'],row['kind'],row['provider'],row['provider_id'])).fetchone()
+            # A removal or reassignment can race the page lookup.
+            if metadata is None:continue
             item = json.loads(metadata[0])
             if not filter_content([item]):continue
             lazy_artwork=item.get('provider')=='suwayomi' or item.get('kind') in ('book','audiobook') and not item.get('cover')
@@ -2080,6 +2083,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         shared=config.get('engine',{}).get('import_mode')=='shared-library'
         feed=json.loads((db().execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone() or ['{}'])[0])
         failed=feed.pop('failedDirectIds',[])
+        names={r['id']:r['name'] for r in config.get('_direct',[]) if r.get('enabled') and r.get('name')}
+        for check in feed.pop('sourceChecks',[]):
+            label=names.get(check['direct']) if 'direct' in check else 'Prowlarr #'+str(check['id'])
+            if label:
+                feed.setdefault('checks',[]).append(dict(label=label,state=check['state'],checked=check['checked']))
         if failed:
             feed['affectedIndexers']=[r['name'] for r in config.get('_direct',[])
                                       if r.get('enabled') and r.get('name') and r.get('id') in failed]
