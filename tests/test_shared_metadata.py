@@ -19,6 +19,16 @@ class SharedCatalogTests(unittest.TestCase):
             self.assertEqual(self.client.post('/lookup',json={'path':'discover/tv','params':params}).status_code,400)
         self.assertFalse(self.lookup.called)
 
+    def test_catalog_routes_and_recent_filters(self):
+        for path,params in [('discover/movie',{'primary_release_date.gte':'2026-11-29'}),
+                            ('discover/tv',{'first_air_date.lte':'2026-12-29'}),
+                            ('tv/12',{'append_to_response':'external_ids'}),
+                            ('tv/12/external_ids',{}),('watch/providers/movie',{'watch_region':'US'}),
+                            ('list/42',{'page':1}),('find/tt1234567',{'external_source':'imdb_id'})]:
+            self.assertEqual(self.client.post('/lookup',json=dict(path=path,params=params)).status_code,200)
+        for path in ('list/../account','find/tv','watch/providers/all','tv/1/account_states'):
+            self.assertEqual(self.client.post('/lookup',json=dict(path=path,params={})).status_code,400)
+
     def test_cached_and_limited(self):
         for _ in range(20):self.assertEqual(self.client.post('/lookup',json=self.payload).status_code,200)
         self.assertEqual(self.lookup.call_count,1)

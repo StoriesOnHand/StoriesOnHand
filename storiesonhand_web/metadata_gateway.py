@@ -14,7 +14,8 @@ from .tmdb_auth import authentication
 PATH = re.compile(
     r'(?:search/(?:multi|movie|tv)|discover/(?:movie|tv)|configuration/countries|'
     r'trending/(?:movie|tv|all)/(?:day|week)|collection/[1-9]\d{0,9}|'
-    r'movie/[1-9]\d{0,9}|tv/episode_group/[0-9a-f]{24}|'
+    r'watch/providers/(?:tv|movie)|find/tt[0-9]{7,10}|list/[1-9][0-9]{0,9}|'
+    r'(?:movie|tv)/[1-9][0-9]{0,9}/external_ids|movie/[1-9]\d{0,9}|tv/episode_group/[0-9a-f]{24}|'
     r'tv/[1-9]\d{0,9}(?:/episode_groups|/season/\d{1,4}(?:/episode/\d{1,5})?)?)', re.ASCII)
 OPTIONS = {
     'language':r'[a-z]{2,3}(?:-[A-Z]{2})?', 'region':r'[A-Z]{2}',
@@ -22,7 +23,10 @@ OPTIONS = {
     'sort_by':r'popularity\.desc', 'with_original_language':'[a-z]{2}',
     'with_genres':r'[0-9]{1,6}(?:[|,][0-9]{1,6}){0,20}',
     'with_origin_country':r'[A-Z]{2}(?:[|,][A-Z]{2}){0,20}',
-    'append_to_response':r'release_dates,content_ratings(?:,alternative_titles,credits,videos,keywords)?',
+    'watch_region':r'[A-Z]{2}', 'external_source':'imdb_id',
+    **{field+'.'+bound:r'[0-9]{4}-[0-9]{2}-[0-9]{2}'
+       for field in ('primary_release_date','first_air_date') for bound in ('gte','lte')},
+    'append_to_response':r'external_ids|release_dates,content_ratings(?:,alternative_titles,credits,videos,keywords)?',
     'query':r'[^\x00-\x1f\x7f]{1,160}',
 }
 LIMIT = 3_900_000
@@ -40,7 +44,11 @@ def validate(body):
         if not str(params.get('query','')).strip():raise ValueError()
     elif path.startswith('discover/'):
         allowed.update(('page','sort_by','include_adult','with_original_language','with_genres','with_origin_country'))
-    elif path.startswith('trending/'):allowed.add('page')
+        field='primary_release_date' if path.endswith('movie') else 'first_air_date'
+        allowed.update((field+'.gte',field+'.lte'))
+    elif path.startswith(('trending/','list/')):allowed.add('page')
+    elif path.startswith('watch/providers/'):allowed.add('watch_region')
+    elif path.startswith('find/'):allowed.add('external_source')
     elif re.fullmatch(r'(?:movie|tv)/[0-9]+',path):allowed.add('append_to_response')
     if not set(params)<=allowed:raise ValueError()
     for k,v in params.items():
