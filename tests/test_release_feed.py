@@ -56,6 +56,27 @@ class ReleaseFeedTests(unittest.TestCase):
             <torznab:attr name="seeders" value="10"/>
             </item></channel></rss>'''.encode()
 
+    def test_failed_direct_feed_identifies_only_its_local_id_and_clears(self):
+        config=self.engine.config
+        config.pop('indexer_connector')
+        row=dict(id='local1',name='Sample Name',key=secrets.token_urlsafe(),type='newznab',url='https://example.invalid/api',enabled=True)
+        config.update(_direct=[row],session_secret=secrets.token_urlsafe())
+        feed=self.engine.release_feed
+        def status():
+            return json.loads(self.db.execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone()[0])
+        with patch('storiesonhand_web.video_indexers.get_bytes',side_effect=ValueError(row['key'])):
+            feed.tick()
+        self.assertEqual(status()['failedDirectIds'],['local1'])
+        event=self.db.execute("SELECT * FROM diagnostic_problem WHERE code='feed.direct'").fetchone()
+        self.assertEqual(event['component'],'direct')
+        for k in ('url','key','name'):
+            self.assertNotIn(row[k],repr([status(),dict(event)]))
+        feed.checked.clear()
+        feed.last_status=0
+        with patch('storiesonhand_web.release_feed.direct_page',return_value=[]):
+            feed.tick()
+        self.assertEqual(status()['failedDirectIds'],[])
+
     def test_direct_feed_seals_links_and_respects_poll_interval(self):
         from storiesonhand_web.video_indexers import resolve
         config=self.engine.config

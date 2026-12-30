@@ -22,6 +22,7 @@ Codes keep their meaning across releases. Add a new code for a different cause. 
 | SOH-SERVICE-FAILED | A connected service did not complete a check. | Open Connections, check that the service is running, then use Test connection. Check its address and saved API key or sign-in. |
 | SOH-APP-CHECK-FAILED | An action did not pass its checks. | Review the message shown when it failed and the related settings. Check the current status before trying again. Use the error reference if you need help. |
 | SOH-CATALOG-FAILED | A catalog did not respond. | Try again later. If it continues, test the catalog connection and check the provider’s availability. |
+| SOH-FEED-DIRECT | A direct indexer feed did not respond correctly. | Check the latest feed status under System → Release rules. Test the affected indexer and verify its endpoint and credentials. |
 | SOH-FEED-FAILED | New-release checking is temporarily unavailable. | Test Prowlarr and review its indexer status. The app will check the feed again later. |
 | SOH-ENGINE-FAILED | A request stopped unexpectedly. | Open Activity, find the job number in Details and review its status. Check Connections before retrying. Report the reference if it repeats. |
 | SOH-ENGINE-WAITING | A request could not contact a required service. | Check Connections and make sure Prowlarr and the selected download client are running. |

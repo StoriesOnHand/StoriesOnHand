@@ -78,6 +78,11 @@ function Controls({panel,data,save}:{panel:string;data:Row;save:Save}){
    <h3>New-release monitoring</h3>
    <p>Monitoring {data.releaseFeedEnabled?(source.feedSupported?"enabled":"unavailable"):"off"} · {source.feedSupported?(source.builtin?'Built-in catalog':source.legacy?'Saved Prowlarr connector':'Direct feeds'):(source.direct?'Direct indexers support scheduled searches only. Enable a catalog indexer to monitor new releases.':'Enable a catalog indexer to monitor new releases.')}</p>
    {data.futureOnly&&<p>The video upgrade paused automatic downloads and new-release monitoring for review. Older saved requests stay on hold. Use Start request on each title. Check Download processing below to resume future requests.</p>}
+   {data.releaseFeedEnabled&&data.releaseFeedStatus?.checkedAt&&<div className="space-y-1">
+    <p>Last feed check · {new Date(data.releaseFeedStatus.checkedAt).toLocaleString()}</p>
+    <p>{data.releaseFeedStatus.respondingSources} of {data.releaseFeedStatus.sources} responding · {data.releaseFeedStatus.message}</p>
+    {!!data.releaseFeedStatus.affectedIndexers?.length&&<p>Check direct indexers · {data.releaseFeedStatus.affectedIndexers.join(', ')}</p>}
+   </div>}
    {data.releaseFeedEnabled&&!data.downloadsEnabled&&<p>Monitoring is configured. Downloads are paused.</p>}
    <button disabled={!data.releaseFeedEnabled&&!source.feedSupported} onClick={()=>save('release-feed',{enabled:!data.releaseFeedEnabled})}>{data.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button>
    <h3>Download order and minimum release age</h3>

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.18",
+      "title": "Indexer health",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Release rules now shows the latest feed check, responding sources and direct indexers that need attention.",
+        "Direct feed failures get their own error code and troubleshooting steps."
+      ]
+    },
+    {
       "version": "0.9.17",
       "title": "Library tools",
       "date": "2026-12-30",
