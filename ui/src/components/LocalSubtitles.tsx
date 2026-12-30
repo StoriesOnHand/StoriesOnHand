@@ -2,6 +2,14 @@ import {useState} from 'react';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
 
+export function TrackMode({value,update}:{value:Row;update:(next:Row)=>void}){
+ return <label>Subtitle tracks <select className="bg-surface p-2" value={value.bothTracks?'both':value.forced?'forced':'full'}
+   onChange={e=>update({...value,bothTracks:e.target.value==='both',forced:e.target.value==='forced'})}>
+   <option value="full">Full dialogue</option><option value="forced">Forced only</option>
+   <option value="both">Full and forced</option>
+ </select></label>
+}
+
 export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
  const [videos,list]=useState<Row[]>([]),[files,sidecars]=useState<Row[]>([]),[tracks,show]=useState<Row[]>([]);
  const [current,pick]=useState(''),[status,say]=useState(''),[busy,wait]=useState(false);
@@ -20,7 +28,7 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
  function savePolicy(inherit=false){return run(async()=>{
    if(!policy)return;
    const {enabled,forced,hearing,languages,skipMatchingAudio}=policy;
-   const result=await api(root+'preferences',undefined,{csrf,body:inherit?{inherit:true}:{enabled,forced,hearing,languages,skipMatchingAudio:!!skipMatchingAudio}});
+   const result=await api(root+'preferences',undefined,{csrf,body:inherit?{inherit:true}:{enabled,forced,bothTracks:!!policy.bothTracks,hearing,languages,skipMatchingAudio:!!skipMatchingAudio}});
    configure(undefined);say(result.message);
  })}
  const root='admin/catalog/'+id+'/subtitles/';
@@ -55,7 +63,8 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
   <button className="text-primary" onClick={loadPolicy}>Subtitle preferences for this title</button>
   {policy&&<div className="space-y-3">
    <p>{policy.overridden?'Custom settings for this title':'Using library and server settings'}</p>
-   {Object.entries({enabled:'Find subtitles',forced:'Forced only',skipMatchingAudio:'Skip matching audio'}).map(([key,label])=><label key={key} className="block">
+   <TrackMode value={policy} update={configure}/>
+   {Object.entries({enabled:'Find subtitles',skipMatchingAudio:'Skip matching audio'}).map(([key,label])=><label key={key} className="block">
      <input type="checkbox" checked={!!policy[key]} onChange={e=>configure({...policy,[key]:e.target.checked})}/> {label}
    </label>)}
    <label className="block">Hearing impaired <select className="bg-surface p-2" value={policy.hearing} onChange={e=>configure({...policy,hearing:e.target.value})}>{['prefer','any','exclude'].map(k=><option key={k}>{k}</option>)}</select></label>

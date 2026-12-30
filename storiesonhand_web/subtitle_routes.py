@@ -419,7 +419,7 @@ def register(app,engine,db,account,admin,catalog_item):
                 if chosen.get('automaticUpgrade') and action!='retry':raise ValueError('Verified upgrades only support retry or cancel.')
                 if chosen.get('upgrade') and action=='choose':raise ValueError('Preview the alternate subtitle before saving it.')
                 if (chosen['language'] not in settings['languages'] or chosen['hearing']!=settings['hearing']
-                        or chosen['forced']!=settings['forced']):
+                        or (not settings.get('bothTracks') and chosen['forced']!=settings['forced'])):
                     raise ValueError('Subtitle preferences changed. Scan this title again.')
             if action=='exclude':
                 work.exclude(db(),row,body['candidateId'])

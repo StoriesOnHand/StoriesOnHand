@@ -191,6 +191,8 @@ Check the audio language and edition in the release details. A subtitle track do
 
 ## Subtitles
 
+Choose **Full dialogue**, **Forced only** or **Full and forced** for the server or a specific title. For English, separate files use `.en.srt` and `.en.forced.srt`. Forced tracks translate selected scenes and may be absent. OpenSubtitles is required for online forced-track searches. Full dialogue and forced tracks are checked independently.
+
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
 
 Check the player’s subtitle menu first. For external subtitle files, verify that the player can see the file alongside the matching movie or episode. Check the language, episode and timing. If using a subtitle provider, verify its connection and any required credentials.

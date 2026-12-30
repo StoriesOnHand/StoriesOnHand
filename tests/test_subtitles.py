@@ -93,6 +93,7 @@ class SubtitleProviderTests(unittest.TestCase):
 
     def test_gestdown_accepts_only_verified_tvdb_and_safe_relative_download(self):
         responses=[{'shows':[{'id':'fictional-show','tvDbId':88}]},{'matchingSubtitles':[
+            {'subtitleId':'subtitle-wrong','language':'es','completed':True,'downloadUri':'/subtitles/download/subtitle-wrong'},
             {'subtitleId':'subtitle-one','version':'Fictional.S01E02-GROUP','completed':True,'downloadUri':'/subtitles/download/subtitle-one','hearingImpaired':False},
             {'subtitleId':'subtitle-two','version':'Fictional','completed':True,'downloadUri':'https://attacker.invalid/file','hearingImpaired':False}]}]
         with patch('storiesonhand_web.subtitle_providers.document',side_effect=responses):
@@ -165,6 +166,19 @@ class SubtitleWorkTests(unittest.TestCase):
         download.assert_not_called()
         self.assertEqual(original.read_bytes(),SRT.replace(b'fictional',b'original'))
         self.assertEqual([entry.read_bytes() for entry in original.parent.glob('*.alternate-*.srt')],[SRT])
+
+    def test_full_and_forced_are_independent(self):
+        self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='any'))
+        result=self.work.scan(self.db,self.admin,self.identity)
+        self.assertEqual(result['queued'],2)
+        jobs={json.loads(r['policy'])['forced']:r for r in self.db.execute('SELECT * FROM subtitle_job')}
+        self.assertEqual(set(jobs),{True,False})
+        wrong=[dict(self.candidate,language='fr'),dict(self.candidate,forced=True)]
+        _,download=self.run_job(jobs[False],candidates=wrong)
+        download.assert_not_called()
+        _,download=self.run_job(jobs[True],candidates=[self.candidate])
+        download.assert_not_called()
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM subtitle_job WHERE state='missing'").fetchone()[0],2)
 
     def scan(self):
         result=self.work.scan(self.db,self.admin,self.identity)

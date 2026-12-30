@@ -181,7 +181,7 @@ class Subtitles:
 
     def save(self,db,principal,body,catalog_id=None):
         administrator(db,principal)
-        optional={'skipMatchingAudio'}|({'upgradeDays'} if catalog_id is None else set())
+        optional={'skipMatchingAudio','bothTracks'}|({'upgradeDays'} if catalog_id is None else set())
         if not isinstance(body,dict) or set(body)-optional!=set(DEFAULTS) or type(body.get('skipMatchingAudio',False)) is not bool or type(body['enabled']) is not bool or type(body['forced']) is not bool or body['hearing'] not in ('any','prefer','exclude'):
             raise ValueError('Check the subtitle preferences.')
         days=body.get('upgradeDays',self.settings(db).get('upgradeDays',0)) if catalog_id is None else 0
@@ -190,6 +190,9 @@ class Subtitles:
         supported=set(self.providers.language_catalog.supported())|set(self.settings(db,catalog_id)['languages'])
         if not isinstance(body['languages'],list) or not 1<=len(body['languages'])<=5 or any(not isinstance(v,str) or v not in supported or not re.fullmatch(r'[a-z]{2,3}(?:-[a-z]{2,3})?',v) for v in body['languages']):raise ValueError('Choose one to five subtitle languages.')
         value=dict(body,languages=list(dict.fromkeys(body['languages'])))
+        if type(value.get('bothTracks',False)) is not bool or value.get('bothTracks') and value['forced']:
+            raise ValueError('Choose full, forced only or both subtitle tracks.')
+        if not value.get('bothTracks'):value.pop('bothTracks',None)
         if not value.get('skipMatchingAudio'):
             value.pop('skipMatchingAudio',None)
         if days:value['upgradeDays']=days
@@ -328,9 +331,10 @@ class Subtitles:
             if job.get('selected_release'):
                 release=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
                 if release:identity['release']=str(json.loads(release[0]).get('title') or path.stem)[:500]
-            for language in settings['languages']:
+            modes=(False,True) if settings.get('bothTracks') else (settings['forced'],)
+            for language,forced in ((lang,mode) for lang in settings['languages'] for mode in modes):
                 job_identity=dict(identity)
-                policy={'language':language,'hearing':settings['hearing'],'forced':settings['forced']}
+                policy={'language':language,'hearing':settings['hearing'],'forced':forced}
                 has_sidecar=self.existing_sidecar(path,policy)
                 if upgrade:
                     if automatic or not has_sidecar:continue
@@ -523,6 +527,7 @@ class Subtitles:
                 seen=self.excluded(db,row['id'])
                 choices=[]
                 for candidate in candidates:
+                    if candidate.get('language')!=policy['language'] or candidate.get('forced') is not policy['forced']:continue
                     key=self.release_key(candidate)
                     if key in seen:continue
                     seen.add(key)
@@ -550,6 +555,8 @@ class Subtitles:
                     return
             self.authorize(db,row)
             with db:db.execute("UPDATE subtitle_job SET state='downloading',message='Downloading and checking subtitle timing.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
+            if candidate.get('language')!=policy['language'] or candidate.get('forced') is not policy['forced']:
+                raise ServiceError('Subtitle language or track type changed. Search again.')
             timing=json.loads(row['identity']).get('timing')
             confirmed=json.loads(row['identity']).get('timingConfirmed') is True
             preview=db.execute('SELECT * FROM subtitle_preview WHERE job_id=?',(row['id'],)).fetchone() if timing else None
