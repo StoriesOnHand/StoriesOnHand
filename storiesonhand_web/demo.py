@@ -379,14 +379,14 @@ def create_demo():
 
     @app.get('/api/admin/problems')
     def problems():
-        from .diagnostics import PROBLEMS,COMPONENTS
+        from .diagnostics import PROBLEMS,COMPONENTS,CODES
         rows=[]
         for index,(code,component,action) in enumerate([('service.failed','sabnzbd','Test a connection'),('import.failed','engine','Import a completed download')]):
             level,area,title,impact,next_step=PROBLEMS[code]
-            rows.append({'reference':'SOH-'+str(index+1).zfill(16),'severity':level,'component':component,'area':COMPONENTS[component],'action':action,'title':title,'impact':impact,'nextStep':next_step,'firstAt':'2026-01-15T15:00:00Z','lastAt':'2026-01-15T16:00:00Z','occurrences':index+2,'reviewed':False,'details':{'errorType':'ServiceError','locations':[],'jobId':900 if index else None}})
+            rows.append({'code':CODES[code],'reference':'SOH-'+str(index+1).zfill(16),'severity':level,'component':component,'area':COMPONENTS[component],'action':action,'title':title,'impact':impact,'nextStep':next_step,'firstAt':'2026-01-15T15:00:00Z','lastAt':'2026-01-15T16:00:00Z','occurrences':index+2,'reviewed':False,'details':{'errorType':'ServiceError','locations':[],'jobId':900 if index else None}})
         status=request.args.get('status','open');level=request.args.get('level','all');component=request.args.get('component','all');query=request.args.get('q','').casefold()
         rows=[row for row in rows if status!='reviewed' and (level=='all' or row['severity']==level) and (component=='all' or row['component']==component) and (not query or query in json.dumps(row).casefold())]
-        return jsonify(items=rows,total=len(rows),page=1,totalPages=1,perPage=20,open=2,reviewed=0,components=COMPONENTS,retentionDays=30,limit=2000,redacted=True,fictional=True,readOnly=True)
+        return jsonify(appVersion="Fictional demo",items=rows,total=len(rows),page=1,totalPages=1,perPage=20,open=2,reviewed=0,components=COMPONENTS,retentionDays=30,limit=2000,redacted=True,fictional=True,readOnly=True)
 
     @app.get('/api/admin/privileges')
     def privileges():

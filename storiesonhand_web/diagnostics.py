@@ -42,6 +42,40 @@ PROBLEMS={
  'backup.failed':('error','backups','A scheduled backup did not finish.','This run did not confirm a usable new backup.','Check app-storage free space and permissions. Keep your previous verified backups and private key configuration.'),
  'list.failed':('warning','lists','An import list could not be refreshed.','New entries from this list may be delayed.','Check that the list is still public and available, then review its saved provider settings.'),
 }
+# Stable public identifiers. Never reuse or renumber published codes.
+CODES = {
+    'metadata.sidecar_failed': 'SOH-METADATA-SIDECAR-FAILED',
+    'recycle.failed': 'SOH-RECYCLE-FAILED',
+    'catalog.tmdb_missing': 'SOH-CATALOG-TMDB-MISSING',
+    'catalog.tmdb_rejected': 'SOH-CATALOG-TMDB-REJECTED',
+    'catalog.tmdb_busy': 'SOH-CATALOG-TMDB-BUSY',
+    'catalog.tmdb_unreachable': 'SOH-CATALOG-TMDB-UNREACHABLE',
+    'audiobook.failed': 'SOH-AUDIOBOOK-FAILED',
+    'subtitle.failed': 'SOH-SUBTITLE-FAILED',
+    'engine.paused': 'SOH-ENGINE-PAUSED',
+    'engine.resumed': 'SOH-ENGINE-RESUMED',
+    'service.saved': 'SOH-SERVICE-SAVED',
+    'app.failed': 'SOH-APP-FAILED',
+    'app.invalid_type': 'SOH-APP-INVALID-TYPE',
+    'service.failed': 'SOH-SERVICE-FAILED',
+    'app.check_failed': 'SOH-APP-CHECK-FAILED',
+    'catalog.failed': 'SOH-CATALOG-FAILED',
+    'feed.failed': 'SOH-FEED-FAILED',
+    'engine.failed': 'SOH-ENGINE-FAILED',
+    'engine.waiting': 'SOH-ENGINE-WAITING',
+    'import.failed': 'SOH-IMPORT-FAILED',
+    'import.rejected': 'SOH-IMPORT-REJECTED',
+    'storage.full': 'SOH-STORAGE-FULL',
+    'storage.permission': 'SOH-STORAGE-PERMISSION',
+    'reading.failed': 'SOH-READING-FAILED',
+    'public.failed': 'SOH-PUBLIC-FAILED',
+    'inventory.reading_partial': 'SOH-INVENTORY-READING-PARTIAL',
+    'inventory.failed': 'SOH-INVENTORY-FAILED',
+    'reader.failed': 'SOH-READER-FAILED',
+    'notification.failed': 'SOH-NOTIFICATION-FAILED',
+    'backup.failed': 'SOH-BACKUP-FAILED',
+    'list.failed': 'SOH-LIST-FAILED',
+}
 SCHEMA='''CREATE TABLE IF NOT EXISTS diagnostic_problem(id TEXT PRIMARY KEY,fingerprint TEXT UNIQUE NOT NULL,code TEXT NOT NULL,component TEXT NOT NULL,action TEXT NOT NULL,job_id INTEGER,error_type TEXT NOT NULL,frames TEXT NOT NULL,first_at REAL NOT NULL,last_at REAL NOT NULL,occurrences INTEGER NOT NULL,reviewed INTEGER NOT NULL DEFAULT 0)'''
 LIMIT=2000
 ROOT=Path(__file__).resolve().parent.parent
@@ -98,7 +132,7 @@ class Diagnostics:
                     connection.execute('DELETE FROM diagnostic_problem WHERE id NOT IN (SELECT id FROM diagnostic_problem ORDER BY last_at DESC,id LIMIT ?)',(LIMIT,))
             if row[1] in (1,2,5,10) or row[1]%100==0:
                 LOGGER.log({'error':logging.ERROR,'warning':logging.WARNING,'info':logging.INFO}[PROBLEMS[code][0]],
-                    '[SOH-%s] %s | %s | %s | occurrences=%s',row[0],COMPONENTS[component],PROBLEMS[code][2],kind or ('Confirmed' if PROBLEMS[code][0]=='info' else 'Check needed'),row[1])
+                    '[SOH-%s] %s | %s | %s | %s | occurrences=%s',row[0],CODES[code],COMPONENTS[component],PROBLEMS[code][2],kind or ('Confirmed' if PROBLEMS[code][0]=='info' else 'Check needed'),row[1])
             return 'SOH-'+row[0]
         except Exception:
             stamp=time.monotonic()
@@ -113,7 +147,7 @@ class Diagnostics:
             value=dict(row);definition=PROBLEMS.get(value['code'])
             if not definition:continue
             severity,area,title,impact,next_step=definition
-            item={'reference':'SOH-'+value['id'],'severity':severity,'component':value['component'],'area':COMPONENTS[value['component']],'action':ACTIONS[value['action']],
+            item={'code':CODES[value['code']],'reference':'SOH-'+value['id'],'severity':severity,'component':value['component'],'area':COMPONENTS[value['component']],'action':ACTIONS[value['action']],
                   'title':title,'impact':impact,'nextStep':next_step,'firstAt':datetime.fromtimestamp(value['first_at'],timezone.utc).isoformat(),'lastAt':datetime.fromtimestamp(value['last_at'],timezone.utc).isoformat(),
                   'occurrences':value['occurrences'],'reviewed':bool(value['reviewed']),'details':{'errorType':value['error_type'],'locations':json.loads(value['frames']),'jobId':value['job_id']}}
             if status=='open' and severity=='info' or status!='all' and item['reviewed']!=(status=='reviewed') or level!='all' and severity!=level or component!='all' and value['component']!=component:continue
@@ -137,7 +171,9 @@ def register(app,db,account,administrator,events):
         database=db();LibrarySetup.admin(database,account())
         page=request.args.get('page','1')
         if not re.fullmatch(r'[1-9][0-9]{0,2}',page):raise ValueError('Choose a problem page.')
+        from .updates import bundled_manifest
         result=events.listing(database,page=int(page),status=request.args.get('status','open'),level=request.args.get('level','all'),component=request.args.get('component','all'),query=request.args.get('q',''))
+        result['appVersion']=bundled_manifest()['releases'][0]['version']
         LibrarySetup.admin(database,account());return jsonify(result)
     @app.post('/api/admin/problems/<reference>/review')
     @administrator
