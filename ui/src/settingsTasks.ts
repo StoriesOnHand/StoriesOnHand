@@ -14,6 +14,7 @@ export const systemTasks=[
   ['seerr','Seerr history','Preview past requests before importing']
  ]],
  ['Server & maintenance',[
+  ['history','Job history','Searches, transfers, imports and retries'],
   ['instance','Instance','Server preferences and configuration'],
   ['notifications-admin','Notifications','Delivery and alerts'],
   ['backups','Backups','Schedule, retention and manual backup'],

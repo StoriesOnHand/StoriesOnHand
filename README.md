@@ -18,6 +18,8 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 Open **Help** in Settings or **Sign-in help** on the login page for the bundled guide. Switch between Simple and Pro with the top toggle. In Pro, search Settings for **seeding**, **subtitles** or **duplicates** to jump straight to the controls. The demo uses fictional data.
 
+**Job history** in Pro shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).
+
 [![System overview organized by downloads, library and server tasks](docs/settings-overview.png)](https://demo.storiesonhand.com/settings?tab=system)
 
 Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.

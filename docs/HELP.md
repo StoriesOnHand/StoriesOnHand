@@ -79,6 +79,12 @@ Use **Library** to check what the server has already matched. Confirm the title,
 
 Open your profile to check the signed-in account. Check **Issues** for problems that need attention. If a request belongs to a different household member, ask the administrator to check its status.
 
+## Follow a job
+
+In Pro, open **Settings → System → Job history**. Search by title or enter a job number with the # sign. When an error includes a job number, use **Job history** on that entry to go straight there. Filter by **Needs attention** to see blocked or failed jobs. Expand a row for the most recent changes first. A selected release still needs to download and import before the job is available.
+
+Use **Refresh** to check progress. This view cannot start a search or retry a download. Tracking begins with 0.9.24 and keeps up to 10,000 changes across surviving jobs. A job from before the update can show its current status with no timeline.
+
 ## Find a setting
 
 Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.

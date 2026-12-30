@@ -125,6 +125,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         connection.executescript(LOCAL_ACCOUNTS_SCHEMA)
         initialize_privileges(connection)
         Jobs(connection)
+        from storiesonhand_core import job_history
+        job_history.install(connection)
         connection.executescript(COMMUNITY_SCHEMA)
         connection.executescript(REMOVAL_SCHEMA)
         connection.executescript(READER_ACCOUNT_SCHEMA)
@@ -2539,6 +2541,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         row=Community(db()).issue(account(),identity);catalog_item(row['catalog_id'])
         Community(db()).state(account(),identity,(request.get_json(silent=True) or {}).get('state'))
         return jsonify(ok=True,message='Issue updated.')
+
+    @app.get('/api/admin/activity/history')
+    @administrator
+    def video_job_history():
+        from storiesonhand_core.job_history import history
+        return jsonify(history(db(), request.args))
 
     @app.get('/api/admin/activity')
     @administrator

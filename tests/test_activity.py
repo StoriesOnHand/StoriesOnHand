@@ -25,6 +25,47 @@ class ActivityTests(unittest.TestCase):
         self.db.execute('INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,updated,detached) VALUES(?,?,?,?,?,?)',
                         (identity,unit,'{}',state,'2026-01-01T12:00:00Z',detached))
 
+    def test_history_upgrade_privacy_and_rollback(self):
+        from storiesonhand_core.job_history import install, history
+        self.title("Pilot’s 100%_show")
+        install(self.db)
+        install(self.db)
+        self.assertEqual(history(self.db, {})['items'][0]['events'], [])
+        self.title('Other', 'book')
+        self.assertEqual(history(self.db, {})['total'], 1)
+        self.assertEqual(history(self.db, {'q':"pilot's 100%_"})['total'], 1)
+        self.db.execute("UPDATE acquisition_job SET state='searching',message='private',client_id='private'")
+        self.db.commit()
+        self.db.execute("UPDATE acquisition_job SET state='failed'")
+        self.db.rollback()
+        self.db.execute("UPDATE acquisition_job SET selected_release=123")
+        self.db.execute("UPDATE acquisition_job SET state='downloading', progress=45")
+        self.db.execute("UPDATE acquisition_job SET state='downloading', progress=62")
+        job=history(self.db, {'q':'#1','status':'active'})['items'][0]
+        self.assertEqual(job['percent'],62)
+        self.assertNotIn('private',str(job))
+        self.assertEqual([(e['state'],e['selected']) for e in job['events']],
+                         [('downloading',0),('searching',1),('searching',0)])
+        self.db.execute('UPDATE acquisition_job SET detached=1')
+        self.assertEqual(history(self.db,{'status':'detached'})['items'][0]['state'],'detached')
+        self.db.execute('DELETE FROM acquisition_job')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM video_job_event').fetchone()[0],0)
+
+    def test_history_bounds_and_reused_identity(self):
+        from storiesonhand_core.job_history import install, history
+        install(self.db)
+        self.title('Season',states=['queued']*13)
+        self.assertEqual(history(self.db,{'page':2})['items'][0]['id'],1)
+        for i in range(10002):
+            self.db.execute("UPDATE acquisition_job SET selected_release=? WHERE id=1",(i,))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM video_job_event').fetchone()[0],10000)
+        self.assertTrue(history(self.db,{'q':'#1'})['items'][0]['more'])
+        last=history(self.db,{'q':'#1','eventPage':400})['items'][0]
+        self.assertFalse(last['more'])
+        self.assertEqual(len(last['events']),25)
+        self.db.execute("INSERT OR REPLACE INTO acquisition_job(id,catalog_id,unit_key,unit,state,updated) VALUES(1,1,'s01e02','{}','blocked','now')")
+        self.assertEqual(len(history(self.db,{'status':'attention'})['items'][0]['events']),1)
+
     def test_groups_all_units_before_pagination_and_keeps_completed_out_of_current(self):
         identity=self.title('A long series',states=['available']*85+['downloading']*4+['waiting']*11)
         self.title('Finished film','movie',['available'])
@@ -139,6 +180,10 @@ class ActivityEndpointTests(unittest.TestCase):
     get=fixture.VisibilityTests.get
 
     def test_admin_only_and_invalid_filters_rejected(self):
+        url='/api/admin/activity/history'
+        self.assertEqual(self.get(url).status_code,403)
+        self.assertEqual(self.get(url+'?status=invalid',True).status_code,400)
+        self.assertEqual(self.get(url,True).status_code,200)
         self.assertEqual(self.get('/api/admin/activity').status_code,403)
         self.assertEqual(self.get('/api/admin/activity/1').status_code,403)
         self.assertEqual(self.get('/api/admin/activity/1?page=bad',True).status_code,400)

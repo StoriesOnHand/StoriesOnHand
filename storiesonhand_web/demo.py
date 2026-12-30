@@ -391,7 +391,7 @@ def create_demo():
         rows=[]
         for index,(code,component,action) in enumerate([('service.failed','sabnzbd','Test a connection'),('import.failed','engine','Import a completed download')]):
             level,area,title,impact,next_step=PROBLEMS[code]
-            rows.append({'code':CODES[code],'reference':'SOH-'+str(index+1).zfill(16),'severity':level,'component':component,'area':COMPONENTS[component],'action':action,'title':title,'impact':impact,'nextStep':next_step,'firstAt':'2026-01-15T15:00:00Z','lastAt':'2026-01-15T16:00:00Z','occurrences':index+2,'reviewed':False,'details':{'errorType':'ServiceError','locations':[],'jobId':900 if index else None}})
+            rows.append({'code':CODES[code],'reference':'SOH-'+str(index+1).zfill(16),'severity':level,'component':component,'area':COMPONENTS[component],'action':action,'title':title,'impact':impact,'nextStep':next_step,'firstAt':'2026-01-15T15:00:00Z','lastAt':'2026-01-15T16:00:00Z','occurrences':index+2,'reviewed':False,'details':{'errorType':'ServiceError','locations':[],'jobId':31 if index else None}})
         status=request.args.get('status','open');level=request.args.get('level','all');component=request.args.get('component','all');query=request.args.get('q','').casefold()
         rows=[row for row in rows if status!='reviewed' and (level=='all' or row['severity']==level) and (component=='all' or row['component']==component) and (not query or query in json.dumps(row).casefold())]
         return jsonify(appVersion="Fictional demo",items=rows,total=len(rows),page=1,totalPages=1,perPage=20,open=2,reviewed=0,components=COMPONENTS,retentionDays=30,limit=2000,redacted=True,fictional=True,readOnly=True)
@@ -410,6 +410,36 @@ def create_demo():
         folder=next((f for f in FOLDERS if f['kind']==found['kind']),{})
         return jsonify(automaticFolderId=folder.get('id'),defaultProfileId=1,kind=found['kind'],variants=[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],profiles=[{'id':1,'name':'Fictional balanced profile','preferred':1080},{'id':2,'name':'Ultra HD','preferred':2160}],folders=[folder] if folder else [],
                        options={'variant':'standard','profileId':None,'folderId':None} if identity else None,canConfigure=True,readOnly=True)
+
+    @app.get('/api/admin/activity/history')
+    def video_job_history():
+        import sqlite3
+        from contextlib import closing
+        from storiesonhand_core.job_history import history, install
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.executescript('''
+                CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT,kind TEXT);
+                INSERT INTO catalog VALUES(1,'The Last Lighthouse','tv');
+                CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id,unit_key,
+                    state,progress,updated,detached DEFAULT 0,selected_release);
+            ''')
+            install(db)
+            for job, state, percent in [(29,'available',100),(30,'downloading',62),(31,'blocked',100)]:
+                db.execute("INSERT INTO acquisition_job(id,catalog_id,unit_key,state,progress) VALUES(?,1,?,'queued',?)",
+                           (job,'s01e0'+str(job-27),percent))
+                steps=['searching','submitting','downloading']
+                if state!='downloading':
+                    steps.extend(['downloaded','importing',state])
+                for step in steps:
+                    db.execute('UPDATE acquisition_job SET state=?,selected_release=? WHERE id=?',
+                               (step,None if step=='searching' else 1,job))
+                db.execute("UPDATE video_job_event SET occurred=strftime('%Y-%m-%dT%H:%M:%SZ','2026-01-15 15:00:00',id||' minutes')")
+                db.execute('UPDATE acquisition_job SET updated=(SELECT max(occurred) FROM video_job_event WHERE job_id=?) WHERE id=?',(job,job))
+            try:
+                return jsonify(history(db,request.args))
+            except ValueError:
+                return jsonify(error='Invalid filter'),400
 
     @app.get('/api/admin/activity')
     def activity():

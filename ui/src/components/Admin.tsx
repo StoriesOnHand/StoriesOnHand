@@ -1,6 +1,7 @@
 import {useState,useEffect} from 'react';
 import {MigrationReview} from './MigrationReview';
 import {systemTasks,allSystemTasks,indexerTasks,taskUrl} from '../settingsTasks';
+import {JobHistory} from './JobHistory';
 import {ServerControls} from './ServerControls';
 import {Recycle} from './Setup';
 import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';
@@ -257,7 +258,8 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  <select aria-label="System task" value={id} onChange={e=>location.assign(taskUrl('system',e.target.value))}>
  {systemTasks.map(([name,items])=><optgroup key={name} label={name}>{items.map(([panel,label])=><option key={panel} value={panel}>{label}</option>)}</optgroup>)}
  </select></div>
- {id&&!['downloads','seeding','migration'].includes(id)&&<ServerControls csrf={csrf} reload={reload} panel={id}/>}
+ {id==='history'&&<JobHistory/>}
+ {id&&!['history','downloads','seeding','migration'].includes(id)&&<ServerControls csrf={csrf} reload={reload} panel={id}/>}
  {id==='migration'&&<><MigrationReview csrf={csrf} active={!!data.downloads}/>
  <TransferReview act={act} busy={busy}/></>}
  {id==='downloads'&&<article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
