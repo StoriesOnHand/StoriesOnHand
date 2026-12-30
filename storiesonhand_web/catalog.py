@@ -387,7 +387,18 @@ class Catalog:
                         for country in row.get('release_dates',{}).get('results',[]) if country.get('iso_3166_1')=='US'
                         for release in country.get('release_dates',[]) if release.get('type') in (2,3)]
                     regional=min((year for year in dates if re.fullmatch(r'[12]\d{3}',year)),default=original)
-                    item['releaseYears']=sorted({original,regional} if 0<=int(regional)-int(original)<=2 else {original})
+                    years={original,regional} if 0<=int(regional)-int(original)<=2 else {original}
+                    # Festival premieres can predate the primary theatrical year.
+                    # Never infer an alternate year from age or from a home release.
+                    if str(row.get('id'))==str(item['providerId']):
+                        from datetime import date
+                        for country in row.get('release_dates',{}).get('results',[]):
+                            for release in country.get('release_dates',[]):
+                                if release.get('type')!=1:continue
+                                try:premiere=date.fromisoformat(str(release.get('release_date'))[:10])
+                                except ValueError:continue
+                                if premiere.year==int(original)-1:years.add(str(premiere.year))
+                    item['releaseYears']=sorted(years)
                 from storiesonhand_core.movie_availability import regional_dates
                 item['regionalReleaseDates'] = regional_dates(row.get('release_dates', {}).get('results', []))
                 item['releaseDatesCheckedAt'] = row.get('_releaseCheckedAt', 0)

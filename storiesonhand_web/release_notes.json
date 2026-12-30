@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.14",
+      "title": "Better movie matches and clearer request holds",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Match a verified earlier premiere year for the same movie while keeping home release checks in place.",
+        "See why copies failed year, resolution or size checks. Admins can open release and quality settings from Requests."
+      ]
+    },
+    {
       "version": "0.9.13",
       "title": "More keyless discovery filters",
       "date": "2026-12-29",

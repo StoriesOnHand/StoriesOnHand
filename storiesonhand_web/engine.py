@@ -88,6 +88,24 @@ def copy_verified(source, temporary, expected, *, on_created=None):
     return staged
 
 
+def movie_blockers(choices):
+    from collections import Counter
+    counts=Counter()
+    for row in choices:
+        assessment=row['assessment']
+        reasons=assessment.get('reasons') or []
+        if not assessment['identityMatches']:
+            if reasons and reasons[0]=='Movie year is missing or different':
+                counts['Year missing or different']+=1
+            continue
+        for reason in dict.fromkeys(reasons):
+            counts[reason]+=1
+    if not counts:return ''
+    # Report nonexclusive checks, including year misses on otherwise matching titles.
+    labels=sorted(counts,key=lambda r:(not r.startswith('Year missing'),-counts[r],r))
+    return 'Checks failed · '+' · '.join(f'{label} ({counts[label]})' for label in labels[:4])[:230]+'. '
+
+
 class Engine:
     def __init__(self,config,catalog,inventory=None):
         self.config=config;self.catalog=catalog;self.services=Services(config)
@@ -875,6 +893,7 @@ class Engine:
                 matches=[r for r in releases if r['assessment']['identityMatches']]
                 reason='; '.join(dict.fromkeys(reason for r in matches for reason in r['assessment']['reasons']))[:240]
                 message=('Matching copies found, but '+reason+'. ' if matches and reason else 'No matching copy found yet. ')
+                if item['kind']=='movie':message=movie_blockers(choices) or message
                 waits=[r['assessment'] for r in choices if r['assessment'].get('selectable') and r['assessment'].get('timingHeld')]
                 if waits:
                     with db:

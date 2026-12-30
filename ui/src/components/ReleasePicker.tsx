@@ -55,6 +55,7 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
       </div>}
       {busy && <p role="status">Checking releases…</p>}
       {error && <p role="alert" className="text-error">{error}</p>}
+      {/digital or physical release|home.release date/i.test(error||'')&&<a href="/settings?tab=system&panel=server" className="text-xs text-primary underline">Review release country and optional fallback</a>}
       {job && <p className="text-xs text-on-surface-variant">{locked(job)?'This job is active, complete or awaiting review.':!page.acquisitionEnabled?'Downloads are paused.':!page.searchConfigured?'Enable an indexer first.':'Search now refreshes results without starting a download. Force download skips the retry timer once. Release dates still apply.'}</p>}
       {!!page.items?.length && <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Filter releases" aria-label="Filter releases" className="rounded-xl px-3 py-2 w-full text-base bg-surface"/>}
     </div>
@@ -69,13 +70,14 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
       {!busy && job && !releases.length && <p>{query?'No matching releases.':'No current results. Use Search now to check indexers.'}</p>}
       {job && releases.map(r=>{
         const a=r.assessment;
-        const reason= !a?.identityMatches || !a?.selectable ? text(a?.reasons?.[0])||'Unsupported release' :
+        const checks=Array.isArray(a?.reasons)?[...new Set(a.reasons)].join(' · '):'';
+        const reason= !a?.identityMatches || !a?.selectable ? checks||'Unsupported release' :
           !page.protocols?.includes(r.protocol)?'No matching download client':'';
         return <article key={r.id} className="rounded-2xl bg-surface p-4 space-y-2">
           <h3 className="font-semibold break-all">{r.title}</h3>
           <p className="text-xs text-on-surface-variant break-words">{[r.protocol,r.provider,a?.quality,r.size>0?(r.size/1073741824).toFixed(2)+' GB':'',r.seeders!=null?r.seeders+' seeds':''].filter(Boolean).join(' · ')}</p>
           {reason?<p>{reason}</p>:<>
-            {!a.eligible && <p className="text-amber-300">{text(a.reasons?.[0])||'Outside the automatic quality profile'}</p>}
+            {!a.eligible && <p className="text-amber-300">{checks||'Outside the automatic quality profile'}</p>}
             <button className={button} disabled={busy||locked(job)||!page.acquisitionEnabled} onClick={()=>{
               if(confirm(`Force download for ${req.title} · ${job.label || job.unit_key}?\n\n${r.title}\n\nSkip this retry timer once${a.eligible?'':' and override automatic preferences'}?`))
                 void run(async()=>{await post(`admin/jobs/${job.id}/select`,{releaseId:r.id,force:true});close()});

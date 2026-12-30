@@ -208,6 +208,10 @@ class Services:
             # Keep the broad identity search, then try the language-specific query
             # before less useful aliases when no eligible edition was found.
             queries.insert(1,queries[0]+' '+LANGUAGES[preferred])
+        if kind=='movie' and str(item.get('originalYear','')).isdigit():
+            previous=str(int(item['originalYear'])-1)
+            if previous in (item.get('releaseYears') or []):
+                queries.insert(1,item['title']+' '+previous)
         queries=list(dict.fromkeys(queries))
         # Reserve the broad title even when aliases/language fill the budget.
         fallback=item['title'] if kind=='movie' or unit.get('_pack') else None
