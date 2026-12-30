@@ -23,6 +23,10 @@ DEFAULTS = (
      {'preferredResolution':720,'allowedResolutions':[480,720,1080]}),
     ('gather:anime-720p', '720p Anime', 'A separate 720p preference for anime, kept independent from your regular TV profile.', ['anime','tv'],
      {'preferredResolution':720,'allowedResolutions':[480,720,1080]}),
+    ('gather:series-hd', '1080p Balanced', 'Prefers 1080p with 720p fallback.', ['tv','anime'],
+     {'preferredResolution':1080,'allowedResolutions':[720,1080]}),
+    ('gather:series-uhd', '4K UHD (2160p only)', 'Requires a 2160p release. HD releases are excluded.', ['tv','anime'],
+     {'preferredResolution':2160,'allowedResolutions':[2160]}),
 )
 
 

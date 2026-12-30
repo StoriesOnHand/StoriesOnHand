@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.1",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Keep one title panel during refresh and preserve the full poster.",
+        "Select built-in 1080p or 4K profiles for TV and anime without changing existing defaults."
+      ]
+    },
+    {
       "version": "0.9.0",
       "date": "2026-12-29",
       "severity": "normal",

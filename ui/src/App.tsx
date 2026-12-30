@@ -352,7 +352,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         )}
 
         {activeView === 'detail' && selectedMedia && (
-          <MediaDetailView key={selectedMedia.id}
+          <MediaDetailView key={'MediaDetailView:'+selectedMedia.id}
             item={selectedMedia}
             releases={user.admin?state.releases:[]}
             onRequest={handleRequestMedia}
@@ -365,9 +365,9 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           />
         )}
 
-        {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
-        {activeView==='detail'&&user.admin&&selectedMedia&&['tv','anime'].includes(selectedMedia.kind)&&<EpisodeOrder key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id}/>}
-        {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={'Removal:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&['tv','anime'].includes(selectedMedia.kind)&&<EpisodeOrder key={'EpisodeOrder:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={'LocalSubtitles:'+selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
             adminCsrf={user.admin ? session.csrf : undefined} onRefresh={refresh}

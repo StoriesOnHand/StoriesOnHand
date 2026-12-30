@@ -11,6 +11,14 @@ class ProfilesTests(unittest.TestCase):
         self.profiles=Profiles(self.db)
         self.admin=Principal(1,is_admin=True)
 
+    def test_series_resolution_choices_preserve_existing_defaults(self):
+        before=self.profiles.defaults()
+        for resolution,allowed in [(1080,[720,1080]),(2160,[2160])]:
+            profile,=[p for p in self.profiles.all() if 'tv' in p['mediaTypes'] and p['definition'].get('preferredResolution')==resolution]
+            self.assertEqual(profile['definition']['allowedResolutions'],allowed)
+            self.profiles.set_default(self.admin,'tv',profile['id'])
+            self.assertEqual(Profiles(self.db).defaults(),dict(before,tv=profile['id']))
+
     def tearDown(self):
         self.db.close()
 

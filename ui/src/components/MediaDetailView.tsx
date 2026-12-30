@@ -67,12 +67,12 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#090D11]/95 via-[#090D11]/78 to-[#090D11]/40" />
 
         <div className="relative z-10 p-6 sm:p-8 flex flex-col md:flex-row gap-6 lg:gap-8">
-          <div className="w-40 sm:w-48 aspect-[2/3] rounded-2xl overflow-hidden border border-white/[0.16] shadow-2xl shrink-0">
+          <div className="self-center md:self-start w-40 sm:w-48 aspect-[2/3] rounded-2xl overflow-hidden border border-white/[0.16] shadow-2xl shrink-0">
             <MediaPoster
               src={item.posterUrl}
               alt={item.title}
               gradient={item.accentGradient}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain"
             />
           </div>
 

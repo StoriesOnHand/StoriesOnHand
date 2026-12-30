@@ -427,9 +427,12 @@ def create_demo():
     def profiles():
         definitions=[{'preferredResolution':2160,'targetSizeGB':[18,20]},
                      {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
-                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]}]
+                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
+                     {'preferredResolution':1080,'allowedResolutions':[720,1080]},
+                     {'preferredResolution':2160,'allowedResolutions':[2160]}]
         rows=[{'id':n,'name':name,'description':desc,'mediaTypes':kinds,'definition':definitions[n-1]} for n,name,desc,kinds in
-              [(1,'4K Balanced','Fictional example movie profile.',['movie']),(2,'720p Balanced','Fictional example television profile.',['tv']),(3,'Anime','Fictional example anime profile.',['anime'])]]
+              [(1,'4K Balanced','Fictional example movie profile.',['movie']),(2,'720p Balanced','Fictional example television profile.',['tv']),(3,'Anime','Fictional example anime profile.',['anime']),
+               (4,'1080p Balanced','HD series with 720p fallback.',['tv','anime']),(5,'4K UHD (2160p only)','4K series only.',['tv','anime'])]]
         return jsonify(defaults={'movie':1,'tv':2,'anime':3},folders=FOLDERS,downloadsEnabled=False,readOnly=True,fictional=True,
             reading={'book':{'formats':['epub','pdf'],'maximumGB':2},'audiobook':{'formats':['m4b','mp3'],'maximumGB':8,'production':'standard','allowAbridged':False}},profiles=rows)
 
