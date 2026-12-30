@@ -71,9 +71,21 @@ def native(row,title):
 def cipher(config):
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256((config['session_secret']+'\0video-indexers-v1').encode()).digest()))
 
+class IndexerNotice(ValueError):
+    """Only fixed, safe messages may reach the administrator."""
+
+
 def get_bytes(url, params=None, headers=None):
     with requests.get(url,params=params,headers=headers or {},timeout=(3,10),stream=True,allow_redirects=False) as response:
+        if response.status_code == 429:
+            raise IndexerNotice('Indexer rate limit reached. Wait for the provider limit to reset before testing again.')
+        if response.headers.get('cf-mitigated', '').lower() == 'challenge':
+            raise IndexerNotice('The indexer requires a browser security check. Use its supported API endpoint or contact the provider about API access.')
+        if response.status_code in (401, 403):
+            raise IndexerNotice('Indexer access denied. Check your API permissions and account status.')
         if response.status_code!=200:raise ValueError()
+        if response.headers.get('Content-Type', '').lower().startswith('text/html'):
+            raise IndexerNotice('The indexer returned a web page. Check that the address is the provider API endpoint, not its website.')
         buf=bytearray()
         for part in response.iter_content(65536):
             buf.extend(part)
@@ -130,6 +142,7 @@ def register(app,config,admin):
                     else:
                         caps=query(row,{'t':'caps'})
                         if caps.tag!='caps' or caps.find(".//search[@available='yes']") is None:raise ValueError()
+                except IndexerNotice:raise
                 except Exception:raise ValueError('Could not verify search capabilities. Check the API endpoint and key.') from None
                 if action=='test':return jsonify(ok=True,message='Search capability verified.')
                 updated=[i for i in items if i!=old]+[row]
