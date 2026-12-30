@@ -104,6 +104,7 @@ export function ErrorsLog({csrf}:{csrf:string}) {
         </details>
         <div className="flex flex-wrap items-center gap-2">
           <CopyReport entry={r} version={data.appVersion}/>
+          {!!r.details?.jobId && <a className={control} href={'/settings?tab=system&panel=history&job='+encodeURIComponent(r.details.jobId)}>Job history</a>}
           {r.reviewed?<span>Reviewed</span>:!data.readOnly && r.severity!=='info' && <button disabled={busy} className={control} onClick={()=>review(r.reference)}>Mark reviewed</button>}
         </div>
       </article>)}

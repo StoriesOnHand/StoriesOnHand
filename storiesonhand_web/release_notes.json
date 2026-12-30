@@ -2,6 +2,25 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.25",
+      "title": "Job history restart checks",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Restart checks recognize the exact job history schema and keep accepting databases from before tracking began."
+      ]
+    },
+    {
+      "version": "0.9.24",
+      "title": "Job history",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Admins can follow job changes in Settings → System → Job history and open a job directly from Errors and logs.",
+        "Search by title or #job and filter by current status. Tracking starts at upgrade and retains up to 10,000 changes."
+      ]
+    },
+    {
       "version": "0.9.23",
       "title": "Help in the video app",
       "date": "2026-12-30",

@@ -134,6 +134,28 @@ class Bridge(unittest.TestCase):
         from storiesonhand_web.state_bridge import inventory
         self.assertEqual(set(inventory(self.a)),set(snapshot(self.a)))
 
+    def test_history_triggers_are_exact_and_old_stores_still_open(self):
+        from storiesonhand_web.state_bridge import inspect, ADDITIVE, ADDITIVE_HISTORY
+        with inspect(self.a) as db:
+            self.assertEqual(schema(db), ADDITIVE_HISTORY)
+        with closing(sqlite3.connect(self.a/DB)) as db:
+            db.executescript('''
+                DROP TRIGGER video_event_delete;
+                CREATE TRIGGER video_event_delete AFTER DELETE ON acquisition_job
+                BEGIN SELECT 1; END;
+            ''')
+        with self.assertRaises(RuntimeError), inspect(self.a):
+            pass
+        with closing(sqlite3.connect(self.a/DB)) as db:
+            db.executescript('''
+                DROP TRIGGER video_event_delete;
+                DROP TRIGGER video_event_INSERT;
+                DROP TRIGGER video_event_UPDATE;
+                DROP TABLE video_job_event;
+            ''')
+        with inspect(self.a) as db:
+            self.assertEqual(schema(db), ADDITIVE)
+
     def test_exact_additive_schema(self):
         from storiesonhand_web.state_bridge import check_dir, inventory, BRIDGE, digest
         inventory(self.a)

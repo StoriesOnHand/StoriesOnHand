@@ -154,7 +154,7 @@ manager-by-manager release gates.
    and imported as one confirmed batch. A library-wide duplicate and edition
    report groups paths by provider id or ISBN and does not delete or merge files.
    Still open: interactive renaming of unknown files, metadata and cover repair,
-   and a full grab/import/failure history.
+   and archival history. Video jobs now track the last 10,000 transitions across jobs, including release selection, imports and failures. Deleting a job clears its events.
 3. **Acquisition parity.** Finish advanced movie and series monitoring, tricky
    episode ordering and pack matching, publisher-specific manga and webtoon
    coverage, and better failure/retry recovery across the retained clients.

@@ -13,6 +13,7 @@ DB = 'gather.sqlite3'
 LOCK = 'bulk-library-operations.lock'
 FILES = {DB, 'settings.json', 'connections.enc', 'instance.enc', LOCK}
 # Frozen Python-origin v13 plus the v14/15 DDL and release-date indexes.
+ADDITIVE_HISTORY = '80bb1f7d83375ad3b4cc18b7059a91069cc85f798a37c78bbfa97e62f3ee3fe3'
 ADDITIVE = '970f9c4984bd8c962019924d44a7797bf26d90d726c9c8fab812995534c0b923'
 BRIDGE = 'CREATE TABLE python_bridge(source TEXT NOT NULL, settings TEXT NOT NULL)'
 
@@ -68,7 +69,18 @@ def inspect(root):
         from storiesonhand_core.schema import MIGRATIONS
         expected = {'CREATE TRIGGER '+ddl for ddl in re.findall(
             r'CREATE TRIGGER IF NOT EXISTS (.*?END);', SCHEMA+''.join(MIGRATIONS), re.S)}
-        require(len(expected)==5 and expected == {r[0] for r in db.execute(
+        require(len(expected)==5)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='video_job_event'").fetchone():
+            # Derive the exact additional definitions from trusted application
+            # code only. Never execute trigger SQL read from an incoming store.
+            from storiesonhand_core.job_history import install
+            with closing(sqlite3.connect(':memory:')) as reference:
+                reference.execute('CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY)')
+                install(reference)
+                expected.update(r[0] for r in reference.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='trigger'"))
+            require(len(expected)==9)
+        require(expected == {r[0] for r in db.execute(
             "SELECT sql FROM sqlite_master WHERE type IN ('trigger','view')")})
         yield db
     after = path.stat()
@@ -102,7 +114,7 @@ def validate(db, cfg, root, kind):
     if optional in schema:
         require(not db.execute('SELECT 1 FROM media_auth_session').fetchone())
         schema.remove(optional)
-    require(hashlib.sha256(repr(schema).encode()).hexdigest() == ADDITIVE)
+    require(hashlib.sha256(repr(schema).encode()).hexdigest() in (ADDITIVE, ADDITIVE_HISTORY))
     if converted:
         require(db.execute("SELECT sql FROM sqlite_master WHERE name='python_bridge'").fetchall() == [(BRIDGE,)])
         [(source,settings)] = db.execute('SELECT source,settings FROM python_bridge').fetchall()
