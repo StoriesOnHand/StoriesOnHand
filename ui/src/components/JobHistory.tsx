@@ -6,7 +6,22 @@ const control='rounded-xl border border-outline-variant/40 bg-surface px-3 py-2 
 const date=(value:string)=>new Date(value).toLocaleString();
 const filters={all:'All jobs',active:'In progress',waiting:'Waiting',attention:'Needs attention',completed:'Completed',detached:'Detached'};
 
-export function JobHistory(){
+function Reconnect({job,csrf}:{job:Row;csrf:string}){
+ const [busy,lock]=useState(false),[done,finish]=useState(false),[notice,say]=useState('');
+ return <div className="space-y-2 py-3">
+  <p role="status">{notice||'The download disappeared from the client. Check for the original transfer without submitting another copy.'}</p>
+  {!done&&<button className={control} disabled={busy} onClick={async()=>{
+   lock(true);
+   try{
+    const result=await api('admin/activity/history/'+job.id+'/reconnect',undefined,{csrf,body:{releaseId:job.missingRelease}});
+    finish(true);say(result.message+' Refresh history to see the latest status.');
+   }catch(e){say(e instanceof Error?e.message:'Check job history before trying again.')}
+   finally{lock(false)}
+  }}>{busy?'Checking client…':'Check and resume tracking'}</button>}
+ </div>
+}
+
+export function JobHistory({csrf}:{csrf:string}){
  const [q,search]=useState(()=>{
   const job=new URLSearchParams(location.search).get('job');
   return job&&/^\d+$/.test(job)?'#'+job:'';
@@ -43,6 +58,7 @@ export function JobHistory(){
     <span className="block text-sm mt-1 capitalize text-primary">{r.state} {r.state==='downloading'&&r.percent+'%'} · {date(r.updated)}</span>
     {r.state==='downloading'&&<progress className="w-full" aria-label="Download progress" max="100" value={r.percent}/>}
    </summary>
+   {!!r.missingRelease&&<Reconnect job={r} csrf={csrf}/>}
    <ol className="mt-3 border-l border-outline-variant/50 pl-4 text-sm">
     {r.events.map((event:Row,i:number)=><li key={i} className="py-1 flex flex-wrap gap-x-4">
      <time dateTime={event.occurred} className="text-on-surface-variant">{date(event.occurred)}</time>

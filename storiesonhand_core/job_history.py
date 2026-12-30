@@ -47,6 +47,12 @@ def install(db):
         """)
 
 
+def missing_transfer(row):
+    from .client_observation import MISSING
+    return (not row['detached'] and row['state']=='blocked' and row['message']==MISSING
+            and bool(row['selected_release']) and (row['client_id'] or '').startswith(('sabnzbd:', 'qbittorrent:')))
+
+
 def history(db, args):
     query = args.get('q', '').strip()[:150]
     status = args.get('status', 'all')
@@ -72,14 +78,15 @@ def history(db, args):
     page = min(pages, _page(args.get('page', 1)))
     offset = min(399, _page(args.get('eventPage', 1))-1) if exact else 0
     items = []
-    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress' +
+    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message' +
                           source + ' ORDER BY j.updated DESC,j.id DESC LIMIT ? OFFSET ?',
                           [*params, PAGE, (page-1)*PAGE]):
         events = db.execute('''SELECT occurred,state,selected FROM video_job_event
             WHERE job_id=? ORDER BY id DESC LIMIT ? OFFSET ?''',
             (row['id'], EVENTS+1, offset*EVENTS)).fetchall()
         state = row['state'] if row['state'] in KNOWN else 'other'
-        items.append(dict(id=row['id'], title=row['title'], label=_unit_label(row['unit_key'], None),
+        items.append(dict(id=row['id'], missingRelease=row['selected_release'] if missing_transfer(row) else None,
+                          title=row['title'], label=_unit_label(row['unit_key'], None),
                           state='detached' if row['detached'] else state, updated=row['updated'],
                           percent=max(0,min(100,round(row['progress'] or 0))),
                           events=[dict(e) for e in events[:EVENTS]], more=len(events)>EVENTS))

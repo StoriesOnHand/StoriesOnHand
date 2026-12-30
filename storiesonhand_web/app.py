@@ -2545,6 +2545,24 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     from .video_repair import register as register_video_repair
     register_video_repair(app, db, administrator, account, catalogs, filter_content, config['session_secret'])
 
+    @app.post('/api/admin/activity/history/<int:identity>/reconnect')
+    @administrator
+    def reconnect_missing(identity):
+        body=request.get_json(silent=True)
+        if (identity>=2**63 or not isinstance(body,dict) or set(body)!={'releaseId'}
+                or type(body['releaseId']) is not int or not 0<body['releaseId']<2**63):
+            raise ValueError('Refresh history and select the original release.')
+        row=db().execute('SELECT catalog_id FROM acquisition_job WHERE id=? AND detached=0',(identity,)).fetchone()
+        if not row or catalog_item(row[0]).get('kind') not in ('movie','tv','anime'):
+            raise ValueError('Select a current video job.')
+        if not downloads_enabled():
+            raise ValueError('Downloads are paused. No transfer was changed.')
+        try:
+            engine.reconnect_missing(identity,body['releaseId'],account().id)
+        except ServiceError:
+            return jsonify(message='The client could not verify this transfer. No download was submitted.'),409
+        return jsonify(ok=True,message='Tracking resumed for the original transfer. No new download was submitted.')
+
     @app.get('/api/admin/activity/history')
     @administrator
     def video_job_history():

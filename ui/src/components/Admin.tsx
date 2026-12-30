@@ -258,7 +258,7 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  <select aria-label="System task" value={id} onChange={e=>location.assign(taskUrl('system',e.target.value))}>
  {systemTasks.map(([name,items])=><optgroup key={name} label={name}>{items.map(([panel,label])=><option key={panel} value={panel}>{label}</option>)}</optgroup>)}
  </select></div>
- {id==='history'&&<JobHistory/>}
+ {id==='history'&&<JobHistory csrf={csrf}/>}
  {id&&!['history','downloads','seeding','migration'].includes(id)&&<ServerControls csrf={csrf} reload={reload} panel={id}/>}
  {id==='migration'&&<><MigrationReview csrf={csrf} active={!!data.downloads}/>
  <TransferReview act={act} busy={busy}/></>}

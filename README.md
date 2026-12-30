@@ -26,7 +26,7 @@ Open **Help** in Settings or **Sign-in help** on the login page for the bundled 
 
 **Review an unmatched file** in [Library tools](https://demo.storiesonhand.com/settings?tab=system&panel=library-tools). Preview a folder, match a video to a Wanted item and try a filename preset for that copy. The public demo uses a fictional file.
 
-**Job history** in Pro shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).
+**Job history** in Pro can reconnect a missing transfer when the client confirms the original release and download ID. It never submits a second download. It shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).
 
 [![System overview organized by downloads, library and server tasks](docs/settings-overview.png)](https://demo.storiesonhand.com/settings?tab=system)
 

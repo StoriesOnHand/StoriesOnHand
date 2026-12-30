@@ -101,6 +101,8 @@ The app uses the same TMDB or Cinemeta record. It skips missing provider values.
 
 In Pro, open **Settings → System → Job history**. Search by title or enter a job number with the # sign. When an error includes a job number, use **Job history** on that entry to go straight there. Filter by **Needs attention** to see blocked or failed jobs. Expand a row for the most recent changes first. A selected release still needs to download and import before the job is available.
 
+If the client stopped listing a download, expand its blocked job and choose **Check and resume tracking**. The app checks the original release and transfer identity. If they match and the client confirms the transfer, tracking resumes. Otherwise check the client queue and history. Shared torrents need separate review.
+
 Use **Refresh** to check progress. This view cannot start a search or retry a download. Tracking begins with 0.9.24 and keeps up to 10,000 changes across surviving jobs. A job from before the update can show its current status with no timeline.
 
 ## Find a setting

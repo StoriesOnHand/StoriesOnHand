@@ -50,6 +50,7 @@ export function createDemo() {
         to:body.destinationId?'Library/'+item.kind+'/video'+ext:'Sample/'+label+ext}));
       return {title:item.title,planId:'demo-plan',fileCount:files.length,canApply:true,files,message:'Fictional preview. No actual media is used.'};
     }
+    if(path==='admin/activity/history/32/reconnect')return {message:'Demo only. The original transfer was found. No download started.'};
     if(path==='admin/video-repair/1'){
       if(body.preview==='demo-preview')return {message:'Demo complete. No library details were changed.'};
       return {preview:'demo-preview',current:{rating:7},changes:{rating:8.2,description:'A lighthouse keeper follows a signal from an abandoned island.'}};

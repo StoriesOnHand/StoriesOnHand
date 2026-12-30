@@ -406,20 +406,24 @@ def create_demo():
                 CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT,kind TEXT);
                 INSERT INTO catalog VALUES(1,'The Last Lighthouse','tv');
                 CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id,unit_key,
-                    state,progress,updated,detached DEFAULT 0,selected_release);
+                    state,progress,updated,detached DEFAULT 0,selected_release,client_id,message);
             ''')
             install(db)
-            for job, state, percent in [(29,'available',100),(30,'downloading',62),(31,'blocked',100)]:
+            for job, state, percent in [(29,'available',100),(30,'downloading',62),(31,'blocked',100),(32,'blocked',48)]:
                 db.execute("INSERT INTO acquisition_job(id,catalog_id,unit_key,state,progress) VALUES(?,1,?,'queued',?)",
                            (job,'s01e0'+str(job-27),percent))
                 steps=['searching','submitting','downloading']
-                if state!='downloading':
+                if job==32:
+                    steps.append('blocked')
+                elif state!='downloading':
                     steps.extend(['downloaded','importing',state])
                 for step in steps:
                     db.execute('UPDATE acquisition_job SET state=?,selected_release=? WHERE id=?',
                                (step,None if step=='searching' else 1,job))
                 db.execute("UPDATE video_job_event SET occurred=strftime('%Y-%m-%dT%H:%M:%SZ','2026-01-15 15:00:00',id||' minutes')")
                 db.execute('UPDATE acquisition_job SET updated=(SELECT max(occurred) FROM video_job_event WHERE job_id=?) WHERE id=?',(job,job))
+            from storiesonhand_core.client_observation import MISSING
+            db.execute("UPDATE acquisition_job SET message=?,client_id='sabnzbd:sample' WHERE id=32",(MISSING,))
             try:
                 return jsonify(history(db,request.args))
             except ValueError:
