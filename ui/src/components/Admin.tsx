@@ -1,6 +1,6 @@
 import {useState,useEffect} from 'react';
 import {MigrationReview} from './MigrationReview';
-import {systemTasks,allSystemTasks,indexerTasks,taskUrl} from './settingsTasks';
+import {systemTasks,allSystemTasks,indexerTasks,taskUrl} from '../settingsTasks';
 import {ServerControls} from './ServerControls';
 import {Recycle} from './Setup';
 import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';

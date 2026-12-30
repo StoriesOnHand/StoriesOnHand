@@ -1,4 +1,4 @@
-import {allSystemTasks,indexerTasks,taskUrl} from './settingsTasks';
+import {allSystemTasks,indexerTasks,taskUrl} from '../settingsTasks';
 import {ReleaseHistory} from './ReleaseHistory';
 import {Newspaper} from 'lucide-react';
 import {CategoryPicker} from './CategoryPicker';
