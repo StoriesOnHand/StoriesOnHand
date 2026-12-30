@@ -6,11 +6,12 @@ import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown,
 import {api} from '../api';
 import type {Row} from '../hub';
 import './Admin.css';
+import {useIndexerTest,type IndexerAction} from './IndexerTest';
 import {ProviderCatalog} from './ProviderCatalog';
 
 const labels:Record<string,string>={movie:'Movies',tv:'TV shows',anime:'Anime',url:'Server URL',username:'Username',save_path:'Save path',model:'Model',remote_download_root:'Remote download folder',local_download_root:'Local download folder'};
 const video=['movie','tv','anime'];
-type Action = (path:string,body:Row)=>Promise<Row>;
+type Action = IndexerAction;
 type Props={data:Row;act:Action;busy:boolean;reload:()=>void;user:Row};
 export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
  const [data,set]=useState<Row>(),[version,update]=useState(0),[msg,say]=useState(''),[busy,wait]=useState(false),[failed,fail]=useState(false);
@@ -22,10 +23,10 @@ export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
    job.then(x=>{if(!ctrl.signal.aborted)set(x)}).catch(e=>{if(!ctrl.signal.aborted){fail(true);say(e.message)}});
    return ()=>ctrl.abort();
  },[tab,version]);
- async function act(path:string,body:Row){
+ async function act(path:string,body:Row,inline?:AbortSignal){
    wait(true);say('');fail(false);
-   try{const res=await api('admin/'+path,undefined,{csrf,body});say(res.message||'Saved');return res}
-   catch(e){fail(true);say((e as Error).message);return {}}
+   try{const res=await api('admin/'+path,inline,{csrf,body});if(!inline)say(res.message||'Saved');return res}
+   catch(e){if(inline)throw e;fail(true);say((e as Error).message);return {}}
    finally{wait(false)}
  }
  const props={data:data||{},act,busy,reload,user};
@@ -192,11 +193,15 @@ function Indexers({data,act,reload,busy}:Props){
      bump(v=>v+1);
    }
  }
- const [row,set]=useState<Row>({type:'newznab'});
+ const test=useIndexerTest(act);
+ const [row,updateRow]=useState<Row>({type:'newznab'});
+ function set(next:Row){test.clear();updateRow(next)}
  const send=async(action:string,item:Row)=>{
    if(action==='remove'&&!confirm('Remove this direct indexer?'))return;
+   if(action==='test')return test.run('video-indexers/test',item);
+   test.clear();
    const r=await act('video-indexers/'+action,item);
-   if(r.ok&&action!=='test'){set({type:'newznab'});reload()}
+   if(r.ok){set({type:'newznab'});reload()}
  };
  return <><article><h2>Search sources</h2>
  {data.legacyConnected&&<p>Saved Prowlarr connection · read only · {data.catalogActive?'on standby while the built-in catalog is active':'used for searches and release monitoring when enabled'}. Its providers are separate from the catalog below.</p>}
@@ -207,15 +212,16 @@ function Indexers({data,act,reload,busy}:Props){
  <p>Direct Newznab and Torznab sources support release monitoring. Other direct providers use scheduled searches.</p>
  <details><summary>Moving from Prowlarr</summary><p>The saved connection works without a database mount. For offline direct import, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ServiceHealth act={act} busy={busy}/><ProviderCatalog key={generation} act={act} busy={busy}/><div className="split">
  <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
- <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
- <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
+ <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} disabled={busy} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
+ <button disabled={busy} onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
  {data.available?.length>0&&<><h3>From this server</h3><p>Import settings once. Disabled sources stay off.</p>{data.available.map((p:Row)=><button key={p.source} disabled={busy} onClick={()=>send('import',{source:p.source})}>Import {p.name} · {p.enabled?'On':'Off'}</button>)}</>}
- <div className="picker">{data.items.map((i:Row)=><button key={i.id} onClick={()=>set(i)} aria-pressed={i.id===row.id}>{i.name}<small>{i.enabled?'On':'Off'}</small></button>)}</div></aside>
+ <div className="picker">{data.items.map((i:Row)=><button key={i.id} disabled={busy} onClick={()=>set(i)} aria-pressed={i.id===row.id}>{i.name}<small>{i.enabled?'On':'Off'}</small></button>)}</div></aside>
  <article><h2>{row.id?'Edit indexer':'Connect an indexer'}</h2>
  <fieldset disabled={busy}>{['newznab','torznab'].includes(row.type)?<label>Protocol<select value={row.type} onChange={e=>set({...row,type:e.target.value})}><option value="newznab">Newznab · Usenet</option><option value="torznab">Torznab · Torrent</option></select></label>:<p>Native tracker · {row.type}</p>}
  {(row.type==='nyaa'?['name']:['name','url','credential']).map((k,i)=><label key={k}>{['Display name','HTTPS API endpoint',row.type==='newznab'||row.type==='torznab'?'API key':'Access token'][i]}<input readOnly={k==='url'&&!['newznab','torznab'].includes(row.type)} autoComplete="off" type={i===2?'password':'text'} value={row[k]||''} onChange={e=>set({...row,[k]:e.target.value})} placeholder={i===1?'https://indexer.example/api':i===2&&row.id?'Leave blank to keep saved key':''}/></label>)}
- <div className="actions"><button onClick={()=>send('test',row)}>Test</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
+ <div className="actions"><button onClick={()=>send('test',row)}>{test.pending?'Testing…':'Test'}</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
  {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
+ {test.feedback}
  <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div></>
 }
 function System({data,act,reload,busy,csrf}:Props & {csrf:string}){

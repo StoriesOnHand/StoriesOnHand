@@ -29,3 +29,9 @@
 .studio details>summary{cursor:pointer;padding-block:12px;font-weight:600;color:#a9dafb}
 .studio form,.studio fieldset{min-inline-size:0}
 .studio .actions label{max-width:100%;min-width:0}
+
+.studio .indexer-result{display:flex;align-items:flex-start;gap:.6rem;margin-top:.6rem;padding:.8rem 1rem;border-radius:12px;border:1px solid currentColor;color:#98d5ff;overflow-wrap:anywhere;font-size:.9rem;line-height:1.5}
+.studio .indexer-result svg{flex:none;margin-top:2px}
+.studio .indexer-result.passed{color:#74e9b4;background:#10382c66}
+.studio .indexer-result.failed{color:#ffabb3;background:#50192466}
+.studio .indexer-result strong{color:inherit}
