@@ -58,6 +58,13 @@ class ProblemHistoryTests(unittest.TestCase):
   self.assertTrue(any('successfully' in r.get('current','') for r in result))
   self.db.execute('UPDATE inventory_status SET ok=0')
   self.assertFalse(any('successfully' in r.get('current','') for r in self.events.listing(self.db)['items']))
+ def test_refresh_recovery_is_specific_to_the_failing_source(self):
+  self.db.executescript("""CREATE TABLE inventory_status(source,ok,checked_at);
+   INSERT INTO inventory_status VALUES('jellyfin',1,'2999-01-01'),('emby',0,'2999-01-01'),('plex',1,'2000-01-01');""")
+  for name in ('jellyfin','emby','plex','inventory'):
+   self.events.record('inventory.failed',component=name)
+  recovered=[i['component'] for i in self.events.listing(self.db)['items'] if i.get('current')]
+  self.assertEqual(recovered,['jellyfin'])
  def test_history_is_bounded_and_filters_do_not_change_records(self):
   with patch('storiesonhand_web.diagnostics.LIMIT',5),self.assertLogs('storiesonhand.problems'):
    for index in range(9):self.events.record('engine.failed',RuntimeError(),job_id=index+1)

@@ -4,8 +4,11 @@ import {useEffect,useState} from 'react';
 import {api} from '../api';
 import type {Row} from '../hub';
 
+import {LibraryTools} from './LibraryTools';
+
 const panels=[
  ['server','Release rules','settings'],
+ ['library-tools','Library tools','settings'],
  ['naming','File naming','naming'],
  ['seerr','Seerr history','migration/seerr'],
  ['subtitles','Subtitles','subtitles/settings'],
@@ -28,7 +31,7 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
    api('admin/'+endpoint,controller.signal).then(v=>{if(!controller.signal.aborted)set(v)})
     .catch(e=>{if(!controller.signal.aborted)fail(e.message)});
    return ()=>controller.abort()
- },[endpoint,revision]);
+ },[endpoint,revision,panel]);
  const save:Save=async(path,body,remove=false)=>{
    if(busy)return;
    lock(true);fail('');say('');
@@ -44,7 +47,7 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
  {notice&&<p role="status">{notice}</p>}
  {!value&&!error&&<p>Loading settings…</p>}
  {value&&<fieldset disabled={busy||!!value.fictional||!!value.readOnly} key={panel+revision}>
- {panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
+ {panel==='library-tools'?<LibraryTools csrf={csrf} busy={busy} lock={lock}/>:panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
  panel==='seerr'?<HistoryImport data={value} csrf={csrf}/>:<Controls panel={panel} data={value} save={save}/>}
  </fieldset>}
  {panel==='subtitles'&&value&&!value.fictional&&!value.readOnly&&<>

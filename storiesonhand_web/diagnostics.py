@@ -165,6 +165,12 @@ class Diagnostics:
                 elif current and current[0] in ('available','waiting','searching','downloading','monitoring','failed','queued','retrying','importing'):
                     item['current']='Current job status · '+current[0]
             if item['code']==CODES['inventory.failed'] and 'inventory_status' in tables:
+                source=item['component']
+                if source in ('plex','emby','jellyfin'):
+                    row=db.execute("SELECT ok,julianday(checked_at)>julianday(?) FROM inventory_status WHERE source=?",(item['lastAt'],source)).fetchone()
+                    if row and all(row):
+                        item['current']=source.capitalize()+' refreshed successfully after this alert.'
+                    continue
                 checks=db.execute("SELECT ok,julianday(checked_at)>julianday(?) FROM inventory_status",(item['lastAt'],)).fetchall()
                 if checks and all(ok and later for ok,later in checks):
                     item['current']='All listed library sources refreshed successfully after this alert.'

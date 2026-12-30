@@ -36,7 +36,7 @@ const TABS: {
   { id: 'quality', label: 'Quality', icon: Sparkles, keywords: 'profiles 4k 1080p remux anime dual-audio subtitles languages sdh import lists trakt anilist imdb blocklist' },
   { id: 'household', label: 'Household', icon: Users, keywords: 'users members invite roles auto-approve quota policies rules webhook discord alerts' },
   { id: 'logs', label: 'Errors & Logs', icon: FileWarning, keywords: 'error history warning problems diagnostics log events' },
-  { id: 'system', label: 'System', icon: Database, keywords: 'health database uptime queue transfers scheduled tasks backups snapshot restore seerr naming files subtitles sonarr radarr migration import settings' },
+  { id: 'system', label: 'System', icon: Database, keywords: 'health database uptime queue transfers scheduled tasks backups snapshot restore library tools duplicates editions manual bulk import seerr naming files subtitles sonarr radarr migration import settings' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({

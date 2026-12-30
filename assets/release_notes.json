@@ -2,6 +2,17 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.17",
+      "title": "Library tools",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Admins can review duplicate editions and preview a folder for import under System → Library tools.",
+        "Review every page of the same scan, match a file to Wanted and confirm its destination before import.",
+        "Library alerts show recovery for each media server independently."
+      ]
+    },
+    {
       "version": "0.9.16",
       "title": "Media server naming presets",
       "date": "2026-12-30",
