@@ -31,6 +31,8 @@ import { KIND_LABELS, KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface DiscoverViewProps {
+  charts?:Record<string,MediaItem[]>;
+  local?:boolean;
   media: MediaItem[];
   releases: ReleaseItem[];
   transfers: TransferItem[];
@@ -48,7 +50,7 @@ interface DiscoverViewProps {
 }
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
-  media,
+  media,charts={},local=false,
   releases,
   transfers,
   requests,
@@ -93,7 +95,21 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     setHeroIndex(0);
   }, [kindFilter, visibleMedia.length]);
 
-  const slides = visibleMedia.slice(0, 8);
+  const [year,setYear]=useState(0),[rating,setRating]=useState(0),[status,setStatus]=useState(''),[genre,setGenre]=useState('');
+  const all=[...new Map([...visibleMedia,...Object.values(charts).flat()].map(i=>[i.id,i])).values()];
+  const genres=[...new Set([...all.flatMap(i=>i.genres),...(genre?[genre]:[])])].sort();
+  const filtering=!!(year||rating||status||genre);
+  const now=new Date().getFullYear();
+  const match=(i:MediaItem)=>(!year||(Number(i.year)>=year&&Number(i.year)<=now))&&i.score>=rating&&(!status||i.cardState===status)&&(!genre||i.genres.includes(genre));
+  const clear=()=>{setYear(0);setRating(0);setStatus('');setGenre('')};
+  const results=all.filter(match).sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0)||b.score-a.score);
+  const recent=charts.recent??[];
+  const trends=charts.trending||[];
+  const top=charts.top||[];
+  const featuredIds=new Set([...trends,...recent,...top].map(i=>i.id));
+  const more=visibleMedia.filter(i=>!featuredIds.has(i.id));
+  const fresh=visibleMedia.filter(i=>Number(i.year)>=now-1);
+  const slides = (filtering?results:trends.length?trends:recent.length?recent:fresh.length?fresh:visibleMedia).slice(0,8);
   const safeHeroIndex = slides.length ? heroIndex % slides.length : 0;
   const spotlight = slides[safeHeroIndex];
 
@@ -162,6 +178,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   return (
     <div className="space-y-8">
+      <details className="discovery-filter">
+        <summary>Filters {filtering&&'· '+results.length+' matching titles'}</summary>
+        <div>
+          <label>Release year<select value={year} onChange={e=>setYear(Number(e.target.value))}>
+            <option value={0}>Any year</option>{[now,now-1,now-4,now-9].map(n=><option key={n} value={n}>{n===now?'This year':n+' – '+now}</option>)}
+          </select></label>
+          <label>Minimum rating<select value={rating} onChange={e=>setRating(Number(e.target.value))}>
+            {[0,5,6,7,8,9].map(n=><option key={n} value={n}>{n?n+'+':'Any rating'}</option>)}
+          </select></label>
+          {!!genres.length&&<label>Genre<select value={genre} onChange={e=>setGenre(e.target.value)}>
+            <option value="">Any genre</option>{genres.map(g=><option key={g}>{g}</option>)}
+          </select></label>}
+          <label>Availability<select value={status} onChange={e=>setStatus(e.target.value)}>
+            <option value="">Any status</option><option value="available">In library</option><option value="partial">Partially available</option>
+            <option value="requested">Requested</option><option value="requestable">Available on request</option>
+          </select></label>
+          <button onClick={clear}>Reset filters</button>
+        </div>
+        <small>Filters apply to loaded titles. Browse categories to explore a wider selection.</small>
+      </details>
+      {filtering&&!results.length&&<p>No matches in these rows. <button className="underline" onClick={clear}>Clear filters</button></p>}
       {/* Full-Width Rotating Cinematic Hero Carousel */}
       {spotlight && (
         <section
@@ -361,6 +398,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </section>
       )}
 
+      {(filtering?[{title:'Filtered titles',items:results}]:[
+        {title:local?'Popular now':'Trending Now',items:local&&top.length?[]:trends},
+        {title:local?'This year':'Recent premieres',items:recent},
+        {title:top.length===50?'Top 50':'Popular picks',items:top,ranked:true}
+      ]).map(row=>row.items.length>0&&<PosterRail key={row.title} title={row.title} ranked={'ranked' in row&&!!row.ranked}>
+        {row.items.map((item,index)=><div key={item.id}>
+          {'ranked' in row&&row.ranked&&<b aria-label={'Rank '+(index+1)}>{index+1}</b>}
+          <MediaShelfCard item={item} onSelect={()=>onSelectMedia(item.id)} onToggleWatchlist={()=>onToggleWatchlist(item.id)} onRequest={()=>onRequestMedia(item.id)}/>
+        </div>)}
+      </PosterRail>)}
       {/* Horizontal Airing & Dropping This Week Strip with Hovering Scroll Arrows */}
       {airingThisWeek.length > 0 && (
         <section className="space-y-3">
@@ -469,12 +516,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       )}
 
       {/* Media Shelf */}
-      {visibleMedia.length > 0 && (
+      {!filtering&&more.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl font-semibold text-on-surface">
-                {shelfTitle}
+                {featuredIds.size?'Explore more':shelfTitle}
               </h2>
               <p className="text-xs text-on-surface-variant mt-0.5">
                 Library and request status from Stories on Hand
@@ -491,7 +538,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {visibleMedia.map((item) => (
+            {more.map((item) => (
               <MediaShelfCard
                 key={item.id}
                 item={item}
@@ -691,6 +738,21 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   );
 };
 
+function PosterRail({title,ranked,children}:{title:string;ranked:boolean;children:React.ReactNode}){
+  const ref=useRef<HTMLDivElement>(null);
+  function scroll(direction:number){
+    const el=ref.current;
+    if(el)el.scrollBy({left:direction*el.clientWidth*.85,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  }
+  return <section aria-label={title} className="poster-rail">
+    <header><h2>{title}</h2>
+      <button aria-label={'Previous '+title} onClick={()=>scroll(-1)}><ChevronLeft size={18}/></button>
+      <button aria-label={'Next '+title} onClick={()=>scroll(1)}><ChevronRight size={18}/></button>
+    </header>
+    <div ref={ref} className={ranked?'numbered':''}>{children}</div>
+  </section>
+}
+
 interface MediaShelfCardProps {
   item: MediaItem;
   onSelect: () => void;
@@ -768,7 +830,7 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
         </div>
       </div>
 
-      <div className="p-3 flex items-center justify-between gap-2 border-t border-white/[0.06] mt-auto">
+      {(item.canRequest||item.qualityLabel||item.fileSize)&&<div className="p-3 flex items-center justify-between gap-2 border-t border-white/[0.06] mt-auto">
         <span className="text-[11px] font-mono text-on-surface-variant truncate">
           {item.qualityLabel}
         </span>
@@ -785,7 +847,7 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
             {item.fileSize}
           </span>
         )}
-      </div>
+      </div>}
     </div>
   );
 };

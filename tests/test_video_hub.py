@@ -76,6 +76,23 @@ class VideoHub(unittest.TestCase):
             session = get('/api/session').json
             self.assertTrue(session['user']['admin'])
             if video_only:
+                from unittest.mock import patch
+                from storiesonhand_web.catalog import Catalog
+                def chart(path,**params):
+                    offset=params.get('page',1)*20
+                    return dict(results=[dict(id=500+i,title='Chart '+str(i),genre_ids=[28],popularity=100-i)
+                                         for i in range(offset,offset+20)])
+                with patch('storiesonhand_web.spotlight.discover',return_value=[]):
+                    self.assertEqual(get('/api/discover/spotlight?kind=movie').json['items'],[])
+                with patch.object(Catalog,'tmdb',side_effect=chart):
+                    from storiesonhand_web import spotlight
+                    original=spotlight.ranked
+                    def ranked(catalog,mode,kinds):
+                        with patch.object(catalog,'tmdb_key','fixture'):return original(catalog,mode,kinds)
+                    with patch.object(spotlight,'ranked',side_effect=ranked):
+                        cards=get('/api/discover/spotlight?kind=movie&chart=top').json['items']
+                        self.assertEqual(len({c['catalogId'] for c in cards}),50)
+                        self.assertTrue(all(c['kind']=='movie' and 'Action' in c['genres'] for c in cards))
                 def save(path,body):
                     return client.post('/api/admin/'+path,base_url=origin,json=body,headers={'Origin':origin,'X-CSRF-Token':session['csrf']})
                 settings=get('/api/admin/settings')

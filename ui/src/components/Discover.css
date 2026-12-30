@@ -4,3 +4,21 @@
 .discover-tools svg{color:#92cfff;flex:none}
 .discover-tools select{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer;color-scheme:dark}
 .discover-tools label:focus-within{outline:2px solid #92cfff;border-radius:6px}
+.discovery-filter{font-size:.86rem;color:#bbd0e2;margin-block:-6px 16px}
+.discovery-filter summary{width:max-content;cursor:pointer;font-weight:600;line-height:2}
+.discovery-filter>div{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:10px 0}
+.discovery-filter label{display:grid;gap:5px;flex:1 1 140px;min-width:0}
+.discovery-filter select,.discovery-filter button{background:#141f2a;color:#ebf6ff;border:1px solid #ffffff23;border-radius:10px;min-height:42px;padding:0 12px;min-width:0;color-scheme:dark}
+.poster-rail{min-width:0;max-width:100%;container-type:inline-size}
+.poster-rail header{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.poster-rail h2{font-size:clamp(1.08rem,2cqw,1.4rem);font-weight:650;letter-spacing:-.02em;margin-right:auto}
+.poster-rail header button{width:36px;height:36px;display:grid;place-items:center;border-radius:50%;background:#ffffff09;border:1px solid #ffffff18;cursor:pointer}
+.poster-rail header button:hover{background:#8acbff24}
+.poster-rail>div{display:flex;gap:clamp(10px,1.3cqw,20px);overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#86bcea33 transparent;padding:6px 0 10px}
+.poster-rail>div>div{flex:0 0 clamp(136px,16cqw,220px);scroll-snap-align:start;min-width:0;position:relative;display:flex}
+.poster-rail [data-catalog-id]{width:100%;min-width:0}
+.poster-rail>.numbered>div{box-sizing:content-box;padding-left:clamp(43px,5.7cqw,70px)}
+.poster-rail>.numbered>div:nth-child(n+10){padding-left:clamp(77px,10.8cqw,132px)}
+.numbered b{position:absolute;left:0;top:22%;font:900 clamp(65px,9cqw,110px)/1 system-ui;letter-spacing:-.1em;color:#162638;-webkit-text-stroke:1.6px #88c9fc;pointer-events:none}
+.numbered [data-catalog-id]{position:relative}
+@media(max-width:640px){.poster-rail>div>div{flex-basis:42cqw}.discovery-filter label{flex-basis:44%}}

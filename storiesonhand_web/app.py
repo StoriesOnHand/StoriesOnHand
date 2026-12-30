@@ -946,6 +946,19 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         result['items'] = remember(filter_content([item for item in result['items'] if type_visible(item,current)])) if result['items'] else []
         return jsonify(result)
 
+    @app.get('/api/discover/spotlight')
+    @authenticated
+    def discover_spotlight():
+        from .spotlight import ranked,display_genres
+        kind=request.args.get('kind','all')
+        allowed=set(MediaTypes(db()).get()).intersection(('movie','tv','anime'))
+        if kind!='all':allowed.intersection_update([kind])
+        if not allowed or not isinstance(catalogs,Catalog):return jsonify(items=[])
+        chart=request.args.get('chart','trending')
+        pool,source=ranked(catalogs,chart,allowed)
+        visible=filter_content([item for item in pool if item['kind'] in allowed])
+        return jsonify(items=display_genres(remember(visible[:50 if chart=='top' else 20])),source=source)
+
     @app.get('/api/discover')
     @authenticated
     def discover():
