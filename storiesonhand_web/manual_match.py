@@ -149,7 +149,7 @@ class ReviewedImport:
             if len(results)==26:break
         return {'items':results[:25],'hasMore':len(results)>25}
 
-    def preview(self,db,actor,batch_id,ordinal,job_id):
+    def preview(self,db,actor,batch_id,ordinal,job_id,filename_preset=""):
         if type(job_id) is not int or not 0<job_id<2**63:raise ValueError('Choose an available Wanted item.')
         mount,relative,path=self.source(db,actor,batch_id,ordinal)
         job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
@@ -161,16 +161,20 @@ class ReviewedImport:
         item=self.engine.with_profile(db,self.engine.item(db,job))
         if not visible(db,actor,item) or not self.engine.permitted(db,job,item,local_only=True):raise PermissionError()
         if not self.compatible(path,item['kind'],json.loads(job['unit'])):raise ValueError('The file type does not match this Wanted item.')
+        from storiesonhand_core.naming import video_presets
+        if filename_preset != '' and (item['kind'] not in ('movie','tv','anime')
+                or not isinstance(filename_preset,str) or filename_preset not in video_presets()):
+            raise ValueError('Choose a video filename preset.')
         routing=import_state_signature(self.engine,db,job['catalog_id']).hex()
         try:
-            plan=self.engine.import_files(dict(job),None,item,local_source=path,local_mount=mount,preview=True)
+            plan=self.engine.import_files(dict(job),None,item,local_source=path,local_mount=mount,preview=True,filename_preset=filename_preset)
         except (OSError,TimeoutError,TimeoutExpired):
             raise ServiceError('The staged file or destination could not be checked. No file was imported.') from None
         actual=self.source(db,actor,batch_id,ordinal)
         if actual[:2]!=(mount,relative) or routing!=import_state_signature(self.engine,db,job['catalog_id']).hex():
             raise ValueError('Import settings changed. Preview this match again.')
         proof={'actor':actor.id,'batch':batch_id,'ordinal':ordinal,'jobId':job_id,'job':job_fingerprint(job),
-               'routing':routing,'digest':plan.pop('digest')}
+               'routing':routing,'digest':plan.pop('digest'),'filenamePreset':filename_preset}
         plan.update(title=item['title'],unit=unit_label(job['unit_key']),preview=self.signer.dumps(proof))
         return plan
 

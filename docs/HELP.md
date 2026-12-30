@@ -38,6 +38,10 @@ If the action is missing, check account permissions and ask an administrator to 
 
 ## Seasons, collections and full series
 
+In Simple or Pro, select **Request** on a TV show or anime. Keep **All regular seasons** for the full series including future seasons. To limit your request, select **Choose seasons** and tick the seasons you want. Specials are listed separately when the provider has them. Check **Also follow new seasons** to add seasons released after the highest listed season. Unchecked existing seasons stay out of this request.
+
+Check the selection in **Requests**. This does not change another member’s choices. Release dates, approvals and download rules still apply. If the provider has no season list, cancel and try again later or request the whole series.
+
 In **Requests**, select **Show episodes** below a series. You can also open its details or expand the row in Library list view. Select a season to show its episodes. Select it again to collapse it. You can leave several seasons open together.
 
 The series total counts regular episodes. **Specials** have their own section. Episode numbers and file status remain visible when a season has a saved episode count but title information is unavailable. Use **Retry** to reload the details.
@@ -79,9 +83,25 @@ Use **Library** to check what the server has already matched. Confirm the title,
 
 Open your profile to check the signed-in account. Check **Issues** for problems that need attention. If a request belongs to a different household member, ask the administrator to check its status.
 
+## Rename or move existing videos
+
+In Pro, open **Settings → System → Library tools → Rename or move existing videos**. Find the saved title and check its year and provider ID. Choose **Rename using saved rules** to preview filenames, or choose a configured folder to preview a move that keeps filenames. A move leaves the destination for future imports unchanged.
+
+Check every proposed path, including subtitles. Close the preview to leave files untouched. To proceed, enter the exact title and choose **Apply reviewed changes** within ten minutes. Preview again if more files remain. The app checks for collisions and active playback before changing files.
+
+If a check takes time, reopen Library tools in the same browser tab to resume tracking. **Dismiss tracking only** leaves the background task running. Check the actual files before repeating an interrupted operation.
+
+## Repair artwork and details
+
+In Pro, go to **Settings → System → Library tools → Repair artwork and details**. Search for a saved movie, series or anime. Check the year and provider ID, then compare the poster, backdrop, synopsis and audience score. Select each field you want and click **Save selected fields**. A preview expires after ten minutes. If someone edits the record, check it again before saving.
+
+The app uses the same TMDB or Cinemeta record. It skips missing provider values. This updates the saved catalog entry only. It does not rematch files, change age ratings or release dates, or write to a media server. Later provider refreshes can supply newer details.
+
 ## Follow a job
 
 In Pro, open **Settings → System → Job history**. Search by title or enter a job number with the # sign. When an error includes a job number, use **Job history** on that entry to go straight there. Filter by **Needs attention** to see blocked or failed jobs. Expand a row for the most recent changes first. A selected release still needs to download and import before the job is available.
+
+If the client stopped listing a download, expand its blocked job and choose **Check and resume tracking**. The app checks the original release and transfer identity. If they match and the client confirms the transfer, tracking resumes. Otherwise check the client queue and history. Shared torrents need separate review.
 
 Use **Refresh** to check progress. This view cannot start a search or retry a download. Tracking begins with 0.9.24 and keeps up to 10,000 changes across surviving jobs. A job from before the update can show its current status with no timeline.
 
@@ -96,6 +116,8 @@ Open **Settings → System** and choose a task. Use the task selector to switch 
 - **Server & maintenance** covers instance settings, notifications, backups and diagnostics.
 
 Under **Library tools**, check for duplicates to compare paths without deleting files. For a folder import, preview the source and review every page. The typed confirmation imports matched files across all pages. For an ambiguous file, choose **Match manually**, find a Wanted item and check its destination before clicking **Import this match**.
+
+For a video with an unclear name, select **Filename for this import**. Choose Portable for a short name, Plex or Jellyfin / Emby for server naming rules, or keep your library settings. Click **Preview** beside the Wanted title and check the video and subtitle paths. Changing the preset clears the preview. Confirm only after checking the episode number and destination. The preset affects just this copy. The source file and global naming rules stay unchanged.
 
 Open **Settings → Errors & Logs** to copy a redacted report. Check the current job or feed status before retrying. An open report can refer to a past failure.
 

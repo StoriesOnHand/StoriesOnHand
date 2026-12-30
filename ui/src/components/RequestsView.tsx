@@ -140,6 +140,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     · {req.requestedAt}
                     {req.note ? ` · ${req.note}` : ''}
                   </div>
+                  {req.scopeLabel&&<p className="text-xs mt-1 break-words">{req.scopeLabel}</p>}
                   <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
                   {adminCsrf&&/digital or physical release|home.release date/i.test(req.statusText||'')&&
                     <a className="text-xs text-primary underline" href="/settings?tab=system&panel=server">Review release country and optional fallback</a>}

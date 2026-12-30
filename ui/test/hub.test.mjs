@@ -4,6 +4,14 @@ import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.
 import * as hub from '../src/hub.ts';
 import { allowed, viewSessionFor, loadView } from '../src/api.ts';
 
+test('show request scopes distinguish specials, future seasons and episode exclusions',()=>{
+ assert.equal(hub.seasonScope(null),undefined);
+ assert.equal(hub.seasonScope({mode:'all',includeSpecials:true}),'All regular seasons · Specials');
+ assert.equal(hub.seasonScope({mode:'selected',seasons:[0,2],futureSeasons:true}),'Specials · Season 2 · Future seasons');
+ assert.equal(hub.seasonScope({mode:'selected',seasons:[1,3],excludedEpisodes:{1:[3]}}),'Seasons 1, 3 · Some episodes excluded');
+ assert.equal(hub.seasonScope({mode:'selected',seasons:[],episodes:{2:[1]}}),'Individual episodes');
+});
+
 test('manual picker requires an actionable request', () => {
   const row={kind:'movie',state:'waiting'};
   assert.equal(requestItem(row,true).canPick,true);

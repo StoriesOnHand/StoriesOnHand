@@ -8,7 +8,7 @@ export const systemTasks=[
  ]],
  ['Library & migration',[
   ['naming','File naming','Plex, Jellyfin and Emby naming presets'],
-  ['library-tools','Library tools','Duplicates, editions and manual bulk imports'],
+  ['library-tools','Library tools','Rename or move videos, repair artwork, duplicates and imports'],
   ['subtitles','Subtitles','Languages, queue and folder rules'],
   ['migration','Sonarr & Radarr','Import settings and review active transfers'],
   ['seerr','Seerr history','Preview past requests before importing']

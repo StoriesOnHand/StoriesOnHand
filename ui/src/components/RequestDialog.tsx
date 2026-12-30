@@ -3,9 +3,13 @@ import { X } from 'lucide-react';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
 
-export function RequestDialog({id,title,close,submit}:{id:string;title:string;close:()=>void;submit:(body:Row)=>Promise<boolean>}) {
+export function RequestDialog({id,title,close,submit,admin,series}:{admin:boolean;series:boolean;id:string;title:string;close:()=>void;submit:(body:Row)=>Promise<boolean>}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [choices,setChoices]=useState<Row>();
+  const [seasons,setSeasons]=useState<number[]>();
+  const [limited,limit]=useState(false);
+  const [picked,pick]=useState<number[]>([]);
+  const [future,follow]=useState(false);
   const [folder,setFolder]=useState('');
   const [profile,setProfile]=useState('');
   const [quality,setQuality]=useState('auto');
@@ -15,12 +19,20 @@ export function RequestDialog({id,title,close,submit}:{id:string;title:string;cl
   useEffect(()=>{
     const controller=new AbortController();
     dialog.current?.showModal();
-    api('request-options?catalogId='+id,controller.signal).then(result=>{
+    if(series){
+      api('catalog/'+id,controller.signal).then(data=>{
+        if(controller.signal.aborted)return;
+        const listed=rows(data.item?.seasonList).filter(s=>Number.isInteger(s.number)&&s.number>=0&&s.number<=1000&&s.episodeCount>0);
+        setSeasons([...new Set<number>(listed.map(s=>s.number))].sort((a,b)=>a-b));
+      }).catch(()=>{if(!controller.signal.aborted)setSeasons([])});
+    }
+    if(!admin)setChoices({});
+    else api('request-options?catalogId='+id,controller.signal).then(result=>{
       if(result.canConfigure)setChoices(result);
       else setError('Administrator access is required. Refresh your account.');
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
-  },[id]);
+  },[id,admin,series]);
   const folders=rows(choices?.folders),profiles=rows(choices?.profiles);
   const automatic=folders.find(f=>f.id===choices?.automaticFolderId);
   const selectedFolder=folder?folders.find(f=>f.id===Number(folder)):automatic;
@@ -31,10 +43,11 @@ export function RequestDialog({id,title,close,submit}:{id:string;title:string;cl
     className="m-auto w-[min(94vw,30rem)] max-h-[90dvh] rounded-3xl bg-surface-container border border-outline-variant/40 text-on-surface p-5 backdrop:bg-black/70">
     <form className="space-y-4 text-sm" onSubmit={async e=>{
       e.preventDefault();
-      if(!choices||busy)return;
+      if(!choices||busy||(series&&!seasons)||(limited&&!picked.length))return;
       setBusy(true);
       const options={...(folder?{folderId:Number(folder)}:{}),...(profile?{profileId:Number(profile)}:{})};
-      const ok=await submit({manual,...(quality==='auto'?
+      const scope=limited?{seasonSelection:{seasons:picked,futureSeasons:future}}:{};
+      const ok=await submit(!admin?scope:{...scope,manual,...(quality==='auto'?
         (folder||profile?{options:{...options,useProfileQuality:true}}:{}):{variant:quality,options})});
       if(!ok){setError('Request could not be saved. Check your choices and existing requests.');setBusy(false)}
     }}>
@@ -43,7 +56,24 @@ export function RequestDialog({id,title,close,submit}:{id:string;title:string;cl
         <button type="button" disabled={busy} aria-label="Cancel request" className="p-1" onClick={close}><X size={20}/></button>
       </div>
       {!choices&&!error&&<p role="status">Checking your library settings…</p>}
-      {choices&&<>
+      {series&&seasons===undefined&&<p role="status">Checking listed seasons…</p>}
+      {series&&seasons&&<fieldset disabled={busy} className="space-y-3">
+        <legend className="mb-2 font-semibold">Seasons to request</legend>
+        <label className="flex items-center gap-2"><input type="radio" name="scope" checked={!limited} onChange={()=>limit(false)}/>All regular seasons, including future seasons</label>
+        {seasons.length>0?<label className="flex items-center gap-2"><input type="radio" name="scope" checked={limited} onChange={()=>limit(true)}/>Choose seasons</label>:
+          <p>Season details unavailable. You can request the whole series or cancel and try again later.</p>}
+        {limited&&<>
+          <div className="grid grid-cols-2 max-h-44 overflow-auto gap-2">
+           {seasons.map(n=><label key={n} className="flex items-center gap-2 rounded-xl bg-surface p-3">
+            <input type="checkbox" checked={picked.includes(n)} onChange={e=>pick(e.target.checked?[...picked,n].sort((a,b)=>a-b):picked.filter(v=>v!==n))}/>
+            {n===0?'Specials':'Season '+n}
+           </label>)}
+          </div>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={future} onChange={e=>follow(e.target.checked)}/>Also follow new seasons after season {seasons[seasons.length-1]}</label>
+          {!picked.length&&<p>Select at least one season.</p>}
+        </>}
+      </fieldset>}
+      {choices&&admin&&<>
         <label className="block">Destination
           <select className={select} value={folder} onChange={e=>setFolder(e.target.value)}>
             <option value="">Automatic · {automatic?.name||'Resolve at import'}</option>
@@ -68,7 +98,7 @@ export function RequestDialog({id,title,close,submit}:{id:string;title:string;cl
         <label className="flex items-center gap-3 py-1"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Choose the release myself</label>
       </>}
       {error&&<p role="alert" className="text-error">{error}</p>}
-      <button disabled={!choices||busy} className="w-full rounded-xl p-3 bg-primary text-on-primary font-semibold disabled:opacity-50">{busy?'Saving…':manual?'Save for manual selection':'Request title'}</button>
+      <button disabled={!choices||busy||(series&&!seasons)||(limited&&!picked.length)} className="w-full rounded-xl p-3 bg-primary text-on-primary font-semibold disabled:opacity-50">{busy?'Saving…':manual?'Save for manual selection':'Request title'}</button>
     </form>
   </dialog>
 }

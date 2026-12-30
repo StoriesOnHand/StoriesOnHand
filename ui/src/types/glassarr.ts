@@ -116,6 +116,7 @@ export interface TransferItem {
 }
 
 export interface HouseholdRequest {
+  scopeLabel?: string;
   id: string;
   mediaId?: string;
   title: string;

@@ -43,7 +43,10 @@ class DemoTests(unittest.TestCase):
             cover=self.client.get(rows[0]['cover']);self.assertEqual(cover.mimetype,'image/svg+xml')
             self.assertIn(b'FICTIONAL DEMO',cover.data)
         rows=self.client.get('/api/search?q=quiet&kind=book').json['items']
-        self.assertEqual([r['title'] for r in rows],['The Quiet Atlas'])
+        self.assertEqual(rows,[])
+        for path in ('/api/admin/native-reading','/api/catalog/1/chapters','/api/catalog/301','/api/free-sources'):
+            self.assertEqual(self.client.get(path).status_code,404,path)
+        self.assertEqual(set(self.client.get('/api/session').json['contentPolicy']['allowedKinds']),{'movie','tv','anime'})
         self.assertEqual(self.client.get('/api/admin/connections/configuration').json['items'],[])
 
     def test_private_and_unimplemented_paths_cannot_fall_back_to_production(self):

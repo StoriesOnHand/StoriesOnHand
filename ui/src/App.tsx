@@ -69,7 +69,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = route.tab;
   const [depth,setDepth] = useState(1);
-  const [draft,setDraft]=useState<{id:string;title:string;episode?:Row}>();
+  const [draft,setDraft]=useState<{id:string;title:string;episode?:Row;series?:boolean}>();
   const [selectedJob,setSelectedJob] = useState(0);
   const [week,weekChanged]=useState<ReturnType<typeof calendarEvents>>([]);
   const [revision,setRevision] = useState(0);
@@ -229,7 +229,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const handleRequestMedia = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
     if (!item?.canRequest || item.cardState!=='requestable') {toast('Refresh the title to check request availability.','warning');return;}
-    if(user.admin){setDraft({id,title:item.title});return}
+    if(user.admin||item.kind!=='movie'){setDraft({id,title:item.title,series:item.kind!=='movie'});return}
     void change('requests',{catalogId:Number(id)},'Request submitted.').then(ok=>{if(ok)handleNavigate('requests')});
   };
   const handleToggleMonitor = (id:string) => {
@@ -298,7 +298,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
 
   return (
     <>
-      {draft && user.admin && <RequestDialog id={draft.id} title={draft.title} close={()=>setDraft(undefined)}
+      {draft && (user.admin||draft.series) && <RequestDialog admin={user.admin} series={!!draft.series} id={draft.id} title={draft.title} close={()=>setDraft(undefined)}
         submit={async options=>{
           const ok=await change('requests',{catalogId:Number(draft.id),...options,...(draft.episode?{seasonSelection:draft.episode}:{})},'Request submitted.');
           if(ok){setDraft(undefined);handleNavigate('requests')}

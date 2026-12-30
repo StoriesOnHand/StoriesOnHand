@@ -1050,6 +1050,52 @@ class Engine:
             jobs.update(job['id'],state='uncertain',message='Submission needs an administrator to check the client before retrying.');return
         jobs.update(job['id'],state='downloading',client_id=client_id,progress=0,message='Downloading with '+client_id.split(':')[0])
 
+    def reconnect_missing(self, job_id, release_id, actor_id):
+        from storiesonhand_core.job_history import missing_transfer
+        # A client read must never submit a release, stop another download or
+        # hold a database write transaction while waiting on the network.
+        with closing(self.connection()) as db:
+            def eligible():
+                actor=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor_id,)).fetchone()
+                if not actor or not actor[0] or actor[1] or actor[2] is not None:
+                    raise PermissionError()
+                row=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job_id,)).fetchone()
+                if not row or not missing_transfer(row) or row['selected_release']!=release_id:
+                    raise ValueError('Tracking changed. Refresh job history.')
+                if self.video_operation_busy(db,row['catalog_id']) or not self.current_job(db,row,states=('blocked',)):
+                    raise ValueError('Check automation, permissions and pending library work before reconnecting.')
+                release=db.execute('SELECT payload FROM acquisition_release WHERE job_id=? AND id=? AND rejected=0',
+                                   (job_id,release_id)).fetchone()
+                receipt=db.execute('''SELECT first_seen FROM acquisition_client_observation
+                    WHERE job_id=? AND client_id=? AND kind='missing' ''',(job_id,row['client_id'])).fetchone()
+                if not release or not receipt or db.execute('SELECT 1 FROM acquisition_job WHERE id<>? AND client_id=?',
+                                                           (job_id,row['client_id'])).fetchone():
+                    raise ValueError('The original transfer could not be verified.')
+                if db.execute('SELECT 1 FROM release_selection WHERE job_id=?',(job_id,)).fetchone():
+                    raise ValueError('Another release was selected. Refresh job history.')
+                item=self.item(db,row)
+                return dict(row),release[0],receipt[0],tuple(item.get(k) for k in ('kind','ref','title','providerId'))
+
+            before=eligible()
+            job=before[0]
+            release=json.loads(before[1])
+            if release.get('protocol') not in ('torrent','usenet'):
+                raise ValueError('This transfer needs manual review.')
+            found=self.services.recover_submission(release,f'{job_id}-{release_id}')
+            if not found or found!=job['client_id']:
+                raise ValueError('No exact match in the client. Tracking stays blocked.')
+            progress=self.download_progress(db,job)
+            if progress.get('state') not in ('downloading','importing'):
+                raise ValueError('The client could not confirm a usable transfer. Check its queue and history.')
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                if eligible()!=before:
+                    raise ValueError('The transfer changed. Refresh job history.')
+                db.execute("DELETE FROM acquisition_client_observation WHERE job_id=?",(job_id,))
+                db.execute("UPDATE acquisition_job SET state='downloading',message=?,updated=? WHERE id=?",
+                           ('Original transfer confirmed. Tracking resumed.',now(),job_id))
+            self.wake.set()
+
     def recover_submission(self,job_id,confirm_absent=False,*,release_id=None):
         if type(confirm_absent) is not bool:raise ValueError('Confirm whether the download is absent.')
         with self.worker_lock,closing(self.connection()) as db:
@@ -1505,7 +1551,7 @@ class Engine:
             if prefix and not series_prefix_matches(prefix, item):
                 raise InvalidDownload('The filename identifies a different series or premiere year. The source was kept.')
 
-    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None,pack_target=None):
+    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None,pack_target=None,filename_preset=""):
         # Every source path must resolve inside its approved mount.
         from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
         mapping_signature=fingerprint(self.config)
@@ -1590,6 +1636,13 @@ class Engine:
             return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
         reviewing=preview or review_digest is not None
         destination=delivery.destination(item,dict(job),**({'preview':True} if reviewing else {}))
+        # Resolve the configured folder first. Only this reviewed copy uses
+        # the selected filename rules, including its subtitle sidecars.
+        if filename_preset:
+            from storiesonhand_core.naming import video_presets
+            if not reviewing or item['kind'] not in ('movie','tv','anime'):
+                raise ValueError('Filename presets require a reviewed video match.')
+            delivery.naming=video_presets()[filename_preset]
         targets={file:destination/delivery.filename(file,item,dict(job),video_source=video_source,
                                                    **({'reviewed':True} if reviewing else {})) for file in files}
         if pack_target is not None:

@@ -1175,10 +1175,10 @@ def register(app, db, account, administrator, setup, engine):
     @administrator
     def reviewed_match(batch_id, ordinal):
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) not in ({'jobId'}, {'preview'}):
+        if not isinstance(body, dict) or set(body) not in ({'jobId'}, {'jobId','filenamePreset'}, {'preview'}):
             return jsonify(message='Preview a Wanted item, or confirm its reviewed import.'), 400
         if 'jobId' in body:
-            return result(lambda: reviewed.preview(db(), account(), batch_id, ordinal, body['jobId']))
+            return result(lambda: reviewed.preview(db(), account(), batch_id, ordinal, body['jobId'], body.get('filenamePreset','')))
         return result(lambda: reviewed.execute(db(), account(), batch_id, ordinal, body['preview']))
 
     @app.get('/api/admin/library/duplicates')

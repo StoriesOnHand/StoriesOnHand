@@ -5,10 +5,12 @@ export function createDemo() {
   let preferences:Row={};
   const titles=new Map<number,Row>();
   const requests=new Map<number,Row>();
+  const organizer=new Map<number,Row>();
   const watches=new Map<number,boolean>();
   function apply(path:string,data:Row) {
     const [route,query]=path.split('?');
     const params=new URLSearchParams(query);
+    if(route==='admin/library/organize')for(const item of data.items)organizer.set(item.id,item);
     if(route==='preferences')return {...data,...preferences};
     function decorate(r:Row) {
       if(!r?.catalogId)return r;
@@ -38,6 +40,30 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    const operation=/^admin\/catalog\/(\d+)\/organize-(preview|apply)$/.exec(path);
+    if(operation){
+      const item=organizer.get(Number(operation[1]));
+      if(!item)throw Error('Select a sample video first.');
+      if(operation[2]==='apply')return {message:'Demo complete. No files were moved or renamed.'};
+      const label=item.title+(item.kind==='movie'?' ('+item.year+')':' - S01E01');
+      const files=['.mkv','.en.srt'].map(ext=>({from:'Sample/video'+ext,
+        to:body.destinationId?'Library/'+item.kind+'/video'+ext:'Sample/'+label+ext}));
+      return {title:item.title,planId:'demo-plan',fileCount:files.length,canApply:true,files,message:'Fictional preview. No actual media is used.'};
+    }
+    if(path==='admin/activity/history/32/reconnect')return {message:'Demo only. The original transfer was found. No download started.'};
+    if(path==='admin/video-repair/1'){
+      if(body.preview==='demo-preview')return {message:'Demo complete. No library details were changed.'};
+      return {preview:'demo-preview',current:{rating:7},changes:{rating:8.2,description:'A lighthouse keeper follows a signal from an abandoned island.'}};
+    }
+    if(path==='admin/library/bulk-import/preview')return {
+      batchId:'sample',matchCount:0,ambiguousCount:0,unmatchedCount:1,total:1,offset:0,limit:20,
+      items:[{ordinal:1,state:'unmatched',path:'sample.mkv',detail:'Fictional file for practice'}]
+    };
+    if(path==='admin/library/bulk-import/sample/1/match'){
+      if(body.preview==='sample')return {message:'Demo complete. No files were changed.'};
+      const suffix=body.filenamePreset==='Plex'?' {tmdb-4242} [1080p]':body.filenamePreset==='Jellyfin / Emby'?' [tmdbid-4242] [1080p]':'';
+      return {title:'Fictional Film',shared:false,preview:'sample',files:[{source:'sample.mkv',destination:'Movies/Fictional Film (2025)/Fictional Film (2025)'+suffix+'.mkv'}]};
+    }
     if(path==='admin/provider-catalog/alpine/test')return {ok:true,simulated:true};
     if(path==='admin/video-indexers/test'&&body.id===1)throw Error('Demo simulation. Beacon Index denied API access. Check provider permissions.');
     if(path==='preferences' && typeof body.videoShelves==='string'){
@@ -52,7 +78,7 @@ export function createDemo() {
     const title=titles.get(body.catalogId);
     if(path==='requests' && title && !title.inLibrary && !title.requestedByYou) {
       const id=10000+body.catalogId;
-      requests.set(body.catalogId,{...title,id,importedHistory:true,state:'waiting',owner:'Demo Visitor',mine:true,
+      requests.set(body.catalogId,{...title,id,seasonSelection:body.seasonSelection?{...body.seasonSelection,mode:'selected'}:null,importedHistory:true,state:'waiting',owner:'Demo Visitor',mine:true,
         variant:body.profileId===2?'4k':'standard',created_at:new Date().toISOString(),message:'Demo request. No download will start.'});
       return {id,ok:true};
     }

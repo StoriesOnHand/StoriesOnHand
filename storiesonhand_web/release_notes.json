@@ -2,6 +2,52 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.30",
+      "title": "Reconnect missing transfers",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Recheck a missing transfer in Job history. Resume tracking only when the original download and release match."
+      ]
+    },
+    {
+      "version": "0.9.29",
+      "title": "Season choices for TV and anime",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Request specific seasons and specials in Simple or Pro, optionally follow future seasons and see the selection on the Requests page."
+      ]
+    },
+    {
+      "version": "0.9.28",
+      "title": "Organize existing videos",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Review existing filenames and move destinations in Library tools. Check paired subtitles and confirm each batch before making changes."
+      ]
+    },
+    {
+      "version": "0.9.27",
+      "title": "Catalog repair and video-only demo",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Compare artwork, synopsis and audience score with the same provider record. Save only selected changes in Library tools.",
+        "The demo and release checklist now cover movies, TV shows and anime only."
+      ]
+    },
+    {
+      "version": "0.9.26",
+      "title": "One-time filename presets",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Choose a filename preset for one manually matched video and preview the destination before importing. Your library rules and original file stay unchanged."
+      ]
+    },
+    {
       "version": "0.9.25",
       "title": "Job history restart checks",
       "date": "2026-12-30",
