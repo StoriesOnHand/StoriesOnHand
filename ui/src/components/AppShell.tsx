@@ -231,7 +231,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               />
               {interfaceMode==='pro' && <SidebarButton
                 icon={Activity}
-                label="Activity"
+                label="System"
                 active={activeView === 'settings' && activeSettingsTab === 'system'}
                 onClick={() => onNavigate('settings', { settingsTab: 'system' })}
               />}
@@ -374,11 +374,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                       type="button"
                       onClick={() => {
                         setQueueOpen(false);
-                        onNavigate('settings', { settingsTab: 'system' });
+                        onNavigate('requests');
                       }}
                       className="text-xs text-primary hover:underline"
                     >
-                      Activity
+                      Requests
                     </button>
                   </div>
 

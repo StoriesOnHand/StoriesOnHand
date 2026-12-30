@@ -4,8 +4,11 @@ import {useEffect,useState} from 'react';
 import {api} from '../api';
 import type {Row} from '../hub';
 
+import {LibraryTools} from './LibraryTools';
+
 const panels=[
  ['server','Release rules','settings'],
+ ['library-tools','Library tools','settings'],
  ['naming','File naming','naming'],
  ['seerr','Seerr history','migration/seerr'],
  ['subtitles','Subtitles','subtitles/settings'],
@@ -17,9 +20,7 @@ const panels=[
  ['diagnostics','Diagnostics','diagnostics']
 ] as const;
 type Save=(endpoint:string,body:Row,remove?:boolean)=>Promise<void>;
-export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
- const start=new URLSearchParams(location.search).get('panel');
- const [panel,select]=useState<string>(start==='notification-settings'?'notifications-admin':panels.find(x=>x[0]===start)?.[0]||'server');
+export function ServerControls({csrf,reload,panel}:{csrf:string;reload:()=>void;panel:string}){
  const [value,set]=useState<Row>(),[revision,bump]=useState(0),[busy,lock]=useState(false),[error,fail]=useState(''),[notice,say]=useState('');
  const endpoint=panels.find(x=>x[0]===panel)![2];
  useEffect(()=>{
@@ -28,7 +29,7 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
    api('admin/'+endpoint,controller.signal).then(v=>{if(!controller.signal.aborted)set(v)})
     .catch(e=>{if(!controller.signal.aborted)fail(e.message)});
    return ()=>controller.abort()
- },[endpoint,revision]);
+ },[endpoint,revision,panel]);
  const save:Save=async(path,body,remove=false)=>{
    if(busy)return;
    lock(true);fail('');say('');
@@ -38,13 +39,12 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
    }catch(e){fail((e as Error).message)}finally{lock(false)}
  };
  return <article>
- <h2>Server settings</h2>
- <div className="actions">{panels.map(([id,name])=><button key={id} disabled={busy} aria-pressed={panel===id} onClick={()=>{if(id!==panel){set(undefined);select(id);say('')}}}>{name}</button>)}</div>
+ <h2>{panels.find(x=>x[0]===panel)?.[1]}</h2>
  {error&&<p role="alert">{error} <button onClick={()=>bump(n=>n+1)}>Reload</button></p>}
  {notice&&<p role="status">{notice}</p>}
  {!value&&!error&&<p>Loading settings…</p>}
  {value&&<fieldset disabled={busy||!!value.fictional||!!value.readOnly} key={panel+revision}>
- {panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
+ {panel==='library-tools'?<LibraryTools csrf={csrf} busy={busy} lock={lock}/>:panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
  panel==='seerr'?<HistoryImport data={value} csrf={csrf}/>:<Controls panel={panel} data={value} save={save}/>}
  </fieldset>}
  {panel==='subtitles'&&value&&!value.fictional&&!value.readOnly&&<>
@@ -75,6 +75,11 @@ function Controls({panel,data,save}:{panel:string;data:Row;save:Save}){
    <h3>New-release monitoring</h3>
    <p>Monitoring {data.releaseFeedEnabled?(source.feedSupported?"enabled":"unavailable"):"off"} · {source.feedSupported?(source.builtin?'Built-in catalog':source.legacy?'Saved Prowlarr connector':'Direct feeds'):(source.direct?'Direct indexers support scheduled searches only. Enable a catalog indexer to monitor new releases.':'Enable a catalog indexer to monitor new releases.')}</p>
    {data.futureOnly&&<p>The video upgrade paused automatic downloads and new-release monitoring for review. Older saved requests stay on hold. Use Start request on each title. Check Download processing below to resume future requests.</p>}
+   {data.releaseFeedEnabled&&data.releaseFeedStatus?.checkedAt&&<div className="space-y-1">
+    <p>Last feed check · {new Date(data.releaseFeedStatus.checkedAt).toLocaleString()}</p>
+    <p>{data.releaseFeedStatus.respondingSources} of {data.releaseFeedStatus.sources} responding · {data.releaseFeedStatus.message}</p>
+    {!!data.releaseFeedStatus.affectedIndexers?.length&&<p>Check direct indexers · {data.releaseFeedStatus.affectedIndexers.join(', ')}</p>}
+   </div>}
    {data.releaseFeedEnabled&&!data.downloadsEnabled&&<p>Monitoring is configured. Downloads are paused.</p>}
    <button disabled={!data.releaseFeedEnabled&&!source.feedSupported} onClick={()=>save('release-feed',{enabled:!data.releaseFeedEnabled})}>{data.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button>
    <h3>Download order and minimum release age</h3>

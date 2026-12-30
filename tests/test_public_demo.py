@@ -66,6 +66,15 @@ class DemoTests(unittest.TestCase):
         episodes=self.client.get('/api/catalog/101/episodes?season=1').json['items'];self.assertEqual(sum(e['inLibrary'] for e in episodes),3)
         self.assertTrue(all('path' not in e and 'download' not in e for e in episodes))
 
+    def test_indexer_examples_are_fictional_and_server_rejects_tests(self):
+        with patch('requests.sessions.Session.request',side_effect=AssertionError('unexpected network')):
+            direct=self.client.get('/api/admin/video-indexers').json
+            self.assertTrue(direct['readOnly'])
+            self.assertEqual(direct['items'][0]['url'],'https://beacon.example.invalid/api')
+            self.assertEqual(self.client.get('/api/admin/settings').json['releaseFeedStatus']['affectedIndexers'],['Beacon Index'])
+            for route in ('video-indexers/test','provider-catalog/alpine/test'):
+                self.assertEqual(self.client.post('/api/admin/'+route,json={}).status_code,403)
+
     def test_new_demo_settings_and_sources_remain_read_only(self):
         for path in ('/api/notification-settings/channels','/api/admin/native-reading','/api/reading-source/resolve','/api/plex-watchlist','/api/admin/request-policy'):
             self.assertEqual(self.client.post(path,json={}).status_code,403)

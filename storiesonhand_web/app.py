@@ -682,9 +682,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             elif path.startswith('/settings/'):
                 section=path.split('/')[-1]
                 if section=='migration':return redirect('/settings?tab=system&panel=seerr')
+                if section=='arr-migration':return redirect('/settings?tab=system&panel=migration')
                 if section in ('subtitles','lists','instance','blocklist','backups','notifications-admin','notification-settings','server'):
                     return redirect('/settings?tab=system&panel='+section)
-                tab={'updates':'updates','arr-migration':'system','libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
+                tab={'updates':'updates','libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
                 return redirect('/settings?tab='+tab)
             else:
                 try:response=app.send_static_file('hub/index.html')
@@ -2075,6 +2076,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def settings():
         shared=config.get('engine',{}).get('import_mode')=='shared-library'
+        feed=json.loads((db().execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone() or ['{}'])[0])
+        failed=feed.pop('failedDirectIds',[])
+        if failed:
+            feed['affectedIndexers']=[r['name'] for r in config.get('_direct',[])
+                                      if r.get('enabled') and r.get('name') and r.get('id') in failed]
         return jsonify(testing=False, sharedLibrary=shared,downloadsEnabled=downloads_enabled(),engineConfigured=bool(config.get('engine',{}).get('configured')),
                        testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
                        serviceLinks=service_links(),
@@ -2086,7 +2092,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
                        releaseFeedEnabled=Jobs(db()).feed_enabled(),
-                       releaseFeedStatus=json.loads((db().execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone() or ['{}'])[0]),
+                       releaseFeedStatus=feed,
                        profiles=config.get('profile_preferences', {}))
 
     @app.post('/api/admin/migration/seerr/preview')

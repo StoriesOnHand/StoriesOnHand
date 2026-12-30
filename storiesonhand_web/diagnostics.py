@@ -5,7 +5,7 @@ from pathlib import Path
 import hashlib,json,logging,re,secrets,sqlite3,time,traceback
 
 COMPONENTS={'subtitles':'Subtitles','opensubtitles':'OpenSubtitles','subdl':'SubDL','app':'Application','engine':'Requests & downloads','catalog':'Catalog search','reading':'Chapter downloads','free':'Free books & films','inventory':'Library matching','readers':'Reader accounts','notifications':'Notifications','backups':'Backups','lists':'Import lists',
-            'prowlarr':'Prowlarr','sabnzbd':'SABnzbd','qbittorrent':'qBittorrent','plex':'Plex','emby':'Emby','jellyfin':'Jellyfin','tmdb':'TMDB','hardcover':'Hardcover','kavita':'Kavita','grimmory':'Grimmory','audiobookshelf':'Audiobookshelf','suwayomi':'Suwayomi'}
+            'direct':'Direct indexers','prowlarr':'Prowlarr','sabnzbd':'SABnzbd','qbittorrent':'qBittorrent','plex':'Plex','emby':'Emby','jellyfin':'Jellyfin','tmdb':'TMDB','hardcover':'Hardcover','kavita':'Kavita','grimmory':'Grimmory','audiobookshelf':'Audiobookshelf','suwayomi':'Suwayomi'}
 ACTIONS={'audiobookshelf':'Sync or rescan audiobook libraries','subtitles':'Find or save subtitles','request':'Use the application','save_connection':'Save a connection','test_connection':'Test a connection','search':'Search for a title','discover':'Load recommendations','import':'Import a completed download','reader':'Prepare a reader account','inventory':'Match the library','backup':'Create a scheduled backup','list':'Sync an import list','notification':'Send a notification'}
 ACTIONS.update(create_folder='Add a library folder',update_folder='Change a library folder',setup_apply='Prepare library folders',setup_preview='Preview library folders',storage_save='Change library storage',setup_status='Inspect library folders')
 # level, area, plain-language explanation, effect, next step
@@ -26,6 +26,7 @@ PROBLEMS={
  'service.failed':('warning','engine','A connected service did not complete a check.','The affected action is waiting for a working connection.','Open Connections, check that the service is running, then use Test connection. Check its address and saved API key or sign-in.'),
  'app.check_failed':('warning','app','An action did not pass its checks.','The app could not confirm that this action completed.','Review the message shown when it failed and the related settings. Check the current status before trying again. Use the error reference if you need help.'),
  'catalog.failed':('warning','catalog','A catalog did not respond.','Some titles or details may be missing temporarily.','Try again later. If it continues, test the catalog connection and check the provider’s availability.'),
+ 'feed.direct':('warning','direct','A direct indexer feed did not respond correctly.','New releases from this source may be delayed. Other sources can continue.','Check the latest feed status under System → Release rules. Test the affected indexer and verify its endpoint and credentials.'),
  'feed.failed':('warning','prowlarr','New-release checking is temporarily unavailable.','New feed entries may be delayed; scheduled title searches can still continue.','Test Prowlarr and review its indexer status. The app will check the feed again later.'),
  'engine.failed':('error','engine','A request stopped unexpectedly.','This request needs an administrator to review it.','Open Activity, find the job number in Details and review its status. Check Connections before retrying. Report the reference if it repeats.'),
  'engine.waiting':('warning','engine','A request could not contact a required service.','The request is waiting and will retry automatically.','Check Connections and make sure Prowlarr and the selected download client are running.'),
@@ -60,6 +61,7 @@ CODES = {
     'service.failed': 'SOH-SERVICE-FAILED',
     'app.check_failed': 'SOH-APP-CHECK-FAILED',
     'catalog.failed': 'SOH-CATALOG-FAILED',
+    'feed.direct': 'SOH-FEED-DIRECT',
     'feed.failed': 'SOH-FEED-FAILED',
     'engine.failed': 'SOH-ENGINE-FAILED',
     'engine.waiting': 'SOH-ENGINE-WAITING',
@@ -165,6 +167,12 @@ class Diagnostics:
                 elif current and current[0] in ('available','waiting','searching','downloading','monitoring','failed','queued','retrying','importing'):
                     item['current']='Current job status · '+current[0]
             if item['code']==CODES['inventory.failed'] and 'inventory_status' in tables:
+                source=item['component']
+                if source in ('plex','emby','jellyfin'):
+                    row=db.execute("SELECT ok,julianday(checked_at)>julianday(?) FROM inventory_status WHERE source=?",(item['lastAt'],source)).fetchone()
+                    if row and all(row):
+                        item['current']=source.capitalize()+' refreshed successfully after this alert.'
+                    continue
                 checks=db.execute("SELECT ok,julianday(checked_at)>julianday(?) FROM inventory_status",(item['lastAt'],)).fetchall()
                 if checks and all(ok and later for ok,later in checks):
                     item['current']='All listed library sources refreshed successfully after this alert.'

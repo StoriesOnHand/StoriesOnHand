@@ -2,10 +2,13 @@ import {useState,useEffect} from 'react';
 import type {Row} from '../hub';
 import {api} from '../api';
 
-type Props={act:(path:string,body:Row)=>Promise<Row>;busy:boolean};
+import {useIndexerTest,type IndexerAction} from './IndexerTest';
+type Props={act:IndexerAction;busy:boolean};
 export function ProviderCatalog({act,busy}:Props){
  const [data,load]=useState<Row>(),[q,find]=useState(''),[kind,filter]=useState('all');
- const [key,pick]=useState(''),[form,edit]=useState<Row>(),[values,change]=useState<Row>({});
+ const test=useIndexerTest(act);
+ function pick(id:string){test.clear();selectKey(id)}
+ const [key,selectKey]=useState(''),[form,edit]=useState<Row>(),[values,change]=useState<Row>({});
  const [version,refresh]=useState(0),[limit,show]=useState(40),[error,say]=useState('');
  useEffect(()=>{
    const ctrl=new AbortController();
@@ -33,8 +36,12 @@ export function ProviderCatalog({act,busy}:Props){
  const results:Row[]=data.providers.filter((x:Row)=>(kind==='all'||x.protocol===kind)&&[x.name,x.language,x.privacy].join(' ').toLowerCase().includes(q.toLowerCase()));
  async function send(action:string){
    if(action==='remove'&&!confirm('Remove this indexer from Stories on Hand?'))return;
-   const r=await act('provider-catalog/'+key+'/'+action,{name:form?.name,priority:Number(form?.priority),enabled:form?.enabled,values});
-   if(r.ok&&action!=='test'){pick('');refresh(n=>n+1)}
+   const path='provider-catalog/'+key+'/'+action;
+   const body={name:form?.name,priority:Number(form?.priority),enabled:form?.enabled,values};
+   if(action==='test')return test.run(path,body);
+   test.clear();
+   const r=await act(path,body);
+   if(r.ok){pick('');refresh(n=>n+1)}
  }
  function field(f:Row){
    const value=values[f.name]??f.value??'';
@@ -53,14 +60,16 @@ export function ProviderCatalog({act,busy}:Props){
  return <article><small>Built-in catalog · {data.providers.length} providers</small>
  <h2>Find an indexer</h2>
  <div className="actions">{data.configured.map((r:Row)=><button key={r.id} disabled={busy} onClick={()=>pick('saved-'+r.id)}>{r.name} · {r.enabled?'On':'Off'}</button>)}</div>
- {key?<><button disabled={busy} onClick={()=>pick('')}>← All providers</button>{form?<fieldset disabled={busy}>
- <label>Name<input value={form.name} onChange={e=>edit({...form,name:e.target.value})}/></label>
+ {key?<><button disabled={busy} onClick={()=>pick('')}>← All providers</button>{form?<fieldset disabled={busy} onChangeCapture={test.clear}>
+ <fieldset disabled={!!form.readOnly}><label>Name<input value={form.name} onChange={e=>edit({...form,name:e.target.value})}/></label>
  <label><input type="checkbox" checked={form.enabled} onChange={e=>edit({...form,enabled:e.target.checked})}/> Enabled</label>
  <label>Priority (1–50)<input type="number" min="1" max="50" value={form.priority} onChange={e=>edit({...form,priority:e.target.value})}/></label>
  <small>{key.startsWith('saved-')?'Blank fields keep your saved entries. ':''}Use this provider’s own sign-in details if requested. Test checks access without saving.</small>
  {form.fields.filter((f:Row)=>!f.advanced).map(field)}
  <details><summary>Advanced options</summary>{form.fields.filter((f:Row)=>f.advanced).map(field)}</details>
- <div className="actions"><button onClick={()=>send('test')}>Test</button><button className="primary" onClick={()=>send('save')}>Save indexer</button>{key.startsWith('saved-')&&<button onClick={()=>send('remove')}>Remove</button>}</div>
+ </fieldset>
+ <div className="actions"><button onClick={()=>send('test')}>{test.pending?'Testing…':'Test'}</button>{!form.readOnly&&<button className="primary" onClick={()=>send('save')}>Save indexer</button>}{key.startsWith('saved-')&&<button onClick={()=>send('remove')}>Remove</button>}</div>
+ {test.feedback}
  </fieldset>:<p>{error||'Loading fields…'}</p>}</>:<>
  <div className="actions"><input className="grow" aria-label="Search indexers" placeholder="Search providers, languages or access" value={q} onChange={e=>{find(e.target.value);show(40)}}/>
  {['all','torrent','usenet'].map(k=><button key={k} aria-pressed={kind===k} onClick={()=>filter(k)}>{k}</button>)}</div>

@@ -406,6 +406,26 @@ class BulkImportTests(unittest.TestCase):
         self.actor = Principal(1, is_admin=True)
         self.imports = BulkManualImport(self.app.extensions['library_setup'], self.app.extensions['engine'])
 
+    def test_review_pages_are_bound_to_one_current_scan(self):
+        scan = lambda **params: self.imports.preview(self.db, self.actor, params)
+        first = scan(mount='staging', limit=1)
+        batch = first['batchId']
+        second = scan(batchId=batch, offset=1, limit=1)
+        self.assertEqual(second['batchId'], batch)
+        self.assertNotEqual(first['items'][0]['path'], second['items'][0]['path'])
+        with self.assertRaises(ValueError):
+            scan(batchId=batch, path='other')
+        for field, value in [('actor_id', self.actor.id + 10), ('state', 'complete')]:
+            with self.db:
+                self.db.execute(f'UPDATE bulk_import_batch SET {field}=? WHERE id=?', (value,batch))
+            with self.assertRaises(ValueError):
+                scan(batchId=batch)
+            batch = scan(mount='staging')['batchId']
+        from unittest.mock import patch
+        with patch('storiesonhand_web.bulk_library.time.time',return_value=9999999999):
+            with self.assertRaises(ValueError):
+                scan(batchId=batch)
+
     def test_preview_and_confirmed_batch_keep_sources_requests_and_retention(self):
         before = snapshot(self.files)
         requests_before = [tuple(row) for row in self.db.execute('SELECT * FROM request ORDER BY id')]

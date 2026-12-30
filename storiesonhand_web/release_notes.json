@@ -2,6 +2,64 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.22",
+      "title": "Interactive indexer demo and help",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Try passing and failing indexer tests with fictional providers in the public demo. Updated help and the project tour explain the new settings layout."
+      ]
+    },
+    {
+      "version": "0.9.21",
+      "title": "Settings packaging",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "The source archive includes the shared settings navigation module alongside the rest of the interface code."
+      ]
+    },
+    {
+      "version": "0.9.20",
+      "title": "Simpler settings",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "System opens to grouped tasks with direct links. Search by task and use a compact section picker on smaller screens.",
+        "Indexer setup, direct providers, migration and service checks now have separate views."
+      ]
+    },
+    {
+      "version": "0.9.19",
+      "title": "Indexer test feedback",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "See testing, success or failure directly beside Test in the built-in catalog and direct indexer forms. Editing a field clears the previous result."
+      ]
+    },
+    {
+      "version": "0.9.18",
+      "title": "Indexer health",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Release rules now shows the latest feed check, responding sources and direct indexers that need attention.",
+        "Direct feed failures get their own error code and troubleshooting steps."
+      ]
+    },
+    {
+      "version": "0.9.17",
+      "title": "Library tools",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Admins can review duplicate editions and preview a folder for import under System → Library tools.",
+        "Review every page of the same scan, match a file to Wanted and confirm its destination before import.",
+        "Library alerts show recovery for each media server independently."
+      ]
+    },
+    {
       "version": "0.9.16",
       "title": "Media server naming presets",
       "date": "2026-12-30",

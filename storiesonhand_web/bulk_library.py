@@ -760,6 +760,14 @@ class BulkManualImport:
         if not isinstance(body, dict):
             raise ValueError('Choose a folder in an approved import source.')
         limit, offset = page_bounds(body.get('limit'), body.get('offset'))
+        if 'batchId' in body:
+            identity = body['batchId']
+            if (set(body) - {'batchId', 'limit', 'offset'} or not isinstance(identity, str)
+                    or not PLAN_ID.fullmatch(identity) or not db.execute(
+                        "SELECT 1 FROM bulk_import_batch WHERE id=? AND actor_id=? AND state='preview' AND expires_at>?",
+                        (identity, actor.id, time.time())).fetchone()):
+                raise ValueError('This import preview is unavailable. Scan the folder again.')
+            return self._page(db, actor, identity, limit, offset)
         mount = body.get('mount', 'downloads')
         relative = body.get('path', '')
         importer = ManualImport(self.engine)

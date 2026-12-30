@@ -38,6 +38,8 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='admin/provider-catalog/alpine/test')return {ok:true,simulated:true};
+    if(path==='admin/video-indexers/test'&&body.id===1)throw Error('Demo simulation. Beacon Index denied API access. Check provider permissions.');
     if(path==='preferences' && typeof body.videoShelves==='string'){
       preferences={videoShelves:body.videoShelves};
       return {ok:true};

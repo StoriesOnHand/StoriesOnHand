@@ -144,6 +144,7 @@ class ReleaseFeed:
         self.last_status=time.time()
         payload={'checkedAt':now(),'message':message,'sources':len(self.sources),'matched':matched,
                  'failedSources':len(self.failed_sources),'respondingSources':len(self.cache)}
+        payload['failedDirectIds']=[s['direct'] for s in self.sources if s['id'] in self.failed_sources and 'direct' in s]
         with db:db.execute("INSERT INTO engine_setting VALUES('release-feed-status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(payload),))
 
     def tick(self):
@@ -191,7 +192,8 @@ class ReleaseFeed:
                         self.cache[due['id']]=parse(data,due,connector)
                     self.failed_sources.discard(due['id'])
                 except ServiceError as error:
-                    self.engine.events.record('feed.failed',error,component='prowlarr',action='search');self.cache.pop(due['id'],None)
+                    self.engine.events.record('feed.direct' if 'direct' in due else 'feed.failed',error,action='search')
+                    self.cache.pop(due['id'],None)
                     self.failed_sources.add(due['id'])
             rows=db.execute("SELECT * FROM acquisition_job WHERE detached=0 AND state='waiting' AND id>? ORDER BY id LIMIT 20",(self.cursor,)).fetchall()
             if not rows:
