@@ -38,6 +38,10 @@ If the action is missing, check account permissions and ask an administrator to 
 
 ## Seasons, collections and full series
 
+In Simple or Pro, select **Request** on a TV show or anime. Keep **All regular seasons** for the full series including future seasons. To limit your request, select **Choose seasons** and tick the seasons you want. Specials are listed separately when the provider has them. Check **Also follow new seasons** to add seasons released after the highest listed season. Unchecked existing seasons stay out of this request.
+
+Check the selection in **Requests**. This does not change another member’s choices. Release dates, approvals and download rules still apply. If the provider has no season list, cancel and try again later or request the whole series.
+
 In **Requests**, select **Show episodes** below a series. You can also open its details or expand the row in Library list view. Select a season to show its episodes. Select it again to collapse it. You can leave several seasons open together.
 
 The series total counts regular episodes. **Specials** have their own section. Episode numbers and file status remain visible when a season has a saved episode count but title information is unavailable. Use **Retry** to reload the details.

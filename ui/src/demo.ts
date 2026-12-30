@@ -77,7 +77,7 @@ export function createDemo() {
     const title=titles.get(body.catalogId);
     if(path==='requests' && title && !title.inLibrary && !title.requestedByYou) {
       const id=10000+body.catalogId;
-      requests.set(body.catalogId,{...title,id,importedHistory:true,state:'waiting',owner:'Demo Visitor',mine:true,
+      requests.set(body.catalogId,{...title,id,seasonSelection:body.seasonSelection?{...body.seasonSelection,mode:'selected'}:null,importedHistory:true,state:'waiting',owner:'Demo Visitor',mine:true,
         variant:body.profileId===2?'4k':'standard',created_at:new Date().toISOString(),message:'Demo request. No download will start.'});
       return {id,ok:true};
     }

@@ -70,6 +70,23 @@ export function transferQueue(requests: HouseholdRequest[]): TransferItem[] {
   return [...new Map(requests.flatMap(r => r.transfers.map(t => [t.id, t] as const))).values()];
 }
 
+export function seasonScope(policy:Row|null|undefined):string|undefined {
+  if(!policy)return;
+  const parts:string[]=[];
+  if(policy.mode==='all'){
+    parts.push('All regular seasons',...(policy.includeSpecials?['Specials']:[]));
+  }else{
+    const numbers:number[]=Array.isArray(policy.seasons)?policy.seasons:[];
+    if(numbers.includes(0))parts.push('Specials');
+    const regular=numbers.filter(n=>n>0);
+    if(regular.length)parts.push(regular.length===1?'Season '+regular[0]:'Seasons '+regular.join(', '));
+    if(policy.futureSeasons)parts.push('Future seasons');
+  }
+  if(Object.keys(policy.episodes||{}).length)parts.push('Individual episodes');
+  if(Object.keys(policy.excludedEpisodes||{}).length)parts.push('Some episodes excluded');
+  return parts.join(' · ')||undefined;
+}
+
 export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const state = ['pending', 'declined'].includes(r.approval) ? r.approval : r.state;
   const hold = r.kind === 'movie' && state === 'unreleased' && r.release?.released === false && !!r.release?.reason;
@@ -87,7 +104,7 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
     joined([partial ? cardLabel.partial : label(state), partial && state !== 'partial' ? label(state) : '', r.message]);
   return {
     id: String(r.id), mediaId: String(r.catalogId), title: text(r.title), kind: r.kind, posterUrl: art(r.cover),
-    requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
+    scopeLabel: seasonScope(r.seasonSelection), requestedBy: text(r.owner) || 'Household', quality: label(r.variant), status, statusText, transfers,
     createdAt: text(r.created_at),
     canRemove: r.mine === true && r.canDelete === true && !!text(r.created_at),
     retryDetails: rows(r.retryDetails).map(d=>({unit:text(d.unit),reason:text(d.reason),retryAt:Number(d.retryAt)})),

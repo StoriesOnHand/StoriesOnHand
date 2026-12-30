@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.29",
+      "title": "Season choices for TV and anime",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Request specific seasons and specials in Simple or Pro, optionally follow future seasons and see the selection on the Requests page."
+      ]
+    },
+    {
       "version": "0.9.28",
       "title": "Organize existing videos",
       "date": "2026-12-30",

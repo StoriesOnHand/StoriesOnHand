@@ -24,7 +24,7 @@ Use the video build for movies, TV and anime.
 ## Remaining work for 1.0
 
 - **Library operations.** Verify in-place naming, edition conflicts, folder moves and recovery on supported filesystems. Library tools now exposes the rename and move previews for existing videos. Manual imports can preview a filename preset for one video.
-- **Monitoring.** Test alternate episode orders, specials, packs across seasons and anime numbering.
+- **Monitoring.** Requests now support season selection with an independent future-season option. Test alternate episode orders, specials, packs across seasons and anime numbering.
 - **Downloads.** Check failed transfers, retries, hardlinks, seeding cleanup and client restarts. Job history retains up to 10,000 changes across surviving jobs.
 - **Provider coverage.** Verify direct indexers, custom formats, subtitle upgrades and service-specific limitations.
 - **Release acceptance.** Test supported upgrades, permissions, rollback, mobile accessibility and large libraries.
