@@ -90,6 +90,19 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const key = routePath(route);
   const data = snapshot?.key === key ? snapshot.data : undefined;
   const refresh = useCallback(()=>setRevision(n=>n+1),[]);
+  // Schedule after the last response, so slow servers never accumulate polls.
+  useEffect(()=>{
+    if(loading)return;
+    const detail=data?.activity;
+    if(activeView==='detail' && detail && (detail.searchingCount||detail.queuedCount||detail.transfers.length)){
+      const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},8000);
+      return ()=>window.clearTimeout(timer);
+    }
+    if(activeView!=='requests')return;
+    const busy=data?.transfers.length || data?.requests.some(r=>r.searchingCount||r.queuedCount||r.transfers.length);
+    const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},busy||route.requestStatus==='searching'?8000:30000);
+    return ()=>window.clearTimeout(timer);
+  },[activeView,loading,data,refresh,route.requestStatus]);
   const toast = useCallback((message:string,tone:ToastMessage['tone']='success')=>{
     const id = ++sequence.current;
     setToasts(prev=>[...prev.slice(-2),{id,message,tone}]);
@@ -110,7 +123,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   useEffect(()=>{
     const onHistory = () => {setRoute(currentRoute());setDepth(history.state?.depth ?? 1);setCommandOpen(false);setSource(undefined);};
     const onFocus = () => { if (document.visibilityState==='visible') refresh(); };
-    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted','releases'].includes(activeView)) refresh();},60000);
+    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','detail','wanted','releases'].includes(activeView)) refresh();},60000);
     window.addEventListener('popstate',onHistory);
     window.addEventListener('focus',onFocus);
     window.addEventListener('pageshow',onFocus);
@@ -353,7 +366,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
 
         {activeView === 'detail' && selectedMedia && (
           <MediaDetailView key={'MediaDetailView:'+selectedMedia.id}
-            item={selectedMedia}
+            item={selectedMedia} activity={data?.activity} stale={!!failure}
             releases={user.admin?state.releases:[]}
             onRequest={handleRequestMedia}
             onBack={() => history.state?.fromHub ? history.back() : handleNavigate('discover')}
@@ -370,7 +383,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={'LocalSubtitles:'+selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
-            adminCsrf={user.admin ? session.csrf : undefined} onRefresh={refresh}
+            adminCsrf={user.admin ? session.csrf : undefined} onRefresh={refresh} stale={!!failure}
             query={route.requestTitle || ''}
             status={route.requestStatus || 'all'}
             onStatus={value=>navigate({...route, requestStatus:value==='all'?undefined:value})}

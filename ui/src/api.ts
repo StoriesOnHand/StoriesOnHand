@@ -158,7 +158,10 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const emptyResults = {releases:[],searchJobs:[]};
   const {releases,searchJobs} = user.admin && ['detail','releases'].includes(view) ? await section('Releases',
     releaseResults(candidates,user,signal,view==='releases' ? selectedJob : 0),emptyResults) : emptyResults;
-  return {media,selectedMedia,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
+  const activity=selectedMedia && detail?.requestSummary
+    ? requestItem({...detail.item,...detail.requestSummary,id:detail.requestId},false)
+    : requests.find(r=>r.mediaId===selectedMedia?.id && (r.searchingCount||r.queuedCount||r.transfers.length));
+  return {media,selectedMedia,activity,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
     transfers:transferQueue(queue ? cards(queue.items) : requests), calendar:calendarEvents(calendar.items.sort((a,b)=>text(a.date).localeCompare(text(b.date)))).filter(e=>enabled.includes(e.kind)),
     };
 }

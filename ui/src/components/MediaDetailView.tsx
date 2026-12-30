@@ -16,12 +16,15 @@ import {
   Star,
   AlertCircle,
 } from 'lucide-react';
-import { MediaItem, ReleaseItem } from '../types/glassarr';
+import {RequestActivity} from './RequestActivity';
+import { MediaItem, ReleaseItem, HouseholdRequest } from '../types/glassarr';
 import { KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface MediaDetailViewProps {
   item: MediaItem;
+  activity?: HouseholdRequest;
+  stale?: boolean;
   releases: ReleaseItem[];
   onBack: () => void;
   onRequest: (id: string) => void;
@@ -33,7 +36,7 @@ interface MediaDetailViewProps {
 }
 
 export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
-  item,
+  item, activity, stale,
   releases,
   onBack, onRequest,
   onToggleWatchlist,
@@ -122,6 +125,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
               ) : <span className="rounded-lg border border-primary/35 bg-primary/15 px-2.5 py-1 text-xs text-primary" role="status">{(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}</span>}
             </div>
 
+            {activity && <RequestActivity req={activity} stale={stale}/>}
             {/* Technical Specs Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <SpecCard label="Profile" value={item.qualityProfile} />

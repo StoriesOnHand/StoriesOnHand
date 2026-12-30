@@ -401,7 +401,8 @@ class Jobs:
         state='available' if ready==len(states) else next((s for s in ('downloading','importing','retrying','queued','searching','expanding','manual','waiting','blocked','failed','uncertain','submitting','monitoring','paused','missing','removed') if s in states),'waiting')
         if ready and state!='available':state='partial'
         label='chapters' if units[0]['unit_key'].startswith('chapter:') else 'episodes'
-        return {'state':state,'progress':round(pack['progress'] if pack else sum(row['progress'] for row in units)/len(units),1),
+        return {'state':state,'searchingCount':states.count('searching'),'queuedCount':states.count('queued'),
+                'progress':round(pack['progress'] if pack else sum(row['progress'] for row in units)/len(units),1),
                 'message':(rows[0]['message'] if len(rows)==1 else f'{ready} of {len(units)} {label} ready'+(' · series is still monitored' if 'monitoring' in states else ''))+(' · season pack in progress' if pack else ''), 'total':len(units),'ready':ready}
 
     def record_release(self,job_id,release):

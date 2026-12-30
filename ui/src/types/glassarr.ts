@@ -131,6 +131,8 @@ export interface HouseholdRequest {
   canPick?: boolean;
   canRetryImport: boolean;
   statusText: string;
+  searchingCount?: number;
+  queuedCount?: number;
   nextCheck?: string;
   transfers: TransferItem[];
   progress?: number;

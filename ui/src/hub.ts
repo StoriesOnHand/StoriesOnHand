@@ -76,7 +76,7 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const transfers: TransferItem[] = ['downloading','partial'].includes(state) ? rows(r.transfers)
     .filter(t => validId(t.jobId)).map(t => ({
       id:String(t.jobId), title:text(r.title), subtitle:text(t.label) || 'Download', client:r.kind,
-      progress:number(t.percent), tone:'primary',
+      progress:typeof t.percent==='number' && t.percent>=0 && t.percent<=100 ? t.percent : undefined, tone:'primary',
       eta:validId(t.secondsLeft) ? `~${Math.ceil(t.secondsLeft/60)} min` : 'ETA unknown',
     })) : [];
   const status = transfers.length ? 'downloading' : hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
@@ -97,6 +97,8 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
     canStart: state==='saved' && r.canStart===true && !!text(r.created_at),
     canRetryImport: r.mine === true && r.retryImport === true,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,
+    searchingCount: number(r.searchingCount) ?? (state==='searching'?1:0),
+    queuedCount: number(r.queuedCount) ?? (state==='queued'?1:0),
     progress: number(r.progress), requestedAt: dateLabel(r.requested_at),
   };
 }

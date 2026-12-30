@@ -288,7 +288,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         # Filter authorized titles before pagination. A series can have episodes
         # in different stages at the same time, including an active season pack.
         states = {
-            'pending': {'pending'}, 'saved': {'saved'}, 'waiting': {'waiting'},
+            'pending': {'pending'}, 'saved': {'saved'}, 'waiting': {'waiting'}, 'searching': {'searching'},
             'downloading': {'downloading'}, 'importing': {'importing'},
             'attention': {'failed','blocked','manual','uncertain','missing'},
             'ready': {'available'},
@@ -307,6 +307,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if identity in approvals:
                 return approvals[identity] in states[status]
             active = stages.get(identity, set())
+            if status=='searching':
+                return 'searching' in active and request_summary(identity,metadata[identity]).get('searchingCount',0)>0
             if status in ('downloading','importing'):
                 return bool(active and transfers) and any(
                     transfers.get(job_id) == status for job_id in job_service()._visible_active_ids(identity))

@@ -23,7 +23,7 @@ export function readRoute(url: URL): Route {
   } : {};
   const shelf=params.get('shelf');
   const status=params.get('status');
-  const requestFilter=view==='requests' && status && ['pending','saved','waiting','downloading','importing','attention','ready'].includes(status)
+  const requestFilter=view==='requests' && status && ['pending','saved','waiting','searching','downloading','importing','attention','ready'].includes(status)
     ? {requestStatus:status} : {};
   return {view,...calendar,...requestFilter,...(view==='requests' && params.get('q') ? {requestTitle:params.get('q')!.trim().slice(0,150)} : {}),...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
     kind: kinds.includes(kind) ? kind : 'all', report: view === 'issues' ? localId('report') : undefined,
