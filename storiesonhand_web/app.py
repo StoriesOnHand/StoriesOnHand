@@ -2542,6 +2542,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         Community(db()).state(account(),identity,(request.get_json(silent=True) or {}).get('state'))
         return jsonify(ok=True,message='Issue updated.')
 
+    from .video_repair import register as register_video_repair
+    register_video_repair(app, db, administrator, account, catalogs, filter_content, config['session_secret'])
+
     @app.get('/api/admin/activity/history')
     @administrator
     def video_job_history():

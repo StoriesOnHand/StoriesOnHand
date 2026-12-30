@@ -18,6 +18,8 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 Open **Help** in Settings or **Sign-in help** on the login page for the bundled guide. Switch between Simple and Pro with the top toggle. In Pro, search Settings for **seeding**, **subtitles** or **duplicates** to jump straight to the controls. The demo uses fictional data.
 
+**Repair artwork and details** in Library tools. Search for a saved title, compare it with the same provider ID and choose which fields to refresh. Try “Lighthouse” in the fictional demo.
+
 **Review an unmatched file** in [Library tools](https://demo.storiesonhand.com/settings?tab=system&panel=library-tools). Preview a folder, match a video to a Wanted item and try a filename preset for that copy. The public demo uses a fictional file.
 
 **Job history** in Pro shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).

@@ -1,3 +1,4 @@
+import {VideoRepair} from './VideoRepair';
 import {useState} from 'react';
 import {api} from '../api';
 import type {Row} from '../hub';
@@ -43,6 +44,8 @@ export function LibraryTools({csrf,busy,lock}:{csrf:string;busy:boolean;lock:(v:
   return run(async()=>say((await send(route,body)).message))
  }
  return <div className="space-y-4 min-w-0 [overflow-wrap:anywhere]">
+  <VideoRepair csrf={csrf}/>
+  <hr/>
   <h3>Duplicate titles & editions</h3>
   <p>Compare files that share a catalog ID. Different cuts may be intentional. This report is read-only.</p>
   <button onClick={()=>duplicates(0)}>Check for duplicates</button>

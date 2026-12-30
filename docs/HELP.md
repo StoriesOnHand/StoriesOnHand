@@ -79,6 +79,12 @@ Use **Library** to check what the server has already matched. Confirm the title,
 
 Open your profile to check the signed-in account. Check **Issues** for problems that need attention. If a request belongs to a different household member, ask the administrator to check its status.
 
+## Repair artwork and details
+
+In Pro, go to **Settings → System → Library tools → Repair artwork and details**. Search for a saved movie, series or anime. Check the year and provider ID, then compare the poster, backdrop, synopsis and audience score. Select each field you want and click **Save selected fields**. A preview expires after ten minutes. If someone edits the record, check it again before saving.
+
+The app uses the same TMDB or Cinemeta record. It skips missing provider values. This updates the saved catalog entry only. It does not rematch files, change age ratings or release dates, or write to a media server. Later provider refreshes can supply newer details.
+
 ## Follow a job
 
 In Pro, open **Settings → System → Job history**. Search by title or enter a job number with the # sign. When an error includes a job number, use **Job history** on that entry to go straight there. Filter by **Needs attention** to see blocked or failed jobs. Expand a row for the most recent changes first. A selected release still needs to download and import before the job is available.

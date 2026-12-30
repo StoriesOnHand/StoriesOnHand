@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.27",
+      "title": "Catalog repair and video-only demo",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Compare artwork, synopsis and audience score with the same provider record. Save only selected changes in Library tools.",
+        "The demo and release checklist now cover movies, TV shows and anime only."
+      ]
+    },
+    {
       "version": "0.9.26",
       "title": "One-time filename presets",
       "date": "2026-12-30",

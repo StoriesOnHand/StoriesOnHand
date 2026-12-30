@@ -8,8 +8,7 @@ import json,os,re
 from flask import Flask, Response, jsonify, request, send_file
 
 ROOT=Path(__file__).parent
-KINDS={'movie':'Movies','tv':'TV Shows','anime':'Anime','book':'Books','audiobook':'Audiobooks',
-       'manga':'Manga','manhwa':'Manhwa','comic':'Comics','webtoon':'Webtoons'}
+KINDS={'movie':'Movies','tv':'TV Shows','anime':'Anime'}
 TITLES=['The Last Lighthouse','The Quiet Atlas','Orbit Nine','Paper Constellations',
         'Midnight Harbor','Beyond the Pines','The Silver Orchard','A Window to Winter',
         'The Glass River','Sunday in June','Letters from Tomorrow','The Lantern Keeper']
@@ -19,10 +18,9 @@ for k,(kind,label) in enumerate(KINDS.items()):
     for n,title in enumerate(TITLES[offset:]+TITLES[:offset]):
         identity=k*100+n+1
         ITEMS.append({'catalogId':identity,'kind':kind,'provider':'demo','providerId':str(identity),
-          'ref':f'demo:{kind}:{identity}','title':title+(' — Illustrated' if kind in ('manga','manhwa','comic','webtoon') else ''),
+          'ref':f'demo:{kind}:{identity}','title':title,
           'year':2020+n%6,'rating':round(7.1+n%8*.2,1),'destination':label,
           'cover':f'/api/catalog/{identity}/cover','genres':['Adventure','Mystery'],
-          'authors':['Rowan Ellis'] if kind not in ('movie','tv','anime') else [],
           'description':'A fictional story created for this demonstration. An unexpected discovery draws a small community into a journey across unfamiliar places, old friendships and new possibilities.',
           'inLibrary':n==2,'availability':'available' if n==2 else 'missing','requestedGlobally':n in (2,4),
           'language':'en','certification':'PG' if kind in ('movie','tv','anime') else None})
@@ -61,15 +59,6 @@ def create_demo():
     @app.get('/health')
     def health():return jsonify(ok=True,mode='fictional-read-only-demo')
 
-    @app.get('/api/free-sources')
-    def free_sources():
-        from storiesonhand_core.free_sources import catalog,response
-        try:return jsonify(response(catalog(request.args.get('q','').strip(),request.args.get('kind','all'))))
-        except ValueError as error:return jsonify(message=str(error)),400
-
-    @app.get('/api/admin/native-reading')
-    def native_reading():return jsonify(sources=[{'id':'webtoon','name':'WEBTOON','enabled':False,'matureGrantRequired':False},{'id':'toonily','name':'Toonily','enabled':False,'matureGrantRequired':True}])
-
     @app.get('/api/plex-watchlist')
     def plex_watchlist():return jsonify(mode='off',checked=None,message='No real account connected in the demo.',canConnect=False)
 
@@ -88,7 +77,7 @@ def create_demo():
     def session():
         return jsonify(user={'id':1,'name':'Demo Visitor','username':'demo','admin':True,'canRequest':True},visibleMediaKinds=list(VIDEO),
           demo=True,csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
-          readingLibraries=[],contentPolicy={'visibleKinds':list(KINDS),'allowedKinds':list(KINDS),'matureSources':False})
+          contentPolicy={'visibleKinds':list(KINDS),'allowedKinds':list(KINDS),'matureSources':False})
 
     @app.get('/api/media-types')
     def media_types():return jsonify(visibleKinds=list(KINDS),readOnly=True)
@@ -160,8 +149,8 @@ def create_demo():
         found=item(identity)
         if not found:return jsonify(message='Demo title not found.'),404
         if found['kind'] in ('movie','tv','anime'):found['cast']=[{'id':1,'name':'Avery Stone','character':'Morgan','image':None}]
-        return jsonify(item=found,requested=found.get('requestedByYou',False),requestId={1:1,3:3,101:13,212:36}.get(identity),watchlisted=found.get('watchlisted',False),readers=[],
-          collectionAvailable=found['kind'] in ('book','audiobook','movie'),
+        return jsonify(item=found,requested=found.get('requestedByYou',False),requestId={1:1,3:3,101:13,212:36}.get(identity),watchlisted=found.get('watchlisted',False),
+          collectionAvailable=found['kind'] =='movie',
           requestLanguage={'language':'en','foreignAudio':'dual'},languageNames={'en':'English'})
 
     @app.get('/api/catalog/<int:identity>/cover')
@@ -212,19 +201,14 @@ def create_demo():
         if not found or found['kind'] not in ('movie','tv','anime'):return jsonify(message='Choose a fictional video title.'),404
         return jsonify(groups=[{'type':'free','label':'Fictional example','names':['Demo screening room']}],region=request.args.get('region','US'),link=None,attribution='Illustrative demo offers only. No real provider availability is asserted.')
 
-    @app.get('/api/catalog/<int:identity>/chapters')
-    def chapters(identity):
-        return jsonify(source='Fictional demo',total=12,page=1,hasNext=False,message='Sample chapter names; no downloadable media is supplied.',
-          items=[{'number':n,'name':f'Chapter {n}: A new beginning'} for n in range(1,13)])
-
     @app.get('/api/catalog/<int:identity>/collections')
     def collections(identity):
-        return jsonify(items=[{'ref':f'demo:collection:{identity}','title':'The Lighthouse Collection','type':'book_series','expectedCount':3}])
+        return jsonify(items=[{'ref':f'demo:collection:{identity}','title':'The Lighthouse Collection','type':'movie_collection','expectedCount':3}])
 
     @app.get('/api/catalog/<int:identity>/collections/preview')
     def collection_preview(identity):
         found=item(identity) or ITEMS[0];rows=[deepcopy(i) for i in ITEMS if i['kind']==found['kind']][:3]
-        return jsonify(ref=f'demo:collection:{identity}',title='The Lighthouse Collection',type='book_series',knownCount=3,expectedCount=3,complete=True,items=rows)
+        return jsonify(ref=f'demo:collection:{identity}',title='The Lighthouse Collection',type='movie_collection',knownCount=3,expectedCount=3,complete=True,items=rows)
 
     @app.get('/api/requests')
     @app.get('/api/requests/shared')
@@ -309,8 +293,8 @@ def create_demo():
     @app.get('/api/wanted/cutoff')
     def wanted():
         cutoff=request.path.endswith('/cutoff');rows=[]
-        for index,kind in enumerate(('movie','tv','book')):
-            if cutoff and kind=='book':continue
+        for index,kind in enumerate(VIDEO):
+            if cutoff and kind=='anime':continue
             title=next(i for i in ITEMS if i['kind']==kind)
             row={'jobId':900+index,'catalogId':title['catalogId'],'title':title['title'],'kind':kind,'cover':title['cover'],'year':title['year'],
                 'unit':'S01E01' if kind=='tv' else None,'state':'available' if cutoff else 'waiting',
@@ -472,7 +456,7 @@ def create_demo():
               [(1,'4K Balanced','Fictional example movie profile.',['movie']),(2,'720p Balanced','Fictional example television profile.',['tv']),(3,'Anime','Fictional example anime profile.',['anime']),
                (4,'1080p Balanced','HD series with 720p fallback.',['tv','anime']),(5,'4K UHD (2160p only)','4K series only.',['tv','anime'])]]
         return jsonify(defaults={'movie':1,'tv':2,'anime':3},folders=FOLDERS,downloadsEnabled=False,readOnly=True,fictional=True,
-            reading={'book':{'formats':['epub','pdf'],'maximumGB':2},'audiobook':{'formats':['m4b','mp3'],'maximumGB':8,'production':'standard','allowAbridged':False}},profiles=rows)
+            profiles=rows)
 
     @app.get('/api/admin/guides')
     def guides():
@@ -491,7 +475,7 @@ def create_demo():
     def inventory():return jsonify(items=[],running=False)
 
     @app.get('/api/admin/library/mappings')
-    def library_mappings():return jsonify(enabled=True,primaryServer='auto',intervalSeconds=600,pathMappings={},readingRoots=[],approvedRoots=['/library','/existing'])
+    def library_mappings():return jsonify(enabled=True,primaryServer='auto',intervalSeconds=600,pathMappings={},approvedRoots=['/library','/existing'])
 
     @app.get('/api/admin/library/setup')
     def library_setup():
@@ -503,6 +487,12 @@ def create_demo():
     def fictional_matches():
         matches=request.args.get('q','').strip().casefold() in 'fictional film'
         return jsonify(items=[dict(jobId=1,title='Fictional Film',kind='movie',unit='')] if matches else [],hasMore=False)
+
+    @app.get('/api/admin/video-repair')
+    def fictional_repair():
+        q=request.args.get('q','').strip().casefold()
+        return jsonify(items=[dict(id=1,title='The Last Lighthouse',year=2025,kind='tv',provider='tmdb',providerId='4242')]
+                       if q and q in 'the last lighthouse' else [],more=False)
 
     @app.get('/api/admin/library/duplicates')
     def library_duplicates():

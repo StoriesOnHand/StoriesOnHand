@@ -38,6 +38,10 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='admin/video-repair/1'){
+      if(body.preview==='demo-preview')return {message:'Demo complete. No library details were changed.'};
+      return {preview:'demo-preview',current:{rating:7},changes:{rating:8.2,description:'A lighthouse keeper follows a signal from an abandoned island.'}};
+    }
     if(path==='admin/library/bulk-import/preview')return {
       batchId:'sample',matchCount:0,ambiguousCount:0,unmatchedCount:1,total:1,offset:0,limit:20,
       items:[{ordinal:1,state:'unmatched',path:'sample.mkv',detail:'Fictional file for practice'}]
