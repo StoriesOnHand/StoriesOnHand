@@ -88,7 +88,24 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const pending = useRef(new Set<string>());
   const popup = useRef<AbortController | null>(null);
   const key = routePath(route);
-  const data = snapshot?.key === key ? snapshot.data : undefined;
+  const baseData = snapshot?.key === key ? snapshot.data : undefined;
+  const [charts,showCharts]=useState<{snapshot:typeof snapshot;lists:Record<string,MediaItem[]>;local:boolean}>();
+  const currentCharts=charts?.snapshot===snapshot?charts:undefined;
+  const data=baseData&&currentCharts?{...baseData,media:[...new Map([...baseData.media,...Object.values(currentCharts.lists).flat()].map(item=>[item.id,item])).values()]}:baseData;
+  useEffect(()=>{
+    if(!baseData||activeView!=='discover'||term||route.shelf||session.demo)return;
+    const ctrl=new AbortController();
+    async function chart(name:string){
+      try{
+        const r=await api('discover/spotlight?chart='+name+'&kind='+kindFilter,ctrl.signal);
+        if(ctrl.signal.aborted||!r.source)return;
+        const list=toMedia(rows(r.items),session,baseData!.watched);
+        showCharts(prev=>({snapshot,local:r.source==='cinemeta',lists:{...(prev?.snapshot===snapshot?prev?.lists:{}),[name]:list}}));
+      }catch{ /* Main catalog remains usable if the chart provider is offline. */ }
+    }
+    void Promise.all([chart('trending'),chart('recent')]).then(()=>{if(!ctrl.signal.aborted)void chart('top')});
+    return ()=>ctrl.abort();
+  },[snapshot,session,key]);
   const refresh = useCallback(()=>setRevision(n=>n+1),[]);
   // Schedule after the last response, so slow servers never accumulate polls.
   useEffect(()=>{
@@ -341,7 +358,10 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         </section>}
         {activeView === 'discover' && !term && (
           <DiscoverView
-            media={state.media}
+            key={key}
+            charts={currentCharts?.lists}
+            local={currentCharts?.local}
+            media={baseData?.media??[]}
             releases={user.admin?state.releases:[]}
             transfers={state.transfers}
             requests={state.requests}

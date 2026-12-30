@@ -2,6 +2,14 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.8",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Browse ranked poster rows, trending titles and recent premieres with genre, rating, year and availability filters."
+      ]
+    },
+    {
       "version": "0.9.7",
       "date": "2026-12-29",
       "severity": "normal",
