@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.21",
+      "title": "Settings packaging",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "The source archive includes the shared settings navigation module alongside the rest of the interface code."
+      ]
+    },
+    {
       "version": "0.9.20",
       "title": "Simpler settings",
       "date": "2026-12-30",
