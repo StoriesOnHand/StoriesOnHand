@@ -191,6 +191,10 @@ Check the audio language and edition in the release details. A subtitle track do
 
 ## Subtitles
 
+In **Settings → Connections → OpenSubtitles**, enter your API consumer key, test the connection and choose **Verify & save**. The test checks access without downloading subtitles. An account password is not an API key.
+
+Automatic scans check recent imports first, then matched library titles. Each scan verifies the file and its permissions again before scheduling work.
+
 Choose **Full dialogue**, **Forced only** or **Full and forced** for the server or a specific title. For English, separate files use `.en.srt` and `.en.forced.srt`. Forced tracks translate selected scenes and may be absent. OpenSubtitles is required for online forced-track searches. Full dialogue and forced tracks are checked independently.
 
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
