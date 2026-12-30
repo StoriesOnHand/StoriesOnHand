@@ -13,17 +13,23 @@ const steps=[
  ['review','Review your setup','You can change these settings anytime. Completing setup leaves your download setting unchanged.']
 ];
 export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:Row}){
+ const [country,region]=useState('');
  const [categories,choose]=useState(()=>chosenShelves(preferences));
  const [step,set]=useState(-1), [msg,say]=useState(''),[busy,wait]=useState(false),[review,show]=useState<Row>();
  useEffect(()=>{api('admin/setup').then(v=>set(v.completed?0:v.step)).catch(e=>say(e.message))},[]);
  useEffect(()=>{
   if(step!==4)return;
-  Promise.all([api('admin/setup'),api('admin/video-indexers')]).then(([s,i])=>show({...s,indexers:i.items.filter((v:Row)=>v.enabled).length})).catch(e=>say(e.message))
+  Promise.all([api('admin/setup'),api('admin/video-indexers'),api('admin/settings')]).then(([s,i,r])=>{
+    const code=r.movieWindow?.country||'US';
+    region(code);show({...s,code,fallback:r.movieWindow?.fallbackCountry,indexers:i.items.filter((v:Row)=>v.enabled).length,catalog:i.catalogActive,legacy:i.legacyConnected})
+  }).catch(e=>say(e.message))
  },[step]);
  async function move(n:number){
   wait(true);say('');
   try{
    if(n===5){
+    if(!review||!/^[A-Z]{2}$/.test(country))throw Error('Enter a two-letter release country.');
+    if(country!==review.code)await api('admin/movie-window',undefined,{csrf,body:{window:'home',country,...(review.fallback&&review.fallback!==country?{fallbackCountry:review.fallback}:{})}});
     const videoShelves=categories.join(',');
     const current=await api('preferences');
     await api('preferences',undefined,{csrf,body:preferenceUpdate(current,{videoShelves})});
@@ -40,8 +46,9 @@ export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:
  <article><small>Stories on Hand · Guided setup</small>
  {step>=0&&<><progress className="w-full accent-sky-400" max={5} value={step+1}/>
  <h1 className="text-2xl font-bold">{step+1} / 5 · {title}</h1><p>{help}</p>
+ {step===4&&<label>Movie home-release country<input aria-label="Release country" value={country} maxLength={2} placeholder="US or GB" onChange={e=>region(e.target.value.toUpperCase())}/><small>Use the country where you want a confirmed digital or physical release. This is separate from recommendations.</small></label>}
  {step===4&&<CategoryPicker selected={categories} change={choose} busy={busy}/>}
- {review&&<p>{review.connections.filter((r:Row)=>r.configured).length} services configured · {review.indexers} indexers enabled · {review.folders.length} folders · Downloads {review.downloadsEnabled?'enabled':'paused'}</p>}
+ {review&&<p>{review.connections.filter((r:Row)=>r.configured).length} services configured · {review.indexers} direct indexers enabled {review.catalog?"· Catalog active":review.legacy?"· Saved connector active":""} · {review.folders.length} folders · Downloads {review.downloadsEnabled?'enabled':'paused'}</p>}
  <fieldset disabled={busy} className="actions">
  {step>0&&<button onClick={()=>move(step-1)}>Back</button>}
  <button className="primary" onClick={()=>move(step+1)}>{step===4?'Finish setup':'Continue'}</button></fieldset>

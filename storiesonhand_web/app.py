@@ -91,7 +91,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if 'library_write_roots' in engine_cfg:
                 engine_cfg['library_write_roots']=[x for x in engine_cfg['library_write_roots'] if x!='/library/reading']
         config['_video_only']=True
-        config.pop('indexer_connector',None)
+        # Preserve existing connector credentials for upgrades. Never send them to the browser.
         config['illustrated_sources']={}
         config['native_reading_sources']=[]
         config['hardcover_key']=''
@@ -678,7 +678,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             elif path in ('/setup','/settings/setup'):
                 return redirect('/settings?tab=general&setup=1')
             elif path.startswith('/settings/'):
-                tab={'libraries':'libraries','profiles':'quality','users':'household','server':'system','setup':'connections'}.get(path.split('/')[-1],'general')
+                section=path.split('/')[-1]
+                if section in ('subtitles','lists','instance','blocklist','backups','notifications-admin','notification-settings','server'):
+                    return redirect('/settings?tab=system&panel='+section)
+                tab={'libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
                 return redirect('/settings?tab='+tab)
             else:
                 try:response=app.send_static_file('hub/index.html')
@@ -1901,7 +1904,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         selected=request.args.get('jobId',type=int) or (rows[0]['id'] if rows else None)
         if selected is not None and selected not in [r['id'] for r in rows]:return jsonify(message='Unknown episode or request.'),404
         from storiesonhand_core.reading_identity import EditionRequests
-        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=bool(config.get('_builtin') or any(x['enabled'] for x in config['_direct'])) if video_only else bool(config.get('indexer_connector')),
+        return jsonify(jobs=rows,selectedJob=selected,searchConfigured=search_sources()['configured'] if video_only else bool(config.get('indexer_connector')),
                        acquisitionEnabled=downloads_enabled(),protocols=engine.services.download_protocols(),
                        items=jobs.choices(selected) if selected else [],preparing=not rows and kind in ('tv','anime'),downloadPreference=jobs.preference(),kind=kind)
     if not video_only:
@@ -2031,6 +2034,14 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='File unavailable.'),404
         return send_file(path,as_attachment=True,conditional=True,download_name=path.name)
 
+    def search_sources():
+        builtin=bool(config.get('_builtin'))
+        legacy=bool(config.get('indexer_connector'))
+        direct=any(x.get('enabled') for x in config.get('_direct',[]))
+        return dict(configured=builtin or legacy or direct,builtin=builtin,legacy=legacy,direct=direct,
+                    feedSupported=builtin or legacy,
+                    name='Built-in indexers' if builtin else 'Saved Prowlarr' if legacy else 'Direct indexers' if direct else 'Indexers')
+
     @app.get('/api/admin/settings')
     @administrator
     def settings():
@@ -2039,7 +2050,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        testDestination='Connected libraries' if shared else 'Stories on Hand test library',maxDownloads=2,existingMedia='Preserved; new files only' if shared else 'Read-only',
                        serviceLinks=service_links(),
                        catalogs={'movies': True, 'tv': True, 'anime': True} if video_only else {'movies': bool(config.get('tmdb_key')), 'books': True, 'illustrated': True},
-                       searchConnector={'name':'Built-in indexers','configured':bool(config.get('_builtin') or any(x['enabled'] for x in config['_direct']))} if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
+                       searchConnector=search_sources() if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
+                       setupRequired=onboarding_required(db(),config),
+                       futureOnly=bool(db().execute("SELECT 1 FROM engine_setting WHERE key='new-video-only' AND value='true'").fetchone()),
+                       releaseCountrySet=bool(db().execute("SELECT 1 FROM engine_setting WHERE key='movie-window'").fetchone()),
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
                        releaseFeedEnabled=Jobs(db()).feed_enabled(),
@@ -2128,6 +2142,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def release_feed_control():
         if set(request.json)-{'enabled'}:raise ValueError('Check the release monitoring setting.')
+        if video_only and request.json.get('enabled') is True and not search_sources()['feedSupported']:
+            return jsonify(message='Monitoring needs an enabled catalog indexer or saved connector. Direct indexers support searches only.'),400
         Jobs(db()).set_feed_enabled(request.json.get('enabled'))
         engine.release_feed.due.set()
         return jsonify(ok=True,enabled=Jobs(db()).feed_enabled(),message='New-release monitoring enabled.' if Jobs(db()).feed_enabled() else 'New-release monitoring paused. Scheduled searches continue.')

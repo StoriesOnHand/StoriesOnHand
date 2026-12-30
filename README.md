@@ -78,3 +78,13 @@ copyright infringement. It is provided without warranty. [Full disclaimer](DISCL
 
 AI tools assist with code, documentation, design and some visual assets.
 [AI disclosure](AI_DISCLOSURE.md).
+
+## After upgrading a video server
+
+In **Settings → System → Release rules**, check the active storage mode, setup status and movie home-release country. The database stores completed setup and library choices. These can override the original configuration file. Discovery region only controls recommendations.
+
+An optional second country supplies a confirmed digital or physical date when the primary country has none. A known future date in the primary country still blocks acquisition. A cinema date alone never qualifies.
+
+In **Settings → Indexers**, a saved Prowlarr connector appears read-only. Catalog providers take priority. To preview supported imports, mount a consistent copy of the old database at `/legacy/prowlarr/prowlarr.db` read-only. Keep this private database outside the repository. The app does not copy every remote provider automatically. Direct indexers support scheduled searches. New-release monitoring requires an enabled catalog provider or an existing connector.
+
+Review download processing and monitoring separately after upgrading. Older held requests require **Start request**. See [diagnostic codes](docs/ERROR_CODES.md) for grouped incidents and support reports.

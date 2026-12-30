@@ -355,7 +355,10 @@ def create_demo():
     def reader_accounts(identity=None):return jsonify(items=[])
 
     @app.get('/api/admin/settings')
-    def settings():return jsonify(downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
+    def settings():return jsonify(fictional=True,movieWindow={'country':'US','window':'home'},releaseDelays={'usenet':0,'torrent':0},searchConnector={'feedSupported':False},downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
+
+    @app.get('/api/admin/subtitles/settings')
+    def demo_subtitles():return jsonify(fictional=True,languages=['en'],languagesAvailable={'en':'English'},hearing='any',enabled=False,forced=False)
 
     @app.get('/api/admin/instance')
     def instance_settings():

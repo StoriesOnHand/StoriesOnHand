@@ -106,7 +106,7 @@ def register(app,config,admin):
     @admin
     def indexer_list():
         local=[dict(source=k,name=v['name'],enabled=v['enabled']) for k,v in legacy().items() if not any(row['url'].rstrip('/')==v['url'].rstrip('/') for row in config['_direct'])]
-        return jsonify(presets=presets(),available=local,items=[{k:x[k] for k in ('name','url','id','type','enabled')} for x in config['_direct']])
+        return jsonify(legacyConnected=bool(config.get('indexer_connector')),catalogActive=bool(config.get('_builtin')),presets=presets(),available=local,items=[{k:x[k] for k in ('name','url','id','type','enabled')} for x in config['_direct']])
     @app.post('/api/admin/video-indexers/<action>')
     @admin
     def edit_indexer(action):

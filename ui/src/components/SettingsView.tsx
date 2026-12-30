@@ -174,12 +174,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <ToggleRow label="Hide requested titles" description="Omit existing requests from recommendations."
                   checked={preferences.hideRequested === true} onChange={hideRequested => save({ hideRequested })} />
                 <form className="flex gap-3 items-end pt-4" onSubmit={event => { event.preventDefault(); save({ discoveryRegion: region }); }}>
-                  <label className="text-xs space-y-2 flex-1 min-w-0">Discovery region
+                  <label className="text-xs space-y-2 flex-1 min-w-0">Discovery region · recommendations only
                     <input aria-label="Discovery region" required pattern="[A-Z]{2}" maxLength={2} value={region}
                       onChange={e => setRegion(e.target.value.toUpperCase())} className="block w-full glass-well px-3 py-2.5 rounded-xl font-mono" />
                   </label>
                   <button type="submit" className="rounded-xl bg-primary/15 px-4 py-2.5 text-primary text-xs">Save</button>
                 </form>
+                {user.admin&&<a className="text-sm text-primary underline" href="/settings?tab=system&panel=server">Change movie release country in System</a>}
               </fieldset>
             </GlassCard>
           </div>

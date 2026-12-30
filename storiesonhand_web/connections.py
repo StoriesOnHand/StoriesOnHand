@@ -305,4 +305,3 @@ class ConnectionSettings:
                     os.chmod(temporary,0o600);os.replace(temporary,self.path)
                 finally:temporary.unlink(missing_ok=True)
                 self.overrides=updated;self.config.update(updated)
-                if 'prowlarr' not in CONNECTIONS:self.config.pop('indexer_connector',None)

@@ -39,6 +39,7 @@ class VideoHub(unittest.TestCase):
                           owner=dict(username='fixture', password_hash=generate_password_hash(password)),
                           disable_background=True, engine=dict(test_library=root))
             if video_only:
+                config['indexer_connector']=dict(url='https://connector.invalid',api_key='private-fixture')
                 config['engine']['existing_root']=root
                 config['existing_inventory']={f'tmdb:movie:{i}':[f'{i}.mkv'] for i in range(4)}
                 config['existing_inventory'].update({'tmdb:tv:99:s01e01':['1.mkv'],'tmdb:tv:99:s02e01':['2.mkv']})
@@ -75,6 +76,24 @@ class VideoHub(unittest.TestCase):
             session = get('/api/session').json
             self.assertTrue(session['user']['admin'])
             if video_only:
+                def save(path,body):
+                    return client.post('/api/admin/'+path,base_url=origin,json=body,headers={'Origin':origin,'X-CSRF-Token':session['csrf']})
+                settings=get('/api/admin/settings')
+                self.assertNotIn(b'private-fixture',settings.data)
+                self.assertTrue(settings.json['searchConnector']['legacy'])
+                self.assertTrue(get('/api/admin/video-indexers').json['legacyConnected'])
+                self.assertTrue(settings.json['searchConnector']['feedSupported'])
+                config.pop('indexer_connector',None)
+                config['_direct']=[dict(enabled=True)]
+                status=get('/api/admin/settings').json['searchConnector']
+                self.assertTrue(status['configured'])
+                self.assertFalse(status['feedSupported'])
+                self.assertEqual(save('release-feed',{'enabled':True}).status_code,400)
+                config['_direct']=[]
+                self.assertEqual(save('movie-window',{'country':'GB','fallbackCountry':'NL','window':'home'}).status_code,200)
+                self.assertEqual(get('/api/admin/settings').json['movieWindow']['fallbackCountry'],'NL')
+                self.assertEqual(save('movie-window',{'country':'US','window':'cinema'}).status_code,400)
+                self.assertEqual(save('movie-window',{'country':'US','window':'home'}).status_code,200)
                 import sqlite3
                 from contextlib import closing
                 from storiesonhand_core.library import Library
