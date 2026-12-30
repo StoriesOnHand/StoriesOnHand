@@ -142,7 +142,7 @@ def register(app,config,admin):
                     else:
                         caps=query(row,{'t':'caps'})
                         if caps.tag!='caps' or caps.find(".//search[@available='yes']") is None:raise ValueError()
-                except IndexerNotice:raise
+                except IndexerNotice as notice:return jsonify(message=str(notice)),400
                 except Exception:raise ValueError('Could not verify search capabilities. Check the API endpoint and key.') from None
                 if action=='test':return jsonify(ok=True,message='Search capability verified.')
                 updated=[i for i in items if i!=old]+[row]

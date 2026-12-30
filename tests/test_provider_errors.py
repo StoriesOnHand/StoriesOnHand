@@ -82,9 +82,10 @@ class DirectIndexerErrors(unittest.TestCase):
                 upstream.status_code, upstream.headers = code, headers
                 upstream.content = b'private-value'
                 for action in ('test', 'save'):
-                    with self.assertRaisesRegex(direct.IndexerNotice, hint) as exc:
-                        client.post('/api/admin/video-indexers/'+action, json=body)
-                    self.assertNotIn('private-value', str(exc.exception))
+                    reply = client.post('/api/admin/video-indexers/'+action, json=body)
+                    self.assertEqual(reply.status_code, 400)
+                    self.assertIn(hint, reply.json['message'])
+                    self.assertNotIn(b'private-value', reply.data)
                     self.assertFalse(config['_direct'])
             upstream.status_code, upstream.headers = 200, {}
             upstream.iter_content.return_value = [b"<caps><search available='yes'/></caps>"]
