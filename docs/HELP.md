@@ -52,7 +52,7 @@ Check which seasons and episodes are included before confirming. A season can co
 
 ## Release calendar
 
-Open **Calendar** from Discover or **Release calendar** just below Discover to check upcoming dates. A movie’s theater premiere can precede its home release by months. Automatic searches wait for a confirmed digital or physical release in the configured region. TV and anime use individual air dates.
+Open **Calendar** from Discover or **Release calendar** just below Discover to check upcoming dates. A movie’s theater premiere can precede its home release by months. Automatic searches wait for a confirmed digital or physical release in the configured region. With a personal TMDB connection, an active streaming or rental listing for the same released movie in that region can fill a missing date. A future home date still takes priority. TV and anime use individual air dates.
 
 A missing date is a reason to wait. Repeated searches cannot supply a confirmed date.
 
@@ -209,7 +209,7 @@ Compare the season and episode in Requests with the release listing. Specials an
 
 ## Automatic requests, monitoring and upgrades
 
-Open **Settings → System → Downloads** and check **Download processing**. On first activation, read the confirmation for future requests. Previously saved requests may require **Start request**. Resuming a paused worker can resume eligible jobs.
+New guided installations default to automatic downloads for new approved requests when you finish setup. Uncheck the option during review to start paused. Existing installations keep their choice. Open **Settings → System → Downloads** and check **Download processing**. On first activation, read the confirmation for future requests. Previously saved requests may require **Start request**. Resuming a paused worker can resume eligible jobs.
 
 Under **Retry cooldown**, set **Minutes between attempts** from 1 to 10,080. For example, 360 means six hours. The cooldown survives restarts. It cannot override a release date.
 

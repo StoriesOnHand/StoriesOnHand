@@ -93,6 +93,28 @@ class OnboardingAccessTests(unittest.TestCase):
   self.assertEqual(self.get(route).json['retentionDays'],0)
   with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
   self.assertEqual(self.get(route).status_code,403)
+ def test_new_video_install_defaults_to_future_requests_only(self):
+  self.login()
+  config=self.app.extensions['library_setup'].config
+  config.update(initial_setup_required=True,_video_only=True,disable_background=False)
+  config.setdefault('engine',{})['configured']=True
+  self.assertTrue(self.get('/api/admin/setup').json['automaticDefault'])
+  self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True}).status_code,200)
+  self.assertTrue(self.get('/api/admin/setup').json['downloadsEnabled'])
+  with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+   self.assertEqual(int(db.execute("SELECT value FROM engine_setting WHERE key='video-first-id'").fetchone()[0]),db.execute('SELECT COALESCE(MAX(id),0)+1 FROM request').fetchone()[0])
+   db.execute("UPDATE engine_setting SET value='false' WHERE key='enabled'")
+  self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True,'automaticDownloads':True}).status_code,200)
+  self.assertFalse(self.get('/api/admin/setup').json['downloadsEnabled'])
+ def test_fresh_opt_out_and_invalid_setup(self):
+  self.login()
+  config=self.app.extensions['library_setup'].config
+  config.update(initial_setup_required=True,_video_only=True,disable_background=False)
+  config.setdefault('engine',{})['configured']=True
+  self.assertTrue(self.get('/api/admin/setup').json['automaticDefault'])
+  self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True,'automaticDownloads':'false'}).status_code,400)
+  self.assertEqual(self.post('/api/admin/setup/finish',{'confirm':True,'automaticDownloads':False}).status_code,200)
+  self.assertFalse(self.get('/api/admin/setup').json['downloadsEnabled'])
  def test_existing_install_is_not_forced_through_setup(self):
   self.login();self.assertFalse(self.get('/api/session').json['setupRequired']);self.assertTrue(self.get('/api/admin/setup').json['completed'])
  def test_video_setup_finishes_without_skip_when_tmdb_is_configured(self):

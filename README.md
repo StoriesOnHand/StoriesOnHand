@@ -14,6 +14,8 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 ## Try the new settings
 
+Guided setup defaults to automatic downloads for new approved requests after setup. You can opt out on the review screen. Existing settings and earlier saved requests are preserved.
+
 [Personalize Discover](https://demo.storiesonhand.com/settings?tab=general) or [explore Wanted](https://demo.storiesonhand.com/wanted). The demo uses fictional requests and files.
 
 [Open the demo](https://demo.storiesonhand.com/settings?tab=system) · [Settings guide](https://storiesonhand.com/help#find-a-setting) · [Indexer help](https://storiesonhand.com/help#indexers)

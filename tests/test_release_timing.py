@@ -12,6 +12,24 @@ from storiesonhand_core.acquisition import Jobs, assess
 import test_worker_concurrency as worker_fixture
 
 
+class StreamingWindowTests(unittest.TestCase):
+    def test_only_current_matching_regional_streams_fill_missing_dates(self):
+        market={'flatrate':[{'provider_id':8}]}
+        item={'kind':'movie','regionalReleaseDates':{}}
+        policy={'window':'home','country':'US'}
+        def observe(country='US',identity=42,status='Released',providers=market):
+            row={'id':identity,'status':status,'watch/providers':{'results':{country:providers}}}
+            movie_availability.record_streaming(item['regionalReleaseDates'],row,'42',1704067200)
+        observe('GB');observe(identity=43);observe(status='Planned');observe(providers={'buy':[{'provider_id':8}]})
+        self.assertTrue(movie_availability.waiting(item,policy,date(2024,1,1)))
+        observe()
+        self.assertTrue(movie_availability.waiting(item,policy,date(2023,12,31)))
+        self.assertIsNone(movie_availability.waiting(item,policy,date(2024,1,1)))
+        self.assertIn('streaming confirmed',movie_availability.card_timing(item,policy,date(2024,1,1))['message'])
+        item['regionalReleaseDates']['US']={'home':'2030-01-01'}
+        observe()
+        self.assertTrue(movie_availability.waiting(item,policy,date(2024,1,1)))
+
 class ReleaseDelayTests(unittest.TestCase):
     def test_wait_for_publication_age_by_protocol(self):
         item = {'kind': 'movie', 'title': 'Fictional Flight', 'year': '2023',
