@@ -58,6 +58,13 @@ class VideoHub(unittest.TestCase):
                     self.assertEqual(get(mark.decode()).mimetype, 'image/png')
                 self.assertNotIn(b'/assets/hub/', login_page.replace(mark, b''))
             check_login()
+            if video_only:
+                self.assertIn(b'/help#sign-in',get('/login').data)
+                self.assertIn(b'SOH-FEED-DIRECT',get('/help').data)
+                self.assertIn('sections',get('/api/help').json)
+                for asset in ('/help-assets/center.css','/help-assets/help-ui.js','/brand-assets/stories-mark.png','/help/guide.md'):
+                    self.assertTrue(get(asset).data)
+
             square = get('/assets/stories-icon.png').data
             for legacy in ('/hub-mark.svg?v=sparkle','/assets/hub/hub-mark.svg','/soh-39f99e6c.png'):
                 self.assertEqual(get(legacy).data, square)

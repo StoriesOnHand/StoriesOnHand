@@ -2974,12 +2974,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     app.extensions['library_setup']=library_setup
     app.extensions['engine']=engine
     app.wsgi_app=instance_settings.middleware(app.wsgi_app)
-    if not video_only:
-        from .help_pages import register as register_help
-        register_help(app)
+    from .help_pages import register as register_help
+    register_help(app)
     if video_only:
-        from .branding import register_icons
-        register_icons(app)
+        from .branding import register as register_branding
+        register_branding(app)
         from .video_indexers import register as register_indexers
         register_indexers(app,config,administrator)
         from .flaresolverr import register as register_service_health
