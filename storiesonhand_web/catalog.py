@@ -129,7 +129,8 @@ class Catalog:
                         if proxy.get('username'):authority=quote(proxy['username'],safe='')+':'+quote(proxy.get('password',''),safe='')+'@'+authority
                         proxy_url=parsed.scheme+'://'+authority;client.proxies.update(http=proxy_url,https=proxy_url)
                         client.trust_env=False
-                    response = client.post(url, json=body, timeout=timeout) if body is not None else client.get(url, params=params, timeout=timeout)
+                    response = client.post(url, json=body, timeout=timeout) if body is not None else client.get(url, params=params, timeout=timeout, allow_redirects=provider!='tmdb')
+                    if provider=='tmdb' and 300<=response.status_code<400:raise CatalogUnavailable('tmdb_unreachable')
                     # Transient provider throttling (OpenLibrary, TMDB, AniList) and
                     # 5xx are worth a bounded retry; a definitive 4xx is not.
                     if response.status_code in (429, 500, 502, 503, 504):

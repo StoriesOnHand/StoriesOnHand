@@ -88,3 +88,7 @@ An optional second country supplies a confirmed digital or physical date when th
 In **Settings → Indexers**, a saved Prowlarr connector appears read-only. Catalog providers take priority. To preview supported imports, mount a consistent copy of the old database at `/legacy/prowlarr/prowlarr.db` read-only. Keep this private database outside the repository. The app does not copy every remote provider automatically. Direct indexers support scheduled searches. New-release monitoring requires an enabled catalog provider or an existing connector.
 
 Review download processing and monitoring separately after upgrading. Older held requests require **Start request**. See [diagnostic codes](docs/ERROR_CODES.md) for grouped incidents and support reports.
+
+### Optional TMDB server secret
+
+To enable TMDB for the household, mount a private file at `/run/secrets/soh_tmdb` in the app container. Put one TMDB API key or read access token in the file and allow the application user to read it. Restart after changing the file. A saved TMDB connection or configured key takes precedence. Keep the secret outside the repository and Docker build context. Without a key, basic discovery remains available.

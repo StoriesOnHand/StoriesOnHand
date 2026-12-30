@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import secrets
@@ -17,6 +18,24 @@ class ConnectionSettingsTests(unittest.TestCase):
         self.settings=ConnectionSettings(self.config,self.temp.name)
 
     def tearDown(self):self.temp.cleanup()
+
+    def test_server_secret_is_not_copied_and_can_rotate(self):
+        base=dict(self.config)
+        with patch.object(Path,'open',return_value=io.StringIO(self.secret+'\n')):
+            settings=ConnectionSettings(dict(base),self.temp.name)
+        self.assertEqual(settings.current('tmdb')['api_key'],self.secret)
+        self.assertNotIn(self.secret,json.dumps(settings.describe()))
+        with patch.object(settings,'probe',return_value={}):
+            settings.save('prowlarr',{'url':'http://prowlarr.test:9696','credential':secrets.token_urlsafe(32)})
+        self.assertNotIn('tmdb_key',settings.overrides)
+        rotated=secrets.token_urlsafe(32)
+        original=Path.open
+        def read_file(path,*args,**kwargs):
+            if path==Path('/run/secrets/soh_tmdb'):return io.StringIO(rotated)
+            return original(path,*args,**kwargs)
+        with patch.object(Path,'open',read_file):
+            self.assertEqual(ConnectionSettings(dict(base),self.temp.name).current('tmdb')['api_key'],rotated)
+        self.assertEqual(ConnectionSettings(dict(base,tmdb_key='explicit'),self.temp.name).current('tmdb')['api_key'],'explicit')
 
     def test_secret_is_write_only_and_saved_encrypted_across_restart(self):
         replacement=secrets.token_urlsafe(32)

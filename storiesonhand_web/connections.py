@@ -58,6 +58,21 @@ class ConnectionSettings:
             self.overrides=json.loads(self.cipher.decrypt(self.path.read_bytes()))
             if set(self.overrides)-set(OVERRIDE_KEYS):raise ValueError('Invalid saved connection settings')
             config.update(self.overrides)
+        self.mounted_tmdb=False
+        if not config.get('tmdb_key'):
+            try:
+                with Path('/run/secrets/soh_tmdb').open(encoding='utf-8') as source:
+                    value=source.read(4097)
+            except FileNotFoundError:
+                return
+            except (OSError,UnicodeError):
+                raise ValueError('Could not read the mounted TMDB secret.') from None
+            from .tmdb_auth import authentication
+            if len(value)>4096:raise ValueError('Invalid TMDB secret length.')
+            value=value.strip()
+            authentication(value)
+            config['tmdb_key']=value
+            self.mounted_tmdb=True
 
     def current(self,key):
         if key not in CONNECTIONS:raise ValueError('Choose a supported connection.')
@@ -278,6 +293,8 @@ class ConnectionSettings:
                         response=session.post(base+'/api/v2/torrents/createCategory',data={'category':'gather','savePath':candidate['save_path']},timeout=(3,8),allow_redirects=False)
                         if response.status_code!=200:raise ServiceError('Could not create Stories on Hand’s download category.')
             updated=json.loads(json.dumps({name:self.config.get(name,{}) for name in OVERRIDE_KEYS if name in self.config}))
+            if self.mounted_tmdb and 'tmdb_key' not in self.overrides:
+                updated.pop('tmdb_key',None)
             if key=='prowlarr':updated['indexer_connector']=candidate
             elif key in ('sabnzbd','qbittorrent'):
                 updated.setdefault('download_clients',{})[key]=candidate
