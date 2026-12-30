@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.35",
+      "title": "Missing episodes and easier browsing",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Request missing episodes by season, open Calendar under Discover and use simpler filters in Requests and My Library."
+      ]
+    },
+    {
       "version": "0.9.34",
       "title": "Library-first subtitle scans",
       "date": "2026-12-30",

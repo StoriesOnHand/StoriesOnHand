@@ -268,7 +268,7 @@ class Library:
                                 [(collection_id, member, position) for position, member in enumerate(members)])
         return collection_id
 
-    def request(self, principal: Principal, catalog_id: int, *, variant='standard', edition='any', video_options=None, chapter_selection=None, requested_by=None, checked_ratings=None, season_policy=None) -> int:
+    def request(self, principal: Principal, catalog_id: int, *, variant='standard', edition='any', video_options=None, chapter_selection=None, requested_by=None, checked_ratings=None, season_policy=None, saved_series=None) -> int:
         if not (principal.can_request or principal.is_admin):
             raise PermissionError('Requests are disabled for this account')
         from .request_policy import reserve,register,check_actor_content
@@ -311,6 +311,16 @@ class Library:
                 scopes=SeasonRequests(self.db)
                 prior=scopes.get(identity)
                 whole=bool(existing and prior is None)
+                # A saved series with no subscription has never started. Let its owner
+                # explicitly choose a narrower first scope, never reset an active job.
+                if saved_series is not None:
+                    from .request_policy import allowed
+                    if (not whole or not isinstance(saved_series,dict) or saved_series.get('id')!=identity
+                        or not self.db.execute('SELECT 1 FROM request WHERE id=? AND created_at=?',(identity,str(saved_series.get('createdAt')))).fetchone()
+                        or self.db.execute('SELECT 1 FROM job_subscription WHERE request_id=? LIMIT 1',(identity,)).fetchone()
+                        or not allowed(self.db,identity)):
+                        raise ValueError('This saved request changed. Refresh the show before choosing seasons.')
+                    whole=False
                 from .imported_video_policy import read as imported_policy,reserve_seasons
                 overlay=imported_policy(self.db,principal.id) if not principal.is_admin else None
                 changed=scopes.merge(identity,season_policy,existing_whole=whole)

@@ -142,6 +142,12 @@ export const AppShell: React.FC<AppShellProps> = ({
               active={isNavActive('discover')}
               onClick={() => onNavigate('discover', { kind: 'all' })}
             />
+              <SidebarButton
+                icon={Calendar}
+                label="Release calendar"
+                active={isNavActive('calendar')}
+                onClick={() => onNavigate('calendar')}
+              />
             <SidebarButton
               icon={Inbox}
               label="Requests"
@@ -207,12 +213,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                 badgeTone="primary"
                 onClick={() => onNavigate('wanted')}
               />}
-              <SidebarButton
-                icon={Calendar}
-                label="Release calendar"
-                active={isNavActive('calendar')}
-                onClick={() => onNavigate('calendar')}
-              />
               {interfaceMode === 'pro' && (
                 <SidebarButton
                   icon={Download}
@@ -275,7 +275,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
             </button>
 
-            <div role="group" aria-label="Media type" className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
+            {['discover','library','watchlist','requests','wanted','releases'].includes(activeView)&&<div role="group" aria-label="Media type"  className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -301,7 +301,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   </button>
                 );
               })}
-            </div>
+            </div>}
           </div>
 
           {/* Center: Global Search / Command Palette Trigger */}
@@ -484,7 +484,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           }[]
         ).filter(i=>interfaceMode==='pro'||i.view!=='wanted').map(({ view, label, icon: Icon, badge }) => {
           const active =
-            view === 'settings' ? activeView === 'settings' : activeView === view;
+            activeView === view || (view === 'discover' && activeView === 'calendar');
           return (
             <button
               key={view}

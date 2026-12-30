@@ -42,16 +42,13 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   const [picker,setPicker]=React.useState<HouseholdRequest>();
   const canPick=(req:HouseholdRequest)=>adminCsrf && !!req.mediaId && req.canPick;
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {picker && adminCsrf && <ReleasePicker req={picker} csrf={adminCsrf} close={()=>{setPicker(undefined);onRefresh()}}/>}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
-            Household Requests
+            Requests
           </h1>
-          <p className="text-sm text-on-surface-variant mt-1">
-            Activity refreshes automatically. A series can appear in more than one view.
-          </p>
         </div>
 
         <button
@@ -64,38 +61,27 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
         </button>
       </div>
 
-      <form role="search" key={query} className="glass-panel flex items-center gap-2 rounded-2xl p-2"
+      <div className="flex flex-wrap items-center gap-3">
+      <form role="search" key={query} className="glass-well flex flex-1 min-w-0 items-center gap-1 rounded-xl p-1"
         onSubmit={event=>{
           event.preventDefault();
           onSearch(String(new FormData(event.currentTarget).get('title') || '').trim());
         }}>
         <input type="search" name="title" defaultValue={query} maxLength={150}
-          aria-label="Search all requests" placeholder="Search all requests"
+          aria-label="Search all requests" placeholder="Title…"
           className="min-w-0 flex-1 bg-transparent px-2 py-2 text-base text-on-surface"/>
         {query && <button type="button" aria-label="Clear request search" className="p-2"
           onClick={()=>onSearch('')}><X size={18}/></button>}
-        <button type="submit" className="rounded-xl bg-primary px-4 py-3 text-xs font-semibold text-on-primary">Search</button>
+        <button type="submit" className="rounded-lg text-primary px-2 py-2 text-sm font-semibold">Search</button>
       </form>
 
-      {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2">
-        {filters.map(([id,label]) => (
-          <button
-            key={id}
-            aria-pressed={status===id}
-            type="button"
-            onClick={() => onStatus(id)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 border transition-all ${
-              status === id
-                ? 'bg-primary/20 border-primary/40 text-primary'
-                : 'bg-surface-container/60 border-outline-variant/30 text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      <label className="flex items-center gap-2 text-sm text-on-surface-variant">
+        <span className="hidden sm:inline">Status</span>
+        <select aria-label="Request status" className="max-w-32 min-h-11 rounded-xl px-2 bg-surface-container text-on-surface border border-outline-variant/40" value={status} onChange={e=>onStatus(e.target.value)}>
+          {filters.map(([id,label])=><option key={id} value={id}>{id==='all'?'All statuses':label}</option>)}
+        </select>
+      </label>
       </div>
-
       {/* Requests List */}
       <div className="space-y-3">
         {requests.length === 0 ? (

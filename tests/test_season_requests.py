@@ -254,6 +254,19 @@ class SeasonScopeTests(unittest.TestCase):
         keys={r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")}
         self.assertEqual(keys,{'s02e01'})
 
+    def test_missing_scope_expands_gaps_only_on_ended_series(self):
+        self.select(self.a,[2])
+        scope=self.scope.get(self.a)
+        scope['excludedEpisodes']={'2':[1,3]}
+        with self.db:self.scope.store(self.a,scope)
+        parent=self.jobs.enqueue(self.a,self.catalog)
+        class Catalog:
+            def tmdb(_,path):
+                if path=='tv/12':return {'status':'Ended','seasons':[{'season_number':2,'episode_count':5,'air_date':'2024-01-01'}]}
+                return {'episodes':[{'episode_number':n,'air_date':'2099-01-01' if n==5 else '2024-01-01'} for n in range(1,6)]}
+        self.engine.catalog=Catalog();self.engine.process(self.db,self.job(parent))
+        self.assertEqual({r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")},{'s02e02','s02e04'})
+
     def test_selected_season_expands_only_its_aired_episodes_and_keeps_specials_out(self):
         self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog)
         class Catalog:
@@ -301,6 +314,39 @@ class SeasonApiTests(unittest.TestCase):
         self.item=show()
         with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
             self.identity=Library(db).catalog(kind='tv',provider='tmdb',provider_id='12',title=self.item['title'],metadata=self.item)
+
+    def test_saved_whole_series_can_start_narrowly_once(self):
+        path=f'/api/catalog/{self.identity}/seasons?inventory=1'
+        with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:item):
+            self.assertEqual(self.post('/api/requests',{'catalogId':self.identity}).status_code,201)
+            preview=self.get(path).json
+            self.assertTrue(preview['savedSeries'])
+            self.assertFalse(any(s['coveredByYou'] for s in preview['items']))
+            body={'catalogId':self.identity,'missingOnly':True,'savedSeries':preview['savedSeries'],'seasonSelection':{'seasons':[2]}}
+            self.assertEqual(self.post('/api/requests',body).status_code,201)
+            self.assertEqual(self.get(path).json['selection']['seasons'],[2])
+            body['seasonSelection']['seasons']=[3]
+            self.assertEqual(self.post('/api/requests',body).status_code,400)
+            self.assertEqual(self.get(path).json['selection']['seasons'],[2])
+
+    def test_missing_only_adds_to_my_scope_and_skips_existing_episodes(self):
+        path=f'/api/catalog/{self.identity}/seasons?inventory=1'
+        with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:dict(item,status='Ended')), patch(
+                'storiesonhand_web.availability.Availability.video_units',return_value={'s01e01','s01e02','s02e02'}):
+            def add(seasons):
+                return self.post('/api/requests',{'catalogId':self.identity,'missingOnly':True,'seasonSelection':{'seasons':seasons}})
+            self.assertTrue(self.get(path).json['canAddMissing'])
+            self.assertEqual(add([0]).status_code,400)
+            result=add([2])
+            self.assertEqual(result.status_code,201)
+            self.assertEqual(add([3]).json['id'],result.json['id'])
+            view=self.get(path).json
+            self.assertEqual([s['number'] for s in view['items'] if s['coveredByYou']],[2,3])
+            self.assertFalse(includes(view['selection'],2,2))
+            self.assertTrue(includes(view['selection'],2,1))
+            self.assertFalse(includes(view['selection'],4,1))
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
 
     def test_selected_scope_saved_while_paused_with_no_jobs(self):
         with patch.object(web_fixture.FakeCatalog,'details',side_effect=lambda item:item):

@@ -1,6 +1,6 @@
 import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
-import {CalendarDays,ChevronDown,ListFilter} from 'lucide-react';
+import {ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
@@ -20,6 +20,7 @@ import { CalendarView } from './components/CalendarView';
 import { RequestDialog } from './components/RequestDialog';
 import { ReleasesView } from './components/ReleasesView';
 import { IssuesView } from './components/IssuesView';
+import {MissingRequests} from './missingRequests';
 import {EpisodeOrder} from './components/EpisodeOrder';
 import {Removal,Setup} from './components/Setup';
 import { SettingsView } from './components/SettingsView';
@@ -304,6 +305,11 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           if(ok){setDraft(undefined);handleNavigate('requests')}
           return ok;
         }}/>}
+      <MissingRequests.Provider value={async (id,seasons,savedSeries)=>{
+        const ok=await change('requests',{catalogId:Number(id),missingOnly:true,savedSeries,seasonSelection:{seasons}},'Missing episodes requested.');
+        if(ok)handleNavigate('requests');
+        return ok;
+      }}>
       <AppShell
         activeView={activeView}
         userName={text(user.name) || text(user.username)}
@@ -321,23 +327,12 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
-        {session.demo && <aside className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-4 px-4 py-3 rounded-xl border border-primary/25 bg-primary/10 text-sm">
+        {session.demo && <aside className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-4 text-xs text-on-surface-variant">
           <strong className="text-primary">Demo · {interfaceMode==='pro'?'Pro':'Simple'}</strong>
-          <span>Try the top switch, requests and watchlist. Changes last until refresh. Never enter real credentials.</span>
-          <button className="underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
+          <span>Use fictional data only.</span>
+          <button className="ml-auto underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
         </aside>}
         {activeView==='discover'&&!term&&!session.demo&&preferences.videoShelves==null&&<WelcomeCategories save={save} busy={saving}/>}
-        {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="discover-tools">
-          {chosenShelves(preferences).length>0&&<label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
-            <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
-              const k=event.target.value;
-              navigate({view:'discover',tab:'general',term:'',kind:shelfKind(k),shelf:k||undefined});
-            }}>
-              {['',...chosenShelves(preferences)].map(k=><option key={k} value={k}>{shelves[k]||'Browse all'}</option>)}
-            </select>
-          </label>}
-          <button onClick={()=>handleNavigate('calendar')} aria-label="Release calendar"><CalendarDays size={17}/>Calendar</button>
-        </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
         {!data && loading && <p role="status" className="text-sm text-on-surface-variant">Loading…</p>}
@@ -358,6 +353,16 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         </section>}
         {activeView === 'discover' && !term && (
           <DiscoverView
+            categories={<>
+          {chosenShelves(preferences).length>0&&<label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
+            <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
+              const k=event.target.value;
+              navigate({view:'discover',tab:'general',term:'',kind:shelfKind(k),shelf:k||undefined});
+            }}>
+              {['',...chosenShelves(preferences)].map(k=><option key={k} value={k}>{shelves[k]||'Browse all'}</option>)}
+            </select>
+          </label>}
+            </>}
             key={key}
             charts={currentCharts?.lists}
             local={currentCharts?.local}
@@ -508,6 +513,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           </section>
         </div>}
       </AppShell>
+      </MissingRequests.Provider>
 
       <CommandPalette admin={!!user.admin}
         open={commandOpen}

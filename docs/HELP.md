@@ -44,13 +44,15 @@ Check the selection in **Requests**. This does not change another member’s cho
 
 In **Requests**, select **Show episodes** below a series. You can also open its details or expand the row in Library list view. Select a season to show its episodes. Select it again to collapse it. You can leave several seasons open together.
 
+For a partially available show, choose **Request missing episodes** and leave the seasons you want checked. Select **Confirm request**. This adds to your own request, skips existing files and leaves specials out. Upcoming episodes wait for their air dates. If the missing episodes are already requested, check **Requests** for a saved request that needs **Start request**.
+
 The series total counts regular episodes. **Specials** have their own section. Episode numbers and file status remain visible when a season has a saved episode count but title information is unavailable. Use **Retry** to reload the details.
 
 Check which seasons and episodes are included before confirming. A season can contain both imported and unaired episodes. Review each episode separately before retrying a series. For a movie collection, check each movie’s availability and home release date.
 
 ## Release calendar
 
-Open **Release calendar** to check upcoming dates. A movie’s theater premiere can precede its home release by months. Automatic searches wait for a confirmed digital or physical release in the configured region. TV and anime use individual air dates.
+Open **Calendar** from Discover or **Release calendar** just below Discover to check upcoming dates. A movie’s theater premiere can precede its home release by months. Automatic searches wait for a confirmed digital or physical release in the configured region. TV and anime use individual air dates.
 
 A missing date is a reason to wait. Repeated searches cannot supply a confirmed date.
 

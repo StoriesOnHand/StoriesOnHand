@@ -41,7 +41,7 @@ Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simu
 | Browse | Choose | Track |
 | :--- | :--- | :--- |
 | ![Mobile Discover](storiesonhand_web/site/mobile.jpg) | ![Admin destination and quality options](storiesonhand_web/site/options.jpg) | ![Mobile request queue](storiesonhand_web/site/requests.jpg) |
-| Explore regional shelves or check the release calendar. | Keep automatic routing, choose HD or 4K, or pick a release as an admin. | Find a waiting episode, check a transfer or retry an import. |
+| Find Calendar under Discover and request missing episodes by season. | Keep automatic routing, choose HD or 4K, or pick a release as an admin. | Find a waiting episode, check a transfer or retry an import. |
 
 *Screenshots show the React app with sample data.*
 
