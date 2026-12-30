@@ -55,6 +55,19 @@ class AcquisitionTests(unittest.TestCase):
             self.jobs.update(job,state='importing')
             self.assertEqual(len(self.jobs.transfers(request_id=1)),3)
 
+    def test_apostrophe_fallback_keeps_year_and_boundaries(self):
+        for mark in ("'", "’"):
+            item = dict(self.item,title="Pilot"+mark+"s Choice")
+            with patch('storiesonhand_web.video_indexers.search',return_value=([],True)) as search:
+                Services({'_direct':[{'enabled':True}]}).search(item,{})
+                queries = [call.args[1] for call in search.call_args_list]
+            self.assertIn("Pilots Choice 2024",queries)
+            self.assertLessEqual(len(queries),4)
+            for title in ("Pilots.Choice","Pilot.s.Choice"):
+                self.assertTrue(assess(self.release(title+".2024.2160p.WEB-DL"),item,{})['eligible'])
+            for title in ("Copilots.Choice.2024","PilotsChoice.2024","Pilots.Choice.2020"):
+                self.assertFalse(assess(self.release(title+".2160p"),item,{})['identityMatches'])
+
     def test_movie_prefers_matching_4k_within_limit(self):
         a=assess(self.release(),self.item,{});self.assertTrue(a['eligible']);self.assertEqual(a['resolution'],2160)
     def test_similar_title_does_not_match(self):

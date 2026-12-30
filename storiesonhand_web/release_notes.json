@@ -2,6 +2,19 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.38",
+      "title": "Clearer Discover cards and more reliable searches",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Settings groups Discover categories by theme with enabled counts and search.",
+        "The weekly calendar stays visible on Discover, even when no releases are scheduled or a calendar request fails.",
+        "Discover shows titles, details and actions below the artwork across phones, tablets and desktops.",
+        "Video searches can find releases that omit apostrophes, while keeping year and episode checks.",
+        "Anime packs can use verified consecutive absolute episode numbers. Conflicting episode ranges are rejected even when the season label matches."
+      ]
+    },
+    {
       "version": "0.9.37",
       "title": "Automatic downloads during setup",
       "date": "2026-12-30",

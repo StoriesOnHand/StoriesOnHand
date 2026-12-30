@@ -12,6 +12,32 @@ from storiesonhand_web.services import InvalidDownload
 class SeasonPackTests(unittest.TestCase):
     def setUp(self):
         self.unit={'key':'season-pack:1','season':1,'_pack':[{'season':1,'episode':1,'runtime':24},{'season':1,'episode':2,'runtime':24}],'runtime':48}
+    def test_verified_absolute_pack_fallback_and_scope(self):
+        from storiesonhand_core.season_packs import absolute_search_range
+        from storiesonhand_web.services import Services
+        unit = dict(self.unit, _anime=True)
+        for i,row in enumerate(unit['_pack'], 13):
+            row.update(absolute=i, absoluteVerified=True)
+        item = dict(kind='anime', title='Cloud Story')
+        with patch('storiesonhand_web.video_indexers.search', return_value=([], True)) as search:
+            Services({'_direct':[{'enabled':True}]}).search(item,unit)
+            queries = [call.args[1] for call in search.call_args_list]
+        self.assertEqual(set(queries), {'Cloud Story S01','Cloud Story 13-14','Cloud Story'})
+        self.assertTrue(pack_identity('Cloud Story S01 [13-14]',unit))
+        for suffix in ['S01 [13-15]', 'S01 [01-02]', 'S01-S02 [13-14]', '[13-14] [15-16]']:
+            self.assertFalse(pack_identity('Cloud Story '+suffix,unit))
+        for changes in [dict(absolute=15),dict(absolute=13),dict(absoluteVerified=False)]:
+            row = dict(unit['_pack'][1],**changes)
+            self.assertFalse(absolute_search_range(dict(unit,_pack=[unit['_pack'][0],row])))
+
+    def test_plural_seasons_preserve_series_identity(self):
+        item = dict(kind='tv',title="River’s Edge",year='2024')
+        unit = dict(self.unit,_pack=[dict(season=s,episode=1) for s in (1,2)])
+        for prefix,expected in [('Rivers.Edge',True),('River.s.Edge',True),('Other.Rivers.Edge',False),('Rivers.Edge.2021',False)]:
+            release = dict(title=prefix+'.Seasons.1-2.1080p',protocol='usenet',size=2**30)
+            self.assertEqual(assess(release,item,unit)['identityMatches'],expected)
+        Engine.check_series_file(Path('Rivers.Edge.S01E01.mkv'),item)
+
     def test_only_exact_single_season_identity(self):
         self.assertTrue(pack_identity('Fictional.Show.S01.COMPLETE.720p',self.unit))
         self.assertTrue(pack_identity('Fictional Show Season 1 720p',self.unit))

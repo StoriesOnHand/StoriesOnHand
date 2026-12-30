@@ -50,9 +50,21 @@ def normalize(value):
     value=unicodedata.normalize('NFKD',str(value)).encode('ascii','ignore').decode().casefold()
     return ' '.join(re.findall(r'[a-z0-9]+',value))
 
+def joined_apostrophes(value):
+    """Allow an omitted intra-word apostrophe without joining other words."""
+    return re.sub(r"(?<=[^\W_])['’‘ʼ](?=[^\W_])", "", value)
+
+
+def video_title_forms(item):
+    forms = set()
+    for value in [item['title'], *item.get('aliases', [])]:
+        if isinstance(value, str):
+            forms.update((normalize(value), normalize(re.sub("[\u2019\u2018\u02bc]", " ", value)), normalize(joined_apostrophes(value))))
+    return forms - {''}
+
+
 def series_prefix_matches(prefix, item):
-    titles = {normalize(value) for value in [item['title'], *item.get('aliases', [])]
-              if isinstance(value, str) and normalize(value)}
+    titles = video_title_forms(item)
     prefix = normalize(prefix)
     stem, _, year = prefix.rpartition(' ')
     return prefix in titles or bool(stem in titles and re.fullmatch(r'(?:19|20)\d{2}', year)
@@ -62,7 +74,7 @@ def series_prefix_matches(prefix, item):
 def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
     """Strict identity before preference. Rejected results remain visible to admins."""
     name=normalize(release['title'])
-    titles=[normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
+    titles=video_title_forms(item) if item['kind'] in ('movie','tv','anime') else [normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
     reasons=[];identity=True;reading={'evidence':{}};quality_details={}
     if release.get('identityConflict'):
         reasons.append('Conflicting release identity from indexer');identity=False
@@ -75,7 +87,7 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
         # Pack import combines a child filename and quality tags for scoring.
         # Check the original selected series, not that synthetic string.
         series_name=pack_title or release['title']
-        marker=PAIR.search(series_name) or re.search(r'(?i)\b(?:season[ ._-]*|s)\d{1,3}\b',series_name)
+        marker=PAIR.search(series_name) or re.search(r'(?i)(?<![a-z0-9])(?:seasons?[ ._-]*|s)\d{1,3}(?![a-z0-9])',series_name)
         if marker and not series_prefix_matches(series_name[:marker.start()], item):
             reasons.append('Series title or premiere year does not match');identity=False
     if unit.get('_pack'):

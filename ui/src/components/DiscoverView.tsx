@@ -39,6 +39,7 @@ interface DiscoverViewProps {
   transfers: TransferItem[];
   requests: HouseholdRequest[];
   calendar: CalendarEvent[];
+  weekState: 'loading' | 'ready' | 'failed';
   kindFilter: MediaKind | 'all';
   interfaceMode: InterfaceMode;
   enabledKinds: Record<MediaKind, boolean>;
@@ -55,7 +56,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   releases,
   transfers,
   requests,
-  calendar,
+  calendar, weekState,
   kindFilter,
   interfaceMode,
   enabledKinds,
@@ -406,8 +407,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       )}
 
       {/* Horizontal This week Strip with Hovering Scroll Arrows */}
-      {!filtering && airingThisWeek.length > 0 && (
-        <section className="space-y-3">
+      <section aria-label="This week" className="space-y-3">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-display text-lg font-semibold text-on-surface flex items-center gap-2">
               <CalendarIcon className="w-4 h-4 text-primary" />
@@ -416,14 +416,24 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('calendar')}
-              className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-1"
+              className="text-sm min-h-11 font-medium text-primary hover:underline inline-flex items-center gap-1"
             >
               Full calendar
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="relative group/cal">
+          {weekState === 'failed' && (
+            <p role="status" className="text-sm text-on-surface-variant">
+              {airingThisWeek.length ? 'Some releases could not load.' : 'Could not load this week’s releases.'}
+            </p>
+          )}
+          {!airingThisWeek.length && weekState !== 'failed' && (
+            <p role="status" className="text-sm text-on-surface-variant">
+              {weekState === 'loading' ? 'Loading releases…' : 'No tracked releases this week for this view.'}
+            </p>
+          )}
+          {airingThisWeek.length > 0 && <div className="relative group/cal">
             {/* Subtle edge fade gradients */}
             {canScrollLeft && (
               <div className="pointer-events-none hidden sm:block absolute inset-y-0 left-0 w-12 z-10 bg-gradient-to-r from-[#0F1418] to-transparent" />
@@ -508,9 +518,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
         </section>
-      )}
 
       {(filtering?[{title:'Filtered titles',items:results}]:[
         {title:local?'Popular now':'Trending Now',items:local&&top.length?[]:trends},
@@ -778,83 +787,37 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
       ? Math.round(((item.unitsHave ?? 0) / item.unitsTotal) * 100)
       : null;
 
-  const statusPill = () => (
-    <span className={`min-w-0 whitespace-normal leading-tight px-2 py-0.5 rounded-md border text-[10px] font-mono font-medium backdrop-blur-md ${
-      item.cardState === 'available' ? 'bg-success/20 border-success/35 text-success'
-      : item.cardState === 'requested' ? 'bg-primary/25 border-primary/40 text-primary'
-      : item.cardState === 'partial' ? 'bg-tertiary/25 border-tertiary/40 text-tertiary'
-      : 'bg-surface-container-highest/80 border-white/15 text-on-surface-variant'
-    }`}>{item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState]}</span>
-  );
+  const status = item.cardState === 'requestable' && !item.canRequest
+    ? 'Not in Library' : cardLabel[item.cardState];
+  const watchAction = item.watchlisted ? 'Remove from Watchlist' : 'Add to Watchlist';
+  const meta = [KIND_SINGULAR[item.kind], item.year, item.qualityLabel, item.fileSize].filter(Boolean).join(' · ');
 
   return (
-    <div data-catalog-id={item.id} data-status={item.cardState} className="group glass-panel rounded-2xl overflow-hidden hover:border-primary/45 hover:-translate-y-1 transition-all duration-200 flex flex-col">
-      <div
-        onClick={onSelect}
-        onKeyDown={event => { if (event.target === event.currentTarget && event.key === 'Enter') onSelect(); }}
-        role="link" tabIndex={0} aria-label={`Details for ${item.title}`}
-        className="relative aspect-[2/3] w-full overflow-hidden cursor-pointer"
-      >
-        <MediaPoster
-          src={item.posterUrl}
-          alt={item.title}
-          gradient={item.accentGradient}
-          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
-        />
-        <div className="absolute inset-x-0 top-0 p-2.5 flex items-center justify-between gap-1 bg-gradient-to-b from-black/75 to-transparent">
-          {statusPill()}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleWatchlist();
-            }}
-            className={`p-1.5 rounded-lg backdrop-blur-md border transition-colors ${
-              item.watchlisted
-                ? 'bg-primary/25 border-primary/45 text-primary'
-                : 'bg-black/45 border-white/15 text-white/80 hover:text-white'
-            }`}
-            title={item.watchlisted ? 'Remove from Watchlist' : 'Add to Watchlist'}
-          >
-            <Bookmark className={`w-3.5 h-3.5 ${item.watchlisted ? 'fill-current' : ''}`} />
-          </button>
-        </div>
-        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-[#0A0E12] via-[#0A0E12]/70 to-transparent">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-primary/90">
-            {KIND_SINGULAR[item.kind]} · {item.year}
-          </div>
-          <div className="font-display font-semibold text-sm text-on-surface truncate mt-0.5">
-            {item.title}
-          </div>
-          {episodePct !== null && (
-            <div className="mt-1.5 h-1 rounded-full bg-white/15 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-primary"
-                style={{ width: `${episodePct}%` }}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {(item.canRequest||item.qualityLabel||item.fileSize)&&<div className="p-3 flex items-center justify-between gap-2 border-t border-white/[0.06] mt-auto">
-        <span className="text-[11px] font-mono text-on-surface-variant truncate">
-          {item.qualityLabel}
+    <article data-catalog-id={item.id} data-status={item.cardState} className="shelf-title">
+      <button type="button" className="shelf-details" onClick={onSelect}
+        aria-label={`Details for ${item.title}`} title={item.title}>
+        <span className="shelf-art">
+          <MediaPoster src={item.posterUrl} alt="" gradient={item.accentGradient}
+            className="w-full h-full object-cover" />
         </span>
-        {item.canRequest ? (
-          <button
-            type="button"
-            onClick={onRequest}
-            className="text-[11px] font-medium text-primary hover:underline shrink-0 min-h-11 min-w-11"
-          >
+        <span className="shelf-name">{item.title}</span>
+        <span className="shelf-meta" title={meta}>{meta}</span>
+      </button>
+      <button type="button" className="shelf-save" onClick={onToggleWatchlist}
+        aria-label={`${watchAction} · ${item.title}`} aria-pressed={item.watchlisted} title={watchAction}>
+        <Bookmark size={17} className={item.watchlisted ? 'fill-current' : ''} />
+      </button>
+      {episodePct !== null && (
+        <progress className="shelf-progress" aria-label="Episodes in library" max={100} value={episodePct} />
+      )}
+      <div className="shelf-action">
+        {(!item.canRequest || item.cardState !== 'requestable') && <span>{status}</span>}
+        {item.canRequest && (
+          <button type="button" onClick={onRequest} aria-label={`Request ${item.title}`} title={status}>
             Request
           </button>
-        ) : (
-          <span className="text-[11px] font-mono text-on-surface-variant/80 shrink-0">
-            {item.fileSize}
-          </span>
         )}
-      </div>}
-    </div>
+      </div>
+    </article>
   );
 };

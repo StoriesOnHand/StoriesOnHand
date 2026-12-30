@@ -181,7 +181,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div className="lg:col-span-8 space-y-5">
             <GlassCard className="space-y-3">
-              <CategoryPicker selected={chosenShelves(preferences)} change={keys=>save({videoShelves:keys.join(',')})} busy={saving}/>
+              <details className="group/categories">
+                <summary className="cursor-pointer flex items-center justify-between gap-3 min-h-11">
+                  <span className="font-semibold">Discover categories</span>
+                  <span className="text-sm text-primary flex items-center gap-2">
+                    {chosenShelves(preferences).length} enabled
+                    <span aria-hidden="true" className="group-open/categories:rotate-180">⌄</span>
+                  </span>
+                </summary>
+                <CategoryPicker compact selected={chosenShelves(preferences)} change={keys=>save({videoShelves:keys.join(',')})} busy={saving}/>
+              </details>
             </GlassCard>
           </div>
         </div>
