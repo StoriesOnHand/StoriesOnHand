@@ -6,6 +6,8 @@ or compatibility with every external provider and version.
 
 ## Version numbers and update channels
 
+Each application update pushed to dev must increment the version. Update both APP_VERSION defaults in Dockerfile and add a dated entry at the top of assets/release_notes.json and storiesonhand_web/release_notes.json. Keep the two histories identical and retain at most 60 entries. Promote the same tested version to main. The latest image tag stays unchanged.
+
 - `0.MINOR.PATCH-beta.N` is a public beta build. A user-facing feature milestone
   advances MINOR, resets PATCH to zero and starts at `beta.1`.
 - Fixes or polish for that same milestone advance N. For example,

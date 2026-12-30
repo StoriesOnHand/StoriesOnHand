@@ -67,12 +67,18 @@ class VideoTools:
         return {'items':items,'page':page,'hasMore':page<min(100,data.get('total_pages',0)),'source':'TMDB','region':country}
 
     def episodes(self,item,season,page):
-        if item.get('provider')!='tmdb' or item.get('kind') not in ('tv','anime'):raise ValueError('Choose a catalog television series.')
+        if item.get('provider') not in ('tmdb','cinemeta') or item.get('kind') not in ('tv','anime'):raise ValueError('Choose a catalog television series.')
         season=integer(season,'season',0,1000);page=integer(page,'episode page',maximum=200)
-        if season not in {s['number'] for s in item.get('seasonList',[])}:raise ValueError('Choose a listed season.')
-        provider=integer(item['providerId'],'series identifier')
-        data=self.cached(('season',provider,season),lambda:self.catalog.tmdb(f'tv/{provider}/season/{season}'))
-        if data.get('season_number')!=season:raise CatalogUnavailable()
+        if item['provider']=='cinemeta':
+            from .keyless import browse_seasons
+            groups=browse_seasons(self.catalog,item['providerId'])
+            if season not in groups:raise ValueError('Choose a listed season.')
+            data={'episodes':list(groups[season].values())}
+        else:
+            if season not in {s['number'] for s in item.get('seasonList',[])}:raise ValueError('Choose a listed season.')
+            provider=integer(item['providerId'],'series identifier')
+            data=self.cached(('season',provider,season),lambda:self.catalog.tmdb(f'tv/{provider}/season/{season}'))
+            if data.get('season_number')!=season:raise CatalogUnavailable()
         rows=[];seen=set()
         for row in data.get('episodes',[])[:10000]:
             number=row.get('episode_number')

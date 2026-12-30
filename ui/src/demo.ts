@@ -2,12 +2,14 @@ import type {Row} from './hub';
 
 // The demo API has no write routes. Keep each visitor's examples in memory.
 export function createDemo() {
+  let preferences:Row={};
   const titles=new Map<number,Row>();
   const requests=new Map<number,Row>();
   const watches=new Map<number,boolean>();
   function apply(path:string,data:Row) {
     const [route,query]=path.split('?');
     const params=new URLSearchParams(query);
+    if(route==='preferences')return {...data,...preferences};
     function decorate(r:Row) {
       if(!r?.catalogId)return r;
       titles.set(r.catalogId,r);
@@ -36,6 +38,10 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='preferences' && typeof body.videoShelves==='string'){
+      preferences={videoShelves:body.videoShelves};
+      return {ok:true};
+    }
     const match=/^catalog\/(\d+)\/watchlist$/.exec(path);
     if(match && titles.has(Number(match[1]))) {
       watches.set(Number(match[1]),!!body.enabled);

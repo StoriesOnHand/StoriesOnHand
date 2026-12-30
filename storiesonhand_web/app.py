@@ -1339,7 +1339,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
         rows=[]
         units=Availability(config,db(),inventory).video_units(item,identity)
-        for season in item.get('seasonList',[]):
+        listings=item.get('seasonList',[])
+        if item.get('provider')=='cinemeta':
+            from .keyless import browse_seasons
+            numbers=set(browse_seasons(catalogs,item['providerId']))
+            numbers.update(int(k[1:].split('e')[0]) for k in units if re.fullmatch(r's[0-9]{2,4}e[0-9]+',k))
+            listings=[dict(number=n,episodeCount=None) for n in sorted(numbers) if n<=1000]
+        for season in listings:
             n=season['number']
             available={key for key in units if key.startswith(f's{n:02}e')}
             numbers=sorted(int(k.split('e')[1]) for k in available if re.fullmatch(r's[0-9]+e[0-9]+',k))
@@ -2559,7 +2565,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if 'videoShelves' in body:
             from .keyless import SHELVES
             value=body['videoShelves']
-            if not isinstance(value,str) or len(value)>256 or value and not set(value.split(','))<=SHELVES:raise ValueError('Choose valid categories.')
+            if not isinstance(value,str) or len(value)>1024 or value and not set(value.split(','))<=SHELVES:raise ValueError('Choose valid categories.')
             settings['videoShelves']=value
         if 'interfaceMode' in body and body['interfaceMode'] not in ('simple', 'pro'):
             return jsonify(message='Choose Simple or Pro.'), 400

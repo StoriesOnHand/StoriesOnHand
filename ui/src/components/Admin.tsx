@@ -180,7 +180,7 @@ function System({data,act,reload,busy}:Props){
  const [seedDays,setSeedDays]=useState(String(data.seedMinutes ? data.seedMinutes/1440 : 30));
  const [retry,setRetry]=useState(String(data.retryMinutes??360));
  const [hold,delay]=useState(String(data.holdMinutes??0));
- return <><div className="members">{[['Python',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
+ return <><div className="members">{[['Version',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
  <TransferReview act={act} busy={busy}/>
  <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
  <fieldset disabled={busy}><div className="actions">

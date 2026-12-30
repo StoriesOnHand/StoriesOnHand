@@ -136,6 +136,18 @@ def create_demo():
     def discover():
         kind=request.args.get('kind','all');query=request.args.get('q','').strip().casefold()[:150]
         rows=[deepcopy(i) for i in ITEMS if (i['kind'] in VIDEO if kind=='all' else i['kind']==kind) and (not query or query in i['title'].casefold())]
+        shelf=request.args.get('shelf')
+        if shelf:
+            from .keyless import DRAMAS,GENRES
+            if shelf in DRAMAS:
+                slot=list(DRAMAS).index(shelf)
+                rows=[dict(i,genres=['Drama'],country=DRAMAS[shelf][0]) for i in rows
+                      if i['kind']=='tv' and (i['catalogId']-101)%6==slot]
+            elif shelf in GENRES:
+                slot=list(GENRES).index(shelf)
+                rows=[dict(i,genres=[GENRES[shelf][0]]) for i in rows if (i['catalogId']+slot)%3==0]
+            elif shelf.startswith('asian-'):
+                rows=[i for i in rows if i['catalogId']%2==0]
         if request.args.get('quick')=='1' and len(rows)>1 and rows[0].get('requestedByYou'):
             rows.append(rows.pop(0))
         result=listing(rows)
@@ -259,7 +271,7 @@ def create_demo():
 
     @app.get('/api/admin/video-system')
     def system():
-        return jsonify(version='Demo',requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True)
+        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True)
 
     @app.get('/api/admin/video-indexers')
     def indexers():

@@ -165,3 +165,14 @@ test('Simple view hides elevated capabilities without changing account or promot
   assert.equal(session.user.admin,true);
   assert.equal(viewSessionFor(simple,false).user.admin,false);
 });
+
+test('shelf choices cover both drama regions and respect an empty account selection',()=>{
+  assert.deepEqual(hub.chosenShelves({videoShelves:''}),[]);
+  for(const k of ['j-drama','c-drama','k-drama','tw-drama','thai-drama','in-drama']){
+    assert.equal(hub.shelfKind(k),'tv');
+    assert.ok(hub.shelves[k]);
+  }
+  const all=Object.keys(hub.shelves);
+  assert.deepEqual(hub.chosenShelves({videoShelves:all.join(',')}),all);
+  assert.deepEqual(hub.chosenShelves({videoShelves:'family'}),['family']);
+});

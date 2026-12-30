@@ -99,7 +99,7 @@ function SeasonPanel({id,season:s,onToggle}:Props & {season:Season}){
     return ()=>c.abort();
   },[open,id,season,reload,s]);
   const count=entries.length?entries.filter(e=>e.downloaded).length:s.available.length;
-  const total=entries.length||s.total;
+  const total=s.total==null?null:entries.length||s.total;
   return <div className="border-t border-outline-variant/30">
     <button type="button" aria-expanded={open} onClick={()=>setOpen(!open)}
       className="w-full py-4 flex items-center gap-3 text-left hover:text-primary">

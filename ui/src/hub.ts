@@ -11,8 +11,15 @@ export function preferenceUpdate(current: Row, patch: Row) {
   }
   return { recommendationsEnabled, hideRequested, ...patch };
 }
-export const shelves:Record<string,string>={'asian-movies':'Asian movies','asian-tv':'Asian TV','k-drama':'Korean dramas',family:'Family',animation:'Animation',documentary:'Documentaries',horror:'Horror',comedy:'Comedy',action:'Action','sci-fi':'Science fiction'};
-export const chosenShelves=(prefs:Row)=>String(prefs.videoShelves??'asian-movies,asian-tv,k-drama,family,documentary').split(',').filter(k=>Object.hasOwn(shelves,k));
+export const shelfGroups:Record<string,Record<string,string>>={
+  'Around the world':{'asian-movies':'Asian movies','asian-tv':'Asian TV','k-drama':'Korean dramas','c-drama':'Chinese dramas','j-drama':'Japanese dramas','tw-drama':'Taiwanese dramas','thai-drama':'Thai dramas','in-drama':'Indian dramas'},
+  'Genres':{action:'Action',adventure:'Adventure',animation:'Animation',comedy:'Comedy',crime:'Crime',drama:'Drama',family:'Family',fantasy:'Fantasy',horror:'Horror',music:'Music',musical:'Musicals',mystery:'Mystery',romance:'Romance','sci-fi':'Science fiction',thriller:'Thrillers',war:'War',western:'Westerns'},
+  'Real stories':{biography:'Biography',documentary:'Documentaries',history:'History',sports:'Sports'},
+  'Television':{'game-show':'Game shows',news:'News',reality:'Reality TV',talk:'Talk shows'},
+};
+export const shelves:Record<string,string>=Object.assign({},...Object.values(shelfGroups));
+export const shelfKind=(key:string)=>key==='asian-movies'?'movie':key==='asian-tv'||key.endsWith('-drama')||Object.hasOwn(shelfGroups.Television,key)?'tv':'all';
+export const chosenShelves=(prefs:Row)=>String(prefs.videoShelves??'asian-movies,asian-tv,k-drama,c-drama,j-drama,family,documentary,action,comedy,drama,sci-fi').split(',').filter(k=>Object.hasOwn(shelves,k));
 export const kinds: MediaKind[] = ['movie', 'tv', 'anime'];
 export const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 export const video = (r: Row) => r && kinds.includes(r.kind) && validId(r.catalogId);

@@ -1,3 +1,5 @@
+import {CategoryPicker} from './CategoryPicker';
+import {chosenShelves,preferenceUpdate} from '../hub';
 import {useEffect,useState} from 'react';
 import {Admin} from './Admin';
 import {api} from '../api';
@@ -10,7 +12,8 @@ const steps=[
  ['quality','Choose quality','Choose profiles for the formats and sizes you prefer. You can keep the defaults.'],
  ['review','Review your setup','You can change these settings anytime. Completing setup leaves your download setting unchanged.']
 ];
-export function Setup({csrf,user}:{csrf:string;user:Row}){
+export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:Row}){
+ const [categories,choose]=useState(()=>chosenShelves(preferences));
  const [step,set]=useState(-1), [msg,say]=useState(''),[busy,wait]=useState(false),[review,show]=useState<Row>();
  useEffect(()=>{api('admin/setup').then(v=>set(v.completed?0:v.step)).catch(e=>say(e.message))},[]);
  useEffect(()=>{
@@ -21,6 +24,10 @@ export function Setup({csrf,user}:{csrf:string;user:Row}){
   wait(true);say('');
   try{
    if(n===5){
+    const videoShelves=categories.join(',');
+    const current=await api('preferences');
+    await api('preferences',undefined,{csrf,body:preferenceUpdate(current,{videoShelves})});
+    if((await api('preferences')).videoShelves!==videoShelves)throw Error('Categories were not saved. Try again.');
     await api('admin/setup/finish',undefined,{csrf,body:{confirm:true}});
     location.replace('/discover');return
    }
@@ -33,6 +40,7 @@ export function Setup({csrf,user}:{csrf:string;user:Row}){
  <article><small>Stories on Hand · Guided setup</small>
  {step>=0&&<><progress className="w-full accent-sky-400" max={5} value={step+1}/>
  <h1 className="text-2xl font-bold">{step+1} / 5 · {title}</h1><p>{help}</p>
+ {step===4&&<CategoryPicker selected={categories} change={choose} busy={busy}/>}
  {review&&<p>{review.connections.filter((r:Row)=>r.configured).length} services configured · {review.indexers} indexers enabled · {review.folders.length} folders · Downloads {review.downloadsEnabled?'enabled':'paused'}</p>}
  <fieldset disabled={busy} className="actions">
  {step>0&&<button onClick={()=>move(step-1)}>Back</button>}

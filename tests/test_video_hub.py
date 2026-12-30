@@ -117,6 +117,17 @@ class VideoHub(unittest.TestCase):
                               seasonList=[dict(number=n,episodeCount=1) for n in (0,1,2)])
                     series=lib.catalog(kind='tv',provider='tmdb',provider_id='99',title=show['title'],metadata=show)
                     lib.request(Principal(1,True,True),series)
+                    show2=dict(kind='tv',provider='cinemeta',providerId='tt1234567',title='Demo series',ref='cinemeta:tv:tt1234567')
+                    keyed=lib.catalog(kind='tv',provider='cinemeta',provider_id='tt1234567',title=show2['title'],metadata=show2)
+                from unittest.mock import patch
+                meta=dict(name='Demo series',id='tt1234567',genres=['Drama'],videos=[
+                    dict(season=0,episode=1),dict(season=2,episode=8,name='The crossing')])
+                with patch('storiesonhand_web.keyless.fetch',return_value={'meta':meta}):
+                    found=get(f'/api/catalog/{keyed}/seasons?inventory=1').json['items']
+                    self.assertEqual([(v['number'],v['episodeCount']) for v in found],[(0,None),(2,None)])
+                    page=get(f'/api/catalog/{keyed}/episodes?season=2').json
+                    self.assertFalse(page['canMonitor'])
+                    self.assertEqual(page['items'][0]['name'],'The crossing')
                 seasons=get(f'/api/catalog/{series}/seasons?inventory=1').json['items']
                 self.assertEqual([s['available'] for s in seasons],[[],[1],[1]])
                 url='/api/requests?page=1&q=Fictional'
@@ -131,6 +142,13 @@ class VideoHub(unittest.TestCase):
                         {'movies':False, 'books':True, 'illustrated':True})
             self.assertEqual(get('/api/admin/settings').json['catalogs'], expected)
             prefs = get('/api/preferences').json
+            from storiesonhand_web.keyless import SHELVES
+            for selection in (','.join(sorted(SHELVES)), '', 'j-drama,c-drama'):
+                result=client.post('/api/preferences',base_url=origin,headers={
+                    'Origin':origin,'X-CSRF-Token':session['csrf']},json=dict(
+                    videoShelves=selection,recommendationsEnabled=True,hideRequested=False))
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(get('/api/preferences').json['videoShelves'],selection)
             def save_mode(mode):
                 return client.post('/api/preferences', base_url=origin, headers={
                     'Origin': origin, 'X-CSRF-Token': session['csrf']}, json=dict(

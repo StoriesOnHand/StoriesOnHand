@@ -1,3 +1,4 @@
+import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
 import {CalendarDays,ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
@@ -5,7 +6,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
-import { calendarEvents, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { calendarEvents, shelfKind, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
 import { LocalSubtitles } from './components/LocalSubtitles';
 import { MediaPoster } from './components/MediaPoster';
 import { AppShell } from './components/AppShell';
@@ -50,7 +51,7 @@ export default function App() {
   if (!viewSession || !session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
     {error || 'Loading Stories on Hand…'} {error && <button className={actionStyle} onClick={()=>location.reload()}>Try again</button>}
   </div></main>;
-  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user}/>;
+  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user} preferences={preferences}/>;
   function changeView(mode:InterfaceMode) {
     if(mode==='simple') sessionStorage.setItem('simple-view',String(session!.user.id));
     else sessionStorage.removeItem('simple-view');
@@ -285,15 +286,16 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           <span>Try the top switch, requests and watchlist. Changes last until refresh. Never enter real credentials.</span>
           <button className="underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
         </aside>}
+        {activeView==='discover'&&!term&&!session.demo&&preferences.videoShelves==null&&<WelcomeCategories save={save} busy={saving}/>}
         {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="discover-tools">
-          <label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
+          {chosenShelves(preferences).length>0&&<label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
             <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
               const k=event.target.value;
-              navigate({view:'discover',tab:'general',term:'',kind:k==='asian-movies'?'movie':k==='asian-tv'||k==='k-drama'?'tv':'all',shelf:k||undefined});
+              navigate({view:'discover',tab:'general',term:'',kind:shelfKind(k),shelf:k||undefined});
             }}>
               {['',...chosenShelves(preferences)].map(k=><option key={k} value={k}>{shelves[k]||'Browse all'}</option>)}
             </select>
-          </label>
+          </label>}
           <button onClick={()=>handleNavigate('calendar')} aria-label="Release calendar"><CalendarDays size={17}/>Calendar</button>
         </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
