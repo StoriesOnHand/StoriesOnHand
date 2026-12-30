@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.33",
+      "title": "Full and forced subtitles",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Check full dialogue and forced subtitles separately for the same language and reject mismatched results."
+      ]
+    },
+    {
       "version": "0.9.32",
       "title": "Selective subtitle recovery",
       "date": "2026-12-30",

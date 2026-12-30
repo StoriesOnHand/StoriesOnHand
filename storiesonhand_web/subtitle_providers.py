@@ -136,6 +136,7 @@ class SubtitleProviders:
             try:results.extend(self.gestdown(identity,language,hearing=hearing));responded=True
             except SubtitleProviderError as error:errors.append(error)
         if not responded and errors:raise errors[0]
+        if forced and not responded:raise SubtitleProviderError('Connect OpenSubtitles to search for missing forced tracks.',retry_after=86400)
         if not responded:raise SubtitleProviderError('Connect OpenSubtitles or SubDL for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
         results.sort(key=lambda r:(not r['exact'],not r['hashMatch'],r['hearingImpaired']!=(hearing=='prefer'),-r['downloads']))
         return results,bool(errors)
@@ -188,6 +189,10 @@ class SubtitleProviders:
             if show.get('tvDbId')!=tvdb or not isinstance(sid,str) or not re.fullmatch(r'[A-Za-z0-9-]{1,80}',sid):continue
             data=document('GET',f'{GEST}/subtitles/get/{sid}/{season}/{episode}/'+quote(LANGUAGES[language],safe=''))
             for row in data.get('matchingSubtitles',[])[:200]:
+                from .subtitle_languages import subtitle_language
+                declared=[row[k] for k in ('language','languageCode') if row.get(k)]
+                if any(not isinstance(v,str) or (v.casefold()!=LANGUAGES[language].casefold() and subtitle_language(v)!=language) for v in declared):continue
+                if row.get('forced') or row.get('foreignPartsOnly'):continue
                 uri=row.get('downloadUri');rid=row.get('subtitleId')
                 if row.get('completed') is not True or not isinstance(uri,str) or not re.fullmatch('/subtitles/download/'+GEST_FILE_ID,uri):continue
                 if not isinstance(rid,str) or not re.fullmatch(GEST_FILE_ID,rid):continue

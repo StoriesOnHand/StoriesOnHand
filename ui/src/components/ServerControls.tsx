@@ -1,4 +1,5 @@
 import {NamingEditor,HistoryImport} from './ImportSettings';
+import {TrackMode} from './LocalSubtitles';
 import {SubtitleQueue,FolderLanguages} from './SubtitleQueue';
 import {useEffect,useState} from 'react';
 import {api} from '../api';
@@ -107,12 +108,14 @@ function Controls({panel,data,save}:{panel:string;data:Row;save:Save}){
    {submit('Save instance','instance',{...v,outboundProxy:proxy})}</>
  }
  if(panel==='backups')return <><div className="actions">{toggle('Schedule backups','enabled')}{field('Hours between backups','intervalHours',1,720)}{field('Backups to retain','keep',1,60)}</div><p>Older backups beyond the retention limit can be removed during scheduled backups.</p>{submit('Save schedule','backups/settings',v)}</>;
- if(panel==='subtitles')return <><div className="actions">{toggle('Find subtitles','enabled')}{toggle('Forced subtitles','forced')}{toggle('Skip matching audio','skipMatchingAudio')}
+ if(panel==='subtitles')return <><div className="actions">{toggle('Find subtitles','enabled')}<TrackMode value={v} update={set}/>{toggle('Skip matching audio','skipMatchingAudio')}
  <label>Hearing impaired<select value={v.hearing} onChange={e=>edit('hearing',e.target.value)}>{['any','prefer','exclude'].map(k=><option key={k}>{k}</option>)}</select></label></div>
  <label>Languages · select up to five<select multiple size={6} value={v.languages} onChange={e=>edit('languages',Array.from(e.target.selectedOptions,o=>o.value))}>{Object.entries(v.languagesAvailable||{}).map(([k,n])=><option key={k} value={k}>{String(n)} ({k})</option>)}</select></label>
  <div className="actions">{field('Verified upgrade window in days (0 disables)','upgradeDays',0,30)}</div>
+ {(v.forced||v.bothTracks)&&v.providers&&!v.providers.some((p:Row)=>p.id==='opensubtitles'&&p.configured)&&
+  <p role="status">Forced tracks can be detected locally. Connect OpenSubtitles to search for missing forced tracks.</p>}
  {v.providers?.map((p:Row)=><p key={p.id}>{p.name} · {p.configured?'Configured':'Needs credentials'} · {p.scope}</p>)}
- {submit('Save subtitle policy','subtitles/settings',{languages:v.languages,enabled:v.enabled,forced:v.forced,hearing:v.hearing,skipMatchingAudio:!!v.skipMatchingAudio,upgradeDays:v.upgradeDays||0})}</>;
+ {submit('Save subtitle policy','subtitles/settings',{languages:v.languages,enabled:v.enabled,forced:v.forced,bothTracks:!!v.bothTracks,hearing:v.hearing,skipMatchingAudio:!!v.skipMatchingAudio,upgradeDays:v.upgradeDays||0})}</>;
  if(panel==='blocklist')return <>{!v.items.length&&<p>No blocked video titles.</p>}{v.items.filter((r:Row)=>['movie','tv','anime'].includes(r.kind)).map((r:Row)=><div className="actions" key={r.id}>{r.title}<button onClick={()=>save('catalog/'+r.id+'/block',{enabled:false})}>Unblock</button></div>)}</>;
  if(panel==='lists')return <>
  <p>Synced lists can create requests automatically. Existing requests remain if a list is removed.</p>
