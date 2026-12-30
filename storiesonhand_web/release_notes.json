@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.25",
+      "title": "Job history restart checks",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Restart checks recognize the exact job history schema and keep accepting databases from before tracking began."
+      ]
+    },
+    {
       "version": "0.9.24",
       "title": "Job history",
       "date": "2026-12-30",
