@@ -89,6 +89,8 @@ class VideoHub(unittest.TestCase):
                 self.assertTrue(status['configured'])
                 self.assertFalse(status['feedSupported'])
                 self.assertEqual(save('release-feed',{'enabled':True}).status_code,400)
+                config['_direct']=[dict(enabled=True,type='torznab')]
+                self.assertTrue(get('/api/admin/settings').json['searchConnector']['feedSupported'])
                 config['_direct']=[]
                 self.assertEqual(save('movie-window',{'country':'GB','fallbackCountry':'NL','window':'home'}).status_code,200)
                 self.assertEqual(get('/api/admin/settings').json['movieWindow']['fallbackCountry'],'NL')

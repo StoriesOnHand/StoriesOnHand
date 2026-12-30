@@ -148,6 +148,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if saver:config['mangadex_data_saver']=saver[0]=='true'
     from .library_setup import LibrarySetup,register as register_library_setup
     library_setup=LibrarySetup(config)
+    from .onboarding import effective_settings
+    with closing(sqlite3.connect(library_setup.database)) as effective_db:
+        effective_settings(effective_db,config)
     inventory=LibraryInventory(config)
     inventory.start()
     engine=Engine(config,catalogs,inventory)
@@ -2039,7 +2042,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         legacy=bool(config.get('indexer_connector'))
         direct=any(x.get('enabled') for x in config.get('_direct',[]))
         return dict(configured=builtin or legacy or direct,builtin=builtin,legacy=legacy,direct=direct,
-                    feedSupported=builtin or legacy,
+                    feedSupported=builtin or legacy or any(r.get('enabled') and r.get('type') in ('newznab','torznab') for r in config.get('_direct',[])),
                     name='Built-in indexers' if builtin else 'Saved Prowlarr' if legacy else 'Direct indexers' if direct else 'Indexers')
 
     @app.get('/api/admin/settings')
@@ -2053,7 +2056,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        searchConnector=search_sources() if video_only else {'name':'Prowlarr','configured':bool(config.get('indexer_connector'))},
                        setupRequired=onboarding_required(db(),config),
                        futureOnly=bool(db().execute("SELECT 1 FROM engine_setting WHERE key='new-video-only' AND value='true'").fetchone()),
-                       releaseCountrySet=bool(db().execute("SELECT 1 FROM engine_setting WHERE key='movie-window'").fetchone()),
+                       instanceCountry=instance_settings.value['metadataRegion'],releaseCountrySet=bool(db().execute("SELECT 1 FROM engine_setting WHERE key='movie-window'").fetchone()),
                        movieWindow=movie_availability.policy(db()), releaseDelays=release_timing.read(db()),
                        downloadPreference=Jobs(db()).preference(),
                        releaseFeedEnabled=Jobs(db()).feed_enabled(),
@@ -2143,7 +2146,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def release_feed_control():
         if set(request.json)-{'enabled'}:raise ValueError('Check the release monitoring setting.')
         if video_only and request.json.get('enabled') is True and not search_sources()['feedSupported']:
-            return jsonify(message='Monitoring needs an enabled catalog indexer or saved connector. Direct indexers support searches only.'),400
+            return jsonify(message='Enable a catalog indexer, Newznab or Torznab source, or a saved connector to monitor new releases.'),400
         Jobs(db()).set_feed_enabled(request.json.get('enabled'))
         engine.release_feed.due.set()
         return jsonify(ok=True,enabled=Jobs(db()).feed_enabled(),message='New-release monitoring enabled.' if Jobs(db()).feed_enabled() else 'New-release monitoring paused. Scheduled searches continue.')

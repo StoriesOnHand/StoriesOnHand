@@ -182,6 +182,15 @@ function ServiceHealth({act,busy}:Pick<Props,'act'|'busy'>){
  </fieldset><p role="status">{result||(saved?'Saved · not tested this session':'No service saved')}</p></article>
 }
 function Indexers({data,act,reload,busy}:Props){
+ const [sources,list]=useState<Row[]>(),[generation,bump]=useState(0);
+ async function migrate(provider?:Row){
+   const result=await act('provider-migration',provider?{id:provider.id,name:provider.name}:{});
+   if(!provider)list(result.items);
+   else if(result.ok){
+     list(prev=>prev?.map(x=>x.id===provider.id?{...x,reason:'Imported disabled'}:x));
+     bump(v=>v+1);
+   }
+ }
  const [row,set]=useState<Row>({type:'newznab'});
  const send=async(action:string,item:Row)=>{
    if(action==='remove'&&!confirm('Remove this direct indexer?'))return;
@@ -190,8 +199,12 @@ function Indexers({data,act,reload,busy}:Props){
  };
  return <><article><h2>Search sources</h2>
  {data.legacyConnected&&<p>Saved Prowlarr connection · read only · {data.catalogActive?'on standby while the built-in catalog is active':'used for searches and release monitoring when enabled'}. Its providers are separate from the catalog below.</p>}
- <p>Direct indexers support scheduled searches. New-release monitoring needs an enabled catalog indexer or an existing connector.</p>
- <details><summary>Moving from Prowlarr</summary><p>To preview compatible indexers, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ServiceHealth act={act} busy={busy}/><ProviderCatalog act={act} busy={busy}/><div className="split">
+ {data.legacyConnected&&<><button disabled={busy} onClick={()=>migrate()}>Preview Prowlarr indexers</button>
+ <p>Imports start disabled. Review keys, tags, limits and profiles before enabling. Enabling the built-in catalog puts the saved connector on standby.</p>
+ {sources?.length===0&&<p>No providers returned.</p>}
+ {sources?.map(x=><div className="actions" key={x.id}><strong>{x.name}</strong>{x.reason?<small>{x.reason}</small>:<button disabled={busy} onClick={()=>migrate(x)}>Import into catalog</button>}</div>)}</>}
+ <p>Direct Newznab and Torznab sources support release monitoring. Other direct providers use scheduled searches.</p>
+ <details><summary>Moving from Prowlarr</summary><p>The saved connection works without a database mount. For offline direct import, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ServiceHealth act={act} busy={busy}/><ProviderCatalog key={generation} act={act} busy={busy}/><div className="split">
  <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
  <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
  <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>

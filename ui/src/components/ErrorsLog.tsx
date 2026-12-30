@@ -19,7 +19,7 @@ function CopyReport({entry:r,version}:{entry:Row;version:string}) {
     r.code+' · '+r.severity.toUpperCase(),
     'Reference  '+r.reference,
     r.area+' · '+r.action,
-    r.title,r.impact,'Next step  '+r.nextStep,
+    r.title,r.current,r.impact,'Next step  '+r.nextStep,
     'First seen  '+r.firstAt,'Last seen  '+r.lastAt,'Occurrences  '+r.occurrences,
     r.details?.jobId && 'Job  '+r.details.jobId,
     r.details?.errorType,
@@ -80,7 +80,7 @@ export function ErrorsLog({csrf}:{csrf:string}) {
         <option value="all">All levels</option><option value="error">Errors only</option><option value="warning">Warnings</option><option value="info">Information</option>
       </select>
       <select className={control} aria-label="Review status" disabled={level==='info'} value={status} onChange={e=>setFilters({...filters,status:e.target.value,page:1})}>
-        <option value="open">Open</option><option value="reviewed">Reviewed</option><option value="all">All entries</option>
+        <option value="open">Unreviewed</option><option value="reviewed">Reviewed</option><option value="all">All entries</option>
       </select>
     </div>
     {error && <p role="alert">{error}</p>}
@@ -95,6 +95,7 @@ export function ErrorsLog({csrf}:{csrf:string}) {
           <span className="sm:ml-auto text-on-surface-variant">{date(r.lastAt)} · {r.occurrences}×</span>
         </div>
         <h3 className="font-semibold text-base">{r.title}</h3>
+        {r.current&&<p className="font-semibold text-primary">{r.current}</p>}
         <p>{r.impact}</p><p className="text-primary">{r.nextStep}</p>
         <details><summary className="cursor-pointer">Details · {r.reference}</summary>
           <p>First seen {date(r.firstAt)} {r.details?.jobId && ' · Job '+r.details.jobId}</p>

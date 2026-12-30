@@ -1,5 +1,25 @@
 # Replacement boundaries
 
+## Video release review for 0.9.6
+
+Use the video build for movies, TV and anime. The historical reading notes below do not describe features enabled in that build.
+
+| Reference | Covered in this release line | Remaining validation or limits |
+| --- | --- | --- |
+| [Sonarr](https://wiki.servarr.com/sonarr/settings) and [Radarr](https://wiki.servarr.com/radarr/settings) | Requests, release timing, profiles, destination selection, queue matching, imports and recovery | Rehearse migration and seeding with each client and filesystem. Hard links require compatible storage. Cinema dates alone never authorize a download. |
+| [Prowlarr](https://wiki.servarr.com/prowlarr/indexers) | Built-in catalog, saved connector discovery, direct Newznab and Torznab feeds | Imported catalog entries start disabled. Re-enter masked credentials manually. Review limits, tags and application profiles before enabling. Other direct providers use scheduled searches. FlareSolverr checks service readiness only. |
+| [Profilarr](https://github.com/Dictionarry-Hub/profilarr) | Profile and custom-format import with validation and scoring | Unsupported conditions need review. Automatic synchronization with every upstream profile database has not been verified. |
+| [Seerr](https://github.com/seerr-team/seerr) | Roles, requests, approval rules and history migration | Existing quota usage and administrator grants do not transfer. Test the exact source version. |
+| [Bazarr](https://github.com/morpheus65535/bazarr) | Embedded subtitle inspection, supported subtitle providers, cleanup and recovery | Some providers require credentials. Provider coverage, bitmap formats and in-place subtitle replacement are limited. |
+
+### Checking a migration
+
+1. In Settings, open Indexers and preview the saved Prowlarr connection. Import a compatible provider into the catalog. Review and test it before enabling. The first active catalog provider puts the saved connector on standby.
+2. Check the release country in System. The setup wizard suggests a country from instance settings or the browser. A fallback country still requires a confirmed home release.
+3. Check the generated `/data/effective-settings.json` for setup and import mode. It contains no account settings or credentials. The database takes precedence over bootstrap defaults.
+4. In Errors & Logs, unreviewed incidents include historical reports. Check the latest status and time before retrying a job. Reviewing a report never retries a transfer.
+
+
 Stories on Hand provides native discovery, requests, acquisition and new-file
 library delivery. It is an early release with explicit compatibility limits,
 not a blanket claim of parity with every mature media manager.
@@ -34,7 +54,7 @@ cover embedding and other conversion formats remain separate. The upstream
 Chaptarr roadmap also includes planned workflows; compare
 published features separately from its roadmap. See
 [edition matching, series monitoring and delivery boundaries](docs/READING_ENGINE.md).
-Prowlarr, download clients and video media servers remain connected backends.
+An external Prowlarr server is optional. Download clients and video media servers remain connected backends.
 Kavita, Grimmory and Audiobookshelf are optional during the transition. They
 remain necessary for workflows not yet covered by the native readers.
 
@@ -146,7 +166,7 @@ manager-by-manager release gates.
    keyboard use, permissions and performance on large libraries. Mark unsupported
    workflows clearly before asking anyone to uninstall the former managers.
 
-Prowlarr, download clients and Plex/Emby/Jellyfin remain backends. Replacing
+Download clients and Plex/Emby/Jellyfin remain backends. Replacing
 video playback is a separate project. Reader age-access changes remain on hold.
 
 Existing-library recognition uses native Plex, Emby and Jellyfin provider IDs,
@@ -159,7 +179,7 @@ improvements are explicitly on hold; existing reader restrictions are preserved.
 
 ## Choosing which managers to retire
 
-For a new installation, keep Prowlarr, your download clients and the applications
+For a new installation, keep your download clients and the applications
 that play or read the media. Configure a writable test library, complete a request,
 and open the resulting file in your own player. Pause the former manager for that
 library while evaluating automatic imports.

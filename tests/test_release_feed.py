@@ -56,6 +56,24 @@ class ReleaseFeedTests(unittest.TestCase):
             <torznab:attr name="seeders" value="10"/>
             </item></channel></rss>'''.encode()
 
+    def test_direct_feed_seals_links_and_respects_poll_interval(self):
+        from storiesonhand_web.video_indexers import resolve
+        config=self.engine.config
+        config.pop('indexer_connector')
+        row=dict(id='direct1',name='Example',key=secrets.token_urlsafe(),type='newznab',url='https://example.invalid/api',enabled=True)
+        config.update(_direct=[row],session_secret=secrets.token_urlsafe())
+        link=row['url']+'?key='+row['key']
+        feed=self.engine.release_feed
+        with patch('storiesonhand_web.video_indexers.get_bytes',return_value=self.feed_xml(url=link)) as fetch:
+            feed.tick();feed.tick()
+            fetch.assert_called_once()
+            self.assertNotIn(row['key'],repr([feed.sources,feed.cache]))
+            self.assertEqual(resolve(config,feed.cache[-1][0]['url']),(row['url'],link))
+            self.assertEqual(self.jobs.summary(self.request)['state'],'retrying')
+            row['enabled']=False
+            feed.tick()
+            self.assertFalse(feed.cache)
+
     def test_discovery_retains_no_indexer_fields_and_respects_rss_profile(self):
         profile=[{'id':1,'enableRss':True,'minimumSeeders':5},{'id':2,'enableRss':False}]
         common={'enable':True,'supportsRss':True,'protocol':'torrent','appProfileId':1,'name':'Fictional'}

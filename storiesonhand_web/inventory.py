@@ -356,6 +356,13 @@ class LibraryInventory:
    if active(self.config):sources.append('audiobookshelf')
    for source in sources:
     if source in video and video_done and selection!='all':continue
+    # Legacy installs shipped a default path even without a manifest producer.
+    if source=='manifest' and video_done and options.get('manifest_file')=='/config/library-manifest.json':
+     try:Path(options['manifest_file']).lstat()
+     except FileNotFoundError:
+      with closing(self.connection()) as db,db:
+       if not db.execute("SELECT 1 FROM inventory_item WHERE source='manifest'").fetchone() and not db.execute("SELECT 1 FROM inventory_status WHERE source='manifest'").fetchone():
+        continue
     denied=set()
     try:rows=self.manifest() if source=='manifest' else self.books(on_denied=denied.add) if source=='reading' else Audiobookshelf(self.config).inventory(self) if source=='audiobookshelf' else self.media(source);ok=True
     except Exception as error:

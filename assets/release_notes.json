@@ -2,6 +2,14 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.6",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Check current job and library status in diagnostics, preview saved Prowlarr providers, monitor direct feeds and browse the complete weekly calendar."
+      ]
+    },
+    {
       "version": "0.9.5",
       "date": "2026-12-29",
       "severity": "normal",
