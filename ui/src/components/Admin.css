@@ -50,3 +50,14 @@
  .studio .system-summary{display:grid;grid-template-columns:auto auto;gap:.35rem 1rem}
  .studio .system-summary a{margin:0;grid-column:1/-1;padding:.4rem 0}
 }
+
+.studio :is(aside,article){background:linear-gradient(130deg,#1b2732df,#121a24e8);border-radius:26px}
+.studio :is(button,select,input:not([type=checkbox])){border-radius:15px}
+.studio .task-link,.studio .roster .members button{
+  border:0;border-radius:16px;padding:12px 14px;background:#0c141b80;margin-top:8px;
+}
+.studio .task-link:is(:hover,:focus-visible),.studio .roster .members button:is(:hover,:focus-visible){
+  background:#88ceff15;color:var(--accent)
+}
+.studio .task-link small{margin:3px 0 0;font-size:12px}
+@media(max-width:640px){.studio :is(aside,article){padding:15px;border-radius:21px}}

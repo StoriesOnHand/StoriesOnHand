@@ -176,6 +176,7 @@ class VideoHub(unittest.TestCase):
                     dict(season=0,episode=1),dict(season=2,episode=8,name='The crossing')])
                 with patch('storiesonhand_web.keyless.fetch',return_value={'meta':meta}):
                     found=get(f'/api/catalog/{keyed}/seasons?inventory=1').json['items']
+                    self.assertEqual(found[1]['missingCount'],1)
                     self.assertEqual([(v['number'],v['episodeCount']) for v in found],[(0,None),(2,None)])
                     page=get(f'/api/catalog/{keyed}/episodes?season=2').json
                     self.assertFalse(page['canMonitor'])

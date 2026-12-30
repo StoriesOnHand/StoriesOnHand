@@ -11,9 +11,6 @@ import {
   Clock,
   ArrowUpCircle,
   ArrowRight,
-  Film,
-  Tv,
-  Sparkles,
   Download,
   LayoutGrid,
   List,
@@ -44,7 +41,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   media,
   kindFilter,
   enabledKinds,
-  onChangeKindFilter,
   onSelectMedia,
   onToggleWatchlist,
   onToggleMonitor,
@@ -88,13 +84,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     mode === 'watchlist'
               ? 'Saved Movies, TV Shows, and Anime'
       : 'Movies and episodes found in your household library';
-
-  const kindTabs: { id: MediaKind | 'all'; label: string; icon?: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'all', label: 'All' },
-    ...(enabledKinds.movie ? [{ id: 'movie' as const, label: 'Movies', icon: Film }] : []),
-    ...(enabledKinds.tv ? [{ id: 'tv' as const, label: 'TV Shows', icon: Tv }] : []),
-    ...(enabledKinds.anime ? [{ id: 'anime' as const, label: 'Anime', icon: Sparkles }] : []),
-  ];
 
   return (
     <div className="space-y-6">
@@ -155,30 +144,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* Filter Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          {kindTabs.map(({ id, label, icon: Icon }) => {
-            const active = kindFilter === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => onChangeKindFilter(id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 border transition-all ${
-                  active
-                    ? 'bg-primary/20 border-primary/40 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-                    : 'glass-well text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                {Icon && <Icon className="w-3.5 h-3.5" />}
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: 'all', label: 'All status' },
+              { id: 'all', label: 'All' },
               { id: 'available', label: 'Available' },
               ...(mode==='library' ? [{id:'partial',label:'Partially available'}] : [{ id: 'downloading', label: 'Downloading' },{ id: 'upgrade_wanted', label: 'Upgrade' }]),
             ] as { id: StatusFilter; label: string }[]
@@ -187,7 +155,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               key={st.id}
               type="button"
               onClick={() => setStatusFilter(st.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border transition-colors ${
+              className={`px-3 py-2 rounded-lg text-sm font-medium border transition-colors ${
                 statusFilter === st.id
                   ? 'bg-surface-container-highest text-on-surface border-primary/40'
                   : 'glass-well text-on-surface-variant hover:text-on-surface'

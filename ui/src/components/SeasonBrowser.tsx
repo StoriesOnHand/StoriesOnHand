@@ -1,11 +1,12 @@
 import { cardLabel } from '../status';
-import React, {useEffect, useState} from 'react';
-import {ChevronDown, Eye, EyeOff} from 'lucide-react';
+import React, {useContext, useEffect, useState} from 'react';
+import {ChevronDown, Eye} from 'lucide-react';
+import {MissingRequests} from '../missingRequests';
 import {api} from '../api';
 import {rows, text, validId} from '../hub';
 import type {Episode} from '../types/glassarr';
 
-type Season = {number:number;total:number|null;available:number[]};
+type Season = {number:number;total:number|null;available:number[];covered:boolean;missing?:number};
 type Props = {id:string;refreshKey?:object;onToggle?:(ep:Episode)=>void};
 const pad=(n:number)=>String(n).padStart(2,'0');
 
@@ -21,6 +22,11 @@ export function RequestEpisodes({id}:{id:string}){
 }
 
 export function SeasonBrowser({id,onToggle,refreshKey}:Props){
+  const requestMissing=useContext(MissingRequests);
+  const [saved,setSaved]=useState<{id:number;createdAt:string}>();
+  const [allowed,allow]=useState(false);
+  const [picked,pick]=useState<number[]|null>(null);
+  const [busy,setBusy]=useState(false);
   const [seasons,setSeasons]=useState<Season[]>([]);
   const [status,setStatus]=useState('Checking library…');
   const [reload,retry]=useState(0);
@@ -30,15 +36,20 @@ export function SeasonBrowser({id,onToggle,refreshKey}:Props){
     api(`catalog/${id}/seasons?inventory=1`,c.signal).then(data=>{
       if(c.signal.aborted)return;
       const list=rows(data.items).filter(s=>Number.isInteger(s.number)).map(s=>({
-        number:s.number,total:validId(s.episodeCount)&&s.episodeCount<=10000?s.episodeCount:null,
+        covered:s.coveredByYou===true,missing:validId(s.missingCount)?s.missingCount:undefined,number:s.number,total:validId(s.episodeCount)&&s.episodeCount<=10000?s.episodeCount:null,
         available:Array.isArray(s.available)?s.available.filter(validId):[],
       })).sort((a,b)=>Number(a.number===0)-Number(b.number===0)||a.number-b.number);
+      setSaved(data.savedSeries??undefined);
+      allow(data.canAddMissing===true);
       setSeasons(list);
       setStatus(list.length?'':'No seasons listed yet.');
     }).catch(()=>{if(!c.signal.aborted)setStatus('Could not load seasons.')});
     return ()=>c.abort();
   },[id,reload,refreshKey]);
   const regular=seasons.filter(s=>s.number>0);
+  const incomplete=regular.filter(s=>s.missing || (s.total!==null && s.available.length<s.total));
+  const gaps=incomplete.filter(s=>!s.covered);
+  const selection=gaps.map(s=>s.number).filter(n=>picked?.includes(n));
   const have=regular.reduce((n,s)=>n+s.available.length,0);
   const known=regular.length>0 && regular.every(s=>s.total!=null && s.available.length<=s.total) && regular.some(s=>Number(s.total)>0);
   const total=regular.reduce((n,s)=>n+(s.total||0),0);
@@ -47,6 +58,29 @@ export function SeasonBrowser({id,onToggle,refreshKey}:Props){
       <h2 className="font-display text-lg font-semibold">Episodes</h2>
       {regular.length>0 && <span className="text-sm text-primary">{known && have>0 && have<total && <strong className="block">{cardLabel.partial}</strong>}{have}{known?` of ${total}`:''} in library</span>}
     </div>
+    {!status && allowed && requestMissing && incomplete.length>0 && (gaps.length===0?
+      <p className="text-sm text-on-surface-variant pb-3">Missing episodes already requested. Check Requests for progress or a saved request waiting to start.</p>:
+      picked===null?<button type="button" className="rounded-xl bg-primary/10 text-primary font-semibold text-sm px-4 py-3 mb-3"
+        onClick={()=>pick(gaps.map(s=>s.number))}>Request missing episodes</button>:
+      <fieldset disabled={busy} className="text-sm pb-4 space-y-3">
+        <legend className="font-semibold pb-2">Request missing episodes</legend>
+        {saved && <p>Only the seasons you select will be used for your saved request.</p>}
+        <p className="text-on-surface-variant">Episodes already in your library are skipped. Upcoming episodes wait until they air.</p>
+        <div className="grid sm:grid-cols-2 max-h-52 overflow-y-auto">
+          {gaps.map(s=><label key={s.number} className="flex items-center gap-2 min-h-11">
+            <input type="checkbox" checked={selection.includes(s.number)}
+              onChange={e=>pick(e.target.checked?[...selection,s.number]:selection.filter(n=>n!==s.number))}/>
+            Season {s.number} · {s.missing??(Number(s.total)-s.available.length)} missing
+          </label>)}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" disabled={!selection.length||busy} className="rounded-xl bg-primary text-on-primary font-semibold px-4 py-3 disabled:opacity-50"
+            onClick={async()=>{setBusy(true);try{if(await requestMissing(id,selection,saved))pick(null)}finally{setBusy(false)}}}>
+            {busy?'Saving…':'Confirm request'}
+          </button>
+          <button type="button" className="px-3 py-3" onClick={()=>pick(null)}>Cancel</button>
+        </div>
+      </fieldset>)}
     {status && <p role="status" className="text-sm text-on-surface-variant">{status}
       {!status.includes('…') && <button type="button" className="ml-3 text-primary" onClick={()=>retry(n=>n+1)}>Retry</button>}</p>}
     {seasons.map(s=><SeasonPanel key={id+':'+s.number} id={id} season={s} onToggle={onToggle}/>)}
@@ -122,7 +156,7 @@ function SeasonPanel({id,season:s,onToggle}:Props & {season:Season}){
           <span className={`text-xs max-w-20 text-right ${ep.downloaded?'text-success':'text-on-surface-variant'}`}>{ep.quality}</span>
           {onToggle && ep.canMonitor && (ep.monitored || !ep.downloaded) && <button type="button"
             className="p-2 hover:text-primary" aria-label={`${ep.monitored?'Unmonitor':'Request'} S${season}E${ep.number}`}
-            onClick={()=>onToggle(ep)}>{ep.monitored?<Eye size={16}/>:<EyeOff size={16}/>}</button>}
+            onClick={()=>onToggle(ep)}>{ep.monitored?<Eye size={16}/>:<span className="text-xs font-semibold text-primary">Request</span>}</button>}
         </li>)}
       </ol>
     </div>}

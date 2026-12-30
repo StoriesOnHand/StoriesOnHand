@@ -2,6 +2,43 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.37",
+      "title": "Automatic downloads during setup",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "A personal TMDB connection can confirm regional streaming for released movies missing a home date.",
+        "New guided installs default to automatic downloads for new approved requests. Opt out during review. Earlier saved requests and existing download preferences are preserved."
+      ]
+    },
+    {
+      "version": "0.9.36",
+      "title": "A lighter layout across the app",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Rounded navigation, quieter settings, clearer queue and Wanted rows. Title pages hide empty technical fields and release panels."
+      ]
+    },
+    {
+      "version": "0.9.35",
+      "title": "Missing episodes and easier browsing",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Request missing episodes by season, open Calendar under Discover and use simpler filters in Requests and My Library."
+      ]
+    },
+    {
+      "version": "0.9.34",
+      "title": "Library-first subtitle scans",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Prioritize recent imports and matched library titles for automatic subtitle checks and link directly to OpenSubtitles key setup."
+      ]
+    },
+    {
       "version": "0.9.33",
       "title": "Full and forced subtitles",
       "date": "2026-12-30",

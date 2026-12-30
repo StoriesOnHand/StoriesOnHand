@@ -51,7 +51,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   }, [filtered]);
 
   return (
-    <div className="space-y-6">
+    <div className="calendar-page space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
@@ -73,6 +73,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button
               key={f.id}
               type="button"
+              aria-pressed={filter===f.id}
               onClick={() => setFilter(f.id)}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 filter === f.id
@@ -88,7 +89,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Month overview */}
-        <div className="lg:col-span-4 rounded-3xl p-5 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 space-y-4">
+        <div className="lg:col-span-4 rounded-2xl p-4 bg-surface-container/65 border border-outline-variant/35 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-display font-semibold text-base text-on-surface">
               <CalendarIcon className="w-4 h-4 text-primary" />
@@ -157,10 +158,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
         {/* Upcoming Agenda Feed */}
-        <div className="lg:col-span-8 space-y-5">
+        <div className="lg:col-span-8 min-w-0 space-y-5">
           {grouped.length === 0 ? (
             <div className="rounded-3xl p-12 text-center bg-surface-container/60 border border-outline-variant/30 text-sm text-on-surface-variant">
-              No releases found for this {selectedDay === null ? 'month' : 'day'} in the loaded titles.
+              No releases for this {selectedDay === null ? 'month' : 'day'}.
+              {selectedDay!==null&&<button className="block mx-auto mt-3 text-primary" onClick={()=>setSelectedDay(null)}>View the whole month</button>}
             </div>
           ) : (
             grouped.map(([dayLabel, dayEvents]) => (
@@ -180,7 +182,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   {dayEvents.map((ev) => (
                     <div
                       key={ev.id}
-                      className="rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 hover:border-primary/40 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      className="agenda-item"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <button
@@ -199,7 +201,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectMedia(ev.mediaId)}
-                              className="font-display font-semibold text-base text-on-surface hover:text-primary transition-colors"
+                              className="font-display text-left break-words font-semibold text-base text-on-surface hover:text-primary transition-colors"
                             >
                               {ev.title}
                             </button>
@@ -215,11 +217,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {ev.badgeText}
                             </span>
                           </div>
-                          <div className="text-xs text-on-surface-variant">{ev.metaText}</div>
+                          {ev.metaText!==ev.badgeText&&<div className="text-sm text-on-surface-variant">{ev.metaText}</div>}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         <span
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-mono ${
                             ev.statusTone === 'success'

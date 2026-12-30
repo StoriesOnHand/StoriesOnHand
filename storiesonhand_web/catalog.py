@@ -367,7 +367,7 @@ class Catalog:
             def fetch_details():
                 checked = time.time()
                 data = self.tmdb(f"{item['sourceKind']}/{item['providerId']}",
-                                 append_to_response='release_dates,content_ratings,alternative_titles,credits,videos,keywords')
+                                 append_to_response='release_dates,content_ratings,alternative_titles,credits,videos,keywords'+(',watch/providers' if item['kind']=='movie' and self.tmdb_key else ''))
                 return dict(data, _releaseCheckedAt=checked)
             row = self.cached(('details', item['ref']), fetch_details)
             from storiesonhand_core.catalog_tags import tmdb_fields
@@ -402,9 +402,10 @@ class Catalog:
                                 except ValueError:continue
                                 if premiere.year==int(original)-1:years.add(str(premiere.year))
                     item['releaseYears']=sorted(years)
-                from storiesonhand_core.movie_availability import regional_dates
+                from storiesonhand_core.movie_availability import regional_dates,record_streaming
                 item['regionalReleaseDates'] = regional_dates(row.get('release_dates', {}).get('results', []))
                 item['releaseDatesCheckedAt'] = row.get('_releaseCheckedAt', 0)
+                record_streaming(item['regionalReleaseDates'],row,item['providerId'],item['releaseDatesCheckedAt'])
                 american = next((country for country in row.get('release_dates', {}).get('results', []) if country.get('iso_3166_1') == 'US'), {})
                 ratings = [release.get('certification') for release in american.get('release_dates', []) if release.get('certification')]
                 from storiesonhand_core.content_policy import MOVIE

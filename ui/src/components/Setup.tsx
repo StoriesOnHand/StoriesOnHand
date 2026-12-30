@@ -10,9 +10,10 @@ const steps=[
  ['indexers','Choose sources','Enable the indexers you use. Check each connection before continuing.'],
  ['libraries','Choose library folders','Use a writable folder inside the container for each category you download.'],
  ['quality','Choose quality','Choose profiles for the formats and sizes you prefer. You can keep the defaults.'],
- ['review','Review your setup','You can change these settings anytime. Completing setup leaves your download setting unchanged.']
+ ['review','Review your setup','You can change these settings anytime. Review the release country and download settings before finishing.']
 ];
 export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:Row}){
+ const [automatic,setAutomatic]=useState(true);
  const [country,region]=useState('');
  const [categories,choose]=useState(()=>chosenShelves(preferences));
  const [step,set]=useState(-1), [msg,say]=useState(''),[busy,wait]=useState(false),[review,show]=useState<Row>();
@@ -37,7 +38,7 @@ export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:
     const current=await api('preferences');
     await api('preferences',undefined,{csrf,body:preferenceUpdate(current,{videoShelves})});
     if((await api('preferences')).videoShelves!==videoShelves)throw Error('Categories were not saved. Try again.');
-    await api('admin/setup/finish',undefined,{csrf,body:{confirm:true}});
+    await api('admin/setup/finish',undefined,{csrf,body:{confirm:true,...(review.automaticDefault?{automaticDownloads:automatic}:{})}});
     location.replace('/discover');return
    }
    await api('admin/setup/progress',undefined,{csrf,body:{step:n}});
@@ -50,8 +51,12 @@ export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:
  {step>=0&&<><progress className="w-full accent-sky-400" max={5} value={step+1}/>
  <h1 className="text-2xl font-bold">{step+1} / 5 · {title}</h1><p>{help}</p>
  {step===4&&<label>Movie home-release country<input aria-label="Release country" value={country} maxLength={2} placeholder="US or GB" onChange={e=>region(e.target.value.toUpperCase())}/><small>Use the country where you want a confirmed digital or physical release. This is separate from recommendations.</small></label>}
+ {step===4&&review?.automaticDefault&&<label className="block rounded-2xl p-4 glass-well">
+   <input type="checkbox" checked={automatic} disabled={busy} onChange={e=>setAutomatic(e.target.checked)}/> Automatically download new approved requests
+   <small>Movies wait for home release. Episodes wait until they air. Set up an indexer, download client and library folders first. Earlier saved requests stay on hold.</small>
+ </label>}
  {step===4&&<CategoryPicker selected={categories} change={choose} busy={busy}/>}
- {review&&<p>{review.connections.filter((r:Row)=>r.configured).length} services configured · {review.indexers} direct indexers enabled {review.catalog?"· Catalog active":review.legacy?"· Saved connector active":""} · {review.folders.length} folders · Downloads {review.downloadsEnabled?'enabled':'paused'}</p>}
+ {review&&<p>{review.connections.filter((r:Row)=>r.configured).length} services configured · {review.indexers} direct indexers enabled {review.catalog?"· Catalog active":review.legacy?"· Saved connector active":""} · {review.folders.length} folders · Downloads {(review.automaticDefault?automatic:review.downloadsEnabled)?'enabled':'paused'}</p>}
  <fieldset disabled={busy} className="actions">
  {step>0&&<button onClick={()=>move(step-1)}>Back</button>}
  <button className="primary" onClick={()=>move(step+1)}>{step===4?'Finish setup':'Continue'}</button></fieldset>

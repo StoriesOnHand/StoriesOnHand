@@ -5,12 +5,17 @@ export function createDemo() {
   let preferences:Row={};
   const titles=new Map<number,Row>();
   const requests=new Map<number,Row>();
+  const additions=new Map<number,Set<number>>();
   const organizer=new Map<number,Row>();
   const watches=new Map<number,boolean>();
   function apply(path:string,data:Row) {
     const [route,query]=path.split('?');
     const params=new URLSearchParams(query);
     if(route==='admin/library/organize')for(const item of data.items)organizer.set(item.id,item);
+    if(route.endsWith('/seasons') && data.canAddMissing){
+      const chosen=additions.get(Number(route.split('/')[1]));
+      return {...data,items:data.items.map((s:Row)=>({...s,coveredByYou:chosen?.has(s.number)}))};
+    }
     if(route==='preferences')return {...data,...preferences};
     function decorate(r:Row) {
       if(!r?.catalogId)return r;
@@ -77,6 +82,12 @@ export function createDemo() {
       return {ok:true};
     }
     const title=titles.get(body.catalogId);
+    if(path==='requests' && body.missingOnly){
+      const chosen=additions.get(body.catalogId)??new Set<number>();
+      for(const n of body.seasonSelection.seasons)chosen.add(n);
+      additions.set(body.catalogId,chosen);
+      return {ok:true,message:'Demo request saved for this visit. No downloads will start.'};
+    }
     if(path==='requests' && title && !title.inLibrary && !title.requestedByYou) {
       const id=10000+body.catalogId;
       requests.set(body.catalogId,{...title,id,seasonSelection:body.seasonSelection?{...body.seasonSelection,mode:'selected'}:null,importedHistory:true,state:'waiting',owner:'Demo Visitor',mine:true,

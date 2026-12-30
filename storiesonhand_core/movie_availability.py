@@ -67,14 +67,30 @@ def regional_dates(groups):
     return result
 
 
+def record_streaming(regions, row, provider_id, checked):
+    # The observation is evidence of availability, never an inferred premiere.
+    if type(row.get('id')) is not int or str(row['id'])!=str(provider_id) or row.get('status')!='Released':return
+    sources=row.get('watch/providers')
+    markets=sources.get('results') if isinstance(sources,dict) else None
+    if not isinstance(markets,dict) or not checked:return
+    observed=datetime.fromtimestamp(checked,timezone.utc).date().isoformat()
+    for country,market in markets.items():
+        if not re.fullmatch('[A-Z]{2}',country) or not isinstance(market,dict):continue
+        if any(type(p.get('provider_id')) is int and p['provider_id']>0
+               for key in ('flatrate','free','ads','rent') if isinstance(market.get(key),list)
+               for p in market[key] if isinstance(p,dict)):
+            if not regions.get(country,{}).get('home'):
+                regions.setdefault(country,{})['streamingConfirmedOn']=observed
+
+
 def release_country(item, settings):
     country=settings['country']
     dates=item.get('regionalReleaseDates')
     if settings['window']=='home' and settings.get('fallbackCountry') and isinstance(dates,dict):
         local=dates.get(country)
-        if local is None or isinstance(local,dict) and not local.get('home'):
+        if local is None or isinstance(local,dict) and not (local.get('home') or local.get('streamingConfirmedOn')):
             other=settings['fallbackCountry']
-            if isinstance(dates.get(other),dict) and dates[other].get('home'):
+            if isinstance(dates.get(other),dict) and (dates[other].get('home') or dates[other].get('streamingConfirmedOn')):
                 return other
     return country
 
@@ -87,6 +103,7 @@ def waiting(item, settings, today=None):
     regions = item.get('regionalReleaseDates')
     dates = regions.get(country) if isinstance(regions,dict) else None
     day = dates.get(window) if isinstance(dates,dict) else None
+    if window=='home' and isinstance(dates,dict) and not day:day=dates.get('streamingConfirmedOn')
     label = 'theatrical or home' if window == 'cinema' else 'digital or physical'
     try:
         released = date.fromisoformat(day)
@@ -114,6 +131,9 @@ def card_timing(item, settings, today=None):
         return {'message': hold}
     country = release_country(item, settings)
     try:
+        market=item['regionalReleaseDates'][country]
+        if not market.get('home') and market.get('streamingConfirmedOn'):
+            return {'message':f"{country} streaming confirmed on {market['streamingConfirmedOn']}"}
         home = date.fromisoformat(item['regionalReleaseDates'][country]['home'])
     except (KeyError, TypeError, ValueError):
         return {}

@@ -31,6 +31,7 @@ import { KIND_LABELS, KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface DiscoverViewProps {
+  categories?: React.ReactNode;
   charts?:Record<string,MediaItem[]>;
   local?:boolean;
   media: MediaItem[];
@@ -50,7 +51,7 @@ interface DiscoverViewProps {
 }
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
-  media,charts={},local=false,
+  categories,media,charts={},local=false,
   releases,
   transfers,
   requests,
@@ -178,8 +179,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   return (
     <div className="space-y-8">
+      <nav aria-label="Discovery categories" className="discover-tools">
+        {categories}
+        <button className="calendar-shortcut" onClick={()=>onNavigate('calendar')} aria-label="Release calendar"><CalendarIcon size={16}/>Calendar</button>
       <details className="discovery-filter">
-        <summary>Filters {filtering&&'· '+results.length+' matching titles'}</summary>
+        <summary>Filters{filtering&&' ('+results.length+')'}</summary>
         <div>
           <label>Release year<select value={year} onChange={e=>setYear(Number(e.target.value))}>
             <option value={0}>Any year</option>{[now,now-1,now-4,now-9].map(n=><option key={n} value={n}>{n===now?'This year':n+' – '+now}</option>)}
@@ -198,11 +202,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
         <small>Filters apply to loaded titles. Browse categories to explore a wider selection.</small>
       </details>
+      </nav>
       {filtering&&!results.length&&<p>No matches in these rows. <button className="underline" onClick={clear}>Clear filters</button></p>}
       {/* Full-Width Rotating Cinematic Hero Carousel */}
       {spotlight && (
         <section
-          className="group/hero relative rounded-3xl overflow-hidden glass-hero bg-[#090D11] min-h-[380px] sm:min-h-[430px] lg:min-h-[470px] flex items-end"
+          className="spotlight-panel group/hero relative rounded-3xl overflow-hidden glass-hero bg-[#090D11] min-h-[380px] sm:min-h-[430px] lg:min-h-[470px] flex items-end"
           onMouseEnter={() => setHeroPaused(true)}
           onMouseLeave={() => setHeroPaused(false)}
           onFocus={() => setHeroPaused(true)}
@@ -269,7 +274,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           {/* Hero Content Overlay */}
           <div className="relative z-10 w-full p-5 pt-16 sm:p-8 lg:p-11 flex flex-col gap-5">
             <div className="max-w-2xl space-y-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="spotlight-info flex flex-wrap items-center gap-2 text-xs">
                 <span className="px-2.5 py-1 rounded-lg bg-primary/20 border border-primary/40 text-primary font-medium inline-flex items-center gap-1.5 backdrop-blur-md">
                   <Sparkles className="w-3.5 h-3.5" />
                   Featured
@@ -295,7 +300,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 {spotlight.synopsis}
               </p>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-on-surface-variant">
+              <div className="hidden sm:flex flex-wrap items-center gap-2 text-sm text-on-surface-variant">
                 {spotlight.genres.map((g) => (
                   <span
                     key={g}
@@ -330,7 +335,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="spotlight-actions flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => onSelectMedia(spotlight.id)}
@@ -341,6 +346,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={spotlight.watchlisted}
+                    aria-label={spotlight.watchlisted?'Remove from Watchlist':'Add to Watchlist'}
                     onClick={() => onToggleWatchlist(spotlight.id)}
                     className={`px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center gap-2 backdrop-blur-md transition-all ${
                       spotlight.watchlisted
@@ -351,7 +358,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <Bookmark
                       className={`w-4 h-4 ${spotlight.watchlisted ? 'fill-primary' : ''}`}
                     />
-                    {spotlight.watchlisted ? 'In Watchlist' : 'Watchlist'}
+                    <span className="hidden sm:inline">{spotlight.watchlisted ? 'In Watchlist' : 'Watchlist'}</span>
                   </button>
                   {spotlight.canRequest ? (
                     <button
@@ -398,23 +405,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </section>
       )}
 
-      {(filtering?[{title:'Filtered titles',items:results}]:[
-        {title:local?'Popular now':'Trending Now',items:local&&top.length?[]:trends},
-        {title:local?'This year':'Recent premieres',items:recent},
-        {title:top.length===50?'Top 50':'Popular picks',items:top,ranked:true}
-      ]).map(row=>row.items.length>0&&<PosterRail key={row.title} title={row.title} ranked={'ranked' in row&&!!row.ranked}>
-        {row.items.map((item,index)=><div key={item.id}>
-          {'ranked' in row&&row.ranked&&<b aria-label={'Rank '+(index+1)}>{index+1}</b>}
-          <MediaShelfCard item={item} onSelect={()=>onSelectMedia(item.id)} onToggleWatchlist={()=>onToggleWatchlist(item.id)} onRequest={()=>onRequestMedia(item.id)}/>
-        </div>)}
-      </PosterRail>)}
-      {/* Horizontal Airing & Dropping This Week Strip with Hovering Scroll Arrows */}
-      {airingThisWeek.length > 0 && (
+      {/* Horizontal This week Strip with Hovering Scroll Arrows */}
+      {!filtering && airingThisWeek.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-display text-lg font-semibold text-on-surface flex items-center gap-2">
               <CalendarIcon className="w-4 h-4 text-primary" />
-              Airing & Dropping This Week
+              This week
             </h2>
             <button
               type="button"
@@ -515,6 +512,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </section>
       )}
 
+      {(filtering?[{title:'Filtered titles',items:results}]:[
+        {title:local?'Popular now':'Trending Now',items:local&&top.length?[]:trends},
+        {title:local?'This year':'Recent premieres',items:recent},
+        {title:top.length===50?'Top 50':'Popular picks',items:top,ranked:true}
+      ]).map(row=>row.items.length>0&&<PosterRail key={row.title} title={row.title} ranked={'ranked' in row&&!!row.ranked}>
+        {row.items.map((item,index)=><div key={item.id}>
+          {'ranked' in row&&row.ranked&&<b aria-label={'Rank '+(index+1)}>{index+1}</b>}
+          <MediaShelfCard item={item} onSelect={()=>onSelectMedia(item.id)} onToggleWatchlist={()=>onToggleWatchlist(item.id)} onRequest={()=>onRequestMedia(item.id)}/>
+        </div>)}
+      </PosterRail>)}
       {/* Media Shelf */}
       {!filtering&&more.length > 0 && (
         <section className="space-y-4">

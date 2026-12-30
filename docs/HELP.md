@@ -44,13 +44,15 @@ Check the selection in **Requests**. This does not change another member’s cho
 
 In **Requests**, select **Show episodes** below a series. You can also open its details or expand the row in Library list view. Select a season to show its episodes. Select it again to collapse it. You can leave several seasons open together.
 
+For a partially available show, choose **Request missing episodes** and leave the seasons you want checked. Select **Confirm request**. This adds to your own request, skips existing files and leaves specials out. Upcoming episodes wait for their air dates. If the missing episodes are already requested, check **Requests** for a saved request that needs **Start request**.
+
 The series total counts regular episodes. **Specials** have their own section. Episode numbers and file status remain visible when a season has a saved episode count but title information is unavailable. Use **Retry** to reload the details.
 
 Check which seasons and episodes are included before confirming. A season can contain both imported and unaired episodes. Review each episode separately before retrying a series. For a movie collection, check each movie’s availability and home release date.
 
 ## Release calendar
 
-Open **Release calendar** to check upcoming dates. A movie’s theater premiere can precede its home release by months. Automatic searches wait for a confirmed digital or physical release in the configured region. TV and anime use individual air dates.
+Open **Calendar** from Discover or **Release calendar** just below Discover to check upcoming dates. A movie’s theater premiere can precede its home release by months. Automatic searches wait for a confirmed digital or physical release in the configured region. With a personal TMDB connection, an active streaming or rental listing for the same released movie in that region can fill a missing date. A future home date still takes priority. TV and anime use individual air dates.
 
 A missing date is a reason to wait. Repeated searches cannot supply a confirmed date.
 
@@ -107,7 +109,7 @@ Use **Refresh** to check progress. This view cannot start a search or retry a do
 
 ## Find a setting
 
-Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
+Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. Under **General**, search the category list and check the shortcuts you want on Discover. The count shows how many you have selected. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
 
 Open **Settings → System** and choose a task. Use the task selector to switch or **System overview** to return.
 
@@ -191,6 +193,10 @@ Check the audio language and edition in the release details. A subtitle track do
 
 ## Subtitles
 
+In **Settings → Connections → OpenSubtitles**, enter your API consumer key, test the connection and choose **Verify & save**. The test checks access without downloading subtitles. An account password is not an API key.
+
+Automatic scans check recent imports first, then matched library titles. Each scan verifies the file and its permissions again before scheduling work.
+
 Choose **Full dialogue**, **Forced only** or **Full and forced** for the server or a specific title. For English, separate files use `.en.srt` and `.en.forced.srt`. Forced tracks translate selected scenes and may be absent. OpenSubtitles is required for online forced-track searches. Full dialogue and forced tracks are checked independently.
 
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
@@ -203,7 +209,7 @@ Compare the season and episode in Requests with the release listing. Specials an
 
 ## Automatic requests, monitoring and upgrades
 
-Open **Settings → System → Downloads** and check **Download processing**. On first activation, read the confirmation for future requests. Previously saved requests may require **Start request**. Resuming a paused worker can resume eligible jobs.
+New guided installations default to automatic downloads for new approved requests when you finish setup. Uncheck the option during review to start paused. Existing installations keep their choice. Open **Settings → System → Downloads** and check **Download processing**. On first activation, read the confirmation for future requests. Previously saved requests may require **Start request**. Resuming a paused worker can resume eligible jobs.
 
 Under **Retry cooldown**, set **Minutes between attempts** from 1 to 10,080. For example, 360 means six hours. The cooldown survives restarts. It cannot override a release date.
 

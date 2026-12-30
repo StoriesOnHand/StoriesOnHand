@@ -185,7 +185,7 @@ def create_demo():
         def available(n):
             if identity==101:return [1,2,3] if n==1 else []
             return list(range(1,11)) if found['inLibrary'] else []
-        return jsonify(items=[{'number':n,'available':available(n),'name':f'Season {n}','episodeCount':10,'availableEpisodes':len(available(n)),'airDate':f'202{n}-01-01','requested':False} for n in (1,2,3)],ongoing=True,requestId=None,selection=None)
+        return jsonify(canAddMissing=True,items=[{'number':n,'available':available(n),'name':f'Season {n}','episodeCount':10,'availableEpisodes':len(available(n)),'airDate':f'202{n}-01-01','requested':False} for n in (1,2,3)],ongoing=True,requestId=None,selection=None)
 
     @app.get('/api/catalog/<int:identity>/episodes')
     def episodes(identity):

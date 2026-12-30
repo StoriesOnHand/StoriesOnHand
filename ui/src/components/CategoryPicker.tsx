@@ -22,7 +22,7 @@ export function CategoryPicker({selected,change,busy}:Props){
       const visible=Object.keys(items).filter(k=>matches.includes(k));
       return visible.length>0 && <div key={group}>
         <h3 className="text-xs font-semibold text-primary mb-2">{group}</h3>
-        <div className="grid gap-x-2 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))]">
+        <div className="category-options grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))]">
           {visible.map(k=><label key={k} className="flex items-center gap-2 text-sm min-h-10 cursor-pointer">
             <input type="checkbox" checked={selected.includes(k)} className="size-4 shrink-0 accent-sky-400"
               onChange={e=>change(e.target.checked?[...selected,k]:selected.filter(v=>v!==k))}/>{items[k]}

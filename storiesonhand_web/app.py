@@ -49,7 +49,7 @@ from .migration import HistoryMigration
 from storiesonhand_core.history import imported_summary
 from storiesonhand_core.reading_history import summary as reading_history_summary
 from storiesonhand_core import chapter_scope
-from storiesonhand_core.seasons import SeasonRequests,includes as season_included
+from storiesonhand_core.seasons import SeasonRequests,whole_season,includes as season_included
 from storiesonhand_core.community import Community,SCHEMA as COMMUNITY_SCHEMA,ISSUE_TYPES
 from .readers import public_readers,reading_targets
 from . import book_reader, comic_reader, opds, pdf_reader
@@ -1358,15 +1358,21 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             item=catalogs.details(item)
             if not filter_content([item]):raise PermissionError()
             remember([item])
-        own=db().execute("SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(account().id,identity)).fetchone()
+        own=db().execute("SELECT id,created_at FROM request WHERE owner_id=? AND catalog_id=? AND variant='standard' AND edition='any'",(account().id,identity)).fetchone()
         scopes=SeasonRequests(db());own_scope=scopes.get(own[0]) if own else None
+        saved=None
+        if own and own_scope is None and not db().execute('SELECT 1 FROM job_subscription WHERE request_id=? LIMIT 1',(own[0],)).fetchone():
+            from storiesonhand_core.request_policy import allowed
+            if allowed(db(),own[0]):saved={'id':own[0],'createdAt':own[1]}
         requested=[scopes.get(r[0]) for r in db().execute('SELECT id FROM request WHERE catalog_id=?',(identity,))]
         rows=[]
         units=Availability(config,db(),inventory).video_units(item,identity)
         listings=item.get('seasonList',[])
+        groups=None
         if item.get('provider')=='cinemeta':
             from .keyless import browse_seasons
-            numbers=set(browse_seasons(catalogs,item['providerId']))
+            groups=browse_seasons(catalogs,item['providerId'])
+            numbers=set(groups)
             numbers.update(int(k[1:].split('e')[0]) for k in units if re.fullmatch(r's[0-9]{2,4}e[0-9]+',k))
             listings=[dict(number=n,episodeCount=None) for n in sorted(numbers) if n<=1000]
         for season in listings:
@@ -1374,7 +1380,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             available={key for key in units if key.startswith(f's{n:02}e')}
             numbers=sorted(int(k.split('e')[1]) for k in available if re.fullmatch(r's[0-9]+e[0-9]+',k))
             rows.append(dict(season,available=numbers,availableEpisodes=len(available),requested=any(season_included(scope,n) for scope in requested),requestedByYou=bool(own and season_included(own_scope,n))))
-        return jsonify(items=rows,selection=own_scope,requestId=own[0] if own else None,ongoing=item.get('status') not in ('Ended','Canceled'))
+            if groups is not None:rows[-1]['missingCount']=len(set(groups.get(n,{})).difference(numbers))
+            excluded=set((own_scope or {}).get('excludedEpisodes',{}).get(str(n),[]))
+            rows[-1]['coveredByYou']=bool(own and not saved and whole_season(own_scope,n) and not excluded.difference(numbers))
+        return jsonify(items=rows,savedSeries=saved,canAddMissing=item.get('provider') in ('tmdb','cinemeta') and bool(account().can_request or account().is_admin),selection=own_scope,requestId=own[0] if own else None,ongoing=item.get('status') not in ('Ended','Canceled'))
 
     @app.post('/api/catalog/<int:identity>/episodes/unmonitor')
     @authenticated
@@ -1609,6 +1618,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if body['chapterSelection'] is None or binding.get('source') not in config.get('native_reading_sources',[]):
                 raise ValueError('Choose a chapter range from an enabled built-in reading source.')
         selection=body.get('seasonSelection');policy=None
+        missing=body.get('missingOnly',False)
+        if type(missing) is not bool or missing and (not selection or variant!='standard' or edition!='any' or metadata.get('provider') not in ('tmdb','cinemeta')):
+            raise ValueError('Choose listed seasons of a show to request missing episodes.')
         if selection is not None:
             try:metadata=catalogs.details(metadata)
             except CatalogUnavailable:raise ValueError('Season information is unavailable. Try again before requesting.') from None
@@ -1617,12 +1629,23 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             try:policy=SeasonRequests.validate(selection,metadata,episode_page=lambda season,page:VideoTools(catalogs).episodes(metadata,season,page))
             except CatalogUnavailable:raise ValueError('The episode list is unavailable. Open this season again before requesting.') from None
         with engine.lock:
+            if missing:
+                if set(selection)!={'seasons'} or any(n<1 for n in policy['seasons']):
+                    raise ValueError('Choose regular seasons only.')
+                units=Availability(config,db(),inventory).video_units(metadata,identity)
+                excluded={}
+                for key in units:
+                    match=re.fullmatch(r's([0-9]+)e([0-9]+)',key)
+                    if match and int(match[1]) in policy['seasons']:
+                        excluded.setdefault(str(int(match[1])),[]).append(int(match[2]))
+                if excluded:policy['excludedEpisodes']={k:sorted(set(v)) for k,v in excluded.items()}
             if body.get('options'):
                 live=db().execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(account().id,)).fetchone()
                 if not live or not live[0] or live[1] or live[2] is not None:raise PermissionError('Only administrators can override request profiles or destinations.')
             previous=db().execute('SELECT id FROM request WHERE owner_id=? AND catalog_id=? AND variant=? AND edition=?',(account().id,identity,variant,edition)).fetchone()
             request_id = g.library.request(account(),identity,variant=variant,edition=edition,video_options=body.get('options'),
-                                           chapter_selection=body.get('chapterSelection'),season_policy=policy)
+                                           chapter_selection=body.get('chapterSelection'),season_policy=policy,
+                                           saved_series=body.get('savedSeries') if missing else None)
             if previous is None:engine.remember_start_mode(db(),request_id,manual)
             with db():
                 db().execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (request_id,))

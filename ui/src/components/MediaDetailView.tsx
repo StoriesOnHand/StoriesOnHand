@@ -126,20 +126,13 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
             </div>
 
             {activity && <RequestActivity req={activity} stale={stale}/>}
-            {/* Technical Specs Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <SpecCard label="Profile" value={item.qualityProfile} />
-              <SpecCard label="Codec / Audio" value={item.formatCodec} />
-              <SpecCard label="Footprint" value={item.fileSize} />
-              <SpecCard
-                label="Progress"
-                value={
-                  item.unitsTotal !== undefined
-                    ? `${item.unitsHave ?? 0}/${item.unitsTotal} ${item.unitLabel ?? 'Ep'}`
-                    : (item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])
-                }
-              />
-            </div>
+            {(item.qualityProfile || item.formatCodec || item.fileSize || item.unitsTotal!==undefined) &&
+              <div className="flex flex-wrap gap-x-6 gap-y-3">
+                {item.qualityProfile && <SpecCard label="Profile" value={item.qualityProfile} />}
+                {item.formatCodec && <SpecCard label="Codec / Audio" value={item.formatCodec} />}
+                {item.fileSize && <SpecCard label="File size" value={item.fileSize} />}
+                {item.unitsTotal!==undefined && <SpecCard label="Progress" value={`${item.unitsHave??0} of ${item.unitsTotal} ${item.unitLabel??'episodes'}`} />}
+              </div>}
 
             {/* Actions */}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -184,27 +177,8 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
 
       {item.kind !== 'movie' && <SeasonBrowser id={item.id} refreshKey={item} onToggle={ep=>onToggleEpisodeMonitor(item.id,ep)} />}
 
-      {/* Matching Releases */}
-      <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-on-surface">
-              Indexed Releases
-            </h2>
-            <p className="text-xs text-on-surface-variant">
-              Release choices for active requests
-            </p>
-          </div>
-          <span className="text-xs font-mono text-on-surface-variant">
-            {matchingReleases.length} available
-          </span>
-        </div>
-
-        {matchingReleases.length === 0 ? (
-          <div className="text-xs text-on-surface-variant py-6 text-center">
-            No release choices available for this account and title.
-          </div>
-        ) : (
+      {matchingReleases.length>0 && <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
+        <h2 className="font-display text-lg font-semibold">Indexed Releases · {matchingReleases.length}</h2>
           <div className="space-y-2.5">
             {matchingReleases.map((rel) => (
               <div
@@ -258,14 +232,13 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
               </div>
             ))}
           </div>
-        )}
-      </section>
+      </section>}
     </div>
   );
 };
 
 const SpecCard: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="rounded-xl px-3 py-2.5 glass-well">
+  <div className="min-w-0">
     <div className="text-[10px] font-mono uppercase tracking-wider text-on-surface-variant">
       {label}
     </div>

@@ -1,4 +1,5 @@
 """Native subtitle queue: verified video identities, bounded work, no overwrites."""
+from collections import deque
 from contextlib import closing, contextmanager
 from pathlib import Path
 import hashlib
@@ -77,7 +78,7 @@ def video_parent(root,relative):
 class Subtitles:
     def __init__(self,engine):
         self.engine=engine;self.providers=SubtitleProviders(engine.config);self.stop=threading.Event();self.wake=threading.Event();self.lock=threading.Lock();self.thread=None;self.start_lock=threading.Lock()
-        self.cursor=0;self.offsets={};self.next_scan=0
+        self.scan_queue=deque();self.offsets={};self.next_scan=0
         with closing(engine.connection()) as db,db:
             db.executescript(SCHEMA)
 
@@ -610,6 +611,24 @@ class Subtitles:
             yield True
         finally:os.close(fd)
 
+    def library_titles(self,db):
+        # Inventory reload replaces the index atomically. Snapshot just the IDs,
+        # then recheck permissions, paths and availability in scan() at use time.
+        index=getattr(self.engine.inventory,'index',None)
+        recent=db.execute("""SELECT catalog_id FROM acquisition_job
+            WHERE imported IS NOT NULL AND state='available'
+            GROUP BY catalog_id ORDER BY max(updated) DESC,catalog_id""")
+        imported=[r[0] for r in recent]
+        titles={r[0]:r[1] for r in db.execute("""SELECT id,json_extract(metadata,'$.ref')
+            FROM catalog WHERE kind IN ('movie','tv','anime') AND json_valid(metadata) ORDER BY id""")}
+        for identity in imported:
+            if identity in titles:
+                yield identity
+                del titles[identity]
+        for identity,ref in titles.items():
+            if not isinstance(index,dict) or ref in index:
+                yield identity
+
     def tick(self):
         if not self.lock.acquire(blocking=False):return
         try:
@@ -623,16 +642,22 @@ class Subtitles:
                     if settings['enabled'] and time.time()>=self.next_scan:
                         self.next_scan=time.time()+60
                         actor=db.execute('SELECT id FROM gather_user WHERE is_admin=1 AND disabled=0 AND merged_into IS NULL ORDER BY id LIMIT 1').fetchone()
-                        rows=db.execute("SELECT id FROM catalog WHERE id>? AND kind IN ('movie','tv','anime') ORDER BY id LIMIT 5",(self.cursor,)).fetchall()
-                        for catalog in rows:
-                            if actor:
+                        if actor:
+                            if not self.scan_queue:
+                                self.scan_queue.extend(self.library_titles(db))
+                            for _ in range(min(5,len(self.scan_queue))):
+                                identity=self.scan_queue[0]
+                                if db.execute("SELECT count(*) FROM subtitle_job WHERE state IN ('queued','searching','downloading')").fetchone()[0]>=500:
+                                    break
                                 try:
-                                    result=self.scan(db,Principal(actor[0],is_admin=True),catalog[0],offset=self.offsets.get(catalog[0],0),automatic=True)
+                                    result=self.scan(db,Principal(actor[0],is_admin=True),identity,offset=self.offsets.get(identity,0),automatic=True)
                                     if result['hasMore']:
-                                        self.offsets[catalog[0]]=result['nextOffset'];self.cursor=catalog[0]-1;break
+                                        self.offsets[identity]=result['nextOffset']
+                                        break
                                 except (ValueError,ServiceError,PermissionError):pass
-                            self.offsets.pop(catalog[0],None);self.cursor=catalog[0]
-                        if not rows:self.cursor=0;self.next_scan=time.time()+1800
+                                self.offsets.pop(identity,None)
+                                self.scan_queue.popleft()
+                            if not self.scan_queue and getattr(self.engine.inventory,'index',None):self.next_scan=time.time()+1800
                     row=db.execute("SELECT * FROM subtitle_job WHERE (state='missing' OR (state IN ('queued','failed','searching','downloading') AND attempts<6)) AND due<=? ORDER BY due LIMIT 1",(time.time(),)).fetchone()
                     if row:self.process(db,row)
         finally:self.lock.release()

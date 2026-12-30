@@ -14,6 +14,10 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 ## Try the new settings
 
+Guided setup defaults to automatic downloads for new approved requests after setup. You can opt out on the review screen. Existing settings and earlier saved requests are preserved.
+
+[Personalize Discover](https://demo.storiesonhand.com/settings?tab=general) or [explore Wanted](https://demo.storiesonhand.com/wanted). The demo uses fictional requests and files.
+
 [Open the demo](https://demo.storiesonhand.com/settings?tab=system) · [Settings guide](https://storiesonhand.com/help#find-a-setting) · [Indexer help](https://storiesonhand.com/help#indexers)
 
 Open **Help** in Settings or **Sign-in help** on the login page for the bundled guide. Switch between Simple and Pro with the top toggle. In Pro, search Settings for **seeding**, **subtitles** or **duplicates** to jump straight to the controls. The demo uses fictional data.
@@ -26,7 +30,7 @@ Open **Help** in Settings or **Sign-in help** on the login page for the bundled 
 
 **Review an unmatched file** in [Library tools](https://demo.storiesonhand.com/settings?tab=system&panel=library-tools). Preview a folder, match a video to a Wanted item and try a filename preset for that copy. The public demo uses a fictional file.
 
-Choose full dialogue, forced tracks, or both per server or title. The subtitle queue can restore skipped matches for a single provider and keep the other exclusions.
+Automatic subtitle scans check recent imports first, then matched library titles. Choose full dialogue, forced tracks, or both per server or title. The subtitle queue can restore skipped matches for a single provider and keep the other exclusions.
 
 **Release rules** shows the last check and result for each monitored indexer feed.
 
@@ -41,7 +45,7 @@ Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simu
 | Browse | Choose | Track |
 | :--- | :--- | :--- |
 | ![Mobile Discover](storiesonhand_web/site/mobile.jpg) | ![Admin destination and quality options](storiesonhand_web/site/options.jpg) | ![Mobile request queue](storiesonhand_web/site/requests.jpg) |
-| Explore regional shelves or check the release calendar. | Keep automatic routing, choose HD or 4K, or pick a release as an admin. | Find a waiting episode, check a transfer or retry an import. |
+| Find Calendar under Discover and request missing episodes by season. | Keep automatic routing, choose HD or 4K, or pick a release as an admin. | Find a waiting episode, check a transfer or retry an import. |
 
 *Screenshots show the React app with sample data.*
 

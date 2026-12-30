@@ -169,7 +169,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
             No {activeTab === 'missing' ? 'missing items' : 'cutoff upgrades'} in this filter.
           </div>
         ) : (
-          <div className="divide-y divide-white/[0.06]">
+          <div className="wanted-rows">
             {visible.map((item) => {
               const checked = !!selectedIds[item.id];
               const scorePct =

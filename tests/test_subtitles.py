@@ -402,6 +402,45 @@ class SubtitleWorkTests(unittest.TestCase):
         with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',return_value=([self.candidate],False)),patch.object(self.work.providers,'download',side_effect=download):self.work.tick()
         self.assertEqual(downloads,['fictional']);self.assertTrue(self.path.with_suffix('.en.srt').exists())
 
+    def test_scanner_prioritizes_imports_and_ignores_discovery_only(self):
+        def add(n):
+            item=dict(self.item,ref='tmdb:movie:'+str(n),providerId=str(n),title='Film '+str(n))
+            return self.lib.catalog(kind='movie',provider='tmdb',provider_id=str(n),title=item['title'],metadata=item)
+        for n in range(300,317):add(n)
+        recent=add(318)
+        self.inventory.index={self.item['ref']:[{}]}
+        with self.db:
+            self.db.execute("""INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,imported,updated)
+                VALUES(?, 'title','{}','available','{}','now')""",(recent,))
+        self.assertEqual(list(self.work.library_titles(self.db)),[recent,self.identity])
+        self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,hearing='any'))
+        with patch.object(self.work,'scan',return_value={'hasMore':False}) as scan:
+            self.work.tick()
+            self.assertEqual([c.args[2] for c in scan.call_args_list],[recent,self.identity])
+
+    def test_both_english_files_published_separately(self):
+        self.config.setdefault('services',{})['opensubtitles']={'api_key':'fixture'}
+        self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='any'))
+        self.work.scan(self.db,self.admin,self.identity)
+        jobs=self.db.execute('SELECT * FROM subtitle_job').fetchall()
+        self.assertEqual(len(jobs),2)
+        selected=[]
+        def provider(method,url,**kwargs):
+            if url.endswith('/subtitles'):
+                selected.append(kwargs['params']['foreign_parts_only'])
+                return json.dumps({'data':[{'attributes':dict(language=language,foreign_parts_only=forced,
+                    release=self.path.stem,feature_details=dict(imdb_id=42),files=[dict(file_id=key)])}
+                    for key,language,forced in [(1,'fr',False),(2,'en',True),(3,'en',False)]]}).encode()
+            if url.endswith('/download'):
+                return json.dumps({'link':'https://dl.opensubtitles.com/'+str(kwargs['body']['file_id'])}).encode()
+            return SRT.replace(b'fictional',('fixture-'+url.rsplit('/',1)[-1]).encode())
+        with patch.object(self.work,'embedded',return_value=[]),patch('storiesonhand_web.subtitle_providers.remote',side_effect=provider):
+            for job in jobs:self.work.process(self.db,job)
+        self.assertCountEqual(selected,['only','exclude'])
+        self.assertIn(b'fixture-3',self.path.with_suffix('.en.srt').read_bytes())
+        self.assertIn(b'fixture-2',self.path.with_suffix('.en.forced.srt').read_bytes())
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['existing'],2)
+
     def test_automatic_scan_advances_past_first_twenty_files(self):
         paths=[]
         for index in range(23):
