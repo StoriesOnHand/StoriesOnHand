@@ -1,3 +1,4 @@
+import {OrganizeVideo} from './OrganizeVideo';
 import {VideoRepair} from './VideoRepair';
 import {useState} from 'react';
 import {api} from '../api';
@@ -44,6 +45,8 @@ export function LibraryTools({csrf,busy,lock}:{csrf:string;busy:boolean;lock:(v:
   return run(async()=>say((await send(route,body)).message))
  }
  return <div className="space-y-4 min-w-0 [overflow-wrap:anywhere]">
+  <OrganizeVideo csrf={csrf}/>
+  <hr/>
   <VideoRepair csrf={csrf}/>
   <hr/>
   <h3>Duplicate titles & editions</h3>

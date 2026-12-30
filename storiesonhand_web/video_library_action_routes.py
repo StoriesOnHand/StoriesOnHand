@@ -142,6 +142,30 @@ def register(app,engine,db,account,administrator,catalog_item):
         row,_=recycle_bin()._batch(account(),identity)
         return jsonify(**work.queue(account(),row['catalog_id'],'recycle-'+operation,dict(body,id=identity))),202
 
+    @routes.get('/api/admin/library/organize')
+    @administrator
+    def organize_titles():
+        from storiesonhand_core.profiles import scan_only_folder
+        query=request.args.get('q','').strip()[:150].replace('’',"'")
+        if not query:
+            return jsonify(items=[],folders=[],more=False)
+        rows=db().execute('''SELECT id,title,kind,provider,provider_id FROM catalog
+            WHERE kind IN ('movie','tv','anime') AND instr(lower(replace(title,'’',char(39))),lower(?))>0
+            ORDER BY title COLLATE NOCASE,id LIMIT 51''',(query,)).fetchall()
+        items=[]
+        for row in rows:
+            try:
+                item=catalog_item(row['id'])
+            except PermissionError:
+                continue
+            items.append(dict(id=row['id'],title=row['title'],kind=row['kind'],year=item.get('year'),
+                              provider=row['provider'],providerId=row['provider_id']))
+            if len(items)>20:
+                break
+        folders=[dict(f) for f in db().execute("SELECT id,name,kind,path FROM library_folder WHERE kind IN ('movie','tv','anime') ORDER BY name,id")
+                 if not scan_only_folder(db(),f['id'])]
+        return jsonify(items=items[:20],folders=folders,more=len(items)>20 or len(rows)==51)
+
     @routes.post('/api/admin/catalog/<int:identity>/organize-preview')
     @administrator
     def preview(identity):

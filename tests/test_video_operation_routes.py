@@ -43,6 +43,18 @@ class VideoOperationRouteTests(unittest.TestCase):
    time.sleep(.01)
   self.fail('A small fictional background task did not finish.')
 
+ def test_organizer_search_admin_only_and_no_writes(self):
+  url='/api/admin/library/organize?q=fictional'
+  self.assertEqual(self.get(self.member,url).status_code,403)
+  with self.db:
+   self.db.execute("INSERT INTO library_folder(id,name,kind,path) VALUES(4001,'Archive','movie','/library/archive')")
+   self.db.execute("INSERT INTO library_scan_only VALUES(4001)")
+  data=self.get(1,url).json
+  self.assertEqual([i['id'] for i in data['items']],[self.catalog])
+  self.assertNotIn(4001,[i['id'] for i in data['folders']])
+  self.assertEqual(self.get(1,url+'%25').json['items'],[])
+  self.assertEqual(self.db.execute('SELECT count(*) FROM video_operation').fetchone()[0],0)
+
  def test_hashing_work_does_not_block_web_requests_and_status_is_actor_scoped(self):
   def slow(*args):self.gate.wait(3);return {'planId':'1'*32,'title':'Fictional Adventure','files':[],'canApply':False}
   with patch('storiesonhand_web.video_library_action_routes.VideoLibraryActions') as actions:

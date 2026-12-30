@@ -5,10 +5,12 @@ export function createDemo() {
   let preferences:Row={};
   const titles=new Map<number,Row>();
   const requests=new Map<number,Row>();
+  const organizer=new Map<number,Row>();
   const watches=new Map<number,boolean>();
   function apply(path:string,data:Row) {
     const [route,query]=path.split('?');
     const params=new URLSearchParams(query);
+    if(route==='admin/library/organize')for(const item of data.items)organizer.set(item.id,item);
     if(route==='preferences')return {...data,...preferences};
     function decorate(r:Row) {
       if(!r?.catalogId)return r;
@@ -38,6 +40,16 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    const operation=/^admin\/catalog\/(\d+)\/organize-(preview|apply)$/.exec(path);
+    if(operation){
+      const item=organizer.get(Number(operation[1]));
+      if(!item)throw Error('Select a sample video first.');
+      if(operation[2]==='apply')return {message:'Demo complete. No files were moved or renamed.'};
+      const label=item.title+(item.kind==='movie'?' ('+item.year+')':' - S01E01');
+      const files=['.mkv','.en.srt'].map(ext=>({from:'Sample/video'+ext,
+        to:body.destinationId?'Library/'+item.kind+'/video'+ext:'Sample/'+label+ext}));
+      return {title:item.title,planId:'demo-plan',fileCount:files.length,canApply:true,files,message:'Fictional preview. No actual media is used.'};
+    }
     if(path==='admin/video-repair/1'){
       if(body.preview==='demo-preview')return {message:'Demo complete. No library details were changed.'};
       return {preview:'demo-preview',current:{rating:7},changes:{rating:8.2,description:'A lighthouse keeper follows a signal from an abandoned island.'}};

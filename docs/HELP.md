@@ -79,6 +79,14 @@ Use **Library** to check what the server has already matched. Confirm the title,
 
 Open your profile to check the signed-in account. Check **Issues** for problems that need attention. If a request belongs to a different household member, ask the administrator to check its status.
 
+## Rename or move existing videos
+
+In Pro, open **Settings → System → Library tools → Rename or move existing videos**. Find the saved title and check its year and provider ID. Choose **Rename using saved rules** to preview filenames, or choose a configured folder to preview a move that keeps filenames. A move leaves the destination for future imports unchanged.
+
+Check every proposed path, including subtitles. Close the preview to leave files untouched. To proceed, enter the exact title and choose **Apply reviewed changes** within ten minutes. Preview again if more files remain. The app checks for collisions and active playback before changing files.
+
+If a check takes time, reopen Library tools in the same browser tab to resume tracking. **Dismiss tracking only** leaves the background task running. Check the actual files before repeating an interrupted operation.
+
 ## Repair artwork and details
 
 In Pro, go to **Settings → System → Library tools → Repair artwork and details**. Search for a saved movie, series or anime. Check the year and provider ID, then compare the poster, backdrop, synopsis and audience score. Select each field you want and click **Save selected fields**. A preview expires after ten minutes. If someone edits the record, check it again before saving.

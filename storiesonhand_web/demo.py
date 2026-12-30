@@ -488,6 +488,14 @@ def create_demo():
         matches=request.args.get('q','').strip().casefold() in 'fictional film'
         return jsonify(items=[dict(jobId=1,title='Fictional Film',kind='movie',unit='')] if matches else [],hasMore=False)
 
+    @app.get('/api/admin/library/organize')
+    def organize_titles():
+        query=request.args.get('q','').strip().casefold()
+        return jsonify(items=[dict(id=i['catalogId'],title=i['title'],kind=i['kind'],year=i['year'],
+                                   provider='demo',providerId=i['catalogId'])
+                              for i in ITEMS if query and query in i['title'].casefold()][:20],
+                       folders=FOLDERS,more=False)
+
     @app.get('/api/admin/video-repair')
     def fictional_repair():
         q=request.args.get('q','').strip().casefold()

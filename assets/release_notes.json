@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.28",
+      "title": "Organize existing videos",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Review existing filenames and move destinations in Library tools. Check paired subtitles and confirm each batch before making changes."
+      ]
+    },
+    {
       "version": "0.9.27",
       "title": "Catalog repair and video-only demo",
       "date": "2026-12-30",
