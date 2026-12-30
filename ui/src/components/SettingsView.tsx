@@ -1,3 +1,4 @@
+import {allSystemTasks,indexerTasks,taskUrl} from './settingsTasks';
 import {ReleaseHistory} from './ReleaseHistory';
 import {Newspaper} from 'lucide-react';
 import {CategoryPicker} from './CategoryPicker';
@@ -46,6 +47,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [region, setRegion] = useState(text(preferences.discoveryRegion));
   const displayName = text(user.name) || text(user.username);
   const tabs = user.admin ? TABS : TABS.filter(t=>t.id==='general'||t.id==='updates');
+  const groups=[['Personal',['general','updates']],['Media',['libraries','quality','connections','indexers']],['Administration',['household','system','logs']]] as const;
+  const sections=groups.map(([title,ids])=>({title,items:tabs.filter(t=>(ids as readonly string[]).includes(t.id))})).filter(g=>g.items.length);
+  const tasks=user.admin?[...allSystemTasks.map(([panel,label,hint])=>({panel,label,hint,tab:'system'})),...indexerTasks.map(([panel,label,hint])=>({panel,label,hint,tab:'indexers'}))]:[];
+  const term=filterQuery.trim().toLowerCase();
+  const hits=term?tasks.filter(t=>(t.label+' '+t.hint).toLowerCase().includes(term)):[];
   const matchedTabs = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     if (!q) return [];
@@ -81,7 +87,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            value={filterQuery}
+            value={filterQuery} onKeyDown={e=>{if(e.key==='Escape')setFilterQuery('')}}
             onChange={(e) => setFilterQuery(e.target.value)}
             placeholder="Find a setting…" aria-label="Find a setting"
             className="w-full pl-10 pr-8 py-2 rounded-xl glass-well text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary/50"
@@ -89,14 +95,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {filterQuery && (
             <button
               type="button"
-              onClick={() => setFilterQuery('')}
+              aria-label="Clear settings search" onClick={() => setFilterQuery('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
-          {matchedTabs.length > 0 && (
-            <div className="absolute right-0 left-0 mt-1.5 rounded-2xl bg-surface-container-high/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl p-1.5 z-30">
+          {term && (
+            <div className="absolute max-h-64 overflow-y-auto right-0 left-0 mt-1.5 rounded-2xl bg-surface-container-high/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl p-1.5 z-30">
+              {hits.map(t=><a key={t.tab+t.panel} href={taskUrl(t.tab,t.panel)} className="flex justify-between items-center gap-2 rounded-xl p-3 text-sm hover:bg-primary/15">
+                {t.label}<small className="capitalize text-on-surface-variant">{t.tab}</small></a>)}
+              {!hits.length&&!matchedTabs.length&&<p className="p-3 text-sm">No matching settings</p>}
               {matchedTabs.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -115,29 +124,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
       </div>
-      {/* Streamlined 6-Tab Frosted Navigation Bar */}
-      <div className="flex items-center gap-1.5 p-1.5 rounded-2xl glass-well overflow-x-auto no-scrollbar">
-        {tabs.map(({ id, label, icon: Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSelectTab(id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
-                active
-                  ? 'bg-primary/20 text-primary border border-primary/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_0_16px_rgba(137,206,255,0.16)]'
-                  : 'text-on-surface-variant hover:text-on-surface hover:bg-white/[0.04] border border-transparent'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {user.admin && activeTab==='general' && <a className="block mb-5 rounded-2xl border border-primary/25 p-4 text-primary" href="/setup">Open guided setup →</a>}
+      <nav aria-label="Settings sections">
+        <select className="xl:hidden w-full rounded-xl bg-surface-container-high text-sm p-3" aria-label="Settings section" value={activeTab} onChange={e=>onSelectTab(e.target.value as SettingsTab)}>
+          {sections.map(g=><optgroup key={g.title} label={g.title}>{g.items.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>)}
+        </select>
+        <div className="hidden xl:flex flex-wrap gap-y-2 items-center glass-well rounded-2xl p-1.5 divide-x divide-white/10">
+          {sections.map(g=><div role="group" aria-label={g.title} key={g.title} className="flex gap-1 px-2">
+            {g.items.map(({id,label,icon:Icon})=><button key={id} aria-current={activeTab===id?'page':undefined} onClick={()=>onSelectTab(id)}
+             className={'flex items-center gap-1.5 px-2.5 py-2.5 rounded-xl text-sm '+(activeTab===id?'bg-primary/15 text-primary':'text-on-surface-variant hover:bg-white/5')}>
+              <Icon className="w-4 h-4"/>{label}</button>)}
+          </div>)}
+        </div>
+      </nav>
+      {user.admin && activeTab==='general' && <a className="inline-flex text-sm text-primary" href="/setup">Open guided setup →</a>}
       {/* 1. GENERAL */}
       {activeTab === 'general' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

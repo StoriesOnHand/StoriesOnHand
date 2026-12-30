@@ -682,9 +682,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             elif path.startswith('/settings/'):
                 section=path.split('/')[-1]
                 if section=='migration':return redirect('/settings?tab=system&panel=seerr')
+                if section=='arr-migration':return redirect('/settings?tab=system&panel=migration')
                 if section in ('subtitles','lists','instance','blocklist','backups','notifications-admin','notification-settings','server'):
                     return redirect('/settings?tab=system&panel='+section)
-                tab={'updates':'updates','arr-migration':'system','libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
+                tab={'updates':'updates','libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
                 return redirect('/settings?tab='+tab)
             else:
                 try:response=app.send_static_file('hub/index.html')

@@ -1,5 +1,6 @@
 import {useState,useEffect} from 'react';
 import {MigrationReview} from './MigrationReview';
+import {systemTasks,allSystemTasks,indexerTasks,taskUrl} from './settingsTasks';
 import {ServerControls} from './ServerControls';
 import {Recycle} from './Setup';
 import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';
@@ -203,14 +204,20 @@ function Indexers({data,act,reload,busy}:Props){
    const r=await act('video-indexers/'+action,item);
    if(r.ok){set({type:'newznab'});reload()}
  };
- return <><article><h2>Search sources</h2>
+ const start=new URLSearchParams(location.search).get('panel');
+ const [section,open]=useState<string>(indexerTasks.find(t=>t[0]===start)?.[0]??(data.items?.length?'direct':'catalog'));
+ return <><nav aria-label="Indexer tools" className="actions">{indexerTasks.map(([id,name])=><button disabled={busy} key={id} aria-pressed={section===id} onClick={()=>{open(id);test.clear()}}>{name}</button>)}</nav>
+ {section==='migration'&&<article><h2>Search sources</h2>
  {data.legacyConnected&&<p>Saved Prowlarr connection · read only · {data.catalogActive?'on standby while the built-in catalog is active':'used for searches and release monitoring when enabled'}. Its providers are separate from the catalog below.</p>}
  {data.legacyConnected&&<><button disabled={busy} onClick={()=>migrate()}>Preview Prowlarr indexers</button>
  <p>Imports start disabled. Review keys, tags, limits and profiles before enabling. Enabling the built-in catalog puts the saved connector on standby.</p>
  {sources?.length===0&&<p>No providers returned.</p>}
  {sources?.map(x=><div className="actions" key={x.id}><strong>{x.name}</strong>{x.reason?<small>{x.reason}</small>:<button disabled={busy} onClick={()=>migrate(x)}>Import into catalog</button>}</div>)}</>}
  <p>Direct Newznab and Torznab sources support release monitoring. Other direct providers use scheduled searches.</p>
- <details><summary>Moving from Prowlarr</summary><p>The saved connection works without a database mount. For offline direct import, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ServiceHealth act={act} busy={busy}/><ProviderCatalog key={generation} act={act} busy={busy}/><div className="split">
+ <details><summary>Moving from Prowlarr</summary><p>The saved connection works without a database mount. For offline direct import, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article>}
+ {section==='service'&&<ServiceHealth act={act} busy={busy}/>}
+ {section==='catalog'&&<ProviderCatalog key={generation} act={act} busy={busy}/>}
+ {section==='direct'&&<div className="split">
  <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
  <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} disabled={busy} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
  <button disabled={busy} onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
@@ -222,18 +229,36 @@ function Indexers({data,act,reload,busy}:Props){
  <div className="actions"><button onClick={()=>send('test',row)}>{test.pending?'Testing…':'Test'}</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
  {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
  {test.feedback}
- <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div></>
+ <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div>}</>
 }
 function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  const [minutes,set]=useState(data.seedMinutes??'');
  const [seedDays,setSeedDays]=useState(String(data.seedMinutes ? data.seedMinutes/1440 : 30));
  const [retry,setRetry]=useState(String(data.retryMinutes??360));
  const [hold,delay]=useState(String(data.holdMinutes??0));
- return <><div className="members">{[['Version',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
- <ServerControls csrf={csrf} reload={reload}/>
- <MigrationReview csrf={csrf} active={!!data.downloads}/>
- <TransferReview act={act} busy={busy}/>
- <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
+ const key=new URLSearchParams(location.search).get('panel');
+ const task=allSystemTasks.find(t=>t[0]===(key==='notification-settings'?'notifications-admin':key));
+ const id=task?.[0];
+ if(!task)return <>
+ <div className="system-summary">
+ <span>Version <b>{data.version}</b></span><span>Requests <b>{data.requests}</b></span>
+ <span>Household <b>{data.members}</b></span><span>Direct indexers <b>{data.direct}</b></span>
+ <a href="/settings?tab=logs">{data.problems?.open??0} open reports →</a>
+ </div>
+ <div className="grid gap-4 xl:grid-cols-3">
+ {systemTasks.map(([title,tasks])=><article key={title}><h2>{title}</h2>
+ {tasks.map(([panel,label,hint])=><a className="task-link" key={panel} href={taskUrl('system',panel)}>
+ <span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={16}/></a>)}</article>)}
+ </div></>;
+ return <>
+ <div className="actions"><a className="text-primary" href="/settings?tab=system">← System overview</a>
+ <select aria-label="System task" value={id} onChange={e=>location.assign(taskUrl('system',e.target.value))}>
+ {systemTasks.map(([name,items])=><optgroup key={name} label={name}>{items.map(([panel,label])=><option key={panel} value={panel}>{label}</option>)}</optgroup>)}
+ </select></div>
+ {id&&!['downloads','seeding','migration'].includes(id)&&<ServerControls csrf={csrf} reload={reload} panel={id}/>}
+ {id==='migration'&&<><MigrationReview csrf={csrf} active={!!data.downloads}/>
+ <TransferReview act={act} busy={busy}/></>}
+ {id==='downloads'&&<article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
  <fieldset disabled={busy}><div className="actions">
  <button onClick={reload}>Refresh status</button>
  <button onClick={()=>act('users/sync',{})}>Sync household</button>
@@ -244,7 +269,8 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  <label>Minutes between attempts<input type="number" min="1" max="10080" step="1" value={retry} onChange={e=>setRetry(e.target.value)}/></label>
  <div className="actions">{[30,60,360,720,1440].map((m,i)=><button key={m} aria-pressed={Number(retry)===m} onClick={()=>setRetry(String(m))}>{['30 min','1 hour','6 hours','12 hours','1 day'][i]}</button>)}</div>
  <button className="primary" disabled={!Number.isInteger(Number(retry))||Number(retry)<1||Number(retry)>10080||Number(retry)===data.retryMinutes} onClick={async()=>{if((await act('video-system',{retryMinutes:Number(retry)})).ok)reload()}}>Save cooldown</button>
- </fieldset></article><article><small>Storage · qBittorrent</small><h2>After a torrent finishes</h2>
+ </fieldset></article>}
+ {id==='seeding'&&<article><small>Storage · qBittorrent</small><h2>After a torrent finishes</h2>
  <fieldset disabled={busy}><label>Seed for at least this many days<input type="number" min="1" max="365" step="1" value={seedDays} onChange={e=>setSeedDays(e.target.value)}/></label>
  <p>New torrents appear immediately via a hard link when supported. Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Usenet imports immediately.</p>
  <button className="primary" disabled={!Number.isInteger(+seedDays)||+seedDays<1||+seedDays>365} onClick={async()=>{if((await act('video-system',{managedSeeds:true,seedMinutes:Number(seedDays)*1440})).ok)reload()}}>{data.managedSeeds?'Save seeding days':'Enable immediate import and verified cleanup'}</button>
@@ -255,11 +281,11 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  <button className="primary" disabled={!hold||!Number.isInteger(+hold)||+hold<0||+hold>525600||Number(hold)===data.holdMinutes} onClick={async()=>{if((await act('video-system',{holdMinutes:Number(hold)})).ok)reload()}}>Save import delay</button></fieldset>
  <fieldset disabled={busy}><legend>Torrent seeding</legend><label>Seeding time in minutes<input type="number" min="1" max="525600" placeholder="Use qBittorrent default" value={minutes} onChange={e=>set(e.target.value)}/></label><p>Applies to new torrents. qBittorrent controls what happens when the limit is reached.</p>
  <button className="primary" disabled={minutes!==''&&(!Number.isInteger(+minutes)||+minutes<1||+minutes>525600)} onClick={async()=>{if((await act('video-system',{seedMinutes:minutes===''?null:Number(minutes)})).ok)reload()}}>Save seeding limit</button></fieldset></>}
- <h2>Database & storage</h2><p>SQLite · {data.journal} · {data.dbMB} MB · {data.freeGB} GB free on the data drive</p>
+ </article>}
+ {(id==='backups'||id==='diagnostics')&&<article><h2>Database & storage</h2><p>SQLite · {data.journal} · {data.dbMB} MB · {data.freeGB} GB free on the data drive</p>
  <p>Server process up for {data.minutes} min · {data.jobs} jobs · {data.backups.items.length} backups</p>
  <div className="actions"><button disabled={busy} onClick={async()=>{if(confirm('Create one application backup using your existing retention policy?')&&(await act('backups',{})).ok)reload()}}>Back up now</button></div>
- <h2>Diagnostics</h2><p>Build {data.revision?.slice(0,8)} · {data.problems?.open??0} open issues</p>
- {(data.problems?.items||[]).slice(0,8).map((i:Row)=><p key={i.reference}>{i.component} · {i.title||i.message||i.reference}</p>)}</article></>
+ <a className="task-link" href="/settings?tab=logs">Errors &amp; Logs · {data.problems?.open??0} open · Build {data.revision?.slice(0,8)} <ChevronRight size={16}/></a></article>}</>
 }
 function Libraries({data,act,reload,busy}:Props){
  const [f,set]=useState<Row>({kind:'movie'});

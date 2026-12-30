@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.20",
+      "title": "Simpler settings",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "System opens to grouped tasks with direct links. Search by task and use a compact section picker on smaller screens.",
+        "Indexer setup, direct providers, migration and service checks now have separate views."
+      ]
+    },
+    {
       "version": "0.9.19",
       "title": "Indexer test feedback",
       "date": "2026-12-30",

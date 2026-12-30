@@ -20,9 +20,7 @@ const panels=[
  ['diagnostics','Diagnostics','diagnostics']
 ] as const;
 type Save=(endpoint:string,body:Row,remove?:boolean)=>Promise<void>;
-export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
- const start=new URLSearchParams(location.search).get('panel');
- const [panel,select]=useState<string>(start==='notification-settings'?'notifications-admin':panels.find(x=>x[0]===start)?.[0]||'server');
+export function ServerControls({csrf,reload,panel}:{csrf:string;reload:()=>void;panel:string}){
  const [value,set]=useState<Row>(),[revision,bump]=useState(0),[busy,lock]=useState(false),[error,fail]=useState(''),[notice,say]=useState('');
  const endpoint=panels.find(x=>x[0]===panel)![2];
  useEffect(()=>{
@@ -41,8 +39,7 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
    }catch(e){fail((e as Error).message)}finally{lock(false)}
  };
  return <article>
- <h2>Server settings</h2>
- <div className="actions">{panels.map(([id,name])=><button key={id} disabled={busy} aria-pressed={panel===id} onClick={()=>{if(id!==panel){set(undefined);select(id);say('')}}}>{name}</button>)}</div>
+ <h2>{panels.find(x=>x[0]===panel)?.[1]}</h2>
  {error&&<p role="alert">{error} <button onClick={()=>bump(n=>n+1)}>Reload</button></p>}
  {notice&&<p role="status">{notice}</p>}
  {!value&&!error&&<p>Loading settings…</p>}
