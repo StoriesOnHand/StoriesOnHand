@@ -9,6 +9,12 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_import_tools_are_read_only(self):
+        for route in ('naming','migration/seerr'):
+            endpoint='/api/admin/'+route
+            self.assertTrue(self.client.get(endpoint).json['readOnly'])
+            self.assertEqual(self.client.post(endpoint+'/preview',json={}).status_code,403)
+
     def test_demo_hub_and_role_data(self):
         with self.client.get('/discover') as page:
             self.assertIn(b'/assets/hub/',page.data)

@@ -1,3 +1,4 @@
+import {NamingEditor,HistoryImport} from './ImportSettings';
 import {SubtitleQueue,FolderLanguages} from './SubtitleQueue';
 import {useEffect,useState} from 'react';
 import {api} from '../api';
@@ -5,6 +6,8 @@ import type {Row} from '../hub';
 
 const panels=[
  ['server','Release rules','settings'],
+ ['naming','File naming','naming'],
+ ['seerr','Seerr history','migration/seerr'],
  ['subtitles','Subtitles','subtitles/settings'],
  ['instance','Instance','instance'],
  ['notifications-admin','Notifications','notification-settings'],
@@ -41,7 +44,8 @@ export function ServerControls({csrf,reload}:{csrf:string;reload:()=>void}){
  {notice&&<p role="status">{notice}</p>}
  {!value&&!error&&<p>Loading settings…</p>}
  {value&&<fieldset disabled={busy||!!value.fictional||!!value.readOnly} key={panel+revision}>
- <Controls panel={panel} data={value} save={save}/>
+ {panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
+ panel==='seerr'?<HistoryImport data={value} csrf={csrf}/>:<Controls panel={panel} data={value} save={save}/>}
  </fieldset>}
  {panel==='subtitles'&&value&&!value.fictional&&!value.readOnly&&<>
  <FolderLanguages settings={value} csrf={csrf}/>
