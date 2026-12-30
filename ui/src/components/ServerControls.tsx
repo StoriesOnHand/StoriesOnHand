@@ -78,7 +78,17 @@ function Controls({panel,data,save}:{panel:string;data:Row;save:Save}){
    {data.releaseFeedEnabled&&data.releaseFeedStatus?.checkedAt&&<div className="space-y-1">
     <p>Last feed check · {new Date(data.releaseFeedStatus.checkedAt).toLocaleString()}</p>
     <p>{data.releaseFeedStatus.respondingSources} of {data.releaseFeedStatus.sources} responding · {data.releaseFeedStatus.message}</p>
-    {!!data.releaseFeedStatus.affectedIndexers?.length&&<p>Check direct indexers · {data.releaseFeedStatus.affectedIndexers.join(', ')}</p>}
+    {!!data.releaseFeedStatus.checks?.length&&<ul className="divide-y divide-white/10">
+     {data.releaseFeedStatus.checks.map((check:{label:string,state:string,checked:number|null},i:number)=>
+      <li key={i} className="flex flex-wrap justify-between gap-2 py-2">
+       <span className="min-w-0 break-all">{check.label}</span>
+       <span className={check.state==='failed'?'text-amber-300':''}>
+        {check.state==='failed'?'Failed':check.state==='responding'?'Responding':'Pending'}
+        {check.checked?' · '+new Date(check.checked*1000).toLocaleString():''}
+       </span>
+      </li>)}
+    </ul>}
+    {!data.releaseFeedStatus.checks?.length&&!!data.releaseFeedStatus.affectedIndexers?.length&&<p>Check direct indexers · {data.releaseFeedStatus.affectedIndexers.join(', ')}</p>}
    </div>}
    {data.releaseFeedEnabled&&!data.downloadsEnabled&&<p>Monitoring is configured. Downloads are paused.</p>}
    <button disabled={!data.releaseFeedEnabled&&!source.feedSupported} onClick={()=>save('release-feed',{enabled:!data.releaseFeedEnabled})}>{data.releaseFeedEnabled?'Pause monitoring':'Enable monitoring'}</button>

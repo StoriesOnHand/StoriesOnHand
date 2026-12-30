@@ -169,6 +169,8 @@ In the public demo, try **Catalog → Alpine Archive** for success or **Direct i
 
 Use **Find an indexer** to search the built-in catalog. Choose a provider you have permission to use, complete its required fields and test it. Check that it supports the media type you want and that the matching download client is connected.
 
+Open **Settings → System → Release rules** in Pro to see the last check for each monitored feed. **Pending** means the first check is still due. **Responding** means the feed returned a readable response, even if no titles matched. **Failed** means the most recent check failed. Use the indexer connection test before changing credentials. A feed check does not start a download.
+
 The catalog and your configured indexers are different lists. A provider listed in the catalog still needs a working configuration.
 
 ## Folders and existing-library matching

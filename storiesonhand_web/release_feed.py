@@ -145,6 +145,11 @@ class ReleaseFeed:
         payload={'checkedAt':now(),'message':message,'sources':len(self.sources),'matched':matched,
                  'failedSources':len(self.failed_sources),'respondingSources':len(self.cache)}
         payload['failedDirectIds']=[s['direct'] for s in self.sources if s['id'] in self.failed_sources and 'direct' in s]
+        payload['sourceChecks']=[
+            dict({'direct':s['direct']} if 'direct' in s else {'id':s['id']},
+                 checked=self.checked.get(s['id']),
+                 state='failed' if s['id'] in self.failed_sources else 'responding' if s['id'] in self.cache else 'pending')
+            for s in self.sources]
         with db:db.execute("INSERT INTO engine_setting VALUES('release-feed-status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(payload),))
 
     def tick(self):
