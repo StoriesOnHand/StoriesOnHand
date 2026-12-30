@@ -273,6 +273,9 @@ def create_demo():
     def system():
         return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True)
 
+    @app.get('/api/admin/flaresolverr')
+    def demo_service_health():return jsonify(address='',readOnly=True)
+
     @app.get('/api/admin/video-indexers')
     def indexers():
         return jsonify(items=[dict(id=1,name='Beacon Index',type='newznab',enabled=False)],presets=[],readOnly=True)

@@ -156,6 +156,31 @@ function Quality({data,act,busy,reload}:Props){
  <p>Activation adds or updates the preset. Set it as default above to use it.</p>
  </fieldset></>:<><SlidersHorizontal/><h2>{profiles.find(p=>p.id===active)?.name||'Select a preset'}</h2><p>{profiles.find(p=>p.id===active)?.description}</p><p>Select a guide to inspect its qualities, score rules and size limit.</p></>}</article></div></>
 }
+function ServiceHealth({act,busy}:Pick<Props,'act'|'busy'>){
+ const [address,edit]=useState(''),[saved,remember]=useState(''),[result,show]=useState(''),[ready,enable]=useState(false);
+ useEffect(()=>{
+   const c=new AbortController();
+   api('admin/flaresolverr',c.signal).then(r=>{
+     if(c.signal.aborted)return;
+     edit(r.address||'');remember(r.address||'');enable(!r.readOnly);
+     if(r.readOnly)show('Read-only demo');
+   }).catch(()=>{if(!c.signal.aborted)show('Could not load the saved connection.')});
+   return ()=>c.abort();
+ },[]);
+ async function run(action:string){
+  show('Checking…');
+  const r=await act('flaresolverr',action==='remove'?{action}:{action,address});
+  show(!r.ok?'Check failed. Saved settings were kept.':action==='remove'?'Removed':'Ready · '+r.version);
+  if(r.ok&&action!=='test'){remember(r.address||'');edit(r.address||'')}
+ }
+ return <article><h2>FlareSolverr</h2><p>Service health only. Indexer traffic and credentials are never sent here.</p>
+ <fieldset disabled={busy||!ready} className="actions">
+ <label className="grow">Service address<input type="url" value={address} placeholder="http://flaresolverr:8191" onChange={e=>{edit(e.target.value);show('')}}/></label>
+ <button disabled={!address} onClick={()=>run('test')}>Test service</button>
+ <button className="primary" disabled={!address||address===saved} onClick={()=>run('save')}>Test and save</button>
+ {saved&&<button onClick={()=>{if(confirm('Remove the saved FlareSolverr connection?'))run('remove')}}>Remove connection</button>}
+ </fieldset><p role="status">{result||(saved?'Saved · not tested this session':'No service saved')}</p></article>
+}
 function Indexers({data,act,reload,busy}:Props){
  const [row,set]=useState<Row>({type:'newznab'});
  const send=async(action:string,item:Row)=>{
@@ -166,7 +191,7 @@ function Indexers({data,act,reload,busy}:Props){
  return <><article><h2>Search sources</h2>
  {data.legacyConnected&&<p>Saved Prowlarr connection · read only · {data.catalogActive?'on standby while the built-in catalog is active':'used for searches and release monitoring when enabled'}. Its providers are separate from the catalog below.</p>}
  <p>Direct indexers support scheduled searches. New-release monitoring needs an enabled catalog indexer or an existing connector.</p>
- <details><summary>Moving from Prowlarr</summary><p>To preview compatible indexers, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ProviderCatalog act={act} busy={busy}/><div className="split">
+ <details><summary>Moving from Prowlarr</summary><p>To preview compatible indexers, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ServiceHealth act={act} busy={busy}/><ProviderCatalog act={act} busy={busy}/><div className="split">
  <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
  <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
  <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>

@@ -2946,6 +2946,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         register_icons(app)
         from .video_indexers import register as register_indexers
         register_indexers(app,config,administrator)
+        from .flaresolverr import register as register_service_health
+        register_service_health(app,db,administrator)
         from .provider_engine import register as register_providers
         register_providers(app,config,administrator)
     engine.start()
