@@ -224,10 +224,12 @@ function Indexers({data,act,reload,busy}:Props){
  {data.available?.length>0&&<><h3>From this server</h3><p>Import settings once. Disabled sources stay off.</p>{data.available.map((p:Row)=><button key={p.source} disabled={busy} onClick={()=>send('import',{source:p.source})}>Import {p.name} · {p.enabled?'On':'Off'}</button>)}</>}
  <div className="picker">{data.items.map((i:Row)=><button key={i.id} disabled={busy} onClick={()=>set(i)} aria-pressed={i.id===row.id}>{i.name}<small>{i.enabled?'On':'Off'}</small></button>)}</div></aside>
  <article><h2>{row.id?'Edit indexer':'Connect an indexer'}</h2>
- <fieldset disabled={busy}>{['newznab','torznab'].includes(row.type)?<label>Protocol<select value={row.type} onChange={e=>set({...row,type:e.target.value})}><option value="newznab">Newznab · Usenet</option><option value="torznab">Torznab · Torrent</option></select></label>:<p>Native tracker · {row.type}</p>}
+ {data.readOnly&&<p>Choose Beacon Index and test it to see a simulated access denial. Try Alpine Archive in Catalog for a passing test.</p>}
+ <fieldset disabled={busy}><fieldset disabled={!!data.readOnly}>{['newznab','torznab'].includes(row.type)?<label>Protocol<select value={row.type} onChange={e=>set({...row,type:e.target.value})}><option value="newznab">Newznab · Usenet</option><option value="torznab">Torznab · Torrent</option></select></label>:<p>Native tracker · {row.type}</p>}
  {(row.type==='nyaa'?['name']:['name','url','credential']).map((k,i)=><label key={k}>{['Display name','HTTPS API endpoint',row.type==='newznab'||row.type==='torznab'?'API key':'Access token'][i]}<input readOnly={k==='url'&&!['newznab','torznab'].includes(row.type)} autoComplete="off" type={i===2?'password':'text'} value={row[k]||''} onChange={e=>set({...row,[k]:e.target.value})} placeholder={i===1?'https://indexer.example/api':i===2&&row.id?'Leave blank to keep saved key':''}/></label>)}
- <div className="actions"><button onClick={()=>send('test',row)}>{test.pending?'Testing…':'Test'}</button><button className="primary" onClick={()=>send('save',row)}>Verify & save</button>
- {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
+ </fieldset>
+ <div className="actions"><button disabled={!!data.readOnly&&!row.id} onClick={()=>send('test',row)}>{test.pending?'Testing…':'Test'}</button>{!data.readOnly&&<button className="primary" onClick={()=>send('save',row)}>Verify & save</button>}
+ {row.id&&!data.readOnly&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
  {test.feedback}
  <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div>}</>
 }

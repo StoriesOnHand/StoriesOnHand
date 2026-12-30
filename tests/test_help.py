@@ -25,7 +25,7 @@ class HelpTests(unittest.TestCase):
     def test_video_guide_and_illustrations(self):
         client=create_site().test_client()
         page=client.get('/help').get_data(as_text=True)
-        for label in ('Choose release','Force download','Retry cooldown','Recycle bin','Torrent seeding'):
+        for label in ('Find a setting','SOH-FEED-DIRECT','Beacon Index','Choose release','Force download','Retry cooldown','Recycle bin','Torrent seeding'):
             self.assertIn(label,page)
         self.assertNotIn('reader accounts',page)
         for target in re.findall(r'href="#([a-z0-9-]+)"',page):

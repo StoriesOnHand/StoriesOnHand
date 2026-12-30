@@ -3,7 +3,9 @@
 Stories on Hand is beta software. A public repository and passing tests do not
 establish complete compatibility or authorize removing an operator's existing apps.
 
-Before publishing a release:
+For every major feature or navigation change, update the GitHub README and screenshots, the public tour, the in-app and web help guide, and the isolated demo in the same pull request. Use fictional examples, verify Pro and Simple on desktop and mobile, and test links. After authorized publication, check the served demo, help and README against the release. Preserve the metadata worker and demo isolation.
+
+Before publishing a release
 
 - Run the application suite on Linux, browser behavior checks, script syntax checks
   and source safety checks. Use only fictional accounts and temporary files.

@@ -271,14 +271,14 @@ def create_demo():
 
     @app.get('/api/admin/video-system')
     def system():
-        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True)
+        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True,minutes=42,dbMB=18,freeGB=240,journal="WAL",jobs=4,seedMinutes=43200,retryMinutes=360,managedSeeds=True)
 
     @app.get('/api/admin/flaresolverr')
     def demo_service_health():return jsonify(address='',readOnly=True)
 
     @app.get('/api/admin/video-indexers')
     def indexers():
-        return jsonify(items=[dict(id=1,name='Beacon Index',type='newznab',enabled=False)],presets=[],readOnly=True)
+        return jsonify(items=[dict(id=1,name='Beacon Index',url='https://beacon.example.invalid/api',type='newznab',enabled=True)],presets=[],readOnly=True)
 
     @app.get('/api/admin/provider-catalog')
     def providers_list():
@@ -358,7 +358,9 @@ def create_demo():
     def reader_accounts(identity=None):return jsonify(items=[])
 
     @app.get('/api/admin/settings')
-    def settings():return jsonify(fictional=True,movieWindow={'country':'US','window':'home'},releaseDelays={'usenet':0,'torrent':0},searchConnector={'feedSupported':False},downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
+    def settings():return jsonify(fictional=True,movieWindow={'country':'US','window':'home'},releaseDelays={'usenet':0,'torrent':0},searchConnector={'feedSupported':True,'direct':True},
+        releaseFeedEnabled=True,releaseFeedStatus=dict(checkedAt='2026-01-15T16:00:00Z',respondingSources=0,sources=1,
+            failedSources=1,affectedIndexers=['Beacon Index'],message='Example feed access denied.'),downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
 
     @app.get('/api/admin/subtitles/settings')
     def demo_subtitles():return jsonify(fictional=True,languages=['en'],languagesAvailable={'en':'English'},hearing='any',enabled=False,forced=False)
@@ -498,7 +500,8 @@ def create_demo():
     @app.get('/api/admin/naming')
     def naming():
         from storiesonhand_core.naming import Naming,TOKENS
-        return jsonify(settings=Naming().get(),preview=Naming.preview(),tokens=TOKENS,readOnly=True)
+        from storiesonhand_core.naming import video_presets
+        return jsonify(settings=Naming().get(),preview=Naming.preview(),tokens=TOKENS,presets=video_presets(),readOnly=True)
 
     @app.get('/api/admin/connections')
     @app.get('/api/admin/connections/configuration')

@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.22",
+      "title": "Interactive indexer demo and help",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Try passing and failing indexer tests with fictional providers in the public demo. Updated help and the project tour explain the new settings layout."
+      ]
+    },
+    {
       "version": "0.9.21",
       "title": "Settings packaging",
       "date": "2026-12-30",

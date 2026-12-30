@@ -79,6 +79,20 @@ Use **Library** to check what the server has already matched. Confirm the title,
 
 Open your profile to check the signed-in account. Check **Issues** for problems that need attention. If a request belongs to a different household member, ask the administrator to check its status.
 
+## Find a setting
+
+Use **Find a setting** to jump to a task. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
+
+Open **Settings → System** and choose a task. Use the task selector to switch or **System overview** to return.
+
+- **Downloads & automation** covers release dates, indexer feed status, retry cooldown, seeding, import lists and blocked titles.
+- **Library & migration** covers file naming, library tools, subtitles, Sonarr and Radarr transfers and Seerr history.
+- **Server & maintenance** covers instance settings, notifications, backups and diagnostics.
+
+Under **Library tools**, check for duplicates to compare paths without deleting files. For a folder import, preview the source and review every page. The typed confirmation imports matched files across all pages. For an ambiguous file, choose **Match manually**, find a Wanted item and check its destination before clicking **Import this match**.
+
+Open **Settings → Errors & Logs** to copy a redacted report. Check the current job or feed status before retrying. An open report can refer to a past failure.
+
 ## Administrator setup checklist
 
 Choose your Discover shortcuts during the review step of guided setup or on your first visit to Discover. In **Settings → General → Discover categories**, search for a category, check individual boxes or use **Enable all** and **Disable all**. These choices are personal. Hiding a shortcut leaves titles in search and in the library.
@@ -117,6 +131,14 @@ Test the connection, save it, then reopen it to verify the settings. Some provid
 
 ## Indexers
 
+Open **Settings → Indexers**. Use **Catalog** for built-in providers, **Direct indexers** for an API endpoint, or **Migration** to review Prowlarr sources. **FlareSolverr** checks service health only.
+
+Choose **Test** and wait for **Test passed** or **Test failed** beside the button. Editing a field clears the result. A test does not save your changes. Use **Save indexer** or **Verify & save** when ready.
+
+If the provider denies access, verify the API address, account permissions and key privately. For **SOH-FEED-DIRECT**, open **Settings → System → Release rules** and look for the affected direct indexer. A successful capability test does not guarantee every feed request will succeed.
+
+In the public demo, try **Catalog → Alpine Archive** for success or **Direct indexers → Beacon Index** for access denied. These examples are simulated locally.
+
 Use **Find an indexer** to search the built-in catalog. Choose a provider you have permission to use, complete its required fields and test it. Check that it supports the media type you want and that the matching download client is connected.
 
 The catalog and your configured indexers are different lists. A provider listed in the catalog still needs a working configuration.
@@ -147,7 +169,7 @@ Compare the season and episode in Requests with the release listing. Specials an
 
 ## Automatic requests, monitoring and upgrades
 
-Open **System** and check **Download processing**. On first activation, read the confirmation for future requests. Previously saved requests may require **Start request**. Resuming a paused worker can resume eligible jobs.
+Open **Settings → System → Downloads** and check **Download processing**. On first activation, read the confirmation for future requests. Previously saved requests may require **Start request**. Resuming a paused worker can resume eligible jobs.
 
 Under **Retry cooldown**, set **Minutes between attempts** from 1 to 10,080. For example, 360 means six hours. The cooldown survives restarts. It cannot override a release date.
 
@@ -160,7 +182,7 @@ Under **Retry cooldown**, set **Minutes between attempts** from 1 to 10,080. For
 
 ## Torrent seeding and Usenet
 
-In **System**, open **After a torrent finishes**. Choose the behavior that matches your tracker and storage.
+In **Settings → System → Torrent seeding**, open **After a torrent finishes**. Choose the behavior that matches your tracker and storage.
 
 - **Immediate import and verified cleanup** uses a hard link where supported. Set the minimum days, for example 30. The library and source must support hard links on the same filesystem. Both paths refer to the same file data.
 - Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Check tracker ratio rules separately.

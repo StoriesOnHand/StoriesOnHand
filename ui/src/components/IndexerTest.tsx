@@ -13,7 +13,7 @@ export function useIndexerTest(act:IndexerAction){
   const timer=window.setTimeout(()=>controller.abort(),75000);
   try{
    const r=await act(path,body,controller.signal);
-   if(r.ok===true)set({name,state:'passed',message:'Test only. Settings were not saved.'});
+   if(r.ok===true)set({name,state:'passed',message:r.simulated?'Demo simulation. No provider was contacted.':'Test only. Settings were not saved.'});
    else set({name,state:'failed',message:r.message||'No confirmation received. Try again.'});
   }catch(e){
    const message=controller.signal.aborted?'Timed out. Check the endpoint and try again.':

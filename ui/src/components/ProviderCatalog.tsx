@@ -61,13 +61,14 @@ export function ProviderCatalog({act,busy}:Props){
  <h2>Find an indexer</h2>
  <div className="actions">{data.configured.map((r:Row)=><button key={r.id} disabled={busy} onClick={()=>pick('saved-'+r.id)}>{r.name} · {r.enabled?'On':'Off'}</button>)}</div>
  {key?<><button disabled={busy} onClick={()=>pick('')}>← All providers</button>{form?<fieldset disabled={busy} onChangeCapture={test.clear}>
- <label>Name<input value={form.name} onChange={e=>edit({...form,name:e.target.value})}/></label>
+ <fieldset disabled={!!form.readOnly}><label>Name<input value={form.name} onChange={e=>edit({...form,name:e.target.value})}/></label>
  <label><input type="checkbox" checked={form.enabled} onChange={e=>edit({...form,enabled:e.target.checked})}/> Enabled</label>
  <label>Priority (1–50)<input type="number" min="1" max="50" value={form.priority} onChange={e=>edit({...form,priority:e.target.value})}/></label>
  <small>{key.startsWith('saved-')?'Blank fields keep your saved entries. ':''}Use this provider’s own sign-in details if requested. Test checks access without saving.</small>
  {form.fields.filter((f:Row)=>!f.advanced).map(field)}
  <details><summary>Advanced options</summary>{form.fields.filter((f:Row)=>f.advanced).map(field)}</details>
- <div className="actions"><button onClick={()=>send('test')}>{test.pending?'Testing…':'Test'}</button><button className="primary" onClick={()=>send('save')}>Save indexer</button>{key.startsWith('saved-')&&<button onClick={()=>send('remove')}>Remove</button>}</div>
+ </fieldset>
+ <div className="actions"><button onClick={()=>send('test')}>{test.pending?'Testing…':'Test'}</button>{!form.readOnly&&<button className="primary" onClick={()=>send('save')}>Save indexer</button>}{key.startsWith('saved-')&&<button onClick={()=>send('remove')}>Remove</button>}</div>
  {test.feedback}
  </fieldset>:<p>{error||'Loading fields…'}</p>}</>:<>
  <div className="actions"><input className="grow" aria-label="Search indexers" placeholder="Search providers, languages or access" value={q} onChange={e=>{find(e.target.value);show(40)}}/>

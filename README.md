@@ -12,6 +12,16 @@
 
 Stories on Hand is a self-hosted video manager for households. Pick a title from the couch, see what’s available and follow each episode through search, download and import. Your media stays on your server.
 
+## Try the new settings
+
+[Open the demo](https://demo.storiesonhand.com/settings?tab=system) · [Settings guide](https://storiesonhand.com/help#find-a-setting) · [Indexer help](https://storiesonhand.com/help#indexers)
+
+Switch between Simple and Pro with the top toggle. In Pro, search Settings for **seeding**, **subtitles** or **duplicates** to jump straight to the controls. The demo uses fictional data.
+
+[![System overview organized by downloads, library and server tasks](docs/settings-overview.png)](https://demo.storiesonhand.com/settings?tab=system)
+
+Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.
+
 ## From watchlist to movie night
 
 | Browse | Choose | Track |
@@ -85,7 +95,7 @@ In **Settings → System → Release rules**, check the active storage mode, set
 
 An optional second country supplies a confirmed digital or physical date when the primary country has none. A known future date in the primary country still blocks acquisition. A cinema date alone never qualifies.
 
-In **Settings → Indexers**, a saved Prowlarr connector appears read-only. Catalog providers take priority. To preview supported imports, mount a consistent copy of the old database at `/legacy/prowlarr/prowlarr.db` read-only. Keep this private database outside the repository. The app does not copy every remote provider automatically. Direct indexers support scheduled searches. New-release monitoring requires an enabled catalog provider or an existing connector.
+In **Settings → Indexers → Migration**, a saved Prowlarr connector appears read-only. Catalog providers take priority. To preview supported imports, mount a consistent copy of the old database at `/legacy/prowlarr/prowlarr.db` read-only. Keep this private database outside the repository. The app does not copy every remote provider automatically. Direct indexers support scheduled searches. Enabled Newznab and Torznab feeds also support monitoring. Check **Settings → System → Release rules** for the last feed check.
 
 Review download processing and monitoring separately after upgrading. Older held requests require **Start request**. See [diagnostic codes](docs/ERROR_CODES.md) for grouped incidents and support reports.
 
