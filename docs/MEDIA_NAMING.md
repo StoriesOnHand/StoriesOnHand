@@ -1,6 +1,10 @@
 # Folders and media naming
 
-Administrators configure **Settings → Library folders → Folders & naming**.
+Administrators configure **Settings → System → File naming**. Choose Portable to keep plain title and year folders, Plex for brace-delimited TMDB IDs, or Jellyfin / Emby for bracketed IDs. Check the example paths before saving. A new folder format can split a series across two directories. Preserve the current series folder template when extending an existing library.
+
+The optional presets use measured media tags when available. An HD or 4K variant adds a readable version label before the extension. External subtitles share the full stem, including the version. A daily Sonarr template starting with the series title and year followed by the air date also receives a season and episode number when needed. Review the proposed translation before applying.
+
+Reference layouts follow [Plex](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/), [Jellyfin](https://jellyfin.org/docs/general/server/media/shows/), [Emby](https://emby.media/support/articles/TV-Naming.html), [Sonarr](https://trash-guides.info/Sonarr/Sonarr-recommended-naming-scheme/) and [Radarr](https://trash-guides.info/Radarr/Radarr-recommended-naming-scheme/).
 Members cannot read or change these settings. The public demo shows read-only
 fictional examples.
 

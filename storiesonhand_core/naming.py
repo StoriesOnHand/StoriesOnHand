@@ -17,6 +17,19 @@ DEFAULTS={
     'dailyFile':'{Series TitleYear} - {Air-Date} - S{season:00}E{episode:00} - {Episode Title}',
     'animeFile':'{Series TitleYear} - S{season:00}E{episode:00} - {Episode Title}',
 }
+def video_presets():
+    base={k:v for k,v in DEFAULTS.items() if k!='renameBooks'}
+    tags=' {[Quality Full]}{[MediaInfo VideoDynamicRangeType]}{[MediaInfo VideoCodec]}{[MediaInfo AudioCodec}{ MediaInfo AudioChannels]}{-Release Group}'
+    result={'Portable':base}
+    for label,identifier in [('Plex',' {tmdb-{TmdbId}}'),('Jellyfin / Emby',' [tmdbid-{TmdbId}]')]:
+        result[label]=dict(base,movieFolder=base['movieFolder']+identifier,
+            seriesFolder=base['seriesFolder']+identifier,
+            movieFile=base['movieFile']+identifier+tags,
+            episodeFile=base['episodeFile']+tags,dailyFile=base['dailyFile']+tags,
+            animeFile='{Series TitleYear} - S{season:00}E{episode:00}{ - Absolute:000} - {Episode Title}'+tags)
+    return result
+
+
 FORMATS={'movieFolder':'Movie folder','movieFile':'Movie filename','seriesFolder':'Series folder',
          'seasonFolder':'Season folder','specialsFolder':'Specials folder','episodeFile':'Standard episode',
          'dailyFile':'Daily episode','animeFile':'Anime episode'}
@@ -33,6 +46,13 @@ TOKENS={
  'MediaInfo VideoCodec':'Measured video codec','MediaInfo VideoBitDepth':'Measured video bit depth',
  'MediaInfo AudioCodec':'Measured audio codec','MediaInfo AudioChannels':'Measured channel count',
  'MediaInfo AudioLanguages':'Declared audio languages','MediaInfo SubtitleLanguages':'Declared subtitle languages',
+ 'Series CleanTitleWithoutYear':'Series title without its trailing year',
+ 'Episode CleanTitle':'Episode name with punctuation removed',
+ 'MediaInfo VideoDynamicRangeType':'Measured HDR or HLG signal',
+ 'MediaInfo AudioSummary':'Audio codec and channel layout',
+ 'MediaInfo DepthLabel':'Video bit depth with unit',
+ 'MediaInfo AudioLanguagesAll':'Declared audio languages in brackets',
+ 'MediaInfo SubtitleLanguagesAll':'Declared subtitle languages in brackets',
  'MediaInfo Full':'Measured codec/audio/language summary','MediaInfo 3D':'Known 3D format, when provided',
  'Release Group':'Known release group','Original Title':'Original release filename',
  'Original Filename':'Original release filename',
@@ -59,13 +79,22 @@ def clean(value,options=None,limit=200):
 def _token(raw):
     prefix=suffix='';body=raw.strip()
     if len(body)>2 and (body[0],body[-1]) in (('[',']'),('(',')')):prefix,suffix=body[0],body[-1];body=body[1:-1]
+    if body.casefold()=='-release group':prefix='-'
+    if body.casefold()=='- absolute:000':prefix=' - '
+    if body.casefold()=='custom formats' and raw.endswith(' '):suffix=' '
     name,sep,fmt=body.partition(':');normal=key(name)
+    if normal in ('episodecleantitle','episodetitle') and sep and re.fullmatch(r'[1-9]\d{0,2}',fmt):
+        return normal,fmt,prefix,suffix
     if normal not in KNOWN:raise ValueError('Unsupported naming token: '+name[:70])
     if sep and (normal not in NUMBERS or not re.fullmatch(r'0{1,3}',fmt)):raise ValueError('Number tokens support :0, :00 or :000.')
     return normal,fmt,prefix,suffix
 
 
 def _walk(template,values,options,used,missing):
+    # Fold optional Arr delimiters into the token so absent data leaves no debris.
+    template=re.sub(r'\[((?:tvdbid-|tmdbid-|imdbid-))\{(TvdbId|TmdbId|ImdbId)\}\]',r'{\1{\2}}',template,flags=re.I)
+    template=re.sub(r'\{\[MediaInfo AudioCodec\}\{\s*MediaInfo AudioChannels(?:\]\}|\}\])',r'{[MediaInfo AudioSummary]}',template,flags=re.I)
+    template=re.sub(r'\[\{MediaInfo VideoBitDepth\}bit\]',r'{[MediaInfo DepthLabel]}',template,flags=re.I)
     result=[];has_value=False;position=0
     while position<len(template):
         char=template[position]
@@ -78,7 +107,9 @@ def _walk(template,values,options,used,missing):
         raw=template[position+1:end-1]
         if '{' in raw:
             rendered,present=_walk(raw,values,options,used,missing)
-            if present:result.append('{'+rendered+'}');has_value=True
+            if present and raw.lower().startswith(('imdbid-','tmdbid-','tvdbid-')):
+                result.append('['+rendered+']');has_value=True
+            elif present:result.append('{'+rendered+'}');has_value=True
         else:
             normal,fmt,prefix,suffix=_token(raw);used.add(normal);value=values.get(normal,'')
             if value is None or value=='':missing.add(KNOWN[normal])
@@ -89,6 +120,7 @@ def _walk(template,values,options,used,missing):
                     last=values.get(normal+'end')
                     if type(last) is int and last>value:
                         rendered+=('-E' if normal=='episode' and options['multiEpisodeStyle']=='prefixed-range' else '-')+str(last).zfill(width)
+                elif fmt and normal in ('episodecleantitle','episodetitle'):rendered=str(value)[:int(fmt)].rstrip()
                 else:rendered=str(value)
                 result.append(prefix+rendered+suffix);has_value=True
         position=end
@@ -98,6 +130,26 @@ def _walk(template,values,options,used,missing):
 def render(template,values,options=None):
     options=options or DEFAULTS;used=set();missing=set()
     rendered,_=_walk(template,values,options,used,missing)
+    # Versioned movie files must begin with the exact folder name. Drop
+    # optional technical tags before shortening the movie title differently.
+    folder=options['movieFolder']
+    if (template==options['movieFile'] and template.startswith(folder+' {[')
+            and len(clean(rendered,options,limit=10000).encode('utf8'))>200):
+        return render(folder,values,options)[0],sorted(missing)
+    if len(rendered.encode('utf8'))>200:
+        # Trim descriptive text first. A long title must never swallow SxxExx or the year.
+        compact=dict(values)
+        for field in ('episodetitle','episodecleantitle','customformats','seriestitleyear','seriestitle','seriescleantitle','seriescleantitlewithoutyear','movietitle','moviecleantitle'):
+            if field not in used or not values.get(field):continue
+            text=str(values[field])
+            suffix=''
+            if field=='seriestitleyear' and values.get('seriesyear'):
+                suffix=' ('+values['seriesyear']+')'
+                text=text.removesuffix(suffix)
+            budget=max(32,len(text.encode('utf8'))-(len(rendered.encode('utf8'))-200))
+            compact[field]=text.encode('utf8')[:budget].decode('utf8','ignore').rstrip()+suffix
+            rendered,_=_walk(template,compact,options,used,missing)
+            if len(rendered.encode('utf8'))<=200:break
     rendered=re.sub(r'\(\s*\)|\[\s*\]|\{\s*\}','',rendered)
     rendered=re.sub(r'(?:\s+-\s*)+$','',rendered.strip())
     return clean(rendered,options),sorted(missing)
@@ -117,10 +169,10 @@ def validate(body):
             raise ValueError(FORMATS[name]+' must be a single filename component, under 500 characters.')
         used=set();_walk(template,{},settings,used,set())
         if name.startswith('movie') and not used&{'movietitle','moviecleantitle','originaltitle','originalfilename'}:raise ValueError('Movie naming needs a movie-title token.')
-        if name=='seriesFolder' and not used&{'seriestitle','seriescleantitle','seriestitleyear'}:raise ValueError('Series folders need a series-title token.')
+        if name=='seriesFolder' and not used&{'seriestitle','seriescleantitle','seriestitleyear','seriescleantitlewithoutyear'}:raise ValueError('Series folders need a series-title token.')
         if name in ('seasonFolder','specialsFolder') and 'season' not in used:raise ValueError('Season folders need a season-number token.')
         if name in ('episodeFile','dailyFile','animeFile'):
-            if not used&{'seriestitle','seriescleantitle','seriestitleyear'} or not {'season','episode'}.issubset(used):
+            if not used&{'seriestitle','seriescleantitle','seriestitleyear','seriescleantitlewithoutyear'} or not {'season','episode'}.issubset(used):
                 raise ValueError('Episode names need a series title and season/episode tokens so media servers can identify them.')
         if name=='dailyFile' and 'airdate' not in used:raise ValueError('Daily names need an Air-Date token.')
     return settings
@@ -129,6 +181,7 @@ def validate(body):
 def values(item,unit,source=None):
     title=str(item.get('title') or 'Untitled');year=str(item.get('year') or '')
     if not re.fullmatch(r'\d{4}',year):year=''
+    if year and title.endswith(' ('+year+')') and title[:-7].strip():title=title[:-7].rstrip()
     metadata=item.get('_namingMetadata',{});release=item.get('_release',{})
     def text(value):return ', '.join(map(str,value)) if isinstance(value,list) else str(value or '')
     out={'movietitle':title,'moviecleantitle':re.sub(r'[^\w\s-]','',title),'releaseyear':year,
@@ -150,6 +203,13 @@ def values(item,unit,source=None):
     try:out['airdate']=date.fromisoformat(air).isoformat() if isinstance(air,str) else ''
     except ValueError:out['airdate']=''
     for token,field in [('mediainfovideocodec','videoCodec'),('mediainfovideobitdepth','videoBitDepth'),('mediainfoaudiocodec','audioCodec'),('mediainfoaudiochannels','audioChannels'),('mediainfoaudiolanguages','audioLanguages'),('mediainfosubtitlelanguages','subtitleLanguages'),('mediainfo3d','threeD')]:out[token]=text(metadata.get(field))
+    out['seriescleantitlewithoutyear']=out['seriescleantitle']
+    out['episodecleantitle']=re.sub(r'[^\w\s-]','',str(out['episodetitle'] or ''))
+    out['mediainfovideodynamicrangetype']=text(metadata.get('dynamicRange'))
+    out['mediainfoaudiosummary']=' '.join(filter(None,[out['mediainfoaudiocodec'],out['mediainfoaudiochannels']]))
+    out['mediainfodepthlabel']=out['mediainfovideobitdepth']+'bit' if out['mediainfovideobitdepth'] else ''
+    for k in ('mediainfoaudiolanguages','mediainfosubtitlelanguages'):
+        out[k+'all']='['+out[k]+']' if out[k] else ''
     out['mediainfofull']=' '.join(out[key] for key in ('mediainfovideocodec','mediainfoaudiocodec','mediainfoaudiochannels','mediainfoaudiolanguages') if out[key])
     return out
 
@@ -172,9 +232,9 @@ class Naming:
     @staticmethod
     def preview(body=None):
         settings=validate(body or {})
-        item={'title':'Example Movie','year':2010,'kind':'movie','imdbId':'tt0000001',
+        item={'title':'Example Movie','year':2010,'tmdbId':'12345','kind':'movie','imdbId':'tt0000001',
               'editionTags':['Extended Edition'],'_namingMetadata':{'quality':'Bluray-1080p','videoCodec':'AVC','videoBitDepth':10,'audioCodec':'DTS','audioChannels':'5.1','audioLanguages':['EN','DE']}}
-        show=dict(item,title='Example Series',kind='tv');paths={};warnings=set()
+        show=dict(item,title='Example Series',kind='tv',tmdbId='45678');paths={};warnings=set()
         def make(label,item,unit,template):
             original=Path('Original.Movie.Release.mkv' if item['kind']=='movie' else 'Original.Series.Release.mkv')
             data=values(item,unit,original);folder,missing=render(settings['movieFolder' if item['kind']=='movie' else 'seriesFolder'],data,settings);warnings.update(missing)

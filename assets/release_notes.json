@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.16",
+      "title": "Media server naming presets",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Preview Portable, Plex or Jellyfin / Emby naming for new imports. Keep season and episode numbers visible on long titles.",
+        "Read more Sonarr and Radarr format tags and keep subtitles paired with files containing bracketed quality tags."
+      ]
+    },
+    {
       "version": "0.9.15",
       "title": "One-time admin release approval",
       "date": "2026-12-30",

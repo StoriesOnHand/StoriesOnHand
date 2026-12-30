@@ -618,7 +618,7 @@ class Engine:
             from .catalog import CatalogUnavailable
             try:details=self.catalog.details(item)
             except CatalogUnavailable:details={} # Keep the strict existing identity during a catalog outage.
-            identity={key:details[key] for key in ('originalYear','releaseYears','regionalReleaseDates','releaseDatesCheckedAt') if key in details}
+            identity={key:details[key] for key in ('originalYear','releaseYears','regionalReleaseDates','releaseDatesCheckedAt','imdbId') if key in details}
             if identity:
                 with db:
                     if not db.in_transaction:
@@ -1568,6 +1568,7 @@ class Engine:
                 audio=next((s for s in streams if s.get('codec_type')=='audio'),{})
                 height=video.get('height',0)
                 item['_namingMetadata']={'videoCodec':video.get('codec_name',''),
+                    'dynamicRange':{'smpte2084':'HDR','arib-std-b67':'HLG'}.get(video.get('color_transfer'),''),
                     'videoBitDepth':video.get('bits_per_raw_sample') or '',
                     'audioCodec':audio.get('codec_name',''),'audioChannels':audio.get('channel_layout') or audio.get('channels',''),
                     'quality':str(height)+'p' if type(height) is int and height>0 else '',
@@ -1710,7 +1711,9 @@ class Engine:
     @staticmethod
     def subtitle_files(file):
         result=[]
-        for path in file.parent.glob(file.stem+'.*'):
+        # Square brackets in Arr quality tags are literal filename characters.
+        from glob import escape
+        for path in file.parent.glob(escape(file.stem)+'.*'):
             if path.is_symlink() or not path.is_file() or path.suffix.lower() not in ('.srt','.vtt','.ass'):continue
             code=next((code for token in path.name[len(file.stem)+1:].split('.')[:-1] if (code:=language(token))),None)
             if not code or path.stat().st_size>16*1024**2:continue
@@ -1755,7 +1758,7 @@ class Engine:
                 if not f.read(8).startswith(b'%PDF-'):raise InvalidDownload('Not a valid PDF.')
         else:
             r=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,mp3,flac,aac,ogg,wav',
-                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,bits_per_raw_sample,channels,channel_layout:stream_tags=language','-of','json',str(file)],capture_output=True,text=True,timeout=30,
+                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,color_transfer,bits_per_raw_sample,channels,channel_layout:stream_tags=language','-of','json',str(file)],capture_output=True,text=True,timeout=30,
                 **({'pass_fds':inherit_fds} if inherit_fds else {}))
             if r.returncode:raise InvalidDownload('Media validation failed.')
             data=json.loads(r.stdout)

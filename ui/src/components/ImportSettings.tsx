@@ -18,6 +18,11 @@ export function NamingEditor({data,csrf,save}:Props&{save:(path:string,body:Row)
  return <fieldset className="space-y-3" disabled={waiting}>
  <h3>File naming</h3>
  <p>Applies to future imports. Existing library files and seeding sources stay in place.</p>
+ {data.presets&&<div className="space-y-2">
+ <h4>Start from a naming preset</h4>
+ <p>Portable keeps the usual title and year folders. Server presets add provider IDs and available quality tags. Preview the paths before saving. A different folder name can split an existing series.</p>
+ <div className="actions">{Object.keys(data.presets).map(label=><button type="button" key={label} onClick={()=>{set({...settings,...data.presets[label]});show(undefined);fail('')}}>{label}</button>)}</div>
+ </div>}
  <div className="actions">{Object.entries({renameMovies:'Rename movies',renameEpisodes:'Rename episodes',replaceIllegalCharacters:'Replace illegal characters',createMissingFolders:'Create missing folders'}).map(([k,label])=>
  <label key={k}><input type="checkbox" checked={!!settings[k]} onChange={e=>edit(k,e.target.checked)}/> {label}</label>)}</div>
  <div className="actions">

@@ -379,6 +379,9 @@ class Catalog:
             item['aliases']=list(dict.fromkeys(value for value in [*item.get('aliases',[]),*names] if isinstance(value,str) and value and value!=item['title']))[:12]
             if item['kind'] == 'movie':
                 # Search may use a regional date; release names use the original.
+                if (str(row.get('id'))==str(item.get('providerId')) and
+                        re.fullmatch(r'tt\d{5,12}',str(row.get('imdb_id') or ''))):
+                    item['imdbId']=row['imdb_id']
                 # Only this movie's verified dates may expand its identity years.
                 original=str(row.get('release_date') or '')[:4]
                 if re.fullmatch(r'[12]\d{3}',original):

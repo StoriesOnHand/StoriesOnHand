@@ -2755,7 +2755,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def naming_settings():
         settings=Naming(db()).get()
-        return jsonify(settings=settings,preview=Naming.preview(settings),tokens=NAMING_TOKENS)
+        from storiesonhand_core.naming import video_presets
+        return jsonify(settings=settings,preview=Naming.preview(settings),tokens=NAMING_TOKENS,presets=video_presets())
 
     def removal_item(identity):
         row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
