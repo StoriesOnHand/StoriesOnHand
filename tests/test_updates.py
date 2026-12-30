@@ -34,6 +34,19 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(manager.snapshot()['severity'],'security');self.assertEqual(manager.snapshot()['status'],'update')
         manager.manifest=manifest(('1.0.0','normal'));self.assertEqual(manager.snapshot()['status'],'unknown')
 
+    def test_full_local_archive_and_compatible_public_feed(self):
+        releases=[dict(version='0.9.'+str(i),date='2026-12-01',severity='normal',changes=['Fictional change']) for i in range(80)]
+        data=dict(channel='latest',releases=releases)
+        with self.assertRaises(ValueError):validate_manifest(data)
+        local=validate_manifest(data,max_entries=1000)
+        self.assertEqual(len(local['releases']),80)
+        with patch('storiesonhand_web.updates.bundled_manifest',return_value=local):
+            feed=create_site().test_client().get('/updates.json')
+        self.assertLessEqual(len(feed.data),MAXIMUM)
+        rows=validate_manifest(feed.json)['releases']
+        self.assertEqual(len(rows),60)
+        self.assertEqual(rows[0]['version'],'0.9.79')
+
     def test_history_only_includes_installed_or_older_bundled_releases(self):
         manager=self.manager('1.0.0');manager.local=manifest(('1.0.1','normal'),('1.0.0','normal'),('0.9.0','normal'))
         self.assertEqual([r['version'] for r in manager.snapshot()['history']],['1.0.0','0.9.0'])

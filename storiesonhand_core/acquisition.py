@@ -111,7 +111,16 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
     variant=unit.get('_requestOptions',item.get('_requestOptions',{})).get('variant') if video else None
     if variant and (resolution!=2160 if variant=='4k' else resolution not in (480,720,1080)):
         reasons.append('This release does not match the requested HD/4K variant');identity=False
-    if video and not identity:
+    # Manual-only exception. The title must end exactly where the release year starts.
+    review_year=False
+    if kind=='movie' and not unit.get('_upgrade') and reasons==['Movie year is missing or different']:
+        primary=str(item.get('originalYear') or item.get('year'))
+        found=re.findall(r'\b(?:18|19|20)\d{2}\b',name)
+        if (len(found)==1 and re.fullmatch(r'[12]\d{3}',primary)
+                and abs(int(found[0])-int(primary))==1
+                and any(title and name.startswith(title+' '+found[0]) for title in titles)):
+            review_year=True
+    if video and not identity and not review_year:
         # A new-release feed can contain hundreds of unrelated titles. Never
         # spend the regex profile budget on a known identity mismatch.
         return {'eligible':False,'identityMatches':False,'selectable':False,'reasons':reasons,
@@ -206,6 +215,12 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
             if ready is not None:
                 timing['eligibleAfter'] = ready
         reasons.append(delay)
+    if review_year and safe and not language_reasons:
+        import hashlib
+        evidence=[item.get('ref'),item['title'],primary,found[0],reasons,
+                  *[release.get(k) for k in ('provider','protocol','guid','title','size','fetched')]]
+        token=hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
+        timing['yearReview']={'catalog':primary,'release':found[0],'token':token}
     return {**timing,'eligible':not reasons,'identityMatches':identity,'selectable':identity and safe and not language_reasons,'reasons':reasons,'score':round(score),'language':language_info,
             'resolution':resolution,'size':size,**quality_details,**({'reading':reading['evidence']} if kind in ('book','audiobook') else {})}
 
@@ -449,6 +464,8 @@ class Jobs:
             if row['rejected'] or row['fingerprint'] in previous:r['assessment']=dict(r['assessment'],eligible=False,selectable=False,reasons=r['assessment']['reasons']+['This copy previously failed; skipped automatically'])
             if row['fingerprint'] in blocked:
                 r['assessment']=dict(r['assessment'],eligible=False,selectable=False,releaseBlocked=True,reasons=r['assessment']['reasons']+['This release is blocked by an administrator'])
+            if row['rejected'] or row['fingerprint'] in previous or r['assessment'].get('releaseBlocked'):
+                r['assessment'].pop('yearReview',None)
             result.append({key:r.get(key) for key in ('title','provider','protocol','size','seeders','assessment')}|{'id':row['id']})
         preferred='torrent' if self.preference()=='torrent-first' else 'usenet'
         arr_order=any(r['assessment'].get('arrOrder') for r in result)

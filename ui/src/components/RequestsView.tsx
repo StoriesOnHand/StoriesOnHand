@@ -142,7 +142,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                   </div>
                   <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
                   {adminCsrf&&/digital or physical release|home.release date/i.test(req.statusText||'')&&
-                    <a className="text-xs text-primary underline" href="/settings?tab=system&panel=server">Review release country</a>}
+                    <a className="text-xs text-primary underline" href="/settings?tab=system&panel=server">Review release country and optional fallback</a>}
+                  {adminCsrf&&/Requires (?:4K|[0-9]+p)|GB movie limit|outside the selected profile/i.test(req.statusText||'')&&
+                    <a className="text-xs text-primary underline" href="/settings?tab=quality">Review resolution and size limits</a>}
                   <RequestActivity req={req} stale={stale}/>
                   {req.retryDetails?.map(d=><div key={d.unit} className="mt-1 text-xs text-on-surface-variant">
                     {d.unit==='TITLE'?'Movie':d.unit} · {d.reason} · Next attempt after {new Date(d.retryAt*1000).toLocaleString()}

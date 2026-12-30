@@ -1,4 +1,5 @@
 import {useState,useEffect} from 'react';
+import {MigrationReview} from './MigrationReview';
 import {ServerControls} from './ServerControls';
 import {Recycle} from './Setup';
 import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';
@@ -224,6 +225,7 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  const [hold,delay]=useState(String(data.holdMinutes??0));
  return <><div className="members">{[['Version',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
  <ServerControls csrf={csrf} reload={reload}/>
+ <MigrationReview csrf={csrf} active={!!data.downloads}/>
  <TransferReview act={act} busy={busy}/>
  <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
  <fieldset disabled={busy}><div className="actions">

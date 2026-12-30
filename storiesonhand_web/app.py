@@ -80,6 +80,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         configuration=json.loads(path.read_text(encoding='utf-8'))
         require(Path(configuration.get('data_dir','/data')) == data)
     config=configuration
+    config['_shared_catalog']=bool(video_only and not config.get('disable_background') and
+        os.getenv('STORIESONHAND_SHARED_METADATA','1')=='1')
     data = Path(config.get('data_dir', '/data'))
     from .state_bridge import preflight
     preflight(data,config)
@@ -679,9 +681,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return redirect('/settings?tab=general&setup=1')
             elif path.startswith('/settings/'):
                 section=path.split('/')[-1]
+                if section=='migration':return redirect('/settings?tab=system&panel=seerr')
                 if section in ('subtitles','lists','instance','blocklist','backups','notifications-admin','notification-settings','server'):
                     return redirect('/settings?tab=system&panel='+section)
-                tab={'libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
+                tab={'updates':'updates','arr-migration':'system','libraries':'libraries','profiles':'quality','users':'household','setup':'connections'}.get(section,'general')
                 return redirect('/settings?tab='+tab)
             else:
                 try:response=app.send_static_file('hub/index.html')
@@ -967,16 +970,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='Choose a media type.'), 400
         if kind not in MediaTypes(db()).get():return jsonify(items=[],personalized=False,hidden=True,hasMore=False,total=0,page=1,message='This media type is hidden by the administrator.')
         principal=account();connection=db()
-        if video_only and kind in ('movie','tv','anime') and isinstance(catalogs,Catalog) and (request.args.get('quick')=='1' or not catalogs.tmdb_key):
+        if video_only and kind in ('movie','tv','anime') and isinstance(catalogs,Catalog) and (request.args.get('quick')=='1' or not (catalogs.tmdb_key or catalogs.shared_catalog)):
             from .keyless import SHELVES,discover as fast_discover
             shelf=request.args.get('shelf','')
             if shelf and shelf not in SHELVES:raise ValueError('Unknown category.')
             page=int(request.args.get('page',1));size=int(request.args.get('per_page',24))
             if not 1<=page<=20 or not 12<=size<=60:raise ValueError('Choose a valid page.')
-            remote_page=page if catalogs.tmdb_key else 1
-            pool=catalogs.cached(('quick',kind,shelf,bool(catalogs.tmdb_key),remote_page),lambda:fast_discover(catalogs,kind,shelf,remote_page),ttl=1800)
+            remote_page=page if (catalogs.tmdb_key or catalogs.shared_catalog) else 1
+            pool=catalogs.cached(('quick',kind,shelf,bool((catalogs.tmdb_key or catalogs.shared_catalog)),remote_page),lambda:fast_discover(catalogs,kind,shelf,remote_page),ttl=1800)
             visible=filter_content(pool)
-            if catalogs.tmdb_key:
+            if (catalogs.tmdb_key or catalogs.shared_catalog):
                 return jsonify(items=remember(visible),personalized=False,hasMore=bool(pool) and page<20,page=page,total=len(visible))
             offset=(page-1)*size
             return jsonify(items=remember(visible[offset:offset+size]),personalized=False,hasMore=offset+size<len(visible),page=page,total=len(visible))
@@ -1979,8 +1982,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         force=request.json.get('force',False)
         if type(force) is not bool:raise ValueError('Invalid selection mode.')
         if force and (not video_only or not account().is_admin):raise PermissionError()
+        review=request.json.get('yearReview')
+        if review is not None and (not force or not isinstance(review,str) or len(review)!=64):
+            raise ValueError('Review the movie year before forcing a selection.')
         try:
-            if force:engine.select(identity,release,replace=replace,actor=account().id)
+            if force:engine.select(identity,release,replace=replace,actor=account().id,**({'year_review':review} if review else {}))
             else:engine.select(identity,release,replace=replace)
         except ValueError as error:
             if str(error).startswith('Confirm that you want'):
@@ -2749,7 +2755,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def naming_settings():
         settings=Naming(db()).get()
-        return jsonify(settings=settings,preview=Naming.preview(settings),tokens=NAMING_TOKENS)
+        from storiesonhand_core.naming import video_presets
+        return jsonify(settings=settings,preview=Naming.preview(settings),tokens=NAMING_TOKENS,presets=video_presets())
 
     def removal_item(identity):
         row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()

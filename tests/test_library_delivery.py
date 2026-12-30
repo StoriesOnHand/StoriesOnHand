@@ -105,6 +105,34 @@ class SharedLibraryDeliveryTests(unittest.TestCase):
         self.assertEqual(delivery.filename(Path('release.mkv'),item,job),'Example Show (2024) - S02E03.mkv')
         with self.assertRaises(ServiceError):delivery.filename(Path('release.mkv'),item,self.job)
 
+    def test_version_labels_follow_complete_movie_prefix(self):
+        from storiesonhand_core.naming import video_presets,render,values
+        from storiesonhand_core.video_editions import marker
+        delivery=LibraryDelivery(self.config)
+        delivery.naming=video_presets()['Jellyfin / Emby']
+        for title in ('Fixture','風'*120):
+            item=dict(kind='movie',title=title,year='2024',provider='tmdb',providerId='42',
+                      _variant='4k',_namingMetadata={'quality':'2160p'},_requestOptions={'edition':'extended'})
+            video=delivery.filename(Path('example.mkv'),item,self.job)
+            prefix=render(delivery.naming['movieFolder'],values(item,{}),delivery.naming)[0]
+            self.assertIn(' (2024) [tmdbid-42]'+marker(item),video)
+            if title=='Fixture':self.assertTrue(video.startswith(prefix+marker(item)))
+            self.assertTrue(video.endswith(' - 4K.mkv'))
+            self.assertLessEqual(len(video.encode()),255)
+
+    def test_bracketed_release_and_sidecar_follow_the_same_version(self):
+        from storiesonhand_core.naming import video_presets
+        delivery=LibraryDelivery(self.config)
+        delivery.naming=video_presets()['Jellyfin / Emby']
+        item=dict(kind='movie',title='Fixture (2024)',year='2024',provider='tmdb',providerId='42',_variant='4k')
+        video=self.base/'Fixture [2160p].mkv'
+        sub=video.with_suffix('.EN.FORCED.srt')
+        sub.write_text('1 --> 2')
+        self.assertEqual(Engine.subtitle_files(video),[(sub,'en')])
+        filename=delivery.filename(video,item,self.job)
+        self.assertEqual(filename,'Fixture (2024) [tmdbid-42] - 4K.mkv')
+        self.assertEqual(delivery.filename(sub,item,self.job,video_source=video),filename[:-4]+'.en.forced.srt')
+
     def test_movie_and_subtitle_use_same_template_and_preserve_flags(self):
         item={'title':'A Movie','year':2024,'kind':'movie'}
         delivery=LibraryDelivery(self.config)

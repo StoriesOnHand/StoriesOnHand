@@ -3,6 +3,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 import json
 import hashlib
+import secrets
 import re
 import threading
 import time
@@ -71,6 +72,9 @@ class Catalog:
     def __init__(self, config):
         self.config=config
         self.tmdb_key = config.get('tmdb_key', '')
+        self.shared_catalog=config.get('_shared_catalog',False)
+        self.client_id=secrets.token_hex(16)
+        self.shared_pause=0.
         self.cache = {}
         self.lock = threading.Lock()
         self.pending_cache = {}
@@ -129,7 +133,8 @@ class Catalog:
                         if proxy.get('username'):authority=quote(proxy['username'],safe='')+':'+quote(proxy.get('password',''),safe='')+'@'+authority
                         proxy_url=parsed.scheme+'://'+authority;client.proxies.update(http=proxy_url,https=proxy_url)
                         client.trust_env=False
-                    response = client.post(url, json=body, timeout=timeout) if body is not None else client.get(url, params=params, timeout=timeout)
+                    response = client.post(url, json=body, timeout=timeout) if body is not None else client.get(url, params=params, timeout=timeout, allow_redirects=provider!='tmdb')
+                    if provider=='tmdb' and 300<=response.status_code<400:raise CatalogUnavailable('tmdb_unreachable')
                     # Transient provider throttling (OpenLibrary, TMDB, AniList) and
                     # 5xx are worth a bounded retry; a definitive 4xx is not.
                     if response.status_code in (429, 500, 502, 503, 504):
@@ -152,7 +157,32 @@ class Catalog:
                     _time.sleep(0.6 * (attempt + 1))
         raise CatalogUnavailable('tmdb_unreachable' if provider=='tmdb' else None) from None
 
+    def shared_metadata(self,path,params):
+        if time.monotonic()<self.shared_pause:raise CatalogUnavailable('tmdb_busy')
+        settings=self.config.get('instance_settings',{})
+        body={'path':path,'params':{'language':settings.get('metadataLanguage','en-US'),
+                                   'region':settings.get('metadataRegion','US'),**params}}
+        try:
+            with requests.post('https://storiesonhand.com/metadata/v1',json=body,
+                               headers={'X-SOH-Client':self.client_id},timeout=(3,8),
+                               allow_redirects=False,stream=True) as response:
+                if response.status_code==429:
+                    self.shared_pause=time.monotonic()+10
+                    raise CatalogUnavailable('tmdb_busy')
+                if response.status_code!=200:raise ValueError()
+                buf=bytearray()
+                for chunk in response.iter_content(65536):
+                    buf.extend(chunk)
+                    if len(buf)>3900000:raise ValueError()
+                result=json.loads(buf)
+                if not isinstance(result,(dict,list)):raise ValueError()
+                return result
+        except (requests.RequestException,ValueError):
+            raise CatalogUnavailable('tmdb_unreachable') from None
+
     def tmdb(self, path, **params):
+        if not self.tmdb_key and self.shared_catalog:
+            return self.shared_metadata(path,params)
         if not self.tmdb_key:
             raise CatalogUnavailable('tmdb_missing')
         from .tmdb_auth import authentication
@@ -194,7 +224,7 @@ class Catalog:
 
     def _video_search_once(self, query, kind):
         if self.config.get('_video_only'):
-            if self.tmdb_key:
+            if self.tmdb_key or self.shared_catalog:
                 try:return self._tmdb_search(query,kind)
                 except CatalogUnavailable:pass
             from .keyless import feed
@@ -349,6 +379,9 @@ class Catalog:
             item['aliases']=list(dict.fromkeys(value for value in [*item.get('aliases',[]),*names] if isinstance(value,str) and value and value!=item['title']))[:12]
             if item['kind'] == 'movie':
                 # Search may use a regional date; release names use the original.
+                if (str(row.get('id'))==str(item.get('providerId')) and
+                        re.fullmatch(r'tt\d{5,12}',str(row.get('imdb_id') or ''))):
+                    item['imdbId']=row['imdb_id']
                 # Only this movie's verified dates may expand its identity years.
                 original=str(row.get('release_date') or '')[:4]
                 if re.fullmatch(r'[12]\d{3}',original):
@@ -357,7 +390,18 @@ class Catalog:
                         for country in row.get('release_dates',{}).get('results',[]) if country.get('iso_3166_1')=='US'
                         for release in country.get('release_dates',[]) if release.get('type') in (2,3)]
                     regional=min((year for year in dates if re.fullmatch(r'[12]\d{3}',year)),default=original)
-                    item['releaseYears']=sorted({original,regional} if 0<=int(regional)-int(original)<=2 else {original})
+                    years={original,regional} if 0<=int(regional)-int(original)<=2 else {original}
+                    # Festival premieres can predate the primary theatrical year.
+                    # Never infer an alternate year from age or from a home release.
+                    if str(row.get('id'))==str(item['providerId']):
+                        from datetime import date
+                        for country in row.get('release_dates',{}).get('results',[]):
+                            for release in country.get('release_dates',[]):
+                                if release.get('type')!=1:continue
+                                try:premiere=date.fromisoformat(str(release.get('release_date'))[:10])
+                                except ValueError:continue
+                                if premiere.year==int(original)-1:years.add(str(premiere.year))
+                    item['releaseYears']=sorted(years)
                 from storiesonhand_core.movie_availability import regional_dates
                 item['regionalReleaseDates'] = regional_dates(row.get('release_dates', {}).get('results', []))
                 item['releaseDatesCheckedAt'] = row.get('_releaseCheckedAt', 0)

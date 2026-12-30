@@ -82,6 +82,10 @@ def _naming_preview(kind, current, source):
         if origin not in source:
             continue
         value = source[origin]
+        if (dest=='dailyFile' and isinstance(value,str) and value.startswith('{Series TitleYear} - {Air-Date}')
+                and '{episode' not in value.casefold() and '{season' not in value.casefold()):
+            # Keep the date and include canonical episode numbers in the review.
+            value=value.replace('{Air-Date}','{Air-Date} - S{season:00}E{episode:00}',1)
         try:
             # Variants such as {Series.Title} change token spacing in the source app.
             # Existing native validation alone treats them as aliases. Do not silently convert.

@@ -101,6 +101,51 @@ class JobFixture:
     def state(self):return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
 
 class JobRecoveryTests(JobFixture,unittest.TestCase):
+    def year_choice(self):
+        from storiesonhand_core.accounts import Accounts
+        Accounts(self.db,{'username':'owner'})
+        self.engine.config['_video_only']=True
+        self.enterContext(patch('storiesonhand_web.storage.shutil.disk_usage')).return_value.free=1024**4
+        self.enterContext(patch.object(self.engine.services,'download_protocols',return_value=['usenet']))
+        self.jobs.set_enabled(True)
+        self.jobs.update(self.job,state='waiting',selected_release=None)
+        rel=json.loads(self.db.execute('SELECT payload FROM acquisition_release').fetchone()[0])
+        rel['title']='Fictional.Film.2023.2160p'
+        rel['assessment']=assess(rel,self.engine.with_profile(self.db,self.item),{})
+        self.assertFalse(rel['assessment']['eligible'])
+        self.assertFalse(rel['assessment']['selectable'])
+        with self.db:self.db.execute('UPDATE acquisition_release SET payload=?',(json.dumps(rel),))
+        return self.jobs.choices(self.job)[0]['assessment']['yearReview']['token']
+
+    def test_reviewed_year_is_once_and_bound_to_selected_copy(self):
+        token=self.year_choice()
+        def choose(actor=1,proof=token):
+            self.engine.select(self.job,self.selected,actor=actor,year_review=proof)
+        with self.assertRaises(ServiceError):choose()
+        self.item['regionalReleaseDates']={'US':{'home':'2000-01-01'}}
+        with self.db:self.db.execute('UPDATE catalog SET metadata=?',(json.dumps(self.item),))
+        with self.assertRaises(ServiceError):choose(999)
+        with self.assertRaises(PermissionError):choose(None)
+        with self.assertRaises(ValueError):choose(proof='a'*64)
+        with self.assertRaises(ValueError):choose(proof=None)
+        choose()
+        with patch.object(self.engine.services,'submit',return_value='sabnzbd:fixture') as submit,patch.object(self.engine,'poll'):
+            self.engine.tick()
+            submit.assert_called_once()
+            self.assertEqual(self.db.execute("SELECT count(*) FROM engine_setting WHERE key GLOB 'video-force:*'").fetchone()[0],0)
+        self.assertEqual(json.loads(self.db.execute('SELECT metadata FROM catalog').fetchone()[0])['year'],'2024')
+        self.assertFalse(self.jobs.choices(self.job)[0]['assessment']['selectable'])
+
+    def test_changed_copy_loses_year_approval(self):
+        token=self.year_choice()
+        self.item['regionalReleaseDates']={'US':{'home':'2000-01-01'}}
+        with self.db:self.db.execute('UPDATE catalog SET metadata=?',(json.dumps(self.item),))
+        self.engine.select(self.job,self.selected,actor=1,year_review=token)
+        with self.db:self.db.execute("UPDATE acquisition_release SET payload=json_set(payload,'$.title','Fictional.Film.2023.1080p')")
+        with patch.object(self.engine.services,'submit') as submit:
+            self.engine.tick()
+            submit.assert_not_called()
+
     def test_force_is_one_admin_choice_and_never_skips_dates(self):
         from storiesonhand_web import video_guard
         from storiesonhand_core.accounts import Accounts
@@ -349,5 +394,28 @@ class RecoveryApiTests(JobFixture,unittest.TestCase):
             response=self.post(self.admin,{});self.assertEqual(response.status_code,200);self.assertTrue(response.json['needsConfirmation']);self.assertEqual(self.state()['state'],'uncertain')
             response=self.post(self.admin,{'confirmAbsent':True});self.assertEqual(response.status_code,200);self.assertEqual(self.state()['state'],'manual');submit.assert_not_called()
 
+
+class YearApprovalApiTests(JobFixture,unittest.TestCase):
+    def setUp(self):
+        with patch.dict('os.environ',STORIESONHAND_VIDEO_ONLY='1'):
+            RecoveryApiTests.setUp(self)
+
+    def test_year_review_requires_video_admin_csrf_and_explicit_force(self):
+        app=self.app
+        body=dict(force=True,yearReview='b'*64,releaseId=self.selected)
+        def post(source,values,csrf=True):
+            client=app.test_client()
+            with source.session_transaction(base_url=self.config['public_url']) as original:
+                with client.session_transaction(base_url=self.config['public_url']) as target:
+                    target.update(original)
+            return client.post(f'/api/admin/jobs/{self.job}/select',base_url=self.config['public_url'],
+                               json=values,headers={'X-CSRF-Token':'fixture'} if csrf else {})
+        with patch.object(Engine,'select') as select:
+            self.assertEqual(post(self.member,body).status_code,403)
+            self.assertEqual(post(self.admin,body,False).status_code,403)
+            self.assertEqual(post(self.admin,dict(body,force=False)).status_code,400)
+            select.assert_not_called()
+            self.assertEqual(post(self.admin,body).status_code,200)
+            select.assert_called_once_with(self.job,self.selected,replace=False,actor=1,year_review=body['yearReview'])
 
 if __name__=='__main__':unittest.main()

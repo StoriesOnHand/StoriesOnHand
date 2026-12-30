@@ -13,6 +13,18 @@ def component(value, fallback='Title'):
     return re.sub(r'[^\w .()\[\]-]', '_', str(value))[:140].strip('. ') or fallback
 
 
+def edition_stem(title,tag,settings):
+    # Keep the provider ID intact even with long multi-byte titles.
+    match=re.search(r' (?:\{(?:imdb|tmdb)-[a-z0-9]+\}|\[(?:imdb|tmdb)id-[a-z0-9]+\])$',title,re.I)
+    tail=(match.group(0) if match else '')+tag
+    head=title[:match.start()] if match else title
+    year=re.search(r' \(\d{4}\)$',head)
+    if year:
+        tail=year.group(0)+tail
+        head=head[:year.start()]
+    return clean(head,settings,200-len(tail.encode()))+tail
+
+
 class LibraryDelivery:
     def __init__(self, config):
         self.config = config
@@ -111,7 +123,7 @@ class LibraryDelivery:
                 if item['kind']=='movie':
                     from storiesonhand_core.video_editions import marker
                     tag=marker(item)
-                    if tag and '{edition-' not in title.casefold():title=title[:200-len(tag)]+tag
+                    if tag and '{edition-' not in title.casefold():title=edition_stem(title,tag,self.naming)
             if item['kind'] in ('book', 'audiobook') and item.get('authors'):
                 base = base / component(item['authors'][0], 'Unknown author')
             path = base / title
@@ -146,17 +158,25 @@ class LibraryDelivery:
             if item['kind']=='movie':
                 from storiesonhand_core.video_editions import marker
                 tag=marker(item)
-                if tag and '{edition-' not in stem.casefold():stem=stem[:200-len(tag)]+tag
+                if tag and '{edition-' not in stem.casefold():
+                    budget=200-len(tag.encode())
+                    folder=self.naming['movieFolder']
+                    if rename and self.naming['movieFile'].startswith(folder+' {['):
+                        prefix=render(folder,values(item,unit),self.naming)[0]
+                        extra=stem[len(prefix):] if stem.startswith(prefix) and len(stem.encode())<=budget else ''
+                        stem=edition_stem(prefix,tag,self.naming)+extra
+                    else:stem=edition_stem(stem,tag,self.naming)
             subtitle=''
             if source.suffix.lower() in ('.srt','.vtt','.ass'):
                 from storiesonhand_core.languages import language
                 tokens=source.stem[len(original.stem):].strip('.').split('.') if video_source else source.stem.split('.')
+                tokens=[token.casefold() for token in tokens]
                 code=next((code for token in tokens if (code:=language(token))),None)
                 subtitle='.'+code if code else ''
                 subtitle+=''.join('.'+flag for flag in ('forced','sdh','cc','default') if flag in tokens)
             variant=item.get('_variant') or unit.get('_requestOptions',{}).get('variant')
-            version=('.soh-4k' if variant=='4k' else '.soh-hd' if variant=='standard' else '')
-            version+='.soh-v'+str(job['selected_release']) if unit.get('_upgrade') else ''
+            version=(' - 4K' if variant=='4k' else ' - HD' if variant=='standard' else '')
+            version+=' - v'+str(job['selected_release']) if unit.get('_upgrade') else ''
             return stem+language_suffix+version+subtitle+source.suffix.lower()
         if source.suffix.lower() in ('.srt','.vtt','.ass') and language_suffix:
             # Keep sidecars paired with the video name after its language suffix.

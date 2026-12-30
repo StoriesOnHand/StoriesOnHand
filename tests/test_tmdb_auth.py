@@ -14,6 +14,7 @@ class TmdbAuthenticationTests(unittest.TestCase):
                 session=make.return_value.__enter__.return_value;session.headers={}
                 session.get.return_value=Mock(status_code=200,content=b'{}',json=Mock(return_value={'results':[]}))
                 self.assertEqual(Catalog({'tmdb_key':value}).tmdb('discover/movie'),{'results':[]})
+                self.assertFalse(session.get.call_args.kwargs['allow_redirects'])
                 params=session.get.call_args.kwargs['params']
                 self.assertEqual('api_key' not in params,bearer);self.assertEqual('Authorization' in session.headers,bearer)
                 if bearer:self.assertNotIn(value,json.dumps(params))

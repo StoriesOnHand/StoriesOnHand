@@ -490,6 +490,11 @@ def create_demo():
     @app.get('/api/admin/catalog/<int:identity>/managed-copy-requests')
     def managed_copy_requests(identity):return jsonify(requests=[])
 
+    @app.get('/api/admin/migration/seerr')
+    def demo_seerr():
+        return jsonify(items=[dict(planId='example',status='completed',progress=100,
+            result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True)
+
     @app.get('/api/admin/naming')
     def naming():
         from storiesonhand_core.naming import Naming,TOKENS

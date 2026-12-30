@@ -2,7 +2,86 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.16",
+      "title": "Media server naming presets",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Preview Portable, Plex or Jellyfin / Emby naming for new imports. Keep season and episode numbers visible on long titles.",
+        "Read more Sonarr and Radarr format tags and keep subtitles paired with files containing bracketed quality tags."
+      ]
+    },
+    {
+      "version": "0.9.15",
+      "title": "One-time admin release approval",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Admins can review a one-year movie discrepancy and approve a single copy in Choose release. The original catalog year and home release rules stay in effect."
+      ]
+    },
+    {
+      "version": "0.9.14",
+      "title": "Better movie matches and clearer request holds",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Match a verified earlier premiere year for the same movie while keeping home release checks in place.",
+        "See why copies failed year, resolution or size checks. Admins can open release and quality settings from Requests."
+      ]
+    },
+    {
+      "version": "0.9.13",
+      "title": "More keyless discovery filters",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Use Recent Releases, streaming providers, public lists and IMDb matches with the shared catalog."
+      ]
+    },
+    {
+      "version": "0.9.12",
+      "title": "Shared video metadata",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Find movies, shows and release dates through the shared catalog without entering a TMDB key. Personal connections still take priority."
+      ]
+    },
+    {
+      "version": "0.9.11",
+      "title": "Private TMDB setup",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Load a server-provided TMDB secret at startup without asking household members for a key."
+      ]
+    },
+    {
+      "version": "0.9.10",
+      "title": "File naming and Seerr history",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Preview movie and episode paths before saving naming rules for future imports.",
+        "Review Seerr account matches and choose which requests, lists and permissions to bring over."
+      ]
+    },
+    {
+      "version": "0.9.9",
+      "title": "Subtitle review, migration and release notes",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Read the installed version’s release notes and search earlier updates in Settings → What’s New.",
+        "Preview Sonarr and Radarr naming rules, quality profiles and exclusions before importing. Review the history and undo an import from System.",
+        "Track subtitle searches, compare timing previews, skip incorrect matches and save reviewed subtitles.",
+        "Choose subtitle languages by folder or title and set the verified upgrade window from 0 to 30 days."
+      ]
+    },
+    {
       "version": "0.9.8",
+      "title": "Discover charts and filters",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -11,6 +90,7 @@
     },
     {
       "version": "0.9.7",
+      "title": "Settings summary",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -19,6 +99,7 @@
     },
     {
       "version": "0.9.6",
+      "title": "Library checks and indexer migration",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -27,6 +108,7 @@
     },
     {
       "version": "0.9.5",
+      "title": "FlareSolverr connection checks",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -35,6 +117,7 @@
     },
     {
       "version": "0.9.4",
+      "title": "Server controls and release countries",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -43,6 +126,7 @@
     },
     {
       "version": "0.9.3",
+      "title": "Container build maintenance",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -51,6 +135,7 @@
     },
     {
       "version": "0.9.2",
+      "title": "Search activity and download progress",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -59,6 +144,7 @@
     },
     {
       "version": "0.9.1",
+      "title": "Title layout and poster fixes",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -68,6 +154,7 @@
     },
     {
       "version": "0.9.0",
+      "title": "Copyable diagnostic reports",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -76,6 +163,7 @@
     },
     {
       "version": "0.8.2",
+      "title": "Indexer messages in Settings",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -84,6 +172,7 @@
     },
     {
       "version": "0.8.1",
+      "title": "Indexer connection diagnostics",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -92,6 +181,7 @@
     },
     {
       "version": "0.8.0",
+      "title": "Pro and Simple views",
       "date": "2026-12-29",
       "severity": "normal",
       "changes": [
@@ -104,6 +194,7 @@
     },
     {
       "version": "0.7.2",
+      "title": "Python server and video dashboard",
       "date": "2026-12-28",
       "severity": "normal",
       "changes": [
@@ -113,6 +204,7 @@
     },
     {
       "version": "0.7.1",
+      "title": "Video library routing",
       "date": "2026-12-27",
       "severity": "normal",
       "changes": [

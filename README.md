@@ -88,3 +88,9 @@ An optional second country supplies a confirmed digital or physical date when th
 In **Settings → Indexers**, a saved Prowlarr connector appears read-only. Catalog providers take priority. To preview supported imports, mount a consistent copy of the old database at `/legacy/prowlarr/prowlarr.db` read-only. Keep this private database outside the repository. The app does not copy every remote provider automatically. Direct indexers support scheduled searches. New-release monitoring requires an enabled catalog provider or an existing connector.
 
 Review download processing and monitoring separately after upgrading. Older held requests require **Start request**. See [diagnostic codes](docs/ERROR_CODES.md) for grouped incidents and support reports.
+
+### Optional TMDB server secret
+
+To enable TMDB for the household, mount a private file at `/run/secrets/soh_tmdb` in the app container. Put one TMDB API key or read access token in the file and allow the application user to read it. Restart after changing the file. A saved TMDB connection or configured key takes precedence. Keep the secret outside the repository and Docker build context. Without a private key, the video app uses the shared Stories on Hand metadata service at https://storiesonhand.com/metadata/v1. It sends catalog queries (including search text, media identifiers, region and language) and a random process identifier for throttling. The service caches lookups in memory and forwards catalog requests to TMDB. Personal TMDB connections use TMDB directly. Set `STORIESONHAND_SHARED_METADATA=0` in the container environment and restart to disable the shared service. Basic discovery remains available.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. The [TMDB logo](https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg) is distributed separately under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

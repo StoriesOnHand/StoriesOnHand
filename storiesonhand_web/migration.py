@@ -220,7 +220,7 @@ class HistoryMigration:
         return {'status':row['status'],'progress':row['progress'],'total':row['total'],'result':json.loads(row['result'])}
 
     def start(self,actor,plan,review=None):
-        if not self.config.get('tmdb_key'):raise ValueError('Connect TMDB in Settings → Connections before importing titles.')
+        if not self.config.get('tmdb_key') and not self.config.get('_shared_catalog'):raise ValueError('Connect TMDB in Settings → Connections before importing titles.')
         with closing(self.connect()) as db:
             db.execute('BEGIN IMMEDIATE')
             if not reviewed.is_admin(db,actor):raise PermissionError()

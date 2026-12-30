@@ -42,6 +42,40 @@ class VersionSearchTests(unittest.TestCase):
         with patch.object(catalog,'tmdb',return_value=row):
             self.assertEqual(catalog.details(self.item)['releaseYears'],['2001','2002'])
 
+    def test_previous_premiere_matches_without_relaxing_home_gate(self):
+        from storiesonhand_core.movie_availability import waiting
+        releases=[dict(type=1,release_date='2001-08-04T00:00:00.000Z'),
+                  dict(type=3,release_date='2002-04-03'),dict(type=1,release_date='1998-05-01'),
+                  dict(type=1,release_date='2000-13-01')]
+        row=dict(id=42,release_date='2002-04-03',release_dates={'results':[
+            dict(iso_3166_1='GB',release_dates=releases),
+            dict(iso_3166_1='NL',release_dates=[dict(type=4,release_date='2011-11-23')])]})
+        catalog=Catalog({})
+        with patch.object(catalog,'tmdb',return_value=row):item=catalog.details(self.item)
+        self.assertEqual(item['releaseYears'],['2001','2002'])
+        self.assertEqual(item['originalYear'],'2002')
+        self.assertTrue(waiting(item,dict(window='home',country='GB')))
+        self.assertIsNone(waiting(item,dict(window='home',country='GB',fallbackCountry='NL')))
+        release=dict(self.release,title='Fictional.Journey.2001.1080p.BluRay',size=10*1024**3)
+        item['_quality']=dict(preferredResolution=2160,allowedResolutions=[2160,1080],fallbackTargetSizeGB=[6,14])
+        self.assertTrue(assess(release,item,{})['eligible'])
+        self.assertFalse(assess(dict(release,title='Different.Film.2001.1080p'),item,{})['identityMatches'])
+        for ident,kind,day in [(43,1,'2001-08-04'),(42,4,'2001-08-04'),(42,1,'2001-02-30')]:
+            row['id']=ident
+            releases[0].update(type=kind,release_date=day)
+            catalog=Catalog({})
+            with patch.object(catalog,'tmdb',return_value=row):
+                self.assertEqual(catalog.details(self.item)['releaseYears'],['2002'])
+
+    def test_blockers_include_year_resolution_and_size(self):
+        from storiesonhand_web.engine import movie_blockers
+        item=dict(self.item,_quality={'preferredResolution':2160,'allowedResolutions':[2160,1080]})
+        checks=[assess(dict(self.release,title=f'Fictional.Journey.{year}.{resolution}p',size=size*1024**3),item,{})
+                for year,resolution,size in [(2001,1080,10),(2002,480,1),(2002,1080,21)]]
+        message=movie_blockers([dict(assessment=a) for a in checks])
+        for reason in ('Year missing or different (1)','Requires 4K or 1080p (1)','14 GB movie limit (1)'):
+            self.assertIn(reason,message)
+
     def test_optional_year_lookup_outage_keeps_existing_strict_matching(self):
         from storiesonhand_web.catalog import CatalogUnavailable
         engine=Engine({},Mock(details=Mock(side_effect=CatalogUnavailable())))
@@ -82,6 +116,23 @@ class VersionSearchTests(unittest.TestCase):
         self.assertGreater(len(queries),1);self.assertLessEqual(len(queries),4)
         self.assertIn('Fictional Journey',queries)
         self.assertEqual(len(results),2)
+
+    def test_manual_review_only_for_exact_title_and_adjacent_year(self):
+        result=assess(self.release,self.item,{})
+        self.assertEqual(result['yearReview']['release'],'2001')
+        self.assertFalse(result['eligible'])
+        for title in ['Another.Title.2001','Fictional.Journey.3.2001','Fictional.Journey.1989',
+                      'Fictional.Journey.2001.2003','Fictional.Journey']:
+            self.assertNotIn('yearReview',assess(dict(self.release,title=title+'.1080p'),self.item,{}))
+        self.assertNotIn('yearReview',assess(dict(self.release,identityConflict=True),self.item,{}))
+
+    def test_search_reserves_a_slot_for_verified_premiere(self):
+        self.item.update(originalYear='2002',releaseYears=['2001','2002'])
+        queries,_=self.search(broaden=True)
+        self.assertEqual(queries[0],'Fictional Journey 2002')
+        self.assertIn('Fictional Journey 2001',queries)
+        self.assertIn('Fictional Journey',queries)
+        self.assertLessEqual(len(queries),4)
 
     def test_background_search_stays_economical_until_first_copy_was_rejected(self):
         queries,_=self.search();self.assertEqual(len(queries),1)

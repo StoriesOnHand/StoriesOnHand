@@ -188,7 +188,7 @@ def discover(catalog,kind,shelf,page=1):
     from .catalog import CatalogUnavailable
     if (shelf in TV_ONLY and kind!='tv') or (shelf=='asian-movies' and kind!='movie'):return []
     genre=GENRES[shelf][1 if kind=='movie' else 2] if shelf in GENRES else None
-    if catalog.tmdb_key and (shelf not in GENRES or genre):
+    if (catalog.tmdb_key or getattr(catalog,"shared_catalog",False)) and (shelf not in GENRES or genre):
         source='movie' if kind=='movie' else 'tv'
         args={'page':page,'include_adult':'false','sort_by':'popularity.desc'}
         if shelf.startswith('asian-'):args['with_origin_country']='KR|CN|TW|JP|HK|TH|VN|IN|PH|ID|MY|SG'
@@ -199,5 +199,5 @@ def discover(catalog,kind,shelf,page=1):
             data=catalog.tmdb('discover/'+source,**args)
             return [x for row in data.get('results',[]) if (x:=catalog.video(row,source)) and x['kind']==kind]
         except CatalogUnavailable:pass
-    if catalog.tmdb_key and page>1:return []
+    if (catalog.tmdb_key or getattr(catalog,"shared_catalog",False)) and page>1:return []
     return feed(kind,shelf)
