@@ -367,7 +367,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {item.status === 'downloading' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/15 border border-primary/35 text-primary text-[11px] font-mono">
                           <Clock className="w-3 h-3" />
-                          Downloading {item.progress ?? 50}%
+                          Downloading {item.progress!=null && item.progress+'%'}
                         </span>
                       )}
                       {item.status === 'upgrade_wanted' && (
@@ -408,11 +408,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       </div>
                     )}
 
-                    {item.status === 'downloading' && (
+                    {item.status === 'downloading' && item.progress!=null && (
                       <div className="max-w-xs h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
                         <div
                           className="h-full rounded-full progress-shimmer"
-                          style={{ width: `${item.progress ?? 50}%` }}
+                          style={{ width: `${item.progress}%` }}
                         />
                       </div>
                     )}

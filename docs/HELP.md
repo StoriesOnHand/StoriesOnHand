@@ -81,6 +81,10 @@ Open your profile to check the signed-in account. Check **Issues** for problems 
 
 ## Administrator setup checklist
 
+Choose your Discover shortcuts during the review step of guided setup or on your first visit to Discover. In **Settings → General → Discover categories**, search for a category, check individual boxes or use **Enable all** and **Disable all**. These choices are personal. Hiding a shortcut leaves titles in search and in the library.
+
+Regional drama categories cover China, Japan, South Korea, India, Taiwan and Thailand. Without a metadata key, the regional selections use a short list of titles verified against provider metadata. A title can be missing when the provider lacks country or genre information.
+
 1. Sign in as the owner. Use **Pro** to access administrative controls.
 2. Connect the media server and download client. Test them individually.
 3. Configure [indexers](#indexers), [library folders](#folders-and-existing-library-matching) and [quality profiles](#quality-profiles-hd-and-4k).

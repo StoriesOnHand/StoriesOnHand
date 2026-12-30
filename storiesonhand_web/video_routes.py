@@ -31,7 +31,7 @@ def register(app,config,catalog,db,account,authenticated,catalog_item,filter_con
         if not filter_content([item]):raise PermissionError()
         result=tools.episodes(item,request.args.get('season'),request.args.get('page',1));season=result['season']
         scopes=SeasonRequests(db());members=[(row['owner_id'],row['variant'],scopes.get(row['id'])) for row in db().execute('SELECT id,owner_id,variant FROM request WHERE catalog_id=?',(identity,))]
-        actor=account();result['canMonitor']=bool(actor.can_request or actor.is_admin)
+        actor=account();result['canMonitor']=item.get('provider')=='tmdb' and bool(actor.can_request or actor.is_admin)
         available=Availability(config,db(),inventory).video_units(item,identity)
         for episode in result['items']:
             present=f"s{season:02}e{episode['number']:02}" in available

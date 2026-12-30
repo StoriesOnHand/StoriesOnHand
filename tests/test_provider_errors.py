@@ -60,3 +60,33 @@ class ProviderErrors(unittest.TestCase):
             self.assertTrue(reply.json['ok'])
             self.assertIn('Reload', reply.json['message'])
             self.assertEqual(sum(c.args[1:2]==('PUT',) for c in call.call_args_list),1)
+
+class DirectIndexerErrors(unittest.TestCase):
+    @patch('storiesonhand_web.video_indexers.requests.get')
+    def test_admin_test_and_save(self, fetch):
+        from storiesonhand_web import video_indexers as direct
+        app = Flask(__name__)
+        app.testing = True
+        with tempfile.TemporaryDirectory() as folder:
+            config = dict(data_dir=folder, session_secret='fixture')
+            direct.register(app, config, lambda fn:fn)
+            client = app.test_client()
+            body = dict(name='Fixture', type='newznab', url='https://example.org/api', credential='private-value')
+            upstream = fetch.return_value.__enter__.return_value
+            for code, headers, hint in [
+                (403, {'cf-mitigated':'challenge'}, 'browser security check'),
+                (200, {'Content-Type':'text/html; charset=utf-8'}, 'web page'),
+                (403, {}, 'access denied'),
+                (429, {}, 'rate limit'),
+            ]:
+                upstream.status_code, upstream.headers = code, headers
+                upstream.content = b'private-value'
+                for action in ('test', 'save'):
+                    reply = client.post('/api/admin/video-indexers/'+action, json=body)
+                    self.assertEqual(reply.status_code, 400)
+                    self.assertIn(hint, reply.json['message'])
+                    self.assertNotIn(b'private-value', reply.data)
+                    self.assertFalse(config['_direct'])
+            upstream.status_code, upstream.headers = 200, {}
+            upstream.iter_content.return_value = [b"<caps><search available='yes'/></caps>"]
+            self.assertTrue(client.post('/api/admin/video-indexers/test', json=body).json['ok'])

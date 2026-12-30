@@ -165,3 +165,25 @@ test('Simple view hides elevated capabilities without changing account or promot
   assert.equal(session.user.admin,true);
   assert.equal(viewSessionFor(simple,false).user.admin,false);
 });
+
+test('shelf choices cover both drama regions and respect an empty account selection',()=>{
+  assert.deepEqual(hub.chosenShelves({videoShelves:''}),[]);
+  for(const k of ['j-drama','c-drama','k-drama','tw-drama','thai-drama','in-drama']){
+    assert.equal(hub.shelfKind(k),'tv');
+    assert.ok(hub.shelves[k]);
+  }
+  const all=Object.keys(hub.shelves);
+  assert.deepEqual(hub.chosenShelves({videoShelves:all.join(',')}),all);
+  assert.deepEqual(hub.chosenShelves({videoShelves:'family'}),['family']);
+});
+
+test('partial series keep active searches and separate download measurements', () => {
+  const row={kind:'tv',id:1,title:'Example',state:'partial',searchingCount:1,queuedCount:2,
+    transfers:[{jobId:3,label:'S01E03',percent:34},{jobId:4,label:'S01E04',percent:80},{jobId:5,label:'S01E05',percent:null}]};
+  const result=requestItem(row,true);
+  assert.equal(result.searchingCount,1);
+  assert.equal(result.queuedCount,2);
+  assert.deepEqual(result.transfers.map(t=>t.progress),[34,80,undefined]);
+  for(const state of ['waiting','queued','monitoring','saved','retrying'])
+    assert.equal(requestItem({kind:'movie',state},true).searchingCount,0);
+});

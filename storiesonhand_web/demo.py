@@ -28,6 +28,19 @@ for k,(kind,label) in enumerate(KINDS.items()):
           'language':'en','certification':'PG' if kind in ('movie','tv','anime') else None})
 
 
+VIDEO=('movie','tv','anime')
+FOLDERS=[dict(id=n,name=KINDS[k],kind=k,path='/demo/'+k,profileId=n) for n,k in enumerate(VIDEO,1)]
+for record in ITEMS:
+    if record['kind'] not in VIDEO:continue
+    cid=record['catalogId']
+    if cid==101:record.update(inLibrary=True,availability='partial',ready=3,total=30)
+    if record['kind']!='movie':
+        record.update(seasonCount=3,seasonList=[dict(number=i,episodeCount=10) for i in (1,2,3)])
+    record.update(requestedByYou=cid in (1,3,101,212),requestedGlobally=cid in (1,3,101,212),
+                  runtime=110 if record['kind']=='movie' else 42,quality='1080p',watchlisted=cid in (6,107,208))
+    if cid==1:record['description']='A lighthouse keeper hears a distress call from a ship that disappeared thirty years ago. This time, she recognizes the voice.'
+
+
 def create_demo():
     app=Flask(__name__,static_folder=str(ROOT/'static'),static_url_path='/assets')
     app.config['MAX_CONTENT_LENGTH']=16384
@@ -42,7 +55,7 @@ def create_demo():
         response.headers.update({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
           'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
           'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-          'Cache-Control':'no-store' if request.path.startswith('/api/') else 'public, max-age=300'})
+          'Cache-Control':'no-store' if request.path.startswith('/api/') else 'no-cache' if response.mimetype=='text/html' else 'public, max-age=300'})
         return response
 
     @app.get('/health')
@@ -73,7 +86,7 @@ def create_demo():
 
     @app.get('/api/session')
     def session():
-        return jsonify(user={'id':1,'name':'Demo Visitor','username':'demo','admin':True},
+        return jsonify(user={'id':1,'name':'Demo Visitor','username':'demo','admin':True,'canRequest':True},visibleMediaKinds=list(VIDEO),
           demo=True,csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
           readingLibraries=[],contentPolicy={'visibleKinds':list(KINDS),'allowedKinds':list(KINDS),'matureSources':False})
 
@@ -122,7 +135,21 @@ def create_demo():
     @app.get('/api/charts')
     def discover():
         kind=request.args.get('kind','all');query=request.args.get('q','').strip().casefold()[:150]
-        rows=[deepcopy(i) for i in ITEMS if (kind=='all' or i['kind']==kind) and (not query or query in i['title'].casefold())]
+        rows=[deepcopy(i) for i in ITEMS if (i['kind'] in VIDEO if kind=='all' else i['kind']==kind) and (not query or query in i['title'].casefold())]
+        shelf=request.args.get('shelf')
+        if shelf:
+            from .keyless import DRAMAS,GENRES
+            if shelf in DRAMAS:
+                slot=list(DRAMAS).index(shelf)
+                rows=[dict(i,genres=['Drama'],country=DRAMAS[shelf][0]) for i in rows
+                      if i['kind']=='tv' and (i['catalogId']-101)%6==slot]
+            elif shelf in GENRES:
+                slot=list(GENRES).index(shelf)
+                rows=[dict(i,genres=[GENRES[shelf][0]]) for i in rows if (i['catalogId']+slot)%3==0]
+            elif shelf.startswith('asian-'):
+                rows=[i for i in rows if i['catalogId']%2==0]
+        if request.args.get('quick')=='1' and len(rows)>1 and rows[0].get('requestedByYou'):
+            rows.append(rows.pop(0))
         result=listing(rows)
         result.update(title='Demo selections',source='Fictional demonstration catalog',period='week',
                       region='world',note='Illustrative rankings, not real viewing or sales statistics.',regions=[{'code':'world','name':'Worldwide'}])
@@ -133,7 +160,7 @@ def create_demo():
         found=item(identity)
         if not found:return jsonify(message='Demo title not found.'),404
         if found['kind'] in ('movie','tv','anime'):found['cast']=[{'id':1,'name':'Avery Stone','character':'Morgan','image':None}]
-        return jsonify(item=found,requested=False,requestId=None,watchlisted=False,readers=[],
+        return jsonify(item=found,requested=found.get('requestedByYou',False),requestId={1:1,3:3,101:13,212:36}.get(identity),watchlisted=found.get('watchlisted',False),readers=[],
           collectionAvailable=found['kind'] in ('book','audiobook','movie'),
           requestLanguage={'language':'en','foreignAudio':'dual'},languageNames={'en':'English'})
 
@@ -164,7 +191,12 @@ def create_demo():
 
     @app.get('/api/catalog/<int:identity>/seasons')
     def seasons(identity):
-        return jsonify(items=[{'number':n,'name':f'Season {n}','episodeCount':10,'availableEpisodes':3 if n==1 else 0,'airDate':f'202{n}-01-01','requested':False} for n in (1,2,3)],ongoing=True,requestId=None,selection=None)
+        found=item(identity)
+        if not found or found['kind'] not in ('tv','anime'):return '',404
+        def available(n):
+            if identity==101:return [1,2,3] if n==1 else []
+            return list(range(1,11)) if found['inLibrary'] else []
+        return jsonify(items=[{'number':n,'available':available(n),'name':f'Season {n}','episodeCount':10,'availableEpisodes':len(available(n)),'airDate':f'202{n}-01-01','requested':False} for n in (1,2,3)],ongoing=True,requestId=None,selection=None)
 
     @app.get('/api/catalog/<int:identity>/episodes')
     def episodes(identity):
@@ -172,7 +204,7 @@ def create_demo():
         try:season=int(request.args.get('season',1))
         except ValueError:return jsonify(message='Choose a season.'),400
         if not found or found['kind'] not in ('tv','anime') or season not in (1,2,3):return jsonify(message='Choose a fictional show season.'),404
-        return jsonify(items=[{'number':n,'season':season,'name':'A new beginning' if n==1 else f'Example episode {n}','airDate':f'202{season}-01-{n:02}','aired':True,'runtime':24,'inLibrary':season==1 and n<=3,'requested':False,'requestedByYou':False,'description':'A fictional episode overview. No downloadable episode is supplied.'} for n in range(1,11)],page=1,hasMore=False,season=season,total=10)
+        return jsonify(items=[{'number':n,'season':season,'name':'A new beginning' if n==1 else f'Example episode {n}','airDate':f'202{season}-01-{n:02}','aired':True,'runtime':24,'inLibrary':(season==1 and n<=3 if identity==101 else found['inLibrary']),'requested':False,'requestedByYou':False,'description':'A fictional episode overview. No downloadable episode is supplied.'} for n in range(1,11)],page=1,hasMore=False,season=season,total=10)
 
     @app.get('/api/catalog/<int:identity>/providers')
     def providers(identity):
@@ -197,23 +229,28 @@ def create_demo():
     @app.get('/api/requests')
     @app.get('/api/requests/shared')
     def requests_list():
-        rows=[dict(deepcopy(ITEMS[n]),id=n+1,state='available' if n==2 else 'waiting',message='Ready in the fictional library' if n==2 else 'Illustrative pending request',created_at='2026-01-15T16:00:00Z',canManage=True) for n in (0,2,35)]
+        rows=[dict(deepcopy(ITEMS[n]),id=n+1,state='available' if n==2 else 'waiting',message='Ready in the fictional library' if n==2 else 'Illustrative pending request',created_at='2026-01-15T16:00:00Z',canManage=True) for n in (0,2,12,35)]
+        rows[2].update(state='partial',message='3 of 30 episodes in your library.')
+        for row in rows:row.update(owner='Demo Visitor',variant='standard',mine=True)
         rows[-1].update(state='downloading', message='Simulated episode downloads', total=2,
-                        transfers=[{'label':'S01E01','percent':64,'secondsLeft':480},
-                                   {'label':'S01E02','percent':27,'secondsLeft':1140}])
+                        transfers=[{'jobId':901,'label':'S01E01','percent':64,'secondsLeft':480},
+                                   {'jobId':902,'label':'S01E02','percent':27,'secondsLeft':1140}])
         kind=request.args.get('kind');rows=[r for r in rows if not kind or kind=='all' or r['kind']==kind]
+        status=request.args.get('status','all')
+        q=request.args.get('q','').strip().casefold()
+        rows=[r for r in rows if q in r['title'].casefold() and (status=='all' or r['state']=={'ready':'available'}.get(status,status))]
         return jsonify(**listing(rows),collections=[],downloadsEnabled=False,requesters=[{'id':1,'name':'Demo Visitor'}])
 
     @app.get('/api/requests/<int:identity>/releases')
     def demo_releases(identity):
-        if identity not in (1,3,36):return jsonify(message='Fictional request not found.'),404
+        if identity not in (1,3,13,36):return jsonify(message='Fictional request not found.'),404
         jobs=[{'id':11,'unit_key':'title','label':'Full title','state':'waiting'}]
         if identity==36:
             jobs=[{'id':11,'unit_key':'s01e01','label':'S01E01','state':'waiting'},
                   {'id':12,'unit_key':'s01e02','label':'S01E02','state':'waiting'}]
         job=request.args.get('jobId',type=int) or jobs[0]['id']
         if job not in {row['id'] for row in jobs}:return jsonify(message='Fictional job not found.'),404
-        title=('Beyond the Pines '+next(x['label'] for x in jobs if x['id']==job)) if identity==36 else item(identity)['title']
+        title=ITEMS[identity-1]['title']+' '+next(x['label'] for x in jobs if x['id']==job)
         def sample(number,label,protocol,resolution,decision,why=(),basis=None):
             return {'id':number,'title':title+' · '+label,'protocol':protocol,'provider':'Demo source',
                     'size':2_800_000_000,'seeders':8,'decision':{'status':decision,'basis':basis},
@@ -227,7 +264,34 @@ def create_demo():
 
     @app.get('/api/library')
     @app.get('/api/watchlist')
-    def library():return jsonify(**listing([deepcopy(i) for i in ITEMS if i['inLibrary']]),collections=[])
+    def library():
+        flag='watchlisted' if request.path.endswith('watchlist') else 'inLibrary'
+        q=request.args.get('q','').strip().casefold()
+        return jsonify(**listing([i for i in ITEMS if i['kind'] in VIDEO and i.get(flag) and q in i['title'].casefold()]),collections=[])
+
+    @app.get('/api/admin/video-system')
+    def system():
+        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True)
+
+    @app.get('/api/admin/video-indexers')
+    def indexers():
+        return jsonify(items=[dict(id=1,name='Beacon Index',type='newznab',enabled=False)],presets=[],readOnly=True)
+
+    @app.get('/api/admin/provider-catalog')
+    def providers_list():
+        return jsonify(providers=[dict(key='alpine',name='Alpine Archive',protocol='usenet',language='en',privacy='Private')],configured=[],loading=False,readOnly=True)
+
+    @app.get('/api/admin/provider-catalog/alpine')
+    def example_provider():
+        return jsonify(name='Alpine Archive',enabled=False,priority=25,fields=[],readOnly=True)
+
+    @app.get('/api/admin/library/recycle-bin')
+    def recycle():
+        return jsonify(items=[],total=0,retentionDays=14,readOnly=True)
+
+    @app.get('/api/admin/removal-default')
+    def removal_defaults():
+        return jsonify(removeRequests=False,readOnly=True)
 
     def operation_page(rows):
         try:page=int(request.args.get('page',1));size=int(request.args.get('per_page',50))
@@ -291,7 +355,10 @@ def create_demo():
     def reader_accounts(identity=None):return jsonify(items=[])
 
     @app.get('/api/admin/settings')
-    def settings():return jsonify(downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
+    def settings():return jsonify(fictional=True,movieWindow={'country':'US','window':'home'},releaseDelays={'usenet':0,'torrent':0},searchConnector={'feedSupported':False},downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
+
+    @app.get('/api/admin/subtitles/settings')
+    def demo_subtitles():return jsonify(fictional=True,languages=['en'],languagesAvailable={'en':'English'},hearing='any',enabled=False,forced=False)
 
     @app.get('/api/admin/instance')
     def instance_settings():
@@ -315,14 +382,14 @@ def create_demo():
 
     @app.get('/api/admin/problems')
     def problems():
-        from .diagnostics import PROBLEMS,COMPONENTS
+        from .diagnostics import PROBLEMS,COMPONENTS,CODES
         rows=[]
         for index,(code,component,action) in enumerate([('service.failed','sabnzbd','Test a connection'),('import.failed','engine','Import a completed download')]):
             level,area,title,impact,next_step=PROBLEMS[code]
-            rows.append({'reference':'SOH-'+str(index+1).zfill(16),'severity':level,'component':component,'area':COMPONENTS[component],'action':action,'title':title,'impact':impact,'nextStep':next_step,'firstAt':'2026-01-15T15:00:00Z','lastAt':'2026-01-15T16:00:00Z','occurrences':index+2,'reviewed':False,'details':{'errorType':'ServiceError','locations':[],'jobId':900 if index else None}})
+            rows.append({'code':CODES[code],'reference':'SOH-'+str(index+1).zfill(16),'severity':level,'component':component,'area':COMPONENTS[component],'action':action,'title':title,'impact':impact,'nextStep':next_step,'firstAt':'2026-01-15T15:00:00Z','lastAt':'2026-01-15T16:00:00Z','occurrences':index+2,'reviewed':False,'details':{'errorType':'ServiceError','locations':[],'jobId':900 if index else None}})
         status=request.args.get('status','open');level=request.args.get('level','all');component=request.args.get('component','all');query=request.args.get('q','').casefold()
         rows=[row for row in rows if status!='reviewed' and (level=='all' or row['severity']==level) and (component=='all' or row['component']==component) and (not query or query in json.dumps(row).casefold())]
-        return jsonify(items=rows,total=len(rows),page=1,totalPages=1,perPage=20,open=2,reviewed=0,components=COMPONENTS,retentionDays=30,limit=2000,redacted=True,fictional=True,readOnly=True)
+        return jsonify(appVersion="Fictional demo",items=rows,total=len(rows),page=1,totalPages=1,perPage=20,open=2,reviewed=0,components=COMPONENTS,retentionDays=30,limit=2000,redacted=True,fictional=True,readOnly=True)
 
     @app.get('/api/admin/privileges')
     def privileges():
@@ -335,7 +402,8 @@ def create_demo():
     def request_options(identity=None):
         found=item(request.args.get('catalogId',type=int) or 1) if identity is None else ITEMS[(identity-1)%len(ITEMS)]
         if not found or found['kind'] not in ('movie','tv','anime'):return jsonify(message='Choose a fictional video title.'),400
-        return jsonify(kind=found['kind'],variants=[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],profiles=[{'id':1,'name':'Fictional balanced profile'}],folders=[],
+        folder=next((f for f in FOLDERS if f['kind']==found['kind']),{})
+        return jsonify(automaticFolderId=folder.get('id'),defaultProfileId=1,kind=found['kind'],variants=[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],profiles=[{'id':1,'name':'Fictional balanced profile','preferred':1080},{'id':2,'name':'Ultra HD','preferred':2160}],folders=[folder] if folder else [],
                        options={'variant':'standard','profileId':None,'folderId':None} if identity else None,canConfigure=True,readOnly=True)
 
     @app.get('/api/admin/activity')
@@ -362,10 +430,13 @@ def create_demo():
     def profiles():
         definitions=[{'preferredResolution':2160,'targetSizeGB':[18,20]},
                      {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
-                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]}]
+                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
+                     {'preferredResolution':1080,'allowedResolutions':[720,1080]},
+                     {'preferredResolution':2160,'allowedResolutions':[2160]}]
         rows=[{'id':n,'name':name,'description':desc,'mediaTypes':kinds,'definition':definitions[n-1]} for n,name,desc,kinds in
-              [(1,'4K Balanced','Fictional example movie profile.',['movie']),(2,'720p Balanced','Fictional example television profile.',['tv']),(3,'Anime','Fictional example anime profile.',['anime'])]]
-        return jsonify(defaults={'movie':1,'tv':2,'anime':3},folders=[],downloadsEnabled=False,readOnly=True,fictional=True,
+              [(1,'4K Balanced','Fictional example movie profile.',['movie']),(2,'720p Balanced','Fictional example television profile.',['tv']),(3,'Anime','Fictional example anime profile.',['anime']),
+               (4,'1080p Balanced','HD series with 720p fallback.',['tv','anime']),(5,'4K UHD (2160p only)','4K series only.',['tv','anime'])]]
+        return jsonify(defaults={'movie':1,'tv':2,'anime':3},folders=FOLDERS,downloadsEnabled=False,readOnly=True,fictional=True,
             reading={'book':{'formats':['epub','pdf'],'maximumGB':2},'audiobook':{'formats':['m4b','mp3'],'maximumGB':8,'production':'standard','allowAbridged':False}},profiles=rows)
 
     @app.get('/api/admin/guides')
@@ -443,7 +514,7 @@ def create_demo():
     @app.get('/<path:path>')
     def index(path=''):
         if path.startswith(('api/','assets/','brand-assets/')):return jsonify(message='This feature is not available in the read-only demo.'),404
-        return app.send_static_file('index.html')
+        return app.send_static_file('hub/index.html')
 
     from .help_pages import register as register_help
     register_help(app)

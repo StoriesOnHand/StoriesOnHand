@@ -4,8 +4,25 @@ from urllib.parse import quote
 import requests
 from .provider_response import read_json
 
-SHELVES={'asian-movies','asian-tv','k-drama','family','documentary','animation','horror','comedy','action','sci-fi'}
-GENRES={'family':('Family',10751),'documentary':('Documentary',99),'animation':('Animation',16),'horror':('Horror',27),'comedy':('Comedy',35),'action':('Action',28),'sci-fi':('Sci-Fi',878)}
+# Display label used by Cinemeta and distinct TMDB movie / television genres.
+GENRES={
+    'family':('Family',10751,10751),'documentary':('Documentary',99,99),
+    'animation':('Animation',16,16),'horror':('Horror',27,None),
+    'comedy':('Comedy',35,35),'action':('Action',28,10759),
+    'sci-fi':('Sci-Fi',878,10765),'adventure':('Adventure',12,10759),
+    'crime':('Crime',80,80),'drama':('Drama',18,18),'fantasy':('Fantasy',14,10765),
+    'history':('History',36,None),'music':('Music',10402,None),
+    'mystery':('Mystery',9648,9648),'romance':('Romance',10749,None),
+    'thriller':('Thriller',53,None),'war':('War',10752,10768),
+    'western':('Western',37,37),'sports':('Sport',None,None),
+    'biography':('Biography',None,None),'musical':('Musical',None,None),
+    'reality':('Reality-TV',None,10764),'talk':('Talk-Show',None,10767),
+    'game-show':('Game-Show',None,None),'news':('News',None,10763),
+}
+DRAMAS={'k-drama':('South Korea','KR'),'c-drama':('China','CN'),'j-drama':('Japan','JP'),
+        'tw-drama':('Taiwan','TW'),'thai-drama':('Thailand','TH'),'in-drama':('India','IN')}
+TV_ONLY={*DRAMAS,'asian-tv','reality','talk','game-show','news'}
+SHELVES={'asian-movies',*TV_ONLY,*GENRES}
 ASIA={'Japan','China','South Korea','Hong Kong','Taiwan','Thailand','Vietnam','Philippines','Indonesia','Malaysia','Singapore','India'}
 
 def fetch(path):
@@ -44,6 +61,7 @@ def card(row,source):
     if re.fullmatch(r'\d{4}-\d\d-\d\d',date):item['releaseDate' if kind=='movie' else 'firstAirDate']=date
     seasons={}
     for v in (row.get('videos') or [])[:5000]:
+        if not isinstance(v,dict):continue
         n=v.get('season')
         if type(n)==int and n>0:seasons[n]=seasons.get(n,0)+1
     if seasons:item['seasonList']=[dict(number=n,name=f'Season {n}',episodeCount=count) for n,count in sorted(seasons.items())]
@@ -52,6 +70,11 @@ def card(row,source):
 # Seed regional shelves even when no regional title is in the global top page.
 REGIONAL={'asian-movies':['tt6751668','tt0364569','tt0245429','tt5311514','tt4016934','tt1954470','tt5700672'],
           'asian-tv':['tt10919420','tt10850932','tt20869502','tt12451520','tt13666800','tt26315488'],
+          'c-drama':['tt14922556','tt5141800','tt10554898','tt28076458','tt32484114','tt21233692'],
+          'j-drama':['tt10795658','tt15289042','tt1882928','tt15964848','tt22187798','tt28314144'],
+          'tw-drama':['tt18382028','tt15808044','tt26687035'],
+          'thai-drama':['tt8824648','tt9310400','tt31158587','tt9136312'],
+          'in-drama':['tt6077448','tt9398466','tt9680440','tt6473300','tt9432978','tt6494622'],
           'k-drama':['tt10850932','tt10919420','tt20869502','tt13666800','tt26315488','tt5182866']}
 def regional(kind,shelf):
     from concurrent.futures import ThreadPoolExecutor
@@ -62,7 +85,7 @@ def regional(kind,shelf):
         except (CatalogUnavailable,ValueError,TypeError):return None
     with ThreadPoolExecutor(max_workers=4) as pool:
         return [x for x in pool.map(get,REGIONAL[shelf]) if x and x['kind']==kind and x['country'] in ASIA and
-                (shelf!='k-drama' or x['country']=='South Korea' and 'Drama' in x['genres'])]
+                (shelf not in DRAMAS or x['country']==DRAMAS[shelf][0] and 'Drama' in x['genres'])]
 
 def feed(kind,shelf='',term=''):
     if shelf in REGIONAL:return regional(kind,shelf)
@@ -74,10 +97,41 @@ def feed(kind,shelf='',term=''):
         x=card(row,source)
         if not x or not term and x['kind']!=kind:continue
         if shelf.startswith('asian-') and x['country'] not in ASIA:continue
-        if shelf=='k-drama' and (x['country']!='South Korea' or 'Drama' not in x['genres']):continue
         if shelf in GENRES and GENRES[shelf][0] not in x['genres']:continue
         result.append(x)
     return result
+
+def browse_seasons(catalog, identity):
+    """Browser-only listings. Never infer a pack size or air eligibility here."""
+    from .catalog import CatalogUnavailable
+    if not isinstance(identity,str) or not re.fullmatch(r'tt[0-9]{6,12}',identity):
+        raise CatalogUnavailable()
+    meta=catalog.cached(('airings','series',identity),
+                        lambda:fetch('meta/series/'+identity).get('meta',{}),ttl=21600)
+    if not isinstance(meta,dict) or meta.get('id')!=identity or not isinstance(meta.get('videos'),list):
+        raise CatalogUnavailable()
+    if 'Adult' in (meta.get('genres') or meta.get('genre') or []):
+        raise CatalogUnavailable()
+    groups={}
+    for row in meta['videos'][:10000]:
+        if not isinstance(row,dict):continue
+        n,e=row.get('season'),row.get('episode')
+        if type(n)!=int or type(e)!=int or not (0<=n<=1000 and 1<=e<=10000):continue
+        group=groups.setdefault(n,{})
+        if e in group:
+            # Conflicting entries can establish a number but not a title or date.
+            group[e]=dict(season_number=n,episode_number=e)
+            continue
+        raw=row.get('released') or row.get('firstAired')
+        air=None
+        if isinstance(raw,str):
+            from datetime import date
+            try:air=date.fromisoformat(raw[:10]).isoformat()
+            except ValueError:pass
+        group[e]=dict(season_number=n,episode_number=e,air_date=air,
+                      name=str(row.get('name') or '')[:300],overview=str(row.get('overview') or '')[:1500])
+    return groups
+
 
 def episode_schedule(catalog, identity):
     """Use only dated, unambiguous episode records from the requested series."""
@@ -132,15 +186,18 @@ def details(item):
 
 def discover(catalog,kind,shelf,page=1):
     from .catalog import CatalogUnavailable
-    if catalog.tmdb_key:
+    if (shelf in TV_ONLY and kind!='tv') or (shelf=='asian-movies' and kind!='movie'):return []
+    genre=GENRES[shelf][1 if kind=='movie' else 2] if shelf in GENRES else None
+    if catalog.tmdb_key and (shelf not in GENRES or genre):
         source='movie' if kind=='movie' else 'tv'
         args={'page':page,'include_adult':'false','sort_by':'popularity.desc'}
         if shelf.startswith('asian-'):args['with_origin_country']='KR|CN|TW|JP|HK|TH|VN|IN|PH|ID|MY|SG'
-        if shelf=='k-drama':args.update(with_origin_country='KR',with_genres=18)
-        if shelf in GENRES:args['with_genres']=GENRES[shelf][1]
-        if kind=='anime':args.update(with_original_language='ja',with_genres=16)
+        if shelf in DRAMAS:args.update(with_origin_country=DRAMAS[shelf][1],with_genres=18)
+        if genre:args['with_genres']=genre
+        if kind=='anime':args.update(with_original_language='ja',with_genres=f'16,{genre}' if genre and genre!=16 else 16)
         try:
             data=catalog.tmdb('discover/'+source,**args)
             return [x for row in data.get('results',[]) if (x:=catalog.video(row,source)) and x['kind']==kind]
         except CatalogUnavailable:pass
+    if catalog.tmdb_key and page>1:return []
     return feed(kind,shelf)

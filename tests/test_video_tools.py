@@ -21,6 +21,38 @@ class VideoToolTests(unittest.TestCase):
         params=self.catalog.tmdb.call_args.kwargs;self.assertEqual(params['with_genres'],'16,18');self.assertEqual(params['with_original_language'],'ja')
         with self.assertRaises(ValueError):self.tools.discover({'kind':'anime','language':'en'})
 
+    def test_country_drama_filters_with_and_without_a_key(self):
+        from unittest.mock import patch
+        from storiesonhand_web.keyless import DRAMAS,discover,REGIONAL
+        for shelf,(country,code) in DRAMAS.items():
+            def fake(path):
+                return {'meta':dict(id=path.split('/')[-1],name='Sample',country=country,genres=['Drama'])}
+            with patch('storiesonhand_web.keyless.fetch',side_effect=fake):
+                self.catalog.tmdb_key=''
+                self.assertEqual(len(discover(self.catalog,'tv',shelf)),len(REGIONAL[shelf]))
+                self.assertEqual(discover(self.catalog,'movie',shelf),[])
+            self.catalog.tmdb_key='fictional'
+            self.catalog.tmdb.return_value={'results':[]}
+            discover(self.catalog,'tv',shelf)
+            self.assertEqual(self.catalog.tmdb.call_args.kwargs['with_origin_country'],code)
+            self.assertEqual(self.catalog.tmdb.call_args.kwargs['with_genres'],18)
+
+    def test_keyless_browse_pages_do_not_expand_schedules(self):
+        from unittest.mock import patch
+        from storiesonhand_web.keyless import episode_schedule
+        item=dict(kind='tv',provider='cinemeta',providerId='tt1234567')
+        videos=[dict(season=1,episode=i,name=f'Chapter {i}') for i in range(1,53)]
+        videos.extend([dict(season=1,episode=2,name='Conflict'),dict(season=0,episode=1,name='Special')])
+        with patch('storiesonhand_web.keyless.fetch',return_value={'meta':{'id':'tt1234567','videos':videos}}) as fetch:
+            first=self.tools.episodes(item,'1',1)
+            self.assertTrue(first['hasMore'])
+            self.assertFalse(first['items'][1]['name'])
+            self.assertEqual([e['number'] for e in self.tools.episodes(item,1,2)['items']],[51,52])
+            self.assertEqual(self.tools.episodes(item,0,1)['items'][0]['name'],'Special')
+            self.assertEqual(episode_schedule(self.catalog,'tt1234567'),{})
+            fetch.assert_called_once()
+            self.catalog.tmdb.assert_not_called()
+
     def test_episode_boundaries_deduplication_and_unknown_airdates(self):
         item={'provider':'tmdb','providerId':'7','kind':'tv','seasonList':[{'number':1}]}
         rows=[{'episode_number':n,'season_number':1,'name':'Example '+str(n),'air_date':'2020-01-01'} for n in range(1,54)]

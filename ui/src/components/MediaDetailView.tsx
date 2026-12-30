@@ -16,12 +16,15 @@ import {
   Star,
   AlertCircle,
 } from 'lucide-react';
-import { MediaItem, ReleaseItem } from '../types/glassarr';
+import {RequestActivity} from './RequestActivity';
+import { MediaItem, ReleaseItem, HouseholdRequest } from '../types/glassarr';
 import { KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface MediaDetailViewProps {
   item: MediaItem;
+  activity?: HouseholdRequest;
+  stale?: boolean;
   releases: ReleaseItem[];
   onBack: () => void;
   onRequest: (id: string) => void;
@@ -33,7 +36,7 @@ interface MediaDetailViewProps {
 }
 
 export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
-  item,
+  item, activity, stale,
   releases,
   onBack, onRequest,
   onToggleWatchlist,
@@ -67,12 +70,12 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#090D11]/95 via-[#090D11]/78 to-[#090D11]/40" />
 
         <div className="relative z-10 p-6 sm:p-8 flex flex-col md:flex-row gap-6 lg:gap-8">
-          <div className="w-40 sm:w-48 aspect-[2/3] rounded-2xl overflow-hidden border border-white/[0.16] shadow-2xl shrink-0">
+          <div className="self-center md:self-start w-40 sm:w-48 aspect-[2/3] rounded-2xl overflow-hidden border border-white/[0.16] shadow-2xl shrink-0">
             <MediaPoster
               src={item.posterUrl}
               alt={item.title}
               gradient={item.accentGradient}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain"
             />
           </div>
 
@@ -122,6 +125,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
               ) : <span className="rounded-lg border border-primary/35 bg-primary/15 px-2.5 py-1 text-xs text-primary" role="status">{(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}</span>}
             </div>
 
+            {activity && <RequestActivity req={activity} stale={stale}/>}
             {/* Technical Specs Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <SpecCard label="Profile" value={item.qualityProfile} />

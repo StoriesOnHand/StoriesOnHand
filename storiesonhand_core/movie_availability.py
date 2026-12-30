@@ -7,13 +7,19 @@ WINDOWS = {'announced', 'cinema', 'home'}
 
 
 def validate(value):
-    if not isinstance(value, dict) or set(value) != {'window', 'country'}:
+    if not isinstance(value, dict) or set(value)-{'fallbackCountry'} != {'window', 'country'}:
         raise ValueError('Choose a release window and a two-letter country code.')
     if not isinstance(value['window'], str) or value['window'] not in WINDOWS:
         raise ValueError('Choose announced, theatrical or home release.')
     if not isinstance(value['country'], str) or not re.fullmatch('[A-Za-z]{2}', value['country']):
         raise ValueError('Enter a two-letter country code such as US or GB.')
-    return {'window': value['window'], 'country': value['country'].upper()}
+    result = {'window': value['window'], 'country': value['country'].upper()}
+    if 'fallbackCountry' in value:
+        other=value['fallbackCountry']
+        if value['window']!='home' or not isinstance(other,str) or not re.fullmatch('[A-Za-z]{2}',other) or other.upper()==result['country']:
+            raise ValueError('Choose a different fallback country for home releases.')
+        result['fallbackCountry']=other.upper()
+    return result
 
 
 def policy(db):
@@ -61,10 +67,22 @@ def regional_dates(groups):
     return result
 
 
+def release_country(item, settings):
+    country=settings['country']
+    dates=item.get('regionalReleaseDates')
+    if settings['window']=='home' and settings.get('fallbackCountry') and isinstance(dates,dict):
+        local=dates.get(country)
+        if local is None or isinstance(local,dict) and not local.get('home'):
+            other=settings['fallbackCountry']
+            if isinstance(dates.get(other),dict) and dates[other].get('home'):
+                return other
+    return country
+
+
 def waiting(item, settings, today=None):
     if item['kind'] != 'movie' or settings['window'] == 'announced':
         return None
-    country = settings['country']
+    country = release_country(item, settings)
     window = settings['window']
     regions = item.get('regionalReleaseDates')
     dates = regions.get(country) if isinstance(regions,dict) else None
@@ -94,7 +112,7 @@ def card_timing(item, settings, today=None):
     hold = waiting(item, settings, today)
     if hold:
         return {'message': hold}
-    country = settings['country']
+    country = release_country(item, settings)
     try:
         home = date.fromisoformat(item['regionalReleaseDates'][country]['home'])
     except (KeyError, TypeError, ValueError):

@@ -11,8 +11,15 @@ export function preferenceUpdate(current: Row, patch: Row) {
   }
   return { recommendationsEnabled, hideRequested, ...patch };
 }
-export const shelves:Record<string,string>={'asian-movies':'Asian movies','asian-tv':'Asian TV','k-drama':'Korean dramas',family:'Family',animation:'Animation',documentary:'Documentaries',horror:'Horror',comedy:'Comedy',action:'Action','sci-fi':'Science fiction'};
-export const chosenShelves=(prefs:Row)=>String(prefs.videoShelves??'asian-movies,asian-tv,k-drama,family,documentary').split(',').filter(k=>Object.hasOwn(shelves,k));
+export const shelfGroups:Record<string,Record<string,string>>={
+  'Around the world':{'asian-movies':'Asian movies','asian-tv':'Asian TV','k-drama':'Korean dramas','c-drama':'Chinese dramas','j-drama':'Japanese dramas','tw-drama':'Taiwanese dramas','thai-drama':'Thai dramas','in-drama':'Indian dramas'},
+  'Genres':{action:'Action',adventure:'Adventure',animation:'Animation',comedy:'Comedy',crime:'Crime',drama:'Drama',family:'Family',fantasy:'Fantasy',horror:'Horror',music:'Music',musical:'Musicals',mystery:'Mystery',romance:'Romance','sci-fi':'Science fiction',thriller:'Thrillers',war:'War',western:'Westerns'},
+  'Real stories':{biography:'Biography',documentary:'Documentaries',history:'History',sports:'Sports'},
+  'Television':{'game-show':'Game shows',news:'News',reality:'Reality TV',talk:'Talk shows'},
+};
+export const shelves:Record<string,string>=Object.assign({},...Object.values(shelfGroups));
+export const shelfKind=(key:string)=>key==='asian-movies'?'movie':key==='asian-tv'||key.endsWith('-drama')||Object.hasOwn(shelfGroups.Television,key)?'tv':'all';
+export const chosenShelves=(prefs:Row)=>String(prefs.videoShelves??'asian-movies,asian-tv,k-drama,c-drama,j-drama,family,documentary,action,comedy,drama,sci-fi').split(',').filter(k=>Object.hasOwn(shelves,k));
 export const kinds: MediaKind[] = ['movie', 'tv', 'anime'];
 export const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 export const video = (r: Row) => r && kinds.includes(r.kind) && validId(r.catalogId);
@@ -69,7 +76,7 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const transfers: TransferItem[] = ['downloading','partial'].includes(state) ? rows(r.transfers)
     .filter(t => validId(t.jobId)).map(t => ({
       id:String(t.jobId), title:text(r.title), subtitle:text(t.label) || 'Download', client:r.kind,
-      progress:number(t.percent), tone:'primary',
+      progress:typeof t.percent==='number' && t.percent>=0 && t.percent<=100 ? t.percent : undefined, tone:'primary',
       eta:validId(t.secondsLeft) ? `~${Math.ceil(t.secondsLeft/60)} min` : 'ETA unknown',
     })) : [];
   const status = transfers.length ? 'downloading' : hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
@@ -90,6 +97,8 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
     canStart: state==='saved' && r.canStart===true && !!text(r.created_at),
     canRetryImport: r.mine === true && r.retryImport === true,
     canManage: canDecide && r.canManage === true, nextCheck: hold ? dateLabel(r.release.nextCheck) : undefined,
+    searchingCount: number(r.searchingCount) ?? (state==='searching'?1:0),
+    queuedCount: number(r.queuedCount) ?? (state==='queued'?1:0),
     progress: number(r.progress), requestedAt: dateLabel(r.requested_at),
   };
 }

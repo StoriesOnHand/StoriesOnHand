@@ -277,7 +277,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </span>
               </div>
 
-              {spotlight.status === 'downloading' && (
+              {spotlight.status === 'downloading' && spotlight.progress!=null && (
                 <div className="max-w-sm space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-mono text-primary">
                     <span>Downloading</span>

@@ -1,3 +1,4 @@
+import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
 import {CalendarDays,ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
@@ -5,7 +6,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
-import { calendarEvents, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { calendarEvents, shelfKind, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
 import { LocalSubtitles } from './components/LocalSubtitles';
 import { MediaPoster } from './components/MediaPoster';
 import { AppShell } from './components/AppShell';
@@ -50,7 +51,7 @@ export default function App() {
   if (!viewSession || !session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
     {error || 'Loading Stories on Hand…'} {error && <button className={actionStyle} onClick={()=>location.reload()}>Try again</button>}
   </div></main>;
-  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user}/>;
+  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user} preferences={preferences}/>;
   function changeView(mode:InterfaceMode) {
     if(mode==='simple') sessionStorage.setItem('simple-view',String(session!.user.id));
     else sessionStorage.removeItem('simple-view');
@@ -89,6 +90,19 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const key = routePath(route);
   const data = snapshot?.key === key ? snapshot.data : undefined;
   const refresh = useCallback(()=>setRevision(n=>n+1),[]);
+  // Schedule after the last response, so slow servers never accumulate polls.
+  useEffect(()=>{
+    if(loading)return;
+    const detail=data?.activity;
+    if(activeView==='detail' && detail && (detail.searchingCount||detail.queuedCount||detail.transfers.length)){
+      const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},8000);
+      return ()=>window.clearTimeout(timer);
+    }
+    if(activeView!=='requests')return;
+    const busy=data?.transfers.length || data?.requests.some(r=>r.searchingCount||r.queuedCount||r.transfers.length);
+    const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},busy||route.requestStatus==='searching'?8000:30000);
+    return ()=>window.clearTimeout(timer);
+  },[activeView,loading,data,refresh,route.requestStatus]);
   const toast = useCallback((message:string,tone:ToastMessage['tone']='success')=>{
     const id = ++sequence.current;
     setToasts(prev=>[...prev.slice(-2),{id,message,tone}]);
@@ -109,7 +123,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   useEffect(()=>{
     const onHistory = () => {setRoute(currentRoute());setDepth(history.state?.depth ?? 1);setCommandOpen(false);setSource(undefined);};
     const onFocus = () => { if (document.visibilityState==='visible') refresh(); };
-    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','requests','detail','wanted','releases'].includes(activeView)) refresh();},60000);
+    const timer = window.setInterval(()=>{if (!document.hidden && ['discover','library','watchlist','detail','wanted','releases'].includes(activeView)) refresh();},60000);
     window.addEventListener('popstate',onHistory);
     window.addEventListener('focus',onFocus);
     window.addEventListener('pageshow',onFocus);
@@ -280,15 +294,21 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
+        {session.demo && <aside className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-4 px-4 py-3 rounded-xl border border-primary/25 bg-primary/10 text-sm">
+          <strong className="text-primary">Demo · {interfaceMode==='pro'?'Pro':'Simple'}</strong>
+          <span>Try the top switch, requests and watchlist. Changes last until refresh. Never enter real credentials.</span>
+          <button className="underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
+        </aside>}
+        {activeView==='discover'&&!term&&!session.demo&&preferences.videoShelves==null&&<WelcomeCategories save={save} busy={saving}/>}
         {activeView==='discover'&&!term&&<nav aria-label="Discovery categories" className="discover-tools">
-          <label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
+          {chosenShelves(preferences).length>0&&<label><ListFilter size={17}/><span>{shelves[route.shelf||'']||'Categories'}</span><ChevronDown size={15}/>
             <select aria-label="Browse categories" value={route.shelf||''} onChange={event=>{
               const k=event.target.value;
-              navigate({view:'discover',tab:'general',term:'',kind:k==='asian-movies'?'movie':k==='asian-tv'||k==='k-drama'?'tv':'all',shelf:k||undefined});
+              navigate({view:'discover',tab:'general',term:'',kind:shelfKind(k),shelf:k||undefined});
             }}>
               {['',...chosenShelves(preferences)].map(k=><option key={k} value={k}>{shelves[k]||'Browse all'}</option>)}
             </select>
-          </label>
+          </label>}
           <button onClick={()=>handleNavigate('calendar')} aria-label="Release calendar"><CalendarDays size={17}/>Calendar</button>
         </nav>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
@@ -345,8 +365,8 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         )}
 
         {activeView === 'detail' && selectedMedia && (
-          <MediaDetailView key={selectedMedia.id}
-            item={selectedMedia}
+          <MediaDetailView key={'MediaDetailView:'+selectedMedia.id}
+            item={selectedMedia} activity={data?.activity} stale={!!failure}
             releases={user.admin?state.releases:[]}
             onRequest={handleRequestMedia}
             onBack={() => history.state?.fromHub ? history.back() : handleNavigate('discover')}
@@ -358,12 +378,12 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           />
         )}
 
-        {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
-        {activeView==='detail'&&user.admin&&selectedMedia&&['tv','anime'].includes(selectedMedia.kind)&&<EpisodeOrder key={selectedMedia.id} csrf={session.csrf} id={selectedMedia.id}/>}
-        {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={'Removal:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&['tv','anime'].includes(selectedMedia.kind)&&<EpisodeOrder key={'EpisodeOrder:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id}/>}
+        {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={'LocalSubtitles:'+selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
         {activeView === 'requests' && (
           <RequestsView
-            adminCsrf={user.admin ? session.csrf : undefined} onRefresh={refresh}
+            adminCsrf={user.admin ? session.csrf : undefined} onRefresh={refresh} stale={!!failure}
             query={route.requestTitle || ''}
             status={route.requestStatus || 'all'}
             onStatus={value=>navigate({...route, requestStatus:value==='all'?undefined:value})}

@@ -7,6 +7,22 @@ from storiesonhand_web.diagnostics import Diagnostics
 import test_web as fixtures
 
 class ProblemHistoryTests(unittest.TestCase):
+ def test_stable_codes_and_incident_search(self):
+  from storiesonhand_web.diagnostics import CODES, PROBLEMS
+  self.assertEqual(set(CODES),set(PROBLEMS))
+  self.assertEqual(len(set(CODES.values())),len(CODES))
+  guide=(Path(__file__).resolve().parents[1]/'docs/ERROR_CODES.md').read_text(encoding='utf8')
+  for code in CODES.values():
+   self.assertRegex(code,r'^SOH-[A-Z0-9]+(?:-[A-Z0-9]+)+$')
+   self.assertIn('| '+code+' |',guide)
+  with self.assertLogs('storiesonhand.problems') as logs:
+   refs={self.events.record('inventory.failed',FileNotFoundError(),job_id=i) for i in (1,2)}
+   self.events.record('engine.failed',RuntimeError())
+  self.assertIn('SOH-INVENTORY-FAILED',logs.output[0])
+  rows=self.events.listing(self.db,query='soh-inventory-failed')['items']
+  self.assertEqual(len(rows),2)
+  self.assertEqual({r['reference'] for r in rows},refs)
+  self.assertEqual(self.events.listing(self.db,query=rows[0]['reference'])['total'],1)
  def test_demo_uses_fictional_read_only_reports(self):
   from storiesonhand_web.demo import create_demo
   client=create_demo().test_client();result=client.get('/api/admin/problems?component=sabnzbd').json

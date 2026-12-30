@@ -1,4 +1,5 @@
 import {useState,useEffect} from 'react';
+import {ServerControls} from './ServerControls';
 import {Recycle} from './Setup';
 import {ShieldCheck, UserRound, ChevronRight, PlugZap, SlidersHorizontal, Crown, Clapperboard, Tv, Sparkles} from 'lucide-react';
 import {api} from '../api';
@@ -29,7 +30,7 @@ export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
  const props={data:data||{},act,busy,reload,user};
  return <section className="studio">
  {msg&&<div role="status" className={failed?'notice bad':'notice'}>{msg}<button onClick={()=>say('')} aria-label="Dismiss">×</button></div>}
- {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<><Libraries {...props}/><Recycle act={act} busy={busy}/></>:tab==='quality'?<Quality {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
+ {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props} csrf={csrf}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<><Libraries {...props}/><Recycle act={act} busy={busy}/></>:tab==='quality'?<Quality {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
  </section>
 }
 function Connections({data,act,busy,reload}:Props){
@@ -162,7 +163,10 @@ function Indexers({data,act,reload,busy}:Props){
    const r=await act('video-indexers/'+action,item);
    if(r.ok&&action!=='test'){set({type:'newznab'});reload()}
  };
- return <><ProviderCatalog act={act} busy={busy}/><div className="split">
+ return <><article><h2>Search sources</h2>
+ {data.legacyConnected&&<p>Saved Prowlarr connection · read only · {data.catalogActive?'on standby while the built-in catalog is active':'used for searches and release monitoring when enabled'}. Its providers are separate from the catalog below.</p>}
+ <p>Direct indexers support scheduled searches. New-release monitoring needs an enabled catalog indexer or an existing connector.</p>
+ <details><summary>Moving from Prowlarr</summary><p>To preview compatible indexers, mount a consistent copy of the Prowlarr database at <code>/legacy/prowlarr/prowlarr.db</code> read-only. Without that mount, add providers using the catalog. Test each one before retiring the old service.</p></details></article><ProviderCatalog act={act} busy={busy}/><div className="split">
  <aside><h2>Direct indexers</h2><p>Choose a provider to search directly. No separate search server required.</p>
  <div className="profile-grid">{data.presets?.map((p:Row)=><button key={p.name} onClick={()=>set({...p})}><strong>{p.name}</strong><small>{p.type==='newznab'?'Usenet':'Torrent'}</small></button>)}</div>
  <button onClick={()=>set({type:'newznab'})}>Custom endpoint</button>
@@ -175,12 +179,13 @@ function Indexers({data,act,reload,busy}:Props){
  {row.id&&<><button onClick={()=>send('toggle',{id:row.id})}>{row.enabled?'Pause':'Enable'}</button><button onClick={()=>send('remove',{id:row.id})}>Remove</button></>}</div>
  <p>Use a provider with HTTPS and same-server download links. Set up SABnzbd or qBittorrent under Connections.</p></fieldset></article></div></>
 }
-function System({data,act,reload,busy}:Props){
+function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  const [minutes,set]=useState(data.seedMinutes??'');
  const [seedDays,setSeedDays]=useState(String(data.seedMinutes ? data.seedMinutes/1440 : 30));
  const [retry,setRetry]=useState(String(data.retryMinutes??360));
  const [hold,delay]=useState(String(data.holdMinutes??0));
- return <><div className="members">{[['Python',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
+ return <><div className="members">{[['Version',data.version],['Requests',data.requests],['Household',data.members],['Direct indexers',data.direct]].map(([k,v])=><article key={k}><small>{k}</small><h2>{v}</h2></article>)}</div>
+ <ServerControls csrf={csrf} reload={reload}/>
  <TransferReview act={act} busy={busy}/>
  <article><h2>Download processing</h2><p>{!data.worker?'Migration hold · requests are being saved. Automatic transfers are off.':data.downloads?'Active':'Paused'}</p>
  <fieldset disabled={busy}><div className="actions">

@@ -16,14 +16,14 @@ class VideoHub(unittest.TestCase):
         client = create_site().test_client()
         self.assertEqual(client.get('/').data.count(b'/site-assets/stories-mark.png'), 1)
         square = (static/'stories-icon.png').read_bytes()
-        self.assertIn(b'/brand-assets/stories-icon.png?v=',client.get('/').data)
-        for path in ('/apple-touch-icon.png','/apple-touch-icon-precomposed.png','/assets/hub/hub-mark.svg'):
+        self.assertIn(b'/soh-39f99e6c.png',client.get('/').data)
+        for path in ('/site-assets/spark.svg','/hub-mark.svg?v=sparkle','/soh-39f99e6c.png','/apple-touch-icon.png','/apple-touch-icon-precomposed.png','/assets/hub/hub-mark.svg'):
             with client.get(path) as icon:
                 self.assertEqual(icon.data,square)
         self.assertEqual(client.get('/favicon.ico').data[22:],square)
         with client.get('/site-assets/stories-mark.png') as logo:
             self.assertEqual(logo.data, (static/'stories-mark.png').read_bytes())
-        self.assertIn('/assets/stories-icon.png?v=', (static/'hub/index.html').read_text(encoding='utf8'))
+        self.assertIn('/soh-39f99e6c.png', (static/'hub/index.html').read_text(encoding='utf8'))
 
     def test_authenticated_routes(self):
         from unittest.mock import patch
@@ -39,6 +39,7 @@ class VideoHub(unittest.TestCase):
                           owner=dict(username='fixture', password_hash=generate_password_hash(password)),
                           disable_background=True, engine=dict(test_library=root))
             if video_only:
+                config['indexer_connector']=dict(url='https://connector.invalid',api_key='private-fixture')
                 config['engine']['existing_root']=root
                 config['existing_inventory']={f'tmdb:movie:{i}':[f'{i}.mkv'] for i in range(4)}
                 config['existing_inventory'].update({'tmdb:tv:99:s01e01':['1.mkv'],'tmdb:tv:99:s02e01':['2.mkv']})
@@ -53,12 +54,13 @@ class VideoHub(unittest.TestCase):
                 mark = b'/assets/stories-mark.png'
                 if video_only:
                     self.assertIn(mark, login_page)
-                    self.assertIn(b'/assets/stories-icon.png?v=',login_page)
+                    self.assertIn(b'/soh-39f99e6c.png',login_page)
                     self.assertEqual(get(mark.decode()).mimetype, 'image/png')
                 self.assertNotIn(b'/assets/hub/', login_page.replace(mark, b''))
             check_login()
             square = get('/assets/stories-icon.png').data
-            self.assertEqual(get('/assets/hub/hub-mark.svg').data, square)
+            for legacy in ('/hub-mark.svg?v=sparkle','/assets/hub/hub-mark.svg','/soh-39f99e6c.png'):
+                self.assertEqual(get(legacy).data, square)
             self.assertEqual(get('/apple-touch-icon.png').data, square)
             self.assertEqual(get('/favicon.ico').data[22:], square)
             wordmark = get('/assets/stories-wordmark.png')
@@ -74,6 +76,24 @@ class VideoHub(unittest.TestCase):
             session = get('/api/session').json
             self.assertTrue(session['user']['admin'])
             if video_only:
+                def save(path,body):
+                    return client.post('/api/admin/'+path,base_url=origin,json=body,headers={'Origin':origin,'X-CSRF-Token':session['csrf']})
+                settings=get('/api/admin/settings')
+                self.assertNotIn(b'private-fixture',settings.data)
+                self.assertTrue(settings.json['searchConnector']['legacy'])
+                self.assertTrue(get('/api/admin/video-indexers').json['legacyConnected'])
+                self.assertTrue(settings.json['searchConnector']['feedSupported'])
+                config.pop('indexer_connector',None)
+                config['_direct']=[dict(enabled=True)]
+                status=get('/api/admin/settings').json['searchConnector']
+                self.assertTrue(status['configured'])
+                self.assertFalse(status['feedSupported'])
+                self.assertEqual(save('release-feed',{'enabled':True}).status_code,400)
+                config['_direct']=[]
+                self.assertEqual(save('movie-window',{'country':'GB','fallbackCountry':'NL','window':'home'}).status_code,200)
+                self.assertEqual(get('/api/admin/settings').json['movieWindow']['fallbackCountry'],'NL')
+                self.assertEqual(save('movie-window',{'country':'US','window':'cinema'}).status_code,400)
+                self.assertEqual(save('movie-window',{'country':'US','window':'home'}).status_code,200)
                 import sqlite3
                 from contextlib import closing
                 from storiesonhand_core.library import Library
@@ -116,6 +136,17 @@ class VideoHub(unittest.TestCase):
                               seasonList=[dict(number=n,episodeCount=1) for n in (0,1,2)])
                     series=lib.catalog(kind='tv',provider='tmdb',provider_id='99',title=show['title'],metadata=show)
                     lib.request(Principal(1,True,True),series)
+                    show2=dict(kind='tv',provider='cinemeta',providerId='tt1234567',title='Demo series',ref='cinemeta:tv:tt1234567')
+                    keyed=lib.catalog(kind='tv',provider='cinemeta',provider_id='tt1234567',title=show2['title'],metadata=show2)
+                from unittest.mock import patch
+                meta=dict(name='Demo series',id='tt1234567',genres=['Drama'],videos=[
+                    dict(season=0,episode=1),dict(season=2,episode=8,name='The crossing')])
+                with patch('storiesonhand_web.keyless.fetch',return_value={'meta':meta}):
+                    found=get(f'/api/catalog/{keyed}/seasons?inventory=1').json['items']
+                    self.assertEqual([(v['number'],v['episodeCount']) for v in found],[(0,None),(2,None)])
+                    page=get(f'/api/catalog/{keyed}/episodes?season=2').json
+                    self.assertFalse(page['canMonitor'])
+                    self.assertEqual(page['items'][0]['name'],'The crossing')
                 seasons=get(f'/api/catalog/{series}/seasons?inventory=1').json['items']
                 self.assertEqual([s['available'] for s in seasons],[[],[1],[1]])
                 url='/api/requests?page=1&q=Fictional'
@@ -130,6 +161,13 @@ class VideoHub(unittest.TestCase):
                         {'movies':False, 'books':True, 'illustrated':True})
             self.assertEqual(get('/api/admin/settings').json['catalogs'], expected)
             prefs = get('/api/preferences').json
+            from storiesonhand_web.keyless import SHELVES
+            for selection in (','.join(sorted(SHELVES)), '', 'j-drama,c-drama'):
+                result=client.post('/api/preferences',base_url=origin,headers={
+                    'Origin':origin,'X-CSRF-Token':session['csrf']},json=dict(
+                    videoShelves=selection,recommendationsEnabled=True,hideRequested=False))
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(get('/api/preferences').json['videoShelves'],selection)
             def save_mode(mode):
                 return client.post('/api/preferences', base_url=origin, headers={
                     'Origin': origin, 'X-CSRF-Token': session['csrf']}, json=dict(

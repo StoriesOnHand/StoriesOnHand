@@ -2,6 +2,75 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.4",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Restore administrator controls for release monitoring, regional home dates, downloads, notifications, subtitles, lists, backups and diagnostics."
+      ]
+    },
+    {
+      "version": "0.9.3",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Update the verified Alpine musl source recipe for 1.2.6-r9 on both supported architectures."
+      ]
+    },
+    {
+      "version": "0.9.2",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "See active searches separately from queued jobs and track each download on Requests without placeholder percentages."
+      ]
+    },
+    {
+      "version": "0.9.1",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Keep one title panel during refresh and preserve the full poster.",
+        "Select built-in 1080p or 4K profiles for TV and anime without changing existing defaults."
+      ]
+    },
+    {
+      "version": "0.9.0",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Copy a redacted diagnostic report and search by stable error code or individual incident reference in Settings → Errors & Logs."
+      ]
+    },
+    {
+      "version": "0.8.2",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Return safe indexer notices directly to the settings form instead of the generic validation error."
+      ]
+    },
+    {
+      "version": "0.8.1",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Direct indexer tests distinguish browser checks, web pages, rate limits and access denials without displaying provider responses."
+      ]
+    },
+    {
+      "version": "0.8.0",
+      "date": "2026-12-29",
+      "severity": "normal",
+      "changes": [
+        "Switch between Pro and Simple as an administrator and review grouped, redacted errors in Settings.",
+        "Browse collapsible seasons, distinguish partial libraries and see episode listings without a TMDB key.",
+        "Choose personal Discover categories during setup or later, including regional dramas and genre shortcuts.",
+        "Try the fictional React demo with browser-only requests and watchlists. Refreshing resets the trial.",
+        "Use the SOH logo on the website and app, including older browser icon addresses."
+      ]
+    },
+    {
       "version": "0.7.2",
       "date": "2026-12-28",
       "severity": "normal",

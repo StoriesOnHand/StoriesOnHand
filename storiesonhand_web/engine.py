@@ -857,7 +857,7 @@ class Engine:
             eligible=routable(jobs.choices(job['id']))
             if job['state']=='retrying' and eligible:
                 self.dispatch(db,job,eligible[0]['id']);return
-            jobs.update(job['id'],state='searching',message='Finding the best matching copy through Prowlarr')
+            jobs.update(job['id'],state='searching',message='Checking indexers for matching releases')
             expected_state='searching'
             rejected={row[0] for row in db.execute('SELECT fingerprint FROM acquisition_release WHERE job_id=? AND rejected=1',(job['id'],))}
             rejected.update(jobs.previous_failures(job['id']))

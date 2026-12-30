@@ -29,13 +29,13 @@ class VisibilityTests(unittest.TestCase):
  def test_status_before_pagination_and_after_visibility(self):
   with self.db:
    self.db.execute("UPDATE request SET created_at='2001-01-01' WHERE id=?",(self.owner_request,))
-   for unit,state in [('s01e01','waiting'),('s01e02','importing'),('s01e03','blocked')]:
+   for unit,state in [('s01e01','waiting'),('s01e02','importing'),('s01e03','blocked'),('s01e04','searching'),('s01e05','queued')]:
     job=self.db.execute("INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,updated) VALUES(?,?,'{}',?,'now')",
                         (self.identity,unit,state)).lastrowid
     self.db.execute('INSERT INTO job_subscription(request_id,job_id) VALUES(?,?)',(self.owner_request,job))
   path='/api/requests?scope=all&page=1&per_page=1'
   self.assertEqual(self.get(path,True).json['items'][0]['id'],self.member_request)
-  for status in ('waiting','importing','attention'):
+  for status in ('waiting','importing','attention','searching'):
    url=path+'&status='+status
    self.assertEqual(self.get(url).json['total'],0)
    self.assertEqual([r['id'] for r in self.get(url,True).json['items']],[self.owner_request])

@@ -93,6 +93,21 @@ class TimingWorkflowTests(unittest.TestCase):
             self.engine.tick()
             search.assert_called_once()
 
+    def test_home_fallback_keeps_future_dates_and_rejects_cinema_only(self):
+        from storiesonhand_core import movie_availability as movie
+        from datetime import date
+        day=date(2026,12,29)
+        rule=movie.validate(dict(window='home',country='gb',fallbackCountry='nl'))
+        dates={'GB':{'cinema':'1970-04-03'},'NL':{'cinema':'1970-04-03'}}
+        film={'kind':'movie','regionalReleaseDates':dates}
+        self.assertTrue(movie.waiting(film,rule,day))
+        dates['NL']['home']='2026-12-29'
+        self.assertIsNone(movie.waiting(film,rule,day))
+        self.assertIn('NL',movie.card_timing(film,rule,day)['message'])
+        dates['GB']['home']='2027-01-01'
+        self.assertIn('GB',movie.waiting(film,rule,day))
+        with self.assertRaises(ValueError):movie.validate(dict(rule,fallbackCountry='GB'))
+
     def test_regional_dates_and_boundaries(self):
         groups=[{'iso_3166_1':'GB','release_dates':[
             {'type':1,'release_date':'2020-01-01T00:00:00Z'},

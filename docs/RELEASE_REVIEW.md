@@ -6,10 +6,10 @@ or compatibility with every external provider and version.
 
 ## Version numbers and update channels
 
-- `0.MINOR.PATCH-beta.N` is a public beta build. A user-facing feature milestone
-  advances MINOR, resets PATCH to zero and starts at `beta.1`.
-- Fixes or polish for that same milestone advance N. For example,
-  `0.5.0-beta.1` → `0.5.0-beta.2` does not start a new feature milestone.
+Each application update pushed to dev must increment the version. Update both APP_VERSION defaults in Dockerfile and add a dated entry at the top of assets/release_notes.json and storiesonhand_web/release_notes.json. Keep the two histories identical and retain at most 60 entries. Promote the same tested version to main. The latest image tag stays unchanged.
+
+- The publisher accepts three numeric components, such as `0.8.0`. The app displays the release stage separately.
+- A feature milestone advances MINOR and resets PATCH to zero. Subsequent updates increment PATCH, for example `0.8.0` to `0.8.1`.
 - Once a version is stable, compatible fixes advance PATCH. An incompatible
   change must be called out with migration notes. Pre-1.0 changes that break
   compatibility start a new minor milestone. The first supported stable

@@ -1,3 +1,4 @@
+import {RequestActivity} from './RequestActivity';
 import { RequestEpisodes } from './SeasonBrowser';
 import { ReleasePicker } from './ReleasePicker';
 import React from 'react';
@@ -8,6 +9,7 @@ import { MediaPoster } from './MediaPoster';
 
 interface RequestsViewProps {
   adminCsrf?:string;
+  stale?:boolean;
   onRefresh:()=>void;
   query: string;
   status: string;
@@ -25,11 +27,11 @@ interface RequestsViewProps {
 
 const filters = [
   ['all','All'], ['pending','Pending'], ['saved','Saved'], ['waiting','Waiting'],
-  ['downloading','Downloading'], ['importing','Importing'], ['attention','Needs attention'], ['ready','Ready'],
+  ['searching','Searching'], ['downloading','Downloading'], ['importing','Importing'], ['attention','Needs attention'], ['ready','Ready'],
 ];
 
 export const RequestsView: React.FC<RequestsViewProps> = ({
-  requests, query, onSearch, status, onStatus, adminCsrf, onRefresh,
+  requests, query, onSearch, status, onStatus, adminCsrf, onRefresh, stale,
   onRemove,
   onStart, onRetryImport,
   onApprove,
@@ -48,7 +50,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
             Household Requests
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Filter by episode or movie status. A series can appear in more than one view.
+            Activity refreshes automatically. A series can appear in more than one view.
           </p>
         </div>
 
@@ -108,7 +110,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
               className="rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 space-y-3"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
+              <div className="flex items-center gap-4 min-w-0 flex-1">
                 <button
                   type="button"
                   disabled={!req.mediaId}
@@ -121,7 +123,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     className="w-full h-full object-cover"
                   />
                 </button>
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-display font-semibold text-base text-on-surface truncate">
                       {req.title}
@@ -139,6 +141,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     {req.note ? ` · ${req.note}` : ''}
                   </div>
                   <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
+                  <RequestActivity req={req} stale={stale}/>
                   {req.retryDetails?.map(d=><div key={d.unit} className="mt-1 text-xs text-on-surface-variant">
                     {d.unit==='TITLE'?'Movie':d.unit} · {d.reason} · Next attempt after {new Date(d.retryAt*1000).toLocaleString()}
                   </div>)}
@@ -161,17 +164,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     </div>
                   )}
                   {req.nextCheck && <div className="text-xs text-on-surface-variant">Next metadata check: {req.nextCheck}</div>}
-                  {req.transfers.map(tr => (
-                    <div key={tr.id} className="max-w-xs pt-1">
-                      <div className="flex flex-wrap gap-x-2 justify-between text-[11px] font-mono text-primary mb-1">
-                        <span>{tr.subtitle}</span>
-                        <span>{tr.progress == null ? 'Downloading' : `${tr.progress}%`} · {tr.eta}</span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                        <div className="h-full rounded-full bg-primary" style={{ width: `${tr.progress ?? 0}%` }} />
-                      </div>
-                    </div>
-                  ))}
+
 
                 </div>
               </div>
