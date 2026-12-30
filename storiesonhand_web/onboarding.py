@@ -10,27 +10,6 @@ def setting(db,key,default=None):
 
 def required(db,config):return bool(config.get('initial_setup_required') and setting(db,'onboarding-complete')!='1')
 
-def effective_settings(db,config):
-    # Derived, secret-free state only. Never edit the operator's bootstrap file.
-    import json,os,tempfile,logging
-    from pathlib import Path
-    target=Path(config.get('data_dir','/data'))/'effective-settings.json'
-    tmp=None
-    try:
-        values={'initial_setup_required':required(db,config),
-                'engine':{'import_mode':'shared-library' if config.get('engine',{}).get('import_mode')=='shared-library' else 'isolated'}}
-        with tempfile.NamedTemporaryFile(mode='w',dir=target.parent,delete=False) as f:
-            tmp=Path(f.name)
-            json.dump(values,f,indent=2)
-        os.replace(tmp,target)
-    except OSError:
-        logging.getLogger(__name__).warning('Could not write the effective settings summary.')
-    finally:
-        if tmp:
-            try:tmp.unlink(missing_ok=True)
-            except OSError:pass
-
-
 def register(app,config,db,account,administrator,connections,library_setup):
     @app.get('/api/admin/settings/overview')
     @administrator
@@ -79,5 +58,4 @@ def register(app,config,db,account,administrator,connections,library_setup):
             if skipped and needs_video and body.get('skipVideoCatalog') is not True:return jsonify(message='Connect TMDB for movie, TV and anime search, or explicitly choose to continue without video search for now.',requiresTmdb=True),400
             for key,value in (('onboarding-complete','1'),('onboarding-video-skipped','1' if skipped else '0')):
                 database.execute('INSERT INTO engine_setting VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
-        effective_settings(database,config)
         return jsonify(ok=True,message='Setup complete. Video browsing is hidden by your media-type settings. Downloads were not changed.' if not needs_video else 'Setup complete. Movie, TV and anime search stays unavailable until you connect TMDB. Downloads were not changed.' if skipped else 'Setup complete. Your acquisition setting was kept; review Connections before resuming downloads.')

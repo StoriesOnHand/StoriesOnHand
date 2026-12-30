@@ -148,9 +148,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if saver:config['mangadex_data_saver']=saver[0]=='true'
     from .library_setup import LibrarySetup,register as register_library_setup
     library_setup=LibrarySetup(config)
-    from .onboarding import effective_settings
-    with closing(sqlite3.connect(library_setup.database)) as effective_db:
-        effective_settings(effective_db,config)
     inventory=LibraryInventory(config)
     inventory.start()
     engine=Engine(config,catalogs,inventory)
@@ -2044,6 +2041,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return dict(configured=builtin or legacy or direct,builtin=builtin,legacy=legacy,direct=direct,
                     feedSupported=builtin or legacy or any(r.get('enabled') and r.get('type') in ('newznab','torznab') for r in config.get('_direct',[])),
                     name='Built-in indexers' if builtin else 'Saved Prowlarr' if legacy else 'Direct indexers' if direct else 'Indexers')
+
+    @app.get('/api/admin/effective-settings')
+    @administrator
+    def effective_settings():
+        shared=config.get('engine',{}).get('import_mode')=='shared-library'
+        response=jsonify(initial_setup_required=onboarding_required(db(),config),
+                         engine={'import_mode':'shared-library' if shared else 'isolated'})
+        response.headers['Content-Disposition']='attachment; filename="effective-settings.json"'
+        response.headers['Cache-Control']='private, no-store'
+        return response
 
     @app.get('/api/admin/settings')
     @administrator

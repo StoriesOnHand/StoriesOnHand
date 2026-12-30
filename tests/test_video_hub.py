@@ -79,6 +79,10 @@ class VideoHub(unittest.TestCase):
                 def save(path,body):
                     return client.post('/api/admin/'+path,base_url=origin,json=body,headers={'Origin':origin,'X-CSRF-Token':session['csrf']})
                 settings=get('/api/admin/settings')
+                summary=get('/api/admin/effective-settings')
+                self.assertEqual(summary.json,dict(initial_setup_required=settings.json['setupRequired'],
+                    engine=dict(import_mode='shared-library' if settings.json['sharedLibrary'] else 'isolated')))
+                self.assertIn('attachment',summary.headers['Content-Disposition'])
                 self.assertNotIn(b'private-fixture',settings.data)
                 self.assertTrue(settings.json['searchConnector']['legacy'])
                 self.assertTrue(get('/api/admin/video-indexers').json['legacyConnected'])

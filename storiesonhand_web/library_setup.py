@@ -109,8 +109,6 @@ class LibrarySetup:
                 if bulk_operation_active(db):raise ValueError('Finish pending library file operations before changing write access.')
             db.execute('INSERT INTO library_storage VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',(json.dumps(value),))
         self.config.setdefault('engine',{}).update(import_mode=mode,library_write_roots=roots)
-        from .onboarding import effective_settings
-        effective_settings(db,self.config)
         result=self.describe();self.admin(db,actor);return result
 
     def prepare(self,path,*,create=True):

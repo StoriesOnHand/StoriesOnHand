@@ -1,6 +1,6 @@
 # Replacement boundaries
 
-## Video release review for 0.9.6
+## Video release review for 0.9.7
 
 Use the video build for movies, TV and anime. The historical reading notes below do not describe features enabled in that build.
 
@@ -16,7 +16,7 @@ Use the video build for movies, TV and anime. The historical reading notes below
 
 1. In Settings, open Indexers and preview the saved Prowlarr connection. Import a compatible provider into the catalog. Review and test it before enabling. The first active catalog provider puts the saved connector on standby.
 2. Check the release country in System. The setup wizard suggests a country from instance settings or the browser. A fallback country still requires a confirmed home release.
-3. Check the generated `/data/effective-settings.json` for setup and import mode. It contains no account settings or credentials. The database takes precedence over bootstrap defaults.
+3. In System, download `effective-settings.json` for setup and import mode. It contains no account settings or credentials. The database takes precedence over bootstrap defaults.
 4. In Errors & Logs, unreviewed incidents include historical reports. Check the latest status and time before retrying a job. Reviewing a report never retries a transfer.
 
 

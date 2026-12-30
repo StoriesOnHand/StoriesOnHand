@@ -12,7 +12,7 @@ COPY scripts/build-vips.sh /build-vips.sh
 RUN sh /build-vips.sh /opt/vips
 
 FROM python:3.13.18-alpine3.25@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e AS installer
-ARG APP_VERSION=0.9.6
+ARG APP_VERSION=0.9.7
 ARG APP_REVISION=unknown
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STORIESONHAND_VERSION=${APP_VERSION} STORIESONHAND_REVISION=${APP_REVISION}
 WORKDIR /app
@@ -43,7 +43,7 @@ COPY --from=prepared / /
 COPY --from=indexer /app/bin/ /opt/indexer/
 ADD --checksum=sha256:1f842c3eb5e6eb3f1143f5f5bf145cbea024e225e8ddc175af0f226dbad54c5b https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/refs/tags/v3.1.0.5799 /opt/indexer-source.tar.gz
 RUN chmod 444 /opt/indexer-source.tar.gz
-ARG APP_VERSION=0.9.6
+ARG APP_VERSION=0.9.7
 ARG APP_REVISION=unknown
 ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 LD_LIBRARY_PATH=/opt/vips/lib \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STORIESONHAND_VERSION=${APP_VERSION} STORIESONHAND_REVISION=${APP_REVISION}

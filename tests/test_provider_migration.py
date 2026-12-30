@@ -4,18 +4,6 @@ from flask import Flask
 from storiesonhand_web.provider_engine import register
 
 class MigrationTests(unittest.TestCase):
-    def test_effective_summary_only_exports_non_secret_state(self):
-        from storiesonhand_web.onboarding import effective_settings
-        import tempfile,sqlite3,json
-        from pathlib import Path
-        from contextlib import closing
-        with tempfile.TemporaryDirectory() as root,closing(sqlite3.connect(':memory:')) as db:
-            db.execute('CREATE TABLE engine_setting(key,value)')
-            db.execute("INSERT INTO engine_setting VALUES('onboarding-complete','1')")
-            effective_settings(db,dict(data_dir=root,initial_setup_required=True,engine=dict(import_mode='shared-library'),session_secret='private-example'))
-            self.assertEqual(json.loads((Path(root)/'effective-settings.json').read_text()),
-                dict(initial_setup_required=False,engine=dict(import_mode='shared-library')))
-
     def test_preview_import_and_protected_fields(self):
         engine=Mock()
         schema=dict(name='Generic',protocol='usenet',implementation='Newznab',definitionName='Newznab',fields=[dict(name='apiKey')])
