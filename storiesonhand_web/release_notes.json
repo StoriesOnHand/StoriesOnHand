@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.26",
+      "title": "One-time filename presets",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Choose a filename preset for one manually matched video and preview the destination before importing. Your library rules and original file stay unchanged."
+      ]
+    },
+    {
       "version": "0.9.25",
       "title": "Job history restart checks",
       "date": "2026-12-30",

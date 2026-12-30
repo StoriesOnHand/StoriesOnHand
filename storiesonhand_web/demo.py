@@ -499,6 +499,11 @@ def create_demo():
         return jsonify(mode='isolated',roots=[{'path':'/library','available':True,'writable':True,'library':True}],writeRoots=[],categories=CATEGORY_NAMES,readOnly=True,
             moveFolders=[{'id':1,'name':'Movies','kind':'movie','path':'/library/Movies'},{'id':2,'name':'Films','kind':'movie','path':'/library/Films'}])
 
+    @app.get('/api/admin/library/bulk-import/sample/1/choices')
+    def fictional_matches():
+        matches=request.args.get('q','').strip().casefold() in 'fictional film'
+        return jsonify(items=[dict(jobId=1,title='Fictional Film',kind='movie',unit='')] if matches else [],hasMore=False)
+
     @app.get('/api/admin/library/duplicates')
     def library_duplicates():
         return jsonify(groups=[{'provider':'tmdb','providerId':'4242','kind':'movie','pathCount':2,'paths':[

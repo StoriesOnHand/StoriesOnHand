@@ -1505,7 +1505,7 @@ class Engine:
             if prefix and not series_prefix_matches(prefix, item):
                 raise InvalidDownload('The filename identifies a different series or premiere year. The source was kept.')
 
-    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None,pack_target=None):
+    def import_files(self,job,source,item,*,public_source=None,local_source=None,local_mount='downloads',cancelled=None,publication_guard=None,preview=False,review_digest=None,verified_pack_span=None,pack_target=None,filename_preset=""):
         # Every source path must resolve inside its approved mount.
         from .download_paths import resolve,job_client,fingerprint,manual_source_mounts
         mapping_signature=fingerprint(self.config)
@@ -1590,6 +1590,13 @@ class Engine:
             return convert(self,delivery,destination,job,item,sorted(files),audio_records,validated,cancelled,publication_guard)
         reviewing=preview or review_digest is not None
         destination=delivery.destination(item,dict(job),**({'preview':True} if reviewing else {}))
+        # Resolve the configured folder first. Only this reviewed copy uses
+        # the selected filename rules, including its subtitle sidecars.
+        if filename_preset:
+            from storiesonhand_core.naming import video_presets
+            if not reviewing or item['kind'] not in ('movie','tv','anime'):
+                raise ValueError('Filename presets require a reviewed video match.')
+            delivery.naming=video_presets()[filename_preset]
         targets={file:destination/delivery.filename(file,item,dict(job),video_source=video_source,
                                                    **({'reviewed':True} if reviewing else {})) for file in files}
         if pack_target is not None:

@@ -100,7 +100,20 @@ class ManualMatchTests(unittest.TestCase):
             self.assertEqual(opaque.status_code,200,opaque.json)
             self.assertIn('S01E02',opaque.json['files'][0]['destination'])
             self.assertGreaterEqual(self.post(paths[sources[0].name],{'preview':opaque.json['preview']}).status_code,400)
-        self.assertEqual(list(Path(self.temp.name,'testing').iterdir()),[])
+            self.assertEqual(list(Path(self.temp.name,'testing').iterdir()),[])
+            path=paths[sources[1].name]
+            for bad in ('../elsewhere',42,{},None):
+                self.assertGreaterEqual(self.post(path,{'jobId':job,'filenamePreset':bad}).status_code,400)
+            selected=self.post(path,{'jobId':job,'filenamePreset':'Plex'}).json
+            target=Path(self.temp.name,'testing',selected['files'][0]['destination'])
+            self.assertIn('1080p',target.name)
+            self.assertIn('S01E02',target.name)
+            self.assertEqual(target.parent,Path(self.temp.name,'testing',opaque.json['files'][0]['destination']).parent)
+            self.assertFalse(target.exists())
+            self.assertEqual(self.post(path,{'preview':selected['preview'],'filenamePreset':'Portable'}).status_code,400)
+            result=self.post(path,{'preview':selected['preview']})
+            self.assertEqual(result.status_code,200,result.json)
+            self.assertEqual(target.read_bytes(),sources[1].read_bytes())
 
     def test_startup_recovers_only_abandoned_reviewed_reservation(self):
         from storiesonhand_web.manual_match import claim

@@ -18,9 +18,10 @@ export function LibraryTools({csrf,busy,lock}:{csrf:string;busy:boolean;lock:(v:
  const [mount,source]=useState('downloads'),[path,folder]=useState('');
  const [report,list]=useState<Row>(),[batch,show]=useState<Row>();
  const [selected,select]=useState<Row>(),[choices,offer]=useState<Row>(),[plan,review]=useState<Row>();
+ const [preset,choose]=useState('');
  const [query,search]=useState(''),[confirmation,type]=useState('');
  const [error,fail]=useState(''),[message,say]=useState('');
- function clearChoice(){select(undefined);offer(undefined);review(undefined);search('');type('')}
+ function clearChoice(){choose('');select(undefined);offer(undefined);review(undefined);search('');type('')}
  function reset(){clearChoice();show(undefined);say('');fail('')}
  function send(route:string,body:Row){return api(root+route,undefined,{csrf,body})}
  async function run(task:()=>Promise<void>){
@@ -80,8 +81,15 @@ export function LibraryTools({csrf,busy,lock}:{csrf:string;busy:boolean;lock:(v:
      </div>
      {choices&&!choices.items.length&&<p>No eligible Wanted items found.</p>}
      {choices?.hasMore&&<p>Showing the first 25. Narrow your search for more.</p>}
+     {choices?.items.some((job:Row)=>['movie','tv','anime'].includes(job.kind))&&<>
+      <label>Filename for this import<select value={preset} onChange={e=>{choose(e.target.value);review(undefined)}}>
+       <option value="">Use library settings</option>
+       {['Portable','Plex','Jellyfin / Emby'].map(name=><option key={name}>{name}</option>)}
+      </select></label>
+      <p>Only the filename changes. Your folders, original file and saved settings stay the same.</p>
+     </>}
      {choices?.items.map((job:Row)=><div key={job.jobId}>
-      <button onClick={()=>run(async()=>{review(undefined);review(await send(itemRoute+'/match',{jobId:job.jobId}))})}>Preview {job.title} {job.unit}</button>
+      <button onClick={()=>run(async()=>{review(undefined);review(await send(itemRoute+'/match',{jobId:job.jobId,...(preset&&['movie','tv','anime'].includes(job.kind)?{filenamePreset:preset}:{})}))})}>Preview {job.title} {job.unit}</button>
      </div>)}
      {plan&&<>
       <strong>{plan.title} {plan.unit} · {plan.shared?'Shared library':'Isolated library'}</strong>

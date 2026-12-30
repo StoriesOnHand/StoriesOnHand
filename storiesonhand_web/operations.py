@@ -336,7 +336,9 @@ class ManualImport:
 
         try:
             source_options={'local_mount':mount} if mount!='downloads' else {}
-            if review is not None:source_options['review_digest']=review['digest']
+            if review is not None:
+                source_options['review_digest']=review['digest']
+                source_options['filename_preset']=review.get('filenamePreset','')
             files = self.engine.import_files(snapshot,None,item,local_source=path,cancelled=cancelled,
                                              publication_guard=guard,**source_options)
             with guard():

@@ -38,6 +38,15 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='admin/library/bulk-import/preview')return {
+      batchId:'sample',matchCount:0,ambiguousCount:0,unmatchedCount:1,total:1,offset:0,limit:20,
+      items:[{ordinal:1,state:'unmatched',path:'sample.mkv',detail:'Fictional file for practice'}]
+    };
+    if(path==='admin/library/bulk-import/sample/1/match'){
+      if(body.preview==='sample')return {message:'Demo complete. No files were changed.'};
+      const suffix=body.filenamePreset==='Plex'?' {tmdb-4242} [1080p]':body.filenamePreset==='Jellyfin / Emby'?' [tmdbid-4242] [1080p]':'';
+      return {title:'Fictional Film',shared:false,preview:'sample',files:[{source:'sample.mkv',destination:'Movies/Fictional Film (2025)/Fictional Film (2025)'+suffix+'.mkv'}]};
+    }
     if(path==='admin/provider-catalog/alpine/test')return {ok:true,simulated:true};
     if(path==='admin/video-indexers/test'&&body.id===1)throw Error('Demo simulation. Beacon Index denied API access. Check provider permissions.');
     if(path==='preferences' && typeof body.videoShelves==='string'){

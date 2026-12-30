@@ -97,6 +97,8 @@ Open **Settings → System** and choose a task. Use the task selector to switch 
 
 Under **Library tools**, check for duplicates to compare paths without deleting files. For a folder import, preview the source and review every page. The typed confirmation imports matched files across all pages. For an ambiguous file, choose **Match manually**, find a Wanted item and check its destination before clicking **Import this match**.
 
+For a video with an unclear name, select **Filename for this import**. Choose Portable for a short name, Plex or Jellyfin / Emby for server naming rules, or keep your library settings. Click **Preview** beside the Wanted title and check the video and subtitle paths. Changing the preset clears the preview. Confirm only after checking the episode number and destination. The preset affects just this copy. The source file and global naming rules stay unchanged.
+
 Open **Settings → Errors & Logs** to copy a redacted report. Check the current job or feed status before retrying. An open report can refer to a past failure.
 
 ## Administrator setup checklist

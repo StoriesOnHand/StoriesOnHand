@@ -43,7 +43,7 @@ export function ServerControls({csrf,reload,panel}:{csrf:string;reload:()=>void;
  {error&&<p role="alert">{error} <button onClick={()=>bump(n=>n+1)}>Reload</button></p>}
  {notice&&<p role="status">{notice}</p>}
  {!value&&!error&&<p>Loading settings…</p>}
- {value&&<fieldset disabled={busy||!!value.fictional||!!value.readOnly} key={panel+revision}>
+ {value&&<fieldset disabled={busy||((!!value.fictional||!!value.readOnly)&&!(panel==='library-tools'&&value.fictional))} key={panel+revision}>
  {panel==='library-tools'?<LibraryTools csrf={csrf} busy={busy} lock={lock}/>:panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
  panel==='seerr'?<HistoryImport data={value} csrf={csrf}/>:<Controls panel={panel} data={value} save={save}/>}
  </fieldset>}
