@@ -3,6 +3,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 import json
 import hashlib
+import secrets
 import re
 import threading
 import time
@@ -71,6 +72,9 @@ class Catalog:
     def __init__(self, config):
         self.config=config
         self.tmdb_key = config.get('tmdb_key', '')
+        self.shared_catalog=config.get('_shared_catalog',False)
+        self.client_id=secrets.token_hex(16)
+        self.shared_pause=0.
         self.cache = {}
         self.lock = threading.Lock()
         self.pending_cache = {}
@@ -153,7 +157,32 @@ class Catalog:
                     _time.sleep(0.6 * (attempt + 1))
         raise CatalogUnavailable('tmdb_unreachable' if provider=='tmdb' else None) from None
 
+    def shared_metadata(self,path,params):
+        if time.monotonic()<self.shared_pause:raise CatalogUnavailable('tmdb_busy')
+        settings=self.config.get('instance_settings',{})
+        body={'path':path,'params':{'language':settings.get('metadataLanguage','en-US'),
+                                   'region':settings.get('metadataRegion','US'),**params}}
+        try:
+            with requests.post('https://storiesonhand.com/metadata/v1',json=body,
+                               headers={'X-SOH-Client':self.client_id},timeout=(3,8),
+                               allow_redirects=False,stream=True) as response:
+                if response.status_code==429:
+                    self.shared_pause=time.monotonic()+10
+                    raise CatalogUnavailable('tmdb_busy')
+                if response.status_code!=200:raise ValueError()
+                buf=bytearray()
+                for chunk in response.iter_content(65536):
+                    buf.extend(chunk)
+                    if len(buf)>3900000:raise ValueError()
+                result=json.loads(buf)
+                if not isinstance(result,(dict,list)):raise ValueError()
+                return result
+        except (requests.RequestException,ValueError):
+            raise CatalogUnavailable('tmdb_unreachable') from None
+
     def tmdb(self, path, **params):
+        if not self.tmdb_key and self.shared_catalog:
+            return self.shared_metadata(path,params)
         if not self.tmdb_key:
             raise CatalogUnavailable('tmdb_missing')
         from .tmdb_auth import authentication
@@ -195,7 +224,7 @@ class Catalog:
 
     def _video_search_once(self, query, kind):
         if self.config.get('_video_only'):
-            if self.tmdb_key:
+            if self.tmdb_key or self.shared_catalog:
                 try:return self._tmdb_search(query,kind)
                 except CatalogUnavailable:pass
             from .keyless import feed

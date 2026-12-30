@@ -248,7 +248,7 @@ class InstanceTests(AdministrationFixture):
         value=dict(InstanceSettings(self.config).value,metadataLanguage='de-DE',metadataRegion='DE',connectTimeout=4,readTimeout=10,
                    outboundProxy={'url':'http://proxy.example.invalid:8080','username':'','password':''})
         InstanceSettings(self.config).save(Principal(1,is_admin=True),value)
-        catalog=Catalog(self.config);client=MagicMock();client.__enter__.return_value=client;client.get.return_value.content=b'{}';client.get.return_value.json.return_value={}
+        catalog=Catalog(self.config);client=MagicMock();client.__enter__.return_value=client;client.get.return_value.status_code=200;client.get.return_value.content=b'{}';client.get.return_value.json.return_value={}
         with patch('storiesonhand_web.catalog.requests.Session',return_value=client):catalog.tmdb('configuration')
         self.assertEqual(client.get.call_args.kwargs['timeout'],(4,10));self.assertEqual(client.get.call_args.kwargs['params']['language'],'de-DE')
         self.assertEqual(client.get.call_args.kwargs['params']['region'],'DE');self.assertFalse(client.trust_env)

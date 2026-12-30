@@ -80,6 +80,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         configuration=json.loads(path.read_text(encoding='utf-8'))
         require(Path(configuration.get('data_dir','/data')) == data)
     config=configuration
+    config['_shared_catalog']=bool(video_only and not config.get('disable_background') and
+        os.getenv('STORIESONHAND_SHARED_METADATA','1')=='1')
     data = Path(config.get('data_dir', '/data'))
     from .state_bridge import preflight
     preflight(data,config)
@@ -968,16 +970,16 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return jsonify(message='Choose a media type.'), 400
         if kind not in MediaTypes(db()).get():return jsonify(items=[],personalized=False,hidden=True,hasMore=False,total=0,page=1,message='This media type is hidden by the administrator.')
         principal=account();connection=db()
-        if video_only and kind in ('movie','tv','anime') and isinstance(catalogs,Catalog) and (request.args.get('quick')=='1' or not catalogs.tmdb_key):
+        if video_only and kind in ('movie','tv','anime') and isinstance(catalogs,Catalog) and (request.args.get('quick')=='1' or not (catalogs.tmdb_key or catalogs.shared_catalog)):
             from .keyless import SHELVES,discover as fast_discover
             shelf=request.args.get('shelf','')
             if shelf and shelf not in SHELVES:raise ValueError('Unknown category.')
             page=int(request.args.get('page',1));size=int(request.args.get('per_page',24))
             if not 1<=page<=20 or not 12<=size<=60:raise ValueError('Choose a valid page.')
-            remote_page=page if catalogs.tmdb_key else 1
-            pool=catalogs.cached(('quick',kind,shelf,bool(catalogs.tmdb_key),remote_page),lambda:fast_discover(catalogs,kind,shelf,remote_page),ttl=1800)
+            remote_page=page if (catalogs.tmdb_key or catalogs.shared_catalog) else 1
+            pool=catalogs.cached(('quick',kind,shelf,bool((catalogs.tmdb_key or catalogs.shared_catalog)),remote_page),lambda:fast_discover(catalogs,kind,shelf,remote_page),ttl=1800)
             visible=filter_content(pool)
-            if catalogs.tmdb_key:
+            if (catalogs.tmdb_key or catalogs.shared_catalog):
                 return jsonify(items=remember(visible),personalized=False,hasMore=bool(pool) and page<20,page=page,total=len(visible))
             offset=(page-1)*size
             return jsonify(items=remember(visible[offset:offset+size]),personalized=False,hasMore=offset+size<len(visible),page=page,total=len(visible))

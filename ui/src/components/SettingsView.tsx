@@ -189,6 +189,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       )}
+      {activeTab==='general'&&<GlassCard className="mt-5 space-y-2 text-sm">
+        <h3>Credits</h3>
+        <img alt="TMDB" width="64" src={new URL('../tmdb.svg',import.meta.url).href}/>
+        <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        <p>Without a personal TMDB connection, shared metadata sends title searches, catalog IDs and filters to Stories on Hand for lookup. Server owners can disable this in Compose.</p>
+        <small><a href="https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg">TMDB logo via Wikimedia Commons</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></small>
+      </GlassCard>}
       {activeTab==='updates'&&<ReleaseHistory/>}
       {user.admin && activeTab==='logs' && <ErrorsLog csrf={csrf}/>}
       {user.admin && activeTab!=='logs' && activeTab!=='updates' && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}

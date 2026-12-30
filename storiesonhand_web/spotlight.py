@@ -27,7 +27,7 @@ def ranked(catalog,chart,kinds):
             result.append((score,item))
             seen.add(item['ref'])
 
-    if catalog.tmdb_key:
+    if (catalog.tmdb_key or getattr(catalog,"shared_catalog",False)):
         if chart=='trending':
             target=sources[0] if len(sources)==1 else 'all'
             data=catalog.cached(('trending-day',target),lambda:catalog.tmdb('trending/'+target+'/day'),ttl=900)

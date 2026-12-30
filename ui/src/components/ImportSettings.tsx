@@ -69,7 +69,7 @@ export function HistoryImport({data,csrf}:Props){
  }
  return <fieldset disabled={busy} className="space-y-3">
  <h3>Seerr history</h3>
- <p>Match accounts by verified media server identities. Import requests as history without starting downloads. This import requires a TMDB connection.</p>
+ <p>Match accounts by verified media server identities. Import requests as history without starting downloads. Title matching uses your TMDB connection or the shared Stories on Hand catalog.</p>
  <form autoComplete="off" className="actions" onSubmit={e=>{
    e.preventDefault();const form=e.currentTarget,values=new FormData(form);
    (form.elements.namedItem('apiKey') as HTMLInputElement).value='';
