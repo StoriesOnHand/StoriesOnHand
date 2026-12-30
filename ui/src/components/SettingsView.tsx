@@ -141,10 +141,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* 1. GENERAL */}
       {activeTab === 'general' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-7 space-y-5">
+          <div className="lg:col-span-4 space-y-5">
             <GlassCard className="space-y-5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-3 min-w-0 break-all">
                   <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-primary/30 to-tertiary/30 border border-primary/40 flex items-center justify-center font-display font-bold text-base text-on-surface">
                     {displayName.slice(0, 1).toUpperCase()}
                   </div>
@@ -157,19 +157,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-primary/15 border border-primary/35 text-primary text-[11px] font-mono">
-                  Stories on Hand
-                </span>
+                <button type="button" className="glass-well px-3 py-2 rounded-xl text-sm" onClick={onSignOut}>Sign out</button>
               </div>
-
-              <p className="text-sm text-on-surface-variant">{user.admin?'Pro · Administrator':'Simple · Household member'}</p>
             </GlassCard>
 
-            <button type="button" className="glass-well px-4 py-3 rounded-xl text-sm" onClick={onSignOut}>Sign out</button>
-          </div>
-          <div className="lg:col-span-5 space-y-5">
             <GlassCard className="space-y-3">
-              <CategoryPicker selected={chosenShelves(preferences)} change={keys=>save({videoShelves:keys.join(',')})} busy={saving}/>
               <h2 className="font-display font-semibold text-base">Discovery</h2>
               <fieldset className="divide-y divide-white/[0.06]" disabled={saving}>
                 <ToggleRow label="Recommendations" description="Personalize discovery with your activity."
@@ -185,6 +177,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </form>
                 {user.admin&&<a className="text-sm text-primary underline" href="/settings?tab=system&panel=server">Change movie release country in System</a>}
               </fieldset>
+            </GlassCard>
+          </div>
+          <div className="lg:col-span-8 space-y-5">
+            <GlassCard className="space-y-3">
+              <CategoryPicker selected={chosenShelves(preferences)} change={keys=>save({videoShelves:keys.join(',')})} busy={saving}/>
             </GlassCard>
           </div>
         </div>

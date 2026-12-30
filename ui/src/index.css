@@ -203,3 +203,43 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Keep the app frame inset, with enough clearance for phone home indicators. */
+.app-rail,.app-toolbar,.app-dock,.queue-popover{
+  background:linear-gradient(135deg,#1b2631f5,#111a22f5);
+  border:1px solid #c0e6ff1c;
+  box-shadow:0 10px 30px #01061136,inset 0 1px #ffffff06;
+}
+.app-rail{inset:14px auto 14px 14px;width:242px;border-radius:28px}
+.app-toolbar{margin:14px 16px 0;top:8px;border-radius:24px;padding-inline:18px}
+.app-dock{inset:auto 10px calc(8px + env(safe-area-inset-bottom));border-radius:26px;gap:2px;padding:6px}
+.app-dock>button{flex:1;min-width:0;padding-inline:0;border-radius:20px}
+.app-dock>button[aria-current]{background:#84cbff20}
+.queue-popover{border-radius:26px;background:#16212b}
+main .glass-panel,main .glass-hero,main .request-card,main .spotlight-panel{
+  border-radius:26px;border-color:#b3d6ef1b;
+  box-shadow:0 8px 24px #03080f24,inset 0 1px #ffffff06;
+}
+main button.glass-panel{border-radius:16px}
+main .glass-panel{background:linear-gradient(140deg,#1c2731e6,#131b22e6)}
+main .request-card{background:linear-gradient(120deg,#1b2630c7,#121a21c7)}
+main .agenda-item{border-radius:19px}
+.wanted-rows{padding:10px;display:grid;gap:8px}
+.wanted-rows>div{border-radius:18px;background-color:#080e154d;min-width:0}
+.wanted-rows>div:has(input:checked){background-color:#89ceff18}
+.category-options label{background:#0c141b88;border-radius:14px;padding:8px 12px;min-height:44px}
+.category-options label:has(:checked){background:#8acaff13;color:#d5ebfd}
+.category-options input,.wanted-rows input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:#8dcdff}
+:where(button,a,input,select,summary):focus-visible{outline:2px solid #9bd7ff;outline-offset:3px}
+@media(hover:hover){
+  .category-options label:hover,.wanted-rows>div:hover{background-color:#89ceff10}
+  main .request-card:hover,.agenda-item:hover{border-color:#89ceff38}
+}
+@media(min-width:1024px){.app-toolbar{margin-inline:28px}}
+@media(max-width:1023px){main.flex-1{padding-bottom:calc(105px + env(safe-area-inset-bottom))}}
+@media(max-width:640px){
+  .app-toolbar{margin:8px 8px 0;padding:9px 10px;top:5px;border-radius:22px;column-gap:6px}
+  .app-toolbar .queue-popover{inset-inline:0}
+  main .request-card,main .glass-panel{border-radius:21px}
+  .wanted-rows>div{padding:12px;gap:12px}
+}

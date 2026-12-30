@@ -14,6 +14,8 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 ## Try the new settings
 
+[Personalize Discover](https://demo.storiesonhand.com/settings?tab=general) or [explore Wanted](https://demo.storiesonhand.com/wanted). The demo uses fictional requests and files.
+
 [Open the demo](https://demo.storiesonhand.com/settings?tab=system) · [Settings guide](https://storiesonhand.com/help#find-a-setting) · [Indexer help](https://storiesonhand.com/help#indexers)
 
 Open **Help** in Settings or **Sign-in help** on the login page for the bundled guide. Switch between Simple and Pro with the top toggle. In Pro, search Settings for **seeding**, **subtitles** or **duplicates** to jump straight to the controls. The demo uses fictional data.

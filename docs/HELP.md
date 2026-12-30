@@ -109,7 +109,7 @@ Use **Refresh** to check progress. This view cannot start a search or retry a do
 
 ## Find a setting
 
-Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
+Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. Under **General**, search the category list and check the shortcuts you want on Discover. The count shows how many you have selected. On a phone, tap the section name below the search field. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
 
 Open **Settings → System** and choose a task. Use the task selector to switch or **System overview** to return.
 

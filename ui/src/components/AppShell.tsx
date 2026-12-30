@@ -110,7 +110,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 z-30 bg-surface-container-low/80 backdrop-blur-2xl border-r border-outline-variant/30">
+      <aside className="app-rail hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 z-30 bg-surface-container-low/80 backdrop-blur-2xl border-r border-outline-variant/30">
         {/* Brand Header */}
         <div className="h-16 px-5 flex items-center gap-3 border-b border-outline-variant/20 shrink-0">
           <button
@@ -263,7 +263,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Main Content Area */}
       <div className="relative z-10 flex-1 flex flex-col lg:pl-64 min-w-0">
         {/* Sticky Frosted Top Bar */}
-        <header className="sticky top-0 z-20 px-4 lg:px-8 py-2.5 xl:py-0 xl:min-h-16 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2 bg-surface/75 backdrop-blur-2xl border-b border-outline-variant/25">
+        <header className="app-toolbar sticky top-0 z-20 px-4 lg:px-8 py-2.5 xl:py-0 xl:min-h-16 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2 bg-surface/75 backdrop-blur-2xl border-b border-outline-variant/25">
           {/* Left: Mobile Brand + Media Kind Switcher */}
           <div className="contents">
             <button
@@ -358,7 +358,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </button>
 
               {queueOpen && (
-                <div className="absolute inset-x-3 top-full mt-2 max-h-[65dvh] overflow-y-auto overscroll-contain sm:left-auto sm:right-0 sm:w-96 rounded-2xl bg-surface-container-high backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
+                <div className="queue-popover absolute inset-x-3 top-full mt-2 max-h-[65dvh] overflow-y-auto overscroll-contain sm:left-auto sm:right-0 sm:w-96 rounded-2xl bg-surface-container-high backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
                   <div className="flex items-center justify-between mb-3">
                     <div>
                       <div className="text-sm font-display font-semibold text-on-surface">
@@ -391,7 +391,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                       {transfers.map((tr) => (
                         <div
                           key={tr.id}
-                          className="rounded-xl bg-surface-container/80 border border-outline-variant/30 p-3"
+                          className="rounded-2xl bg-surface-container/80 border border-outline-variant/30 p-3"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -409,11 +409,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                           </div>
                           <div className="mt-2.5">
                             <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-variant mb-1">
-                              <span>
-                                {tr.title}
-                              </span>
-                              <span className="text-primary">
-                                {tr.progress == null ? "Downloading" : `${tr.progress}%`} · {tr.subtitle}
+                              <span className="min-w-0 truncate">{tr.subtitle===tr.title?'':tr.subtitle}</span>
+                              <span className="text-primary shrink-0">
+                                {tr.progress == null ? "Downloading" : `${tr.progress}%`}
                               </span>
                             </div>
                             <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
@@ -468,7 +466,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Mobile 5-Tab Frosted Bottom Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 px-2 bg-surface-container-low/90 backdrop-blur-2xl border-t border-outline-variant/30 flex items-center justify-around">
+      <nav className="app-dock lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 px-2 bg-surface-container-low/90 backdrop-blur-2xl border-t border-outline-variant/30 flex items-center justify-around">
         {(
           [
             { view: 'discover', label: 'Discover', icon: Compass },
@@ -488,6 +486,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           return (
             <button
               key={view}
+              aria-current={active?'page':undefined}
               type="button"
               onClick={() =>
                 onNavigate(

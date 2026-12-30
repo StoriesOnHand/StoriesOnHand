@@ -93,7 +93,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
           requests.map((req) => (
             <div
               key={req.id}
-              className="rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 space-y-3"
+              className="request-card rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 space-y-3"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0 flex-1">

@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.36",
+      "title": "A lighter layout across the app",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Rounded navigation, quieter settings, clearer queue and Wanted rows. Title pages hide empty technical fields and release panels."
+      ]
+    },
+    {
       "version": "0.9.35",
       "title": "Missing episodes and easier browsing",
       "date": "2026-12-30",
