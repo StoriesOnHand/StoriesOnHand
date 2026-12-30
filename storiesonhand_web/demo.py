@@ -346,6 +346,16 @@ def create_demo():
         releaseFeedEnabled=True,releaseFeedStatus=dict(checkedAt='2026-01-15T16:00:00Z',respondingSources=0,sources=1,
             failedSources=1,checks=[dict(label='Beacon Index',state='failed',checked=1768492800)],affectedIndexers=['Beacon Index'],message='Example feed access denied.'),downloadPreference='usenet-first',engineConfigured=False,downloadsEnabled=False,serviceLinks=[])
 
+    @app.get('/api/admin/subtitles')
+    def demo_queue():
+        items=[]
+        if request.args.get('status','all') in ('all','missing'):
+            items.append(dict(id='example',title='The Last Lighthouse',file='Lighthouse.S01E01.mkv',
+                language='en',state='missing',message='Example only. No files will change.',candidates=[],
+                excludedCount=3,skippedProviders=[dict(provider='Beacon',count=2,token='demo-a'),
+                                                  dict(provider='Harbor',count=1,token='demo-b')]))
+        return jsonify(items=items,page=1,totalPages=1,total=len(items))
+
     @app.get('/api/admin/subtitles/settings')
     def demo_subtitles():return jsonify(fictional=True,languages=['en'],languagesAvailable={'en':'English'},hearing='any',enabled=False,forced=False)
 

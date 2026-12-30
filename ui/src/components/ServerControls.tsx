@@ -47,6 +47,7 @@ export function ServerControls({csrf,reload,panel}:{csrf:string;reload:()=>void;
  {panel==='library-tools'?<LibraryTools csrf={csrf} busy={busy} lock={lock}/>:panel==='naming'?<NamingEditor data={value} csrf={csrf} save={save}/>:
  panel==='seerr'?<HistoryImport data={value} csrf={csrf}/>:<Controls panel={panel} data={value} save={save}/>}
  </fieldset>}
+ {panel==='subtitles'&&value?.fictional&&<SubtitleQueue csrf={csrf} paused={false}/>}
  {panel==='subtitles'&&value&&!value.fictional&&!value.readOnly&&<>
  <FolderLanguages settings={value} csrf={csrf}/>
  <SubtitleQueue csrf={csrf} paused={value.acquisitionPaused}/>

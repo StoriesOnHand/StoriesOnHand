@@ -2084,11 +2084,10 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         feed=json.loads((db().execute("SELECT value FROM engine_setting WHERE key='release-feed-status'").fetchone() or ['{}'])[0])
         failed=feed.pop('failedDirectIds',[])
         names={r['id']:r['name'] for r in config.get('_direct',[]) if r.get('enabled') and r.get('name')}
-        feed['checks']=[]
         for check in feed.pop('sourceChecks',[]):
             label=names.get(check['direct']) if 'direct' in check else 'Prowlarr #'+str(check['id'])
             if label:
-                feed['checks'].append(dict(label=label,state=check['state'],checked=check['checked']))
+                feed.setdefault('checks',[]).append(dict(label=label,state=check['state'],checked=check['checked']))
         if failed:
             feed['affectedIndexers']=[r['name'] for r in config.get('_direct',[])
                                       if r.get('enabled') and r.get('name') and r.get('id') in failed]

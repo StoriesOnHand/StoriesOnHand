@@ -64,7 +64,14 @@ function Choices({job,run}:{job:Row;run:DoAction}){
  </details>}
  <div className="actions">
  {adjustable&&<button onClick={()=>run('retry')}>Search again</button>}
- {adjustable&&job.excludedCount>0&&<button onClick={()=>run('restore-exclusions')}>Restore skipped matches</button>}
+ {adjustable&&job.excludedCount>0&&<details className="w-full">
+  <summary className="cursor-pointer">Skipped matches ({job.excludedCount})</summary>
+  <p>Restoring matches queues a new check for this file. Other providers’ skips stay in place.</p>
+  {rows(job.skippedProviders).map(group=><button key={group.token} onClick={()=>run('restore-provider',{token:group.token})}>
+   Restore {group.provider} ({group.count})
+  </button>)}
+  <button onClick={()=>run('restore-exclusions')}>Restore all skipped matches</button>
+ </details>}
  {['queued','missing','review','preview','blocked'].includes(job.state)&&<button onClick={()=>run('cancel')}>Cancel check</button>}
  </div></>
 }
