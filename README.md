@@ -65,6 +65,8 @@ If qBittorrent cleanup cannot be confirmed, the worker stops automatic retries. 
 
 Use **Check qBittorrent** to review a cleanup reminder. Marking it reviewed records the admin decision and leaves automatic retries disabled.
 
+Admins can preview embedded text captions before downloading an SRT. [Try a fictional title](https://demo.storiesonhand.com/discover?title=1) and choose **Find subtitles**.
+
 Subtitle scans ignore embedded tracks flagged as commentary and reuse stream metadata for consecutive checks of the same video within one scan.
 
 Subtitle scans recognize full and forced English tracks independently, including files with flags before the language code.

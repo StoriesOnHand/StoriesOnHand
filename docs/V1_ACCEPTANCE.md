@@ -99,6 +99,8 @@ The fictional SRT workflow in `tests/test_subtitles.py` writes full English SDH 
 
 The FFmpeg fixture in `test_real_embedded_tracks_share_probe_and_ignore_commentary` creates a silent local Matroska clip with English commentary, English forced, English hearing-impaired and French dialogue tracks. Each pair of English requests runs one ffprobe. A manual rescan probes again. A fresh worker honors the changed hearing preference and preserves the file. Provider calls are mocked.
 
+The extraction fixture in `test_subtitle_routes.py` verifies separate English SDH, English forced and French commentary streams with distinct text. Each sample and export must match the selected index. The test checks private caching, filename flags, source integrity and rejection of a changed video.
+
 ## Managed seeding after worker restart
 
 Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.

@@ -160,11 +160,13 @@ def register(app,engine,db,account,admin,catalog_item):
             _,choices,more=embedded_videos(identity,offset)
             return jsonify(items=[{'id':key,'name':path.name} for key,path in choices.items()],offset=offset,hasMore=more)
         body=request.get_json(silent=True)
-        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset','track'},{'video','offset','track','ocr'})
+        if (not isinstance(body,dict) or set(body) not in ({'video','offset'},{'video','offset','track'},{'video','offset','track','ocr'},{'video','offset','track','preview'})
                 or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
                 or type(body.get('offset')) is not int or not 0<=body['offset']<=100000
                 or ('track' in body and (type(body['track']) is not int or not 0<=body['track']<1024))):
             raise ValueError('Choose a verified video and embedded caption track.')
+        if 'preview' in body and body['preview'] is not True:
+            raise ValueError('Choose a text track to preview.')
         ocr=body.get('ocr')
         if 'ocr' in body and (not isinstance(ocr,dict) or set(ocr)!={'start','seconds','language'}
                 or type(ocr['start']) is not int or not 0<=ocr['start']<43200
@@ -200,7 +202,12 @@ def register(app,engine,db,account,admin,catalog_item):
             if (body['video'] not in checked or before.st_ctime_ns!=after.st_ctime_ns):
                 raise ValueError('The video or its access changed. Refresh the file list.')
             if 'track' not in body:return jsonify(tracks=tracks)
-            filename=f'subtitle-track-{selected["index"]}'+(f'-ocr-{ocr["start"]}.srt' if ocr else '.srt')
+            if body.get('preview'):
+                return jsonify(sample=content.decode('utf-8')[:480])
+            language=selected.get('language') or 'und'
+            flags=''.join('.'+label for key,label in (('commentary','commentary'),('forced','forced'),
+                          ('hearingImpaired','sdh')) if selected.get(key))
+            filename=f'subtitle-track-{selected["index"]}'+(f'-ocr-{ocr["start"]}' if ocr else '')+f'.{language}{flags}.srt'
             return jsonify(filename=filename,content=content.decode('utf-8'))
         finally:extraction_slot.release()
 

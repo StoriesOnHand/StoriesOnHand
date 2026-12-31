@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.68",
+      "title": "Preview embedded captions before downloading",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Inspect tracks shows the language, stream number, commentary, forced and SDH flags. Preview the first 480 characters of a text track before exporting it.",
+        "SRT filenames include language and track flags. The demo uses fictional read-only samples."
+      ]
+    },
+    {
       "version": "0.9.67",
       "title": "Faster embedded subtitle checks",
       "date": "2026-12-31",

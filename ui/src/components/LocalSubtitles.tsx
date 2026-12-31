@@ -13,6 +13,7 @@ export function TrackMode({value,update}:{value:Row;update:(next:Row)=>void}){
 export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
  const [videos,list]=useState<Row[]>([]),[files,sidecars]=useState<Row[]>([]),[tracks,show]=useState<Row[]>([]);
  const [current,pick]=useState(''),[status,say]=useState(''),[busy,wait]=useState(false);
+ const [sample,preview]=useState<{index:number;text:string}>();
  const [offset,page]=useState(0),[more,next]=useState(false);
  const [nextScan,advance]=useState<{offset:number;upgrade:boolean}>();
  function queue(upgrade:boolean,offset=0){return run(async()=>{
@@ -38,12 +39,14 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
  }
  function scan(n:number){return run(async()=>{
    const [local,embedded]=await Promise.all([api(root+'local?offset='+n),api(root+'embedded?offset='+n)]);
-   pick('');show([]);page(n);next(!!(embedded.hasMore||local.hasMore));
+   preview(undefined);pick('');show([]);page(n);next(!!(embedded.hasMore||local.hasMore));
    list(rows(embedded.items));sidecars(rows(local.items));
    say(rows(embedded.items).length+' video files · '+rows(local.items).length+' local subtitle files on this page');
  })}
- function inspect(video:string,track?:number){return run(async()=>{
-   const result=await api(root+'embedded',undefined,{csrf,body:{video,offset,track}});
+ function inspect(video:string,track?:number,peek=false){return run(async()=>{
+   preview(undefined);
+   const result=await api(root+'embedded',undefined,{csrf,body:{video,offset,track,...(peek?{preview:true}:{})}});
+   if(peek&&track!==undefined){preview({index:track,text:result.sample});return}
    if(track===undefined){pick(video);show(rows(result.tracks));say(rows(result.tracks).length+' embedded tracks');return}
    const link=document.createElement('a');
    link.href=URL.createObjectURL(new Blob([result.content],{type:'application/x-subrip'}));
@@ -81,7 +84,17 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
   <p role="status">{busy?'Checking files…':status}</p>
   {files.map(f=><div key={f.id}>{f.name}</div>)}
   {videos.map(v=><div key={v.id}><button className="text-primary text-left" onClick={()=>inspect(v.id)}>{v.name} · Inspect tracks</button>
-  {current===v.id&&tracks.map(t=><p key={t.index}>{t.language} · {t.codec} {t.forced?'· Forced':''} {t.hearingImpaired?'· SDH':''} {t.exportable?<button className="text-primary" onClick={()=>inspect(v.id,t.index)}>Download SRT</button>:'Image track'}</p>)}</div>)}
+  {current===v.id&&tracks.map(t=><div key={t.index} className="mt-2 rounded-xl border border-outline-variant/40 p-3 text-sm">
+   <div className="flex flex-wrap items-center gap-3">
+    <strong>Track {t.index} · {t.language||'Unknown language'}</strong>
+    <span>{[t.codec,t.commentary?'Commentary':'',t.forced?'Forced':'',t.hearingImpaired?'SDH':''].filter(Boolean).join(' · ')}</span>
+    {t.exportable?<div className="flex flex-wrap gap-3 text-primary">
+     <button onClick={()=>sample?.index===t.index?preview(undefined):inspect(v.id,t.index,true)}>{sample?.index===t.index?'Hide preview':'Preview captions'}</button>
+     {!t.readOnly&&<button onClick={()=>inspect(v.id,t.index)}>Download SRT</button>}
+    </div>:'Image track'}
+   </div>
+   {sample&&sample.index===t.index&&<pre className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]" role="status">{sample.text}</pre>}
+  </div>)}</div>)}
   {offset>0&&<button onClick={()=>scan(offset-20)}>Previous files</button>} {more&&<button onClick={()=>scan(offset+20)}>Next files</button>}
   </fieldset></section>
 }

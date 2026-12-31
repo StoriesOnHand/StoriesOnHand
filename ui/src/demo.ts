@@ -51,6 +51,11 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(/^admin\/catalog\/\d+\/subtitles\/embedded$/.test(path)&&body.video==='demo-video'){
+      const samples=['[Waves breaking] The lighthouse is still on.','Welcome home.','We filmed this scene at dusk.'];
+      if(body.preview===true&&samples[body.track-1])return {sample:samples[body.track-1]};
+      return {tracks:samples.map((_,i)=>({index:i+1,language:'en',codec:'subrip',hearingImpaired:i===0,forced:i===1,commentary:i===2,exportable:true,readOnly:true}))};
+    }
     if(path==='notifications/read'&&body.id===1){seen=true;return {ok:true}}
     if(path==='issues/1/comments'){
       comments.push({body:body.body,byYou:true,created_at:new Date().toISOString()});

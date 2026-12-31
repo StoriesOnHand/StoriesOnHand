@@ -237,6 +237,8 @@ In the subtitle queue, expand **Check history** to see the last 20 status change
 
 In **Settings → System → Subtitles**, compare matches before choosing a track. A verified file hash scores 100 and a matching release name scores 80. Other results start at 30 and gain or lose 20 for source and 10 for resolution when both sides have tags. These points help sort choices. Partial matches always need review. Preview timing if the editions differ.
 
+On a title page in Pro, choose **Find subtitles**, then **Inspect tracks**. Select **Preview captions** to read the first 480 characters of an embedded text track. Check the actual dialogue when language labels are uncertain. **Download SRT** reads the selected track again and saves a separate file in your browser. The video stays unchanged. Image tracks need OCR. The demo offers fictional previews only.
+
 A subtitle stream marked as commentary does not satisfy an embedded subtitle request. The scan checks the language, forced flag and hearing preference. Consecutive checks can share one video probe. Rescan the title to refresh stream metadata.
 
 Subtitle scans recognize both `Movie.en.forced.srt` and `Movie.forced.eng.srt`. A file named `Movie.sdh.en.forced.srt` counts as forced English with hearing assistance. Use `Movie.en.sdh.srt` for full English captions. A leading `hi` is Hindi. Keep the video and subtitle names identical before the language and flags.
