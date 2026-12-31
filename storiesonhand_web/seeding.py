@@ -85,6 +85,28 @@ def retained_paths(db, job):
             for name in record.get("files", [])]
 
 
+def unique_seed_slots(slots):
+    """Index tags once per poll. Any second claim makes the tag ambiguous."""
+    indexed = {}
+    for slot in slots:
+        tags = slot.get("tags")
+        if not isinstance(tags, str):
+            continue
+        for value in tags.split(","):
+            tag = value.strip()
+            if tag.startswith("gather-"):
+                indexed[tag] = None if tag in indexed else slot
+    return indexed
+
+
+def shared_receipt(db, job, digest):
+    # A shared transfer can be registered while the client manifest loads.
+    # Detached transfers are outside our control and still need protection.
+    return db.execute("""SELECT 1 FROM acquisition_job WHERE id<>?
+        AND client_id COLLATE NOCASE IN (?,?) LIMIT 1""",
+        (job["id"], job["client_id"], "qbittorrent-shared:"+digest)).fetchone()
+
+
 def finish_seeds(engine, db):
     jobs = db.execute("""
         SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('available','expanded')
@@ -99,19 +121,18 @@ def finish_seeds(engine, db):
     session, base = services.qb()
     with session:
         slots = services.qb_submission_lookup(session,base,{"category":"gather"})
+        indexed = unique_seed_slots(slots)
         for job in jobs:
             unit = json.loads(job["unit"])
             policy = unit["_managedSeed"]
             tag = f"gather-{job['id']}-{job['selected_release']}"
             if policy["release"] != job["selected_release"] or job["client_id"] != "qbittorrent:"+tag:
                 continue
-            candidates = [s for s in slots if services.matches_torrent(s,tag)]
-            if len(candidates)!=1 or not ready(candidates[0],tag,policy):
+            info = indexed.get(tag)
+            if not info or not services.matches_torrent(info,tag) or not ready(info,tag,policy):
                 continue
-            info = candidates[0]
             digest = info["hash"]
-            if db.execute("SELECT 1 FROM acquisition_job WHERE id!=? AND detached=0 AND client_id IN (?,?)",
-                          (job["id"],job["client_id"],"qbittorrent-shared:"+digest)).fetchone():
+            if shared_receipt(db,job,digest):
                 continue
             settings = engine.config["download_clients"]["qbittorrent"]
             if info.get("save_path","").rstrip("/") != settings["save_path"].rstrip("/")+"/"+tag:
@@ -131,7 +152,8 @@ def finish_seeds(engine, db):
             with engine.video_library_lock, db:
                 db.execute("BEGIN IMMEDIATE")
                 live = db.execute("SELECT * FROM acquisition_job WHERE id=?",(job["id"],)).fetchone()
-                if not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds"):
+                if (not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds")
+                        or shared_receipt(db,job,digest)):
                     continue
                 try:
                     if not intact(folder,content,delivery.root,retained_paths(db,job),manifest):

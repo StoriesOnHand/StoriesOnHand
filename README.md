@@ -61,6 +61,8 @@ In **Household**, admins can review linked Jellyfin permissions without changing
 
 SABnzbd tracking checks the original name and category before reporting progress. Failed status reads preserve the previous progress.
 
+Managed seeding retains the original duration across restarts. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
+
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.
 
 **Job history** in Pro can reconnect a missing transfer when the client confirms the original release and download ID. It never submits a second download. It shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).

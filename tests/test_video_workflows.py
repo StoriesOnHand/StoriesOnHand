@@ -53,6 +53,14 @@ class VideoWorkflowTests(unittest.TestCase):
         self.assertEqual(data['shareLimitAction'],'Stop')
         self.assertEqual(data['seedingTimeLimit'],'43200')
 
+    def test_seed_poll_indexes_once_and_refuses_ambiguous_tags(self):
+        from storiesonhand_web.seeding import unique_seed_slots
+        slots=[dict(tags=f'gather-{i}-1') for i in range(5000)]
+        indexed=unique_seed_slots(iter(slots+[dict(tags='other, gather-2-1'),dict(tags=None)]))
+        self.assertEqual(len(indexed),5000)
+        self.assertIsNone(indexed['gather-2-1'])
+        self.assertIs(indexed['gather-4999-1'],slots[-1])
+
     def test_immediate_link_and_verified_seed_retirement(self):
         from unittest.mock import MagicMock
 
@@ -102,7 +110,10 @@ class VideoWorkflowTests(unittest.TestCase):
         session.get.side_effect=get
         session.post.return_value.status_code=200
         def check():
-            finish_seeds(self.engine,self.db)
+            # Reopen the persisted job with a fresh worker and a shorter new default.
+            worker=Engine(dict(self.config,_seed_minutes=1),None,self.inventory)
+            with closing(worker.connection()) as db, patch.object(worker.services,'qb',return_value=(session,'https://fixture.invalid')):
+                finish_seeds(worker,db)
         check()
         session.post.assert_not_called()
         slot.update(seeding_time=2592001,state='uploading')
@@ -122,6 +133,24 @@ class VideoWorkflowTests(unittest.TestCase):
         check()
         session.post.assert_not_called()
         extra.rename(self.root/'unrelated')
+        with self.db:self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(jid,))
+        check()
+        session.post.assert_not_called()
+        with self.db:self.db.execute('UPDATE acquisition_job SET detached=0 WHERE id=?',(jid,))
+        def share_during_manifest(url,**kwargs):
+            if url.endswith('/files'):
+                with self.db:
+                    self.db.execute('''INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,client_id,updated)
+                        VALUES(?, 'shared','{}','downloading',?, 'fixture')''',(self.identity,'qbittorrent-shared:'+'A'*40))
+            return get(url,**kwargs)
+        session.get.side_effect=share_during_manifest
+        check()
+        session.get.side_effect=get
+        session.post.assert_not_called()
+        with self.db:self.db.execute("UPDATE acquisition_job SET detached=1 WHERE unit_key='shared'")
+        check()
+        session.post.assert_not_called()
+        with self.db:self.db.execute("DELETE FROM acquisition_job WHERE unit_key='shared'")
         check()
         check()
         session.post.assert_called_once()

@@ -93,6 +93,10 @@ The admin review reports linked policy flags only. Fixture coverage checks unkno
 
 An isolated SABnzbd 5.2.0 process restarted with a paused fictional NZB, no servers and networking disabled. The 0.9.62 adapter recovered the same ID and refused to submit a duplicate. Run `python -B -m unittest discover -s tests -p test_download_completion.py` for simulated queue-to-history handover, incomplete responses, category changes and import readiness. Real provider completion remains unverified.
 
+## Managed seeding after worker restart
+
+Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.
+
 ## Shared torrent restart recovery
 
 Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The published 0.9.60 admin endpoint also reconnected an isolated shared transfer after a real client restart. Invalid CSRF, member access and a second reconnect were refused. The tag stayed unchanged and one file remained.

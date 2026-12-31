@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.63",
+      "title": "Faster, safer torrent seeding checks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "The worker groups torrent tags once per check and skips conflicting tags.",
+        "Cleanup checks again for shared transfers immediately before contacting the client. A detached reference also keeps the source protected."
+      ]
+    },
+    {
       "version": "0.9.62",
       "title": "Safer tracking after SABnzbd restarts",
       "date": "2026-12-31",
