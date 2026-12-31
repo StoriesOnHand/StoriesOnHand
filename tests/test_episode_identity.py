@@ -23,6 +23,19 @@ class EpisodeIdentityTests(unittest.TestCase):
         for value in ('Fictional Show - 014-015 [720p]','Fictional Show EP014-015 720p','014-015','Fictional Show EP014+015'):
             self.assertFalse(matches(value,unit,anime=True,allow_opaque=True),value)
 
+    def test_anime_mixed_labels_require_verified_agreement(self):
+        unit=dict(season=2,episode=2,absolute=14,absoluteVerified=True)
+        for suffix in ('S02.E02','S02E02 Episode 014','S02E02 [EP014] [1080p]','Season 02 EP014'):
+            self.assertTrue(matches('Cloud Story '+suffix,unit,anime=True),suffix)
+        for suffix in ('S02E02 - 015','S02E02 [EP015]','Season 01 S02E02','Season 03 EP014'):
+            title='Cloud Story '+suffix
+            self.assertFalse(matches(title,unit,anime=True,allow_opaque=True),suffix)
+            result=assess(dict(title=title,size=300000000,protocol='usenet'),
+                          dict(title='Cloud Story',kind='anime'),unit)
+            self.assertFalse(result['identityMatches'])
+        self.assertFalse(matches('S02E02 EP014',dict(unit,absoluteVerified=False),anime=True))
+        self.assertTrue(matches('S02E02',dict(unit,absoluteVerified=False),anime=True))
+
     def test_dates_require_an_unambiguous_catalog_episode(self):
         unit={'season':3,'episode':2,'airDate':'2026-11-28','dateUnique':True}
         self.assertTrue(matches('Fictional.Show.2026.11.28.720p',unit))

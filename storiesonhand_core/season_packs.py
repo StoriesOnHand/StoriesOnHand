@@ -83,6 +83,13 @@ def explicit_season_ranges(title):
     return tuple(spans)
 
 
+def strip_release_scope(title):
+    from .episode_identity import combined
+    if explicit_season_ranges(title):
+        return _PACK_PART.sub(' ',title)
+    return _RANGE.sub(' ',title) if combined(title) else title
+
+
 def search_range(unit):
     """Prefer an explicit mapped range when a season label is insufficient."""
     try:rows=episodes(unit)
@@ -222,10 +229,7 @@ def reconcile(files,unit):
                 if seasons is None or seasons-{season} or labels-{number}:
                     raise ValueError('Extra season or episode labels conflict with the TV episode number.')
             if unit.get('_anime') and info['pairs']:
-                from .episode_identity import PAIR
-                extra=evidence(PAIR.sub(' ',file.stem))['absolute']
-                row=matching[0]
-                if extra and (row.get('absoluteVerified') is not True or extra!={row.get('absolute')}):
+                if not matches(file.stem,matching[0],anime=True,_evidence=info):
                     raise ValueError('Season and absolute episode labels must agree with the verified mapping.')
         for row in matching:
             key=(row['season'],row['episode']) if multiple_seasons else row['episode']

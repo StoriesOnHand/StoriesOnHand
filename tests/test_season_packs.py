@@ -50,7 +50,7 @@ class SeasonPackTests(unittest.TestCase):
             row.update(absolute=i,absoluteVerified=True)
         good=[Path('S01E01 [Episode 013].mkv'),Path('014.mkv')]
         self.assertEqual(reconcile(good,unit),{1:good[0],2:good[1]})
-        for label in ('S01E01 - 014','S01E01 Episode 15','S01E01 E16'):
+        for label in ('S01E01 - 014','S01E01 Episode 15','S01E01 E16','Season 02 S01E01','Season 02 EP013'):
             with self.assertRaises(ValueError):
                 reconcile([Path(label+'.mkv'),good[1]],unit)
         unit['_pack'][0]['absoluteVerified']=False
@@ -124,6 +124,11 @@ class SeasonPackTests(unittest.TestCase):
               for i,(s,n) in enumerate(((4,12),(5,1),(5,2)),1)]
         unit=dict(self.unit,_pack=rows)
         query=' S04E12 + S05E01-E02'
+        from storiesonhand_core.season_packs import strip_release_scope
+        stripped=strip_release_scope('River Story'+query+' 1080p')
+        self.assertNotIn('S04',stripped)
+        self.assertNotIn('S05',stripped)
+        self.assertIn('1080p',stripped)
         self.assertEqual(search_range(unit),query)
         for label in (query,' 4x12 & 5x01-5x02'):
             title=item['title']+label+' 1080p'

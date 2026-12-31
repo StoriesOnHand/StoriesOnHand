@@ -192,15 +192,14 @@ class SeasonPacks:
         prepared=[]
         selected=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
         jobs=Jobs(db)
-        from storiesonhand_core.episode_identity import RANGE,combined
+        from storiesonhand_core.episode_identity import combined
         if selected:
             template=json.loads(selected[0])
             pack_title=release_name=template['title']
-            from storiesonhand_core.season_packs import explicit_season_ranges,pack_identity
+            from storiesonhand_core.season_packs import strip_release_scope,pack_identity
             if not pack_identity(release_name,unit):
                 raise InvalidDownload('The selected release ranges no longer match this pack.')
-            if explicit_season_ranges(release_name) or combined(release_name):
-                release_name=RANGE.sub(' ',release_name)
+            release_name=strip_release_scope(release_name)
         for path,group in groups.items():
             first=group[0]
             if recovery:

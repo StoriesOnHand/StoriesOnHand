@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Conflicting anime episode numbers
+
+If a file says S02E02 and Episode 014, the verified mapping must connect both numbers. Check the series numbering when a result is skipped. An ordinary S02E02 label works without an absolute number.
+
 ## Matching packs across seasons
 
 A pack labeled S04E12 + S05E01-E02 matches exactly those three release episodes. A dash across two seasons leaves the first season’s end unclear, so the app skips it. For import, use separately numbered files for each release season.

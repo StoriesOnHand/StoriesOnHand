@@ -40,6 +40,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.88 test_season_packs.py covers a single episode alongside another season’s range, alternate search labels, exact scoring, import and rejection of ambiguous files.
 
+0.9.89 tests cover conflicting anime season and absolute labels in release scoring and pack reconciliation. Boundary labels are removed before child quality checks.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
