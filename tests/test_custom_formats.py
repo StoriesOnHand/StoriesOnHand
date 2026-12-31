@@ -40,6 +40,22 @@ class CustomFormatTests(unittest.TestCase):
     def custom(self,specs,score=100,name='Fictional format'):
         return {'id':'b'*32,'name':name,'score':score,'specifications':specs}
 
+    def test_negated_indexer_flags_require_explicit_evidence(self):
+        for app,bit in [('radarr',32),('sonarr',8)]:
+            spec=rule(bit,negate=True,implementation='IndexerFlagSpecification')
+            data=dict(self.data,application=app,formats=[self.custom([spec])])
+            validate_formats(data['formats'],app)
+            for missing in ({},{'indexerFlags':None},{'indexerFlags':True},
+                            {'indexerFlags':['unknown']},{'indexerFlags':2**32}):
+                with self.assertRaises(EvaluationUnavailable):
+                    evaluate(data,dict(self.release,**missing),self.item)
+            for flags,points in (([],100),(0,100),(['Internal'],0),(['internal','FreeLeech'],0),(bit,0)):
+                result=evaluate(data,dict(self.release,indexerFlags=flags),self.item)
+                self.assertEqual(result['customFormatScore'],points)
+            spec['fields']['value']=1<<30
+            with self.assertRaises(EvaluationUnavailable):
+                evaluate(data,dict(self.release,indexerFlags=[]),self.item)
+
     def test_unknown_size_never_earns_a_negated_format_bonus(self):
         spec=dict(rule(0,negate=True,implementation='SizeSpecification'),fields={'min':1,'max':3})
         self.data['formats']=[self.custom([spec])]

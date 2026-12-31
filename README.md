@@ -130,6 +130,8 @@ Verified multi-season packs can include a single episode at a season boundary.
 
 Anime searches and pack imports check mixed episode numbers against verified mappings.
 
+Scored indexer flags are checked against the source application before profile activation.
+
 ## Quick start
 
 > [!IMPORTANT]
