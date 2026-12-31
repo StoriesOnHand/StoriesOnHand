@@ -25,6 +25,8 @@ Check viewing restrictions in each player before relying on them. Stories on Han
 
 Discover loads first. Other pages load when opened, so visitors can browse without downloading the full settings interface.
 
+Library organization protects reported alternate editions and multipart videos during playback, including paused sessions.
+
 ## Try the new settings
 
 Admins can test a sample release name against a reviewed quality preset before activation. Scores are computed locally without contacting an indexer.

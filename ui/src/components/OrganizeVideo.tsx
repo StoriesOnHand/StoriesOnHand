@@ -77,7 +77,7 @@ export function OrganizeVideo({csrf}:{csrf:string}){
   </div>}
   <fieldset className="min-w-0 mt-3 space-y-3" disabled={busy||!!task}>
    {!plan&&!task&&<>
-    <p>Find a saved title. Only verified library files are eligible. A preview leaves filenames unchanged.</p>
+    <p>Find a saved title. Only verified library files are eligible. A preview leaves filenames unchanged. Stop playback on all editions before applying changes.</p>
     <div className="actions">
      <label>Video title<input value={query} maxLength={150} onChange={e=>{reset();search(e.target.value);list(undefined);pick(undefined)}}/></label>
      <button disabled={!query.trim()} onClick={()=>run('find')}>Find video</button>

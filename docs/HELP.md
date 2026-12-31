@@ -16,6 +16,10 @@ Open your household’s server address. The public project website hosts this gu
 
 Choose a sign-in method offered by your administrator. If your usual provider is missing, ask the administrator to check its connection. Use the same account on your phone and computer so your watchlist and requests stay together.
 
+## Playback prevents a move or rename
+
+Stop playback, including paused sessions, and retry the preview. Check that every reported Plex part and every Emby or Jellyfin edition maps to a local library file. If Plex reports more sessions than it returns, reconnect to the server and retry when the full list is available.
+
 ## Test a quality preset
 
 In Pro settings, open Quality and choose a guide preset. If unscored formats should have no effect, choose **Set missing scores to zero**. This keeps the existing scores. Review changes and resolve any blockers. Expand **Test a release name**, enter a filename, size and language codes, then choose **Score sample**. This uses the reviewed preset without activating it. Indexer flags, availability and final import checks can change the actual selection.
