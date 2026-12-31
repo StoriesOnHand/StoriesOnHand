@@ -29,6 +29,8 @@ Library organization protects reported alternate editions and multipart videos d
 
 **Restricted viewers** — Jellyfin catalog limits alone do not establish playback protection. See [viewing limits](docs/HELP.md#viewing-limits-and-jellyfin) before granting access.
 
+My Library indexes episode references during refresh and checks file availability when a page opens.
+
 ## Try the new settings
 
 Review rolling Seerr quotas before migration. The preview groups requests that expire together and shows upcoming changes in local time.

@@ -1835,8 +1835,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         evidence=viewer_availability()
         kinds=set(MediaTypes(db()).get()).intersection(('movie','tv','anime'))
         if kind:kinds.intersection_update([kind])
-        refs=set(evidence.inventory)
-        refs.update(re.sub(r':s[0-9]{2,4}e[0-9]{2,5}$','',r) for r in inventory.index)
         items=[]
         skip=(page-1)*size
         from itsdangerous import BadSignature,URLSafeSerializer
@@ -1864,7 +1862,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                     WHERE kind IN ('movie','tv','anime')"""+start+' ORDER BY title COLLATE NOCASE,id',params):
                 item=json.loads(encoded)
                 if item.get('kind') not in kinds or item.get('nativeMigration') or not item.get('ref'):continue
-                if item['ref'] not in refs and identity not in evidence.native:continue
+                ref=item['ref']
+                if (ref not in evidence.inventory and ref not in evidence.live_index
+                        and ref not in evidence.live_episodes and identity not in evidence.native):continue
                 if needle and needle not in key(item.get('title','')):continue
                 if not filter_content([item]):continue
                 status=evidence.get(item,identity)

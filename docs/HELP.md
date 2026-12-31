@@ -24,6 +24,10 @@ In the Seerr import preview, expand **Review request limits** for a matched memb
 
 Household limits filter what a member sees in Stories on Hand. Sending limits to Jellyfin updates catalog settings. A successful confirmation only verifies the saved settings. **Playback remains unverified.** Keep restricted viewers away from libraries containing unsuitable material. For sensitive collections, use a separate server that only has access to approved files until playback isolation has been independently verified. Review existing device sessions and offline copies separately.
 
+## Missing episodes in My Library
+
+Refresh library matching after adding or moving episodes. My Library rebuilds the episode list when the inventory refreshes. Each page checks for a nonempty video under an approved folder. Check your folder mappings if an episode still appears missing.
+
 ## Playback prevents a move or rename
 
 Stop playback, including paused sessions, and retry the preview. Check that every reported Plex part and every Emby or Jellyfin edition maps to a local library file. If Plex reports more sessions than it returns, reconnect to the server and retry when the full list is available.

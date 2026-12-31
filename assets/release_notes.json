@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.59",
+      "title": "Faster episode lookups",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "My Library reuses episode references from the last inventory refresh. Each page still checks the files, viewer permissions and blocked titles.",
+        "Absolute video paths are resolved once against both approved folders."
+      ]
+    },
+    {
       "version": "0.9.58",
       "title": "Faster Discover and clearer TV quotas",
       "date": "2026-12-31",

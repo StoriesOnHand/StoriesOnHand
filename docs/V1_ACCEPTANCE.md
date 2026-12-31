@@ -85,6 +85,10 @@ per-title local age and category rules are not synchronized by these handoffs.
   preserve seeding, support a configurable recycle window and recover safely
   after restarts. Surface per-transfer progress, ETA and useful error references.
 
+## Episode inventory benchmark
+
+Run `PYTHONPATH=. python -B tests/check_episode_pages.py` from the app root with the server dependencies installed. This measures seven first-page loads using 5,000 shows, 50,000 episode mappings and a single nonempty local test file. It checks availability for each of the first 48 shows. The benchmark excludes inventory creation and does not represent remote disk latency.
+
 ## Library paging benchmark
 
 Run `PYTHONPATH=. python -B tests/check_library_pages.py` with the server dependencies installed.

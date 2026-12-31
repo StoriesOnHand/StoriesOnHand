@@ -8,17 +8,26 @@ from stat import S_ISREG
 VIDEO_SUFFIXES = {'.mkv','.mp4','.m4v','.avi','.mov','.webm','.ts','.m2ts','.mpg','.mpeg','.wmv','.flv','.ogm','.vob'}
 
 
-def video_file(root, relative):
+def video_file(root, relative, *, alternate=None):
     if not isinstance(relative,str) or not relative or '..' in Path(relative).parts:
         return False
     try:
         path = (root / relative).resolve(strict=True)
-        if not path.is_relative_to(root) or '.storiesonhand-recycle' in path.parts or path.suffix.lower() not in VIDEO_SUFFIXES:
+        if not path.is_relative_to(root) and (alternate is None or not path.is_relative_to(alternate)):
+            return False
+        if '.storiesonhand-recycle' in path.parts or path.suffix.lower() not in VIDEO_SUFFIXES:
             return False
         state = path.stat()
         return S_ISREG(state.st_mode) and state.st_size > 0
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+def live_video_file(existing, library, value):
+    # Absolute media-server paths resolve to the same file under either root.
+    if isinstance(value, str) and Path(value).is_absolute():
+        return video_file(existing, value, alternate=library)
+    return video_file(existing, value) or video_file(library, value)
 
 
 def video_import_present(config,encoded):
@@ -34,9 +43,29 @@ def video_import_present(config,encoded):
  return any(video_file(root,path) for path in data['files'])
 
 
+def episode_keys(refs):
+    result = {}
+    for ref in refs:
+        base, _, unit = ref.rpartition(':')
+        if re.fullmatch(r's\d{2,4}e\d{2,5}', unit):
+            result.setdefault(base, set()).add(unit)
+    return result
+
+
+class InventoryIndex(dict):
+    """Published as a complete snapshot on reload. Never cache access or file checks."""
+    def __init__(self, refs):
+        super().__init__(refs)
+        self.episodes = episode_keys(refs)
+
+
 class Availability:
  def __init__(self,config,db,live=None):
   self.config=config;self.db=db;self.live=live;self.native={};self.inventory={}
+  self.live_index=getattr(live,'index',{})
+  self.live_episodes=(self.live_index.episodes if isinstance(self.live_index,InventoryIndex)
+                      else episode_keys(self.live_index))
+  self.config_episodes=episode_keys(config.get('existing_inventory',{}))
   self.requested={row[0] for row in db.execute('SELECT DISTINCT catalog_id FROM request')}
   for ref,paths in config.get('existing_inventory',{}).items():
    # Episode inventory keys have a suffix after the canonical catalog identity.
@@ -60,19 +89,14 @@ class Availability:
                      Path(engine.get('library_root','/library')).resolve())
   existing,library=self.video_roots
   keys=set();ref=item['ref']
-  if not hasattr(self,'video_refs'):
-   self.video_refs={}
-   for source in (self.config.get('existing_inventory',{}),getattr(self.live,'index',{})):
-    for entry in source:
-     base,_,suffix=entry.rpartition(':')
-     if re.fullmatch(r's\d{2,4}e\d{2,5}',suffix):self.video_refs.setdefault(base,set()).add(suffix)
-  for key in ('title',*self.video_refs.get(ref,())):
+  units=self.live_episodes.get(ref,set()) | self.config_episodes.get(ref,set())
+  for key in ('title',*units):
    name=ref if key=='title' else ref+':'+key
    if any(video_file(existing,path) for path in self.config.get('existing_inventory',{}).get(name,())):
     keys.add(key);continue
    if self.live:
-    paths=self.live.matches(item) if key=='title' else (p for row in self.live.index.get(name,()) for p in row.get('paths',()))
-    if any(video_file(existing,p) or video_file(library,p) for p in paths):keys.add(key)
+    paths=self.live.matches(item) if key=='title' else (p for row in self.live_index.get(name,()) for p in row.get('paths',()))
+    if any(live_video_file(existing,library,p) for p in paths):keys.add(key)
   for key,state,encoded in self.native.get(identity,()):
    if state=='available' and self.video_import_present(encoded):keys.add(key)
   return keys
