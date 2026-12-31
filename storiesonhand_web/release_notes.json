@@ -2,6 +2,17 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.43",
+      "title": "Household helpers",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Let a household member help with requests or issues without making them an administrator. Review each permission change before saving.",
+        "Open Discussion on a reported issue to read and send replies. Demo replies stay in your browser tab.",
+        "Try the permission controls with a fictional helper in the read-only demo."
+      ]
+    },
+    {
       "version": "0.9.42",
       "title": "Release rules and Seerr quota history",
       "date": "2026-12-30",

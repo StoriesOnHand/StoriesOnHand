@@ -1,4 +1,5 @@
 import {useState,useEffect} from 'react';
+import {DelegatedAccess} from './DelegatedAccess';
 import {MigrationReview} from './MigrationReview';
 import {systemTasks,allSystemTasks,indexerTasks,taskUrl} from '../settingsTasks';
 import {JobHistory} from './JobHistory';
@@ -83,6 +84,7 @@ function Member({current:c,user,act,busy,reload}:Omit<Props,'data'>&{current:Row
  <fieldset disabled={busy||protectedUser}><legend>Access</legend>
  {(['isAdmin','canRequest','disabled'] as const).map((k,i)=><label key={k}><input type="checkbox" checked={access[k]} onChange={e=>set({...access,[k]:e.target.checked})}/>{['Administrator','Can request titles','Disable sign-in'][i]}</label>)}
  {protectedUser?<p>Owner and current administrator access is protected.</p>:<button className="primary" onClick={async()=>{if((access.isAdmin&&!c.is_admin||access.disabled&&!c.disabled)&&!confirm('Apply this access change to '+c.display_name+'?'))return;if((await act('users/'+c.id+'/access',access)).ok)reload()}}>Save access</button>}</fieldset>
+ {!protectedUser&&!c.disabled&&!c.is_admin&&!access.isAdmin&&!access.disabled&&<DelegatedAccess id={c.id} name={c.display_name||c.username} act={act} busy={busy}/>}
  <fieldset disabled={busy}><legend>Viewing limits</legend>
  <label>Age limit<input type="number" min="0" max="100" placeholder="No age limit" value={policy.age??''} onChange={e=>edit({...policy,age:e.target.value===''?null:Number(e.target.value)})}/></label>
  {video.map(k=><label key={k}><input type="checkbox" checked={policy.allowedKinds.includes(k)} onChange={e=>edit({...policy,allowedKinds:e.target.checked?[...policy.allowedKinds,k]:policy.allowedKinds.filter((v:string)=>v!==k)})}/>{labels[k]}</label>)}

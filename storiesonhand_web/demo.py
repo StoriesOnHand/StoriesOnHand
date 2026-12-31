@@ -567,10 +567,29 @@ def create_demo():
     @app.get('/api/admin/connections/configuration')
     def connections():return jsonify(items=[],message='No services are connected to this isolated demo.')
 
+    @app.get('/api/admin/users/2/privileges')
+    def demo_member_privileges():
+        directory=privileges().get_json()
+        return jsonify(id=2,labels=directory['capabilities'],capabilities=directory['users'][0]['capabilities'],readOnly=True)
+
     @app.get('/api/admin/users')
-    def users():return jsonify(items=[{'id':1,'display_name':'Demo Visitor','username':'demo','is_admin':1,'disabled':0,'accounts':[]}],suggestions=[],sources=[],syncAvailable=False,syncRunning=False)
+    def users():
+        def member(identity,name):
+            return dict(id=identity,display_name=name,username=name,is_admin=identity==1,disabled=False,
+                        accounts=[],can_request=True,contentPolicy={'allowedKinds':list(KINDS)})
+        return jsonify(items=[member(1,'Demo Visitor'),member(2,'Fictional queue helper')],
+                       suggestions=[],sources=[],syncAvailable=False,syncRunning=False)
 
     @app.get('/api/issues')
+    def sample_issues():
+        return jsonify(items=[dict(id=1,catalog_id=3,title=ITEMS[2]['title'],kind='movie',type='subtitles',
+                                   body='The captions are two seconds late.',state='open',created_at='2026-12-28T10:00:00Z')],
+                       page=1,pages=1,total=1)
+
+    @app.get('/api/issues/1')
+    def sample_thread():
+        return jsonify(canReply=True,comments=[],readOnly=True)
+
     @app.get('/api/admin/blocklist')
     def empty():return jsonify(items=[],types={},page=1,pages=1,total=0)
 

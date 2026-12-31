@@ -244,6 +244,10 @@ Use **Select matching household requests for removal by default** if you usually
 
 ## Accounts, privacy and content access
 
+Open **Reported Issues → Discussion** to read replies. Reporters and authorized helpers can send replies. Demo replies last for this visit only.
+
+In **Settings → Household**, select an active member and open **Help with requests and issues**. Enable viewing for the queue or issues first, then select any additional actions. Choose **Save permissions** and review the member and changes before confirming. Removing viewing also removes the related actions. These permissions do not give access to administrator settings.
+
 Use **Household** to manage members. Give each person a separate account. **Simple** keeps ordinary tasks easy to find. **Pro** exposes additional controls for administrators. Administrators can use the top bar switch to see the Simple layout while helping a member. Switch back to Pro in the same place. This choice lasts for the tab. You keep your own account, library access and requests. Any actions you take are real.
 
 ## Request policies and delegated roles

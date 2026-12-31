@@ -492,6 +492,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
             selectedId={route.report}
             canResolve={allowed(user,'issues.resolve')}
             onToggleResolve={handleToggleResolveIssue}
+            onReply={(id,body)=>change('issues/'+id+'/comments',{body},'Reply added.')}
             onCreateIssue={handleCreateIssue}
           />
         )}

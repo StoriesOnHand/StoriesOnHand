@@ -9,6 +9,15 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_helper_and_issue_preview_never_accept_writes(self):
+        helper=self.client.get('/api/admin/users/2/privileges').json
+        self.assertTrue(helper['readOnly'] and helper['capabilities']['requests.view'])
+        self.assertFalse(helper['capabilities']['issues.resolve'])
+        self.assertEqual(self.client.get('/api/issues').json['items'][0]['id'],1)
+        for endpoint in ('/api/issues/1/comments','/api/issues/1/state','/api/admin/privileges/bulk'):
+            self.assertEqual(self.client.post(endpoint,json={}).status_code,403)
+        self.assertEqual(self.client.get('/api/issues/1').json['comments'],[])
+
     def test_import_tools_are_read_only(self):
         for route in ('naming','migration/seerr'):
             endpoint='/api/admin/'+route

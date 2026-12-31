@@ -1,9 +1,50 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { AlertCircle, CheckCircle2, Plus, RotateCcw, X } from 'lucide-react';
 import { IssueItem, MediaKind } from '../types/glassarr';
 import { KIND_SINGULAR } from '../data/labels';
 
+import {api} from '../api';
+import type {Row} from '../hub';
+
+type Reply=(id:string,body:string)=>Promise<boolean>;
+
+function Discussion({id,reply}:{id:string;reply:Reply}){
+ const [open,toggle]=useState(false),[thread,set]=useState<Row>(),[failed,fail]=useState(false);
+ const [version,refresh]=useState(0),[draft,edit]=useState(''),[sending,wait]=useState(false);
+ useEffect(()=>{
+  if(!open)return;
+  const ctrl=new AbortController();
+  fail(false);
+  api('issues/'+id,ctrl.signal).then(data=>{
+   if(!ctrl.signal.aborted)set(data);
+  }).catch(()=>{if(!ctrl.signal.aborted)fail(true)});
+  return ()=>ctrl.abort();
+ },[id,version,open]);
+ async function send(){
+  if(sending||!thread?.canReply||draft.trim().length<3)return;
+  wait(true);
+  try{
+   if(await reply(id,draft.trim())){edit('');set(undefined);refresh(v=>v+1)}
+  }finally{wait(false)}
+ }
+ return <details onToggle={e=>{toggle(e.currentTarget.open);if(!e.currentTarget.open)set(undefined)}} className="mt-3">
+  <summary className="cursor-pointer text-sm text-primary">Discussion</summary>
+  {failed?<button onClick={()=>refresh(v=>v+1)}>Retry loading replies</button>:!thread?<p role="status">Loading replies…</p>:<>
+   {thread.comments.length===0&&<p className="text-sm">No replies yet.</p>}
+   {thread.comments.map((c:Row,i:number)=><div key={i} className="my-3 border-l border-outline-variant pl-3 text-sm">
+    <small>{c.byYou?'You':c.author||'Household member'} · {new Date(c.created_at).toLocaleString()}</small>
+    <p className="whitespace-pre-wrap break-words">{c.body}</p>
+   </div>)}
+   {thread.canReply&&<form onSubmit={e=>{e.preventDefault();void send()}}>
+    <textarea className="block w-full border border-outline-variant rounded-xl p-3 my-2 text-sm" aria-label="Reply to issue" placeholder="Write a reply…" minLength={3} maxLength={3000} value={draft} disabled={sending} onChange={e=>edit(e.target.value)}/>
+    <button className="px-4 py-2 rounded-xl bg-primary text-on-primary disabled:opacity-50 text-sm" disabled={sending||draft.trim().length<3}>{sending?'Sending…':'Send reply'}</button>
+   </form>}
+  </>}
+ </details>
+}
+
 interface IssuesViewProps {
+  onReply: Reply;
   issues: IssueItem[];
   onToggleResolve: (id: string) => void;
   choices: import('../types/glassarr').MediaItem[];
@@ -15,7 +56,7 @@ interface IssuesViewProps {
 export const IssuesView: React.FC<IssuesViewProps> = ({
   issues,
   onToggleResolve,
-  onCreateIssue, choices, selectedId, canResolve,
+  onReply, onCreateIssue, choices, selectedId, canResolve,
 }) => {
   const [tab, setTab] = useState<'open' | 'resolved'>('open');
   const [modalOpen, setModalOpen] = useState(!!selectedId);
@@ -101,7 +142,7 @@ export const IssuesView: React.FC<IssuesViewProps> = ({
               key={iss.id}
               className="rounded-2xl p-5 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {iss.status === 'open' ? (
                     <AlertCircle className="w-4 h-4 text-warning shrink-0" />
@@ -124,6 +165,7 @@ export const IssuesView: React.FC<IssuesViewProps> = ({
                 <div className="text-xs font-mono text-on-surface-variant/80">
                   Reported by {iss.reportedBy} · {iss.reportedAt}
                 </div>
+                <Discussion id={iss.id} reply={onReply}/>
               </div>
 
               {canResolve && <button
