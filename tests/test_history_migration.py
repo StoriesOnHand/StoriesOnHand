@@ -147,9 +147,26 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([(x['userId'],x['tmdbId']) for x in data['watchlist']],[(9,'10')])
         self.assertEqual(data['users'][0]['videoPolicy']['quotas']['movie'],{'limit':3,'days':7})
         self.assertEqual(data['users'][0]['videoPolicy']['quotas']['series'],{'limit':0,'days':0})
+        self.assertTrue(any('unverified rolling movie' in w for w in data['warnings']))
         self.assertNotIn('remaining',json.dumps(data))
         self.assertNotIn('fictional@example.invalid',json.dumps(data))
         get.assert_any_call('blocklist',take=100,skip=0,filter='manual')
+
+    def test_quota_usage_only_from_own_matched_history(self):
+        from datetime import datetime,timezone
+        now=datetime.now(timezone.utc).isoformat()
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        docs={'status':{},'auth/me':{'permissions':2},'settings/main':{'mediaServerType':3},
+              'settings/jellyfin':{'serverID':'fictional-emby'},'settings/plex':{},
+              'user/9/quota':{'movie':dict(limit=2,days=7,used=1,restricted=False),
+                              'tv':dict(used=0,restricted=False)}}
+        requests=[dict(id=i,type='movie',requestedBy={'id':owner},status=2,createdAt=now,
+                       ignoreQuota=ignored,media={'tmdbId':i}) for i,owner,ignored in [(1,9,False),(2,8,False),(3,9,True)]]
+        with patch.object(client,'get',side_effect=lambda k,**kw:docs[k]),patch.object(client,'optional_lists',return_value={'warnings':[]}),patch.object(client,'pages',side_effect=lambda route:[dict(id=9,userType=4,jellyfinUserId='fixture',permissions=32)] if route=='user' else requests):
+            snapshot=client.snapshot()
+        self.assertEqual(snapshot['warnings'],[])
+        charges=snapshot['users'][0]['videoPolicy']['quotas']['movie']['expirations']
+        self.assertEqual(charges,[[datetime.fromisoformat(now).timestamp()+7*86400,1]])
 
     def test_losing_a_watchlist_page_cannot_import_the_partial_list(self):
         client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))

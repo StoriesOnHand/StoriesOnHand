@@ -2,6 +2,8 @@ import type {Row} from './hub';
 
 // The demo API has no write routes. Keep each visitor's examples in memory.
 export function createDemo() {
+  const comments:Row[]=[];
+  let issueState='open';
   let preferences:Row={};
   const titles=new Map<number,Row>();
   const requests=new Map<number,Row>();
@@ -11,6 +13,8 @@ export function createDemo() {
   function apply(path:string,data:Row) {
     const [route,query]=path.split('?');
     const params=new URLSearchParams(query);
+    if(route==='issues/1')return {...data,comments:[...comments]};
+    if(route==='issues')return {...data,items:data.items.map((i:Row)=>({...i,state:issueState}))};
     if(route==='admin/library/organize')for(const item of data.items)organizer.set(item.id,item);
     if(route.endsWith('/seasons') && data.canAddMissing){
       const chosen=additions.get(Number(route.split('/')[1]));
@@ -45,6 +49,11 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='issues/1/comments'){
+      comments.push({body:body.body,byYou:true,created_at:new Date().toISOString()});
+      return {ok:true,message:'Demo reply saved for this visit.'};
+    }
+    if(path==='issues/1/state'){issueState=body.state;return {ok:true,message:'Demo issue updated.'}}
     const operation=/^admin\/catalog\/(\d+)\/organize-(preview|apply)$/.exec(path);
     if(operation){
       const item=organizer.get(Number(operation[1]));

@@ -29,7 +29,7 @@ documented workflows and verify them before marking a target complete.
 | --- | --- |
 | Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
 | Built-in indexers and quality profiles | Verify catalog imports, provider tests, direct search, feed updates, quality cutoffs and supported custom formats. Document unsupported rules. |
-| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover confirmed lifetime usage carryover. Rolling usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
+| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. Validate rolling expiry on a live migration fixture. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
 | Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
 
 Fixture and live integration results are separate gates. A feature is not
@@ -38,6 +38,19 @@ mocked test. Use documented behavior and protocol contracts as references
 without copying another application's implementation.
 
 ## Audience and permissions release gate
+
+- Open blocker from isolated Jellyfin 12.4.0 acceptance. A fictional restricted
+  account showed just the allowed fixture after policy read-back, but playback
+  isolation for the unrated fixture failed. Keep playback unverified until
+  independent review and a passing supported-client retest. No production
+  media, user credentials or server policy were used for this check.
+- Isolated SABnzbd 5.2.0 confirmed paused queue progress, exact submission
+  recovery and missing-ID reporting using a fictional offline NZB. Completion
+  against a live provider remains outside this check.
+- Isolated qBittorrent 5.2.4 confirmed managed and shared completion, incorrect
+  identity refusal and the import hold using a pre-existing fictional file
+  with networking disabled. Real seeding duration and client recovery still
+  need separate checks.
 
 - Keep official certification, country, provider advisories, local age review
   and imported metadata as distinct evidence. Age policies cannot turn an
@@ -69,6 +82,26 @@ per-title local age and category rules are not synchronized by these handoffs.
 - Preview imports, folder rules and deletions. Keep recommendation history,
   preserve seeding, support a configurable recycle window and recover safely
   after restarts. Surface per-transfer progress, ETA and useful error references.
+
+## Library paging benchmark
+
+Run `PYTHONPATH=. python -B tests/check_library_pages.py` with the server dependencies installed.
+The 0.9.45 Windows fixture verified all 94 pages of 4,500 visible movies among
+5,000 records with every tenth movie blocked. Every item references the same
+small local file. The numbers below are medians of three Flask test client
+requests including response parsing, excluding setup, browser and network time.
+
+| Page of 48 | Direct page number | Continuing the list |
+| --- | ---: | ---: |
+| 1 | 56 ms | 52 ms |
+| 10 | 437 ms | 74 ms |
+| 50 | 1961 ms | 49 ms |
+
+The first page uses the same request for both columns. Continued pages resume
+after the last visible title. Each request still checks access and file
+availability. A provisional local target is under 250 ms for continued pages
+in this fixture. Network storage, concurrent users, client rendering, restricted
+accounts with uncached metadata and ARM hosts need separate measurements.
 
 ## Final release gate
 

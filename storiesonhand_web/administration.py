@@ -16,6 +16,14 @@ def register(app,config,db,account,authenticated,administrator,instance,catalog)
                           'capabilities':capabilities(db(),Principal(row['id'],is_admin=bool(row['is_admin'])))})
         return jsonify(users=users,capabilities=CAPABILITIES)
 
+    @app.get('/api/admin/users/<int:identity>/privileges')
+    @administrator
+    def member_privileges(identity):
+        conn=db()
+        if identity==1 or not conn.execute('SELECT 1 FROM gather_user WHERE id=? AND is_admin=0 AND disabled=0 AND merged_into IS NULL',(identity,)).fetchone():
+            return jsonify(message='Choose an active member.'),404
+        return jsonify(id=identity,labels=CAPABILITIES,capabilities=capabilities(conn,Principal(identity)))
+
     @app.post('/api/admin/users/<int:identity>/privileges')
     @administrator
     def delegated_access(identity):

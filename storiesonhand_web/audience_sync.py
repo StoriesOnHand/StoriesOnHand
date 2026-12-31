@@ -219,4 +219,4 @@ def apply_linked_policy(server,plan):
     expected={k:v for k,v in updated.items() if k not in ('MaxParentalRating','BlockUnratedItems')}
     if any(observed.get(k)!=v for k,v in expected.items()):
         raise ServiceError('The server changed additional policy settings. Review the linked account before retrying.')
-    return f'{SERVER_LABELS[server.provider]} confirmed the rating ceiling and unrated-item settings. Test playback on that account.'
+    return f'{SERVER_LABELS[server.provider]} confirmed the rating ceiling and unrated-item settings. Playback restrictions are unverified. Check rated and unrated titles with the member account.'

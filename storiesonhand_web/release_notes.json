@@ -2,6 +2,47 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.45",
+      "title": "Faster library browsing and exact season ranges",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Load more in My Library continues from the last visible title. Changing the search or media filter starts a fresh list.",
+        "Match every season in ranges such as Seasons 1 through 3. Check anime episode ranges against verified numbering and reject conflicting episode labels."
+      ]
+    },
+    {
+      "version": "0.9.44",
+      "title": "Download confirmation",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Recheck an empty qBittorrent queue briefly when a newly accepted item takes time to appear. A conflicting match still stops confirmation. No second submission is sent.",
+        "Viewing limits now explain what to check in each media player before relying on a rating policy."
+      ]
+    },
+    {
+      "version": "0.9.43",
+      "title": "Household helpers",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Let a household member help with requests or issues without making them an administrator. Review each permission change before saving.",
+        "Open Discussion on a reported issue to read and send replies. Demo replies stay in your browser tab.",
+        "Try the permission controls with a fictional helper in the read-only demo."
+      ]
+    },
+    {
+      "version": "0.9.42",
+      "title": "Release rules and Seerr quota history",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Recognize more single episode, multi-episode and season pack labels in custom format rules. Keep x264 and x265 codec tags separate from episode numbers.",
+        "Preview verified rolling quota usage before importing Seerr rules. Usage expires from the original request date. Unmatched totals are flagged for review."
+      ]
+    },
+    {
       "version": "0.9.41",
       "title": "Review episode numbering in batches",
       "date": "2026-12-30",

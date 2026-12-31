@@ -113,7 +113,8 @@ class UpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config={'data_dir':directory,'public_url':'https://fictional.invalid','session_secret':secrets.token_urlsafe(40),'owner':{'username':'Fictional'},'disable_background':True}
             app=create_app(config,catalog=Mock());self.addCleanup(lambda:app.extensions['video_library_work'].executor.shutdown(wait=True));client=app.test_client()
-            self.assertEqual(client.get('/settings/updates',base_url=config['public_url']).status_code,200)
+            with client.get('/settings/updates',base_url=config['public_url']) as page:
+                self.assertEqual(page.status_code,200)
             with patch.object(app.extensions['updates'],'status',return_value={'status':'unknown'}) as status:
                 self.assertEqual(client.get('/api/updates?refresh=1',base_url=config['public_url']).status_code,401);status.assert_not_called()
                 with client.session_transaction(base_url=config['public_url']) as session:session.update(user_id=1,owner_session=owner_proof(config),csrf='fictional')

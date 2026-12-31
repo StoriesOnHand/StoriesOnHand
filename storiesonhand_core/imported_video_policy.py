@@ -1,4 +1,5 @@
 """Conservative mapping from Seerr's public permission and quota contracts."""
+from datetime import datetime
 import json
 import time
 
@@ -30,8 +31,7 @@ def source_policy(permissions, settings, *, effective=False):
         if limit and (type(days) is not int or not 0 <= days <= 365):
             return None
         quotas[kind] = {'limit': limit, 'days': days if limit else 0}
-        # The endpoint reports aggregate usage, not individual time stamps.
-        # Lifetime usage has no expiry to reconstruct; leave rolling usage out.
+        # Rolling windows require a separate, timestamped history reconciliation.
         if effective and limit and days==0 and group['used']:
             quotas[kind]['sourceUsed']=min(limit,group['used'])
     modes = {}
@@ -44,6 +44,69 @@ def source_policy(permissions, settings, *, effective=False):
                    if permissions & (1024 | request4k) else 'blocked'),
         }
     return {'modes': modes, 'quotas': quotas}
+
+
+def reconcile_usage(policy, effective, rows, now):
+    """Carry only windows whose exact, dated request counts match the source."""
+    for group, kind in (('movie','movie'), ('series','tv')):
+        quota = policy['quotas'][group]
+        if not quota['days'] or not quota['limit']:
+            continue
+        used = effective[kind]['used']
+        if not used:
+            continue
+        window = quota['days'] * 86400
+        entries = []
+        seen = set()
+        for row in rows:
+            if row.get('type') != kind or row.get('status') == 3 or row.get('ignoreQuota') is True:
+                continue
+            try:
+                date = datetime.fromisoformat(row['createdAt'].replace('Z','+00:00'))
+                if date.tzinfo is None:
+                    break
+                stamp = date.timestamp()
+            except (ValueError, OverflowError, AttributeError, KeyError, OSError):
+                break
+            if stamp <= now-window:
+                continue
+            identity = row.get('id')
+            if (stamp > now or type(identity) is not int or identity <= 0 or identity in seen
+                    or type(row.get('status')) is not int or row['status'] not in (1,2)
+                    or row.get('ignoreQuota',False) is not False):
+                break
+            seen.add(identity)
+            count = 1
+            if kind == 'tv':
+                numbers = [s.get('seasonNumber') for s in row.get('seasons',[])]
+                if (not numbers or any(type(n) is not int or n<0 for n in numbers)
+                        or len(set(numbers))!=len(numbers)):
+                    break
+                count = len(numbers)
+            entries.append([stamp+window, count])
+        else:
+            if sum(n for _,n in entries)==used:
+                quota['expirations']=sorted(entries)
+                continue
+        yield group
+
+
+def source_usage(quota, now):
+    if not quota['days']:
+        return quota.get('sourceUsed',0)
+    return sum(count for expiry,count in quota.get('expirations',[]) if expiry>now)
+
+
+def preview(policy):
+    if not policy:
+        return None
+    result = {}
+    for group,quota in policy['quotas'].items():
+        summary = {k:v for k,v in quota.items() if k!='expirations'}
+        if quota.get('expirations'):
+            summary['sourceUsed']=source_usage(quota,time.time())
+        result[group]=summary
+    return dict(policy,quotas=result)
 
 
 def read(db, owner_id):
@@ -84,7 +147,7 @@ def check(db, owner_id, policy, catalog_kinds, counts, variant, stamp, scoped_se
             continue
         used = db.execute("SELECT count(*) FROM request_budget WHERE owner_id=? AND kind='movie' AND created>?",
                           (owner_id, stamp-days*86400 if days else 0)).fetchone()[0]
-        if not days:used+=policy['quotas'][group].get('sourceUsed',0)
+        used+=source_usage(policy['quotas'][group],stamp)
         if used+count > limit:
             window=f'{days}-day' if days else 'lifetime'
             raise ValueError(f'This request exceeds your imported {window} {group} limit.')
@@ -108,7 +171,7 @@ def reserve_seasons(db, owner_id, quota, previous, selection, *, existing_whole)
     stamp = time.time()
     used = db.execute('SELECT coalesce(sum(seasons),0) FROM imported_series_budget WHERE owner_id=? AND created>?',
                       (owner_id,stamp-days*86400 if days else 0)).fetchone()[0]
-    if not days:used+=quota.get('sourceUsed',0)
+    used+=source_usage(quota,stamp)
     if used+count>limit:
         window=f'{days}-day' if days else 'lifetime'
         raise ValueError(f'This request exceeds your imported {window} series limit of {limit} seasons.')

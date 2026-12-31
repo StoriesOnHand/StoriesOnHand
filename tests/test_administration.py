@@ -42,6 +42,21 @@ class AdministrationFixture(unittest.TestCase):
         return save(self.db,Principal(1,is_admin=True),self.delegate,{key:key in keys for key in CAPABILITIES})
 
 
+class MemberPermissionTests(AdministrationFixture):
+    def test_only_admin_can_read_one_active_members_grants(self):
+        self.grant('requests.approve')
+        url=f'/api/admin/users/{self.delegate}/privileges'
+        for actor in (self.member,self.delegate):
+            self.assertEqual(self.get(actor,url).status_code,403)
+        result=self.get(1,url).json
+        self.assertEqual(result['id'],self.delegate)
+        self.assertEqual(result['labels'],CAPABILITIES)
+        self.assertEqual({k for k,v in result['capabilities'].items() if v},{'requests.view','requests.approve'})
+        self.assertEqual(self.get(1,'/api/admin/users/1/privileges').status_code,404)
+        with self.db:self.db.execute('UPDATE gather_user SET disabled=1 WHERE id=?',(self.delegate,))
+        self.assertEqual(self.get(1,url).status_code,404)
+
+
 class LocalInvitationTests(AdministrationFixture):
     def guest(self):
         client=self.app.test_client()

@@ -327,10 +327,19 @@ class Services:
             reply=response.json()
             counts=[reply[key] for key in ('success_count','pending_count','failure_count')]
             if any(type(n) is not int or n<0 for n in counts) or sum(counts)!=1:raise ValueError()
-            check=session.get(base+'/api/v2/torrents/info',params={'tag':tag},timeout=(3,10),allow_redirects=False)
-            if check.status_code!=200:raise ValueError()
-            rows=check.json()
-            if not isinstance(rows,list):raise ValueError()
+            # Some clients acknowledge the add before the tag index updates.
+            # Retry only empty lookups. Never resend the add or wait past a conflict.
+            deadline=time.monotonic()+2
+            for delay in (0,0.12,0.35,0.75):
+                if delay:
+                    if time.monotonic()+delay>=deadline:break
+                    time.sleep(delay)
+                check=session.get(base+'/api/v2/torrents/info',params={'tag':tag},
+                                  timeout=(1,1) if delay else (3,10),allow_redirects=False)
+                if check.status_code!=200:raise ValueError()
+                rows=check.json()
+                if not isinstance(rows,list):raise ValueError()
+                if rows or counts[2]:break
             if len(rows)==1:
                 row=rows[0]
                 if Services.matches_torrent(row, tag) and (

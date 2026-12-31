@@ -144,11 +144,14 @@ class SeerrSource:
             if identities and type(flags) is int and 0<=flags<2**31 and not flags&10:
                 permission_candidates.append((users[-1],flags))
         rows=[]
+        usage={}
         for row in self.pages('request'):
             media=row.get('media') or {};owner=row.get('requestedBy') or {}
             rows.append({'id':row['id'],'userId':owner.get('id'),'type':row.get('type'),'tmdbId':str(media.get('tmdbId') or ''),
                 'status':row.get('status',0),'mediaStatus':media.get('status4k' if row.get('is4k') else 'status',1),'createdAt':row.get('createdAt') or '','updatedAt':row.get('updatedAt') or row.get('createdAt') or '',
                 'is4k':bool(row.get('is4k')),'seasons':[{k:s[k] for k in ('seasonNumber','status') if k in s} for s in row.get('seasons',[])]})
+            if type(owner.get('id')) is int:
+                usage.setdefault(owner['id'],[]).append(dict(rows[-1],ignoreQuota=row.get('ignoreQuota',False)))
         # No password, media token, API key, session or source settings survive.
         # A one-way instance fingerprint survives using a different hostname
         # for the same server. The API credential itself is never persisted.
@@ -158,7 +161,11 @@ class SeerrSource:
         for user,flags in permission_candidates:
             if time.monotonic()<deadline:
                 try:
-                    policy=imported_video_policy.source_policy(flags,self.get(f"user/{user['id']}/quota"),effective=True)
+                    effective=self.get(f"user/{user['id']}/quota")
+                    policy=imported_video_policy.source_policy(flags,effective,effective=True)
+                    if policy:
+                        for group in imported_video_policy.reconcile_usage(policy,effective,usage.get(user['id'],[]),time.time()):
+                            lists['warnings'].append(f"Member {user['id']} has unverified rolling {group} usage. Only the limit and period will transfer.")
                 except ServiceError:
                     policy=None
                     if time.monotonic()<deadline:
@@ -201,7 +208,7 @@ class HistoryMigration:
                 name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
                               'targetName':name[0] if name else None,'requests':count,'watchlist':watch_count,
-                              'videoPolicy':policy if name and not name[1] and not imported_video_policy.read(db,target) else None})
+                              'videoPolicy':imported_video_policy.preview(policy) if name and not name[1] and not imported_video_policy.read(db,target) else None})
                 if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
                 if target:mappings[str(source_id)]=target;matched+=count
             if requires_review:data.update(suggestions=mappings,eligiblePolicies=eligible_policies)

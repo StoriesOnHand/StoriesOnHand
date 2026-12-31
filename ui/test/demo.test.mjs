@@ -16,3 +16,14 @@ test('demo trials are isolated and never submit account or configuration changes
   assert.throws(()=>a.change('admin/connections/example',{}),/disabled/);
   assert.throws(()=>a.change('requests',{catalogId:999}),/disabled/);
 });
+
+test('issue replies and resolution are isolated to one demo visitor',()=>{
+  const a=createDemo(), b=createDemo();
+  const list={items:[{id:1,state:'open'}]};
+  a.change('issues/1/comments',{body:'Caption check'});
+  a.change('issues/1/state',{state:'resolved'});
+  assert.equal(a.apply('issues/1',{}).comments[0].body,'Caption check');
+  assert.equal(a.apply('issues?state=all',list).items[0].state,'resolved');
+  assert.equal(b.apply('issues/1',{}).comments.length,0);
+  assert.equal(b.apply('issues',list).items[0].state,'open');
+});

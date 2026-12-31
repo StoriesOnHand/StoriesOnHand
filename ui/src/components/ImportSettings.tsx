@@ -96,7 +96,7 @@ export function HistoryImport({data,csrf}:Props){
  const explain=(mode:string)=>({auto:'Auto-approved',review:'Needs approval',blocked:'Blocked'}[mode]||'Unknown');
  return <div key={kind}><strong>{kind==='movie'?'Movies':'TV shows'}</strong>
  <p>Standard · {explain(modes?.standard)}　4K · {explain(modes?.['4k'])}</p>
- <small>{!quota?'Limit unknown':!quota.limit?'No quota':quota.days?quota.limit+' per '+quota.days+' days':quota.limit+' lifetime ('+(quota.sourceUsed||0)+' used)'}</small></div>
+ <small>{!quota?'Limit unknown':!quota.limit?'No quota':quota.days?quota.limit+' per '+quota.days+' days'+(quota.sourceUsed?' ('+quota.sourceUsed+' carried over)':''):quota.limit+' lifetime ('+(quota.sourceUsed||0)+' used)'}</small></div>
  })}</details>}
  </div>)}
  <div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{

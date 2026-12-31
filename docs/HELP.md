@@ -234,6 +234,8 @@ In **Settings → System → Torrent seeding**, open **After a torrent finishes*
 - Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Check tracker ratio rules separately.
 - With managed cleanup off, **Wait before library import** delays import after completion. Zero means immediately. The client controls the source. The separate seeding limit is in minutes for new torrents.
 
+For multi-season releases, a range such as **Seasons 1 through 3** includes season 2. Select every season in the range. Anime packs labeled with absolute episode numbers need verified numbering for every episode. Check the episode order in title details when the release and library use different numbering.
+
 Usenet imports do not wait for torrent seeding. Import permissions and path checks still apply.
 
 ## Deletion and blocking
@@ -243,6 +245,12 @@ Open **Recycle bin** and set retention from 1 to 30 days to keep removed files t
 Use **Select matching household requests for removal by default** if you usually want to remove the request with its file. Save the preference and check the selection at confirmation. Removing a request and deleting media are separate actions.
 
 ## Accounts, privacy and content access
+
+**Viewing limits** filter what a member sees in Stories on Hand. Other players enforce their own rules. A saved policy or a hidden title alone cannot confirm that playback is blocked. Check the member’s actual player with harmless examples of allowed, restricted and unrated titles before relying on those limits.
+
+Open **Reported Issues → Discussion** to read replies. Reporters and authorized helpers can send replies. Demo replies last for this visit only.
+
+In **Settings → Household**, select an active member and open **Help with requests and issues**. Enable viewing for the queue or issues first, then select any additional actions. Choose **Save permissions** and review the member and changes before confirming. Removing viewing also removes the related actions. These permissions do not give access to administrator settings.
 
 Use **Household** to manage members. Give each person a separate account. **Simple** keeps ordinary tasks easy to find. **Pro** exposes additional controls for administrators. Administrators can use the top bar switch to see the Simple layout while helping a member. Switch back to Pro in the same place. This choice lasts for the tab. You keep your own account, library access and requests. Any actions you take are real.
 

@@ -92,6 +92,40 @@ class RequestPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'lifetime series limit'):
             self.library.request(self.member,title('anime','second show'),season_policy=scope)
         self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
+    def test_rolling_source_usage_expires_and_never_doubles_on_reimport(self):
+        from storiesonhand_core import imported_video_policy as rules
+        from storiesonhand_core.schema import apply
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        apply(self.db)
+        stamp=1800000000
+        def source(i,kind,age,**extra):
+            return dict(id=i,type=kind,status=2,createdAt=datetime.fromtimestamp(stamp-age,timezone.utc).isoformat(),**extra)
+        rows=[source(1,'movie',86400),source(2,'tv',86400,seasons=[{'seasonNumber':1},{'seasonNumber':2}]),
+              source(3,'movie',3600,ignoreQuota=True),dict(source(4,'movie',10),status=3),source(5,'movie',172800)]
+        effective=dict(movie=dict(limit=1,days=2,used=1,restricted=True),tv=dict(limit=2,days=2,used=2,restricted=True))
+        imported=rules.source_policy(32,effective,effective=True)
+        self.assertEqual(list(rules.reconcile_usage(imported,effective,rows,stamp)),[])
+        with self.db:
+            self.assertTrue(rules.add(self.db,2,imported))
+            self.assertFalse(rules.add(self.db,2,imported))
+        scope={'mode':'selected','seasons':[1],'knownMax':2,'futureSeasons':False}
+        with patch.object(rules.time,'time',return_value=stamp):
+            summary=rules.preview(imported)
+            self.assertNotIn('expirations',summary['quotas']['movie'])
+            self.assertEqual(summary['quotas']['series']['sourceUsed'],2)
+            with self.assertRaisesRegex(ValueError,'2-day movie'):
+                rules.check(self.db,2,imported,{'movie'},{'movie':1},'standard',stamp,False)
+            with self.assertRaisesRegex(ValueError,'2-day series'):
+                rules.reserve_seasons(self.db,2,imported['quotas']['series'],None,scope,existing_whole=False)
+        with patch.object(rules.time,'time',return_value=stamp+86400):
+            rules.check(self.db,2,imported,{'movie'},{'movie':1},'standard',stamp+86400,False)
+            rules.reserve_seasons(self.db,2,imported['quotas']['series'],None,scope,existing_whole=False)
+        for bad in [rows[:1],rows+rows,[dict(rows[0],createdAt='invalid')]]:
+            policy=rules.source_policy(32,effective,effective=True)
+            self.assertIn('series',list(rules.reconcile_usage(policy,effective,bad,stamp)))
+            self.assertNotIn('expirations',policy['quotas']['series'])
+
     def test_4k_approval_and_pending_capacity(self):
         value=copy.deepcopy(policy.DEFAULT)
         value.update(approve4k=True,pendingLimit=1)
