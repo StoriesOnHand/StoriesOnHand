@@ -124,10 +124,10 @@ def release_type(title):
         seasons={season for season,_ in info['pairs']}
         if len(seasons)>1:return 0  # contradictory episode labels are not a season pack
         return 2 if info['multi'] or len(info['pairs'])>1 else 1
-    labels=re.findall(r'(?<![a-z0-9])(?:s|seasons?[ ._-]+)(\d{1,3})(?:[ ._]*[-~][ ._]*(?:s|seasons?[ ._-]+)?(\d{1,3}))?(?![a-z0-9])',name)
-    if labels:
-        if any(last and int(last)<int(first) for first,last in labels):return 0
-        return 4 if len({int(n) for pair in labels for n in pair if n})>1 else 3
+    from .season_packs import season_scope
+    seasons,_=season_scope(name)
+    if seasons is None:return 0
+    if seasons:return 4 if len(seasons)>1 else 3
     if len(info['dates'])==1 or len(info['absolute'])==1:
         return 2 if info['multi'] else 1
     return 0

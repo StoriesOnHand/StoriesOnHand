@@ -1824,11 +1824,29 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         refs.update(re.sub(r':s[0-9]{2,4}e[0-9]{2,5}$','',r) for r in inventory.index)
         items=[]
         skip=(page-1)*size
+        from itsdangerous import BadSignature,URLSafeSerializer
+        signer=URLSafeSerializer(config['session_secret'],salt='soh-library-page-v1')
+        scope=[account().id,kind,query,size]
+        cursor=request.args.get('cursor')
+        start=''
+        params=()
+        if cursor:
+            try:
+                if len(cursor)>4096:raise BadSignature('Oversized cursor')
+                previous,expected,anchor=signer.loads(cursor)
+                if previous!=scope or expected!=page:raise BadSignature('Wrong view')
+            except (BadSignature,ValueError,TypeError):
+                raise ValueError('Refresh the library to continue browsing.') from None
+            row=db().execute('SELECT title FROM catalog WHERE id=?',(anchor,)).fetchone()
+            if row:
+                start=' AND (title COLLATE NOCASE,id) > (?,?)'
+                params=(row[0],anchor)
+                skip=0
         allowed=('kind','provider','providerId','ref','title','year','cover','description','backdrop',
                  'genres','rating','runtime','network','studio','language','seasonList','categories')
         if kinds:
             for identity,encoded in db().execute("""SELECT id,metadata FROM catalog
-                    WHERE kind IN ('movie','tv','anime') ORDER BY title COLLATE NOCASE,id"""):
+                    WHERE kind IN ('movie','tv','anime')"""+start+' ORDER BY title COLLATE NOCASE,id',params):
                 item=json.loads(encoded)
                 if item.get('kind') not in kinds or item.get('nativeMigration') or not item.get('ref'):continue
                 if item['ref'] not in refs and identity not in evidence.native:continue
@@ -1842,7 +1860,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 card={k:item[k] for k in allowed if k in item}
                 items.append(dict(card,**status,catalogId=identity,requestedByYou=identity in g.viewer_requests))
                 if len(items)>size:break
-        return jsonify(items=items[:size],page=page,perPage=size,hasMore=len(items)>size)
+        next_cursor=signer.dumps([scope,page+1,items[size-1]['catalogId']]) if len(items)>size else None
+        return jsonify(items=items[:size],page=page,perPage=size,hasMore=len(items)>size,nextCursor=next_cursor)
 
     def request_library():
         data=list_requests().get_json();items=[]

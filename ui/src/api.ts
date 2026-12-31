@@ -93,7 +93,7 @@ async function releaseResults(requests:HouseholdRequest[], user:Row, signal:Abor
 
 // Re-read all visible pages together after a write or a return to this tab.
 // A superseded request is aborted, never allowed to overwrite newer evidence.
-export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal, selectedJob=0) {
+export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal, selectedJob=0, previous?:{items:Row[];cursor:string}) {
   const {user} = session;
   const {view,term,kind,tab} = route;
   const enabled = visible(session);
@@ -108,18 +108,21 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   }
   async function pages(url:string, limit=1) {
     let last:Row = {};
-    const items:Row[] = [];
-    for (let page=1;page<=limit;page++) {
-      last = await get(`${url}${url.includes('?') ? '&' : '?'}page=${page}`);
+    const resume=url.startsWith('library?')&&view==='library'?previous:undefined;
+    const items:Row[] = resume?[...resume.items]:[];
+    let cursor=resume?.cursor;
+    for (let page=resume?limit:1;page<=limit;page++) {
+      last = await get(`${url}${url.includes('?') ? '&' : '?'}page=${page}`+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+      cursor=typeof last.nextCursor==='string'?last.nextCursor:undefined;
       items.push(...rows(last.items));
       if(url.startsWith('requests?')) for(const group of rows(last.collections)) items.push(...rows(group.items));
       if (!last.hasMore) break;
     }
-    return {items,hasMore:last.hasMore === true,total:last.total};
+    return {items,cursor,hasMore:last.hasMore === true,total:last.total};
   }
   const month=calendarMonth(route.month);
   const scope=route.household && allowed(user,'requests.view') ? '&scope=all' : '';
-  const empty = {items:[] as Row[],hasMore:false,total:undefined};
+  const empty = {items:[] as Row[],cursor:undefined,hasMore:false,total:undefined};
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail, queue] = await Promise.all([
     ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view==='library' ? `&view=available&q=${encodeURIComponent(term)}` : ''}${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
@@ -161,7 +164,9 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const activity=selectedMedia && detail?.requestSummary
     ? requestItem({...detail.item,...detail.requestSummary,id:detail.requestId},false)
     : requests.find(r=>r.mediaId===selectedMedia?.id && (r.searchingCount||r.queuedCount||r.transfers.length));
-  return {media,selectedMedia,activity,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
+  const continuation=view==='library'&&'cursor' in library&&typeof library.cursor==='string'
+    ? {items:library.items,cursor:library.cursor}:undefined;
+  return {continuation,media,selectedMedia,activity,watched,requests,issues,wanted,settings,hasMore,releases,searchJobs,warnings:[...warnings],
     transfers:transferQueue(queue ? cards(queue.items) : requests), calendar:calendarEvents(calendar.items.sort((a,b)=>text(a.date).localeCompare(text(b.date)))).filter(e=>enabled.includes(e.kind)),
     };
 }

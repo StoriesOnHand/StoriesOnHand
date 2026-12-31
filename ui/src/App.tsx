@@ -70,6 +70,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = route.tab;
   const [depth,setDepth] = useState(1);
+  const libraryPage=useRef<{session:typeof session;route:typeof route;revision:number;depth:number;continuation:Data['continuation']}|null>(null);
   const [draft,setDraft]=useState<{id:string;title:string;episode?:Row;series?:boolean}>();
   const [selectedJob,setSelectedJob] = useState(0);
   const [weekState,setWeekState]=useState<'loading'|'ready'|'failed'>('loading');
@@ -155,8 +156,14 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   useEffect(()=>{
     const controller = new AbortController();
     setLoading(true); setFailure('');
-    loadView(session,route,depth,controller.signal,selectedJob).then(data=>{
-      if (!controller.signal.aborted) setSnapshot({key,data});
+    const last=libraryPage.current;
+    const resume=last&&last.session===session&&last.route===route&&last.revision===revision&&last.depth+1===depth?last.continuation:undefined;
+    libraryPage.current=null;
+    loadView(session,route,depth,controller.signal,selectedJob,resume).then(data=>{
+      if (!controller.signal.aborted){
+        if(data.continuation)libraryPage.current={session,route,revision,depth,continuation:data.continuation};
+        setSnapshot({key,data});
+      }
     }).catch(e=>{if (!controller.signal.aborted) setFailure(message(e));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();

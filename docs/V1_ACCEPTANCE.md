@@ -83,6 +83,26 @@ per-title local age and category rules are not synchronized by these handoffs.
   preserve seeding, support a configurable recycle window and recover safely
   after restarts. Surface per-transfer progress, ETA and useful error references.
 
+## Library paging benchmark
+
+Run `PYTHONPATH=. python -B tests/check_library_pages.py` with the server dependencies installed.
+The 0.9.45 Windows fixture verified all 94 pages of 4,500 visible movies among
+5,000 records with every tenth movie blocked. Every item references the same
+small local file. The numbers below are medians of three Flask test client
+requests including response parsing, excluding setup, browser and network time.
+
+| Page of 48 | Direct page number | Continuing the list |
+| --- | ---: | ---: |
+| 1 | 56 ms | 52 ms |
+| 10 | 437 ms | 74 ms |
+| 50 | 1961 ms | 49 ms |
+
+The first page uses the same request for both columns. Continued pages resume
+after the last visible title. Each request still checks access and file
+availability. A provisional local target is under 250 ms for continued pages
+in this fixture. Network storage, concurrent users, client rendering, restricted
+accounts with uncached metadata and ARM hosts need separate measurements.
+
 ## Final release gate
 
 - Demonstrate the complete workflow on fictional libraries with fresh install,

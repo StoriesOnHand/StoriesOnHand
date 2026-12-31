@@ -24,7 +24,8 @@ class SeasonPackTests(unittest.TestCase):
             queries = [call.args[1] for call in search.call_args_list]
         self.assertEqual(set(queries), {'Cloud Story S01','Cloud Story 13-14','Cloud Story'})
         self.assertTrue(pack_identity('Cloud Story S01 [13-14]',unit))
-        for suffix in ['S01 [13-15]', 'S01 [01-02]', 'S01-S02 [13-14]', '[13-14] [15-16]']:
+        self.assertTrue(pack_identity('Cloud Story S01 Episodes 13–14',unit))
+        for suffix in ['S01 E13', 'S01 Episodes 13-14 E17', 'S01 [13-15]', 'S01 [01-02]', 'S01-S02 [13-14]', '[13-14] [15-16]']:
             self.assertFalse(pack_identity('Cloud Story '+suffix,unit))
         for changes in [dict(absolute=15),dict(absolute=13),dict(absoluteVerified=False)]:
             row = dict(unit['_pack'][1],**changes)
@@ -45,6 +46,20 @@ class SeasonPackTests(unittest.TestCase):
             self.assertTrue(pack_identity('Fictional.Show.'+direct+'.720p',self.unit))
         for title in ('S01E01-S02E02','1x01-2x02','1x01-1x03','1x01-1x02.2x01','S01E01-E03','S01E01E03','S01E01-E02.S02','Fictional.Show.S02.720p','Fictional.Show.S01E01.720p','Fictional.Show.S01-S02.720p','Fictional.Show.Complete.Series.S01','Fictional.Show.720p'):
             self.assertFalse(pack_identity(title,self.unit))
+    def test_ranges_include_intermediate_seasons_and_never_truncate(self):
+        from storiesonhand_core.custom_formats import release_type
+        def manifest(*seasons):
+            return dict(self.unit,_pack=[dict(season=s,episode=1) for s in seasons])
+        for label in ('S01–S03','Seasons 1 through 3','S01.to.S03','Season 1 — Season 3','S01~03'):
+            title='Example '+label+' 1080p'
+            with self.subTest(label=label):
+                self.assertEqual(release_type(title),4)
+                self.assertTrue(pack_identity(title,manifest(1,2,3)))
+                self.assertFalse(pack_identity(title,manifest(1,3)))
+                self.assertFalse(pack_identity(title,self.unit))
+        for label in ('S01abc','S01 E03','S01 01-04','Season 1 Episode 2','S01 through 0','S01-150'):
+            self.assertFalse(pack_identity('Example '+label,self.unit),label)
+
     def test_files_must_exactly_cover_requested_episodes(self):
         files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
         self.assertEqual(set(reconcile(files,self.unit)),{1,2})

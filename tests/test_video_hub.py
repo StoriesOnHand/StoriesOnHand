@@ -143,6 +143,10 @@ class VideoHub(unittest.TestCase):
                 self.assertEqual([x['title'] for x in first['items']],['First'])
                 self.assertTrue(first['hasMore'])
                 second=get(url+'&page=2').json
+                resume=url+'&page=2&cursor='+first['nextCursor']
+                self.assertEqual(get(resume).json,second)
+                self.assertEqual(client.get(resume+'bad',base_url=origin).status_code,400)
+                self.assertEqual(client.get(resume+'&kind=tv',base_url=origin).status_code,400)
                 self.assertFalse(second['hasMore'])
                 self.assertEqual(second['items'][0]['title'],"John's title")
                 self.assertNotIn('paths',second['items'][0])

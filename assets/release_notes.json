@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.45",
+      "title": "Faster library browsing and exact season ranges",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Load more in My Library continues from the last visible title. Changing the search or media filter starts a fresh list.",
+        "Match every season in ranges such as Seasons 1 through 3. Check anime episode ranges against verified numbering and reject conflicting episode labels."
+      ]
+    },
+    {
       "version": "0.9.44",
       "title": "Download confirmation",
       "date": "2026-12-30",

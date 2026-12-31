@@ -81,6 +81,24 @@ def absolute_search_range(unit):
     return f" {span[0]:02}-{span[1]:02}" if span else ''
 
 
+# Keep release scoring and acquisition on the same season boundaries.
+_SEASON = re.compile(
+    r'\b(?:s|seasons?[ -]+)(\d{1,3})(?![a-z0-9])'
+    r'(?: *(?:[-~]|\b(?:to|through)\b) *(?:s|seasons?[ -]+)?(\d{1,3})(?![a-z0-9]))?'
+)
+
+
+def season_scope(title):
+    """Return the explicit season set and leftover text, or None for unsafe ranges."""
+    name=re.sub(r'[._]+',' ',title.casefold()).replace('–','-').replace('—','-')
+    found=set()
+    for match in _SEASON.finditer(name):
+        first=int(match[1]);last=int(match[2] or first)
+        if last<first or last-first>100:return None,name
+        found.update(range(first,last+1))
+    return found,_SEASON.sub(' ',name)
+
+
 def pack_identity(title,unit):
     try:rows=episodes(unit)
     except ValueError:return False
@@ -95,18 +113,14 @@ def pack_identity(title,unit):
     alternate=any(e.get('scene') or e.get('_numberingScheme')=='alternate' for e in rows)
     wanted={e['season'] for e in rows}
     if re.search(r'\bs\d{1,3}e\d|\b\d{1,3}x\d{2}',name):return False
-    found=set()
-    season_label = re.compile(r'\b(?:s|seasons?\s+)(\d{1,3})(?:\s*[-~]\s*(?:s|season\s*)?(\d{1,3}))?(?!\d)')
-    for match in season_label.finditer(name):
-        first=int(match[1]);last=int(match[2] or first)
-        if last<first or last-first>100:return False
-        found.update(range(first,last+1))
-    if found and (alternate or found != wanted):
+    found,remainder=season_scope(title)
+    if found is None or (found and (alternate or found != wanted)):
         return False
-    # Strip season labels before checking independent absolute episode ranges.
-    remainder = season_label.sub(' ', name)
-    matches = re.findall(r'(?<!\d)(?:e|ep)?(\d{1,4})\s*[-~]\s*(?:e|ep)?(\d{1,4})(?!\d)', remainder)
-    if found and (not unit.get('_anime') or not matches):
+    absolute = re.compile(r'(?<![a-z0-9])(?:(?:episodes?|ep|e) *)?(\d{1,4})\s*[-~]\s*(?:(?:episodes?|ep|e) *)?(\d{1,4})(?![a-z0-9])')
+    matches = absolute.findall(remainder)
+    if re.search(r'\b(?:episodes?|ep|e)[ -]*\d',absolute.sub(' ',remainder)):
+        return False
+    if found and not matches:
         return True
     expected = absolute_bounds(unit)
     if not expected or len(matches) != 1:
