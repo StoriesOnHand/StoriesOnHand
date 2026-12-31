@@ -1,7 +1,7 @@
 """Bounded notification delivery, private inboxes and verified email recipients."""
 from contextlib import closing
 from pathlib import Path
-import hashlib,hmac,json,secrets,sqlite3,threading,time
+import hashlib,hmac,json,os,secrets,sqlite3,threading,time
 from storiesonhand_core.content_policy import ContentPolicies
 from .notification_delivery import send,email,DeliveryRejected,DeliveryUncertain
 
@@ -38,14 +38,17 @@ class Notifications:
 
     @staticmethod
     def permitted(db,owner,event):
-        if owner==0:return True
-        user=db.execute('SELECT disabled,merged_into FROM gather_user WHERE id=?',(owner,)).fetchone()
-        if not user or user['disabled'] or user['merged_into']:return False
+        if owner!=0:
+            user=db.execute('SELECT disabled,merged_into FROM gather_user WHERE id=?',(owner,)).fetchone()
+            if not user or user['disabled'] or user['merged_into']:return False
         if event.get('catalog_id'):
             row=db.execute('SELECT metadata FROM catalog WHERE id=?',(event['catalog_id'],)).fetchone()
             if not row:return False
-            item=json.loads(row[0]);policies=ContentPolicies(db)
-            if not policies.permits(policies.get(owner),item):return False
+            item=json.loads(row[0])
+            if os.getenv('STORIESONHAND_VIDEO_ONLY')=='1' and item.get('kind') not in ('movie','tv','anime'):return False
+            if owner!=0:
+                policies=ContentPolicies(db)
+                if not policies.permits(policies.get(owner),item):return False
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='blocked_title'").fetchone() and db.execute('SELECT 1 FROM blocked_title WHERE ref=?',(item.get('ref'),)).fetchone():return False
         return True
 

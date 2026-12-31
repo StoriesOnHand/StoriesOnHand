@@ -9,6 +9,8 @@ import { Check, ChevronDown, CheckCircle2, Database, FileWarning, FolderOpen, Se
 import type { InterfaceMode, SettingsTab } from '../types/glassarr';
 import { chosenShelves, text, type Row } from '../hub';
 
+import {Inbox} from './Inbox';
+
 interface SettingsViewProps {
   csrf:string;
   activeTab: SettingsTab;
@@ -150,6 +152,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <button type="button" className="glass-well px-3 py-2 rounded-xl text-sm" onClick={onSignOut}>Sign out</button>
               </div>
+            </GlassCard>
+
+            <GlassCard className="!py-2.5">
+              <Inbox key={String(user.id)+'-'+String(user.admin)} csrf={csrf} admin={user.admin===true}/>
             </GlassCard>
 
             <GlassCard className="!py-2.5">

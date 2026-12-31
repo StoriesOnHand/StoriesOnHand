@@ -17,6 +17,14 @@ test('demo trials are isolated and never submit account or configuration changes
   assert.throws(()=>a.change('requests',{catalogId:999}),/disabled/);
 });
 
+test('demo notification read status stays within this visit',()=>{
+  const a=createDemo(), b=createDemo();
+  const list={unread:1,items:[{id:1,isRead:false}]};
+  a.change('notifications/read',{id:1});
+  assert.equal(a.apply('notifications?page=1',list).items[0].isRead,true);
+  assert.equal(b.apply('notifications?page=1',list).unread,1);
+});
+
 test('issue replies and resolution are isolated to one demo visitor',()=>{
   const a=createDemo(), b=createDemo();
   const list={items:[{id:1,state:'open'}]};

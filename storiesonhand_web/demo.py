@@ -63,13 +63,17 @@ def create_demo():
     def plex_watchlist():return jsonify(mode='off',checked=None,message='No real account connected in the demo.',canConnect=False)
 
     @app.get('/api/notifications')
-    def notifications():return jsonify(items=[],unread=0,page=1,hasMore=False)
+    def notifications():
+        import time
+        return jsonify(items=[dict(id=1,title=ITEMS[2]['title'],catalogId=3,category='ready',isRead=False,
+                                   created=int(time.time())-600,message='This fictional movie is ready in My Library.')],
+                       unread=1,page=1,hasMore=False)
 
     @app.get('/api/notification-settings')
     @app.get('/api/admin/notification-settings')
     def notification_settings():
         from .notification_settings import FIELDS,LABELS
-        return jsonify(channels=[],servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
+        return jsonify(readOnly=True,channels=[],servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
             categories=['request','approval','ready','problem','issue'],emailAvailable=False,smtp={},
             kinds={k:{'name':LABELS[k],'fields':[{'key':a,'label':b,'secret':c,'optional':d} for a,b,c,d in v]} for k,v in FIELDS.items()})
 
