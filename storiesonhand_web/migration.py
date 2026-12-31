@@ -97,6 +97,25 @@ class SeerrSource:
         entry['tmdbId']=key[1]
         return entry
 
+    def tag_preview(self):
+        # A single bounded read. Never pass tag matches into the manual import.
+        try:
+            data=self.get('blocklist',take=20,skip=0,filter='blocklistedTags')
+            total=data.get('pageInfo',{}).get('results')
+            page=data.get('results')
+            if (type(total) is not int or not 0<=total<=2**31-1 or
+                    not isinstance(page,list) or len(page)!=min(20,total)):
+                return None
+            sample=[]
+            for row in page:
+                entry=self.list_entry(row)
+                if not entry or not isinstance(row.get('blocklistedTags'),str) or not row['blocklistedTags'].strip():
+                    return None
+                sample.append({'kind':entry['type'],'tmdbId':entry['tmdbId']})
+            return {'total':total,'sample':sample}
+        except (ServiceError,AttributeError,ValueError):
+            return None
+
     def optional_lists(self,users):
         # An unavailable optional endpoint is not an empty, successful list.
         deadline=time.monotonic()+45;warnings=[];watchlists=[];blocks=[]
@@ -115,6 +134,8 @@ class SeerrSource:
                 if offset>total or not page and offset!=total:raise ValueError()
                 rows.extend(page)
                 if offset==total:break
+            if any(isinstance(row,dict) and row.get('blocklistedTags') is not None for row in rows):
+                raise ValueError('Mixed tag and manual results.')
             blocks=[entry for row in rows if (entry:=self.list_entry(row))]
             if len(blocks)!=len(rows):warnings.append('Some blocklist rows lacked a supported TMDB identity.')
         except (ServiceError,ValueError,AttributeError):warnings.append('Seerr did not return a complete manual blocklist.')
@@ -148,7 +169,12 @@ class SeerrSource:
         self.get('status');actor=self.get('auth/me')
         if not int(actor.get('permissions',0))&2:raise ServiceError('Use an administrator API key so all request owners are included.')
         servers={}
-        try:server_type=self.get('settings/main').get('mediaServerType')
+        tags=None
+        try:
+            settings=self.get('settings/main')
+            server_type=settings.get('mediaServerType')
+            value=settings.get('blocklistedTags')
+            if isinstance(value,str):tags=bool(value.strip())
         except (ServiceError,AttributeError):server_type=None
         for provider,key in (('plex','machineId'),('jellyfin','serverId')):
             try:setting=self.get('settings/'+provider)
@@ -193,6 +219,8 @@ class SeerrSource:
         # A one-way instance fingerprint survives using a different hostname
         # for the same server. The API credential itself is never persisted.
         lists=self.optional_lists(users)
+        if tags is not None:
+            lists['tagReview']={'configured':tags,'matches':self.tag_preview()}
         deadline=time.monotonic()+25
         skipped=0
         for user,flags in permission_candidates:
@@ -278,7 +306,7 @@ class HistoryMigration:
                 total=len(data['rows'])+len(data.get('watchlist',[]))+len(data.get('blocklist',[]))
                 db.execute('INSERT INTO history_plan(id,actor,payload,status,expires,total) VALUES(?,?,?,?,?,?)',
                     (plan,actor,self.cipher.encrypt(json.dumps(data).encode()),'ready',time.time()+1800,total))
-        return {'planId':plan,'requests':len(data['rows']),'matchedRequests':matched,'unmatchedRequests':len(data['rows'])-matched,'accounts':users,
+        return {'planId':plan,'requests':len(data['rows']),'matchedRequests':matched,'unmatchedRequests':len(data['rows'])-matched,'accounts':users,'tagReview':data.get('tagReview'),
                 'watchlist':sum(watches.values()),'blocklist':len(data.get('blocklist',[])),'warnings':data.get('warnings',[]),
                 'message':'Only reviewed matches and selected data will import. No downloads will start. Optional video policies can restrict future requests but cannot grant roles or wider access.'}
 

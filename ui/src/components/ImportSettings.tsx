@@ -88,6 +88,15 @@ export function HistoryImport({data,csrf}:Props){
  <button type="submit" disabled={running}>Preview history</button></form>}
  {plan&&<section>
  <p>{plan.matchedRequests} matched requests · {plan.unmatchedRequests} unmatched</p>
+ <details className="review-item">
+  <summary>Blocklist review · {plan.blocklist||0} manual · {plan.tagReview?.matches?.total??'Unknown'} tag matches</summary>
+  <p>Only manual titles can be imported. Tag rules and their matches stay in Seerr.</p>
+  <p>{!plan.tagReview?'Tag settings unavailable.':plan.tagReview.configured?'Seerr has tag rules configured.':'No tag rules currently configured.'}</p>
+  {!plan.tagReview?.matches?<p>Match count unavailable. Check Seerr before switching.</p>:plan.tagReview.matches.total>0&&<>
+   <p>Recent matches · showing {plan.tagReview.matches.sample.length} of {plan.tagReview.matches.total}</p>
+   <ul>{rows(plan.tagReview.matches.sample).map((entry,i)=><li key={i}>{entry.kind==='movie'?'Movie':'TV'} · TMDB {entry.tmdbId}</li>)}</ul>
+  </>}
+ </details>
  {plan.warnings?.map((message:string,i:number)=><p key={i}>{message}</p>)}
  {rows(plan.accounts).map(row=><div key={row.sourceId} className="review-item">
  <label><input type="checkbox" disabled={!!data.readOnly||!row.matched} checked={ids.includes(row.sourceId)}
@@ -128,7 +137,7 @@ export function HistoryImport({data,csrf}:Props){
  </div>)}
  {!data.readOnly&&<>
  {rows(plan.accounts).some(r=>r.hasEvents)&&<label><input type="checkbox" checked={choices.notifications} onChange={e=>set({...choices,notifications:e.target.checked})}/> Offer selected members their notification preferences as private drafts. Delivery stays unchanged.</label>}
- <div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{
+ <div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' manually blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{
  const k=key as keyof typeof choices;
  if(k==='permissions'?!rows(plan.accounts).some(r=>r.videoPolicy):!plan[k])return null;
  return <label key={k}><input type="checkbox" checked={choices[k]} onChange={e=>set({...choices,[k]:e.target.checked})}/> {label}</label>

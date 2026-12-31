@@ -16,6 +16,10 @@ Open your household’s server address. The public project website hosts this gu
 
 Choose a sign-in method offered by your administrator. If your usual provider is missing, ask the administrator to check its connection. Use the same account on your phone and computer so your watchlist and requests stay together.
 
+## Seerr blocklist review
+
+Expand **Blocklist review** in a Seerr history preview. Review the number of manual blocks and up to 20 recent tag matches by media type and TMDB ID. Unknown means the source did not provide reliable results. Check Seerr before switching. Import selects manual titles only. Dynamic rules and matches stay in Seerr. Mixed responses are skipped to avoid converting conditional matches into permanent blocks.
+
 ## Seerr notification drafts
 
 Before previewing Seerr history, check **Read notification choices** to look up explicit event settings for matched accounts. Select members and check **Offer selected members their notification preferences** before importing. Existing drafts are preserved. Unavailable, unsupported and ambiguous matches are skipped.

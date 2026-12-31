@@ -594,7 +594,8 @@ def create_demo():
     def demo_seerr():
         return jsonify(items=[dict(planId='example',status='completed',progress=100,
             result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True,
-            examplePreview=dict(matchedRequests=8,unmatchedRequests=0,accounts=[
+            examplePreview=dict(blocklist=1,tagReview=dict(configured=True,matches=dict(total=2,
+                sample=[dict(kind='movie',tmdbId='900000001'),dict(kind='tv',tmdbId='900000002')])),matchedRequests=8,unmatchedRequests=0,accounts=[
                 dict(sourceId=24,sourceName='Fictional queue helper',targetName='Fictional queue helper',matched=True,
                      helperReview=dict(targetId=2,suggestions=['requests.view','requests.approve','requests.manage']),
                      requests=8,watchlist=2,breakdown=dict(movies=5,series=3,other=0,uhd=2),

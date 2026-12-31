@@ -130,6 +130,30 @@ class SourceTests(unittest.TestCase):
             with patch.object(client,'get',side_effect=lambda path,**kw:{'permissions':2} if path=='auth/me' else {}),patch.object(client,'pages',return_value=[]):sources.append(client.snapshot()['source'])
         self.assertEqual(sources[0],sources[1]);self.assertNotIn(key,sources[0])
 
+    def test_tag_preview_keeps_manual_blocks_separate(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        tagged=dict(tmdbId=71,mediaType='movie',blocklistedTags='fixture-private',user={'id':3})
+        manual=dict(tmdbId=72,mediaType='tv',blocklistedTags=None)
+        def read(path,**opts):
+            if path=='blocklist':
+                return {'pageInfo':{'results':1},'results':[manual if opts['filter']=='manual' else tagged]}
+            return {'auth/me':{'permissions':2},'settings/main':{'blocklistedTags':'fixture-private'}}.get(path,{})
+        with patch.object(client,'get',side_effect=read),patch.object(client,'pages',return_value=[]):
+            data=client.snapshot()
+        self.assertEqual(data['tagReview'],dict(configured=True,matches=dict(total=1,sample=[dict(kind='movie',tmdbId='71')])))
+        self.assertEqual([x['tmdbId'] for x in data['blocklist']],['72'])
+        self.assertNotIn('fixture-private',json.dumps(data))
+        for total,entries in ((1,[manual]),(True,[tagged]),(2,[tagged]),(1,[None])):
+            with patch.object(client,'get',return_value={'pageInfo':{'results':total},'results':entries}):
+                self.assertIsNone(client.tag_preview())
+        with patch.object(client,'get',return_value={'pageInfo':{'results':2},'results':[manual,tagged]}):
+            result=client.optional_lists([])
+            self.assertEqual(result['blocklist'],[])
+            self.assertTrue(result['warnings'])
+        with patch.object(client,'get',return_value={'pageInfo':{'results':100},'results':[tagged]*20}) as get:
+            self.assertEqual(client.tag_preview()['total'],100)
+            get.assert_called_once_with('blocklist',take=20,skip=0,filter='blocklistedTags')
+
     def test_current_emby_identity_and_list_payload_contract(self):
         client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
         documents={
