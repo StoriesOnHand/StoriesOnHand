@@ -20,7 +20,7 @@ class PlexWatchlistTests(unittest.TestCase):
         self.worker=PlexWatchlist(self.config,self.catalog,self.media,self.engine);self.principal=Principal(2,True)
         self.identity={'provider':'plex','server_id':'fixture','remote_id':'member','token':secrets.token_urlsafe(30)}
         self.item={'kind':'movie','provider':'tmdb','providerId':'7','title':'Fictional Film','ref':'tmdb:movie:7','destination':'Movies','usRatingChecked':True,'certification':'PG'}
-        self.worker.fetch=Mock(return_value=([('one',self.item)],0))
+        self.worker.fetch=Mock(return_value=([('one',self.item)],0,0))
 
     def tearDown(self):self.db.close();self.temp.cleanup()
 
@@ -53,7 +53,7 @@ class PlexWatchlistTests(unittest.TestCase):
         policy=json.loads(json.dumps(DEFAULT));policy['approvalRequired']=True;policy['weeklyLimits']['movie']=1;save_policy(self.db,Principal(1,True,True),2,policy)
         self.worker.configure(self.principal,'request',self.identity);self.worker.sync(2)
         self.assertEqual(self.db.execute('SELECT state FROM request_approval').fetchone()[0],'pending');self.engine.enqueue.assert_not_called()
-        self.worker.fetch.return_value=([('two',dict(self.item,providerId='8',ref='tmdb:movie:8'))],0);self.due();self.worker.sync(2)
+        self.worker.fetch.return_value=([('two',dict(self.item,providerId='8',ref='tmdb:movie:8'))],0,0);self.due();self.worker.sync(2)
         self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],1)
 
     def test_blocked_and_disabled_and_changed_config_are_enforced(self):
@@ -63,7 +63,49 @@ class PlexWatchlistTests(unittest.TestCase):
         with self.db:self.db.execute('UPDATE gather_user SET disabled=1 WHERE id=2')
         self.worker.fetch.reset_mock();self.due();self.worker.sync(2);self.worker.fetch.assert_not_called()
 
+    def test_catalog_outage_does_not_starve_other_titles_or_bypass_blocks(self):
+        from storiesonhand_web.catalog import CatalogUnavailable
+        del self.worker.fetch
+        self.worker.configure(self.principal,'request',self.identity)
+        self.media.call.return_value={'MediaContainer':{'Metadata':[
+            {'type':'movie','ratingKey':str(i),'Guid':[{'id':'tmdb://'+str(i)}]} for i in (8,7,9,10)]}}
+        def lookup(path):
+            number=int(path.split('/')[1])
+            if number==8 and not recovered:raise CatalogUnavailable('private detail')
+            return {'id':number,'title':'Fixture','media_type':'tv' if number==10 else 'movie'}
+        recovered=False
+        self.catalog.tmdb.side_effect=lookup
+        self.catalog.video.side_effect=lambda r,k:dict(self.item,providerId=str(r['id']),ref='tmdb:movie:'+str(r['id']))
+        self.catalog.details.side_effect=lambda item:item
+        catalog_id=Library(self.db).catalog(kind='movie',provider='tmdb',provider_id='9',title='Blocked',metadata=self.item)
+        with self.db:self.db.execute('INSERT INTO blocked_title VALUES(?,?,?)',('tmdb:movie:9',catalog_id,'fixture'))
+        self.worker.sync(2)
+        self.assertIn('2 unverified',self.worker.status(2)['message'])
+        self.assertEqual([r[0] for r in self.db.execute('SELECT remote_key FROM plex_watchlist_seen')],['7'])
+        recovered=True
+        self.due()
+        self.worker.sync(2)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM request').fetchone()[0],2)
+        self.assertEqual([r[0] for r in self.db.execute('SELECT remote_key FROM plex_watchlist_seen ORDER BY 1')],['7','8'])
+
+    def test_page_outage_keeps_cursor_and_disconnect_ignores_stale_error(self):
+        self.worker.configure(self.principal,'save',self.identity)
+        with self.db:self.db.execute('UPDATE plex_watchlist_sync SET offset=20')
+        self.worker.fetch.side_effect=ValueError('private detail')
+        self.worker.sync(2)
+        self.assertEqual(self.db.execute('SELECT offset FROM plex_watchlist_sync').fetchone()[0],20)
+        self.assertIn('retrying',self.worker.status(2)['message'])
+        self.worker.sync(2)
+        self.assertEqual(self.worker.fetch.call_count,1)
+        def disconnect(*args):
+            self.worker.configure(self.principal,'off',None)
+            raise ValueError('private detail')
+        self.worker.fetch.side_effect=disconnect
+        self.due()
+        self.worker.sync(2)
+        self.assertEqual(self.worker.status(2)['message'],'Settings saved')
+
     def test_disconnect_during_network_response_cannot_add_titles(self):
         self.worker.configure(self.principal,'save',self.identity)
-        def fetch(*args):self.worker.configure(self.principal,'off',None);return [('one',self.item)],0
+        def fetch(*args):self.worker.configure(self.principal,'off',None);return [('one',self.item)],0,0
         self.worker.fetch.side_effect=fetch;self.worker.sync(2);self.assertEqual(self.db.execute('SELECT count(*) FROM watchlist').fetchone()[0],0)

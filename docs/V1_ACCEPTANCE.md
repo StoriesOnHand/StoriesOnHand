@@ -36,6 +36,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.86 tests in test_operations.py cover duplicate list entries, cross-type IDs, mismatched and excluded titles, partial outages and saved failure status using fictional data.
 
+0.9.87 fictional Plex watchlists exercise partial catalog failure, blocked titles, recovery, page retry timing and disconnect during an outage in test_plex_watchlist.py.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
