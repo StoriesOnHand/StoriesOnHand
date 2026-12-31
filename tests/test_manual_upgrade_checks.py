@@ -132,6 +132,58 @@ class ManualUpgradeCheckTests(unittest.TestCase):
             self.monitor.refresh_one(self.db);search.assert_called_once();dispatch.assert_not_called()
         self.assertEqual(self.db.execute('SELECT state FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()[0],'available')
 
+    def scheduled_upgrade(self,change,guid='better'):
+        from storiesonhand_core import movie_availability
+        self.jobs.set_feed_enabled(False)
+        def provider(item,unit):
+            change()
+            release=dict(self.release,title='Fictional.Film.1.1080p.Bluray',guid=guid)
+            return [dict(release,assessment=assess(release,item,unit))],[]
+        with patch.object(movie_availability,'waiting',return_value=None),patch.object(self.engine.services,'search',side_effect=provider) as search,patch.object(self.engine,'dispatch') as dispatch,patch.object(self.engine,'validate_file',return_value={}):
+            self.monitor.refresh_one(self.db)
+            search.assert_called_once()
+            dispatch.assert_not_called()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_release').fetchone()[0],1)
+        self.assertIsNone(self.monitor.previous(self.db,self.identity))
+
+    def test_scheduled_search_leaves_manual_selection_untouched(self):
+        def select():
+            with self.db:self.db.execute('INSERT INTO release_selection(job_id,release_id) SELECT id,selected_release FROM acquisition_job WHERE id=?',(self.identity,))
+        self.scheduled_upgrade(select)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM release_selection').fetchone()[0],1)
+
+    def test_scheduled_search_rejects_baseline_guid_reuse(self):
+        self.scheduled_upgrade(lambda:None,guid=self.release['guid'])
+        self.assertEqual(json.loads(self.db.execute('SELECT payload FROM acquisition_release').fetchone()[0])['title'],self.release['title'])
+
+    def test_scheduled_search_rechecks_failure_during_search(self):
+        from storiesonhand_web import video_guard
+        self.engine.config['_video_only']=True
+        def fail():
+            row=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()
+            with self.db:video_guard.mark(self.db,row,'failure')
+        self.scheduled_upgrade(fail)
+
+    def test_scheduled_search_discards_a_newly_blocked_result(self):
+        with patch('storiesonhand_web.upgrades.release_management.is_blocked',return_value=True):
+            self.scheduled_upgrade(lambda:None)
+
+    def test_scheduled_upgrade_uses_current_results_and_ignores_own_search_timer(self):
+        from storiesonhand_core import movie_availability
+        self.jobs.set_feed_enabled(False)
+        self.engine.config['_video_only']=True
+        def provider(item,unit):
+            release=dict(self.release,title='Fictional.Film.1.1080p.Bluray',guid='fresh')
+            fresh=dict(release,assessment=assess(release,item,unit))
+            self.jobs.releases(self.identity,[dict(fresh,guid='cached')])
+            return [fresh],[]
+        with patch.object(movie_availability,'waiting',return_value=None),patch.object(self.engine.services,'search',side_effect=provider),patch.object(self.engine,'dispatch') as dispatch,patch.object(self.engine,'validate_file',return_value={}):
+            self.monitor.refresh_one(self.db)
+            dispatch.assert_called_once()
+            selected=dispatch.call_args.args[2]
+            payload=self.db.execute('SELECT payload FROM acquisition_release WHERE id=?',(selected,)).fetchone()[0]
+            self.assertEqual(json.loads(payload)['guid'],'fresh')
+
     def test_verified_manual_upgrade_uses_normal_dispatch_and_keeps_existing_file(self):
         self.queue()
         def better_copy(item,unit):

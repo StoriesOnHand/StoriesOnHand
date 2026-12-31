@@ -120,6 +120,8 @@ Feed matching groups repeated release IDs from the same provider and respects th
 
 Automatic upgrades recheck pending manual choices and retry limits before saving candidates.
 
+Scheduled quality upgrades select only fresh search results and preserve pending manual choices.
+
 ## Quick start
 
 > [!IMPORTANT]

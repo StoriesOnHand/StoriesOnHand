@@ -32,6 +32,8 @@ Synthetic feed checks verify duplicate GUIDs within and across providers, a fail
 
 Synthetic upgrade checks cover a manual selection, a changed job, a newly blocked candidate and a failure cooldown during verification. A reused release ID cannot overwrite the current copy’s quality evidence.
 
+Synthetic scheduled upgrade searches cover a pending manual release, new block, failure during provider lookup, baseline identifier reuse and successful selection from fresh results alongside cached choices.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
