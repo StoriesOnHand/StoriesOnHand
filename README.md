@@ -124,6 +124,8 @@ Scheduled quality upgrades select only fresh search results and preserve pending
 
 Import lists count each movie or show once per sync and report unverified matches.
 
+Plex watchlist sync reports unverified titles and continues with verified entries.
+
 ## Quick start
 
 > [!IMPORTANT]

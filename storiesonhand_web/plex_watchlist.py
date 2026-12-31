@@ -3,6 +3,7 @@ from contextlib import closing
 from pathlib import Path
 import base64,hashlib,json,re,sqlite3,threading,time
 from cryptography.fernet import Fernet
+from .catalog import CatalogUnavailable
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.accounts import Accounts
 from storiesonhand_core.library import Library,Principal
@@ -62,46 +63,74 @@ class PlexWatchlist:
     def fetch(self,identity,offset):
         data=self.media.call('https://discover.provider.plex.tv/library/sections/watchlist/all',headers=self.media.plex_headers(identity['token']),
                              params={'X-Plex-Container-Start':offset,'X-Plex-Container-Size':20})
-        container=data.get('MediaContainer',{});rows=container.get('Metadata',[])
+        container=data.get('MediaContainer')
+        if not isinstance(container,dict):raise ValueError('Missing Plex watchlist.')
+        rows=container.get('Metadata',[])
         if not isinstance(rows,list) or len(rows)>20:raise ValueError('Plex returned an unsupported watchlist page.')
         items=[]
+        unavailable=0
         for row in rows:
+            if not isinstance(row,dict):continue
             key=str(row.get('ratingKey',''));kind=row.get('type')
             if not re.fullmatch('[A-Za-z0-9_-]{1,100}',key) or kind not in ('movie','show'):continue
             metadata=row
             if not row.get('Guid'):
                 detail=self.media.call('https://discover.provider.plex.tv/library/metadata/'+key,headers=self.media.plex_headers(identity['token']))
-                metadata=next(iter(detail.get('MediaContainer',{}).get('Metadata',[])),{})
+                matches=detail.get('MediaContainer',{}).get('Metadata',[])
+                if not isinstance(matches,list) or len(matches)!=1 or not isinstance(matches[0],dict):continue
+                metadata=matches[0]
+                if str(metadata.get('ratingKey'))!=key or metadata.get('type')!=kind:continue
             ids={str(g.get('id','')) for g in metadata.get('Guid',[]) if isinstance(g,dict)}
             tmdb=[g[7:] for g in ids if re.fullmatch(r'tmdb://\d{1,8}',g)]
             if len(tmdb)!=1:continue # Never fall back to an ambiguous title-only match.
             source='movie' if kind=='movie' else 'tv';provider=tmdb[0]
-            row=self.catalog.tmdb(source+'/'+provider)
-            if str(row.get('id'))!=provider:continue
-            item=self.catalog.video(row,source)
-            if item:items.append((key,self.catalog.details(item)))
+            try:
+                record=self.catalog.tmdb(source+'/'+provider)
+                field='title' if source=='movie' else 'name'
+                if (not isinstance(record,dict) or type(record.get('id')) is not int
+                        or str(record['id'])!=provider or record.get('media_type',source)!=source
+                        or not isinstance(record.get(field),str) or not record[field].strip()):
+                    unavailable+=1
+                    continue
+                item=self.catalog.video(record,source)
+                if not item:continue
+                details=self.catalog.details(item)
+            except CatalogUnavailable:
+                unavailable+=1
+                continue
+            if (not isinstance(details,dict) or details.get('provider')!='tmdb'
+                    or details.get('providerId')!=provider or details.get('ref')!=item.get('ref')
+                    or details.get('kind')!=item.get('kind')):
+                unavailable+=1
+                continue
+            items.append((key,details))
         total=container.get('totalSize');has_more=type(total) is int and offset+len(rows)<total or total is None and len(rows)==20
-        return items,offset+len(rows) if has_more and offset+len(rows)<10000 else 0
+        return items,offset+len(rows) if has_more and offset+len(rows)<10000 else 0,unavailable
 
     def sync(self,owner):
         with closing(self.connection()) as db:
             row=db.execute('SELECT * FROM plex_watchlist_sync WHERE owner_id=?',(owner,)).fetchone()
             if not row or row['mode']=='off':return
             if row['next_check']>time.time():return
-            with db:db.execute('UPDATE plex_watchlist_sync SET next_check=? WHERE owner_id=?',(time.time()+900,owner))
+            guard=(owner,row['mode'],row['payload'])
+            where=' WHERE owner_id=? AND mode=? AND payload=?'
+            with db:
+                claimed=db.execute('UPDATE plex_watchlist_sync SET next_check=?'+where+' AND next_check=?',
+                                   (time.time()+900,*guard,row['next_check']))
+                if not claimed.rowcount:return
             try:
                 user=Accounts(db,self.config['owner']).get(owner)
                 if not user or user['disabled']:raise PermissionError()
                 identity=json.loads(self.cipher.decrypt(row['payload']))
                 if identity.get('server_id')!=self.config.get('media_providers',{}).get('plex',{}).get('server_id') or not self.media.validate(identity):raise PermissionError()
-                items,offset=self.fetch(identity,row['offset'])
-                self.apply(owner,row,items,offset)
+                items,offset,unavailable=self.fetch(identity,row['offset'])
+                self.apply(owner,row,items,offset,unavailable)
             except PermissionError:
-                with db:db.execute("UPDATE plex_watchlist_sync SET message='Sync waits for account permissions or a valid Plex connection.' WHERE owner_id=?",(owner,))
+                with db:db.execute("UPDATE plex_watchlist_sync SET message='Sync waits for account permissions or a valid Plex connection.'"+where,guard)
             except Exception:
-                with db:db.execute("UPDATE plex_watchlist_sync SET message='Some titles could not be synced. Current request limits and content settings still apply; retrying in fifteen minutes.' WHERE owner_id=?",(owner,))
+                with db:db.execute("UPDATE plex_watchlist_sync SET message='Some titles could not be synced. Current request limits and content settings still apply; retrying in fifteen minutes.'"+where,guard)
 
-    def apply(self,owner,row,items,offset):
+    def apply(self,owner,row,items,offset,unavailable):
         with self.lock,closing(self.connection()) as db:
                 current=db.execute('SELECT mode,payload FROM plex_watchlist_sync WHERE owner_id=?',(owner,)).fetchone()
                 if not current or current['mode']!=row['mode'] or current['payload']!=row['payload']:return
@@ -122,6 +151,7 @@ class PlexWatchlist:
                     Community(db).watch(owner,catalog_id,True);saved+=1
                     with db:db.execute('INSERT INTO plex_watchlist_seen VALUES(?,?,?,?) ON CONFLICT(owner_id,remote_key) DO UPDATE SET requested=excluded.requested',(owner,key,catalog_id,int(row['mode']=='request')))
                 message=f'{saved} new titles saved'+(f'; {requested} requested.' if row['mode']=='request' else '.')
+                if unavailable:message+=f' {unavailable} unverified. Sync will check again on the next cycle.'
                 if offset:message+=' More titles will be checked on the next pass.'
                 with db:db.execute('UPDATE plex_watchlist_sync SET offset=?,checked=?,message=? WHERE owner_id=?',(offset,time.time(),message,owner))
 

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.87",
+      "title": "Plex watchlist recovery",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "A catalog outage for one title no longer stalls other verified watchlist entries.",
+        "Failed page checks preserve the cursor and respect the retry interval. Disconnecting protects the new status from late errors."
+      ]
+    },
+    {
       "version": "0.9.86",
       "title": "More reliable import lists",
       "date": "2026-12-31",

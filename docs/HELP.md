@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Plex watchlist retries
+
+If a title cannot be verified, the next watchlist cycle checks it again. Other titles still follow your content limits and blocked titles stay blocked. A failed Plex page retries from the same position after fifteen minutes.
+
 ## Checking an import list sync
 
 If the result shows unavailable or unverified titles, retry the sync later. The app skips titles when the catalog cannot confirm the ID, media type or name. Other verified titles can still be requested. Repeated entries count once per media type and ID. A list service outage appears in the last result.
