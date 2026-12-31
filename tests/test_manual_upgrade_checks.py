@@ -40,6 +40,61 @@ class ManualUpgradeCheckTests(unittest.TestCase):
         response=self.post('/api/wanted/search',{'jobIds':[self.identity,self.identity],'upgrades':True})
         self.assertEqual(response.status_code,200);self.assertEqual(response.json['count'],1)
 
+    def test_feed_cannot_replace_baseline_or_stage_a_newly_blocked_candidate(self):
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()
+        candidate=dict(self.release,title='Fictional.Film.1.1080p.Bluray')
+        with patch.object(self.monitor,'verify_baseline',return_value=True) as verify:
+            self.assertFalse(self.monitor.queue_feed(self.db,job,[candidate]))
+            verify.assert_not_called()
+            with patch('storiesonhand_web.upgrades.release_management.is_blocked',side_effect=[False,True]):
+                self.assertFalse(self.monitor.queue_feed(self.db,job,[dict(candidate,guid='changed')]))
+            verify.assert_called_once()
+        rows=self.db.execute('SELECT payload FROM acquisition_release').fetchall()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(json.loads(rows[0][0])['title'],self.release['title'])
+        self.assertIsNone(self.monitor.previous(self.db,self.identity))
+
+    def test_feed_upgrade_respects_manual_selection_during_verification(self):
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()
+        candidate=dict(self.release,title='Fictional.Film.1.1080p.Bluray',guid='better')
+        def choose(*args):
+            with self.db:
+                self.db.execute('INSERT INTO release_selection(job_id,release_id) VALUES(?,?)',
+                                (self.identity,job['selected_release']))
+            return True
+        with patch.object(self.monitor,'verify_baseline',side_effect=choose) as verify:
+            self.assertFalse(self.monitor.queue_feed(self.db,job,[candidate]))
+            verify.assert_called_once()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_release').fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT release_id FROM release_selection').fetchone()[0],job['selected_release'])
+        self.assertIsNone(self.monitor.previous(self.db,self.identity))
+
+    def test_feed_upgrade_does_not_stage_after_a_manual_job_change(self):
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()
+        candidate=dict(self.release,title='Fictional.Film.1.1080p.Bluray',guid='better')
+        def change(*args):
+            with self.db:self.db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps({'manual':True}),self.identity))
+            return True
+        with patch.object(self.monitor,'verify_baseline',side_effect=change):
+            self.assertFalse(self.monitor.queue_feed(self.db,job,[candidate]))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_release').fetchone()[0],1)
+
+    def test_video_feed_upgrade_rechecks_window_and_failure_cooldown(self):
+        from storiesonhand_web import video_guard
+        self.engine.config['_video_only']=True
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()
+        candidate=dict(self.release,title='Fictional.Film.1.1080p.Bluray',guid='better')
+        with patch.object(self.monitor,'verify_baseline',return_value=True):
+            self.assertFalse(self.monitor.queue_feed(self.db,job,[candidate]))
+        def fail(*args):
+            with self.db:video_guard.mark(self.db,job,'failure')
+            return True
+        with patch.object(video_guard,'waiting',return_value=None),patch.object(self.monitor,'verify_baseline',side_effect=fail) as verify:
+            self.assertFalse(self.monitor.queue_feed(self.db,job,[candidate]))
+            verify.assert_called_once()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_release').fetchone()[0],1)
+        self.assertIsNone(self.monitor.previous(self.db,self.identity))
+
     def test_automatic_upgrade_observes_unconfirmed_home_window(self):
         self.jobs.set_feed_enabled(False)
         with patch.object(self.engine.services,'search',return_value=([],[])) as search, \
