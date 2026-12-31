@@ -230,7 +230,7 @@ def linked_policy(server,db,identity,policy):
     existing=current.get('MaxParentalRating')
     if existing is not None and (type(existing) is not int or existing<0):
         raise ValueError('The server returned an unsupported current rating ceiling.')
-    unknown=current.get('BlockUnratedItems') or []
+    unknown=current.get('BlockUnratedItems',[])
     if not isinstance(unknown,list) or any(not isinstance(value,str) for value in unknown):
         raise ValueError('This server’s unrated settings require manual review.')
     target=min(existing,score) if existing is not None else score
@@ -251,11 +251,16 @@ def apply_linked_policy(server,plan):
             raise ServiceError('The linked account changed after review. Preview again; nothing was sent.')
         server.request(path+'/Policy',method='POST',body=updated)
     observed=read()
-    if observed.get('MaxParentalRating')!=updated['MaxParentalRating'] or set(observed.get('BlockUnratedItems') or [])!=set(updated['BlockUnratedItems']):
+    blocks=observed.get('BlockUnratedItems')
+    if (type(observed.get('MaxParentalRating')) is not int
+            or observed['MaxParentalRating']!=updated['MaxParentalRating']
+            or not isinstance(blocks,list) or any(not isinstance(value,str) for value in blocks)
+            or sorted(blocks)!=sorted(updated['BlockUnratedItems'])):
         raise ServiceError('The server did not confirm these settings. Review its parental controls before retrying.')
     # Do not call a policy save successful if it silently touched unrelated access.
-    expected={k:v for k,v in updated.items() if k not in ('MaxParentalRating','BlockUnratedItems')}
-    if any(observed.get(k)!=v for k,v in expected.items()):
+    def other_settings(policy):
+        return digest({k:v for k,v in policy.items() if k not in ('MaxParentalRating','BlockUnratedItems')})
+    if other_settings(observed)!=other_settings(updated):
         raise ServiceError('The server changed additional policy settings. Review the linked account before retrying.')
     if server.provider == 'jellyfin':
         return 'Jellyfin confirmed the catalog settings only. ' + JELLYFIN_WARNING

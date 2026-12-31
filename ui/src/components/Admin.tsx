@@ -92,6 +92,7 @@ function JellyfinReview({id}:{id:number}){
   {result&&<>
    <p>{result.readOnly?'Demo account. ':''}Libraries: {({all:'All libraries',selected:'Selected libraries',none:'None'} as Record<string,string>)[result.libraryAccess]||'Unknown'}</p>
    <p>Media playback: {label(result.mediaPlayback)} · Downloads: {label(result.downloads)} · Live TV: {label(result.liveTV)}</p>
+   {result.libraryAccess==='all'&&result.mediaPlayback===true&&<p className="font-semibold">Playback is enabled with all libraries selected, including future libraries.</p>}
    <p>Playback remains unverified. In Jellyfin Dashboard → Users → Library access, give this member only libraries containing approved titles. Review downloads and Live TV separately.</p>
   </>}</div>
  </>;

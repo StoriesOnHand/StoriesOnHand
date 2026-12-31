@@ -87,7 +87,7 @@ per-title local age and category rules are not synchronized by these handoffs.
 
 ## Jellyfin permission review
 
-The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. No flag can clear the independent playback release gate.
+The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. Read-back fixtures reject added permissions, dropped fields, malformed unrated lists and numeric substitutions for flags. No flag can clear the independent playback release gate.
 
 ## SABnzbd restart recovery
 

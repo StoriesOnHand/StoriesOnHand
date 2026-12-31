@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.72",
+      "title": "Stricter checks for household viewing limits",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Jellyfin and Emby catalog updates now flag unexpected permission fields or types on read-back.",
+        "Household highlights Jellyfin accounts with playback enabled across all libraries. Playback protection remains unverified."
+      ]
+    },
+    {
       "version": "0.9.71",
       "title": "Translate short SRT excerpts",
       "date": "2026-12-31",

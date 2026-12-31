@@ -65,6 +65,32 @@ class HandoffTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'US rating scheme'):
                         sync.linked_policy(server,db,2,{'movieRating':'PG-13','tvRating':'TV-PG'})
 
+    def test_restricted_member_readback_requires_unchanged_playback_permissions(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE media_identity(provider,server_id,remote_id,user_id)')
+            for provider in ('jellyfin','emby'):
+                server=Player(provider)
+                db.execute('INSERT INTO media_identity VALUES(?,?,?,?)',(provider,server.identity,'member',2))
+                server.policy.update(EnableMediaPlayback=False,MaxParentalRating=0,OptionalField=None)
+                original=copy.deepcopy(server.policy)
+                for change in (dict(EnableAllFolders=True),dict(EnableMediaPlayback=0),
+                               dict(MaxParentalRating=False),dict(BlockUnratedItems=[{}]),{}):
+                    with self.subTest(provider=provider,change=change):
+                        server.policy=copy.deepcopy(original)
+                        plan=sync.linked_policy(server,db,2,{'movieRating':'PG'})
+                        def read():
+                            observed=plan[-1]()
+                            if observed==plan[3]:
+                                if change:observed.update(change)
+                                else:observed.pop('OptionalField')
+                            return observed
+                        with self.assertRaises(sync.ServiceError):
+                            sync.apply_linked_policy(server,(*plan[:-1],read))
+                        self.assertFalse(plan[0]['playbackVerified'])
+                server.policy['BlockUnratedItems']=False
+                with self.assertRaises(ValueError):
+                    sync.linked_policy(server,db,2,{'movieRating':'PG'})
+
     def test_shared_scales_never_admit_disallowed_ties(self):
         ratings=[dict(row,Value=10) if row['Name']=='PG-13' else row for row in RATINGS]
         self.assertEqual(sync.conservative_score({'movieRating':'PG','tvRating':'TV-PG'},ratings),7)
