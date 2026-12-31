@@ -1,6 +1,8 @@
-import {useState} from 'react';
+import {lazy,Suspense,useState} from 'react';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
+
+const SpeechClip=lazy(()=>import('./SpeechClip'));
 
 export function TrackMode({value,update}:{value:Row;update:(next:Row)=>void}){
  return <label>Subtitle tracks <select className="bg-surface p-2" value={value.bothTracks?'both':value.forced?'forced':'full'}
@@ -112,6 +114,7 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
   <p role="status">{busy?'Checking files…':status}</p>
   {files.map(f=><div key={f.id}>{f.name}</div>)}
   {videos.map(v=><div key={v.id}><button className="text-primary text-left" onClick={()=>inspect(v.id)}>{v.name} · Inspect tracks</button>
+  {current===v.id&&<Suspense fallback={null}><SpeechClip root={root} video={v.id} csrf={csrf} offset={offset} save={saveSrt}/></Suspense>}
   {current===v.id&&tracks.map(t=><div key={t.index} className="mt-2 rounded-xl border border-outline-variant/40 p-3 text-sm">
    <div className="flex flex-wrap items-center gap-3">
     <strong>Track {t.index} · {t.language||'Unknown language'}</strong>

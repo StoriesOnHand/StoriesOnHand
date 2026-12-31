@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.70",
+      "title": "Preview speech captions for a short clip",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Inspect audio locally and authorize each clip separately before sending up to 120 seconds to your speech provider.",
+        "Preview and download a separate SRT. Try the fictional demo without uploading audio."
+      ]
+    },
+    {
       "version": "0.9.69",
       "title": "Convert Blu-ray image captions in Inspect tracks",
       "date": "2026-12-31",

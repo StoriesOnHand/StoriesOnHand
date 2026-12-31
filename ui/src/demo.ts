@@ -51,6 +51,10 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(/^admin\/catalog\/\d+\/subtitles\/speech$/.test(path)&&body.video==='demo-video'){
+      if(body.track===0)return {content:'Fictional transcript · The lighthouse is still on.'};
+      return {demo:true,connection:'fictional',tracks:[{index:0,language:'eng'}]};
+    }
     if(/^admin\/catalog\/\d+\/subtitles\/embedded$/.test(path)&&body.video==='demo-video'){
       const samples=['[Waves breaking] The lighthouse is still on.','Welcome home.','We filmed this scene at dusk.'];
       if(body.preview===true&&samples[body.track-1])return {sample:samples[body.track-1]};
