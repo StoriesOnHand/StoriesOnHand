@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.47",
+      "title": "Subtitle match details",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Compare subtitle matches by file, release name, source and resolution in the review queue.",
+        "Excluded hearing-impaired captions are checked again before download. Partial matches still require review."
+      ]
+    },
+    {
       "version": "0.9.46",
       "title": "Personal notifications",
       "date": "2026-12-30",

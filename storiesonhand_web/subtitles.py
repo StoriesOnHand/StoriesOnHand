@@ -20,7 +20,7 @@ from .subtitle_languages import subtitle_language,sidecar_codes
 from storiesonhand_core.library import Principal
 from .library_removal import LibraryRemoval, fingerprint, retired
 from .services import ServiceError
-from .subtitle_providers import SubtitleProviders, SubtitleProviderError, MAX_FILE, movie_hash
+from .subtitle_providers import SubtitleProviders, SubtitleProviderError, MAX_FILE, movie_hash, match_evidence
 from .video_library_actions import VideoLibraryActions
 
 SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
@@ -474,6 +474,7 @@ class Subtitles:
                         if not upgrade and not row['selected'] and candidate['exact'] and not candidate.get('hashMatch'):
                             media['managedSubtitle']={'sha256':hashlib.sha256(content).hexdigest(),
                                 'hearingImpaired':bool(candidate.get('hearingImpaired')),'saved':time.time(),
+                                'matchScore':match_evidence(candidate,media)['matchScore'],
                                 'release':list(self.release_key(candidate))}
                         message=('File-hash-verified alternate saved. The original was kept.' if automatic else
                                  'Alternate subtitle saved. The original was kept.' if upgrade else 'Subtitle saved alongside its video.')
@@ -485,8 +486,15 @@ class Subtitles:
                         if (current_stage.st_dev,current_stage.st_ino)==(stage_stat.st_dev,stage_stat.st_ino):os.unlink(stage,**options)
                     except FileNotFoundError:pass
 
+    @staticmethod
+    def matches_track(candidate,policy):
+        return (candidate.get('language')==policy['language']
+                and candidate.get('forced') is policy['forced']
+                and (policy['hearing']!='exclude' or candidate.get('hearingImpaired') is False))
+
     def is_verified_upgrade(self,candidate,baseline):
         return (candidate['exact'] and candidate.get('hashMatch') is True
+                and baseline.get('matchScore',80)<100
                 and bool(candidate.get('hearingImpaired'))==baseline['hearingImpaired']
                 and list(self.release_key(candidate))!=baseline['release'])
 
@@ -528,7 +536,7 @@ class Subtitles:
                 seen=self.excluded(db,row['id'])
                 choices=[]
                 for candidate in candidates:
-                    if candidate.get('language')!=policy['language'] or candidate.get('forced') is not policy['forced']:continue
+                    if not self.matches_track(candidate,policy):continue
                     key=self.release_key(candidate)
                     if key in seen:continue
                     seen.add(key)
@@ -556,7 +564,7 @@ class Subtitles:
                     return
             self.authorize(db,row)
             with db:db.execute("UPDATE subtitle_job SET state='downloading',message='Downloading and checking subtitle timing.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
-            if candidate.get('language')!=policy['language'] or candidate.get('forced') is not policy['forced']:
+            if not self.matches_track(candidate,policy):
                 raise ServiceError('Subtitle language or track type changed. Search again.')
             timing=json.loads(row['identity']).get('timing')
             confirmed=json.loads(row['identity']).get('timingConfirmed') is True

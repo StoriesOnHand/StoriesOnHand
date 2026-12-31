@@ -9,6 +9,11 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_demo_subtitle_review_is_fictional_and_read_only(self):
+        jobs=self.client.get('/api/admin/subtitles?status=review').json['items']
+        self.assertEqual([c['matchScore'] for c in jobs[0]['candidates']],[40,20])
+        self.assertEqual(self.client.post('/api/admin/subtitles/example-review/preview',json={}).status_code,403)
+
     def test_helper_and_issue_preview_never_accept_writes(self):
         helper=self.client.get('/api/admin/users/2/privileges').json
         self.assertTrue(helper['readOnly'] and helper['capabilities']['requests.view'])

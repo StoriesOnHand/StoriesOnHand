@@ -57,6 +57,7 @@ function Choices({job,run}:{job:Row;run:DoAction}){
  </div>
  {rows(job.candidates).map(c=><div key={c.id} className="review-item">
  <strong>{c.release||c.provider}</strong><p>{c.provider} · {c.language} {c.hashMatch?'· Verified file match':c.exact?'· Release name matches':'· Check timing'} {c.forced?'· Forced':''} {c.hearingImpaired?'· SDH':''}</p>
+ {Number.isFinite(c.matchScore)&&<p>Match {c.matchScore}/100{c.matchReasons?.map((reason:string)=><span key={reason}> · {reason}</span>)}</p>}
  <div className="actions">
  <button disabled={(fromFps==='same')!==(toFps==='same')} onClick={()=>run('preview',{candidateId:c.id,timing:{offsetMs,fromFps,toFps,captionLayout}})}>Preview timing</button>
  <button onClick={()=>run('exclude',{candidateId:c.id})}>Skip match</button>

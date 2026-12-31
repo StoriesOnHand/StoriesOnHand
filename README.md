@@ -41,7 +41,7 @@ Open **Help** in Settings or **Sign-in help** on the login page for the bundled 
 
 **Review an unmatched file** in [Library tools](https://demo.storiesonhand.com/settings?tab=system&panel=library-tools). Preview a folder, match a video to a Wanted item and try a filename preset for that copy. The public demo uses a fictional file.
 
-Automatic subtitle scans check recent imports first, then matched library titles. Choose full dialogue, forced tracks, or both per server or title. The subtitle queue can restore skipped matches for a single provider and keep the other exclusions.
+Automatic subtitle scans check recent imports first, then matched library titles. Choose full dialogue, forced tracks, or both per server or title. The subtitle queue explains match scores and can restore skipped matches for a single provider and keep the other exclusions.
 
 **Release rules** shows the last check and result for each monitored indexer feed.
 

@@ -201,6 +201,8 @@ Choose **Full dialogue**, **Forced only** or **Full and forced** for the server 
 
 In the subtitle queue, **Verified file match** means the provider matched the video hash. **Release name matches** means the names agree. For **Check timing**, preview the subtitles before selecting them. Similar video sources and resolutions help order the choices but cannot confirm synchronization.
 
+In **Settings → System → Subtitles**, compare matches before choosing a track. A verified file hash scores 100 and a matching release name scores 80. Other results start at 30 and gain or lose 20 for source and 10 for resolution when both sides have tags. These points help sort choices. Partial matches always need review. Preview timing if the editions differ.
+
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
 
 Check the player’s subtitle menu first. For external subtitle files, verify that the player can see the file alongside the matching movie or episode. Check the language, episode and timing. If using a subtitle provider, verify its connection and any required credentials.

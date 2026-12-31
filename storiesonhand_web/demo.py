@@ -371,6 +371,17 @@ def create_demo():
                 language='en',state='missing',message='Example only. No files will change.',candidates=[],
                 excludedCount=3,skippedProviders=[dict(provider='Beacon',count=2,token='demo-a'),
                                                   dict(provider='Harbor',count=1,token='demo-b')]))
+        if request.args.get('status','all') in ('all','review'):
+            from .subtitle_providers import match_evidence
+            video={'release':'Paper.Constellations.S01E01.WEB-DL.1080p'}
+            choices=[]
+            for key,edition in [('a','WEB-DL.720p'),('b','BluRay.1080p')]:
+                choice=dict(id=key,release='Paper.Constellations.S01E01.'+edition,provider='Beacon',
+                            language='en',exact=False,hashMatch=False,hearingImpaired=False,forced=False)
+                choices.append(choice | match_evidence(choice,video))
+            items.append(dict(id='example-review',title='Paper Constellations',file=video['release']+'.mkv',
+                language='en',state='review',message='Example only. Compare timing before choosing.',candidates=choices,
+                excludedCount=0,skippedProviders=[]))
         return jsonify(items=items,page=1,totalPages=1,total=len(items))
 
     @app.get('/api/admin/subtitles/settings')

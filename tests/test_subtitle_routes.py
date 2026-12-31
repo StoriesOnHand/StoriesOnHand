@@ -215,6 +215,8 @@ class SubtitleRouteTests(unittest.TestCase):
         row=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
         self.assertEqual(row['excludedCount'],1)
         self.assertEqual([c['id'] for c in row['candidates']],['another'])
+        self.assertIn('matchScore',row['candidates'][0])
+        self.assertNotIn('uri',row['candidates'][0])
         self.assertEqual(self.post(route+'/choose',{'candidateId':'transient'}).status_code,400)
         self.assertEqual(self.post(route+'/exclude',{'candidateId':'another'}).status_code,200)
         row=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
