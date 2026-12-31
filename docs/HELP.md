@@ -62,7 +62,7 @@ Administrators can review candidates before starting a download.
 
 1. Open **Requests** and choose **Choose release** on the request.
 2. Select the movie or the exact episode. **Search now** refreshes results without starting a download.
-3. Compare the release name, quality, size and source. Clear any text filter if the list looks empty.
+3. Compare the release name, quality, size and source. Expand **Format score** for scored results to see which rules added or subtracted points. Older searches may omit the minimum until you refresh. Clear any text filter if the list looks empty.
 4. Select **Force download** and confirm only the release you want.
 
 Force download skips the retry cooldown once. Release dates, permissions and duplicate checks still apply. An active or completed job cannot be forced again. If no candidates appear, check [indexers](#indexers) and [quality profiles](#quality-profiles-hd-and-4k).
@@ -181,6 +181,10 @@ In **Library folders**, add the path as seen inside the container. Choose the co
 
 For example, a host folder mounted at `/library` might contain `/library/Movies` and `/library/TV`. Verify the suggested destination on a new administrator request. If it is wrong, check the folder type and default before confirming.
 
+## Custom format compatibility
+
+Sonarr and Radarr imports support release title, group, edition, resolution, source, size, language and single indexer flag conditions. Release type applies to Sonarr and quality modifier to Radarr. Unknown conditions, extra fields, invalid expressions and unsupported values keep a scored profile in draft. Check the condition number in migration review against the source format. Zero-point formats do not affect scoring. A high score cannot override missing episode identity or release dates.
+
 ## Quality profiles, HD and 4K
 
 A quality profile controls which releases qualify. Start with a resolution your devices can play. Check the suggested folder and profile in the request options. Administrators can choose a different available profile for a specific title.
@@ -238,7 +242,9 @@ In **Settings → System → Torrent seeding**, open **After a torrent finishes*
 - Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Check tracker ratio rules separately.
 - With managed cleanup off, **Wait before library import** delays import after completion. Zero means immediately. The client controls the source. The separate seeding limit is in minutes for new torrents.
 
-For multi-season releases, a range such as **Seasons 1 through 3** includes season 2. Select every season in the range. Anime packs labeled with absolute episode numbers need verified numbering for every episode. Check the episode order in title details when the release and library use different numbering.
+When **Search season packs** is enabled, a release can list two to five ranges such as **S01E01-E08 + S02E01-E06**. Use one explicit range per season in ascending order. The episode list must match exactly, including any reviewed alternate numbering. A single video spanning different library seasons cannot be imported as a combined file.
+
+For multi-season releases, a range such as **Seasons 1 through 3** includes season 2. Select every season in the range. Anime packs labeled with absolute episode numbers need verified numbering for every episode. A file named **013.mkv** can map to season 2, episode 1 if the reviewed mapping says so. If the file also has a conflicting season and episode label, check the entire pack before retrying. Check the episode order in title details when the release and library use different numbering.
 
 Usenet imports do not wait for torrent seeding. Import permissions and path checks still apply.
 

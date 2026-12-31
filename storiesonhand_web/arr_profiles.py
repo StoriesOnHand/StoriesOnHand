@@ -4,7 +4,7 @@ import json
 import re
 from collections import Counter
 
-from storiesonhand_core.custom_formats import validate_formats
+from storiesonhand_core.custom_formats import validate_formats, validate_rule
 
 MAX_PROFILES = 40
 
@@ -100,13 +100,26 @@ def _profile(kind, row, formats_by_id):
         label=_name(score.get('name') or fmt.get('name') or f'Format #{format_id}')
         original_scores.append({'id':format_id,'name':label,'score':score['score']})
         if score['score']==0:continue
-        try:
-            specs=fmt.get('specifications')
-            if not isinstance(specs,list) or not 1<=len(specs)<=256:raise ValueError('Rules unavailable.')
-            value={'id':str(format_id),'name':label,'score':score['score'],'specifications':[_rule(spec) for spec in specs]}
-            validate_formats([value],kind)
-        except (ValueError,TypeError):issues.append(f'Unsupported or missing rules for {label}.')
-        else:evaluator.append(value)
+        specs=fmt.get('specifications')
+        if not isinstance(specs,list) or not 1<=len(specs)<=256:
+            issues.append(f'Unsupported or missing rules for {label}.')
+            continue
+        if not -1000000<=score['score']<=1000000:
+            issues.append(f'{label} needs a score between -1000000 and 1000000.')
+            continue
+        rules=[]
+        for index,spec in enumerate(specs,1):
+            # Only surface fixed validator messages. Never include source expressions.
+            try:
+                rule=_rule(spec)
+                validate_rule(rule,kind)
+            except (ValueError,TypeError,OverflowError) as error:
+                reason=str(error) if type(error) is ValueError else 'Invalid condition data.'
+                issues.append(f'{label} · Condition {index} · {reason}')
+                break
+            rules.append(rule)
+        else:
+            evaluator.append({'id':str(format_id),'name':label,'score':score['score'],'specifications':rules})
     try:validate_formats(evaluator,kind)
     except ValueError:issues.append('The combined custom-format rules exceed native limits.')
     # Drafts keep the exact scored references and tiers but never evaluate partial rules.

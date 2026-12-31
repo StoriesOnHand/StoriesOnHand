@@ -77,6 +77,18 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
         return <article key={r.id} className="rounded-2xl bg-surface p-4 space-y-2">
           <h3 className="font-semibold break-all">{r.title}</h3>
           <p className="text-xs text-on-surface-variant break-words">{[r.protocol,r.provider,a?.quality,r.size>0?(r.size/1073741824).toFixed(2)+' GB':'',r.seeders!=null?r.seeders+' seeds':''].filter(Boolean).join(' · ')}</p>
+          {Number.isFinite(a?.customFormatScore)&&<details className="rounded-xl border border-white/10 px-3 py-2 text-sm">
+            <summary className="cursor-pointer">Format score · {a.customFormatScore}
+              {Number.isFinite(a.minFormatScore)&&<> · Minimum {a.minFormatScore}</>}
+            </summary>
+            {rows(a.customFormats).length ? <ul className="mt-2 space-y-1">
+              {rows(a.customFormats).map((format,i)=><li className="flex justify-between gap-3" key={i}>
+                <span className="min-w-0 break-words">{format.name}</span>
+                <span className="shrink-0 tabular-nums">{format.score>0?'+':''}{format.score}</span>
+              </li>)}
+            </ul> : <p className="mt-2">No matching custom formats.</p>}
+            <p className="mt-2 text-xs text-on-surface-variant">Quality, size and request restrictions are checked separately.</p>
+          </details>}
           {review?<div className="space-y-2 rounded-xl border border-amber-300/30 p-3">
             <p className="font-semibold text-amber-300">Catalog {review.catalog} · Release {review.release}</p>
             <p>{checks}</p>

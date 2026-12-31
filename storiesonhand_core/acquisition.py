@@ -71,7 +71,7 @@ def series_prefix_matches(prefix, item):
                                     and (not item.get('year') or year == str(item['year'])))
 
 
-def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
+def assess(release,item,unit,*,verified_pack_span=None,pack_title=None,pack_filename=None):
     """Strict identity before preference. Rejected results remain visible to admins."""
     name=normalize(release['title'])
     titles=video_title_forms(item) if item['kind'] in ('movie','tv','anime') else [normalize(value) for value in [item['title'],*item.get('aliases',[])] if isinstance(value,str)]
@@ -105,7 +105,10 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None):
             reasons.append('The requested movie edition is not confirmed');identity=False
     if unit.get('episode'):
         from .episode_identity import matches as episode_matches
-        if not episode_matches(release['title'],unit,anime=kind=='anime',verified_pack_span=verified_pack_span):
+        # Pack labels describe the entire release. Only the reconciled file
+        # identifies this child, especially for numeric anime filenames.
+        episode_label=pack_filename if pack_title and pack_filename is not None else release['title']
+        if not episode_matches(episode_label,unit,anime=kind=='anime',verified_pack_span=verified_pack_span):
             reasons.append('Episode does not match');identity=False
     if kind in ('book','audiobook'):
         # A series label is not the requested book title. E.g. a later volume

@@ -193,6 +193,14 @@ class SeasonPacks:
         selected=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
         jobs=Jobs(db)
         from storiesonhand_core.episode_identity import RANGE,combined
+        if selected:
+            template=json.loads(selected[0])
+            pack_title=release_name=template['title']
+            from storiesonhand_core.season_packs import explicit_season_ranges,pack_identity
+            if not pack_identity(release_name,unit):
+                raise InvalidDownload('The selected release ranges no longer match this pack.')
+            if explicit_season_ranges(release_name) or combined(release_name):
+                release_name=RANGE.sub(' ',release_name)
         for path,group in groups.items():
             first=group[0]
             if recovery:
@@ -228,12 +236,10 @@ class SeasonPacks:
             # The pack-wide limit must not become a per-episode allowance.
             if selected:
                 from storiesonhand_core.acquisition import assess
-                release=json.loads(selected[0])
-                pack_title=release_name=release['title']
-                if combined(release_name):release_name=RANGE.sub(' ',release_name)
+                release=dict(template)
                 release.update(size=path.stat().st_size,title=item['title']+' '+path.stem+' '+re.sub(r'(?i)(?<!\w)(?:s\d{1,3}(?:[ ._]*[-~][ ._]*s?\d{1,3})?|seasons?[ ._-]+\d{1,3}(?:[ ._]*(?:-|to)[ ._]*\d{1,3})?)(?!\w)','',release_name))
                 checked=self.engine.with_profile(db,item)
-                result=assess(release,checked,child_unit,verified_pack_span=verified_span,pack_title=pack_title)
+                result=assess(release,checked,child_unit,verified_pack_span=verified_span,pack_title=pack_title,pack_filename=path.stem)
                 if not result['eligible']:raise InvalidDownload('A pack episode fails its quality or size policy.')
                 checked['_maximumSizeGB']=result.get('maximumSizeGB',500)
                 checked['_expectedResolution']=result.get('resolution')

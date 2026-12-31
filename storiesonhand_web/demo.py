@@ -256,7 +256,10 @@ def create_demo():
             return {'id':number,'title':title+' · '+label,'protocol':protocol,'provider':'Demo source',
                     'size':2_800_000_000,'seeders':8,'decision':{'status':decision,'basis':basis},
                     'assessment':{'eligible':not why,'identityMatches':True,'selectable':decision!='unavailable',
-                                  'resolution':resolution,'reasons':list(why)}}
+                                  'resolution':resolution,'reasons':list(why),'minFormatScore':0,
+                                  'customFormatScore':75 if number==1 else 0,
+                                  'customFormats':[dict(name='Preferred source',score=100),
+                                                   dict(name='Large file',score=-25)] if number==1 else []}}
         items=[sample(1,'1080p Blu-ray','usenet',1080,'first'),
                sample(2,'1080p WEB','torrent',1080,'alternative',basis='protocol'),
                sample(3,'2160p WEB','usenet',2160,'manual',('Outside this HD profile',)),
@@ -491,9 +494,9 @@ def create_demo():
     @app.get('/api/admin/profiles')
     def profiles():
         definitions=[{'preferredResolution':2160,'targetSizeGB':[18,20]},
-                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
-                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
-                     {'preferredResolution':1080,'allowedResolutions':[720,1080]},
+                     {'preferredResolution':720,'allowedResolutions':[480,720,1080],'videoPolicy':{'seasonPacks':True}},
+                     {'preferredResolution':720,'allowedResolutions':[480,720,1080],'videoPolicy':{'seasonPacks':True}},
+                     {'preferredResolution':1080,'allowedResolutions':[720,1080],'videoPolicy':{'seasonPacks':True}},
                      {'preferredResolution':2160,'allowedResolutions':[2160]}]
         rows=[{'id':n,'name':name,'description':desc,'mediaTypes':kinds,'definition':definitions[n-1]} for n,name,desc,kinds in
               [(1,'4K Balanced','Fictional example movie profile.',['movie']),(2,'720p Balanced','Fictional example television profile.',['tv']),(3,'Anime','Fictional example anime profile.',['anime']),

@@ -31,6 +31,19 @@ class SeasonPackTests(unittest.TestCase):
             row = dict(unit['_pack'][1],**changes)
             self.assertFalse(absolute_search_range(dict(unit,_pack=[unit['_pack'][0],row])))
 
+    def test_mixed_anime_numbers_must_agree_before_import(self):
+        unit=copy.deepcopy(dict(self.unit,_anime=True))
+        for i,row in enumerate(unit['_pack'],13):
+            row.update(absolute=i,absoluteVerified=True)
+        good=[Path('S01E01 [Episode 013].mkv'),Path('014.mkv')]
+        self.assertEqual(reconcile(good,unit),{1:good[0],2:good[1]})
+        for label in ('S01E01 - 014','S01E01 Episode 15','S01E01 E16'):
+            with self.assertRaises(ValueError):
+                reconcile([Path(label+'.mkv'),good[1]],unit)
+        unit['_pack'][0]['absoluteVerified']=False
+        with self.assertRaises(ValueError):
+            reconcile(good,unit)
+
     def test_plural_seasons_preserve_series_identity(self):
         item = dict(kind='tv',title="River’s Edge",year='2024')
         unit = dict(self.unit,_pack=[dict(season=s,episode=1) for s in (1,2)])
@@ -59,6 +72,36 @@ class SeasonPackTests(unittest.TestCase):
                 self.assertFalse(pack_identity(title,self.unit))
         for label in ('S01abc','S01 E03','S01 01-04','Season 1 Episode 2','S01 through 0','S01-150'):
             self.assertFalse(pack_identity('Example '+label,self.unit),label)
+
+    def test_explicit_cross_season_ranges_require_exact_manifest(self):
+        from storiesonhand_core.custom_formats import release_type
+        from storiesonhand_core.season_packs import search_range
+        from storiesonhand_web.services import Services
+        rows=[dict(season=s,episode=n,_numberingScheme='alternate',scene=dict(season=s+3,episode=n+2))
+              for s in (1,2) for n in (1,2)]
+        unit=dict(self.unit,_pack=rows)
+        item=dict(kind='tv',title='River Story')
+        query=' S04E03-E04 + S05E03-E04'
+        self.assertEqual(search_range(unit),query)
+        with patch('storiesonhand_web.video_indexers.search',return_value=([],True)) as search:
+            Services({'_direct':[{'enabled':True}]}).search(item,unit)
+            self.assertIn(item['title']+query,[call.args[1] for call in search.call_args_list])
+        for label in (query,' S04E03-E04 & S05E03-E04',' 4x03-4x04,5x03-5x04'):
+            name='River Story'+label+' 1080p'
+            self.assertTrue(pack_identity(name,unit))
+            self.assertEqual(release_type(name),4)
+            self.assertTrue(assess(dict(title=name,protocol='usenet',size=2**30),item,unit)['identityMatches'])
+        for label in ('S04E03-E05 + S05E03-E04','S04E03-E04 + S04E03-E04',
+                      'S04E03-S05E04','S04E03-E04 - S05E03-E04',query+' S06',
+                      query+' 13-14',query+' E17',query+' S05E09',query+' Complete Series'):
+            self.assertFalse(pack_identity('River Story '+label,unit),label)
+        files=[Path('River.Story.S04E03-E04.mkv'),Path('River.Story.S05E03-E04.mkv')]
+        self.assertEqual(reconcile(files,unit),{(s,n):files[s-1] for s in (1,2) for n in (1,2)})
+        with self.assertRaises(ValueError):reconcile([Path('River Story'+query+'.mkv')],unit)
+        for invalid in (None,dict(season=4,episode=3)):
+            copy_rows=copy.deepcopy(rows)
+            copy_rows[-1]['scene']=invalid
+            self.assertFalse(pack_identity(query,dict(unit,_pack=copy_rows)))
 
     def test_files_must_exactly_cover_requested_episodes(self):
         files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
@@ -94,6 +137,51 @@ class SeasonPackTests(unittest.TestCase):
         item={'kind':'tv','title':'Fictional Show'};release={'title':'Fictional.Show.S01.720p.WEB-DL','protocol':'usenet','size':2*1024**3}
         self.assertTrue(assess(release,item,self.unit)['eligible'])
         self.assertFalse(assess(release,item,{'season':1,'episode':1})['identityMatches'])
+    def test_selected_cross_season_import_checks_each_child_in_its_own_season(self):
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, closing(sqlite3.connect(Path(directory)/'gather.sqlite3')) as db:
+            root=Path(directory)
+            folder=root/'downloads'/'pack'
+            folder.mkdir(parents=True)
+            lib=Library(db)
+            jobs=Jobs(db)
+            item=dict(kind='tv',title='Fictional Show',provider='tmdb',providerId='1',ref='tmdb:tv:1',destination='TV')
+            cid=lib.catalog(kind='tv',provider='tmdb',provider_id='1',title=item['title'],metadata=item)
+            request=lib.request(Principal(1,True),cid)
+            manifest=[dict(season=s,episode=n,runtime=24) for s in (1,2) for n in (1,2)]
+            parent=jobs.enqueue(request,cid,dict(self.unit,key='season-pack:1-2',_pack=manifest,_packSeasons=[1,2]))
+            jobs.update(parent,state='importing')
+            release='Fictional.Show.S01E01-E02 + S02E01-E02.720p.WEB-DL'
+            jobs.releases(parent,[dict(provider='fixture',guid='fixture-pack',title=release,protocol='usenet',size=2**30)])
+            rid=db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(parent,)).fetchone()[0]
+            jobs.update(parent,selected_release=rid)
+            for row in manifest:
+                key="s%02de%02d"%(row['season'],row['episode'])
+                jobs.enqueue(request,cid,dict(row,key=key))
+                (folder/f'Fictional.Show.{key}.mkv').write_bytes(b'fictional video'*20)
+            engine=Engine({'data_dir':directory,'engine':{'downloads_root':str(root/'downloads'),'test_library':str(root/'library')}},None)
+            parent_job=db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+            published=[]
+            def publish(job,source,item,**kwargs):
+                row=json.loads(job['unit'])
+                key="s%02de%02d"%(row['season'],row['episode'])
+                self.assertIn(key,kwargs['local_source'].name)
+                published.append(key)
+                return [f'Fictional/{key}.mkv']
+            with patch.object(engine,'validate_file'),patch.object(engine,'import_files',side_effect=publish):
+                def relabel(label):
+                    with db:
+                        db.execute("UPDATE acquisition_release SET payload=json_set(payload,'$.title',?) WHERE id=?",(label,rid))
+                relabel(release.replace('S02E01-E02','S02E01-E03'))
+                with self.assertRaisesRegex(InvalidDownload,'ranges'):
+                    SeasonPacks(engine).import_pack(db,parent_job,'/data/downloads/pack',item)
+                self.assertEqual(published,[])
+                relabel(release)
+                SeasonPacks(engine).import_pack(db,parent_job,'/data/downloads/pack',item)
+            self.assertEqual(published,['s01e01','s01e02','s02e01','s02e02'])
+            self.assertEqual(jobs.summary(request)['ready'],4)
+            self.assertEqual(len(list(folder.iterdir())),4)
+
     def test_pack_import_with_selected_baseline(self):
         self.test_pack_import_maps_episode_paths_and_preserves_downloads(_selected=True)
 
