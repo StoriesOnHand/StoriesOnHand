@@ -72,6 +72,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const [depth,setDepth] = useState(1);
   const [draft,setDraft]=useState<{id:string;title:string;episode?:Row;series?:boolean}>();
   const [selectedJob,setSelectedJob] = useState(0);
+  const [weekState,setWeekState]=useState<'loading'|'ready'|'failed'>('loading');
   const [week,weekChanged]=useState<ReturnType<typeof calendarEvents>>([]);
   const [revision,setRevision] = useState(0);
   const [snapshot,setSnapshot] = useState<{key:string;data:Data}>();
@@ -94,7 +95,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const currentCharts=charts?.snapshot===snapshot?charts:undefined;
   const data=baseData&&currentCharts?{...baseData,media:[...new Map([...baseData.media,...Object.values(currentCharts.lists).flat()].map(item=>[item.id,item])).values()]}:baseData;
   useEffect(()=>{
-    if(!baseData||activeView!=='discover'||term||route.shelf||session.demo)return;
+    if(!baseData||activeView!=='discover'||term||route.shelf)return;
     const ctrl=new AbortController();
     async function chart(name:string){
       try{
@@ -164,9 +165,10 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   useEffect(()=>{
     if(activeView!=='discover'||!data||term)return;
     const ctrl=new AbortController();
+    weekChanged([]);
+    setWeekState('loading');
     const timer=window.setTimeout(async()=>{
       const events:Row[]=[];
-      weekChanged([]);
       try {
         for(let page=1;page<=10000&&!ctrl.signal.aborted;page++){
           const r=await api('calendar?days=7'+(page===1?'':'&page='+page),ctrl.signal);
@@ -175,8 +177,11 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           weekChanged(calendarEvents(events).filter(e=>visible(session).includes(e.kind)));
           if(!r.hasMore||r.page!==page)break;
         }
-      } catch { /* retain earlier pages when the next request fails */ }
-    },800);
+        if(!ctrl.signal.aborted)setWeekState('ready');
+      } catch {
+        if(!ctrl.signal.aborted)setWeekState('failed');
+      }
+    },0);
     return ()=>{window.clearTimeout(timer);ctrl.abort()};
   },[activeView,session,!!data,term]);
   const navigate = (next:Route) => {
@@ -370,7 +375,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
             releases={user.admin?state.releases:[]}
             transfers={state.transfers}
             requests={state.requests}
-            calendar={week}
+            calendar={week} weekState={weekState}
             kindFilter={kindFilter}
             interfaceMode={state.interfaceMode}
             enabledKinds={state.enabledKinds}

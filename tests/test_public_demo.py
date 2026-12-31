@@ -15,6 +15,17 @@ class DemoTests(unittest.TestCase):
             self.assertTrue(self.client.get(endpoint).json['readOnly'])
             self.assertEqual(self.client.post(endpoint+'/preview',json={}).status_code,403)
 
+    def test_discover_rails_use_fictional_groups(self):
+        groups = []
+        for name in ('trending', 'recent', 'top'):
+            response = self.client.get('/api/discover/spotlight?chart='+name+'&kind=all')
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json['source'],'Fictional demonstration catalog')
+            ids = {row['catalogId'] for row in response.json['items']}
+            self.assertEqual(len(ids),5)
+            self.assertFalse(any(ids & seen for seen in groups))
+            groups.append(ids)
+
     def test_demo_hub_and_role_data(self):
         with self.client.get('/discover') as page:
             self.assertIn(b'/assets/hub/',page.data)

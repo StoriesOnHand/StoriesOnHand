@@ -121,6 +121,7 @@ def create_demo():
 
     @app.get('/api/discover')
     @app.get('/api/search')
+    @app.get('/api/discover/spotlight')
     @app.get('/api/charts')
     def discover():
         kind=request.args.get('kind','all');query=request.args.get('q','').strip().casefold()[:150]
@@ -139,6 +140,9 @@ def create_demo():
                 rows=[i for i in rows if i['catalogId']%2==0]
         if request.args.get('quick')=='1' and len(rows)>1 and rows[0].get('requestedByYou'):
             rows.append(rows.pop(0))
+        if request.path == '/api/discover/spotlight':
+            start = {'trending':0, 'recent':5, 'top':10}.get(request.args.get('chart'), 0)
+            rows = (rows[start:]+rows[:start])[:5]
         result=listing(rows)
         result.update(title='Demo selections',source='Fictional demonstration catalog',period='week',
                       region='world',note='Illustrative rankings, not real viewing or sales statistics.',regions=[{'code':'world','name':'Worldwide'}])

@@ -60,6 +60,27 @@ def search_range(unit):
     return f' S{first[0]:02}E{first[1]:02}-E{last[1]:02}'
 
 
+def absolute_bounds(unit):
+    """Only suggest a contiguous range supported by every episode in the manifest."""
+    if not unit.get('_anime'):
+        return None
+    try:
+        rows = episodes(unit)
+    except ValueError:
+        return None
+    if any(row.get('absoluteVerified') is not True or type(row.get('absolute')) is not int for row in rows):
+        return None
+    numbers = sorted(row['absolute'] for row in rows)
+    if numbers[-1] - numbers[0] + 1 != len(numbers):
+        return None
+    return numbers[0], numbers[-1]
+
+
+def absolute_search_range(unit):
+    span = absolute_bounds(unit)
+    return f" {span[0]:02}-{span[1]:02}" if span else ''
+
+
 def pack_identity(title,unit):
     try:rows=episodes(unit)
     except ValueError:return False
@@ -75,15 +96,23 @@ def pack_identity(title,unit):
     wanted={e['season'] for e in rows}
     if re.search(r'\bs\d{1,3}e\d|\b\d{1,3}x\d{2}',name):return False
     found=set()
-    for match in re.finditer(r'\b(?:s|seasons?\s+)(\d{1,3})(?:\s*[-~]\s*(?:s|season\s*)?(\d{1,3}))?(?!\d)',name):
+    season_label = re.compile(r'\b(?:s|seasons?\s+)(\d{1,3})(?:\s*[-~]\s*(?:s|season\s*)?(\d{1,3}))?(?!\d)')
+    for match in season_label.finditer(name):
         first=int(match[1]);last=int(match[2] or first)
         if last<first or last-first>100:return False
         found.update(range(first,last+1))
-    if found:return not alternate and found==wanted
-    if not unit.get('_anime') or any(type(e.get('absolute')) is not int or e.get('absoluteVerified') is not True for e in rows):return False
-    absolute={e['absolute'] for e in rows}
-    matches=re.findall(r'(?<!\d)(?:e|ep)?(\d{1,4})\s*[-~]\s*(?:e|ep)?(\d{1,4})(?!\d)',name)
-    return len(matches)==1 and set(range(int(matches[0][0]),int(matches[0][1])+1))==absolute
+    if found and (alternate or found != wanted):
+        return False
+    # Strip season labels before checking independent absolute episode ranges.
+    remainder = season_label.sub(' ', name)
+    matches = re.findall(r'(?<!\d)(?:e|ep)?(\d{1,4})\s*[-~]\s*(?:e|ep)?(\d{1,4})(?!\d)', remainder)
+    if found and (not unit.get('_anime') or not matches):
+        return True
+    expected = absolute_bounds(unit)
+    if not expected or len(matches) != 1:
+        return False
+    first, last = map(int, matches[0])
+    return expected == (first, last)
 
 
 def reconcile(files,unit):

@@ -180,7 +180,8 @@ class Services:
         category=2000 if kind=='movie' else 5000 if kind in ('tv','anime') else 3030 if kind=='audiobook' else 7020 if kind=='book' else 7030
         titles=list(dict.fromkeys([item['title'],*item.get('aliases',[])]))[:4]
         queries=[]
-        from storiesonhand_core.season_packs import search_range
+        from storiesonhand_core.acquisition import joined_apostrophes
+        from storiesonhand_core.season_packs import search_range, absolute_search_range
         pack_range=search_range(unit) if unit.get('_pack') else ''
         for title in titles:
             if not isinstance(title,str) or not normalize(title):continue
@@ -194,6 +195,14 @@ class Services:
             if kind in ('book','audiobook') and item.get('authors'):
                 suffix=' '+str(item['authors'][0])
             queries.append((title+suffix).strip())
+            if title == item['title'] and kind in ('movie','tv','anime'):
+                joined = joined_apostrophes(title)
+                if joined != title:
+                    queries.append((joined+suffix).strip())
+                if kind == 'anime' and unit.get('_pack'):
+                    absolute_range = absolute_search_range(unit)
+                    if absolute_range:
+                        queries.append(title+absolute_range)
             if kind=='anime' and unit.get('absolute'):queries.append(title+' '+str(unit['absolute']))
             if unit.get('scene'):queries.append(title+f" S{unit['scene']['season']:02}E{unit['scene']['episode']:02}")
             if unit.get('dateUnique') and unit.get('airDate'):queries.append(title+' '+unit['airDate'])

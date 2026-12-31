@@ -5,7 +5,7 @@ import {CategoryPicker} from './CategoryPicker';
 import {ErrorsLog} from './ErrorsLog';
 import {Admin} from './Admin';
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Database, FileWarning, FolderOpen, Search, Server, SlidersHorizontal, Sparkles, Users, X } from 'lucide-react';
+import { Check, ChevronDown, CheckCircle2, Database, FileWarning, FolderOpen, Search, Server, SlidersHorizontal, Sparkles, Users, X } from 'lucide-react';
 import type { InterfaceMode, SettingsTab } from '../types/glassarr';
 import { chosenShelves, text, type Row } from '../hub';
 
@@ -29,7 +29,7 @@ const TABS: {
   icon: React.ComponentType<{ className?: string }>;
   keywords: string;
 }[] = [
-  { id: 'general', label: 'General', icon: SlidersHorizontal, keywords: 'account profile mode pro simple notifications movies tv anime sections' },
+  { id: 'general', label: 'General', icon: SlidersHorizontal, keywords: 'account profile mode pro simple notifications movies tv anime sections categories discovery recommendations region' },
   { id:'updates',label:'What’s New',icon:Newspaper,keywords:'updates versions changes release notes changelog history'},
   { id: 'connections', label: 'Connections', icon: Server, keywords: 'plex jellyfin tmdb opensubtitles indexers usenet torrent newznab torznab download wireguard' },
   { id: 'indexers', label: 'Indexers', icon: Search, keywords: 'direct newznab torznab indexer' },
@@ -60,38 +60,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   }, [filterQuery, user.admin]);
   return (
-    <div className="space-y-6">
+    <div className={activeTab==='general'?'mx-auto max-w-3xl space-y-5':'space-y-5'}>
       {/* Header + Saved Indicator + In-Page Filter */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
               Settings
             </h1>
             <a href="/help" className="text-sm text-primary hover:underline">Help</a>
-            <span
+            <span role="status" aria-hidden={!savedVisible}
               className={`px-2.5 py-0.5 rounded-lg bg-success/15 border border-success/35 text-success text-[11px] font-mono inline-flex items-center gap-1 transition-all duration-200 ${
-                savedVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'
+                savedVisible ? 'opacity-100 translate-y-0' : 'hidden'
               }`}
             >
               <Check className="w-3 h-3" />
               Saved
             </span>
           </div>
-          <p className="text-sm text-on-surface-variant mt-1">
-            {user.admin ? 'Server, libraries, quality rules, and household' : 'Your account and discovery preferences'}
-          </p>
         </div>
-
+        <div className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_minmax(16rem,1.2fr)] items-center">
+          <nav aria-label="Settings sections">
+            <select className="w-full rounded-xl glass-well text-sm px-3 min-h-11" aria-label="Settings section" value={activeTab}
+              onChange={e=>{setFilterQuery(''); onSelectTab(e.target.value as SettingsTab)}}>
+              {sections.map(g=><optgroup key={g.title} label={g.title} className="bg-surface-container-high">{g.items.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>)}
+            </select>
+          </nav>
         {/* In-page Settings Filter */}
-        <div className="relative w-full lg:w-72">
+        <div className="relative w-full min-w-0">
           <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={filterQuery} onKeyDown={e=>{if(e.key==='Escape')setFilterQuery('')}}
             onChange={(e) => setFilterQuery(e.target.value)}
             placeholder="Find a setting…" aria-label="Find a setting"
-            className="w-full pl-10 pr-8 py-2 rounded-xl glass-well text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary/50"
+            className="w-full min-h-11 pl-10 pr-8 py-2 rounded-xl glass-well text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary/50"
           />
           {filterQuery && (
             <button
@@ -125,23 +128,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
       </div>
-      <nav aria-label="Settings sections">
-        <select className="xl:hidden w-full rounded-xl bg-surface-container-high text-sm p-3" aria-label="Settings section" value={activeTab} onChange={e=>onSelectTab(e.target.value as SettingsTab)}>
-          {sections.map(g=><optgroup key={g.title} label={g.title}>{g.items.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>)}
-        </select>
-        <div className="hidden xl:flex flex-wrap gap-y-2 items-center glass-well rounded-2xl p-1.5 divide-x divide-white/10">
-          {sections.map(g=><div role="group" aria-label={g.title} key={g.title} className="flex gap-1 px-2">
-            {g.items.map(({id,label,icon:Icon})=><button key={id} aria-current={activeTab===id?'page':undefined} onClick={()=>onSelectTab(id)}
-             className={'flex items-center gap-1.5 px-2.5 py-2.5 rounded-xl text-sm '+(activeTab===id?'bg-primary/15 text-primary':'text-on-surface-variant hover:bg-white/5')}>
-              <Icon className="w-4 h-4"/>{label}</button>)}
-          </div>)}
-        </div>
-      </nav>
-      {user.admin && activeTab==='general' && <a className="inline-flex text-sm text-primary" href="/setup">Open guided setup →</a>}
+      </div>
       {/* 1. GENERAL */}
       {activeTab === 'general' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-4 space-y-5">
+        <div className="mx-auto max-w-3xl space-y-4">
+          <div className="space-y-4">
             <GlassCard className="space-y-5">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-3 min-w-0 break-all">
@@ -161,8 +152,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </GlassCard>
 
-            <GlassCard className="space-y-3">
-              <h2 className="font-display font-semibold text-base">Discovery</h2>
+            <GlassCard className="!py-2.5">
+              <details className="group/discovery">
+              <summary className="cursor-pointer flex justify-between items-center gap-3 min-h-11 font-semibold">
+                Discovery preferences <span className="flex items-center gap-2 text-sm text-primary font-normal">{text(preferences.discoveryRegion)}<ChevronDown size={16} aria-hidden="true" className="group-open/discovery:rotate-180"/></span>
+              </summary>
               <fieldset className="divide-y divide-white/[0.06]" disabled={saving}>
                 <ToggleRow label="Recommendations" description="Personalize discovery with your activity."
                   checked={preferences.recommendationsEnabled === true} onChange={recommendationsEnabled => save({ recommendationsEnabled })} />
@@ -177,22 +171,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </form>
                 {user.admin&&<a className="text-sm text-primary underline" href="/settings?tab=system&panel=server">Change movie release country in System</a>}
               </fieldset>
+              </details>
             </GlassCard>
           </div>
-          <div className="lg:col-span-8 space-y-5">
-            <GlassCard className="space-y-3">
-              <CategoryPicker selected={chosenShelves(preferences)} change={keys=>save({videoShelves:keys.join(',')})} busy={saving}/>
+          <div className="space-y-4">
+            <GlassCard className="!py-2.5">
+              <details className="group/categories">
+                <summary className="cursor-pointer flex items-center justify-between gap-3 min-h-11">
+                  <span className="font-semibold">Discover categories</span>
+                  <span className="text-sm text-primary flex items-center gap-2">
+                    {chosenShelves(preferences).length} enabled
+                    <ChevronDown size={16} aria-hidden="true" className="group-open/categories:rotate-180"/>
+                  </span>
+                </summary>
+                <CategoryPicker compact selected={chosenShelves(preferences)} change={keys=>save({videoShelves:keys.join(',')})} busy={saving}/>
+              </details>
             </GlassCard>
           </div>
         </div>
       )}
-      {activeTab==='general'&&<GlassCard className="mt-5 space-y-2 text-sm">
-        <h3>Credits</h3>
+      {activeTab==='general'&&<div className="mx-auto max-w-3xl text-sm text-on-surface-variant">
+        {user.admin && <a className="inline-flex items-center text-primary min-h-11" href="/setup">Open guided setup →</a>}
+        <details className="space-y-3 border-t border-white/10">
+        <summary className="cursor-pointer py-3">Metadata, privacy and credits</summary>
         <img alt="TMDB" width="64" src={new URL('../tmdb.svg',import.meta.url).href}/>
         <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
         <p>Without a personal TMDB connection, shared metadata sends title searches, catalog IDs and filters to Stories on Hand for lookup. Server owners can disable this in Compose.</p>
         <small><a href="https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg">TMDB logo via Wikimedia Commons</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></small>
-      </GlassCard>}
+      </details></div>}
       {activeTab==='updates'&&<ReleaseHistory/>}
       {user.admin && activeTab==='logs' && <ErrorsLog csrf={csrf}/>}
       {user.admin && activeTab!=='logs' && activeTab!=='updates' && activeTab!=='general' && <Admin key={activeTab} tab={activeTab} user={user} csrf={csrf}/>}
