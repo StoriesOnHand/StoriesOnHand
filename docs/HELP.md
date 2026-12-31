@@ -48,6 +48,8 @@ Refresh library matching after adding or moving episodes. My Library rebuilds th
 
 Check the moved count and both folders. A video may have moved while its subtitle remains in the original folder. Preview the remaining files again to reunite them. Verified moves update inventory and import records automatically.
 
+If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
+
 ## Destination changed during a move
 
 Review both folders before retrying. A replacement file stops the move even when its contents match. Recovery leaves uncertain copies and staging files for review. Resolve the conflict and create a fresh preview.

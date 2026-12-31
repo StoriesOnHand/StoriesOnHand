@@ -110,6 +110,8 @@ Folder moves retain a staging link until commit so recovery can distinguish a pu
 
 Restart recovery updates inventory and job paths for verified files already moved. Unfinished entries retain their original paths.
 
+The live library refreshes after partial moves. A new preview can move just the remaining subtitles.
+
 ## Quick start
 
 > [!IMPORTANT]

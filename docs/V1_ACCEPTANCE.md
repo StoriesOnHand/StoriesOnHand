@@ -22,6 +22,8 @@ Bulk move regression tests cover identical destination conflicts before copying 
 
 An isolated restart after the first source unlink tests import history, inventory paths, moved count, seeding link preservation and an unfinished subtitle across two recovery passes.
 
+Linux fixtures verify the in-memory inventory after a second unlink fails, after restart recovery and after retrying the remaining subtitle alone.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.80",
+      "title": "Library updates after a partial move",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "The library refreshes verified paths immediately when a move stops midway or recovers after restart.",
+        "Preview remaining subtitles and move them without copying finished videos again."
+      ]
+    },
+    {
       "version": "0.9.79",
       "title": "Library paths after interrupted moves",
       "date": "2026-12-31",
