@@ -314,7 +314,6 @@ class MigrationWebTests(unittest.TestCase):
         self.assertEqual((quota['nextExpiry'],quota['expiringUnits']),(now+86400,2))
         self.assertEqual(quota['laterExpirations'],[dict(at=now+3*86400,units=1)])
         self.assertNotIn('expirations',quota)
-        self.assertNotIn('expirations',quota)
         plan=preview['planId']
         with patch('storiesonhand_web.migration.threading.Thread'):
             service.start(1,plan,dict(sourceAccounts=[9],watchlist=False,blocklist=False,permissions=True))
@@ -336,6 +335,47 @@ class MigrationWebTests(unittest.TestCase):
                                  (1,now+3*86400,1))
             with patch.object(rules.time,'time',return_value=now+3*86400):
                 self.assertNotIn('nextExpiry',rules.preview(policy)['quotas']['movie'])
+
+    def test_effective_tv_quota_survives_confirmation_and_counts_seasons(self):
+        from datetime import datetime,timezone
+        from storiesonhand_core import imported_video_policy as rules
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        now=int(time.time())
+        docs={'status':{},'auth/me':{'permissions':2},'settings/main':{},
+              'settings/plex':{'machineId':'fixture'},'settings/jellyfin':{},
+              'user/9/quota':{'movie':dict(used=0,restricted=False),
+                              'tv':dict(limit=5,days=7,used=5,restricted=True)}}
+        records=[source(i,'tv',requestedBy={'id':9},media={'tmdbId':i},status=2,
+                        seasons=[dict(seasonNumber=n,status=2) for n in range(1,count+1)],
+                        createdAt=datetime.fromtimestamp(now-age*86400,timezone.utc).isoformat())
+                 for i,(age,count) in enumerate([(3,2),(3,1),(1,2),(9,1)],1)]
+        users=[dict(id=9,plexId='remote',permissions=32)]
+        with patch.object(SeerrSource,'get',side_effect=lambda k,**kw:docs[k]), patch.object(
+                SeerrSource,'optional_lists',return_value=dict(warnings=[],watchlist=[],blocklist=[])), patch.object(
+                SeerrSource,'pages',side_effect=lambda path:users if path=='user' else records):
+            preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        quota=preview['accounts'][0]['videoPolicy']['quotas']['series']
+        self.assertEqual((quota['sourceUsed'],quota['expiringUnits']),(5,3))
+        self.assertEqual(quota['laterExpirations'],[dict(at=now+6*86400,units=2)])
+        plan=preview['planId']
+        with patch('storiesonhand_web.migration.threading.Thread'):
+            service.start(1,plan,dict(sourceAccounts=[9],watchlist=False,blocklist=False,permissions=True))
+        with patch.object(service,'metadata',side_effect=lambda key:dict(item('tv'),providerId=key[1],ref='tmdb:tv:'+key[1])):
+            service.run(plan)
+        self.assertEqual(service.status(1,plan)['result']['policiesAdded'],1)
+        with closing(service.connect()) as db:
+            quota=rules.read(db,2)['quotas']['series']
+            self.assertEqual([rules.source_usage(quota,now+d*86400) for d in (0,5,7)],[5,2,0])
+            self.assertEqual(db.execute('SELECT count(*) FROM imported_series_budget').fetchone()[0],0)
+            scope=dict(mode='selected',seasons=[1,2],episodes={'3':[1]})
+            with patch.object(rules.time,'time',return_value=now+4*86400-1):
+                with self.assertRaisesRegex(ValueError,'7-day series'):
+                    rules.reserve_seasons(db,2,quota,None,scope,existing_whole=False)
+            with patch.object(rules.time,'time',return_value=now+4*86400):
+                rules.reserve_seasons(db,2,quota,None,scope,existing_whole=False)
+                self.assertEqual(db.execute('SELECT sum(seasons) FROM imported_series_budget').fetchone()[0],3)
 
     def test_rolling_preview_groups_ties_limits_output_and_keeps_policy(self):
         from storiesonhand_core import imported_video_policy as rules

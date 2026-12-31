@@ -583,7 +583,9 @@ def create_demo():
                                       quotas=dict(movie=dict(limit=4,days=7,sourceUsed=3,expiringUnits=2,
                                                              nextExpiry=int(time.time())+86400,
                                                              laterExpirations=[dict(at=int(time.time())+259200,units=1)],moreExpirations=0),
-                                                  series=dict(limit=0,days=0))))]))
+                                                  series=dict(limit=5,days=7,sourceUsed=5,expiringUnits=3,
+                                                              nextExpiry=int(time.time())+345600,
+                                                              laterExpirations=[dict(at=int(time.time())+518400,units=2)],moreExpirations=0))))]))
 
     @app.get('/api/admin/naming')
     def naming():

@@ -23,7 +23,7 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 Check viewing restrictions in each player before relying on them. Stories on Hand can filter its own library. Playback enforcement depends on the media server.
 
-Discover loads first. Other pages load when opened, so visitors can browse without downloading the full settings interface.
+Discover loads titles alongside watchlist and request data. Other pages load when opened, so visitors can browse without downloading the full settings interface.
 
 Library organization protects reported alternate editions and multipart videos during playback, including paused sessions.
 

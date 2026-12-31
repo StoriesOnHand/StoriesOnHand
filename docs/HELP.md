@@ -18,7 +18,7 @@ Choose a sign-in method offered by your administrator. If your usual provider is
 
 ## Review Seerr quota dates
 
-In the Seerr import preview, expand **Review request limits** for a matched member. **Next expiration** shows the first group of carried-over movies or seasons that stops counting. **Later expirations** shows up to five more groups in local time. This is a preview of verified imported usage only. Lifetime limits have no expiration. New requests may consume the newly available allowance.
+In the Seerr import preview, expand **Review request limits** for a matched member. **Next expiration** shows the first group of carried-over movies or seasons that stops counting. **Later expirations** shows up to five more groups in local time. This is a preview of verified imported usage only. TV limits count seasons, including a new season with only one selected episode. For example, if three of five counted seasons expire today, two remain in use. Lifetime limits have no expiration. New requests may consume the newly available allowance.
 
 ## Viewing limits and Jellyfin
 

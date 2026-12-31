@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.58",
+      "title": "Faster Discover and clearer TV quotas",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Discover loads selected shelves or search alongside watchlist and request data, removing an extra wait.",
+        "Seerr previews label TV limits in seasons and explain how partial seasons count. The demo includes an example of simultaneous expirations."
+      ]
+    },
+    {
       "version": "0.9.57",
       "title": "Preview rolling request limits",
       "date": "2026-12-30",

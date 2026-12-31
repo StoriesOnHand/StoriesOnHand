@@ -103,6 +103,7 @@ export function HistoryImport({data,csrf}:Props){
  return <div key={kind}><strong>{kind==='movie'?'Movies':'TV shows'}</strong>
  <p>Standard · {explain(modes?.standard)}　4K · {explain(modes?.['4k'])}</p>
  <small>{!quota?'Limit unknown':!quota.limit?'No quota':quota.days?quota.limit+' per '+quota.days+' days'+(quota.sourceUsed?' ('+quota.sourceUsed+' carried over)':''):quota.limit+' lifetime ('+(quota.sourceUsed||0)+' used)'}</small>
+ {kind==='series'&&quota?.limit>0&&<p>TV limits count seasons. Selecting one episode in a new season counts as one season.</p>}
  {quota?.nextExpiry>0&&<p>Next expiration · {new Date(quota.nextExpiry*1000).toLocaleString()}
  {' · '}{quota.expiringUnits} {kind==='movie'?'movie':'season'}{quota.expiringUnits===1?'':'s'}</p>}
  {quota?.laterExpirations?.length>0&&<details>
