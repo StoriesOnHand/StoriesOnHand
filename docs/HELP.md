@@ -16,6 +16,12 @@ Open your household’s server address. The public project website hosts this gu
 
 Choose a sign-in method offered by your administrator. If your usual provider is missing, ask the administrator to check its connection. Use the same account on your phone and computer so your watchlist and requests stay together.
 
+## Seerr notification drafts
+
+Before previewing Seerr history, check **Read notification choices** to look up explicit event settings for matched accounts. Select members and check **Offer selected members their notification preferences** before importing. Existing drafts are preserved. Unavailable, unsupported and ambiguous matches are skipped.
+
+Open **Personal delivery**, choose email, Telegram, Pushbullet or Pushover, and select **Use Seerr events in draft**. Review the broader local categories before saving. For example, approvals and declines share one category. Addresses, keys and channel IDs do not transfer. Importing a draft leaves existing delivery settings unchanged.
+
 ## Compare Seerr helper permissions
 
 Open a verified match in the Seerr import preview and expand **Compare Seerr helper permissions**. A Seerr match marks a comparable permission. Checkboxes show current Stories on Hand access. Use **Add matches to draft** to include suggested permissions without removing existing ones. **Reset draft** restores the last saved choices. Review each proposed change, choose **Save permissions** and confirm the member and changes. This takes effect immediately and independently of the history import. Canceling the import will leave saved permissions in place. Only the local administrator can grant access. Source administrator, settings and user management roles are excluded.

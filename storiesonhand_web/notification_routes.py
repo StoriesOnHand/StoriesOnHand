@@ -44,7 +44,14 @@ def register(app,db,account,authenticated,administrator,settings,worker):
     @routes.get('/api/notification-settings')
     @routes.get('/api/admin/notification-settings')
     @authenticated
-    def describe():return jsonify(settings.describe(account(),administration()))
+    def describe():
+        data=settings.describe(account(),administration())
+        if not administration():
+            row=db().execute('SELECT settings FROM user_preferences WHERE user_id=?',(account().id,)).fetchone()
+            if row:
+                drafts=json.loads(row[0]).get('seerrEventDrafts')
+                if drafts:data['eventDrafts']=drafts
+        return jsonify(data)
 
     @routes.post('/api/notification-settings/channels')
     @routes.post('/api/admin/notification-settings/channels')

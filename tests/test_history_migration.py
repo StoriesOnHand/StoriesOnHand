@@ -411,6 +411,38 @@ class MigrationWebTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT 1 FROM request').fetchone())
             self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
 
+    def test_seerr_event_drafts_are_opt_in_and_owner_only(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        fixture={'source':'fixture','users':[{'id':9,'name':'Helper',
+            'identities':[{'provider':'plex','server_id':'fixture','remote_id':'remote'}]}],
+            'rows':[],'watchlist':[],'blocklist':[]}
+        response={'email':'hidden@example.invalid','notificationTypes':{'email':12,'pushbullet':True,
+                  'telegram':256,'pushover':-1,'unknown':8},'telegramChatId':'never-retain'}
+        for read,save in ((False,False),(True,False),(True,True)):
+            with patch.object(SeerrSource,'snapshot',return_value=json.loads(json.dumps(fixture))),patch.object(SeerrSource,'get',return_value=response) as get:
+                preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20),read)
+            if not read:
+                get.assert_not_called()
+                continue
+            get.assert_called_once_with('user/9/settings/notifications')
+            self.assertTrue(preview['accounts'][0]['hasEvents'])
+            with closing(service.connect()) as db:
+                payload=service.cipher.decrypt(db.execute('SELECT payload FROM history_plan WHERE id=?',(preview['planId'],)).fetchone()[0])
+                self.assertNotIn(b'never-retain',payload)
+                self.assertNotIn(b'hidden@example.invalid',payload)
+            with patch('storiesonhand_web.migration.threading.Thread'):
+                service.start(1,preview['planId'],dict(sourceAccounts=[9],watchlist=False,blocklist=False,notifications=save))
+            service.run(preview['planId'])
+            self.assertEqual(service.status(1,preview['planId'])['status'],'completed')
+            for user in (1,2):
+                self.client=self.app.test_client()
+                self.login(user)
+                data=self.client.get('/api/notification-settings',base_url='https://gather.test').json
+                self.assertEqual(data.get('channels'),[],(user,data.get('message')))
+                self.assertEqual(data.get('eventDrafts'),{'email':['approval','ready'],'telegram':['issue']} if user==2 and save else None)
+
     def test_helper_suggestions_never_grant_access(self):
         from storiesonhand_web.migration import helper_suggestions
         for flags in (True, -1, '16', 18, 20, 24, 2**31, 32, 4194304):

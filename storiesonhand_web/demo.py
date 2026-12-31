@@ -74,7 +74,7 @@ def create_demo():
     @app.get('/api/admin/notification-settings')
     def notification_settings():
         from .notification_settings import FIELDS,LABELS
-        return jsonify(readOnly=True,channels=[],servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
+        return jsonify(readOnly=True,channels=[],eventDrafts={'email':['ready','approval']},servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
             categories=['request','approval','ready','problem','issue'],emailAvailable=False,smtp={},
             kinds={k:{'name':LABELS[k],'fields':[{'key':a,'label':b,'secret':c,'optional':d} for a,b,c,d in v]} for k,v in FIELDS.items()})
 

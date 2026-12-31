@@ -2165,8 +2165,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/admin/migration/seerr/preview')
     @administrator
     def preview_history():
-        if set(request.json)-{'url','apiKey'}:raise ValueError('Check the old Seerr connection fields.')
-        return jsonify(migration.preview(account().id,request.json.get('url'),request.json.get('apiKey')))
+        if (not isinstance(request.json,dict) or set(request.json)-{'url','apiKey','notifications'}
+                or type(request.json.get('notifications',False)) is not bool):
+            raise ValueError('Check the old Seerr connection fields.')
+        return jsonify(migration.preview(account().id,request.json.get('url'),request.json.get('apiKey'),
+                                         request.json.get('notifications',False)))
 
     @app.get('/api/admin/migration/seerr')
     @administrator

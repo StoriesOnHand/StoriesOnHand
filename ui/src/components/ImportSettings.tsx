@@ -47,7 +47,7 @@ export function NamingEditor({data,csrf,save}:Props&{save:(path:string,body:Row)
 export function HistoryImport({data,csrf}:Props){
  const root='admin/migration/seerr';
  const [plan,show]=useState<Row|undefined>(data.readOnly?data.examplePreview:undefined),[ids,select]=useState<number[]>([]);
- const [choices,set]=useState({watchlist:false,blocklist:false,permissions:false});
+ const [choices,set]=useState({watchlist:false,blocklist:false,permissions:false,notifications:false});
  const [records,list]=useState<Row[]>(rows(data.items)),[error,fail]=useState(''),[busy,lock]=useState(false);
  const [revision,refresh]=useState(0);
  const running=records.some(row=>row.status==='running');
@@ -65,7 +65,7 @@ export function HistoryImport({data,csrf}:Props){
    lock(true);fail('');
    try{await work()}catch(e){fail((e as Error).message)}finally{lock(false)}
  }
- function clear(){show(undefined);select([]);set({watchlist:false,blocklist:false,permissions:false})}
+ function clear(){show(undefined);select([]);set({watchlist:false,blocklist:false,permissions:false,notifications:false})}
  function begin(planId:string,resume=false){
    if(data.readOnly)return;
    if(!confirm(resume?'Resume the interrupted import with its reviewed choices?':'Import the selected history and options? No downloads will start.'))return;
@@ -80,10 +80,11 @@ export function HistoryImport({data,csrf}:Props){
  {data.readOnly?<p>Try the permission draft below. Demo changes stay in this tab.</p>:<form autoComplete="off" className="actions" onSubmit={e=>{
    e.preventDefault();const form=e.currentTarget,values=new FormData(form);
    (form.elements.namedItem('apiKey') as HTMLInputElement).value='';
-   clear();void run(async()=>show(await api(root+'/preview',undefined,{csrf,body:{url:String(values.get('address')).trim(),apiKey:String(values.get('apiKey')).trim()}})));
+   clear();void run(async()=>show(await api(root+'/preview',undefined,{csrf,body:{url:String(values.get('address')).trim(),apiKey:String(values.get('apiKey')).trim(),notifications:values.has('notifications')}})));
  }}>
  <label>Seerr address<input required name="address" type="url" onChange={clear}/></label>
  <label>Seerr administrator key<input required name="apiKey" type="password" autoComplete="off" onChange={clear}/></label>
+ <label><input type="checkbox" name="notifications" onChange={clear}/> Read notification choices for linked Seerr users. Only supported event categories are retained.</label>
  <button type="submit" disabled={running}>Preview history</button></form>}
  {plan&&<section>
  <p>{plan.matchedRequests} matched requests · {plan.unmatchedRequests} unmatched</p>
@@ -125,7 +126,9 @@ export function HistoryImport({data,csrf}:Props){
  </div>
  })}</details>}
  </div>)}
- {!data.readOnly&&<><div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{
+ {!data.readOnly&&<>
+ {rows(plan.accounts).some(r=>r.hasEvents)&&<label><input type="checkbox" checked={choices.notifications} onChange={e=>set({...choices,notifications:e.target.checked})}/> Offer selected members their notification preferences as private drafts. Delivery stays unchanged.</label>}
+ <div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{
  const k=key as keyof typeof choices;
  if(k==='permissions'?!rows(plan.accounts).some(r=>r.videoPolicy):!plan[k])return null;
  return <label key={k}><input type="checkbox" checked={choices[k]} onChange={e=>set({...choices,[k]:e.target.checked})}/> {label}</label>

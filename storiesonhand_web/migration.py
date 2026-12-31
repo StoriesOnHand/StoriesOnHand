@@ -19,6 +19,20 @@ from .connections import valid_url
 from .services import ServiceError
 
 
+def event_drafts(response):
+    # Seerr NotificationAgentKey and Notification values. Never retain destinations.
+    types=response.get('notificationTypes') if isinstance(response,dict) else None
+    if not isinstance(types,dict):return {}
+    result={}
+    for channel in ('email','pushbullet','pushover','telegram'):
+        flags=types.get(channel)
+        if type(flags) is not int or not 0<=flags<8192:continue
+        events=[name for name,mask in [('request',2|4096),('approval',4|64|128),
+                ('ready',8),('problem',16),('issue',256|512|1024|2048)] if flags&mask]
+        if events:result[channel]=events
+    return result
+
+
 def helper_suggestions(flags):
     # https://github.com/seerr-team/seerr/blob/develop/server/lib/permissions.ts
     # Show explicit review suggestions only. Never translate a privileged role.
@@ -215,8 +229,24 @@ class HistoryMigration:
     def connect(self):
         db=sqlite3.connect(self.database,timeout=20);db.row_factory=sqlite3.Row;return db
 
-    def preview(self,actor,url,key):
-        data=SeerrSource(url,key).snapshot();plan=secrets.token_urlsafe(24);users=[];matched=0
+    def preview(self,actor,url,key,notifications=False):
+        source=SeerrSource(url,key)
+        data=source.snapshot()
+        if notifications:
+            deadline=time.monotonic()+20
+            skipped=0
+            with closing(self.connect()) as db:
+                matched_ids={u['id'] for u in data['users'] if u['identities'] and match_account(db,u['identities'])}
+            for member in data['users']:
+                if member['id'] not in matched_ids:continue
+                if time.monotonic()>=deadline:
+                    skipped+=1
+                    continue
+                try:
+                    member['eventDrafts']=event_drafts(source.get(f"user/{member['id']}/settings/notifications"))
+                except ServiceError:skipped+=1
+            if skipped:data.setdefault('warnings',[]).append(f'Notification settings unavailable for {skipped} accounts.')
+        plan=secrets.token_urlsafe(24);users=[];matched=0
         requires_review='watchlist' in data
         requests=Counter(row['userId'] for row in data['rows'])
         movies=Counter(row['userId'] for row in data['rows'] if row.get('type')=='movie')
@@ -229,7 +259,7 @@ class HistoryMigration:
                 source_id=source_user['id']
                 count=requests[source_id];watch_count=watches[source_id]
                 policy=source_user.get('videoPolicy')
-                if not count and not watch_count and policy is None and not source_user.get('helpers'):continue
+                if not count and not watch_count and policy is None and not source_user.get('helpers') and not source_user.get('eventDrafts'):continue
                 target=match_account(db,source_user['identities'])
                 name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
@@ -237,6 +267,7 @@ class HistoryMigration:
                               'breakdown':dict(movies=movies[source_id],series=series[source_id],uhd=uhd[source_id],
                                                other=count-movies[source_id]-series[source_id]),
                               'videoPolicy':imported_video_policy.preview(policy) if name and not name[1] and not imported_video_policy.read(db,target) else None})
+                if target and source_user.get('eventDrafts'):users[-1]['hasEvents']=True
                 if name and not name[1] and target!=1 and source_user.get('helpers'):
                     users[-1]['helperReview']={'targetId':target,'suggestions':source_user['helpers']}
                 if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
@@ -269,14 +300,14 @@ class HistoryMigration:
             data=json.loads(self.cipher.decrypt(row['payload']))
             if 'suggestions' in data and row['status']=='ready':
                 required={'sourceAccounts','watchlist','blocklist'}
-                if not isinstance(review,dict) or not required <= set(review) <= required|{'permissions'}:raise ValueError('Review the Seerr account matches and lists before starting.')
+                if not isinstance(review,dict) or not required <= set(review) <= required|{'permissions','notifications'}:raise ValueError('Review the Seerr account matches and lists before starting.')
                 ids=review['sourceAccounts']
                 if (not isinstance(ids,list) or len(ids)>len(data['suggestions']) or
                     any(type(v) is not int or str(v) not in data['suggestions'] for v in ids) or
                     any(type(review[key]) is not bool for key in set(review)-{'sourceAccounts'})):
                     raise ValueError('Review the verified account matches before importing.')
                 data['review']={'owners':{str(v):data['suggestions'][str(v)] for v in ids},
-                                'watchlist':review['watchlist'],'blocklist':review['blocklist'],'permissions':review.get('permissions',False)}
+                                'watchlist':review['watchlist'],'blocklist':review['blocklist'],'permissions':review.get('permissions',False),'notifications':review.get('notifications',False)}
                 if not ids and (not review['blocklist'] or not data['blocklist']):
                     raise ValueError('Choose a verified account or the reviewed title blocklist.')
             with db:db.execute("UPDATE history_plan SET status='running',progress=0,payload=? WHERE id=?",
@@ -359,6 +390,19 @@ class HistoryMigration:
                 with db:
                     db.execute('BEGIN IMMEDIATE')
                     if not reviewed.is_admin(db,actor):raise PermissionError()
+                    if review and review.get('notifications'):
+                        targets=Counter(review['owners'].values())
+                        result['notificationDraftsAdded']=0
+                        for src,target in review['owners'].items():
+                            draft=by_id[int(src)].get('eventDrafts')
+                            if not draft or targets[target]!=1 or owner_for(int(src))!=target:continue
+                            row=db.execute('SELECT settings FROM user_preferences WHERE user_id=?',(target,)).fetchone()
+                            prefs=json.loads(row[0]) if row else {}
+                            if 'seerrEventDrafts' in prefs:continue
+                            prefs['seerrEventDrafts']=draft
+                            db.execute('INSERT OR REPLACE INTO user_preferences(user_id,settings) VALUES(?,?)',
+                                       (target,json.dumps(prefs)))
+                            result['notificationDraftsAdded']+=1
                     if review and review.get('permissions'):
                         # Multiple old accounts can map to the same local user.
                         # Skip ambiguity instead of choosing by iteration order.

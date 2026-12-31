@@ -127,6 +127,10 @@ function Delivery({csrf,admin}:{csrf:string;admin:boolean}){
        <label className="block">Six-digit code<input className={fieldStyle} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label>
        <button className={actionStyle} disabled={!/^\d{6}$/.test(code)} onClick={()=>update(base+'/'+draft.id+'/email-verify',{code})}>Verify email</button>
       </div>:<p>Save the address first, then verify it before enabling email.</p>)}
+    {data.eventDrafts?.[draft.kind]?.length>0&&<div>
+      <button className={actionStyle} type="button" onClick={()=>edit({...draft,events:data.eventDrafts[draft.kind]})}>Use Seerr events in draft</button>
+      <p>Review the categories below before saving. Your destination and delivery switch stay as they are.</p>
+    </div>}
     <fieldset className="flex flex-wrap gap-x-4"><legend>Notify me about</legend>
      {data.categories.map((key:string)=><label key={key} className="py-2"><input type="checkbox" checked={draft.events.includes(key)}
       onChange={e=>edit({...draft,events:e.target.checked?[...draft.events,key]:draft.events.filter((x:string)=>x!==key)})}/> {labels[key]||key}</label>)}

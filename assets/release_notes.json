@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.76",
+      "title": "Bring over Seerr notification choices privately",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Administrators can offer matched members event categories for email, Telegram, Pushbullet and Pushover.",
+        "Each member can review those events in Personal delivery. Importing choices never sets a destination or enables messages."
+      ]
+    },
+    {
       "version": "0.9.75",
       "title": "Compare Seerr helper permissions",
       "date": "2026-12-31",
