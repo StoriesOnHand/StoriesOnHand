@@ -34,6 +34,8 @@ Synthetic upgrade checks cover a manual selection, a changed job, a newly blocke
 
 Synthetic scheduled upgrade searches cover a pending manual release, new block, failure during provider lookup, baseline identifier reuse and successful selection from fresh results alongside cached choices.
 
+0.9.86 tests in test_operations.py cover duplicate list entries, cross-type IDs, mismatched and excluded titles, partial outages and saved failure status using fictional data.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

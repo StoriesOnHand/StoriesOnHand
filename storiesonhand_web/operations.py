@@ -432,6 +432,7 @@ class ImportLists:
             for page in range(1, 26):
                 checkpoint()
                 data = self.catalogs.tmdb('list/' + identifier, page=page) or {}
+                if not isinstance(data, dict):raise ValueError('The list service returned invalid data.')
                 items = data.get('items') or []
                 if not isinstance(items, list):raise ValueError('The list service returned invalid items.')
                 found.extend((item.get('media_type'), item.get('id')) for item in items[:500 - len(found)] if isinstance(item, dict))
@@ -446,8 +447,11 @@ class ImportLists:
             rows = json.loads(self.get('https://api.trakt.tv/' + path, {'trakt-api-version': '2', 'trakt-api-key': setting[0], 'Content-Type': 'application/json'}))
             found = []
             for entry in rows[:500] if isinstance(rows, list) else []:
+                if not isinstance(entry, dict):continue
                 media = 'movie' if entry.get('type') == 'movie' else 'tv' if entry.get('type') == 'show' else None
-                tmdb = ((entry.get('movie') or entry.get('show') or {}).get('ids') or {}).get('tmdb')
+                record = entry.get('movie' if media == 'movie' else 'show')
+                ids = record.get('ids') if isinstance(record, dict) else None
+                tmdb = ids.get('tmdb') if isinstance(ids, dict) else None
                 if media and tmdb:found.append((media, tmdb))
             return found
         if source == 'imdb':
@@ -472,13 +476,13 @@ class ImportLists:
         row = db.execute('SELECT * FROM import_list WHERE id=?', (list_id,)).fetchone()
         if not row or not row['enabled']:raise ValueError('Choose an enabled import list.')
         counts = {'added': 0, 'existing': 0, 'skipped': 0}
-        excluded = deferred = 0
+        excluded = deferred = unavailable = 0
         exclusions_available = bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='import_list_exclusion'").fetchone())
         deadline = time.monotonic() + 120
         hardcover_key=self.config.get('hardcover_key') if row['source']=='hardcover' else None
         try:
-            entries = [(media, remote_id) for media,remote_id in self.entries(db,row,deadline=deadline)
-                       if media in ('movie','tv','book') and type(remote_id) is int and row['kind'] in ('both',media)][:500]
+            entries = list(dict.fromkeys((media, remote_id) for media,remote_id in self.entries(db,row,deadline=deadline)
+                       if media in ('movie','tv','book') and type(remote_id) is int and remote_id > 0 and row['kind'] in ('both',media)))[:500]
             shelf_books={}
             if row['source']=='hardcover':
                 from .books import Books
@@ -535,6 +539,13 @@ class ImportLists:
                                 if exact:excluded+=1
                                 else:deferred+=1
                                 continue
+                        field = 'title' if media == 'movie' else 'name'
+                        if (not isinstance(details, dict) or type(details.get('id')) is not int
+                                or details['id'] != remote_id or details.get('media_type', media) != media
+                                or not isinstance(details.get(field), str) or not details[field].strip()):
+                            counts['skipped'] += 1
+                            unavailable += 1
+                            continue
                         details = dict(details, genre_ids=details.get('genre_ids') or [g.get('id') for g in details.get('genres', []) if isinstance(g, dict)])
                         item = self.catalogs.video(details, media)
                     if not item:counts['skipped'] += 1;continue
@@ -555,11 +566,17 @@ class ImportLists:
                         with db:db.execute("INSERT INTO request_state VALUES(?,'saved','gather-test') ON CONFLICT DO NOTHING", (request_id,))
                         if Jobs(db).enabled() and allowed(db, request_id):self.engine.enqueue(request_id, dict(item, catalogId=identity))
                     counts['added'] += 1
+                except CatalogUnavailable:
+                    counts['skipped'] += 1
+                    unavailable += 1
                 except (PermissionError, ValueError, KeyError, TypeError, sqlite3.IntegrityError):
                     counts['skipped'] += 1  # quota, content policy or missing metadata: never forced
             result = {'ok': True, **counts, 'message': f"{counts['added']} added, {counts['existing']} already requested, {counts['skipped']} skipped"}
+        except CatalogUnavailable:
+            result = {'ok': False, **counts, 'message': 'List service unavailable. Retry the sync later.'}
         except ValueError as error:
             result = {'ok': False, **counts, 'message': str(error)}
+        if unavailable:result['message']+=f'. Unavailable or unverified titles: {unavailable}'
         if excluded:result['message']+=f'. Excluded by an imported rule: {excluded}'
         if deferred:result['message']+=f'. Skipped without a verified TVDB ID: {deferred}'
         # A deleted/reassigned list must not receive a stale completion result.
