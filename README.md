@@ -31,6 +31,8 @@ Library organization protects reported alternate editions and multipart videos d
 
 ## Try the new settings
 
+Review rolling Seerr quotas before migration. The preview groups requests that expire together and shows upcoming changes in local time.
+
 Admins can test a sample release name against a reviewed quality preset before activation. Scores are computed locally without contacting an indexer.
 
 Guided setup defaults to automatic downloads for new approved requests after setup. You can opt out on the review screen. Existing settings and earlier saved requests are preserved.

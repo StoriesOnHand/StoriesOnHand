@@ -312,6 +312,8 @@ class MigrationWebTests(unittest.TestCase):
             preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
         quota=preview['accounts'][0]['videoPolicy']['quotas']['movie']
         self.assertEqual((quota['nextExpiry'],quota['expiringUnits']),(now+86400,2))
+        self.assertEqual(quota['laterExpirations'],[dict(at=now+3*86400,units=1)])
+        self.assertNotIn('expirations',quota)
         self.assertNotIn('expirations',quota)
         plan=preview['planId']
         with patch('storiesonhand_web.migration.threading.Thread'):
@@ -334,6 +336,19 @@ class MigrationWebTests(unittest.TestCase):
                                  (1,now+3*86400,1))
             with patch.object(rules.time,'time',return_value=now+3*86400):
                 self.assertNotIn('nextExpiry',rules.preview(policy)['quotas']['movie'])
+
+    def test_rolling_preview_groups_ties_limits_output_and_keeps_policy(self):
+        from storiesonhand_core import imported_video_policy as rules
+        entries=[[i,1] for i in range(10,0,-1)]+[[4,2]]
+        policy={'quotas':{'series':{'limit':15,'days':7,'expirations':entries}}}
+        with patch.object(rules.time,'time',return_value=2):
+            result=rules.preview(policy)['quotas']['series']
+        self.assertEqual(result['sourceUsed'],10)
+        self.assertEqual(result['nextExpiry'],3)
+        self.assertEqual(result['laterExpirations'][0],dict(at=4,units=3))
+        self.assertEqual(len(result['laterExpirations']),5)
+        self.assertEqual(result['moreExpirations'],2)
+        self.assertEqual(rules.source_usage(policy['quotas']['series'],0),12)
 
     def test_review_does_not_follow_a_changed_local_account_match(self):
         service=HistoryMigration(self.config,Catalog(self.config))

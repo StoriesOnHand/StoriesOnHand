@@ -581,7 +581,8 @@ def create_demo():
                      requests=8,watchlist=2,breakdown=dict(movies=5,series=3,other=0,uhd=2),
                      videoPolicy=dict(modes={kind:{'standard':'review','4k':'review'} for kind in ('movie','series')},
                                       quotas=dict(movie=dict(limit=4,days=7,sourceUsed=3,expiringUnits=2,
-                                                             nextExpiry=int(time.time())+86400),
+                                                             nextExpiry=int(time.time())+86400,
+                                                             laterExpirations=[dict(at=int(time.time())+259200,units=1)],moreExpirations=0),
                                                   series=dict(limit=0,days=0))))]))
 
     @app.get('/api/admin/naming')
