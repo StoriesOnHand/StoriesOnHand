@@ -69,6 +69,8 @@ Admins can preview embedded text captions before downloading an SRT. [Try a fict
 
 Under **Inspect tracks**, choose **Inspect audio for transcription** to list audio locally. Sending a clip to the configured speech provider may transfer audio outside your server and incur charges.
 
+In **Subtitles**, select **Translate an SRT excerpt** and **Load translation languages**. Paste up to 48 numbered cues (4,500 text characters total, 3,000 per cue). Choose both languages and confirm before sending text to LibreTranslate. Review the preview and download a separate SRT. Editing the selection clears permission and results. Timestamps stay local. Closing clears the excerpt.
+
 For Blu-ray PGS captions, **Inspect tracks** offers local OCR for up to five minutes at a time. Choose an installed recognition language and check the sample before downloading.
 
 Subtitle scans ignore embedded tracks flagged as commentary and reuse stream metadata for consecutive checks of the same video within one scan.

@@ -2,6 +2,7 @@ import {lazy,Suspense,useState} from 'react';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
 
+const TranslateCaptions=lazy(()=>import('./TranslateCaptions'));
 const SpeechClip=lazy(()=>import('./SpeechClip'));
 
 export function TrackMode({value,update}:{value:Row;update:(next:Row)=>void}){
@@ -43,6 +44,7 @@ function ImageCaptions({track,convert,clear}:{track:Row;convert:(options:Row)=>v
 }
 
 export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
+ const [translate,toggleTranslation]=useState(false);
  const [videos,list]=useState<Row[]>([]),[files,sidecars]=useState<Row[]>([]),[tracks,show]=useState<Row[]>([]);
  const [current,pick]=useState(''),[status,say]=useState(''),[busy,wait]=useState(false);
  const [sample,preview]=useState<{index:number;text:string;export?:Row}>();
@@ -94,6 +96,8 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
    <a className="underline" href="/settings?tab=system&panel=subtitles">Review subtitle queue</a>
   </div>
   <button className="text-primary" onClick={loadPolicy}>Subtitle preferences for this title</button>
+  <div><button className="text-primary" aria-expanded={translate} onClick={()=>toggleTranslation(!translate)}>{translate?'Close translation':'Translate an SRT excerpt'}</button>
+  {translate&&<Suspense fallback={null}><TranslateCaptions key={id} csrf={csrf} save={saveSrt}/></Suspense>}</div>
   {policy&&<div className="space-y-3">
    <p>{policy.overridden?'Custom settings for this title':'Using library and server settings'}</p>
    <TrackMode value={policy} update={configure}/>

@@ -241,6 +241,8 @@ On a title page in Pro, choose **Find subtitles**, then **Inspect tracks**. Sele
 
 Under **Inspect tracks**, choose **Inspect audio for transcription** to list audio locally. Sending a clip to the configured speech provider may transfer audio outside your server and incur charges. Choose an audio track, a start time in seconds and a length of 1 to 120 seconds. Leave the language blank for detection or enter a two-letter code. Check the permission box and select **Send clip and transcribe**. Changing any field clears permission and the preview. Review the transcript and download the separate SRT. The demo uses fictional dialogue.
 
+In **Subtitles**, select **Translate an SRT excerpt** and **Load translation languages**. Paste up to 48 numbered cues (4,500 text characters total, 3,000 per cue). Choose both languages and confirm before sending text to LibreTranslate. Review the preview and download a separate SRT. Editing the selection clears permission and results. Timestamps stay local. Closing clears the excerpt.
+
 For Blu-ray PGS tracks, expand **Read image captions (OCR)**. Enter the start time in seconds and a duration of 1 to 300 seconds. Choose the installed language matching the caption text. The standard image includes English. Choose **Convert section to SRT**, check the sample and download the separate file. Changing the window clears the result. Timestamps follow the video. Complex layouts may require another tool. The app does not replace the video or install the converted file.
 
 A subtitle stream marked as commentary does not satisfy an embedded subtitle request. The scan checks the language, forced flag and hearing preference. Consecutive checks can share one video probe. Rescan the title to refresh stream metadata.

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.71",
+      "title": "Translate short SRT excerpts",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Choose languages from LibreTranslate, confirm before sending text and preview the timed result.",
+        "The editor loads on demand. The demo uses fictional captions and sends nothing to a translator."
+      ]
+    },
+    {
       "version": "0.9.70",
       "title": "Preview speech captions for a short clip",
       "date": "2026-12-31",

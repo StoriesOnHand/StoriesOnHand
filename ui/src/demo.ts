@@ -51,6 +51,7 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='admin/subtitles/translation')return {cues:['El faro sigue encendido.']};
     if(/^admin\/catalog\/\d+\/subtitles\/speech$/.test(path)&&body.video==='demo-video'){
       if(body.track===0)return {content:'Fictional transcript · The lighthouse is still on.'};
       return {demo:true,connection:'fictional',tracks:[{index:0,language:'eng'}]};
