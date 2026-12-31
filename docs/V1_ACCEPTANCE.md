@@ -18,6 +18,8 @@ and playback sync. Scope version-specific, plug-in and subscription-dependent
 upstream workflows in the acceptance inventory rather than claiming support
 for an unavailable provider or undocumented API.
 
+Bulk move regression tests cover identical destination conflicts before copying and after publishing, including preservation of unrelated staging files.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

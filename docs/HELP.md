@@ -44,6 +44,10 @@ Household limits filter what a member sees in Stories on Hand. Sending limits to
 
 Refresh library matching after adding or moving episodes. My Library rebuilds the episode list when the inventory refreshes. Each page checks for a nonempty video under an approved folder. Check your folder mappings if an episode still appears missing.
 
+## Destination changed during a move
+
+Review both folders before retrying. A replacement file stops the move even when its contents match. Recovery leaves uncertain copies and staging files for review. Resolve the conflict and create a fresh preview.
+
 ## Playback prevents a move or rename
 
 Stop playback, including paused sessions, and retry the preview. Check that every reported Plex part and every Emby or Jellyfin edition maps to a local library file. If Plex reports more sessions than it returns, reconnect to the server and retry when the full list is available.

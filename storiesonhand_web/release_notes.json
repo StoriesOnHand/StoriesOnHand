@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.78",
+      "title": "Safer folder move recovery",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "A replacement file stops a move even if its contents match.",
+        "Restart recovery preserves unrelated destination files."
+      ]
+    },
+    {
       "version": "0.9.77",
       "title": "Review tag matches before importing a Seerr blocklist",
       "date": "2026-12-31",

@@ -313,6 +313,7 @@ class BulkMoves:
                 if isinstance(error, (ServiceError, ValueError)):
                     raise
                 raise ServiceError('The move stopped and original files were restored where they could be verified.') from None
+        self._clear_temps(db, plan_id)
         if self.engine is not None and getattr(self.engine, 'inventory', None) is not None and hasattr(self.engine.inventory, 'reload'):
             self.engine.inventory.reload()
         plan = self._plan(db, plan_id)
@@ -524,8 +525,15 @@ class BulkMoves:
             if digest(dest) != row['sha256'] or digest(source) != row['sha256']:
                 raise ServiceError('The copied file did not pass a read-back comparison.')
             self._mark(db, plan['id'], row['ordinal'], 'verify', 'ok', 'verified')
-            if temp.exists() and temp.samefile(dest) and not temp.samefile(source):
-                temp.unlink()
+            # Keep the staging link until commit as evidence of which inode we published.
+
+    @staticmethod
+    def _published(temp, dest):
+        try:
+            return (not temp.is_symlink() and not dest.is_symlink()
+                    and temp.is_file() and temp.samefile(dest))
+        except OSError:
+            return False
 
     def _unlink_sources(self, db, plan):
         library = self.setup.root
@@ -537,16 +545,20 @@ class BulkMoves:
                 raise ServiceError('The move plan is incomplete. Original files were kept.')
             source, dest, _temp = self._locations(plan, row)
             self._expect(source, row)
+            if not self._published(_temp, dest):
+                raise ServiceError('The destination changed during the move. Review both folders.')
             if digest(source) != row['sha256'] or digest(dest) != row['sha256']:
                 raise ServiceError('A file changed during playback verification. Original filenames were kept.')
-            located.append((row, source, dest))
-        for row, source, dest in located:
+            located.append((row, source, dest, _temp))
+        for row, source, dest, temp in located:
             if self.engine is not None and getattr(self.engine, 'stop', None) is not None and self.engine.stop.is_set():
                 raise ServiceError('The server is shutting down. Original files were kept.')
             self._expect(source, row)
             if digest(dest) != row['sha256']:
                 raise ServiceError('A destination file changed after verification.')
             self._mark(db, plan['id'], row['ordinal'], 'unlink', 'started', 'verified')
+            if not self._published(temp, dest):
+                raise ServiceError('The destination changed during the move. Review both folders.')
             os.unlink(source)
             self._mark(db, plan['id'], row['ordinal'], 'unlink', 'ok', 'done')
             try:
@@ -565,18 +577,18 @@ class BulkMoves:
             source_ok = self._matches(source, row)
             dest_ok = self._matches(dest, row)
             temp_ok = self._matches(temp, row)
-            reserved = temp.name == temp_name(plan_id, row['ordinal'])
+            reserved = (temp.name == temp_name(plan_id, row['ordinal'])
+                        and row['file_state'] in ('copied', 'linked', 'verified', 'done'))
+            published = reserved and temp_ok and dest_ok and self._published(temp, dest)
             try:
                 if source_ok:
-                    if dest_ok and not source.samefile(dest):
+                    if published and not source.samefile(dest):
                         dest.unlink()
-                    if reserved and temp.exists() and not (source.exists() and temp.samefile(source)):
-                        if not (dest.exists() and dest_ok and temp.samefile(dest)):
-                            temp.unlink()
+                        temp.unlink()
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'ok', 'planned')
                     restored += 1
                 elif not source.exists() and dest_ok:
-                    if reserved and temp.exists():
+                    if published:
                         temp.unlink()
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'ok', 'done')
                     kept += 1
@@ -597,7 +609,7 @@ class BulkMoves:
         plan = self._plan(db, plan_id)
         for row in self._file_rows(db, plan_id):
             _source, dest, temp = self._locations(plan, row)
-            if temp.exists() and self._matches(temp, row) and self._matches(dest, row):
+            if self._published(temp, dest) and self._matches(dest, row):
                 try:
                     temp.unlink()
                 except OSError:
