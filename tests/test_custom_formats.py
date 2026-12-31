@@ -58,6 +58,8 @@ class CustomFormatTests(unittest.TestCase):
         self.data['formats']=[self.custom([rule('x264')],-10000)]
         result=assess(self.release,dict(self.item,_quality=self.data),{})
         self.assertFalse(result['eligible']);self.assertEqual(result['customFormatScore'],-10000)
+        self.assertEqual(result['minFormatScore'],self.data['profile'].get('minFormatScore',0))
+        self.assertEqual(sum(f['score'] for f in result['customFormats']),-10000)
 
     def test_positive_score_does_not_bypass_title_year_or_file_limit(self):
         self.data['formats']=[self.custom([rule('WEB')],10000)]

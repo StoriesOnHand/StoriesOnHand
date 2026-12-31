@@ -178,6 +178,16 @@ class ArrMigrationTests(unittest.TestCase):
                 self.assertEqual(Profiles(self.db).defaults(),baseline)
                 self.assertIsNone(self.db.execute('SELECT 1 FROM quality_profile WHERE id=?',(stored['id'],)).fetchone())
 
+    def test_invalid_condition_reports_position_without_exposing_expression(self):
+        profile,formats=self.profile_records()
+        formats[0]['specifications'].append(dict(implementation='ReleaseTitleSpecification',negate=False,
+            required=False,fields=[dict(name='value',value='(?fictional-private-pattern')]))
+        result=self.plan(({},[profile],[],formats))['qualityProfiles'][0]
+        self.assertFalse(result['ready'])
+        self.assertIn('Condition 2',result['issues'][0])
+        self.assertIn('pattern',result['issues'][0])
+        self.assertNotIn('fictional-private-pattern',str(result))
+
     def test_missing_rule_imports_as_draft_and_undo_keeps_in_use_or_edited_profiles(self):
         raw,formats=self.profile_records()
         baseline=Profiles(self.db).defaults()

@@ -187,5 +187,6 @@ def evaluate(definition, release, item, *, seconds=.08):
         if all(any(value for _,value in matches) and all(value for rule,value in matches if rule['required']) for matches in groups.values()):
             score+=item_format['score'];matched.append({'name':item_format['name'],'score':item_format['score']})
     return {'quality':quality['name'],'qualityRank':rank,'qualityGroup':group,'customFormatScore':score,
-            'customFormats':matched,'meetsMinimum':score>=profile.get('minFormatScore',0),
+            'customFormats':matched,'minFormatScore':profile.get('minFormatScore',0),
+            'meetsMinimum':score>=profile.get('minFormatScore',0),
             'maximumSizeGB':definition['maxSizeGB']}

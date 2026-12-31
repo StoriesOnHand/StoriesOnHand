@@ -256,7 +256,10 @@ def create_demo():
             return {'id':number,'title':title+' · '+label,'protocol':protocol,'provider':'Demo source',
                     'size':2_800_000_000,'seeders':8,'decision':{'status':decision,'basis':basis},
                     'assessment':{'eligible':not why,'identityMatches':True,'selectable':decision!='unavailable',
-                                  'resolution':resolution,'reasons':list(why)}}
+                                  'resolution':resolution,'reasons':list(why),'minFormatScore':0,
+                                  'customFormatScore':75 if number==1 else 0,
+                                  'customFormats':[dict(name='Preferred source',score=100),
+                                                   dict(name='Large file',score=-25)] if number==1 else []}}
         items=[sample(1,'1080p Blu-ray','usenet',1080,'first'),
                sample(2,'1080p WEB','torrent',1080,'alternative',basis='protocol'),
                sample(3,'2160p WEB','usenet',2160,'manual',('Outside this HD profile',)),

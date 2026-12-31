@@ -58,7 +58,11 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/catalog/101/seasons').json['items'][0]['available'],[1,2,3])
         partial=next(r for r in self.client.get('/api/requests').json['items'] if r['state']=='partial')
         self.assertEqual((partial['ready'],partial['total']),(3,30))
-        self.assertEqual(self.client.get('/api/requests/13/releases').status_code,200)
+        response=self.client.get('/api/requests/13/releases')
+        self.assertEqual(response.status_code,200)
+        assessment=response.json['items'][0]['assessment']
+        self.assertEqual(sum(f['score'] for f in assessment['customFormats']),assessment['customFormatScore'])
+        self.assertEqual(assessment['minFormatScore'],0)
         self.assertEqual(len(self.client.get('/api/requests?status=downloading').json['items']),1)
         for route in ('video-system','video-indexers','provider-catalog','library/recycle-bin','removal-default'):
             self.assertTrue(self.client.get('/api/admin/'+route).json['readOnly'])

@@ -62,7 +62,7 @@ Administrators can review candidates before starting a download.
 
 1. Open **Requests** and choose **Choose release** on the request.
 2. Select the movie or the exact episode. **Search now** refreshes results without starting a download.
-3. Compare the release name, quality, size and source. Clear any text filter if the list looks empty.
+3. Compare the release name, quality, size and source. Expand **Format score** for scored results to see which rules added or subtracted points. Older searches may omit the minimum until you refresh. Clear any text filter if the list looks empty.
 4. Select **Force download** and confirm only the release you want.
 
 Force download skips the retry cooldown once. Release dates, permissions and duplicate checks still apply. An active or completed job cannot be forced again. If no candidates appear, check [indexers](#indexers) and [quality profiles](#quality-profiles-hd-and-4k).
@@ -180,6 +180,10 @@ The catalog and your configured indexers are different lists. A provider listed 
 In **Library folders**, add the path as seen inside the container. Choose the correct media type. Keep completed downloads separate from the permanent library.
 
 For example, a host folder mounted at `/library` might contain `/library/Movies` and `/library/TV`. Verify the suggested destination on a new administrator request. If it is wrong, check the folder type and default before confirming.
+
+## Custom format compatibility
+
+Sonarr and Radarr imports support release title, group, edition, resolution, source, size, language and single indexer flag conditions. Release type applies to Sonarr and quality modifier to Radarr. Unknown conditions, extra fields, invalid expressions and unsupported values keep a scored profile in draft. Check the condition number in migration review against the source format. Zero-point formats do not affect scoring. A high score cannot override missing episode identity or release dates.
 
 ## Quality profiles, HD and 4K
 
