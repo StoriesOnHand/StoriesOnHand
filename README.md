@@ -126,6 +126,8 @@ Import lists count each movie or show once per sync and report unverified matche
 
 Plex watchlist sync reports unverified titles and continues with verified entries.
 
+Verified multi-season packs can include a single episode at a season boundary.
+
 ## Quick start
 
 > [!IMPORTANT]

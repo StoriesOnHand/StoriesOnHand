@@ -1,5 +1,6 @@
 """Exact scoped season/absolute packs; filenames never invent episode mappings."""
 import re
+from .episode_identity import RANGE as _RANGE
 
 
 def episodes(unit):
@@ -48,16 +49,29 @@ def mapped_range(span,pairs):
     return rows
 
 
+_PACK_PART = re.compile(
+    _RANGE.pattern + r'|(?<![a-z0-9])(?:s(\d{1,3})e(\d{1,4})|(\d{1,3})x(\d{2,4}))(?![a-z0-9])'
+)
+
+
 def explicit_season_ranges(title):
     """Recognize a bounded list of complete, distinct season ranges on a release."""
-    from .episode_identity import RANGE, combined
-    parts=list(RANGE.finditer(title))
+    from .episode_identity import combined, clear_range_context
+    # Match ranges before singletons so a malformed range cannot be shortened
+    # into a valid pair. Only explicit separators can join different seasons.
+    parts=list(_PACK_PART.finditer(title))
     if not 2<=len(parts)<=5:return ()
     spans=[]
     for i,part in enumerate(parts):
         if i and not re.fullmatch(r'[ ._]*[+&,][ ._]*',title[parts[i-1].end():part.start()]):
             return ()
-        span=combined(part.group())
+        if part['season'] or part['x_season']:
+            span=combined(part.group())
+        else:
+            s,n,x,y=part.groups()[-4:]
+            number=int(n or y)
+            if number<1:return ()
+            span=(int(s or x),number,number)
         if not span or span[0]<1 or (i and span[0]<=spans[-1][0]):return ()
         spans.append(span)
     if sum(last-first+1 for _,first,last in spans)>300:return ()
@@ -65,7 +79,7 @@ def explicit_season_ranges(title):
     rest=title[:parts[0].start()]+' '+title[parts[-1].end():]
     if re.search(r'(?i)\b(?:all seasons|complete series)\b|(?<!\d)\d{1,4}\s*[-~]\s*\d{1,4}(?![\dp])',rest):
         return ()
-    if not combined(title[:parts[0].end()]+title[parts[-1].end():]):return ()
+    if not clear_range_context(title,parts[0].start(),parts[-1].end()):return ()
     return tuple(spans)
 
 
@@ -80,9 +94,11 @@ def search_range(unit):
     for season,episode in sorted(pairs):
         groups.setdefault(season,[]).append(episode)
     if 2<=len(groups)<=5:
-        if any(s<1 or len(nums)<2 or nums[-1]-nums[0]+1!=len(nums) for s,nums in groups.items()):
+        if any(not 1<=s<=999 or not 1<=nums[0]<=nums[-1]<=9999 or nums[-1]-nums[0]+1!=len(nums) for s,nums in groups.items()):
             return ''
-        return ' '+' + '.join(f'S{s:02}E{nums[0]:02}-E{nums[-1]:02}' for s,nums in groups.items())
+        return ' '+' + '.join(
+            f'S{s:02}E{nums[0]:02}' + (f'-E{nums[-1]:02}' if len(nums)>1 else '')
+            for s,nums in groups.items())
     first,last=min(pairs),max(pairs)
     if first[0]!=last[0] or last[1]-first[1]+1!=len(rows):return ''
     return f' S{first[0]:02}E{first[1]:02}-E{last[1]:02}'
@@ -178,6 +194,8 @@ def reconcile(files,unit):
     for file in files:
         if _ADDED_SPECIALS.search(file.stem):
             raise ValueError('Regular season packs cannot include added specials.')
+        if explicit_season_ranges(file.stem):
+            raise ValueError('A multi-season release needs separately identifiable files.')
         span=combined(file.stem)
         if span:
             matching=mapped_range(span,by_pair)
