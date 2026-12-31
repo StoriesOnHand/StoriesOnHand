@@ -85,3 +85,48 @@ class MissingTransferTests(unittest.TestCase):
         self.assertEqual(self.post().status_code,400)
         self.assertTrue(self.row()['detached'])
         self.assertEqual(self.row()['state'],'blocked')
+
+    def test_shared_torrent_after_restart_is_read_only_and_bound_to_release(self):
+        import json
+        from unittest.mock import MagicMock
+        from storiesonhand_web.engine import Engine
+        original='ab'*20
+        identity='qbittorrent-shared:'+original
+        with self.db:
+            for table in ('acquisition_job','acquisition_client_observation'):
+                self.db.execute(f"UPDATE {table} SET client_id=? WHERE client_id='sabnzbd:owned'",(identity,))
+        def select_hash(value):
+            with self.db:
+                self.db.execute('UPDATE acquisition_release SET payload=? WHERE id=?',
+                    (json.dumps(dict(protocol='torrent',infoHash=value)),self.release))
+        select_hash(original)
+        history=self.admin.get('/api/admin/activity/history',base_url='https://gather.test')
+        self.assertEqual(history.json['items'][0]['missingRelease'],self.release)
+        self.assertNotIn(original,history.text)
+        restarted=Engine(self.engine.config,None)
+        session=MagicMock()
+        response=session.get.return_value
+        response.status_code=200
+        qb=self.enterContext(patch.object(restarted.services,'qb',return_value=(session,'https://fixture.invalid')))
+        submit=self.enterContext(patch.object(restarted.services,'submit'))
+        def reconnect():
+            restarted.reconnect_missing(self.job,self.release,1)
+        for invalid in (None,original[:10],'cd'*20):
+            select_hash(invalid)
+            with self.assertRaises(ValueError):reconnect()
+        qb.assert_not_called()
+        select_hash(original.upper())
+        row=dict(hash=original,category='personal',tags='',state='downloading',progress=0.54)
+        for rows in ([],[row,row],[dict(row,hash='cd'*20)],[dict(row,state='missingFiles')]):
+            response.json.return_value=rows
+            with self.assertRaises((ValueError,ServiceError)):reconnect()
+            self.assertEqual(self.row()['state'],'blocked')
+        response.json.return_value=[row]
+        reconnect()
+        self.assertEqual(self.row()['client_id'],identity)
+        self.assertEqual(self.row()['state'],'downloading')
+        with self.assertRaises(ValueError):reconnect()
+        for call in session.get.call_args_list:
+            self.assertEqual(call.kwargs['params'],{'hashes':original})
+        session.post.assert_not_called()
+        submit.assert_not_called()

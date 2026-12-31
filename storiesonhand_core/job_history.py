@@ -50,7 +50,7 @@ def install(db):
 def missing_transfer(row):
     from .client_observation import MISSING
     return (not row['detached'] and row['state']=='blocked' and row['message']==MISSING
-            and bool(row['selected_release']) and (row['client_id'] or '').startswith(('sabnzbd:', 'qbittorrent:')))
+            and bool(row['selected_release']) and (row['client_id'] or '').startswith(('sabnzbd:', 'qbittorrent:', 'qbittorrent-shared:')))
 
 
 def history(db, args):

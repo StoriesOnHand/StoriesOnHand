@@ -1068,7 +1068,7 @@ class Engine:
                                    (job_id,release_id)).fetchone()
                 receipt=db.execute('''SELECT first_seen FROM acquisition_client_observation
                     WHERE job_id=? AND client_id=? AND kind='missing' ''',(job_id,row['client_id'])).fetchone()
-                if not release or not receipt or db.execute('SELECT 1 FROM acquisition_job WHERE id<>? AND client_id=?',
+                if not release or not receipt or db.execute('SELECT 1 FROM acquisition_job WHERE id<>? AND client_id=? COLLATE NOCASE',
                                                            (job_id,row['client_id'])).fetchone():
                     raise ValueError('The original transfer could not be verified.')
                 if db.execute('SELECT 1 FROM release_selection WHERE job_id=?',(job_id,)).fetchone():
@@ -1081,9 +1081,18 @@ class Engine:
             release=json.loads(before[1])
             if release.get('protocol') not in ('torrent','usenet'):
                 raise ValueError('This transfer needs manual review.')
-            found=self.services.recover_submission(release,f'{job_id}-{release_id}')
-            if not found or found!=job['client_id']:
-                raise ValueError('No exact match in the client. Tracking stays blocked.')
+            if job['client_id'].startswith('qbittorrent-shared:'):
+                # Shared transfers have no owned tag. Bind the stored receipt to
+                # the release before progress checks the client's unique row.
+                expected=release.get('infoHash')
+                if (release['protocol']!='torrent' or not isinstance(expected,str)
+                        or not re.fullmatch(r'(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})',expected)
+                        or job['client_id'].lower()!='qbittorrent-shared:'+expected.lower()):
+                    raise ValueError('The original shared torrent could not be verified.')
+            else:
+                found=self.services.recover_submission(release,f'{job_id}-{release_id}')
+                if not found or found!=job['client_id']:
+                    raise ValueError('No exact match in the client. Tracking stays blocked.')
             progress=self.download_progress(db,job)
             if progress.get('state') not in ('downloading','importing'):
                 raise ValueError('The client could not confirm a usable transfer. Check its queue and history.')

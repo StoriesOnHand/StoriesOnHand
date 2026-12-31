@@ -51,7 +51,7 @@ without copying another application's implementation.
   against a live provider remains outside this check.
 - Isolated qBittorrent 5.2.4 confirmed managed and shared completion, incorrect
   identity refusal and the import hold using a pre-existing fictional file
-  with networking disabled. Real seeding duration and client recovery still
+  with networking disabled. Real seeding duration and end-to-end client recovery still
   need separate checks.
 
 - Keep official certification, country, provider advisories, local age review
@@ -84,6 +84,10 @@ per-title local age and category rules are not synchronized by these handoffs.
 - Preview imports, folder rules and deletions. Keep recommendation history,
   preserve seeding, support a configurable recycle window and recover safely
   after restarts. Surface per-transfer progress, ETA and useful error references.
+
+## Shared torrent restart recovery
+
+Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The combined admin workflow against a restarted client still needs an end-to-end check.
 
 ## Episode inventory benchmark
 

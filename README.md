@@ -57,6 +57,8 @@ Automatic subtitle scans check recent imports first, then matched library titles
 
 **Release rules** shows the last check and result for each monitored indexer feed.
 
+After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.
+
 **Job history** in Pro can reconnect a missing transfer when the client confirms the original release and download ID. It never submits a second download. It shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).
 
 Choose a section in **Settings** or search for a task by name. **General** keeps personal preferences together. **System** groups administrator tools under downloads, library and server maintenance.
