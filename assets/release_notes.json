@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.73",
+      "title": "Faster availability checks for multi-episode files",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Episodes sharing a configured path or identical import record now reuse file checks within one title lookup.",
+        "The next lookup checks disk again. Existing and imported library locations keep separate access rules."
+      ]
+    },
+    {
       "version": "0.9.72",
       "title": "Stricter checks for household viewing limits",
       "date": "2026-12-31",

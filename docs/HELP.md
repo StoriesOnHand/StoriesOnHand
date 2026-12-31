@@ -255,6 +255,8 @@ Check the player’s subtitle menu first. For external subtitle files, verify th
 
 ## Episode numbering
 
+If several episodes share one file, losing that file can change the whole season to partially available. Restore access to the file and reload the title to recheck the affected episodes.
+
 In Pro, open a show and choose **Review episode order → Number several episodes**. Select a consecutive range on the current page. For example, to match episodes 50–55 with season 2 episodes 1–6, enter season 2 and start at 1. For anime numbered across seasons, choose continuous numbers instead. Verify names and air dates against the release.
 
 **Fill for review** changes the form only. **Save this page** applies the reviewed mappings. Alternate season numbering affects the entire show. Episodes without release mappings can no longer match by season and episode while this mode is active. Canonical library filenames stay unchanged. Repeat on the next page if needed.

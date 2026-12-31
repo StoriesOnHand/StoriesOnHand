@@ -64,6 +64,31 @@ class InventoryTests(unittest.TestCase):
     self.assertEqual(status.get(item,12)['availability'],'missing')
     self.assertEqual(probe.call_count,2)
 
+ def test_shared_episode_checks_are_scoped_by_root_manifest_and_lookup(self):
+  from storiesonhand_web.availability import Availability,video_file
+  existing=self.root/'existing'
+  existing.mkdir()
+  self.config['engine']['existing_root']=str(existing)
+  name='fixture.mkv'
+  sample=self.library/name
+  sample.write_bytes(b'fictional')
+  self.config['existing_inventory']={'tmdb:tv:1:s01e01':[name],'tmdb:tv:1:s01e02':[name]}
+  item=dict(kind='tv',ref='tmdb:tv:1')
+  with closing(self.inventory.connection()) as db:
+   db.execute('CREATE TABLE request(catalog_id INTEGER)')
+   status=Availability(self.config,db)
+   manifest=json.dumps(dict(root='library',files=[name]))
+   status.native[1]=[('s02e01','available',manifest),('s02e02','available',manifest),
+                     ('s03e01','available',json.dumps(dict(existing=True,files=[name]))),
+                     ('s04e01','monitoring',manifest)]
+   with patch('storiesonhand_web.availability.video_file',wraps=video_file) as probe:
+    self.assertEqual(status.video_units(item,1),{'s02e01','s02e02'})
+    self.assertEqual(probe.call_count,3)
+    sample.write_bytes(b'')
+    (existing/name).write_bytes(b'fictional')
+    self.assertEqual(status.video_units(item,1),{'s01e01','s01e02','s03e01'})
+    self.assertEqual(probe.call_count,6)
+
  def test_path_mapping_requires_a_real_file_inside_approved_mount(self):
   path=self.library/'video/film.mkv';path.write_bytes(b'fixture')
   self.assertEqual(self.inventory.local_path('jellyfin','/media/film.mkv'),str(path))

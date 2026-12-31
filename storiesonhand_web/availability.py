@@ -101,6 +101,13 @@ class Availability:
   units=self.live_episodes.get(ref,set()) | self.config_episodes.get(ref,set())
   # Several episode IDs can refer to a single file. Discard the memo
   # before leaving this title so another lookup always checks disk again.
+  # Configured paths only allow the existing root. Do not reuse the
+  # broader live-server checks, even when the relative names match.
+  configured={}
+  def existing_present(value):
+   if not isinstance(value,str):return False
+   if value not in configured:configured[value]=video_file(existing,value)
+   return configured[value]
   checked={}
   def present(value):
    if not isinstance(value,str):return False
@@ -108,13 +115,17 @@ class Availability:
    return checked[value]
   for key in ('title',*units):
    name=ref if key=='title' else ref+':'+key
-   if any(video_file(existing,path) for path in self.config.get('existing_inventory',{}).get(name,())):
+   if any(existing_present(path) for path in self.config.get('existing_inventory',{}).get(name,())):
     keys.add(key);continue
    if self.live:
     paths=self.live.matches(item) if key=='title' else (p for row in self.live_index.get(name,()) for p in row.get('paths',()))
     if any(present(p) for p in paths):keys.add(key)
+  imports={}
   for key,state,encoded in self.native.get(identity,()):
-   if state=='available' and self.video_import_present(encoded):keys.add(key)
+   if state!='available' or key in keys or not isinstance(encoded,(str,bytes)):continue
+   # Identical manifests include the root selection as well as the paths.
+   if encoded not in imports:imports[encoded]=self.video_import_present(encoded)
+   if imports[encoded]:keys.add(key)
   return keys
 
  def get(self,item,identity):

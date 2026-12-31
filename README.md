@@ -57,7 +57,7 @@ Automatic subtitle scans check recent imports first, then matched library titles
 
 **Release rules** shows the last check and result for each monitored indexer feed.
 
-In **Household**, admins can review linked Jellyfin permissions without changing the account. Unexpected permission changes after a Jellyfin or Emby catalog update prevent confirmation. Playback enforcement remains unverified. My Library checks multi-episode files once per title lookup.
+In **Household**, admins can review linked Jellyfin permissions without changing the account. Unexpected permission changes after a Jellyfin or Emby catalog update prevent confirmation. Playback enforcement remains unverified. My Library reuses checks for shared episode paths and identical import records within one title lookup. See the [repeatable benchmark](docs/V1_ACCEPTANCE.md#shared-import-benchmark).
 
 SABnzbd tracking checks the original name and category before reporting progress. Failed status reads preserve the previous progress.
 

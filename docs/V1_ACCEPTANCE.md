@@ -115,6 +115,10 @@ The admin review tests in `tests/test_activity.py` cover absent, present, contra
 
 Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The published 0.9.60 admin endpoint also reconnected an isolated shared transfer after a real client restart. Invalid CSRF, member access and a second reconnect were refused. The tag stayed unchanged and one file remained.
 
+## Shared import benchmark
+
+Run `PYTHONPATH=. python -B tests/check_shared_imports.py` with server dependencies. The fixture measures 15 lookups for 200 episodes sharing ten files across configured paths and completed imports. It then empties one file of each kind and verifies 160 units remain. Local timing excludes database setup, inventory refresh, remote storage and rendering.
+
 ## Episode inventory benchmark
 
 Run `PYTHONPATH=. python -B tests/check_episode_pages.py` from the app root with the server dependencies installed. This measures seven first-page loads using 5,000 shows, 50,000 episode mappings and nonempty fictional files reused across pages. Set SOH_FIXTURE_SPAN to 1, 2 or 10 for separate episodes, pairs or a single file per season (default). It checks availability for each of the first 48 shows. The benchmark excludes inventory creation and does not represent remote disk latency.
