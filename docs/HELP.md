@@ -22,6 +22,8 @@ In the Seerr import preview, expand **Review request limits** for a matched memb
 
 ## Viewing limits and Jellyfin
 
+In **Settings → Household**, select an active, linked member and choose **Check Jellyfin access**. This reads library scope, playback, downloads and Live TV permissions without playing media or saving changes. Unknown means the server did not supply a usable answer. All libraries includes future libraries. Review [Jellyfin user permissions](https://jellyfin.org/docs/general/server/users/adding-managing-users/) and restrict access to approved libraries. Check again after changes.
+
 Household limits filter what a member sees in Stories on Hand. Sending limits to Jellyfin updates catalog settings. A successful confirmation only verifies the saved settings. **Playback remains unverified.** Keep restricted viewers away from libraries containing unsuitable material. For sensitive collections, use a separate server that only has access to approved files until playback isolation has been independently verified. Review existing device sessions and offline copies separately.
 
 ## Missing episodes in My Library

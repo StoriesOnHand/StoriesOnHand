@@ -172,7 +172,7 @@ def conservative_score(policy,ratings):
     return min(ceilings)
 
 
-def linked_policy(server,db,identity,policy):
+def linked_account(server,db,identity):
     accounts=db.execute('SELECT remote_id FROM media_identity WHERE user_id=? AND provider=? AND server_id=?',
                         (identity,server.provider,server.identity)).fetchall()
     if len(accounts)!=1:
@@ -188,6 +188,36 @@ def linked_policy(server,db,identity,policy):
             raise ServiceError('The server did not verify the linked account.')
         if current.get('IsAdministrator') is not False or current.get('IsDisabled') is not False:
             raise ValueError('Administrator or disabled accounts cannot receive restrictions.')
+        return current
+    return path,read
+
+
+def jellyfin_access(server,db,identity):
+    # This review never applies a policy or tests playback. Expose only scope.
+    if server.provider!='jellyfin':
+        raise ValueError('Choose a linked Jellyfin account.')
+    _,read=linked_account(server,db,identity)
+    current=read()
+    def flag(key):
+        value=current.get(key)
+        return value if type(value) is bool else None
+    folders=current.get('EnabledFolders')
+    scope='unknown'
+    if flag('EnableAllFolders') is True:
+        scope='all'
+    elif (flag('EnableAllFolders') is False and isinstance(folders,list)
+          and all(isinstance(item,str) and item.strip() for item in folders)):
+        scope='selected' if folders else 'none'
+    return dict(playbackVerified=False,libraryAccess=scope,
+                mediaPlayback=flag('EnableMediaPlayback'),liveTV=flag('EnableLiveTvAccess'),
+                downloads=flag('EnableContentDownloading'))
+
+
+def linked_policy(server,db,identity,policy):
+    path,read_account=linked_account(server,db,identity)
+    remote=path.rsplit('/',1)[-1]
+    def read():
+        current=read_account()
         has_allow_tags=current.get('IncludeTags') or current.get('AllowedTags') or (current.get('IsTagBlockingModeInclusive') and current.get('BlockedTags'))
         if has_allow_tags:
             raise ValueError('This account has a tag-based exception. Review its parental controls on the server first.')

@@ -85,13 +85,17 @@ per-title local age and category rules are not synchronized by these handoffs.
   preserve seeding, support a configurable recycle window and recover safely
   after restarts. Surface per-transfer progress, ETA and useful error references.
 
+## Jellyfin permission review
+
+The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. No flag can clear the independent playback release gate.
+
 ## Shared torrent restart recovery
 
 Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The combined admin workflow against a restarted client still needs an end-to-end check.
 
 ## Episode inventory benchmark
 
-Run `PYTHONPATH=. python -B tests/check_episode_pages.py` from the app root with the server dependencies installed. This measures seven first-page loads using 5,000 shows, 50,000 episode mappings and a single nonempty local test file. It checks availability for each of the first 48 shows. The benchmark excludes inventory creation and does not represent remote disk latency.
+Run `PYTHONPATH=. python -B tests/check_episode_pages.py` from the app root with the server dependencies installed. This measures seven first-page loads using 5,000 shows, 50,000 episode mappings and nonempty fictional files reused across pages. Set SOH_FIXTURE_SPAN to 1, 2 or 10 for separate episodes, pairs or a single file per season (default). It checks availability for each of the first 48 shows. The benchmark excludes inventory creation and does not represent remote disk latency.
 
 ## Library paging benchmark
 

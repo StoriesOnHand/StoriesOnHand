@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.61",
+      "title": "Review Jellyfin access and load multi-episode files faster",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Household admins can check a linked Jellyfin member’s library scope, playback, downloads and Live TV permissions without changing the account. Playback enforcement remains unverified.",
+        "My Library now checks a shared episode file once per title lookup and rechecks it the next time."
+      ]
+    },
+    {
       "version": "0.9.60",
       "title": "Reconnect shared torrents after a restart",
       "date": "2026-12-31",

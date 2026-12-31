@@ -75,6 +75,28 @@ function Household({data,user,act,busy,reload}:Props){
  <span className="providers">{i.accounts.map((a:Row,j:number)=><span key={j}>{['plex','jellyfin','emby'].includes(a.provider)&&<img src={'/assets/providers/'+a.provider+'.svg'} alt={a.provider}/>}</span>)}</span></span><ChevronRight size={16}/></button>})}</div>
  {current&&<Member key={current.id} {...{current,user,act,busy,reload}}/>}</article><Rules {...{data,user,act,busy,reload}}/></div>
 }
+function JellyfinReview({id}:{id:number}){
+ const [result,setResult]=useState<Row>();
+ const [status,setStatus]=useState('');
+ const label=(value:unknown)=>value===true?'On':value===false?'Off':'Unknown';
+ async function review(){
+  setResult(undefined);setStatus('Checking...');
+  try{
+   const report=await api('admin/users/'+id+'/jellyfin-access');
+   setResult(report);setStatus('');
+  }catch{setStatus('Could not verify access. Check the linked account and Jellyfin connection.')}
+ }
+ return <>
+  <button type="button" disabled={status==='Checking...'} onClick={review}>Check Jellyfin access</button>
+  <div role="status">{status}
+  {result&&<>
+   <p>{result.readOnly?'Demo account. ':''}Libraries: {({all:'All libraries',selected:'Selected libraries',none:'None'} as Record<string,string>)[result.libraryAccess]||'Unknown'}</p>
+   <p>Media playback: {label(result.mediaPlayback)} · Downloads: {label(result.downloads)} · Live TV: {label(result.liveTV)}</p>
+   <p>Playback remains unverified. In Jellyfin Dashboard → Users → Library access, give this member only libraries containing approved titles. Review downloads and Live TV separately.</p>
+  </>}</div>
+ </>;
+}
+
 function Member({current:c,user,act,busy,reload}:Omit<Props,'data'>&{current:Row}){
  const [access,set]=useState({isAdmin:!!c.is_admin,canRequest:!!c.can_request,disabled:!!c.disabled});
  const [policy,edit]=useState<Row>(c.contentPolicy);
@@ -89,6 +111,7 @@ function Member({current:c,user,act,busy,reload}:Omit<Props,'data'>&{current:Row
  {c.accounts.some((a:Row)=>a.provider==='jellyfin')&&<div role="alert" className="notice bad">
  <strong>Jellyfin playback needs separate protection</strong>
  <p>In a Jellyfin 12.4.0 test, hidden videos could still play. Keep restricted viewers away from mixed libraries until access is verified.</p>
+ {!protectedUser&&!c.disabled&&!c.is_admin&&<JellyfinReview key={c.id} id={c.id}/>}
  </div>}
  <p>These limits filter Stories on Hand. Check playback separately with the member’s account on each media server, including an unrated title.</p>
  <label>Age limit<input type="number" min="0" max="100" placeholder="No age limit" value={policy.age??''} onChange={e=>edit({...policy,age:e.target.value===''?null:Number(e.target.value)})}/></label>

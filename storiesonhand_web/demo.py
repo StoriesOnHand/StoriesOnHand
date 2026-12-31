@@ -597,6 +597,11 @@ def create_demo():
     @app.get('/api/admin/connections/configuration')
     def connections():return jsonify(items=[],message='No services are connected to this isolated demo.')
 
+    @app.get('/api/admin/users/2/jellyfin-access')
+    def demo_jellyfin_access():
+        return jsonify(playbackVerified=False,libraryAccess='all',mediaPlayback=True,
+                       liveTV=False,downloads=False,readOnly=True)
+
     @app.get('/api/admin/users/2/privileges')
     def demo_member_privileges():
         directory=privileges().get_json()

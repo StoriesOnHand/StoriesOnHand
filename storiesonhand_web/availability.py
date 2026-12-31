@@ -9,10 +9,16 @@ VIDEO_SUFFIXES = {'.mkv','.mp4','.m4v','.avi','.mov','.webm','.ts','.m2ts','.mpg
 
 
 def video_file(root, relative, *, alternate=None):
-    if not isinstance(relative,str) or not relative or '..' in Path(relative).parts:
+    if not isinstance(relative,str) or not relative:
+        return False
+    return _checked_path(root,Path(relative),alternate)
+
+
+def _checked_path(root, candidate, alternate=None):
+    if '..' in candidate.parts:
         return False
     try:
-        path = (root / relative).resolve(strict=True)
+        path = (candidate if candidate.is_absolute() else root / candidate).resolve(strict=True)
         if not path.is_relative_to(root) and (alternate is None or not path.is_relative_to(alternate)):
             return False
         if '.storiesonhand-recycle' in path.parts or path.suffix.lower() not in VIDEO_SUFFIXES:
@@ -25,9 +31,12 @@ def video_file(root, relative, *, alternate=None):
 
 def live_video_file(existing, library, value):
     # Absolute media-server paths resolve to the same file under either root.
-    if isinstance(value, str) and Path(value).is_absolute():
-        return video_file(existing, value, alternate=library)
-    return video_file(existing, value) or video_file(library, value)
+    if not isinstance(value,str) or not value:
+        return False
+    candidate=Path(value)
+    if candidate.is_absolute():
+        return _checked_path(existing,candidate,library)
+    return _checked_path(existing,candidate) or _checked_path(library,candidate)
 
 
 def video_import_present(config,encoded):
@@ -90,13 +99,20 @@ class Availability:
   existing,library=self.video_roots
   keys=set();ref=item['ref']
   units=self.live_episodes.get(ref,set()) | self.config_episodes.get(ref,set())
+  # Several episode IDs can refer to a single file. Discard the memo
+  # before leaving this title so another lookup always checks disk again.
+  checked={}
+  def present(value):
+   if not isinstance(value,str):return False
+   if value not in checked:checked[value]=live_video_file(existing,library,value)
+   return checked[value]
   for key in ('title',*units):
    name=ref if key=='title' else ref+':'+key
    if any(video_file(existing,path) for path in self.config.get('existing_inventory',{}).get(name,())):
     keys.add(key);continue
    if self.live:
     paths=self.live.matches(item) if key=='title' else (p for row in self.live_index.get(name,()) for p in row.get('paths',()))
-    if any(live_video_file(existing,library,p) for p in paths):keys.add(key)
+    if any(present(p) for p in paths):keys.add(key)
   for key,state,encoded in self.native.get(identity,()):
    if state=='available' and self.video_import_present(encoded):keys.add(key)
   return keys

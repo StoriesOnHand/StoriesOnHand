@@ -46,6 +46,24 @@ class InventoryTests(unittest.TestCase):
    self.inventory.reload()
    self.assertEqual(Availability(self.config,db,self.inventory).get(item,1)['availability'],'missing')
 
+ def test_multi_episode_path_is_checked_once_per_title_and_never_reused_later(self):
+  from storiesonhand_web.availability import Availability,live_video_file
+  item=dict(title='Paired',kind='tv',ref='tmdb:tv:12',seasonList=[dict(number=1,episodeCount=2)])
+  file=self.library/'video'/'paired.mkv'
+  file.write_bytes(b'fictional')
+  with closing(self.inventory.connection()) as db:
+   db.execute('CREATE TABLE request(catalog_id INTEGER)')
+   payload=dict(kind='tv',refs=['tmdb:tv:12:s01e01','tmdb:tv:12:s01e02'],paths=[str(file)])
+   with db:db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('fixture','paired',json.dumps(payload)))
+   self.inventory.reload()
+   status=Availability(self.config,db,self.inventory)
+   with patch('storiesonhand_web.availability.live_video_file',wraps=live_video_file) as probe:
+    self.assertEqual(status.get(item,12)['availability'],'available')
+    self.assertEqual(probe.call_count,1)
+    file.write_bytes(b'')
+    self.assertEqual(status.get(item,12)['availability'],'missing')
+    self.assertEqual(probe.call_count,2)
+
  def test_path_mapping_requires_a_real_file_inside_approved_mount(self):
   path=self.library/'video/film.mkv';path.write_bytes(b'fixture')
   self.assertEqual(self.inventory.local_path('jellyfin','/media/film.mkv'),str(path))
