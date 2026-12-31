@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.90",
+      "title": "More reliable indexer flag scoring",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Sonarr and Radarr imports keep unsupported scored flag rules in review with their original scores.",
+        "Missing flags can no longer earn a bonus for an absent tag. Explicit empty lists still count as no flags."
+      ]
+    },
+    {
       "version": "0.9.89",
       "title": "Consistent anime episode checks",
       "date": "2026-12-31",

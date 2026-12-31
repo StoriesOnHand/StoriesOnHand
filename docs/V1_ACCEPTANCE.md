@@ -42,6 +42,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.89 tests cover conflicting anime season and absolute labels in release scoring and pack reconciliation. Boundary labels are removed before child quality checks.
 
+0.9.90 tests in test_arr_migration.py and test_custom_formats.py cover source-specific indexer flags, review-only imports, missing evidence, explicit empty lists and negated conditions.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

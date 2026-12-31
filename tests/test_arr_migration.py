@@ -142,6 +142,22 @@ class ArrMigrationTests(unittest.TestCase):
                  for i,pattern in [(51,'FAVOR'),(52,'AVOID')]]
         return profile,formats
 
+    def test_indexer_flags_are_reviewed_for_the_source_application(self):
+        from storiesonhand_web.arr_profiles import preview_rows
+        for source,known,unknown in [('sonarr',8,32),('radarr',32,8)]:
+            for flag in (known,unknown,3,True,1<<30):
+                raw,formats=self.profile_records()
+                spec=formats[0]['specifications'][0]
+                spec.update(implementation='IndexerFlagSpecification',negate=True,
+                            fields=[{'name':'value','value':flag}])
+                incoming,view,warnings=preview_rows(self.db,source,[raw],formats)
+                self.assertFalse(warnings)
+                self.assertEqual(view[0]['ready'],flag==known)
+                if flag!=known:
+                    self.assertEqual(incoming[0]['definition']['formats'],[])
+                    self.assertIn('Condition 1',view[0]['issues'][0])
+                    self.assertEqual([s['score'] for s in view[0]['scores']],[35,-13,0])
+
     def test_ambiguous_tiers_and_incomplete_groups_stay_under_review(self):
         from storiesonhand_web.arr_profiles import preview_rows
         for source in ('sonarr','radarr'):

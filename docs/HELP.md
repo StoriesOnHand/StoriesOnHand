@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Reviewing indexer flag rules
+
+Profile imports recognize FreeLeech, HalfLeech, DoubleUpload, Internal and Scene. Other scored flag conditions leave the profile in review. Check the condition number in the preview and revise the source profile before importing again. If a provider omits flags entirely, releases cannot be scored against flag rules. An explicit empty list confirms there are no flags.
+
 ## Conflicting anime episode numbers
 
 If a file says S02E02 and Episode 014, the verified mapping must connect both numbers. Check the series numbering when a result is skipped. An ordinary S02E02 label works without an absolute number.

@@ -12,6 +12,7 @@ import time
 import regex
 
 from .languages import language, release_languages
+from .indexer_flags import SUPPORTED_FLAGS
 
 SUPPORTED = frozenset(('ReleaseTitleSpecification', 'ReleaseGroupSpecification',
     'EditionSpecification', 'ResolutionSpecification', 'SourceSpecification',
@@ -41,7 +42,7 @@ def pattern(value):
 
 
 def validate_rule(rule, application):
-    if not isinstance(rule,dict) or rule.get('implementation') not in SUPPORTED:
+    if not isinstance(rule,dict) or not isinstance(rule.get('implementation'),str) or rule['implementation'] not in SUPPORTED:
         raise ValueError('This custom format condition is not supported.')
     if type(rule.get('negate')) is not bool or type(rule.get('required')) is not bool:
         raise ValueError('Custom format conditions need explicit negate and required flags.')
@@ -65,7 +66,7 @@ def validate_rule(rule, application):
             raise ValueError('This source condition is not supported.')
         if implementation=='QualityModifierSpecification' and (application!='radarr' or value not in range(6)):
             raise ValueError('This quality modifier is not supported for this application.')
-        if implementation=='IndexerFlagSpecification' and not (0<value<=2**31 and value&(value-1)==0):
+        if implementation=='IndexerFlagSpecification' and value not in SUPPORTED_FLAGS[application]:
             raise ValueError('Choose a single supported indexer flag.')
         if implementation=='ReleaseTypeSpecification' and (application!='sonarr' or value not in range(5)):
             raise ValueError('This release type condition is not supported for this application.')
@@ -168,7 +169,10 @@ def condition(rule, release, item, quality, application, deadline, facts=None):
         matched=fields['min']*1024**3<size<=fields['max']*1024**3
     elif implementation=='IndexerFlagSpecification':
         from .indexer_flags import value as flag_value
-        flags=flag_value(release.get('indexerFlags',0),application)
+        # Missing evidence must never earn a bonus from a negated condition.
+        if value not in SUPPORTED_FLAGS[application]:
+            raise EvaluationUnavailable('The profile requires an unsupported indexer flag.')
+        flags=flag_value(release.get('indexerFlags'),application)
         if flags is None:raise EvaluationUnavailable('Indexer flags could not be verified.')
         matched=flags&value==value
     elif implementation=='LanguageSpecification':
