@@ -311,14 +311,20 @@ class BulkMoves:
                     self._remap(db, counts['mapping'])
                     db.execute("""UPDATE library_bulk_move SET state='recovered', moved_files=?, message=? WHERE id=? AND state='executing'""",
                         (counts['kept'], message[:500], plan_id))
+                if counts['mapping']:
+                    self._refresh_inventory()
                 if isinstance(error, (ServiceError, ValueError)):
                     raise
                 raise ServiceError('The move stopped and original files were restored where they could be verified.') from None
         self._clear_temps(db, plan_id)
-        if self.engine is not None and getattr(self.engine, 'inventory', None) is not None and hasattr(self.engine.inventory, 'reload'):
-            self.engine.inventory.reload()
+        self._refresh_inventory()
         plan = self._plan(db, plan_id)
         return {'ok': True, 'planId': plan_id, 'state': plan['state'], 'movedFiles': plan['moved_files'], 'message': plan['message']}
+
+    def _refresh_inventory(self):
+        inventory = getattr(self.engine, 'inventory', None)
+        if callable(getattr(inventory, 'reload', None)):
+            inventory.reload()
 
     def recover(self, db):
         """Restore or keep verified bytes after a restart interrupted a move."""
@@ -327,6 +333,7 @@ class BulkMoves:
             if not held:
                 return
             rows = db.execute("SELECT id FROM library_bulk_move WHERE state='executing'").fetchall()
+            refresh = False
             for row in rows:
                 counts = self._rollback(db, row['id'])
                 message = 'The server restarted during this move. Verified originals were kept or restored. Preview again before retrying.'
@@ -336,6 +343,9 @@ class BulkMoves:
                     self._remap(db, counts['mapping'])
                     db.execute("""UPDATE library_bulk_move SET state='recovered', moved_files=?, message=? WHERE id=? AND state='executing'""",
                         (counts['kept'], message, row['id']))
+                refresh = refresh or bool(counts['mapping'])
+            if refresh:
+                self._refresh_inventory()
             for plan in db.execute("SELECT id FROM library_bulk_move WHERE state='complete'").fetchall():
                 self._clear_temps(db, plan['id'])
 

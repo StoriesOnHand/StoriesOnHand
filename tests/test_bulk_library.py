@@ -308,8 +308,10 @@ class PagedMoveTests(unittest.TestCase):
                         (request, catalog, 'title', '{}', 'available', 'now', json.dumps(dict(files=paths, currentFiles=paths))))
         self.db.execute('CREATE TABLE IF NOT EXISTS inventory_item(source TEXT, identity TEXT, payload TEXT)')
         self.db.execute("INSERT INTO inventory_item(source,identity,payload) VALUES('manifest','fixture',?)",
-                        (json.dumps(dict(paths=[str(original), str(sidecar)])),))
+                        (json.dumps(dict(kind='movie', refs=['movie:4242'], paths=[str(original), str(sidecar)])),))
         self.db.commit()
+        inventory = self._cached_inventory()
+        self.assertEqual(inventory.index['movie:4242'][0]['paths'][0], str(original))
         key = self.preview()['planId']
         self.moves.claim(self.db, self.actor, key, 'Movies')
         plan = self.moves._require_executing(self.db, key)
@@ -329,6 +331,54 @@ class PagedMoveTests(unittest.TestCase):
             self.assertEqual(sidecar.read_bytes(), b'fictional subtitles')
             self.assertFalse((self.destination / sidecar.name).exists())
             self.assertEqual(seed.stat().st_nlink, 1)
+
+            self.assertEqual(inventory.index['movie:4242'][0]['paths'], payload['paths'])
+        retry = self.preview()
+        self.assertEqual(retry['total'], 1)
+        result = self.moves.execute(self.db, self.actor, {'planId': retry['planId'], 'confirmation': 'Movies'})
+        self.assertEqual(result['movedFiles'], 1)
+        self.assertEqual((self.destination / sidecar.name).read_bytes(), b'fictional subtitles')
+        self.assertEqual(inventory.index['movie:4242'][0]['paths'],
+                         [str(self.destination / name) for name in ('movie.mkv', 'movie.srt')])
+        self.assertEqual(seed.read_bytes(), b'fictional seed')
+
+    def _cached_inventory(self):
+        from storiesonhand_web.inventory import LibraryInventory
+        inventory = LibraryInventory.__new__(LibraryInventory)
+        inventory.database = self.engine.database
+        inventory.reload()
+        self.playback.reload = inventory.reload
+        return inventory
+
+    def test_live_failure_refreshes_finished_paths_without_a_restart(self):
+        from unittest.mock import patch
+        self.allow()
+        files = [self.source / name for name in ('first.mkv', 'second.mkv')]
+        for path in files:
+            path.write_bytes(path.name.encode())
+        self.db.execute('CREATE TABLE IF NOT EXISTS inventory_item(source TEXT, identity TEXT, payload TEXT)')
+        self.db.execute("INSERT INTO inventory_item(source,identity,payload) VALUES('manifest','fixture',?)",
+                        (json.dumps(dict(kind='movie', refs=['movie:1'], paths=list(map(str, files)))),))
+        self.db.commit()
+        inventory = self._cached_inventory()
+        plan = self.preview()
+        unlink = os.unlink
+        removed = []
+
+        def stop_after_first(path, *args, **kwargs):
+            if Path(path) in files:
+                if removed:
+                    raise OSError('fixture interruption')
+                removed.append(Path(path))
+            return unlink(path, *args, **kwargs)
+
+        with patch('storiesonhand_web.bulk_library.os.unlink', side_effect=stop_after_first):
+            with self.assertRaises(ServiceError):
+                self.moves.execute(self.db, self.actor, {'planId': plan['planId'], 'confirmation': 'Movies'})
+        self.assertEqual(len(removed), 1)
+        expected = [str(self.destination / p.name if p in removed else p) for p in files]
+        self.assertEqual(inventory.index['movie:1'][0]['paths'], expected)
+        self.assertTrue(all(Path(p).is_file() for p in expected))
 
     def test_recovery_preserves_identical_unrelated_destination_and_staging_file(self):
         self.allow()
