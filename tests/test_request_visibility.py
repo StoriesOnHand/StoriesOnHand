@@ -78,6 +78,15 @@ class VisibilityTests(unittest.TestCase):
   self.assertFalse(policy['matureSources']);self.assertFalse(p.permits(policy,item))
   p.audience(item['ref'],18);self.assertFalse(p.permits(policy,item))
   p.audience(item['ref'],13);self.assertTrue(p.permits(policy,item))
+ def test_video_badges_recheck_file_presence_within_a_page(self):
+  item={'kind':'movie','ref':'tmdb:movie:9'}
+  file=Path(self.temp.name)/'sample.mp4'
+  config=dict(engine={'existing_root':self.temp.name},existing_inventory={item['ref']:[file.name]})
+  badges=Availability(config,self.db)
+  for content,expected in [(b'',False),(b'fictional',True),(b'',False)]:
+   file.write_bytes(content)
+   self.assertEqual(badges.get(item,self.identity)['inLibrary'],expected)
+
  def test_inventory_checkmark_requires_a_real_file(self):
   root=Path(self.temp.name)/'library';root.mkdir();item=FakeCatalog().item
   config={'engine':{'existing_root':str(root)},'existing_inventory':{item['ref']:['missing.epub']}}

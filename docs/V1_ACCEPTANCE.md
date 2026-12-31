@@ -43,7 +43,7 @@ without copying another application's implementation.
 
 - Open blocker from isolated Jellyfin 12.4.0 acceptance. A fictional restricted
   account showed just the allowed fixture after policy read-back, but playback
-  isolation for the unrated fixture failed. Keep playback unverified until
+  isolation for the unrated fixture failed. The repeat test also failed for an over-limit title. The handoff now requires acknowledgment of its catalog-only scope. Keep playback unverified until
   independent review and a passing supported-client retest. No production
   media, user credentials or server policy were used for this check.
 - Isolated SABnzbd 5.2.0 confirmed paused queue progress, exact submission

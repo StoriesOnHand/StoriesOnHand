@@ -603,7 +603,7 @@ def create_demo():
     def users():
         def member(identity,name):
             return dict(id=identity,display_name=name,username=name,is_admin=identity==1,disabled=False,
-                        accounts=[],can_request=True,contentPolicy={'allowedKinds':list(KINDS)})
+                        accounts=[dict(provider='jellyfin')] if identity==2 else [],can_request=True,contentPolicy={'allowedKinds':list(KINDS)})
         return jsonify(items=[member(1,'Demo Visitor'),member(2,'Fictional queue helper')],
                        suggestions=[],sources=[],syncAvailable=False,syncRunning=False)
 

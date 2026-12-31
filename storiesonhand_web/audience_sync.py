@@ -15,6 +15,11 @@ from .services import ServiceError
 
 SERVER_LABELS = {'plex':'Plex','emby':'Emby','jellyfin':'Jellyfin'}
 LIMIT = 2_000_000
+JELLYFIN_WARNING = (
+    'Jellyfin playback is unverified. In a 12.4.0 test, hidden videos could still play. '
+    'Do not rely on ratings alone. Keep restricted viewers away from mixed libraries '
+    'until access has been independently checked.'
+)
 
 
 def digest(value):
@@ -203,6 +208,9 @@ def linked_policy(server,db,identity,policy):
     updated=dict(current,MaxParentalRating=target,BlockUnratedItems=unknown+additions)
     details={'currentCeiling':existing,'ceiling':target,'blockUnrated':updated['BlockUnratedItems'],
              'alreadyApplied':updated==current}
+    details['playbackVerified'] = False
+    if server.provider == 'jellyfin':
+        details['playbackWarning'] = JELLYFIN_WARNING
     return details,digest([server.base,server.identity,remote,current,updated]),path,updated,read
 
 
@@ -219,4 +227,6 @@ def apply_linked_policy(server,plan):
     expected={k:v for k,v in updated.items() if k not in ('MaxParentalRating','BlockUnratedItems')}
     if any(observed.get(k)!=v for k,v in expected.items()):
         raise ServiceError('The server changed additional policy settings. Review the linked account before retrying.')
+    if server.provider == 'jellyfin':
+        return 'Jellyfin confirmed the catalog settings only. ' + JELLYFIN_WARNING
     return f'{SERVER_LABELS[server.provider]} confirmed the rating ceiling and unrated-item settings. Playback restrictions are unverified. Check rated and unrated titles with the member account.'

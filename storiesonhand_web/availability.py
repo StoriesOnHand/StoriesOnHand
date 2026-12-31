@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+from stat import S_ISREG
 
 
 VIDEO_SUFFIXES = {'.mkv','.mp4','.m4v','.avi','.mov','.webm','.ts','.m2ts','.mpg','.mpeg','.wmv','.flv','.ogm','.vob'}
@@ -12,8 +13,10 @@ def video_file(root, relative):
         return False
     try:
         path = (root / relative).resolve(strict=True)
-        return (path.is_relative_to(root) and '.storiesonhand-recycle' not in path.parts
-                and path.suffix.lower() in VIDEO_SUFFIXES and path.is_file() and path.stat().st_size > 0)
+        if not path.is_relative_to(root) or '.storiesonhand-recycle' in path.parts or path.suffix.lower() not in VIDEO_SUFFIXES:
+            return False
+        state = path.stat()
+        return S_ISREG(state.st_mode) and state.st_size > 0
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -50,10 +53,12 @@ class Availability:
 
  def video_units(self,item,identity):
   """Return only file-backed unit keys, never paths or other viewers' identities."""
-  engine=self.config.get('engine',{})
-  existing=Path(engine.get('existing_root','/existing')).resolve()
-  library=Path(engine.get('library_root','/library')).resolve()
-
+  # Availability is request-scoped. Resolve mount roots once, never cache file presence.
+  if not hasattr(self,'video_roots'):
+   engine=self.config.get('engine',{})
+   self.video_roots=(Path(engine.get('existing_root','/existing')).resolve(),
+                     Path(engine.get('library_root','/library')).resolve())
+  existing,library=self.video_roots
   keys=set();ref=item['ref']
   if not hasattr(self,'video_refs'):
    self.video_refs={}

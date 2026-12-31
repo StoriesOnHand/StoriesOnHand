@@ -16,6 +16,10 @@ Open your household’s server address. The public project website hosts this gu
 
 Choose a sign-in method offered by your administrator. If your usual provider is missing, ask the administrator to check its connection. Use the same account on your phone and computer so your watchlist and requests stay together.
 
+## Viewing limits and Jellyfin
+
+Household limits filter what a member sees in Stories on Hand. Sending limits to Jellyfin updates catalog settings. A successful confirmation only verifies the saved settings. **Playback remains unverified.** Keep restricted viewers away from libraries containing unsuitable material. For sensitive collections, use a separate server that only has access to approved files until playback isolation has been independently verified. Review existing device sessions and offline copies separately.
+
 ## Playback prevents a move or rename
 
 Stop playback, including paused sessions, and retry the preview. Check that every reported Plex part and every Emby or Jellyfin edition maps to a local library file. If Plex reports more sessions than it returns, reconnect to the server and retry when the full list is available.

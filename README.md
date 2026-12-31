@@ -27,6 +27,8 @@ Discover loads first. Other pages load when opened, so visitors can browse witho
 
 Library organization protects reported alternate editions and multipart videos during playback, including paused sessions.
 
+**Restricted viewers** — Jellyfin catalog limits alone do not establish playback protection. See [viewing limits](docs/HELP.md#viewing-limits-and-jellyfin) before granting access.
+
 ## Try the new settings
 
 Admins can test a sample release name against a reviewed quality preset before activation. Scores are computed locally without contacting an indexer.
