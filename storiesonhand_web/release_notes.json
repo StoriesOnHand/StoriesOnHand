@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.65",
+      "title": "Check a torrent cleanup reminder",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Admins can compare the original torrent hash and tag with qBittorrent from Job history. Conflicting or unavailable results keep the reminder open.",
+        "Mark reviewed records an audit entry and clears the reminder without sending a cleanup command or enabling retries."
+      ]
+    },
+    {
       "version": "0.9.64",
       "title": "Review unconfirmed torrent cleanup",
       "date": "2026-12-31",

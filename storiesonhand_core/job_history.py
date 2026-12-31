@@ -6,7 +6,7 @@ GROUPS = {'active': ACTIVE, 'waiting': WAITING, 'completed': READY, 'attention':
 KNOWN = (*ACTIVE, *WAITING, *READY, *ATTENTION, 'removed', 'expanded', 'cancelled')
 PAGE = 12
 EVENTS = 25
-SEED_REVIEW = "CASE WHEN json_valid(j.unit) THEN json_extract(j.unit,'$._managedSeed.cleanupAttempt') IS NOT NULL ELSE 0 END"
+SEED_REVIEW = "CASE WHEN json_valid(j.unit) THEN json_extract(j.unit,'$._managedSeed.cleanupAttempt') IS NOT NULL AND json_extract(j.unit,'$._managedSeed.reviewedAt') IS NULL ELSE 0 END"
 
 
 def install(db):

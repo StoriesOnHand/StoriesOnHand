@@ -438,6 +438,10 @@ def create_demo():
         return jsonify(automaticFolderId=folder.get('id'),defaultProfileId=1,kind=found['kind'],variants=[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],profiles=[{'id':1,'name':'Fictional balanced profile','preferred':1080},{'id':2,'name':'Ultra HD','preferred':2160}],folders=[folder] if folder else [],
                        options={'variant':'standard','profileId':None,'folderId':None} if identity else None,canConfigure=True,readOnly=True)
 
+    @app.get('/api/admin/activity/history/29/seed-review')
+    def demo_seed_review():
+        return jsonify(status="present",readOnly=True)
+
     @app.get('/api/admin/activity/history')
     def video_job_history():
         import sqlite3

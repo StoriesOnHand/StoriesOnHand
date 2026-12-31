@@ -63,6 +63,8 @@ SABnzbd tracking checks the original name and category before reporting progress
 
 If qBittorrent cleanup cannot be confirmed, the worker stops automatic retries. Open **Job history → Needs attention** to [review the fictional example](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=29).
 
+Use **Check qBittorrent** to review a cleanup reminder. Marking it reviewed records the admin decision and leaves automatic retries disabled.
+
 Managed seeding retains the original duration across restarts. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
 
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.

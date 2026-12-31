@@ -119,6 +119,73 @@ def still_safe(engine,db,job,digest,folder,content,root,manifest):
         return False
 
 
+def review_cleanup(db,services,identity,actor,catalog_item,secret,audit):
+    """Read the original client receipt. Acknowledgment never rearms cleanup."""
+    from flask import request
+    from itsdangerous import URLSafeTimedSerializer, BadSignature
+    from .services import ServiceError
+    from hashlib import sha256
+    import re
+
+    signer=URLSafeTimedSerializer(secret,salt="seed-review-v1")
+    stale="Refresh job history and check the original transfer again."
+    if identity>=2**63:
+        raise ValueError(stale)
+    def current():
+        job=db.execute("""SELECT * FROM acquisition_job WHERE id=? AND detached=0
+            AND state IN ('available','expanded')""",(identity,)).fetchone()
+        if not job or catalog_item(job["catalog_id"]).get("kind") not in ("movie","tv","anime"):
+            raise ValueError(stale)
+        unit=json.loads(job["unit"])
+        policy=unit.get("_managedSeed") if isinstance(unit,dict) else None
+        tag=f"gather-{identity}-{job['selected_release']}"
+        if (not isinstance(policy,dict) or type(policy.get("cleanupAttempt")) is not int
+                or "reviewedAt" in policy or "removed" in policy
+                or policy.get("release")!=job["selected_release"] or not job["selected_release"]
+                or job["client_id"]!="qbittorrent:"+tag or not isinstance(policy.get("hash"),str)
+                or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})",policy["hash"])):
+            raise ValueError(stale)
+        revision=sha256(json.dumps(dict(job),sort_keys=True).encode()).hexdigest()
+        return unit,tag,[actor,identity,revision]
+
+    if request.method=="GET":
+        unit,tag,key=current()
+        digest=unit["_managedSeed"]["hash"]
+        try:
+            session,base=services.qb()
+            with session:
+                rows=services.qb_submission_lookup(session,base,{"hashes":digest})
+                tagged=services.qb_submission_lookup(session,base,{"tag":tag})
+        except (ServiceError,requests.RequestException,KeyError,ValueError):
+            raise ValueError("Cannot confirm the transfer. Check the qBittorrent connection.") from None
+        if len(rows)!=len(tagged) or any(
+                len(matches)!=1 or not services.matches_torrent(matches[0],digest,shared=True)
+                or matches[0].get("tags")!=tag or matches[0].get("category")!="gather"
+                for matches in (rows,tagged) if matches):
+            raise ValueError("The client identity conflicts with this job. Review qBittorrent manually.")
+        if current()[2]!=key:
+            raise ValueError(stale)
+        status="present" if rows else "absent"
+        return dict(status=status,receipt=signer.dumps([key,status]))
+
+    body=request.get_json(silent=True)
+    if not isinstance(body,dict) or set(body)!={"receipt"} or not isinstance(body["receipt"],str):
+        raise ValueError(stale)
+    try:
+        key,status=signer.loads(body["receipt"],max_age=300)
+    except (BadSignature,ValueError,TypeError):
+        raise ValueError(stale) from None
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        unit,_,expected=current()
+        if key!=expected:
+            raise ValueError(stale)
+        unit["_managedSeed"]["reviewedAt"]=int(time.time())
+        db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps(unit),identity))
+        audit(actor,"seed-cleanup-reviewed",dict(job=identity,observation=status))
+    return dict(ok=True)
+
+
 def finish_seeds(engine, db):
     jobs = db.execute("""
         SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('available','expanded')
