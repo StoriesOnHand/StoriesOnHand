@@ -293,6 +293,43 @@ class PagedMoveTests(unittest.TestCase):
         self.assertEqual(list(self.destination.iterdir()), [])
         self.assertEqual(self.db.execute('SELECT state FROM library_bulk_move WHERE id=?', (plan['planId'],)).fetchone()['state'], 'preview')
 
+    def test_restart_after_first_unlink_repairs_only_finished_catalogue_paths(self):
+        self.allow()
+        seed = self.downloads / 'seed.mkv'
+        seed.write_bytes(b'fictional seed')
+        original = self.source / 'movie.mkv'
+        os.link(seed, original)
+        sidecar = original.with_suffix('.srt')
+        sidecar.write_bytes(b'fictional subtitles')
+        catalog = Library(self.db).catalog(kind='movie', provider='tmdb', provider_id='4242', title='Fictional Film', metadata={'title': 'Fictional Film'})
+        request = self.db.execute("INSERT INTO request(owner_id,catalog_id,created_at) VALUES(1,?,?)", (catalog, '2026-01-01T00:00:00+00:00')).lastrowid
+        paths = ['Movies/movie.mkv', 'Movies/movie.srt']
+        self.db.execute("INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,state,updated,imported) VALUES(?,?,?,?,?,?,?)",
+                        (request, catalog, 'title', '{}', 'available', 'now', json.dumps(dict(files=paths, currentFiles=paths))))
+        self.db.execute('CREATE TABLE IF NOT EXISTS inventory_item(source TEXT, identity TEXT, payload TEXT)')
+        self.db.execute("INSERT INTO inventory_item(source,identity,payload) VALUES('manifest','fixture',?)",
+                        (json.dumps(dict(paths=[str(original), str(sidecar)])),))
+        self.db.commit()
+        key = self.preview()['planId']
+        self.moves.claim(self.db, self.actor, key, 'Movies')
+        plan = self.moves._require_executing(self.db, key)
+        self.moves._copy_all(self.db, plan)
+        row = next(r for r in self.moves._file_rows(self.db, key) if r['relative_path'] == original.name)
+        self.moves._mark(self.db, key, row['ordinal'], 'unlink', 'started', 'verified')
+        original.unlink()
+        for _ in range(2):
+            BulkMoves(self.setup, self.engine).recover(self.db)
+            self.assertEqual(self.moves._plan(self.db, key)['moved_files'], 1)
+            imported = json.loads(self.db.execute('SELECT imported FROM acquisition_job').fetchone()[0])
+            expected = ['Films/movie.mkv', 'Movies/movie.srt']
+            self.assertEqual(imported, dict(files=expected, currentFiles=expected))
+            payload = json.loads(self.db.execute("SELECT payload FROM inventory_item WHERE identity='fixture'").fetchone()[0])
+            self.assertEqual(payload['paths'], [str(self.root / p) for p in expected])
+            self.assertEqual((self.destination / original.name).read_bytes(), seed.read_bytes())
+            self.assertEqual(sidecar.read_bytes(), b'fictional subtitles')
+            self.assertFalse((self.destination / sidecar.name).exists())
+            self.assertEqual(seed.stat().st_nlink, 1)
+
     def test_recovery_preserves_identical_unrelated_destination_and_staging_file(self):
         self.allow()
         original = self.source / 'first.mkv'

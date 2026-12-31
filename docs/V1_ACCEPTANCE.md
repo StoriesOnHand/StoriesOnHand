@@ -20,6 +20,8 @@ for an unavailable provider or undocumented API.
 
 Bulk move regression tests cover identical destination conflicts before copying and after publishing, including preservation of unrelated staging files.
 
+An isolated restart after the first source unlink tests import history, inventory paths, moved count, seeding link preservation and an unfinished subtitle across two recovery passes.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

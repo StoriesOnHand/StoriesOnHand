@@ -108,6 +108,8 @@ Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simu
 
 Folder moves retain a staging link until commit so recovery can distinguish a published copy from an unrelated file with identical contents.
 
+Restart recovery updates inventory and job paths for verified files already moved. Unfinished entries retain their original paths.
+
 ## Quick start
 
 > [!IMPORTANT]
