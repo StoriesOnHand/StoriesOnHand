@@ -33,7 +33,7 @@ Guided setup defaults to automatic downloads for new approved requests after set
 
 Open **Help** in Settings or **Sign-in help** on the login page for the bundled guide. Switch between Simple and Pro with the top toggle. In Pro, search Settings for **seeding**, **subtitles** or **duplicates** to jump straight to the controls. The demo uses fictional data.
 
-**Choose seasons** when requesting TV shows and anime in Simple or Pro. Include specials when listed, follow future seasons separately, and check the selection in Requests. Season packs can match separate ranges across seasons using reviewed numbering.
+**Choose seasons** when requesting TV shows and anime in Simple or Pro. Include specials when listed, follow future seasons separately, and check the selection in Requests. Season packs can match separate ranges across seasons and map numeric anime filenames to season folders using verified numbering.
 
 **Rename or move existing videos** in [Library tools](https://demo.storiesonhand.com/settings?tab=system&panel=library-tools). Review the old and new paths for a video and its sidecars before confirming. Try the fictional Lighthouse example in the demo.
 

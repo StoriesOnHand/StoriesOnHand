@@ -106,7 +106,7 @@ function Policy({profile,act,reload,busy}:{profile:Row;act:Action;reload:()=>voi
  {profile.mediaTypes.some((m:string)=>m!=='movie')&&<label><input type="checkbox" checked={rules.seasonPacks} onChange={e=>change({...rules,seasonPacks:e.target.checked})}/> Search season packs</label>}
  <label>Corrected releases<select value={rules.corrections} onChange={e=>change({...rules,corrections:e.target.value})}>{['ignore','prefer','upgrade'].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
  </div>
- {rules.seasonPacks&&<small>Separate ranges like S01E01-E08 + S02E01-E06 must match every requested episode. Files are checked again before import.</small>}
+ {rules.seasonPacks&&<small>Separate ranges like S01E01-E08 + S02E01-E06 must match every requested episode. Files are checked again before import. Numbered anime files need verified episode mappings.</small>}
  <details><summary>Quality sizes · {rules.sizes.length} rules</summary>
  <p>Set MB per minute for each quality. A two-hour movie at 50 MB/min is about 6 GB.</p>
  {rules.sizes.map((s:Row,i:number)=><div key={i} className="policy-row"><label>Quality<select value={s.quality} onChange={e=>update(i,'quality',e.target.value)}>{[s.quality,...available].map(q=><option key={q}>{q}</option>)}</select></label>

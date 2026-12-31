@@ -127,7 +127,7 @@ from the temporary directory. The suite uses fictional media and a temporary dat
 python -B -m unittest discover -s tests -p test_linux_media.py -v
 ```
 
-Both tests must pass without skips. One simulates an interruption after copying
+All tests must pass without skips. The pack test generates four 720p files per case, checks alternate TV and absolute anime numbering against actual season folders, verifies source bytes and rejects conflicting labels before publication. One simulates an interruption after copying
 250 videos and 250 subtitle files to a second filesystem. It verifies recovery,
 retry, destination bytes, preservation of the download links and database integrity.
 The other builds a short MKV and checks English dialogue, forced, SDH and French

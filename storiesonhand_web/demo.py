@@ -491,8 +491,8 @@ def create_demo():
     @app.get('/api/admin/profiles')
     def profiles():
         definitions=[{'preferredResolution':2160,'targetSizeGB':[18,20]},
-                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
-                     {'preferredResolution':720,'allowedResolutions':[480,720,1080]},
+                     {'preferredResolution':720,'allowedResolutions':[480,720,1080],'videoPolicy':{'seasonPacks':True}},
+                     {'preferredResolution':720,'allowedResolutions':[480,720,1080],'videoPolicy':{'seasonPacks':True}},
                      {'preferredResolution':1080,'allowedResolutions':[720,1080],'videoPolicy':{'seasonPacks':True}},
                      {'preferredResolution':2160,'allowedResolutions':[2160]}]
         rows=[{'id':n,'name':name,'description':desc,'mediaTypes':kinds,'definition':definitions[n-1]} for n,name,desc,kinds in

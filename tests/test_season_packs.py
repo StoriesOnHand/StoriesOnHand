@@ -31,6 +31,19 @@ class SeasonPackTests(unittest.TestCase):
             row = dict(unit['_pack'][1],**changes)
             self.assertFalse(absolute_search_range(dict(unit,_pack=[unit['_pack'][0],row])))
 
+    def test_mixed_anime_numbers_must_agree_before_import(self):
+        unit=copy.deepcopy(dict(self.unit,_anime=True))
+        for i,row in enumerate(unit['_pack'],13):
+            row.update(absolute=i,absoluteVerified=True)
+        good=[Path('S01E01 [Episode 013].mkv'),Path('014.mkv')]
+        self.assertEqual(reconcile(good,unit),{1:good[0],2:good[1]})
+        for label in ('S01E01 - 014','S01E01 Episode 15','S01E01 E16'):
+            with self.assertRaises(ValueError):
+                reconcile([Path(label+'.mkv'),good[1]],unit)
+        unit['_pack'][0]['absoluteVerified']=False
+        with self.assertRaises(ValueError):
+            reconcile(good,unit)
+
     def test_plural_seasons_preserve_series_identity(self):
         item = dict(kind='tv',title="River’s Edge",year='2024')
         unit = dict(self.unit,_pack=[dict(season=s,episode=1) for s in (1,2)])

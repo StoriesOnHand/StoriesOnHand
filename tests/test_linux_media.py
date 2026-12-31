@@ -12,6 +12,78 @@ from storiesonhand_web.subtitles import Subtitles
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux release image required')
 class LinuxMediaChecks(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'Needs FFmpeg')
+    def test_reviewed_cross_season_library_delivery(self):
+        from contextlib import closing
+        import sqlite3
+        from storiesonhand_core.acquisition import Jobs
+        from storiesonhand_core.library import Library, Principal
+        from storiesonhand_core.profiles import Profiles
+        from storiesonhand_web.engine import Engine
+        from storiesonhand_web.season_packs import SeasonPacks
+        from storiesonhand_web.services import InvalidDownload
+
+        for kind in ('tv', 'anime'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory, \
+                    closing(sqlite3.connect(Path(directory)/'gather.sqlite3')) as db:
+                root = Path(directory)
+                folder = root/'downloads'/'pack'
+                target = root/'library'/'video'/kind
+                folder.mkdir(parents=True)
+                target.mkdir(parents=True)
+                lib = Library(db)
+                jobs = Jobs(db)
+                actor = Principal(1, is_admin=True)
+                Profiles(db).save_folder(actor, name='Series', path=str(target), kind=kind)
+                item = dict(kind=kind, title='Fictional Show', year=2026, provider='tmdb',
+                            providerId='1', ref='tmdb:tv:1', destination='Series')
+                cid = lib.catalog(kind=kind, provider='tmdb', provider_id='1', title=item['title'], metadata=item)
+                request = lib.request(actor, cid)
+                manifest = []
+                expected = {}
+                for i in range(4):
+                    s, n = i//2+1, i%2+1
+                    row = dict(season=s, episode=n, runtime=24)
+                    if kind == 'anime':
+                        row.update(absolute=13+i, absoluteVerified=True)
+                        name = f'{13+i:03}.mkv'
+                    else:
+                        row.update(scene=dict(season=s+3, episode=n+2), _numberingScheme='alternate')
+                        name = f'Fictional.Show.S{s+3:02}E{n+2:02}.mkv'
+                    manifest.append(row)
+                    source = folder/name
+                    subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'lavfi',
+                                    '-i', 'color=blue:s=1280x720:r=1:d=35', '-f', 'lavfi', '-i', 'anullsrc',
+                                    '-shortest', '-c:v', 'mpeg4', '-c:a', 'aac', '-metadata', f'title={name}',
+                                    str(source)], check=True, timeout=30)
+                    expected[source] = target/'Fictional Show (2026)'/f'Season {s:02}'/f'Fictional Show (2026) - S{s:02}E{n:02}.mkv'
+                parent = jobs.enqueue(request, cid, dict(key='season-pack:1-2', season=1, _pack=manifest,
+                                                        _packSeasons=[1,2], _anime=kind=='anime'))
+                jobs.update(parent, state='importing')
+                label = 'Episodes.13-16' if kind=='anime' else 'S04E03-E04 + S05E03-E04'
+                jobs.releases(parent, [dict(provider='fixture', guid='fixture-pack', protocol='usenet',
+                                            title=f'Fictional.Show.{label}.720p.WEB-DL', size=2**30)])
+                rid = db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(parent,)).fetchone()[0]
+                jobs.update(parent, selected_release=rid)
+                for row in manifest:
+                    jobs.enqueue(request, cid, dict(row, key='s%02de%02d'%(row['season'],row['episode'])))
+                engine = Engine(dict(data_dir=directory, engine=dict(
+                    downloads_root=str(root/'downloads'), import_mode='shared-library',
+                    library_root=str(root/'library'), library_write_roots=[str(target)], minimum_free_gb=0)), None)
+                job = db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
+                packs = SeasonPacks(engine)
+                if kind=='anime':
+                    wrong = (folder/'016.mkv').rename(folder/'S02E02 [Episode 013].mkv')
+                    with self.assertRaises(InvalidDownload):
+                        packs.import_pack(db, job, '/data/downloads/pack', item)
+                    self.assertFalse(list(target.rglob('*.mkv')))
+                    wrong.rename(folder/'016.mkv')
+                packs.import_pack(db, job, '/data/downloads/pack', item)
+                self.assertEqual(jobs.summary(request)['ready'], 4)
+                self.assertEqual(set(target.rglob('*.mkv')), set(expected.values()))
+                for src, dest in expected.items():
+                    self.assertEqual(src.read_bytes(), dest.read_bytes())
+
     def test_move_recovers_before_retry_on_second_volume(self):
         from test_bulk_library import PagedMoveTests, BulkMoveQueue, BulkMoves
 

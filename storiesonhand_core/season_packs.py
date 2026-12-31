@@ -185,6 +185,12 @@ def reconcile(files,unit):
             else:
                 matching=[row for row in rows if matches(file.stem,row,anime=bool(unit.get('_anime')),_evidence=info)]
             if len(matching)!=1:raise ValueError('Every video must identify a verified episode or an exact requested range.')
+            if unit.get('_anime') and info['pairs']:
+                from .episode_identity import PAIR
+                extra=evidence(PAIR.sub(' ',file.stem))['absolute']
+                row=matching[0]
+                if extra and (row.get('absoluteVerified') is not True or extra!={row.get('absolute')}):
+                    raise ValueError('Season and absolute episode labels must agree with the verified mapping.')
         for row in matching:
             key=(row['season'],row['episode']) if multiple_seasons else row['episode']
             if key in result:raise ValueError('The pack contains overlapping episodes.')
