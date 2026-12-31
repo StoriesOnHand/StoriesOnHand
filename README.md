@@ -134,6 +134,8 @@ Scored indexer flags are checked against the source application before profile a
 
 Language scoring prioritizes provider track lists and checks audio separately from subtitles.
 
+Automatic subtitle downloads can switch to another exact provider match after an outage.
+
 ## Quick start
 
 > [!IMPORTANT]

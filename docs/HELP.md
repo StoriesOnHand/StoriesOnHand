@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## When a subtitle download fails
+
+For missing subtitles, the app tries one exact match per provider, up to three providers. It keeps your language, forced track and hearing preferences. Manual choices, timing previews and upgrades stay on the selected file. If every attempt fails, the longest provider retry delay applies.
+
 ## Audio and subtitle evidence
 
 Explicit track lists take priority over release names. A Japanese audio track with English subtitles does not count as English audio. If an audio tag is unknown, a rule requiring proof that a language is absent cannot score the release. Known tracks can still confirm a language is present.
