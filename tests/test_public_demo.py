@@ -130,6 +130,7 @@ class DemoTests(unittest.TestCase):
         for response in (profiles,guides):
             self.assertTrue(response.json['readOnly']);self.assertTrue(response.json['fictional'])
         data=profiles.json
+        self.assertTrue(any(p['definition'].get('videoPolicy',{}).get('seasonPacks') for p in data['profiles']))
         self.assertFalse(data['downloadsEnabled'])
         for kind,identity in data['defaults'].items():
             profile=next(row for row in data['profiles'] if row['id']==identity)

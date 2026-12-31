@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.51",
+      "title": "Match separate episode ranges across seasons",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Season pack searches can match multiple explicit episode ranges, including reviewed alternate numbering. Extra or missing episodes fail the match."
+      ]
+    },
+    {
       "version": "0.9.50",
       "title": "Preview rolling request limits",
       "date": "2026-12-30",

@@ -238,6 +238,8 @@ In **Settings → System → Torrent seeding**, open **After a torrent finishes*
 - Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Check tracker ratio rules separately.
 - With managed cleanup off, **Wait before library import** delays import after completion. Zero means immediately. The client controls the source. The separate seeding limit is in minutes for new torrents.
 
+When **Search season packs** is enabled, a release can list two to five ranges such as **S01E01-E08 + S02E01-E06**. Use one explicit range per season in ascending order. The episode list must match exactly, including any reviewed alternate numbering. A single video spanning different library seasons cannot be imported as a combined file.
+
 For multi-season releases, a range such as **Seasons 1 through 3** includes season 2. Select every season in the range. Anime packs labeled with absolute episode numbers need verified numbering for every episode. Check the episode order in title details when the release and library use different numbering.
 
 Usenet imports do not wait for torrent seeding. Import permissions and path checks still apply.

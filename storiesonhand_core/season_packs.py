@@ -48,6 +48,27 @@ def mapped_range(span,pairs):
     return rows
 
 
+def explicit_season_ranges(title):
+    """Recognize a bounded list of complete, distinct season ranges on a release."""
+    from .episode_identity import RANGE, combined
+    parts=list(RANGE.finditer(title))
+    if not 2<=len(parts)<=5:return ()
+    spans=[]
+    for i,part in enumerate(parts):
+        if i and not re.fullmatch(r'[ ._]*[+&,][ ._]*',title[parts[i-1].end():part.start()]):
+            return ()
+        span=combined(part.group())
+        if not span or span[0]<1 or (i and span[0]<=spans[-1][0]):return ()
+        spans.append(span)
+    if sum(last-first+1 for _,first,last in spans)>300:return ()
+    # Apply single-range checks to all other text, including contradictory tags.
+    rest=title[:parts[0].start()]+' '+title[parts[-1].end():]
+    if re.search(r'(?i)\b(?:all seasons|complete series)\b|(?<!\d)\d{1,4}\s*[-~]\s*\d{1,4}(?![\dp])',rest):
+        return ()
+    if not combined(title[:parts[0].end()]+title[parts[-1].end():]):return ()
+    return tuple(spans)
+
+
 def search_range(unit):
     """Prefer an explicit mapped range when a season label is insufficient."""
     try:rows=episodes(unit)
@@ -55,6 +76,13 @@ def search_range(unit):
     if not any(row.get('scene') or row.get('_numberingScheme')=='alternate' for row in rows):return ''
     pairs=release_pairs(rows)
     if len(pairs)!=len(rows):return ''
+    groups={}
+    for season,episode in sorted(pairs):
+        groups.setdefault(season,[]).append(episode)
+    if 2<=len(groups)<=5:
+        if any(s<1 or len(nums)<2 or nums[-1]-nums[0]+1!=len(nums) for s,nums in groups.items()):
+            return ''
+        return ' '+' + '.join(f'S{s:02}E{nums[0]:02}-E{nums[-1]:02}' for s,nums in groups.items())
     first,last=min(pairs),max(pairs)
     if first[0]!=last[0] or last[1]-first[1]+1!=len(rows):return ''
     return f' S{first[0]:02}E{first[1]:02}-E{last[1]:02}'
@@ -105,6 +133,11 @@ def pack_identity(title,unit):
     from .episode_identity import combined
     name=re.sub(r'[._]+',' ',title.casefold())
     if re.search(r'\b(?:all seasons|complete series)\b',name):return False
+    spans=explicit_season_ranges(title)
+    if spans:
+        pairs=release_pairs(rows)
+        requested={(s,n) for s,first,last in spans for n in range(first,last+1)}
+        return len(pairs)==len(rows) and requested==set(pairs)
     span=combined(title)
     if span:
         return len(mapped_range(span,release_pairs(rows)))==len(rows)
