@@ -89,9 +89,13 @@ per-title local age and category rules are not synchronized by these handoffs.
 
 The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. No flag can clear the independent playback release gate.
 
+## SABnzbd restart recovery
+
+An isolated SABnzbd 5.2.0 process restarted with a paused fictional NZB, no servers and networking disabled. The 0.9.62 adapter recovered the same ID and refused to submit a duplicate. Run `python -B -m unittest discover -s tests -p test_download_completion.py` for simulated queue-to-history handover, incomplete responses, category changes and import readiness. Real provider completion remains unverified.
+
 ## Shared torrent restart recovery
 
-Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The combined admin workflow against a restarted client still needs an end-to-end check.
+Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The published 0.9.60 admin endpoint also reconnected an isolated shared transfer after a real client restart. Invalid CSRF, member access and a second reconnect were refused. The tag stayed unchanged and one file remained.
 
 ## Episode inventory benchmark
 

@@ -125,6 +125,8 @@ The app uses the same TMDB or Cinemeta record. It skips missing provider values.
 
 ## Follow a job
 
+If SABnzbd restarts, give its queue time to reload. A failed status check keeps the last known progress. If you see **SABnzbd queue entry changed**, compare the original job name and category with the transfer in SABnzbd. Check both Queue and History before starting another copy.
+
 If a shared torrent disappeared during a qBittorrent restart, wait for its queue to finish loading. In **Settings → System → Job history**, find the blocked job under **Needs attention** and check for the original transfer. Only one usable torrent matching the saved release hash can reconnect. If the check fails, inspect the client for missing files or duplicate entries before trying again.
 
 In Pro, open **Settings → System → Job history**. Search by title or enter a job number with the # sign. When an error includes a job number, use **Job history** on that entry to go straight there. Filter by **Needs attention** to see blocked or failed jobs. Expand a row for the most recent changes first. A selected release still needs to download and import before the job is available.

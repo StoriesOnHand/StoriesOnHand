@@ -59,6 +59,8 @@ Automatic subtitle scans check recent imports first, then matched library titles
 
 In **Household**, admins can review linked Jellyfin permissions without changing the account. Playback enforcement remains unverified. My Library checks multi-episode files once per title lookup.
 
+SABnzbd tracking checks the original name and category before reporting progress. Failed status reads preserve the previous progress.
+
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.
 
 **Job history** in Pro can reconnect a missing transfer when the client confirms the original release and download ID. It never submits a second download. It shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).

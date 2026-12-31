@@ -156,6 +156,33 @@ class DownloadAdapterTests(unittest.TestCase):
             with patch.object(self.service,'sab',return_value=malformed),self.assertRaises(ServiceError):
                 self.service.progress('sabnzbd:'+self.clients.sab_id)
 
+    def test_sab_restart_checks_queue_identity_and_history_handover(self):
+        identity='sabnzbd:'+self.clients.sab_id
+        row=dict(nzo_id=self.clients.sab_id,filename='Stories on Hand-1-2',cat='gather',
+                 percentage='32%',status='Paused')
+        empty={'queue':{'slots':[]}}
+        history=dict(nzo_id=self.clients.sab_id,name=row['filename'],category='gather',status='Extracting')
+        def read(*responses):
+            with patch.object(self.service,'sab',side_effect=responses):
+                return self.service.progress(identity,submission='1-2')
+        for change in (dict(filename='other'),dict(cat='other'),dict(cat=None)):
+            self.assertEqual(read({'queue':{'slots':[dict(row,**change)]}})['state'],'blocked')
+        self.assertEqual(read({'queue':{'slots':[row]}})['progress'],32)
+        self.assertEqual(read(empty,{'history':{'slots':[history]}})['state'],'downloading')
+        history.update(status='Completed',storage='/fixture/done')
+        self.assertEqual(read(empty,{'history':{'slots':[history]}})['state'],'importing')
+        self.assertEqual(self.clients.writes,[])
+
+    def test_sab_failed_reads_cannot_report_absence_or_publish_files(self):
+        from storiesonhand_web.services import DownloadNotPresent
+        for mode in ('queue','history'):
+            for failure in ({'status':False},{'error':'restarting'}):
+                for payload in ({mode:{'slots':[]},**failure},{mode:{'slots':[],**failure}}):
+                    responses=[] if mode=='queue' else [{'queue':{'slots':[]}}]
+                    with patch.object(self.service,'sab',side_effect=[*responses,payload]),self.assertRaises(ServiceError) as error:
+                        self.service.progress('sabnzbd:'+self.clients.sab_id)
+                    self.assertNotIsInstance(error.exception,DownloadNotPresent)
+
     def test_torrent_integrity_check_or_missing_path_cannot_publish(self):
         identity='qbittorrent:'+self.clients.qb_tag
         self.assertEqual(self.service.progress(identity)['state'],'downloading')
