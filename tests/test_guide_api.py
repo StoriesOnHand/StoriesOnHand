@@ -31,6 +31,21 @@ class GuideAPITests(unittest.TestCase):
         review=self.post('/api/admin/guides/preview',body);self.assertEqual(review.status_code,200);self.assertTrue(review.json['ready'])
         return dict(body,digest=review.json['digest'],maxSizeGB=review.json['maxSizeGB'])
 
+    def test_sample_requires_current_review_and_admin(self):
+        path = '/api/admin/guides/sample'
+        self.assertIn(self.post(path, {}).status_code, (401, 403))
+        self.login()
+        body = dict(self.reviewed(), title='Fictional.Harbor.2024.1080p.WEB-DL', sizeGB=4,
+                    audio='en', original='en')
+        before = self.get('/api/admin/profiles').json
+        response = self.post(path, body)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertTrue(response.json['previewOnly'])
+        self.assertIn('customFormatScore', response.json['result'])
+        for change in [dict(digest='expired'), dict(sizeGB=-1), dict(title=''), dict(audio=5)]:
+            self.assertEqual(self.post(path, dict(body, **change)).status_code, 400)
+        self.assertEqual(self.get('/api/admin/profiles').json, before)
+
     def test_browse_and_preview_are_offline_and_do_not_change_profiles(self):
         self.login()
         before=self.get('/api/admin/profiles').json['profiles']

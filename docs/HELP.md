@@ -16,7 +16,13 @@ Open your household’s server address. The public project website hosts this gu
 
 Choose a sign-in method offered by your administrator. If your usual provider is missing, ask the administrator to check its connection. Use the same account on your phone and computer so your watchlist and requests stay together.
 
+## Test a quality preset
+
+In Pro settings, open Quality and choose a guide preset. If unscored formats should have no effect, choose **Set missing scores to zero**. This keeps the existing scores. Review changes and resolve any blockers. Expand **Test a release name**, enter a filename, size and language codes, then choose **Score sample**. This uses the reviewed preset without activating it. Indexer flags, availability and final import checks can change the actual selection.
+
 ## Discover and search
+
+If you left a tab open during an upgrade and a page fails to load, save any edits in other tabs and choose **Reload** in the affected tab. This fetches the current interface.
 
 Select **All** before searching across movies, TV and anime. Try a distinctive part of the title if a full name gives no matches. For titles with apostrophes, try a word on either side of the punctuation. Use the year to distinguish remakes.
 

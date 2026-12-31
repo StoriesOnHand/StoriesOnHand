@@ -116,6 +116,35 @@ function Policy({profile,act,reload,busy}:{profile:Row;act:Action;reload:()=>voi
  <button className="primary" onClick={async()=>{if((await act('profiles/'+profile.id+'/video-policy',rules)).policy)reload()}}>Save profile rules</button>
  </fieldset></article>
 }
+function SampleScore({act,profile}:{act:Action;profile:Row}){
+ const [fields,setFields]=useState({title:'',sizeGB:'4',audio:'en',original:'en'});
+ const [result,setResult]=useState<Row>();
+ function field(key:keyof typeof fields,label:string){
+   return <label>{label}<input value={fields[key]} maxLength={key==='title'?300:key==='sizeGB'?10:2}
+     onChange={event=>{setFields({...fields,[key]:event.target.value});setResult(undefined)}}/></label>;
+ }
+ async function test(){
+   setResult(undefined);
+   const sample=await act('guides/sample',{...profile,...fields,sizeGB:Number(fields.sizeGB),
+     audio:fields.audio.toLowerCase(),original:fields.original.toLowerCase()});
+   setResult(sample.result);
+ }
+ return <details>
+   <summary>Test a release name</summary>
+   <p>Preview quality and format points without searching or downloading. Assumes no indexer flags. Other request rules still apply.</p>
+   {field('title','Release name')}
+   {field('sizeGB','File size (GB)')}
+   {field('audio','Audio language (two letters)')}
+   {field('original','Original language (two letters)')}
+   <button type="button" disabled={!fields.title.trim()} onClick={test}>Score sample</button>
+   {result&&<div role="status">
+     <strong>{result.quality} · {result.qualityRank?'Enabled':'Disabled'}</strong>
+     <p>Format score {result.customFormatScore} · Minimum {result.minFormatScore} · {result.meetsMinimum?'Meets minimum':'Below minimum'}</p>
+     {result.customFormats.map((match:Row,i:number)=><p key={i}>{match.name} · {match.score>0?'+':''}{match.score}</p>)}
+   </div>}
+ </details>
+}
+
 function Quality({data,act,busy,reload}:Props){
  const [scoreQuery,find]=useState(''),[changed,only]=useState(false);
  const [kind,choose]=useState('movie'),[query,filter]=useState(''),[selected,pick]=useState<Row>(),[review,show]=useState<Row>(),[max,limit]=useState(''),[scores,score]=useState<Row>({}),[dirty,mark]=useState(false);
@@ -157,7 +186,14 @@ function Quality({data,act,busy,reload}:Props){
  <details open><summary>Custom format scores ({review.customFormats.length})</summary>
  <input aria-label="Find a format" placeholder="Find a format" value={scoreQuery} onChange={e=>find(e.target.value)}/>
  <div className="actions"><button onClick={()=>only(!changed)} aria-pressed={changed}>Modified only</button><button disabled={!Object.keys(scores).length} onClick={()=>{score({});mark(true)}}>Reset scores</button></div>
- <div className="scores">{review.customFormats.filter((f:Row)=>f.name.toLowerCase().includes(scoreQuery.toLowerCase())&&(!changed||(scores[f.id]??f.guideScore)!==f.guideScore)).map((f:Row)=><label key={f.id}><span>{f.name}<small>Guide {f.guideScore}</small></span><input type="number" value={scores[f.id]??f.guideScore} onChange={e=>{score({...scores,[f.id]:Number(e.target.value)});mark(true)}}/></label>)}</div></details>
+ {review.customFormats.some((f:Row)=>(scores[f.id]??f.guideScore)==null)&&
+   <button type="button" onClick={()=>{
+     const next={...scores};
+     for(const f of review.customFormats) if((next[f.id]??f.guideScore)==null) next[f.id]=0;
+     score(next);mark(true);
+   }}>Set missing scores to zero</button>}
+ <div className="scores">{review.customFormats.filter((f:Row)=>f.name.toLowerCase().includes(scoreQuery.toLowerCase())&&(!changed||(scores[f.id]??f.guideScore)!==f.guideScore)).map((f:Row)=><label key={f.id}><span>{f.name}<small>Guide {f.guideScore}</small></span><input type="number" value={scores[f.id]??f.guideScore??''} onChange={e=>{score({...scores,[f.id]:Number(e.target.value)});mark(true)}}/></label>)}</div></details>
+ {review.ready&&!dirty&&<SampleScore key={review.digest} act={act} profile={{...payload(selected),digest:review.digest}}/>}
  {review.blockers?.map((b:unknown,i:number)=><p key={i}>{String(b)}</p>)}
  </>}
  <div className="actions"><button onClick={()=>preview(selected)}>Review changes</button>

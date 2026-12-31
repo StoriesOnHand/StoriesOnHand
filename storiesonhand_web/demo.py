@@ -4,6 +4,7 @@ from html import escape
 from pathlib import Path
 from datetime import date,timedelta
 import json,os,re,time
+from .static_cache import cache_bundle
 
 from flask import Flask, Response, jsonify, request, send_file
 
@@ -54,7 +55,7 @@ def create_demo():
           'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
           'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
           'Cache-Control':'no-store' if request.path.startswith('/api/') else 'no-cache' if response.mimetype=='text/html' else 'public, max-age=300'})
-        return response
+        return cache_bundle(response)
 
     @app.get('/health')
     def health():return jsonify(ok=True,mode='fictional-read-only-demo')
