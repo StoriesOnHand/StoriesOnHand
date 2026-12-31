@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.85",
+      "title": "Scheduled upgrades honor manual choices",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Scheduled checks discard results if a manual selection, block or failure intervenes.",
+        "Only releases returned by the current upgrade search can be selected automatically."
+      ]
+    },
+    {
       "version": "0.9.84",
       "title": "Manual release choices take priority",
       "date": "2026-12-31",

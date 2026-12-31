@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Scheduled upgrade searches
+
+A scheduled search leaves your existing file in place when you choose a release or a failure starts a cooldown. Older results may still appear in the list. Automatic selection uses only eligible results returned by the latest search.
+
 ## A better release appeared while you were choosing a copy
 
 Your pending manual choice takes priority. If the job changes while an upgrade is being checked, the automatic check discards the new candidates. The current library file stays available. Review your selection in Requests before choosing another copy.

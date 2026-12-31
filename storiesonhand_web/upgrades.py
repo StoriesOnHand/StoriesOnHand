@@ -8,6 +8,13 @@ from storiesonhand_core.acquisition import Jobs,assess
 from storiesonhand_core.quality_policy import better,policy,can_improve
 
 
+def usable_upgrade(db,job,release):
+    key=release_management.fingerprint(release)
+    return not release_management.is_blocked(db,key) and not db.execute(
+        'SELECT 1 FROM acquisition_release WHERE job_id=? AND fingerprint=? AND (rejected=1 OR id=?)',
+        (job['id'],key,job['selected_release'])).fetchone()
+
+
 class UpgradeMonitor:
     def __init__(self,engine):self.engine=engine
 
@@ -115,12 +122,7 @@ class UpgradeMonitor:
         if not can_improve(item['_quality'],previous):return False
         candidates=[dict(r,assessment=assess(r,item,unit)) for r in releases[:20]]
         candidates=[r for r in candidates if better(item['_quality'],previous,r['assessment'])]
-        def usable(release):
-            key=release_management.fingerprint(release)
-            return not release_management.is_blocked(db,key) and not db.execute(
-                'SELECT 1 FROM acquisition_release WHERE job_id=? AND fingerprint=? AND (rejected=1 OR id=?)',
-                (job['id'],key,job['selected_release'])).fetchone()
-        candidates=[r for r in candidates if usable(r)]
+        candidates=[r for r in candidates if usable_upgrade(db,job,r)]
         if not candidates:return False
         if not self.verify_baseline(imported,item,previous):return False
         db.execute('BEGIN IMMEDIATE')
@@ -137,7 +139,7 @@ class UpgradeMonitor:
                 db.rollback()
                 return False
             # Store choices only after the final checks, in the same transaction as the upgrade.
-            candidates=[r for r in candidates if usable(r)]
+            candidates=[r for r in candidates if usable_upgrade(db,job,r)]
             if not candidates:
                 db.rollback()
                 return False
@@ -234,24 +236,36 @@ class UpgradeMonitor:
             with db:db.execute("INSERT INTO engine_setting VALUES('upgrade-fallback-next',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(stamp+3600),))
         if (not self.check_actor(db,requested_by,self.engine.item(db,row)) or not self.engine.current_job(db,row,item,states=('available',))
                 or self.engine.video_operation_busy(db,row['catalog_id'])):return
-        from . import video_guard
+        if db.execute('SELECT 1 FROM release_selection WHERE job_id=?',(row['id'],)).fetchone():return
+        guarded=self.engine.config.get('_video_only')
+        if guarded and video_guard.feed_waiting(db,row,item,unit):return
         video_guard.search(self.engine,db,row,item)
         releases,_=self.engine.services.search(item,unit)
         upgrades=[r for r in releases if better(item['_quality'],old,r['assessment'])]
         if not upgrades:return
-        jobs=Jobs(db);jobs.releases(row['id'],upgrades)
-        choices=[r for r in jobs.choices(row['id']) if better(item['_quality'],old,r['assessment'])]
-        if not choices:return
+        jobs=Jobs(db)
         previous={key:row[key] for key in ('imported','selected_release','client_id')}
         with db:
             db.execute('BEGIN IMMEDIATE')
             live=db.execute('SELECT * FROM acquisition_job WHERE id=?',(row['id'],)).fetchone()
             if (not live or live['detached'] or live['state']!='available' or live['selected_release']!=row['selected_release']
                     or live['unit']!=row['unit'] or live['imported']!=row['imported'] or not jobs.enabled()
+                    or live['client_id']!=row['client_id'] or live['updated']!=row['updated']
+                    or db.execute('SELECT 1 FROM release_selection WHERE job_id=?',(row['id'],)).fetchone()
+                    or release_timing.read(db)!=item.get('_releaseDelays')
                     or not self.check_actor(db,requested_by,self.engine.item(db,live))
                     or self.engine.video_operation_busy(db,row['catalog_id'])
                     or self.engine.profile_signature(db,self.engine.item(db,live))!=item['_profileSignature']
                     or not self.engine.permitted(db,live,self.engine.item(db,live),local_only=True)):return
+            if guarded and video_guard.feed_waiting(db,live,self.engine.item(db,live),unit,after_search=True):return
+            # Only this search's results may be dispatched. Old choices can remain visible.
+            failed=jobs.previous_failures(row['id'])
+            fresh={jobs.record_release(row['id'],r) for r in upgrades
+                   if release_management.fingerprint(r) not in failed and usable_upgrade(db,live,r)}
+            choices=[r for r in jobs.choices(row['id']) if r['id'] in fresh and better(item['_quality'],old,r['assessment'])]
+            if not choices:
+                db.rollback()
+                return
             db.execute('UPDATE acquisition_upgrade SET previous=?,message=? WHERE job_id=?',(json.dumps(previous),'Checking a better copy; existing files retained.',row['id']))
             db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(dict(unit,_upgrade=True)),row['id']))
         current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(row['id'],)).fetchone()
