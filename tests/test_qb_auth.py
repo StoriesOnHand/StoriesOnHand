@@ -47,6 +47,27 @@ class QbSubmissionTests(unittest.TestCase):
         Services.confirm_qb_add(session,'http://download.test',response,'gather-fictional','a'*40)
         return session
 
+    @mock.patch('storiesonhand_web.services.time.sleep')
+    def test_delayed_tag_visibility_rechecks_without_resubmitting(self,sleep):
+        reply=mock.Mock(status_code=200,text='json')
+        reply.json.return_value=dict(success_count=1,pending_count=0,failure_count=0)
+        session=mock.Mock()
+        session.get.return_value.status_code=200
+        record=dict(category='gather',tags='gather-43',hash='a'*40)
+        def verify():
+            Services.confirm_qb_add(session,'http://download.test',reply,'gather-43','a'*40)
+        session.get.return_value.json.side_effect=[[],[],[record]]
+        verify()
+        self.assertEqual(session.get.call_count,3)
+        self.assertEqual(sleep.call_count,2)
+        session.get.return_value.json.side_effect=[[],[dict(record,hash='b'*40)],[record]]
+        with self.assertRaises(SubmissionUncertain):verify()
+        self.assertEqual(session.get.call_count,5)
+        session.get.return_value.json.side_effect=[[]]*5
+        with self.assertRaises(SubmissionUncertain):verify()
+        self.assertEqual(session.get.call_count,9)
+        session.post.assert_not_called()
+
     def test_legacy_add_reply_still_works(self):
         self.check(None,text='Ok.').get.assert_not_called()
 

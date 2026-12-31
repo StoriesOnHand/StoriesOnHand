@@ -244,6 +244,8 @@ Use **Select matching household requests for removal by default** if you usually
 
 ## Accounts, privacy and content access
 
+**Viewing limits** filter what a member sees in Stories on Hand. Other players enforce their own rules. A saved policy or a hidden title alone cannot confirm that playback is blocked. Check the member’s actual player with harmless examples of allowed, restricted and unrated titles before relying on those limits.
+
 Open **Reported Issues → Discussion** to read replies. Reporters and authorized helpers can send replies. Demo replies last for this visit only.
 
 In **Settings → Household**, select an active member and open **Help with requests and issues**. Enable viewing for the queue or issues first, then select any additional actions. Choose **Save permissions** and review the member and changes before confirming. Removing viewing also removes the related actions. These permissions do not give access to administrator settings.

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.44",
+      "title": "Download confirmation",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Recheck an empty qBittorrent queue briefly when a newly accepted item takes time to appear. A conflicting match still stops confirmation. No second submission is sent.",
+        "Viewing limits now explain what to check in each media player before relying on a rating policy."
+      ]
+    },
+    {
       "version": "0.9.43",
       "title": "Household helpers",
       "date": "2026-12-30",

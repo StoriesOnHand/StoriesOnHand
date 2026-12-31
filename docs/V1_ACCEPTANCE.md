@@ -39,6 +39,19 @@ without copying another application's implementation.
 
 ## Audience and permissions release gate
 
+- Open blocker from isolated Jellyfin 12.4.0 acceptance. A fictional restricted
+  account showed just the allowed fixture after policy read-back, but playback
+  isolation for the unrated fixture failed. Keep playback unverified until
+  independent review and a passing supported-client retest. No production
+  media, user credentials or server policy were used for this check.
+- Isolated SABnzbd 5.2.0 confirmed paused queue progress, exact submission
+  recovery and missing-ID reporting using a fictional offline NZB. Completion
+  against a live provider remains outside this check.
+- Isolated qBittorrent 5.2.4 confirmed managed and shared completion, incorrect
+  identity refusal and the import hold using a pre-existing fictional file
+  with networking disabled. Real seeding duration and client recovery still
+  need separate checks.
+
 - Keep official certification, country, provider advisories, local age review
   and imported metadata as distinct evidence. Age policies cannot turn an
   unknown rating or a category label into a child-safety guarantee.
