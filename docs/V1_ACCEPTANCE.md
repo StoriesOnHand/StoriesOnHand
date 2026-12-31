@@ -116,3 +116,20 @@ accounts with uncached metadata and ARM hosts need separate measurements.
 - Publish a prebuilt install, release notes, a practical recovery guide, and
   an opt-in cutover checklist. Pause legacy services before replacing their
   writes. Preserve their data until the operator verifies the new setup.
+
+## Repeatable Linux media checks
+
+Run from the app root in a disposable Linux environment with FFmpeg, FFprobe,
+the Python dependencies, and a writable /dev/shm on a different filesystem
+from the temporary directory. The suite uses fictional media and a temporary database.
+
+```sh
+python -B -m unittest discover -s tests -p test_linux_media.py -v
+```
+
+Both tests must pass without skips. One simulates an interruption after copying
+250 videos and 250 subtitle files to a second filesystem. It verifies recovery,
+retry, destination bytes, preservation of the download links and database integrity.
+The other builds a short MKV and checks English dialogue, forced, SDH and French
+track detection, including external sidecars. These checks do not measure live
+provider availability, player preferences or physical power loss.

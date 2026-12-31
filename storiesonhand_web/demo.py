@@ -381,7 +381,8 @@ def create_demo():
                 choices.append(choice | match_evidence(choice,video))
             items.append(dict(id='example-review',title='Paper Constellations',file=video['release']+'.mkv',
                 language='en',state='review',message='Example only. Compare timing before choosing.',candidates=choices,
-                excludedCount=0,skippedProviders=[]))
+                history=[dict(state='review',changed=1768492803),dict(state='searching',changed=1768492801),
+                         dict(state='queued',changed=1768492800)],excludedCount=0,skippedProviders=[]))
         return jsonify(items=items,page=1,totalPages=1,total=len(items))
 
     @app.get('/api/admin/subtitles/settings')

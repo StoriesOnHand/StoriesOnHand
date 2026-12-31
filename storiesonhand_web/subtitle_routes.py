@@ -372,6 +372,15 @@ def register(app,engine,db,account,admin,catalog_item):
         rows=db().execute('SELECT s.*,c.title,(SELECT COUNT(*) FROM subtitle_exclusion x WHERE x.job_id=s.id) AS excluded FROM subtitle_job s JOIN catalog c ON c.id=s.catalog_id WHERE '+where+' ORDER BY s.updated DESC,s.id LIMIT 20 OFFSET ?',[*params,(page-1)*20]).fetchall()
         administrator(db(),account())
         if policies.get(account().id)!=policy:raise PermissionError()
+        # Limit history to the current authorized page. Never retain provider payloads or captions.
+        timeline={row['id']:[] for row in rows}
+        if timeline:
+            marks=','.join('?' for _ in timeline)
+            for job,state,stamp in db().execute(
+                    f'SELECT job_id,state,changed FROM subtitle_transition WHERE job_id IN ({marks}) ORDER BY seq DESC',
+                    tuple(timeline)):
+                timeline[job].append(dict(state=state,changed=stamp))
+
         def public(row):
             from pathlib import Path
             from .subtitle_providers import match_evidence
@@ -380,6 +389,7 @@ def register(app,engine,db,account,admin,catalog_item):
             preview=db().execute('SELECT before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone() if row['state']=='preview' and row['actor_id']==account().id else None
             return {'id':row['id'],'catalogId':row['catalog_id'],'title':row['title'],'file':Path(row['media']).name,'state':row['state'],'message':row['message'],
                 'language':choice['language'],'forced':choice['forced'],'upgrade':choice.get('upgrade',False),'updated':row['updated'],'attempts':row['attempts'],'excludedCount':row['excluded'],
+                'history':timeline[row['id']] or [dict(state=row['state'],changed=row['updated'])],
                 'skippedProviders':list(skipped_groups(row)) if row['excluded'] else [],
                 'timingPreview':{'before':json.loads(preview[0]),'after':json.loads(preview[1]),'expired':preview[2]<time.time()} if preview else None,
                 'candidates':[{key:c[key] for key in ('id','provider','release','language','hearingImpaired','forced','exact','hashMatch')} | match_evidence(c,identity) for c in json.loads(row['candidates'])]}

@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.48",
+      "title": "Subtitle check history",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Expand Check history on a subtitle job to see its last 20 status changes, newest first. Existing jobs start with their last known status."
+      ]
+    },
+    {
       "version": "0.9.47",
       "title": "Subtitle match details",
       "date": "2026-12-30",

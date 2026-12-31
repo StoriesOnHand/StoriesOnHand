@@ -112,6 +112,14 @@ export function SubtitleQueue({csrf,paused}:Props&{paused:boolean}){
  {rows(data.items).map(job=><article key={job.id} className="review-item">
  <h4>{job.title} · {job.language} {job.forced?'· Forced':''}</h4><small>{job.file}</small>
  <p>{job.state} · {job.message}</p>
+ {rows(job.history).length>0&&<details>
+ <summary>Check history</summary>
+ <ol className="my-2 space-y-1">
+ {rows(job.history).map((event,i)=><li key={i}>
+ <span className="capitalize">{event.state}</span> · <small>{new Date(event.changed*1000).toLocaleString()}</small>
+ </li>)}
+ </ol>
+ </details>}
  <Choices job={job} run={(action,body)=>run(job.id,action,body)}/>
  </article>)}
  {data.totalPages>1&&<div className="actions">

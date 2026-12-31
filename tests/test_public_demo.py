@@ -11,6 +11,7 @@ class DemoTests(unittest.TestCase):
 
     def test_demo_subtitle_review_is_fictional_and_read_only(self):
         jobs=self.client.get('/api/admin/subtitles?status=review').json['items']
+        self.assertEqual([e['state'] for e in jobs[0]['history']],['review','searching','queued'])
         self.assertEqual([c['matchScore'] for c in jobs[0]['candidates']],[40,20])
         self.assertEqual(self.client.post('/api/admin/subtitles/example-review/preview',json={}).status_code,403)
 

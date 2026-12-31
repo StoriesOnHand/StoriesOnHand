@@ -200,6 +200,29 @@ class SubtitleRouteTests(unittest.TestCase):
             VALUES(?,1,?,?,? ,?,'fictional',?,'Fictional status',0,?)''',
             (identity,self.catalog,'fictional-'+identity+'.mkv','{}',json.dumps({'language':'en','forced':False,'hearing':'any'}),state,stamp))
 
+    def test_check_history_bounded_private_and_compatible_with_existing_jobs(self):
+        identity='e'*32
+        with self.db:
+            self.insert(identity,'queued',time.time())
+            self.db.execute('DELETE FROM subtitle_transition WHERE job_id=?',(identity,))
+        def history():
+            items=self.client.get('/api/admin/subtitles',base_url=self.url).json['items']
+            return next(i['history'] for i in items if i['id']==identity)
+        self.assertEqual([e['state'] for e in history()],['queued'])
+        with self.db:
+            self.db.execute("UPDATE subtitle_job SET state='searching' WHERE id=?",(identity,))
+        self.assertEqual([e['state'] for e in history()],['searching','queued'])
+        with self.db:
+            for i in range(30):
+                self.db.execute("UPDATE subtitle_job SET state=?,updated=?,message='private detail' WHERE id=?",
+                                ('missing' if i%2 else 'queued',1000+i,identity))
+            self.db.execute("UPDATE subtitle_job SET state=state WHERE id=?",(identity,))
+        events=history()
+        self.assertEqual(len(events),20)
+        self.assertEqual(events[0],{'state':'missing','changed':1029})
+        self.assertEqual(events[-1],{'state':'queued','changed':1010})
+        self.assertNotIn('private detail',str(events))
+
     def test_skip_identity_is_stable_and_reversible_for_one_search(self):
         identity='d'*32
         route='/api/admin/subtitles/'+identity

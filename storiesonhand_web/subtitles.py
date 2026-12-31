@@ -33,6 +33,22 @@ SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
  CREATE TABLE IF NOT EXISTS subtitle_exclusion(
  job_id TEXT NOT NULL REFERENCES subtitle_job(id) ON DELETE CASCADE,provider TEXT NOT NULL,file_id TEXT NOT NULL,
  PRIMARY KEY(job_id,provider,file_id));
+ CREATE TABLE IF NOT EXISTS subtitle_transition(
+ seq INTEGER PRIMARY KEY, job_id TEXT NOT NULL REFERENCES subtitle_job(id) ON DELETE CASCADE,
+ state TEXT NOT NULL, changed REAL NOT NULL);
+ CREATE INDEX IF NOT EXISTS subtitle_timeline ON subtitle_transition(job_id,seq);
+ CREATE TRIGGER IF NOT EXISTS subtitle_created AFTER INSERT ON subtitle_job BEGIN
+   INSERT INTO subtitle_transition(job_id,state,changed) VALUES(NEW.id,NEW.state,NEW.updated);
+ END;
+ CREATE TRIGGER IF NOT EXISTS subtitle_changed AFTER UPDATE OF state ON subtitle_job
+ WHEN OLD.state<>NEW.state BEGIN
+   INSERT INTO subtitle_transition(job_id,state,changed)
+     SELECT OLD.id,OLD.state,OLD.updated WHERE NOT EXISTS
+       (SELECT 1 FROM subtitle_transition WHERE job_id=OLD.id);
+   INSERT INTO subtitle_transition(job_id,state,changed) VALUES(NEW.id,NEW.state,NEW.updated);
+   DELETE FROM subtitle_transition WHERE job_id=NEW.id AND seq<=(
+     SELECT seq FROM subtitle_transition WHERE job_id=NEW.id ORDER BY seq DESC LIMIT 1 OFFSET 20);
+ END;
  CREATE INDEX IF NOT EXISTS subtitle_due ON subtitle_job(state,due);
  CREATE TABLE IF NOT EXISTS subtitle_preview(job_id TEXT PRIMARY KEY,identity TEXT NOT NULL,signature TEXT NOT NULL,
  content BLOB NOT NULL,before_sample TEXT NOT NULL,after_sample TEXT NOT NULL,expires REAL NOT NULL);'''

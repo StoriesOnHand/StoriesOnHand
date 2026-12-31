@@ -252,6 +252,14 @@ class SubtitleWorkTests(unittest.TestCase):
         better=dict(self.candidate,fileId='verified-fixture',hashMatch=True)
         return row,original,better
 
+    def test_only_stronger_verified_matches_can_upgrade_older_baselines(self):
+        row,_,better=self.queue_verified_upgrade()
+        baseline=json.loads(row['identity'])['subtitleBaseline']
+        self.assertEqual(baseline.pop('matchScore'),80)
+        self.assertTrue(self.work.is_verified_upgrade(better,baseline))
+        self.assertFalse(self.work.is_verified_upgrade(better,dict(baseline,matchScore=100)))
+        self.assertFalse(self.work.is_verified_upgrade(dict(better,hashMatch=False,matchScore=100),baseline))
+
     def test_automatic_verified_upgrade_is_additive_and_not_repeated(self):
         row,original,better=self.queue_verified_upgrade()
         upgraded=SRT.replace(b'fictional',b'revised')
