@@ -56,7 +56,7 @@ function Choices({job,run}:{job:Row;run:DoAction}){
  <option value="wrap32">32 characters</option><option value="wrap42">42 characters</option></select></label>
  </div>
  {rows(job.candidates).map(c=><div key={c.id} className="review-item">
- <strong>{c.release||c.provider}</strong><p>{c.provider} · {c.language} {c.hashMatch?'· Verified file match':''} {c.forced?'· Forced':''} {c.hearingImpaired?'· SDH':''}</p>
+ <strong>{c.release||c.provider}</strong><p>{c.provider} · {c.language} {c.hashMatch?'· Verified file match':c.exact?'· Release name matches':'· Check timing'} {c.forced?'· Forced':''} {c.hearingImpaired?'· SDH':''}</p>
  <div className="actions">
  <button disabled={(fromFps==='same')!==(toFps==='same')} onClick={()=>run('preview',{candidateId:c.id,timing:{offsetMs,fromFps,toFps,captionLayout}})}>Preview timing</button>
  <button onClick={()=>run('exclude',{candidateId:c.id})}>Skip match</button>

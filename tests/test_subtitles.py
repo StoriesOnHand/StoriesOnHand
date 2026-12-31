@@ -19,6 +19,26 @@ SRT=b'1\n00:00:01,000 --> 00:00:03,000\nA fictional caption.\n'
 
 
 class SubtitleProviderTests(unittest.TestCase):
+    def test_release_keys_preserve_international_titles(self):
+        from storiesonhand_web.subtitle_providers import release_matches
+        for one,two in [('星の島','月の島'),('日出','日落'),('בוקר','לילה'),('가을','여름')]:
+            self.assertFalse(release_matches(one,two))
+            self.assertFalse(release_matches(one+'.S01E02.1080p',two+'.S01E02.1080p'))
+            self.assertTrue(release_matches(one+'.S01E02.mkv',one+' S01E02.srt'))
+        self.assertFalse(release_matches('...','---'))
+        self.assertTrue(release_matches('Café.1080p','Cafe\u0301 1080p'))
+
+    def test_encoding_evidence_only_orders_manual_choices(self):
+        from storiesonhand_web.subtitle_providers import rank_matches
+        def choice(release,downloads,exact=False,hashed=False):
+            return dict(release=release,downloads=downloads,exact=exact,hashMatch=hashed,hearingImpaired=False)
+        rows=[choice('Other.BluRay.1080p',500),choice('Other.WEB-DL.720p',70),
+              choice('Other.WEB-DL.1080p',2),choice('Title.WEB-DL.1080p',1,True),
+              choice('Verified',0,True,True)]
+        rank_matches(rows,{'release':'Title.WEB-DL.1080p'},'any')
+        self.assertEqual([r['downloads'] for r in rows],[0,1,2,70,500])
+        self.assertFalse(any(r['exact'] for r in rows[2:]))
+
     def test_malformed_markup_is_bounded_before_tag_parsing(self):
         start=time.monotonic()
         for length in (8000,32000,1_000_000):
@@ -57,6 +77,20 @@ class SubtitleProviderTests(unittest.TestCase):
             rows=SubtitleProviders.opensubtitles(identity,'en',{'api_key':'fictional'},hearing='any',forced=False)
         self.assertEqual(len(rows),1);self.assertTrue(rows[0]['exact']);self.assertFalse(rows[0]['hashMatch'])
         self.assertEqual(remote.call_args.kwargs['params']['parent_tmdb_id'],42)
+
+    def test_bad_rows_and_failed_secondary_provider_keep_valid_choices(self):
+        identity=dict(tmdbId=42,tvdbId=5,season=1,episode=2,release='月の島.S01E02')
+        attrs=dict(language='en',feature_details=dict(parent_tmdb_id=42,season_number=1,episode_number=2),
+                   files=[dict(file_id=42)],release='星の島.S01E02',download_count='unknown')
+        data=[None,{},dict(attributes=None),dict(attributes=dict(attrs,files=[None])),
+              dict(attributes=dict(attrs,feature_details=None)),dict(attributes=attrs)]
+        providers=SubtitleProviders({'services':{'opensubtitles':{'api_key':'fictional'}}})
+        with patch('storiesonhand_web.subtitle_providers.document',side_effect=[{'data':data},{'shows':None}]):
+            results,partial=providers.search(identity,'en')
+        self.assertTrue(partial)
+        self.assertEqual(len(results),1)
+        self.assertFalse(results[0]['exact'])
+        self.assertEqual(results[0]['downloads'],0)
 
     def test_download_never_sends_api_key_to_signed_file_host_or_follows_external_url(self):
         p=SubtitleProviders({'services':{'opensubtitles':{'api_key':'fictional'}}});candidate={'provider':'opensubtitles','fileId':7}

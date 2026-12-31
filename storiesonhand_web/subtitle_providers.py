@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import unicodedata
 import struct
 import time
 from urllib.parse import urlsplit, urljoin, quote
@@ -78,7 +79,40 @@ def movie_hash(stream,size):
 
 
 def release_key(value):
-    return re.sub(r'[^a-z0-9]+','',re.sub(r'\.(?:mkv|mp4|avi|srt)$','',str(value),flags=re.I).casefold())
+    # Preserve scripts and combining marks. Distinct titles may share the same
+    # episode number and encoding tags, or have no ASCII letters whatsoever.
+    stem = re.sub(r'\.(?:mkv|mp4|avi|srt)$', '', str(value or ''), flags=re.I)
+    text = unicodedata.normalize('NFKC', stem).casefold()
+    return ''.join(c for c in text if c.isalnum() or unicodedata.category(c).startswith('M'))
+
+
+def release_matches(expected, actual):
+    key = release_key(expected)
+    return bool(key and any(c.isalnum() for c in key) and key == release_key(actual))
+
+
+def variant_tags(release):
+    text = str(release or '').casefold()
+    source = set()
+    for label, pattern in (('web', r'web(?:[ ._-]?(?:dl|rip))?'), ('disc', r'blu[ ._-]?ray|bd(?:rip|remux)'), ('tv', 'hdtv')):
+        if re.search(r'(?<![a-z0-9])(?:'+pattern+r')(?![a-z0-9])', text):
+            source.add(label)
+    resolution = set(re.findall(r'(?<!\d)(480|576|720|1080|2160)p(?!\d)', text))
+    return source, resolution
+
+
+def rank_matches(results, identity, hearing):
+    """Use encoding evidence for review order only. Never promote a partial match."""
+    expected = variant_tags(identity.get('release'))
+    def order(row):
+        tags = variant_tags(row.get('release'))
+        score = 0
+        for weight, left, right in zip((2, 1), expected, tags):
+            if left and right:
+                score += weight if len(left)==1 and left==right else -weight
+        return (not row['exact'], not row['hashMatch'], row['hearingImpaired']!=(hearing=='prefer'),
+                -score, -row['downloads'])
+    results.sort(key=order)
 
 
 def clean_srt(content):
@@ -138,7 +172,7 @@ class SubtitleProviders:
         if not responded and errors:raise errors[0]
         if forced and not responded:raise SubtitleProviderError('Connect OpenSubtitles to search for missing forced tracks.',retry_after=86400)
         if not responded:raise SubtitleProviderError('Connect OpenSubtitles or SubDL for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
-        results.sort(key=lambda r:(not r['exact'],not r['hashMatch'],r['hearingImpaired']!=(hearing=='prefer'),-r['downloads']))
+        rank_matches(results, identity, hearing)
         return results,bool(errors)
 
     @staticmethod
@@ -160,7 +194,11 @@ class SubtitleProviders:
         if not isinstance(rows,list):raise SubtitleProviderError('The subtitle provider returned an invalid result list.')
         results=[]
         for row in rows[:200]:
-            a=row.get('attributes',{});feature=a.get('feature_details',{})
+            if not isinstance(row,dict) or not isinstance(row.get('attributes'),dict):continue
+            a=row['attributes']
+            feature=a.get('feature_details')
+            if not isinstance(feature,dict):continue
+            if any(k in a and type(a[k]) is not bool for k in ('foreign_parts_only','hearing_impaired')):continue
             if a.get('language')!=language or bool(a.get('foreign_parts_only'))!=forced or (hearing=='exclude' and a.get('hearing_impaired')):continue
             expected=identity.get('episode')
             if expected:
@@ -170,12 +208,16 @@ class SubtitleProviders:
             if not matches:continue
             files=a.get('files',[])
             # One SRT alongside one video; multipart subtitles require review elsewhere.
-            if not isinstance(files,list) or len(files)!=1 or type(files[0].get('file_id')) is not int or not 0<files[0]['file_id']<2**63:continue
-            release=str(a.get('release') or files[0].get('file_name') or '')[:500]
-            exact=bool(identity.get('release') and release_key(release)==release_key(identity['release']))
+            if not isinstance(files,list) or len(files)!=1 or not isinstance(files[0],dict) or type(files[0].get('file_id')) is not int or not 0<files[0]['file_id']<2**63:continue
+            release=a.get('release') or files[0].get('file_name') or ''
+            if not isinstance(release,str):continue
+            release=release[:500]
+            count=a.get('download_count')
+            if type(count) is not int:count=0
+            exact=release_matches(identity.get('release'),release)
             hashed=bool(identity.get('hash') and a.get('moviehash_match') is True)
             results.append(dict(provider='opensubtitles',fileId=files[0]['file_id'],release=release,language=language,
-                hearingImpaired=bool(a.get('hearing_impaired')),forced=forced,exact=exact or hashed,hashMatch=hashed,downloads=min(10**9,max(0,int(a.get('download_count') or 0)))))
+                hearingImpaired=bool(a.get('hearing_impaired')),forced=forced,exact=exact or hashed,hashMatch=hashed,downloads=min(10**9,max(0,count))))
         return results
 
     @staticmethod
@@ -184,11 +226,16 @@ class SubtitleProviders:
         if type(tvdb) is not int or tvdb<1 or type(season) is not int or type(episode) is not int or episode<1:return []
         shows=document('GET',GEST+'/shows/external/tvdb/'+str(tvdb)).get('shows',[])
         results=[]
+        if not isinstance(shows,list):raise SubtitleProviderError('The subtitle provider returned an invalid show list.')
         for show in shows[:3]:
+            if not isinstance(show,dict):continue
             sid=show.get('id')
             if show.get('tvDbId')!=tvdb or not isinstance(sid,str) or not re.fullmatch(r'[A-Za-z0-9-]{1,80}',sid):continue
             data=document('GET',f'{GEST}/subtitles/get/{sid}/{season}/{episode}/'+quote(LANGUAGES[language],safe=''))
-            for row in data.get('matchingSubtitles',[])[:200]:
+            matches=data.get('matchingSubtitles',[])
+            if not isinstance(matches,list):raise SubtitleProviderError('The subtitle provider returned an invalid subtitle list.')
+            for row in matches[:200]:
+                if not isinstance(row,dict):continue
                 from .subtitle_languages import subtitle_language
                 declared=[row[k] for k in ('language','languageCode') if row.get(k)]
                 if any(not isinstance(v,str) or (v.casefold()!=LANGUAGES[language].casefold() and subtitle_language(v)!=language) for v in declared):continue
@@ -199,7 +246,7 @@ class SubtitleProviders:
                 if uri!='/subtitles/download/'+rid:continue
                 if hearing=='exclude' and row.get('hearingImpaired'):continue
                 release=str(row.get('version') or '')[:500]
-                exact=bool(identity.get('release') and release_key(identity['release']) in [release_key(v) for v in release.split(',')])
+                exact=any(release_matches(identity.get('release'),v) for v in release.split(','))
                 results.append(dict(provider='gestdown',fileId=rid,uri=uri,release=release,language=language,hearingImpaired=bool(row.get('hearingImpaired')),forced=False,exact=exact,hashMatch=False,downloads=0))
         return results
 
