@@ -459,6 +459,36 @@ class SubtitleWorkTests(unittest.TestCase):
         row=self.scan()
         self.assertEqual(self.work.excluded(self.db,row['id']),set())
 
+    def test_download_outage_uses_next_exact_provider_for_same_track(self):
+        other=dict(self.candidate,provider='opensubtitles',fileId=42)
+        choices=[self.candidate,dict(self.candidate,fileId='other'),
+                 dict(other,language='fr',fileId=43),dict(other,forced=True,fileId=44),
+                 dict(other,exact=False,fileId=45),other]
+        _,fetch=self.run_job(self.scan(),candidates=choices,
+                             download=[SubtitleProviderError('Fixture outage'),SRT])
+        self.assertEqual([c.args[0]['fileId'] for c in fetch.call_args_list],['fictional',42])
+        self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT)
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'available')
+
+    def test_provider_failures_keep_longest_retry_and_do_not_publish(self):
+        choices=[self.candidate,dict(self.candidate,provider='opensubtitles',fileId=42)]
+        before=time.time()
+        _,fetch=self.run_job(self.scan(),candidates=choices,download=[
+            SubtitleProviderError('Wait for quota',retry_after=7200),SubtitleProviderError('Offline')])
+        state,due=self.db.execute('SELECT state,due FROM subtitle_job').fetchone()
+        self.assertEqual((fetch.call_count,state),(2,'failed'))
+        self.assertGreaterEqual(due,before+7200)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+
+    def test_restart_during_outage_prevents_another_provider_call(self):
+        def stop(candidate):
+            self.work.stop.set()
+            raise SubtitleProviderError('Offline')
+        choices=[self.candidate,dict(self.candidate,provider='opensubtitles',fileId=42)]
+        _,fetch=self.run_job(self.scan(),candidates=choices,download=stop)
+        self.assertEqual(fetch.call_count,1)
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+
     def test_exact_release_is_saved_beside_video_without_changing_it(self):
         source=self.path.read_bytes();row=self.scan();self.run_job(row)
         self.assertEqual(self.db.execute('SELECT state FROM subtitle_job').fetchone()[0],'available')

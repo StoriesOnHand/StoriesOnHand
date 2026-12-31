@@ -538,6 +538,31 @@ class Subtitles:
                 and bool(candidate.get('hearingImpaired'))==baseline['hearingImpaired']
                 and list(self.release_key(candidate))!=baseline['release'])
 
+    def download_exact(self,db,row,policy,choices):
+        # Only automatic first-time searches may switch providers. Keep the
+        # highest ranked exact file per provider and respect the longest backoff.
+        tried=set()
+        failure=None
+        for choice in choices:
+            provider=choice['provider']
+            if provider in tried or choice.get('exact') is not True or not self.matches_track(choice,policy):
+                continue
+            if tried:
+                self.authorize(db,row)
+                live=db.execute('SELECT state,selected FROM subtitle_job WHERE id=? AND identity=? AND signature=?',
+                                (row['id'],row['identity'],row['signature'])).fetchone()
+                if not live or live['state']!='downloading' or live['selected']:
+                    raise ServiceError('Subtitle work changed. Search again.')
+                if self.release_key(choice) in self.excluded(db,row['id']):continue
+            tried.add(provider)
+            try:
+                return choice,self.providers.download(choice)
+            except SubtitleProviderError as error:
+                if failure is None or error.retry_after>failure.retry_after:failure=error
+                if len(tried)>=3:break
+        if failure is not None:raise failure
+        raise ServiceError('No exact subtitle match remains. Search again.')
+
     def process(self,db,row):
         try:
             item,path,guard=self.authorize(db,row);policy=json.loads(row['policy'])
@@ -614,7 +639,10 @@ class Subtitles:
                 if preview['identity']!=row['identity'] or preview['signature']!=row['signature'] or preview['expires']<time.time():raise ValueError('This timing preview expired. Search again before adjusting subtitles.')
                 content=preview['content']
             else:
-                content=self.providers.download(candidate)
+                if not row['selected'] and not timing and not upgrade and not automatic:
+                    candidate,content=self.download_exact(db,row,policy,candidates)
+                else:
+                    content=self.providers.download(candidate)
                 if timing:
                     from .subtitle_timing import adjust,review_samples
                     adjusted=adjust(content,timing)

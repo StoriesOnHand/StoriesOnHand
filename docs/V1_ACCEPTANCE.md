@@ -46,6 +46,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.91 tests cover partial audio tags, provider precedence, separate subtitle labels, title words and one language scan across multiple scoring rules.
 
+0.9.92 fictional subtitle tests verify exact provider fallback, wrong-language and forced-track exclusions, retry delays and restart interruption.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
