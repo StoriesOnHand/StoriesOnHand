@@ -142,6 +142,30 @@ class ArrMigrationTests(unittest.TestCase):
                  for i,pattern in [(51,'FAVOR'),(52,'AVOID')]]
         return profile,formats
 
+    def test_ambiguous_tiers_and_incomplete_groups_stay_under_review(self):
+        from storiesonhand_web.arr_profiles import preview_rows
+        for source in ('sonarr','radarr'):
+            for problem in ('duplicate','boolean','fraction','nested','disabled','ambiguous member','unknown rule'):
+                with self.subTest(source=source,problem=problem):
+                    raw,formats=self.profile_records()
+                    group=raw['items'][-1]
+                    leaf=group['items'][0]
+                    if problem=='duplicate':raw['items'][1]['quality']['id']=group['id']
+                    if problem=='boolean':
+                        group['id']=1
+                        raw['cutoff']=True
+                    if problem=='fraction':raw['cutoff']=10.0
+                    if problem=='nested':leaf['items']=[group['items'][1]]
+                    if problem=='disabled':leaf['allowed']=False
+                    if problem=='ambiguous member':leaf['quality']['id']=7
+                    if problem=='unknown rule':formats[0]['specifications'][0]['implementation']='UnsupportedFixture'
+                    incoming,view,warnings=preview_rows(self.db,source,[raw],formats)
+                    self.assertFalse(warnings)
+                    self.assertFalse(view[0]['ready'])
+                    self.assertTrue(view[0]['issues'])
+                    self.assertEqual(incoming[0]['definition']['formats'],[])
+                    self.assertEqual([s['score'] for s in view[0]['scores']],[35,-13,0])
+
     def test_real_shapes_preserve_groups_rank_signed_scores_and_all_defaults(self):
         baseline=Profiles(self.db).defaults()
         raw,formats=self.profile_records()

@@ -55,6 +55,7 @@ def _profile(kind, row, formats_by_id):
     if not isinstance(raw_items,list) or not 1<=len(raw_items)<=80 or not isinstance(scores,list) or len(scores)>256:
         raise ValueError('The quality or format list is missing or exceeds the import limit.')
     issues, items, cutoff, seen = [], [], None, set()
+    tier_ids, quality_ids = set(), set()
     # API order is low to high. Native evaluation and the app's preview rank highest first.
     for entry in reversed(raw_items):
         if not isinstance(entry,dict) or type(entry.get('allowed')) is not bool:
@@ -74,8 +75,20 @@ def _profile(kind, row, formats_by_id):
             tier={'name':label,'allowed':entry['allowed']}
         if not _int(identity) or identity < 0 or seen.intersection(leaves) or len(leaves)!=len(set(leaves)):
             raise ValueError('Quality identifiers or group members are ambiguous.')
+        if identity in tier_ids:
+            issues.append('Multiple tiers share a source ID. Review the upgrade cutoff.')
+        tier_ids.add(identity)
+        for member in children or [entry]:
+            quality_id=member['quality'].get('id')
+            if not _int(quality_id) or quality_id < 0 or quality_id in quality_ids:
+                issues.append(f'Unclear quality ID in {label}.')
+            else:
+                quality_ids.add(quality_id)
+            if children and (member.get('items',[]) != [] or
+                             (entry['allowed'] and member.get('allowed',True) is not True)):
+                issues.append(f'Nested or disabled group member in {label} needs review.')
         seen.update(leaves)
-        if identity==row.get('cutoff'):cutoff=label if entry['allowed'] else None
+        if _int(row.get('cutoff')) and identity==row['cutoff']:cutoff=label if entry['allowed'] else None
         if entry['allowed'] and any(not _recognizable(kind,q) for q in leaves):
             issues.append(f'Unsupported enabled quality in {label}.')
         items.append(tier)
@@ -123,6 +136,7 @@ def _profile(kind, row, formats_by_id):
     try:validate_formats(evaluator,kind)
     except ValueError:issues.append('The combined custom-format rules exceed native limits.')
     # Drafts keep the exact scored references and tiers but never evaluate partial rules.
+    issues=list(dict.fromkeys(issues))
     ready = not issues
     definition={'source':('Sonarr' if kind=='sonarr' else 'Radarr'), 'arrMigration':True, 'application':kind,
                 'acquisitionReady':ready, 'implementationStatus':'custom-formats-v1' if ready else 'arr-review',

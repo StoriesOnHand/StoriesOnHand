@@ -161,7 +161,11 @@ def condition(rule, release, item, quality, application, deadline, facts=None):
         if 'release_type' not in facts:
             facts['release_type'] = release_type(title)
         matched = facts['release_type'] == value
-    elif implementation=='SizeSpecification':matched=fields['min']*1024**3<int(release.get('size') or 0)<=fields['max']*1024**3
+    elif implementation=='SizeSpecification':
+        size=release.get('size')
+        if type(size) is not int or size<=0:
+            raise EvaluationUnavailable('A positive byte count is required for size rules.')
+        matched=fields['min']*1024**3<size<=fields['max']*1024**3
     elif implementation=='IndexerFlagSpecification':
         from .indexer_flags import value as flag_value
         flags=flag_value(release.get('indexerFlags',0),application)

@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.82",
+      "title": "Safer quality profile imports",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Ambiguous quality IDs, invalid upgrade cutoffs and unsupported group layouts stay in review with their scores visible.",
+        "Missing or invalid release sizes cannot earn points from a negated size rule."
+      ]
+    },
+    {
       "version": "0.9.81",
       "title": "More accurate TV season packs",
       "date": "2026-12-31",
