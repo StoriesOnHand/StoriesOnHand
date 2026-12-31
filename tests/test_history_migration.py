@@ -152,6 +152,18 @@ class SourceTests(unittest.TestCase):
         self.assertNotIn('fictional@example.invalid',json.dumps(data))
         get.assert_any_call('blocklist',take=100,skip=0,filter='manual')
 
+    def test_nullable_seasons_and_unidentified_owners_are_not_misattributed(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        records=[dict(id=i,type='movie',requestedBy=owner,seasons=None,media={'tmdbId':i})
+                 for i,owner in enumerate([{'id':True},{'id':1.0},None,{'id':1}],1)]
+        with patch.object(client,'get',return_value={'permissions':2}),patch.object(client,'optional_lists',return_value={'warnings':[]}),patch.object(client,'pages',side_effect=lambda path:[] if path=='user' else records):
+            result=client.snapshot()
+            self.assertEqual([r['userId'] for r in result['rows']],[None,None,None,1])
+            self.assertTrue(all(r['seasons']==[] for r in result['rows']))
+            records[0]['seasons']=[None]
+            with self.assertRaisesRegex(ServiceError,'season data'):
+                client.snapshot()
+
     def test_quota_usage_only_from_own_matched_history(self):
         from datetime import datetime,timezone
         now=datetime.now(timezone.utc).isoformat()
@@ -240,6 +252,7 @@ class MigrationWebTests(unittest.TestCase):
         data={'source':'test','users':[{'id':1,'name':'Reader','identities':[{'provider':'plex','server_id':'server','remote_id':'remote'}]}],'rows':[source()]}
         with patch('storiesonhand_web.migration.SeerrSource.snapshot',return_value=data):preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
         self.assertEqual(preview['matchedRequests'],1)
+        self.assertEqual(preview['accounts'][0]['breakdown'],dict(movies=1,series=0,other=0,uhd=0))
         with closing(service.connect()) as db:payload=db.execute('SELECT payload FROM history_plan').fetchone()[0]
         self.assertNotIn(b'Reader',payload)
         with self.assertRaises(ValueError):service.status(2,preview['planId'])

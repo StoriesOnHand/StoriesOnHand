@@ -571,7 +571,10 @@ def create_demo():
     @app.get('/api/admin/migration/seerr')
     def demo_seerr():
         return jsonify(items=[dict(planId='example',status='completed',progress=100,
-            result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True)
+            result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True,
+            examplePreview=dict(matchedRequests=8,unmatchedRequests=0,accounts=[
+                dict(sourceId=24,sourceName='Demo Visitor',targetName='Demo Visitor',matched=True,
+                     requests=8,watchlist=2,breakdown=dict(movies=5,series=3,other=0,uhd=2))]))
 
     @app.get('/api/admin/naming')
     def naming():

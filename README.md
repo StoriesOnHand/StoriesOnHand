@@ -18,7 +18,7 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 | --- | --- |
 | Give someone a hand with requests | **Settings → Household → member → Help with requests and issues**. Choose actions individually and review the changes before saving. |
 | Follow up on a playback problem | Open **Reported Issues → Discussion**. Reporters and authorized helpers can reply. |
-| Bring over Seerr limits | [Preview the migration](docs/MIGRATING_FROM_SEERR.md) and review any differences in dated request usage before importing. |
+| Bring over Seerr limits | [Preview the migration](docs/MIGRATING_FROM_SEERR.md) and review each member’s movie, TV and 4K counts and dated quota usage. |
 | Check library performance | [Run the fictional library benchmark](docs/V1_ACCEPTANCE.md#library-paging-benchmark) to compare direct pages with continued browsing. |
 
 Check viewing restrictions in each player before relying on them. Stories on Hand can filter its own library. Playback enforcement depends on the media server.

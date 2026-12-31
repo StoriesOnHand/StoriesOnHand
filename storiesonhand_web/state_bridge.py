@@ -13,6 +13,7 @@ DB = 'gather.sqlite3'
 LOCK = 'bulk-library-operations.lock'
 FILES = {DB, 'settings.json', 'connections.enc', 'instance.enc', LOCK}
 # Frozen Python-origin v13 plus the v14/15 DDL and release-date indexes.
+ADDITIVE_SUBTITLE_HISTORY = 'c0cb8680c4f49b649f61951870432b9417224ab2af38ee75052aa5661da5bae3'
 ADDITIVE_HISTORY = '80bb1f7d83375ad3b4cc18b7059a91069cc85f798a37c78bbfa97e62f3ee3fe3'
 ADDITIVE = '970f9c4984bd8c962019924d44a7797bf26d90d726c9c8fab812995534c0b923'
 BRIDGE = 'CREATE TABLE python_bridge(source TEXT NOT NULL, settings TEXT NOT NULL)'
@@ -80,6 +81,13 @@ def inspect(root):
                 expected.update(r[0] for r in reference.execute(
                     "SELECT sql FROM sqlite_master WHERE type='trigger'"))
             require(len(expected)==9)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='subtitle_transition'").fetchone():
+            from storiesonhand_web.subtitles import SCHEMA as subtitle_schema
+            with closing(sqlite3.connect(':memory:')) as reference:
+                reference.executescript(subtitle_schema)
+                expected.update(r[0] for r in reference.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='trigger'"))
+            require(len(expected)==11)
         require(expected == {r[0] for r in db.execute(
             "SELECT sql FROM sqlite_master WHERE type IN ('trigger','view')")})
         yield db
@@ -114,7 +122,7 @@ def validate(db, cfg, root, kind):
     if optional in schema:
         require(not db.execute('SELECT 1 FROM media_auth_session').fetchone())
         schema.remove(optional)
-    require(hashlib.sha256(repr(schema).encode()).hexdigest() in (ADDITIVE, ADDITIVE_HISTORY))
+    require(hashlib.sha256(repr(schema).encode()).hexdigest() in (ADDITIVE, ADDITIVE_HISTORY, ADDITIVE_SUBTITLE_HISTORY))
     if converted:
         require(db.execute("SELECT sql FROM sqlite_master WHERE name='python_bridge'").fetchall() == [(BRIDGE,)])
         [(source,settings)] = db.execute('SELECT source,settings FROM python_bridge').fetchall()

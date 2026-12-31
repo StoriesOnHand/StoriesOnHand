@@ -45,7 +45,7 @@ export function NamingEditor({data,csrf,save}:Props&{save:(path:string,body:Row)
 
 export function HistoryImport({data,csrf}:Props){
  const root='admin/migration/seerr';
- const [plan,show]=useState<Row>(),[ids,select]=useState<number[]>([]);
+ const [plan,show]=useState<Row|undefined>(data.readOnly?data.examplePreview:undefined),[ids,select]=useState<number[]>([]);
  const [choices,set]=useState({watchlist:false,blocklist:false,permissions:false});
  const [records,list]=useState<Row[]>(rows(data.items)),[error,fail]=useState(''),[busy,lock]=useState(false);
  const [revision,refresh]=useState(0);
@@ -91,6 +91,12 @@ export function HistoryImport({data,csrf}:Props){
  onChange={e=>select(e.target.checked?[...ids,row.sourceId]:ids.filter(k=>k!==row.sourceId))}/>
  {row.sourceName} → {row.matched?row.targetName:'No verified account'}</label>
  <small>{row.requests} requests · {row.watchlist} watchlist titles</small>
+ {row.breakdown&&row.requests>0&&<details>
+ <summary>Request breakdown</summary>
+ <p>Movies {row.breakdown.movies} · TV {row.breakdown.series}
+ {row.breakdown.other>0&&<> · Other {row.breakdown.other}</>}</p>
+ <p>4K requests included in these totals · {row.breakdown.uhd}</p>
+ </details>}
  {row.videoPolicy&&<details><summary>Review request limits</summary> {['movie','series'].map(kind=>{
  const modes=row.videoPolicy.modes?.[kind],quota=row.videoPolicy.quotas?.[kind];
  const explain=(mode:string)=>({auto:'Auto-approved',review:'Needs approval',blocked:'Blocked'}[mode]||'Unknown');
