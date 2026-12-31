@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+from .static_cache import cache_bundle
 import secrets
 import sqlite3
 import threading
@@ -582,7 +583,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         cover_response=bool(re.fullmatch(r'/api/catalog/\d+/cover',request.path) and response.status_code in (200,304))
         response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') or response.cache_control.no_store else 'no-cache'
         if cover_response:response.vary.add('Cookie')
-        return response
+        return cache_bundle(response)
 
     @app.teardown_appcontext
     def close_database(error):
@@ -2741,6 +2742,33 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                        defaultGroups=profile.get('storiesAppliedGroups',[]),maxSizeGB=resolved['maxSizeGB'],scores=resolved['scoreOverrides'],blockers=plan.blockers,
                        revision=revision,digest=sync['digest'],sync=sync,ready=plan.ready,previewOnly=True,
                        message='Review quality, scores and the file limit before activating. Existing files and in-progress downloads are kept.')
+
+    @app.post('/api/admin/guides/sample')
+    @administrator
+    def score_guide_sample():
+        from .guides import synchronize
+        from storiesonhand_core.custom_formats import evaluate, EvaluationUnavailable
+        body = request.get_json(silent=True)
+        fields = {'path', 'revision', 'scores', 'maxSizeGB', 'digest', 'title', 'sizeGB', 'audio', 'original'}
+        if not isinstance(body, dict) or set(body) - fields:
+            raise ValueError('Check the sample fields.')
+        title, size = body.get('title'), body.get('sizeGB')
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 300 or not title.isprintable():
+            raise ValueError('Enter a release name of up to 300 characters.')
+        if type(size) not in (int, float) or not 0.001 <= size <= 10000:
+            raise ValueError('Enter a file size from 0.001 to 10000 GB.')
+        if any(not isinstance(body.get(k), str) or not re.fullmatch('[a-z]{2}', body[k])
+               for k in ('audio', 'original')):
+            raise ValueError('Use two-letter language codes.')
+        review, sync = synchronize(db(), account(), body)
+        if not review.ready or body.get('digest') != sync['digest']:
+            raise ValueError('Review the profile again before testing a sample.')
+        release = dict(title=title.strip(), size=int(size * 1024**3), languages=[body['audio']])
+        try:
+            result = evaluate(json.loads(review.payload_json), release, dict(language=body['original']))
+        except EvaluationUnavailable as exc:
+            raise ValueError(str(exc)) from None
+        return jsonify(result=result, previewOnly=True, message='Sample scored. No changes made.')
 
     @app.get('/api/admin/profiles')
     @administrator

@@ -2,6 +2,28 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.55",
+      "title": "Protect alternate editions during playback",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Library organization checks every reported Plex part and Emby or Jellyfin edition, including paused playback.",
+        "Incomplete Plex session counts and unmapped playback files stop changes until the server or folder mapping is corrected."
+      ]
+    },
+    {
+      "version": "0.9.54",
+      "title": "Lighter first visit",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Release scoring identifies episode and season pack types once per candidate when several rules use them.",
+        "Admins can test a sample release against a reviewed quality preset before activating it.",
+        "Discover loads less JavaScript. Other pages load as you open them, and the browser can reuse unchanged scripts and styles.",
+        "If an update replaces a page while your tab is open, use Reload to get the latest version."
+      ]
+    },
+    {
       "version": "0.9.53",
       "title": "Explain release scores",
       "date": "2026-12-30",

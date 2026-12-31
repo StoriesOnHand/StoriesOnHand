@@ -49,6 +49,38 @@ class PlaybackGuardTests(unittest.TestCase):
   with patch('storiesonhand_web.inventory.requests.Session') as factory:
    self.assertEqual(self.inventory.active_paths(),set());factory.assert_not_called()
 
+ def test_alternate_editions_are_protected_even_while_paused(self):
+  other=self.video/'Other.mkv';other.write_bytes(b'fictional edition')
+  for provider in ('emby','jellyfin'):
+   for field in ('media_providers','user_directory'):
+    self.config[field]={provider:next(iter(self.config[field].values()))}
+   self.config['library_inventory']['path_mappings']={provider:{'/media':str(self.video)}}
+   with self.subTest(provider=provider),patch('storiesonhand_web.inventory.requests.Session') as factory:
+    item={'Type':'Movie','Path':'/media/Film.mkv','MediaSources':[{'Path':'/media/Other.mkv'}]}
+    rows=[{'NowPlayingItem':item,'PlayState':{'IsPaused':True}}]
+    factory.return_value.get.side_effect=[Reply({'Id':'fictional'}),Reply(rows)]*2
+    self.assertEqual(self.inventory.active_paths(),{str(self.movie),str(other)})
+    item['MediaSources'].append({'Path':'/unmapped/Film.mkv'})
+    with self.assertRaises(ValueError):self.inventory.active_paths()
+
+ def test_plex_partial_sessions_or_parts_cannot_report_idle(self):
+  self.config.update(media_providers={'plex':{'server_id':'fictional'}},services={'plex':{'url':'https://plex.example.invalid'}},
+   user_directory={'plex':{'token':secrets.token_urlsafe(24)}},library_inventory={'path_mappings':{'plex':{'/media':str(self.video)}}})
+  def check(payload):
+   with patch('storiesonhand_web.plex_inventory.requests.Session') as factory:
+    factory.return_value.get.side_effect=[Reply({'MediaContainer':{'machineIdentifier':'fictional'}}),Reply({'MediaContainer':payload})]
+    return self.inventory.active_paths()
+  self.assertEqual(check({'size':0}),set())
+  parts=[{'file':'/media/Film.mkv'},{'file':'/unknown/Other.mkv'}]
+  rows=[{'type':'movie','ratingKey':'9','Media':[{'Part':parts}]}]
+  for bad in ({},{'size':1},{'totalSize':2,'Metadata':[]},{'size':1,'Metadata':rows}):
+   with self.subTest(bad=bad),self.assertRaises(ValueError):check(bad)
+  parts[1].clear()
+  with self.assertRaises(ValueError):check({'Metadata':rows})
+  other=self.video/'Other.mkv';other.write_bytes(b'fictional second part')
+  parts[1]['file']='/media/Other.mkv'
+  self.assertEqual(check({'size':'1','Metadata':rows}),{str(self.movie),str(other)})
+
  def test_plex_session_uses_exact_identity_and_real_part_paths(self):
   self.config.update(media_providers={'plex':{'server_id':'fictional'}},services={'plex':{'url':'https://plex.example.invalid'}},
    user_directory={'plex':{'token':secrets.token_urlsafe(24)}},library_inventory={'path_mappings':{'plex':{'/media':str(self.video)}}})

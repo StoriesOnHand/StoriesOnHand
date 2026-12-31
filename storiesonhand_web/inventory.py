@@ -201,19 +201,47 @@ class LibraryInventory:
     client=PlexInventory(self)
     try:
      if client.read('/identity',authenticated=False).get('machineIdentifier')!=client.server_id:raise ValueError('The Plex identity needs review.')
-     rows=client.read('/status/sessions').get('Metadata',[])
+     sessions=client.read('/status/sessions')
+     rows=sessions.get('Metadata',[])
+     # An absent Metadata list is normal only for an explicitly empty server.
+     for key in ('size','totalSize'):
+      if key in sessions and (not isinstance(rows,list) or str(sessions[key])!=str(len(rows))):
+       raise ValueError('Plex returned an incomplete session list.')
+     if 'Metadata' not in sessions and 'size' not in sessions and 'totalSize' not in sessions:
+      raise ValueError('Playback status is unavailable.')
      if not isinstance(rows,list) or len(rows)>1000:raise ValueError('Playback status is unavailable.')
+     def all_parts(entry):
+      media=entry.get('Media',[])
+      if not isinstance(media,list) or len(media)>100:raise ValueError('Playback status is unavailable.')
+      paths=set();incomplete=False
+      for version in media:
+       if not isinstance(version,dict):raise ValueError('Playback status is unavailable.')
+       parts=version.get('Part',[])
+       if not isinstance(parts,list) or len(parts)>100:raise ValueError('Playback status is unavailable.')
+       if not parts:incomplete=True
+       for part in parts:
+        path=self.local_path('plex',part.get('file')) if isinstance(part,dict) else None
+        if not path:
+         if isinstance(part,dict) and not part.get('file'):
+          incomplete=True;continue
+         raise ValueError('An active Plex video needs a folder mapping.')
+        paths.add(path)
+      if paths and incomplete:raise ValueError('Plex returned partial playback paths.')
+      return paths
+
      active=set()
      for row in rows:
-      if not isinstance(row,dict):raise ValueError('Playback status is unavailable.')
-      if row.get('type') not in ('movie','episode'):continue
-      paths,_=client.paths(row)
+      if not isinstance(row,dict) or not row.get('type'):raise ValueError('Playback status is unavailable.')
+      if row.get('type') not in ('movie','episode','clip','video'):continue
+      paths=all_parts(row)
       if not paths:
        identity=str(row.get('ratingKey',''))
        if not re.fullmatch(r'\d{1,20}',identity):raise ValueError('An active Plex video needs a folder mapping.')
        detail=client.read('/library/metadata/'+identity).get('Metadata',[])
        if not isinstance(detail,list) or len(detail)!=1:raise ValueError('Playback status is unavailable.')
-       paths,_=client.paths(detail[0])
+       if not isinstance(detail[0],dict) or str(detail[0].get('ratingKey',identity))!=identity:
+        raise ValueError('Plex returned a different playback item.')
+       paths=all_parts(detail[0])
       if not paths:raise ValueError('An active Plex video needs a folder mapping.')
       active.update(paths)
      return active
@@ -240,12 +268,21 @@ class LibraryInventory:
     for row in rows:
      if not isinstance(row,dict):raise ValueError('Playback status is unavailable.')
      item=row.get('NowPlayingItem')
-     if not item:continue
-     if not isinstance(item,dict):raise ValueError('Playback status is unavailable.')
+     if item is None:continue
+     if not isinstance(item,dict) or not item.get('Type'):raise ValueError('Playback status is unavailable.')
      if item.get('Type') not in ('Movie','Episode','Video'):continue
-     path=self.local_path(provider,item.get('Path'))
-     if not path:raise ValueError('An active video needs a folder mapping before organizing files.')
-     active.add(path)
+     # A session can play an alternate edition while Path names the default.
+     sources=item.get('MediaSources') or []
+     if not isinstance(sources,list) or len(sources)>100:raise ValueError('Playback status is unavailable.')
+     paths=[item['Path']] if item.get('Path') else []
+     for source in sources:
+      if not isinstance(source,dict):raise ValueError('Playback status is unavailable.')
+      paths.append(source.get('Path'))
+     if not paths:raise ValueError('An active video needs a folder mapping before organizing files.')
+     for value in paths:
+      path=self.local_path(provider,value)
+      if not path:raise ValueError('An active video needs a folder mapping before organizing files.')
+      active.add(path)
     return active
    finally:session.close()
   with ThreadPoolExecutor(max_workers=3) as pool:sets=list(pool.map(check,providers))

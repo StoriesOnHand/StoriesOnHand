@@ -9,6 +9,21 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_only_versioned_bundles_get_long_lived_cache(self):
+        from flask import Response
+        app = self.client.application
+        for path, status, expected in [
+            ('/assets/hub/static/SettingsView-abCd_234.js', 200, True),
+            ('/assets/hub/static/index-abcdefgh.css', 304, True),
+            ('/assets/hub/static/index-abcdefgh.js', 404, False),
+            ('/assets/hub/static/index.js', 200, False),
+            ('/assets/hub/index.html', 200, False),
+            ('/api/example-abcdefgh.js', 200, False),
+        ]:
+            with self.subTest(path=path), app.test_request_context(path):
+                result = app.process_response(Response(status=status))
+                self.assertEqual('immutable' in result.headers['Cache-Control'], expected)
+
     def test_demo_subtitle_review_is_fictional_and_read_only(self):
         jobs=self.client.get('/api/admin/subtitles?status=review').json['items']
         self.assertEqual([e['state'] for e in jobs[0]['history']],['review','searching','queued'])

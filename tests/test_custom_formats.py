@@ -40,6 +40,19 @@ class CustomFormatTests(unittest.TestCase):
     def custom(self,specs,score=100,name='Fictional format'):
         return {'id':'b'*32,'name':name,'score':score,'specifications':specs}
 
+    def test_release_type_parsed_once_per_candidate(self):
+        from unittest.mock import patch
+        from storiesonhand_core.custom_formats import release_type
+        self.data['formats'] = [
+            self.custom([rule(i, implementation='ReleaseTypeSpecification')], score=i)
+            for i in (1, 2, 3)
+        ]
+        with patch('storiesonhand_core.custom_formats.release_type', wraps=release_type) as parse:
+            for title, score in [('Example.S01E01', 1), ('Example.S01', 3)]:
+                result = evaluate(self.data, dict(self.release, title=title), self.item)
+                self.assertEqual(result['customFormatScore'], score)
+            self.assertEqual(parse.call_count, 2)
+
     def test_required_condition_can_satisfy_its_own_group(self):
         self.data['formats']=[self.custom([rule('WEB-DL',True),rule('does-not-match')])]
         self.assertEqual(evaluate(self.data,self.release,self.item)['customFormatScore'],100)

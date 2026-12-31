@@ -135,7 +135,7 @@ def release_type(title):
     return 0
 
 
-def condition(rule, release, item, quality, application, deadline):
+def condition(rule, release, item, quality, application, deadline, facts=None):
     if time.monotonic()>=deadline:raise EvaluationUnavailable('Custom format evaluation exceeded its time limit.')
     implementation=rule['implementation'];fields=rule['fields'];value=fields.get('value')
     title=str(release.get('title',''))
@@ -155,7 +155,12 @@ def condition(rule, release, item, quality, application, deadline):
     elif implementation=='ResolutionSpecification':matched=quality['resolution']==value
     elif implementation=='SourceSpecification':matched=quality['source']==value
     elif implementation=='QualityModifierSpecification':matched=quality['modifier']==value
-    elif implementation=='ReleaseTypeSpecification':matched=release_type(title)==value
+    elif implementation=='ReleaseTypeSpecification':
+        if facts is None:
+            facts = {}
+        if 'release_type' not in facts:
+            facts['release_type'] = release_type(title)
+        matched = facts['release_type'] == value
     elif implementation=='SizeSpecification':matched=fields['min']*1024**3<int(release.get('size') or 0)<=fields['max']*1024**3
     elif implementation=='IndexerFlagSpecification':
         from .indexer_flags import value as flag_value
@@ -179,11 +184,12 @@ def evaluate(definition, release, item, *, seconds=.08):
     for index,tier in enumerate(profile['items']):
         if quality['name'] in tier.get('items',[tier['name']]) and tier['allowed']:
             rank=len(profile['items'])-index;group=tier['name'];break
+    facts = {}  # Shared only by rules evaluating this release.
     deadline=time.monotonic()+seconds;matched=[];score=0
     for item_format in formats:
         groups=defaultdict(list)
         for rule in item_format['specifications']:
-            groups[rule['implementation']].append((rule,condition(rule,release,item,quality,application,deadline)))
+            groups[rule['implementation']].append((rule,condition(rule,release,item,quality,application,deadline,facts)))
         if all(any(value for _,value in matches) and all(value for rule,value in matches if rule['required']) for matches in groups.values()):
             score+=item_format['score'];matched.append({'name':item_format['name'],'score':item_format['score']})
     return {'quality':quality['name'],'qualityRank':rank,'qualityGroup':group,'customFormatScore':score,

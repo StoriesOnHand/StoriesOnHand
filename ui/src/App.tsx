@@ -7,25 +7,39 @@ import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsT
 import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
 import { calendarEvents, shelfKind, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
-import { LocalSubtitles } from './components/LocalSubtitles';
 import { MediaPoster } from './components/MediaPoster';
 import { AppShell } from './components/AppShell';
 import { CommandPalette } from './components/CommandPalette';
 import { DiscoverView } from './components/DiscoverView';
-import { LibraryView } from './components/LibraryView';
-import { MediaDetailView } from './components/MediaDetailView';
-import { RequestsView } from './components/RequestsView';
-import { WantedView } from './components/WantedView';
-import { CalendarView } from './components/CalendarView';
 import { RequestDialog } from './components/RequestDialog';
-import { ReleasesView } from './components/ReleasesView';
-import { IssuesView } from './components/IssuesView';
 import {MissingRequests} from './missingRequests';
-import {EpisodeOrder} from './components/EpisodeOrder';
-import {Removal,Setup} from './components/Setup';
-import { SettingsView } from './components/SettingsView';
 import { ToastContainer } from './components/Toast';
 
+
+const SettingsView = React.lazy(() => import('./components/SettingsView').then(m => ({default: m.SettingsView})));
+const Removal = React.lazy(() => import('./components/Setup').then(m => ({default: m.Removal})));
+const Setup = React.lazy(() => import('./components/Setup').then(m => ({default: m.Setup})));
+const LocalSubtitles = React.lazy(() => import('./components/LocalSubtitles').then(m => ({default: m.LocalSubtitles})));
+const EpisodeOrder = React.lazy(() => import('./components/EpisodeOrder').then(m => ({default: m.EpisodeOrder})));
+const MediaDetailView = React.lazy(() => import('./components/MediaDetailView').then(m => ({default: m.MediaDetailView})));
+const WantedView = React.lazy(() => import('./components/WantedView').then(m => ({default: m.WantedView})));
+const IssuesView = React.lazy(() => import('./components/IssuesView').then(m => ({default: m.IssuesView})));
+const RequestsView = React.lazy(() => import('./components/RequestsView').then(m => ({default: m.RequestsView})));
+const ReleasesView = React.lazy(() => import('./components/ReleasesView').then(m => ({default: m.ReleasesView})));
+const CalendarView = React.lazy(() => import('./components/CalendarView').then(m => ({default: m.CalendarView})));
+const LibraryView = React.lazy(() => import('./components/LibraryView').then(m => ({default: m.LibraryView})));
+
+class ViewLoader extends React.Component<React.PropsWithChildren, {failed:boolean}> {
+  state = {failed:false};
+  static getDerivedStateFromError() { return {failed:true}; }
+  render() {
+    if (this.state.failed) return <div role="alert">
+      This page could not load. Check your connection or reload to get the latest version.
+      <button className={actionStyle} onClick={() => location.reload()}>Reload</button>
+    </div>;
+    return <React.Suspense fallback={<p role="status">Loading…</p>}>{this.props.children}</React.Suspense>;
+  }
+}
 
 type Data = Awaited<ReturnType<typeof loadView>>;
 const currentRoute = () => readRoute(new URL(location.href));
@@ -52,7 +66,7 @@ export default function App() {
   if (!viewSession || !session || !preferences) return <main className="grid min-h-screen place-items-center text-on-surface p-6"><div role="status">
     {error || 'Loading Stories on Hand…'} {error && <button className={actionStyle} onClick={()=>location.reload()}>Try again</button>}
   </div></main>;
-  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <Setup csrf={session.csrf} user={session.user} preferences={preferences}/>;
+  if(session.user.admin && (location.pathname==='/setup'||new URLSearchParams(location.search).get('setup')==='1'||(session.setupRequired&&!sessionStorage.getItem('setup-later'))))return <ViewLoader><Setup csrf={session.csrf} user={session.user} preferences={preferences}/></ViewLoader>;
   function changeView(mode:InterfaceMode) {
     if(mode==='simple') sessionStorage.setItem('simple-view',String(session!.user.id));
     else sessionStorage.removeItem('simple-view');
@@ -348,7 +362,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
         {!data && loading && <p role="status" className="text-sm text-on-surface-variant">Loading…</p>}
-        {data && <>
+        {data && <ViewLoader key={activeView}>
         {term && activeView === 'discover' && <div className="flex flex-wrap gap-3 items-center justify-between mb-5">
           <h1 className="text-xl font-display break-words min-w-0">Search results for “{term}”</h1>
           <button className={actionStyle} onClick={()=>handleNavigate('discover')}>Clear search</button>
@@ -513,7 +527,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         {data.hasMore && <div className="flex justify-center py-6">
           <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : activeView==='calendar' ? 'Check more tracked titles' : 'Load more'}</button>
         </div>}
-        </>}
+        </ViewLoader>}
         {source && <div className="fixed inset-0 z-[100] bg-black/60 grid place-items-center p-4">
           <section role="dialog" aria-modal="true" aria-label="Import file" className="glass-panel rounded-3xl p-6 space-y-3 max-h-[80vh] overflow-y-auto w-full max-w-xl">
             <h2 className="font-display text-lg">Import into {source.wanted.title}</h2>

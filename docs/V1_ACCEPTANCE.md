@@ -32,6 +32,8 @@ documented workflows and verify them before marking a target complete.
 | Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. Validate rolling expiry against a running Seerr fixture. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
 | Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
 
+Playback guard fixtures cover paused alternate editions on Emby and Jellyfin, multipart Plex videos, incomplete session counts and missing mappings. Live server playback handoff remains unverified.
+
 Fixture and live integration results are separate gates. A feature is not
 considered verified just because it has a page, a connector, or a passing
 mocked test. Use documented behavior and protocol contracts as references
