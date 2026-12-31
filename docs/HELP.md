@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Matching packs across seasons
+
+A pack labeled S04E12 + S05E01-E02 matches exactly those three release episodes. A dash across two seasons leaves the first season’s end unclear, so the app skips it. For import, use separately numbered files for each release season.
+
 ## Plex watchlist retries
 
 If a title cannot be verified, the next watchlist cycle checks it again. Other titles still follow your content limits and blocked titles stay blocked. A failed Plex page retries from the same position after fifteen minutes.

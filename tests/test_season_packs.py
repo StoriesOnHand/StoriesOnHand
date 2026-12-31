@@ -116,6 +116,31 @@ class SeasonPackTests(unittest.TestCase):
             copy_rows[-1]['scene']=invalid
             self.assertFalse(pack_identity(query,dict(unit,_pack=copy_rows)))
 
+    def test_boundary_singletons_use_verified_release_scope(self):
+        from storiesonhand_core.custom_formats import release_type
+        from storiesonhand_core.season_packs import search_range
+        item=dict(kind='tv',title='River Story')
+        rows=[dict(season=1,episode=i,_numberingScheme='alternate',scene=dict(season=s,episode=n))
+              for i,(s,n) in enumerate(((4,12),(5,1),(5,2)),1)]
+        unit=dict(self.unit,_pack=rows)
+        query=' S04E12 + S05E01-E02'
+        self.assertEqual(search_range(unit),query)
+        for label in (query,' 4x12 & 5x01-5x02'):
+            title=item['title']+label+' 1080p'
+            self.assertTrue(pack_identity(title,unit))
+            self.assertEqual(release_type(title),4)
+            self.assertTrue(assess(dict(title=title,protocol='usenet',size=2**30),item,unit)['identityMatches'])
+        for label in ('S04E12-S05E02','S04E12 S05E01-E02','S04E12 + S05E01',
+                      'S04E11 + S05E01-E02','S05E01-E02 + S04E12',query+' E03',
+                      query+' + 03',query+' S06',query+' + Specials',query+'-E04'):
+            self.assertFalse(pack_identity('River Story '+label,unit),label)
+        pair=dict(unit,_pack=rows[:2])
+        self.assertEqual(search_range(pair),' S04E12 + S05E01')
+        self.assertTrue(pack_identity('River Story S04E12 + S05E01',pair))
+        files=[Path('River.S04E12.mkv'),Path('River.S05E01-E02.mkv')]
+        self.assertEqual(reconcile(files,unit),{1:files[0],2:files[1],3:files[1]})
+        with self.assertRaises(ValueError):reconcile([Path('River'+query+'.mkv')],unit)
+
     def test_files_must_exactly_cover_requested_episodes(self):
         files=[Path('Fictional.S01E01.mkv'),Path('Fictional.S01E02.mkv')]
         self.assertEqual(set(reconcile(files,self.unit)),{1,2})

@@ -37,16 +37,20 @@ def combined(name):
             last=listed[-1]
     if not 0 < first < last <= min(10000, first + 299):
         return None
-    tail = name[match.end():]
-    if re.match(r'^[ ._]*[-~+&,][ ._]*(?:e|x)?\d+(?![\dp])', tail, re.I):
-        return None
-    remainder = name[:match.start()] + ' ' + tail
-    if re.search(r'(?i)(?<![a-z0-9])(?:s|seasons?[ ._-]+)\d{1,3}(?![a-z0-9])', remainder):
-        return None
-    other = evidence(remainder)
-    if any(other.values()):
+    if not clear_range_context(name, match.start(), match.end()):
         return None
     return season, first, last
+
+
+def clear_range_context(name, start, end):
+    """Reject additional episode evidence outside a parsed release scope."""
+    tail = name[end:]
+    if re.match(r'^[ ._]*[-~+&,][ ._]*(?:e|x)?\d+(?![\dp])', tail, re.I):
+        return None
+    remainder = name[:start] + ' ' + tail
+    if re.search(r'(?i)(?<![a-z0-9])(?:s|seasons?[ ._-]+)\d{1,3}(?![a-z0-9])', remainder):
+        return None
+    return not any(evidence(remainder).values())
 
 
 def episode_count(unit):

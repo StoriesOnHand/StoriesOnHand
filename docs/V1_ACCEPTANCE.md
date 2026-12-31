@@ -38,6 +38,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.87 fictional Plex watchlists exercise partial catalog failure, blocked titles, recovery, page retry timing and disconnect during an outage in test_plex_watchlist.py.
 
+0.9.88 test_season_packs.py covers a single episode alongside another season’s range, alternate search labels, exact scoring, import and rejection of ambiguous files.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

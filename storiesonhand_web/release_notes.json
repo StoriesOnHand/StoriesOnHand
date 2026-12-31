@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.88",
+      "title": "More precise multi-season matches",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Alternate episode ordering now supports packs with a single episode at a season boundary.",
+        "Every listed episode must match the selection. Ambiguous cross-season files remain blocked."
+      ]
+    },
+    {
       "version": "0.9.87",
       "title": "Plex watchlist recovery",
       "date": "2026-12-31",
