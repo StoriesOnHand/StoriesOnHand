@@ -61,6 +61,8 @@ In **Household**, admins can review linked Jellyfin permissions without changing
 
 SABnzbd tracking checks the original name and category before reporting progress. Failed status reads preserve the previous progress.
 
+If qBittorrent cleanup cannot be confirmed, the worker stops automatic retries. Open **Job history → Needs attention** to [review the fictional example](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=29).
+
 Managed seeding retains the original duration across restarts. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
 
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.

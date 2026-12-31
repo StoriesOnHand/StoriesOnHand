@@ -268,6 +268,7 @@ In **Settings → System → Torrent seeding**, open **After a torrent finishes*
 
 - **Immediate import and verified cleanup** uses a hard link where supported. Set the minimum days, for example 30. The library and source must support hard links on the same filesystem. Both paths refer to the same file data.
 - Restarting preserves the original seed duration. If the source stays after that time, check for conflicting tags and other jobs referencing the same torrent, including detached transfers. Leave shared files in place.
+- **Check torrent cleanup** in **Settings → System → Job history → Needs attention** means Stories on Hand could not confirm cleanup. This can happen after an interruption, even before the client received the request. The worker will not send it again automatically. Check qBittorrent for the original transfer and verify the library copy plays. Keep the source if anything is unclear.
 - Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Check tracker ratio rules separately.
 - With managed cleanup off, **Wait before library import** delays import after completion. Zero means immediately. The client controls the source. The separate seeding limit is in minutes for new torrents.
 

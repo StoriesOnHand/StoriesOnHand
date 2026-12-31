@@ -1,5 +1,6 @@
 """Retire only owned, completed torrents whose entire contents remain linked."""
 import errno
+import requests
 import json
 import os
 from pathlib import Path
@@ -107,10 +108,22 @@ def shared_receipt(db, job, digest):
         (job["id"], job["client_id"], "qbittorrent-shared:"+digest)).fetchone()
 
 
+def still_safe(engine,db,job,digest,folder,content,root,manifest):
+    live=db.execute("SELECT * FROM acquisition_job WHERE id=?",(job["id"],)).fetchone()
+    if (not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds")
+            or shared_receipt(db,job,digest)):
+        return False
+    try:
+        return intact(folder,content,root,retained_paths(db,job),manifest)
+    except (OSError,ValueError,KeyError,TypeError):
+        return False
+
+
 def finish_seeds(engine, db):
     jobs = db.execute("""
         SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('available','expanded')
         AND client_id LIKE 'qbittorrent:gather-%' AND json_extract(unit,'$._managedSeed.hash') IS NOT NULL
+        AND json_extract(unit,'$._managedSeed.cleanupAttempt') IS NULL
         AND json_extract(unit,'$._managedSeed.removed') IS NULL""").fetchall()
     if not jobs:
         return
@@ -151,17 +164,23 @@ def finish_seeds(engine, db):
                 continue
             with engine.video_library_lock, db:
                 db.execute("BEGIN IMMEDIATE")
-                live = db.execute("SELECT * FROM acquisition_job WHERE id=?",(job["id"],)).fetchone()
-                if (not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds")
-                        or shared_receipt(db,job,digest)):
+                if not still_safe(engine,db,job,digest,folder,content,delivery.root,manifest):
+                    continue
+                # Persist the attempt before the irreversible call. A process
+                # exit, lost reply or rejected request requires human review.
+                policy["cleanupAttempt"]=int(time.time())
+                claimed=dict(job,unit=json.dumps(unit))
+                db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(claimed["unit"],job["id"]))
+                db.commit()
+                db.execute("BEGIN IMMEDIATE")
+                if not still_safe(engine,db,claimed,digest,folder,content,delivery.root,manifest):
                     continue
                 try:
-                    if not intact(folder,content,delivery.root,retained_paths(db,job),manifest):
-                        continue
-                except (OSError,ValueError,KeyError,TypeError):
+                    result = session.post(base+"/api/v2/torrents/delete",data={"hashes":digest,"deleteFiles":"true"},
+                                          timeout=10,allow_redirects=False)
+                except requests.RequestException:
                     continue
-                result = session.post(base+"/api/v2/torrents/delete",data={"hashes":digest,"deleteFiles":"true"},
-                                      timeout=10,allow_redirects=False)
-                if result.status_code==200:
+                if result.status_code==200 and result.content.strip() in (b"",b"Ok."):
+                    del policy["cleanupAttempt"]
                     policy["removed"]=int(time.time())
                     db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps(unit),job["id"]))

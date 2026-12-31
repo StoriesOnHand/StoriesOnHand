@@ -449,7 +449,7 @@ def create_demo():
                 CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT,kind TEXT);
                 INSERT INTO catalog VALUES(1,'The Last Lighthouse','tv');
                 CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id,unit_key,
-                    state,progress,updated,detached DEFAULT 0,selected_release,client_id,message);
+                    state,progress,updated,detached DEFAULT 0,selected_release,client_id,message,unit DEFAULT '{}');
             ''')
             install(db)
             for job, state, percent in [(29,'available',100),(30,'downloading',62),(31,'blocked',100),(32,'blocked',48)]:
@@ -465,6 +465,7 @@ def create_demo():
                                (step,None if step=='searching' else 1,job))
                 db.execute("UPDATE video_job_event SET occurred=strftime('%Y-%m-%dT%H:%M:%SZ','2026-01-15 15:00:00',id||' minutes')")
                 db.execute('UPDATE acquisition_job SET updated=(SELECT max(occurred) FROM video_job_event WHERE job_id=?) WHERE id=?',(job,job))
+            db.execute("UPDATE acquisition_job SET unit=? WHERE id=29",('{"_managedSeed":{"cleanupAttempt":1}}',))
             from storiesonhand_core.client_observation import MISSING
             db.execute("UPDATE acquisition_job SET message=?,client_id='sabnzbd:sample' WHERE id=32",(MISSING,))
             try:

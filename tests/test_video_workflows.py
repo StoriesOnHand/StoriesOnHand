@@ -62,6 +62,20 @@ class VideoWorkflowTests(unittest.TestCase):
         self.assertIs(indexed['gather-4999-1'],slots[-1])
 
     def test_immediate_link_and_verified_seed_retirement(self):
+        self.seed_retirement()
+
+    def test_uncertain_seed_cleanup_is_never_replayed(self):
+        import requests
+        for failure in (requests.Timeout('fixture'),Mock(status_code=503),Mock(status_code=200,content=b'Fails.')):
+            with self.subTest(failure=type(failure).__name__):
+                case=type(self)('test_immediate_link_and_verified_seed_retirement')
+                try:
+                    case.setUp()
+                    case.seed_retirement(failure)
+                finally:
+                    case.doCleanups()
+
+    def seed_retirement(self,failure=None):
         from unittest.mock import MagicMock
 
         self.config.update(_video_only=True, _torrent_hold=0,_managed_seeds=True,_seed_minutes=43200, download_clients={'qbittorrent':{'url':'https://fixture.invalid','save_path':'/data/downloads'}})
@@ -108,7 +122,7 @@ class VideoWorkflowTests(unittest.TestCase):
             result.json.return_value=files if url.endswith('/files') else [slot]
             return result
         session.get.side_effect=get
-        session.post.return_value.status_code=200
+        session.post.return_value=Mock(status_code=200,content=b'')
         def check():
             # Reopen the persisted job with a fresh worker and a shorter new default.
             worker=Engine(dict(self.config,_seed_minutes=1),None,self.inventory)
@@ -151,9 +165,26 @@ class VideoWorkflowTests(unittest.TestCase):
         check()
         session.post.assert_not_called()
         with self.db:self.db.execute("DELETE FROM acquisition_job WHERE unit_key='shared'")
+        from storiesonhand_core.job_history import history,install
+        install(self.db)
+        def send(*args,**kwargs):
+            self.assertIn('cleanupAttempt',json.loads(current()['unit'])['_managedSeed'])
+            if isinstance(failure,Exception):raise failure
+            return failure or session.post.return_value
+        session.post.side_effect=send
         check()
         check()
         session.post.assert_called_once()
+        row=history(self.db,{'q':f'#{jid}'})['items'][0]
+        self.assertEqual(row['state'],'available')
+        self.assertEqual(row['seedReview'],failure is not None)
+        self.assertNotIn('a'*40,json.dumps(row))
+        if failure is not None:
+            self.assertEqual(history(self.db,{'status':'attention'})['total'],1)
+            self.assertNotIn('removed',json.loads(current()['unit'])['_managedSeed'])
+            self.assertTrue(source.samefile(target))
+            return
+        self.assertIn('removed',json.loads(current()['unit'])['_managedSeed'])
         self.assertEqual(session.post.call_args.kwargs['data'],{'hashes':'a'*40,'deleteFiles':'true'})
         source.unlink()
         self.assertEqual(target.read_bytes(),payload)

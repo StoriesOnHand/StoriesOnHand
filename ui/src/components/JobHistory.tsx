@@ -56,8 +56,10 @@ export function JobHistory({csrf}:{csrf:string}){
    <summary className="cursor-pointer">
     <strong>{r.title}</strong> · {r.label} · #{r.id}
     <span className="block text-sm mt-1 capitalize text-primary">{r.state} {r.state==='downloading'&&r.percent+'%'} · {date(r.updated)}</span>
+    {r.seedReview&&<span className="block text-sm mt-1 font-semibold text-amber-300">Check torrent cleanup</span>}
     {r.state==='downloading'&&<progress className="w-full" aria-label="Download progress" max="100" value={r.percent}/>}
    </summary>
+   {r.seedReview&&<p className="mt-3 text-sm">Cleanup could not be confirmed. Automatic retries are paused for this transfer. Check the original torrent in qBittorrent and verify the library copy before making changes.</p>}
    {!!r.missingRelease&&<Reconnect job={r} csrf={csrf}/>}
    <ol className="mt-3 border-l border-outline-variant/50 pl-4 text-sm">
     {r.events.map((event:Row,i:number)=><li key={i} className="py-1 flex flex-wrap gap-x-4">

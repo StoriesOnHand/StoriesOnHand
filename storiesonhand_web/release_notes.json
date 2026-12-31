@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.64",
+      "title": "Review unconfirmed torrent cleanup",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "The worker saves a cleanup attempt before contacting qBittorrent. A restart or lost reply cannot automatically repeat the action for that transfer.",
+        "Pro job history flags unconfirmed cleanup under Needs attention while the library title stays available."
+      ]
+    },
+    {
       "version": "0.9.63",
       "title": "Faster, safer torrent seeding checks",
       "date": "2026-12-31",

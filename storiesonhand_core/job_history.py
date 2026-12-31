@@ -6,6 +6,7 @@ GROUPS = {'active': ACTIVE, 'waiting': WAITING, 'completed': READY, 'attention':
 KNOWN = (*ACTIVE, *WAITING, *READY, *ATTENTION, 'removed', 'expanded', 'cancelled')
 PAGE = 12
 EVENTS = 25
+SEED_REVIEW = "CASE WHEN json_valid(j.unit) THEN json_extract(j.unit,'$._managedSeed.cleanupAttempt') IS NOT NULL ELSE 0 END"
 
 
 def install(db):
@@ -61,7 +62,10 @@ def history(db, args):
     if status == 'detached':
         where.append('j.detached=1')
     elif status in GROUPS:
-        where.append('j.detached=0 AND j.state IN (' + ','.join('?' for _ in GROUPS[status]) + ')')
+        states='j.state IN (' + ','.join('?' for _ in GROUPS[status]) + ')'
+        if status=='attention':
+            states='('+states+' OR '+SEED_REVIEW+')'
+        where.append('j.detached=0 AND '+states)
         params.extend(GROUPS[status])
     elif status != 'all':
         raise ValueError('Choose a valid job status.')
@@ -78,14 +82,14 @@ def history(db, args):
     page = min(pages, _page(args.get('page', 1)))
     offset = min(399, _page(args.get('eventPage', 1))-1) if exact else 0
     items = []
-    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message' +
+    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message,' + SEED_REVIEW + ' AS seed_review' +
                           source + ' ORDER BY j.updated DESC,j.id DESC LIMIT ? OFFSET ?',
                           [*params, PAGE, (page-1)*PAGE]):
         events = db.execute('''SELECT occurred,state,selected FROM video_job_event
             WHERE job_id=? ORDER BY id DESC LIMIT ? OFFSET ?''',
             (row['id'], EVENTS+1, offset*EVENTS)).fetchall()
         state = row['state'] if row['state'] in KNOWN else 'other'
-        items.append(dict(id=row['id'], missingRelease=row['selected_release'] if missing_transfer(row) else None,
+        items.append(dict(id=row['id'], seedReview=bool(row['seed_review']), missingRelease=row['selected_release'] if missing_transfer(row) else None,
                           title=row['title'], label=_unit_label(row['unit_key'], None),
                           state='detached' if row['detached'] else state, updated=row['updated'],
                           percent=max(0,min(100,round(row['progress'] or 0))),
