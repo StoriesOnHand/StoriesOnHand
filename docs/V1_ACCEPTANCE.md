@@ -93,6 +93,10 @@ The admin review reports linked policy flags only. Fixture coverage checks unkno
 
 An isolated SABnzbd 5.2.0 process restarted with a paused fictional NZB, no servers and networking disabled. The 0.9.62 adapter recovered the same ID and refused to submit a duplicate. Run `python -B -m unittest discover -s tests -p test_download_completion.py` for simulated queue-to-history handover, incomplete responses, category changes and import readiness. Real provider completion remains unverified.
 
+## Subtitle track recovery
+
+The fictional SRT workflow in `tests/test_subtitles.py` writes full English SDH and forced English files beside the same temporary video. It restarts the worker between tracks, rejects a different language, preserves a skipped provider match across rescans, restores that match through the subtitle action and checks that neither file is downloaded again. The separate route suite exercises admin authorization and CSRF. Live provider acceptance remains open.
+
 ## Managed seeding after worker restart
 
 Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.

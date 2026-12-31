@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.66",
+      "title": "Recognize more subtitle filenames",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Subtitle scans recognize flags before the language, including .forced.eng.srt and .sdh.en.forced.srt.",
+        "Full and forced tracks stay separate. Scans still check hearing preferences and skip ambiguous language combinations."
+      ]
+    },
+    {
       "version": "0.9.65",
       "title": "Check a torrent cleanup reminder",
       "date": "2026-12-31",

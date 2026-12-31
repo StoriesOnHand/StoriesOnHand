@@ -65,6 +65,8 @@ If qBittorrent cleanup cannot be confirmed, the worker stops automatic retries. 
 
 Use **Check qBittorrent** to review a cleanup reminder. Marking it reviewed records the admin decision and leaves automatic retries disabled.
 
+Subtitle scans recognize full and forced English tracks independently, including files with flags before the language code.
+
 Managed seeding retains the original duration across restarts. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
 
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.

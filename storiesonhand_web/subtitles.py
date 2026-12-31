@@ -306,7 +306,14 @@ class Subtitles:
                 if not entry.name.startswith(prefix):continue
                 stem,ext=os.path.splitext(entry.name[len(prefix):].casefold())
                 if ext not in SIDECAR_EXTENSIONS:continue
-                code,*markers=stem.split('.')
+                # Managers may write .forced.eng or .sdh.en.forced.
+                # 'hi' in first position is Hindi, never infer an HI flag
+                # from it. Require one explicit language and reject mixtures.
+                markers=stem.split('.')
+                position=next((i for i,m in enumerate(markers)
+                               if m not in ('forced','sdh','cc','default')),None)
+                if position is None:continue
+                code=markers.pop(position)
                 if code not in codes or ('forced' in markers)!=policy['forced']:continue
                 if policy['hearing']=='exclude' and {'sdh','hi','cc'}.intersection(markers):continue
                 if any(marker not in ('forced','sdh','hi','cc','default','verified')
