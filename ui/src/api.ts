@@ -123,7 +123,14 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   const month=calendarMonth(route.month);
   const scope=route.household && allowed(user,'requests.view') ? '&scope=all' : '';
   const empty = {items:[] as Row[],cursor:undefined,hasMore:false,total:undefined};
-  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail, queue] = await Promise.all([
+  // Fetch the selected shelves alongside account data. Commit only the complete view.
+  async function discover() {
+    if (term) return {items:await search(term,kind,signal),hasMore:false};
+    const selected = enabled.filter((k:MediaKind)=>kind === 'all' || kind === k);
+    const feeds = await Promise.all(selected.map(k => section(`Discover (${k})`,pages(`discover?kind=${k}&per_page=24&quick=1&shelf=${encodeURIComponent(route.shelf||"")}`,depth),empty)));
+    return pageRows([],feeds);
+  }
+  const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail, queue, discovery] = await Promise.all([
     ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view==='library' ? `&view=available&q=${encodeURIComponent(term)}` : ''}${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages('watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
     (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${view==='requests' && route.requestStatus ? '&status='+encodeURIComponent(route.requestStatus) : ''}${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
@@ -134,6 +141,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     [] as Row[],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
     view==='requests' ? section('Live queue',pages(`requests?per_page=100&status=downloading${allowed(user,'requests.view') ? '&scope=all' : ''}`),empty) : undefined,
+    view==='discover' ? discover() : undefined,
   ]);
   const watched = new Set<number>(watchedPage.items.filter(video).map(r=>r.catalogId));
   const cards = (items:Row[]) => items.filter(r => video(r) && validId(r.id) && enabled.includes(r.kind)).map(r=>requestItem(r,allowed(user,'requests.approve')));
@@ -143,15 +151,9 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
   let hasMore = ({calendar:calendar.hasMore,library:library.hasMore,watchlist:watchedPage.hasMore,requests:requestPage.hasMore,releases:requestPage.hasMore,
     issues:issuesPage.hasMore,wanted:missing.hasMore || cutoff.hasMore} as Partial<Record<Route['view'],boolean>>)[view] ?? false;
   let items = view === 'watchlist' ? watchedPage.items.map(r=>({...r,watchlisted:true})) : library.items;
-  if (view === 'discover') {
-    if (term) items = await search(term,kind,signal);
-    else {
-      const selected = enabled.filter((k:MediaKind)=>kind === 'all' || kind === k);
-      const feeds = await Promise.all(selected.map(k => section(`Discover (${k})`,pages(`discover?kind=${k}&per_page=24&quick=1&shelf=${encodeURIComponent(route.shelf||"")}`,depth),empty)));
-      const combined = pageRows([],feeds);
-      items = combined.items;
-      hasMore = combined.hasMore && depth < 20;
-    }
+  if (discovery) {
+    items = discovery.items;
+    if (!term) hasMore = discovery.hasMore && depth < 20;
   }
   if (detail && (!video(detail.item) || String(detail.item.catalogId) !== (route.selected ?? route.report))) throw Error('This title is not available.');
   const selectedRows = detail ? [{...detail.item, watchlisted:detail.watchlisted, requestId:detail.requestId}] : [];

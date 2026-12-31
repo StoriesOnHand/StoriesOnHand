@@ -13,6 +13,39 @@ class InventoryTests(unittest.TestCase):
   self.config={'public_url':'https://app.example.invalid','data_dir':self.temp.name,'engine':{'library_root':str(self.library)},'library_inventory':{'path_mappings':{'jellyfin':{'/media':str(self.library/'video')}},'reading_roots':[]}}
   self.inventory=LibraryInventory(self.config)
  def tearDown(self):self.temp.cleanup()
+ def test_live_video_file_requires_an_approved_root(self):
+  from storiesonhand_web.availability import live_video_file
+  existing=self.root/'existing'
+  existing.mkdir()
+  file=self.library/'video'/'fixture.mp4'
+  outside=self.root/'outside.mp4'
+  for sample in (file,outside):sample.write_bytes(b'fictional')
+  self.assertTrue(live_video_file(existing,self.library,str(file)))
+  self.assertTrue(live_video_file(existing,self.library,'video/fixture.mp4'))
+  self.assertFalse(live_video_file(existing,self.library,str(outside)))
+  self.assertFalse(live_video_file(existing,self.library,'../outside.mp4'))
+
+ def test_episode_lookup_refreshes_without_caching_file_or_access_results(self):
+  from storiesonhand_web.availability import Availability,episode_keys
+  item=dict(title='Fictional',kind='tv',ref='tmdb:tv:1',seasonList=[dict(number=1,episodeCount=2)])
+  files=[self.library/'video'/f'episode{i}.mp4' for i in (1,2)]
+  with closing(self.inventory.connection()) as db:
+   db.execute('CREATE TABLE request(catalog_id INTEGER)')
+   for i,file in enumerate(files,1):
+    file.write_bytes(b'fictional')
+    payload=dict(kind='tv',refs=[item['ref']+f':s01e{i:02}'],paths=[str(file)])
+    with db:db.execute('INSERT INTO inventory_item VALUES(?,?,?)',('fixture',str(i),json.dumps(payload)))
+    self.inventory.reload()
+    with patch('storiesonhand_web.availability.episode_keys',wraps=episode_keys) as build:
+     status=Availability(self.config,db,self.inventory)
+     self.assertTrue(all(not c.args[0] for c in build.call_args_list))
+    self.assertEqual(status.get(item,1)['availability'],'partial' if i==1 else 'available')
+   files[0].write_bytes(b'')
+   self.assertEqual(status.get(item,1)['availability'],'partial')
+   with db:db.execute("DELETE FROM inventory_item WHERE identity='2'")
+   self.inventory.reload()
+   self.assertEqual(Availability(self.config,db,self.inventory).get(item,1)['availability'],'missing')
+
  def test_path_mapping_requires_a_real_file_inside_approved_mount(self):
   path=self.library/'video/film.mkv';path.write_bytes(b'fixture')
   self.assertEqual(self.inventory.local_path('jellyfin','/media/film.mkv'),str(path))

@@ -2,6 +2,36 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.60",
+      "title": "Reconnect shared torrents after a restart",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Pro job history can resume tracking a shared qBittorrent transfer when its original hash matches exactly one usable transfer.",
+        "The transfer stays shared. Reconnecting does not submit a copy, take ownership or change the torrent."
+      ]
+    },
+    {
+      "version": "0.9.59",
+      "title": "Faster episode lookups",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "My Library reuses episode references from the last inventory refresh. Each page still checks the files, viewer permissions and blocked titles.",
+        "Absolute video paths are resolved once against both approved folders."
+      ]
+    },
+    {
+      "version": "0.9.58",
+      "title": "Faster Discover and clearer TV quotas",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Discover loads selected shelves or search alongside watchlist and request data, removing an extra wait.",
+        "Seerr previews label TV limits in seasons and explain how partial seasons count. The demo includes an example of simultaneous expirations."
+      ]
+    },
+    {
       "version": "0.9.57",
       "title": "Preview rolling request limits",
       "date": "2026-12-30",

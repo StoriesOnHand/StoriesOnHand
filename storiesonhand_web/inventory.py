@@ -68,7 +68,8 @@ class LibraryInventory:
     if entry['kind'] not in ('movie','tv','anime'):
      by_title.setdefault((entry['kind'],normalize(entry['title'])),[]).append(entry)
      for isbn in entry.get('isbn',[]):by_isbn.setdefault((entry['kind'],isbn),[]).append(entry)
-  self.index=by_ref;self.reading={'title':by_title,'isbn':by_isbn}
+  from .availability import InventoryIndex
+  self.index=InventoryIndex(by_ref);self.reading={'title':by_title,'isbn':by_isbn}
 
  def entries(self,item,unit=None):
   ref=item['ref'];unit=unit or {}

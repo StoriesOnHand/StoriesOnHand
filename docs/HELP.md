@@ -18,11 +18,15 @@ Choose a sign-in method offered by your administrator. If your usual provider is
 
 ## Review Seerr quota dates
 
-In the Seerr import preview, expand **Review request limits** for a matched member. **Next expiration** shows the first group of carried-over movies or seasons that stops counting. **Later expirations** shows up to five more groups in local time. This is a preview of verified imported usage only. Lifetime limits have no expiration. New requests may consume the newly available allowance.
+In the Seerr import preview, expand **Review request limits** for a matched member. **Next expiration** shows the first group of carried-over movies or seasons that stops counting. **Later expirations** shows up to five more groups in local time. This is a preview of verified imported usage only. TV limits count seasons, including a new season with only one selected episode. For example, if three of five counted seasons expire today, two remain in use. Lifetime limits have no expiration. New requests may consume the newly available allowance.
 
 ## Viewing limits and Jellyfin
 
 Household limits filter what a member sees in Stories on Hand. Sending limits to Jellyfin updates catalog settings. A successful confirmation only verifies the saved settings. **Playback remains unverified.** Keep restricted viewers away from libraries containing unsuitable material. For sensitive collections, use a separate server that only has access to approved files until playback isolation has been independently verified. Review existing device sessions and offline copies separately.
+
+## Missing episodes in My Library
+
+Refresh library matching after adding or moving episodes. My Library rebuilds the episode list when the inventory refreshes. Each page checks for a nonempty video under an approved folder. Check your folder mappings if an episode still appears missing.
 
 ## Playback prevents a move or rename
 
@@ -118,6 +122,8 @@ In Pro, go to **Settings → System → Library tools → Repair artwork and det
 The app uses the same TMDB or Cinemeta record. It skips missing provider values. This updates the saved catalog entry only. It does not rematch files, change age ratings or release dates, or write to a media server. Later provider refreshes can supply newer details.
 
 ## Follow a job
+
+If a shared torrent disappeared during a qBittorrent restart, wait for its queue to finish loading. In **Settings → System → Job history**, find the blocked job under **Needs attention** and check for the original transfer. Only one usable torrent matching the saved release hash can reconnect. If the check fails, inspect the client for missing files or duplicate entries before trying again.
 
 In Pro, open **Settings → System → Job history**. Search by title or enter a job number with the # sign. When an error includes a job number, use **Job history** on that entry to go straight there. Filter by **Needs attention** to see blocked or failed jobs. Expand a row for the most recent changes first. A selected release still needs to download and import before the job is available.
 

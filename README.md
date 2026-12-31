@@ -23,11 +23,13 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 
 Check viewing restrictions in each player before relying on them. Stories on Hand can filter its own library. Playback enforcement depends on the media server.
 
-Discover loads first. Other pages load when opened, so visitors can browse without downloading the full settings interface.
+Discover loads titles alongside watchlist and request data. Other pages load when opened, so visitors can browse without downloading the full settings interface.
 
 Library organization protects reported alternate editions and multipart videos during playback, including paused sessions.
 
 **Restricted viewers** — Jellyfin catalog limits alone do not establish playback protection. See [viewing limits](docs/HELP.md#viewing-limits-and-jellyfin) before granting access.
+
+My Library indexes episode references during refresh and checks file availability when a page opens.
 
 ## Try the new settings
 
@@ -54,6 +56,8 @@ Open **Help** in Settings or **Sign-in help** on the login page for the bundled 
 Automatic subtitle scans check recent imports first, then matched library titles. Choose full dialogue, forced tracks, or both per server or title. The subtitle queue shows the last 20 status changes per job, explains match scores and can restore skipped matches for a single provider and keep the other exclusions.
 
 **Release rules** shows the last check and result for each monitored indexer feed.
+
+After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.
 
 **Job history** in Pro can reconnect a missing transfer when the client confirms the original release and download ID. It never submits a second download. It shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).
 

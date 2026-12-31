@@ -35,6 +35,30 @@ test('request filters leave the personal live queue intact', async t => {
   assert.equal(result.transfers[0].progress,51);
 });
 
+test('Discover starts enabled feeds and search while the watchlist is pending', async t => {
+  const calls=[];
+  let release;
+  let waiting;
+  t.mock.method(globalThis,'fetch', async (path,options)=>{
+    calls.push([path,options.signal]);
+    if(path.includes('watchlist')) await waiting;
+    return Response.json({items:[]});
+  });
+  const session={user:{capabilities:{}},visibleMediaKinds:['movie','tv']};
+  const signal=new AbortController().signal;
+  for(const term of ['', 'fixture']){
+    calls.length=0;
+    waiting=new Promise(resolve=>{release=resolve});
+    const work=loadView(session,{view:'discover',term,kind:'all'},1,signal);
+    try {
+      assert.ok(calls.some(([p])=>p.includes('watchlist')));
+      assert.equal(calls.filter(([p])=>p.includes('discover?')).length,term?0:2);
+      assert.equal(calls.filter(([p])=>p.includes('search?')).length,term?1:0);
+      assert.ok(calls.every(([p,s])=>s===signal&&!p.includes('kind=anime')&&!p.includes('scope=all')));
+    } finally {release();await work;}
+  }
+});
+
 test('personal requests do not prefetch restricted household queues', async t => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async path => {
