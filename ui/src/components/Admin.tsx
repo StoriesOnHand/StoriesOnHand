@@ -250,9 +250,11 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  <a href="/settings?tab=logs">{data.problems?.open??0} open reports →</a>
  </div>
  <div className="grid gap-4 xl:grid-cols-3">
- {systemTasks.map(([title,tasks])=><article key={title}><h2>{title}</h2>
+ {systemTasks.map(([title,tasks])=><article key={title}>
+ <details>
+ <summary className="cursor-pointer py-2 font-semibold">{title} <span className="float-right text-sm text-primary">{tasks.length}</span></summary>
  {tasks.map(([panel,label,hint])=><a className="task-link" key={panel} href={taskUrl('system',panel)}>
- <span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={16}/></a>)}</article>)}
+ <span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={16}/></a>)}</details></article>)}
  </div></>;
  return <>
  <div className="actions"><a className="text-primary" href="/settings?tab=system">← System overview</a>
