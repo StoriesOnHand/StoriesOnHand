@@ -94,6 +94,22 @@ def matches(name,unit,*,anime=False,allow_opaque=False,_evidence=None,canonical=
         return (not scene and unit.get('_numberingScheme') != 'alternate' and
                 combined(name) == (pair[0], pair[1], unit['episodeEnd']))
     if info['multi']:return False
+    if anime:
+        # A dotted S02.E04 is one label. Check independent absolute numbers
+        # only after removing the season/episode token.
+        remainder=PAIR.sub(' ',str(name))
+        extra=evidence(remainder) if info['pairs'] else info
+        if extra['multi']:return False
+        absolute=extra['absolute']
+        if absolute and (unit.get('absoluteVerified') is not True
+                         or type(unit.get('absolute')) is not int
+                         or absolute!={unit['absolute']}):
+            return False
+        if info['pairs'] or absolute:
+            from .season_packs import season_scope
+            seasons,_=season_scope(remainder)
+            if seasons is None or (seasons and seasons!={s for s,_ in expected}):
+                return False
     if info['pairs']:return len(info['pairs'])==1 and info['pairs'].issubset(expected)
     if info['dates']:
         return unit.get('dateUnique') is True and info['dates']=={unit.get('airDate')}

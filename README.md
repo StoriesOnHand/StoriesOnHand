@@ -128,6 +128,8 @@ Plex watchlist sync reports unverified titles and continues with verified entrie
 
 Verified multi-season packs can include a single episode at a season boundary.
 
+Anime searches and pack imports check mixed episode numbers against verified mappings.
+
 ## Quick start
 
 > [!IMPORTANT]

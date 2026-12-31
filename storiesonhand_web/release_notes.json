@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.89",
+      "title": "Consistent anime episode checks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Search and pack imports now check conflicting season and absolute episode numbers against the same verified mapping.",
+        "Child quality checks remove all confirmed pack episode labels, including single boundary episodes."
+      ]
+    },
+    {
       "version": "0.9.88",
       "title": "More precise multi-season matches",
       "date": "2026-12-31",
