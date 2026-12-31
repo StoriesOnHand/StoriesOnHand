@@ -1,6 +1,6 @@
 """Original SubDL v2 adapter: exact title IDs and individual UTF-8 SRT files."""
 import re
-from .subtitle_providers import document,remote,release_key,clean_srt,SubtitleProviderError,MAX_FILE
+from .subtitle_providers import document,remote,release_matches,clean_srt,SubtitleProviderError,MAX_FILE
 
 API='https://api.subdl.com'
 FILES='https://dl.subdl.com'
@@ -40,7 +40,7 @@ def search(identity,language,settings,*,hearing,forced):
             if identity.get('episode') and (type(file.get('season')) is not int or type(file.get('episode')) is not int or file.get('season')!=identity['season'] or file.get('episode')!=identity['episode']):continue
             if type(file.get('hi')) is not bool or (hearing=='exclude' and file['hi']):continue
             release=str(file.get('release_name') or file.get('name') or '')[:500]
-            exact=bool(identity.get('release') and release_key(identity['release'])==release_key(release))
+            exact=release_matches(identity.get('release'),release)
             seen.add(uri)
             result.append(dict(provider='subdl',fileId=file['file_n_id'],uri=uri,release=release,language=language,hearingImpaired=file['hi'],forced=False,exact=exact,hashMatch=False,downloads=0))
             if len(result)>=100:return result

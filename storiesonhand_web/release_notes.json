@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.40",
+      "title": "Better subtitle matches across languages",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Keep non-Latin characters when comparing release names. Skip malformed provider entries without dropping valid choices.",
+        "Use video source and resolution to sort similar subtitle choices for review. A partial match still requires a decision."
+      ]
+    },
+    {
       "version": "0.9.39",
       "title": "Simpler settings",
       "date": "2026-12-30",
