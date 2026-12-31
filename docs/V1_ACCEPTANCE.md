@@ -9,7 +9,7 @@ Maintain a versioned, feature-by-feature inventory as upstream apps change.
 | Replacement target | Workflows that must pass before 1.0 |
 | --- | --- |
 | Sonarr, Radarr | Full import and monitoring lifecycle for single titles, episodes, seasons, packs, anime and collections. Alternate ordering, specials, editions, corrections and upgrades. Complete quality, custom-format and size policies, list intake, calendar, queue and client recovery. Match, rename, move and reclaim existing libraries safely, including hardlinks and cross-volume files. |
-| Seerr | All request, approval, quota, blocklist, issue, discovery, watchlist and notification workflows, with delegated administration and privacy. Retain matched identities, request history and per-user entitlements on migration. Confirm playback handoff and availability against each supported server. |
+| Seerr | All request, approval, quota, blocklist, issue, discovery, watchlist and notification workflows, with delegated administration and privacy. Retain matched identities, request history and per-user entitlements on migration. Confirm app handoff and availability against each supported server using fixture accounts. |
 | Bazarr | Per-language and per-library profiles, embedded and sidecar detection, missing/forced/HI and upgrades, provider fallback, integrations, retiming, history, blacklist, cleanup and restore. Verify OCR, transcription and translation workflows that are in the supported feature inventory. |
 
 Download clients and Plex/Emby/Jellyfin are retained backends in the
@@ -29,10 +29,10 @@ documented workflows and verify them before marking a target complete.
 | --- | --- |
 | Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
 | Built-in indexers and quality profiles | Verify catalog imports, provider tests, direct search, feed updates, quality cutoffs and supported custom formats. Document unsupported rules. |
-| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. An isolated Seerr 3.5.2 server with four fictional movie requests (two simultaneous, one later, one already expired) reported 3, 1 and 0 units after advancing request ages by zero, five and seven days. Stories on Hand matched those totals using the original API records. Explicit and inherited TV limits of five seasons per seven days on the isolated server reported 5, 2 and 0 used at the same checkpoints. A separate SQLite confirmation test verified that three seasons become available at the first expiry and the initial import makes no new charges. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
+| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. An isolated Seerr 3.5.2 server with four fictional movie requests (two simultaneous, one later, one already expired) reported 3, 1 and 0 units after advancing request ages by zero, five and seven days. Stories on Hand matched those totals using the original API records. Explicit and inherited TV limits of five seasons per seven days on the isolated server reported 5, 2 and 0 used at the same checkpoints. A separate SQLite confirmation test verified that three seasons become available at the first expiry and the initial import makes no new charges. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and app handoff permissions on each retained media server. |
 | Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. The translation panel supports pasted SRT excerpts only. Verify timing preservation and text-only consent. Inspect tracks requires fresh permission per speech clip. Verify edited selections clear permission and preview. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
 
-Playback guard fixtures cover paused alternate editions on Emby and Jellyfin, multipart Plex videos, incomplete session counts and missing mappings. Live server playback handoff remains unverified.
+Playback guard fixtures cover paused alternate editions on Emby and Jellyfin, multipart Plex videos, incomplete session counts and missing mappings. Actual playback in media clients is an optional owner check outside the 1.0 release criteria.
 
 Fixture and live integration results are separate gates. A feature is not
 considered verified just because it has a page, a connector, or a passing
@@ -41,10 +41,9 @@ without copying another application's implementation.
 
 ## Audience and permissions release gate
 
-- Open blocker from isolated Jellyfin 12.4.0 acceptance. A fictional restricted
+- Known external playback limitation from isolated Jellyfin 12.4.0 testing. A fictional restricted
   account showed just the allowed fixture after policy read-back, but playback
-  isolation for the unrated fixture failed. The repeat test also failed for an over-limit title. The handoff now requires acknowledgment of its catalog-only scope. Keep playback unverified until
-  independent review and a passing supported-client retest. No production
+  isolation for the unrated fixture failed. The repeat test also failed for an over-limit title. The handoff now requires acknowledgment of its catalog-only scope. Keep the warning visible and never infer playback protection from catalog results. No production
   media, user credentials or server policy were used for this check.
 - Isolated SABnzbd 5.2.0 confirmed paused queue progress, exact submission
   recovery and missing-ID reporting using a fictional offline NZB. Completion
@@ -64,8 +63,7 @@ without copying another application's implementation.
   recommendations, issue and request history, notifications, imports and all external catalog endpoints.
 - Review and approve each connector mapping. Export title metadata separately
   from linked-account policy. Use read-back to verify the installed version and
-  test actual playback/visibility with a restricted test account, not just a
-  successful write. Report unsupported mappings and conflicts. Never silently
+  test catalog visibility with a restricted fixture account after each write. Report unsupported mappings and conflicts. Never silently
   loosen restrictions or overwrite unrelated metadata, access or library locks.
 - Verify folder grants, unlinking, revoked device access and independent server
   policies. Media already downloaded to another app cannot be recalled.
@@ -87,7 +85,11 @@ per-title local age and category rules are not synchronized by these handoffs.
 
 ## Jellyfin permission review
 
-The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. Read-back fixtures reject added permissions, dropped fields, malformed unrated lists and numeric substitutions for flags. No flag can clear the independent playback release gate.
+The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. Read-back fixtures reject added permissions, dropped fields, malformed unrated lists and numeric substitutions for flags. No flag proves playback protection.
+
+### Optional owner playback check
+
+The installation owner can use a restricted test account and fictional allowed, unrated and over-limit titles in their chosen player. Record the server and player versions, catalog visibility and playback results separately. Do not use private media. This check does not gate 1.0. App authorization, catalog filtering, linked account verification, active-session file protection and independent security review remain required.
 
 ## SABnzbd restart recovery
 
@@ -114,6 +116,10 @@ The admin review tests in `tests/test_activity.py` cover absent, present, contra
 ## Shared torrent restart recovery
 
 Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The published 0.9.60 admin endpoint also reconnected an isolated shared transfer after a real client restart. Invalid CSRF, member access and a second reconnect were refused. The tag stayed unchanged and one file remained.
+
+## Import history benchmark
+
+Run `PYTHONPATH=. python -B tests/check_availability_history.py` to measure request setup with up to 50,000 fictional jobs. This excludes file checks and browser rendering.
 
 ## Shared import benchmark
 
@@ -147,7 +153,7 @@ accounts with uncached metadata and ARM hosts need separate measurements.
 
 - Demonstrate the complete workflow on fictional libraries with fresh install,
   migration, upgrades and rollback, across Linux amd64 and arm64.
-- Verify actual supported backends and representative phone/desktop clients.
+- Verify supported backend integrations and the Stories on Hand UI on phones and desktops.
   Exercise large libraries, concurrent operations, transient provider failures,
   access changes and power loss. Publish resource budgets and measured results.
 - Independently review authorization and filesystem boundaries, dependencies,

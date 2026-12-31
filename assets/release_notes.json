@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.74",
+      "title": "Read import history only for titles being checked",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Large histories load fewer file records when checking availability. Existing requests and detached video imports retain their previous rules.",
+        "The demo uses fictional titles and the same release notes."
+      ]
+    },
+    {
       "version": "0.9.73",
       "title": "Faster availability checks for multi-episode files",
       "date": "2026-12-31",
