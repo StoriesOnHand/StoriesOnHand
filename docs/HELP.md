@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## A feed result arrived during cooldown
+
+A recent search, submission or failure can keep a request waiting. Feed checks leave the timer unchanged. Once it expires, a fresh match can queue the request if the release date and permissions allow it. The normal polling interval for each feed is 15 minutes.
+
 ## A quality profile needs review
 
 Inspect the import preview for duplicate quality IDs, a cutoff outside the enabled tiers, nested groups or disabled members inside an enabled group. Correct the source profile and preview it again. Draft scores remain visible. Unsupported conditions do not contribute partial scores. If a format uses file size, choose a release reporting its size in bytes.

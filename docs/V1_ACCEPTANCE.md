@@ -28,6 +28,8 @@ The cross-season Linux media fixture rejects extra season-zero files and contrad
 
 Synthetic Sonarr and Radarr previews cover duplicate tier and member IDs, invalid cutoff types, nested or disabled group members and unknown rules. Custom format tests verify negated size conditions at both boundaries and refuse unavailable byte counts.
 
+Synthetic feed checks verify duplicate GUIDs within and across providers, a failure during assessment, retry expiry without timer extension and recovery from a transient source failure.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
