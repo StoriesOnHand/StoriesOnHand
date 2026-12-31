@@ -116,6 +116,8 @@ TV season packs check explicit episode labels before import. Specials stay separ
 
 Sonarr and Radarr profile previews flag ambiguous quality groups and upgrade cutoffs before activation. Size-based custom formats require a verified positive byte count.
 
+Feed matching groups repeated release IDs from the same provider and respects the configured video retry interval.
+
 ## Quick start
 
 > [!IMPORTANT]

@@ -7,6 +7,7 @@ content permissions, library inventory, current profiles and language at dispatc
 from contextlib import closing
 from email.utils import parsedate_to_datetime
 import hashlib
+from . import video_guard
 from storiesonhand_core import release_management
 import json
 import threading
@@ -127,7 +128,13 @@ class ReleaseFeed:
             for index in smallest:
                 release,name=self.indexed[index]
                 if stamp-release['fetched']<900 and (' '+title+' ') in (' '+name+' '):found.add(index)
-        return [self.indexed[index][0] for index in sorted(found)]
+        # Use the same identity as acquisition_release before spending the
+        # per-job assessment budget. Different providers may reuse GUIDs.
+        unique={}
+        for index in sorted(found):
+            release=self.indexed[index][0]
+            unique.setdefault((release['provider'],release['guid']),release)
+        return list(unique.values())
 
     def start(self):
         if self.thread and self.thread.is_alive():return
@@ -223,6 +230,8 @@ class ReleaseFeed:
                 titles=[normalize(t) for t in [item['title'],*item.get('aliases',[])] if isinstance(t,str)]
                 candidates=self.candidates(titles,stamp)
                 if not candidates:continue
+                guarded=self.engine.config.get('_video_only') and item['kind'] in ('movie','tv','anime')
+                if guarded and video_guard.feed_waiting(db,job,item,unit):continue
                 try:item=self.engine.with_profile(db,item)
                 except ServiceError:continue
                 eligible=[];delayed=[]
@@ -245,9 +254,12 @@ class ReleaseFeed:
                 # version or change this job while a feed is being fetched.
                 db.execute('BEGIN IMMEDIATE')
                 try:
-                    current=db.execute("SELECT state,detached,unit FROM acquisition_job WHERE id=?",(job['id'],)).fetchone()
+                    current=db.execute("SELECT state,detached,unit,updated FROM acquisition_job WHERE id=?",(job['id'],)).fetchone()
                     if not current or current['state']!='waiting' or current['detached'] or current['unit']!=job['unit'] or not jobs.enabled() or not jobs.feed_enabled():db.rollback();continue
-                    if release_timing.read(db)!=item.get('_releaseDelays'):db.rollback();continue
+                    if current['updated']!=job['updated'] or release_timing.read(db)!=item.get('_releaseDelays'):db.rollback();continue
+                    if guarded and video_guard.feed_waiting(db,job,self.engine.item(db,job),unit):
+                        db.rollback()
+                        continue
                     soonest=None
                     previous=db.execute('SELECT due FROM acquisition_timing_wait WHERE job_id=? AND reason=? AND job_updated=?',(job['id'],'age',job['updated'])).fetchone()
                     if previous:soonest=previous[0]

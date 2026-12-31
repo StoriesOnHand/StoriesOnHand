@@ -31,6 +31,60 @@ class ReleaseFeedTests(unittest.TestCase):
 
     def tearDown(self):self.db.close();self.temp.cleanup()
 
+    def test_duplicate_feed_rows_cannot_consume_the_candidate_budget(self):
+        feed=self.engine.release_feed
+        feed.cache={1:[self.release.copy() for _ in range(24)]+[dict(self.release,guid='second')]}
+        feed.cache[2]=[dict(self.release,provider='Another Provider')]
+        hits=feed.candidates(['example film'],time.time())
+        self.assertEqual([(r['provider'],r['guid']) for r in hits],
+                         [('Fictional Provider','copy-1'),('Fictional Provider','second'),('Another Provider','copy-1')])
+
+    def test_video_feed_observes_attempt_backoff_without_extending_it(self):
+        from storiesonhand_web import video_guard
+        self.engine.config['_video_only']=True
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
+        stamp=time.time()
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO engine_setting VALUES('video-retry-minutes','30')")
+        for action in ('failure','submit','search'):
+            key=video_guard.key(job,action)
+            with self.db:self.db.execute('INSERT OR REPLACE INTO engine_setting VALUES(?,?)',(key,str(stamp)))
+            self.fixture_tick()
+            self.assertEqual(self.jobs.summary(self.request)['state'],'waiting')
+            self.assertEqual(float(self.db.execute('SELECT value FROM engine_setting WHERE key=?',(key,)).fetchone()[0]),stamp)
+            with self.db:self.db.execute('UPDATE engine_setting SET value=? WHERE key=?',(str(stamp-1801),key))
+        self.fixture_tick()
+        self.assertEqual(self.jobs.summary(self.request)['state'],'retrying')
+        self.assertEqual(len(self.jobs.choices(self.job)),1)
+
+    def test_attempt_during_feed_assessment_blocks_commit(self):
+        from storiesonhand_web import video_guard
+        self.engine.config['_video_only']=True
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.job,)).fetchone()
+        def concurrent_failure(*args):
+            with self.db:video_guard.mark(self.db,job,'failure')
+            return assess(*args)
+        with patch('storiesonhand_web.release_feed.assess',side_effect=concurrent_failure) as evaluate:
+            self.fixture_tick()
+            evaluate.assert_called_once()
+        self.assertEqual(self.jobs.summary(self.request)['state'],'waiting')
+        self.assertEqual(len(self.jobs.choices(self.job)),0)
+
+    def test_transient_source_outage_retries_once_after_poll_interval(self):
+        feed=self.engine.release_feed
+        with patch('storiesonhand_web.release_feed.sources',return_value=[self.source]),patch(
+                'storiesonhand_web.release_feed.bounded_get',side_effect=[ServiceError('temporary'),self.feed_xml()]) as fetch:
+            feed.tick()
+            self.assertEqual(feed.failed_sources,{1})
+            feed.tick()
+            self.assertEqual(fetch.call_count,1)
+            feed.checked[1]-=901
+            feed.tick()
+            feed.tick()
+            self.assertEqual(fetch.call_count,2)
+            self.assertEqual(feed.failed_sources,set())
+            self.assertEqual(len(self.jobs.choices(self.job)),1)
+
     def test_cached_title_index_avoids_rebuilding_or_full_catalog_scans(self):
         feed=self.engine.release_feed;stamp=time.time()
         feed.cache={1:[dict(self.release,title=f'Unrelated Story {index} 2024 1080p',guid=str(index)) for index in range(3000)]}

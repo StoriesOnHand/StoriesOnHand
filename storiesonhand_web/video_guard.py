@@ -71,6 +71,15 @@ def manual_target(db, job, item, actor):
         raise ServiceError(reason)
 
 
+def feed_waiting(db, job, item, unit):
+    """A feed wakeup must not count as an attempt or reset any retry timer."""
+    if waiting(db,item,unit):
+        return True
+    last=db.execute("SELECT max(CAST(value AS REAL)) FROM engine_setting WHERE key IN (?,?,?)",
+                    (key(job,'search'),key(job,'submit'),key(job,'failure'))).fetchone()[0]
+    return last is not None and time.time() < last + minutes(db)*60
+
+
 def reserve(db, job, item, action, *, override=False):
     """Caller holds an immediate transaction until the attempt is persisted."""
     reason = waiting(db, item, json.loads(job['unit']))
