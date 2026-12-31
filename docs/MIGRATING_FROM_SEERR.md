@@ -44,9 +44,14 @@ permissions.
 
 If you choose to apply the displayed video rules, reported lifetime quota usage
 counts alongside local usage. Imported history rows are not charged individually.
-Seerr only reports a total for rolling quotas, so Stories on Hand imports the
-limit and time window but not that total. Review limits before cutover, especially
-if members used both apps at the same time.
+For rolling limits, the preview compares each member’s dated requests with
+[Seerr’s quota totals](https://github.com/seerr-team/seerr/blob/develop/server/entity/User.ts).
+Movies count per request and shows count per season. Declined and quota-exempt
+requests are excluded. Only matching totals carry over, with each charge
+expiring at the original request time plus the configured number of days.
+If dates are missing or totals disagree, the preview warns you. Only the limit
+and period transfer for that category. Review possible overlap with local usage
+before applying rules, especially if both apps were in use at once.
 
 ## Import
 

@@ -114,11 +114,22 @@ def media_quality(title, application):
 
 
 def release_type(title):
-    name=title.casefold()
-    if re.search(r'\bs\d{1,2}\s*[-–]\s*s\d{1,2}\b',name):return 4
-    if re.search(r'\bs\d{1,2}e\d{1,3}\s*(?:[-–]\s*)?e\d{1,3}\b',name):return 2
-    if re.search(r'\bs\d{1,2}e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b',name):return 1
-    if re.search(r'\bs\d{1,2}\b|\bseason[ ._-]+\d{1,2}\b',name):return 3
+    """Use the same episode evidence as import, including alternate scene ranges."""
+    from .episode_identity import combined, evidence
+    name=title.casefold().replace('–','-')
+    span=combined(name)
+    if span:return 2
+    info=evidence(name)
+    if info['pairs']:
+        seasons={season for season,_ in info['pairs']}
+        if len(seasons)>1:return 0  # contradictory episode labels are not a season pack
+        return 2 if info['multi'] or len(info['pairs'])>1 else 1
+    labels=re.findall(r'(?<![a-z0-9])(?:s|seasons?[ ._-]+)(\d{1,3})(?:[ ._]*[-~][ ._]*(?:s|seasons?[ ._-]+)?(\d{1,3}))?(?![a-z0-9])',name)
+    if labels:
+        if any(last and int(last)<int(first) for first,last in labels):return 0
+        return 4 if len({int(n) for pair in labels for n in pair if n})>1 else 3
+    if len(info['dates'])==1 or len(info['absolute'])==1:
+        return 2 if info['multi'] else 1
     return 0
 
 

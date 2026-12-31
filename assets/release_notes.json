@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.42",
+      "title": "Release rules and Seerr quota history",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Recognize more single episode, multi-episode and season pack labels in custom format rules. Keep x264 and x265 codec tags separate from episode numbers.",
+        "Preview verified rolling quota usage before importing Seerr rules. Usage expires from the original request date. Unmatched totals are flagged for review."
+      ]
+    },
+    {
       "version": "0.9.41",
       "title": "Review episode numbering in batches",
       "date": "2026-12-30",

@@ -15,6 +15,20 @@ def rule(value,required=False,negate=False,implementation='ReleaseTitleSpecifica
 
 
 class CustomFormatTests(unittest.TestCase):
+    def test_release_type_uses_import_numbering(self):
+        from storiesonhand_core.custom_formats import release_type
+        examples = {
+            0: ['1080p.WEB-DL','S03-S01','S01E02-S02E03'],
+            1: ['S01E01','S101E1001','2x03','2025.03.04','S01E03-x264'],
+            2: ['S01E01-E03','S01E01-S01E02','2x03-2x05','S01E02E03'],
+            3: ['S01','Season.10','S02_COMPLETE'],
+            4: ['Seasons.1-2','S01-S02','S01.S02','S01-03','Season 1 - Season 3'],
+        }
+        for value, labels in examples.items():
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertEqual(release_type('Example.'+label+'.1080p'),value)
+
     def setUp(self):
         self.item={'title':'Fictional Harbor','kind':'movie','year':2024,'language':'en'}
         self.release={'title':'Fictional.Harbor.2024.1080p.WEB-DL.x264-EXAMPLE','protocol':'usenet','size':2*1024**3}

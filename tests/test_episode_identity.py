@@ -37,3 +37,7 @@ class EpisodeIdentityTests(unittest.TestCase):
         self.assertFalse(matches('opaque-client-file',unit))
         self.assertTrue(matches('Fictional.S01E02.x264',unit))
         self.assertTrue(matches('Fictional.1x02.x265',unit))
+        self.assertTrue(matches('Fictional.S01E02-x264',unit))
+        self.assertTrue(matches('Fictional.1x02-x265',unit))
+        for suffix in ('-x03','-x2640','-E264','-265'):
+            self.assertFalse(matches('Fictional.S01E02'+suffix,unit))
