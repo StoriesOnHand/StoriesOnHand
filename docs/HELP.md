@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## A TV pack contains extra episodes
+
+Check the season and episode labels on each file against the requested release. If a regular pack includes extra specials or contradictory numbers, choose a matching release. Request specials separately. Reviewed alternate numbering uses the release numbers for these checks.
+
 ## Destination changed during a move
 
 Review both folders before retrying. A replacement file stops the move even when its contents match. Recovery leaves uncertain copies and staging files for review. Resolve the conflict and create a fresh preview.

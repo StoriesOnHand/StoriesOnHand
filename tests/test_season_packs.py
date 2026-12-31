@@ -12,6 +12,19 @@ from storiesonhand_web.services import InvalidDownload
 class SeasonPackTests(unittest.TestCase):
     def setUp(self):
         self.unit={'key':'season-pack:1','season':1,'_pack':[{'season':1,'episode':1,'runtime':24},{'season':1,'episode':2,'runtime':24}],'runtime':48}
+    def test_regular_packs_exclude_extra_specials_and_contradictory_tv_labels(self):
+        unit = dict(self.unit, _pack=self.unit['_pack']+[dict(season=2,episode=n) for n in (1,2)])
+        for label in ('S01-S02 + Specials','S01-S02.including.specials','S01-S02_plus_specials_720p','S01E01-E02 + S02E01-E02 & Specials',
+                      'S00-S02', 'S01-S02 plus Season 00'):
+            with self.subTest(label=label):
+                self.assertFalse(pack_identity('Fictional '+label,unit))
+        self.assertTrue(pack_identity('Specials Club S01-S02',unit))
+        regular = [Path(f'S{s:02}E{n:02}.mkv') for s,n in [(1,1),(1,2),(2,1)]]
+        for label in ('S02E02 Episode 01','Season 1 S02E02','S00E01','S02E02 [S00E01]','S02E02 + Specials'):
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                reconcile(regular+[Path(label+'.mkv')],unit)
+        self.assertEqual(len(reconcile(regular+[Path('Season 02 S02E02 Episode 02.mkv')],unit)),4)
+
     def test_verified_absolute_pack_fallback_and_scope(self):
         from storiesonhand_core.season_packs import absolute_search_range
         from storiesonhand_web.services import Services
