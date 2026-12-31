@@ -293,6 +293,36 @@ class PagedMoveTests(unittest.TestCase):
         self.assertEqual(list(self.destination.iterdir()), [])
         self.assertEqual(self.db.execute('SELECT state FROM library_bulk_move WHERE id=?', (plan['planId'],)).fetchone()['state'], 'preview')
 
+    def test_recovery_preserves_identical_unrelated_destination_and_staging_file(self):
+        self.allow()
+        original = self.source / 'first.mkv'
+        original.write_bytes(b'fictional first')
+        key = self.preview()['planId']
+        self.moves.claim(self.db, self.actor, key, 'Movies')
+        plan = self.moves._require_executing(self.db, key)
+        _, dest, temp = self.moves._locations(plan, self.moves._file_rows(self.db, key)[0])
+        dest.write_bytes(original.read_bytes())
+        temp.write_bytes(b'unrelated')
+        BulkMoves(self.setup, self.engine).recover(self.db)
+        self.assertEqual(dest.read_bytes(), original.read_bytes())
+        self.assertEqual(temp.read_bytes(), b'unrelated')
+
+    def test_replaced_destination_cannot_authorize_source_removal(self):
+        self.allow()
+        original = self.source / 'first.mkv'
+        original.write_bytes(b'fictional first')
+        key = self.preview()['planId']
+        self.moves.claim(self.db, self.actor, key, 'Movies')
+        plan = self.moves._require_executing(self.db, key)
+        self.moves._copy_all(self.db, plan)
+        dest = self.destination / original.name
+        dest.unlink()
+        dest.write_bytes(original.read_bytes())
+        with self.assertRaises(ServiceError):
+            self.moves._unlink_sources(self.db, plan)
+        BulkMoves(self.setup, self.engine).recover(self.db)
+        self.assertEqual(dest.read_bytes(), original.read_bytes())
+
     def test_crash_during_copy_restores_originals_and_keeps_finished_copies(self):
         self.allow()
         first = self.source / 'first.mkv'

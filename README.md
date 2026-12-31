@@ -106,6 +106,8 @@ Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simu
 - **SABnzbd or qBittorrent** handles transfers. Usenet imports can start on completion. On a shared filesystem, torrents can appear in the library by hard link while the original seeds.
 - **Your media server** handles playback. Keep the same media paths mapped in Plex, Jellyfin or Emby.
 
+Folder moves retain a staging link until commit so recovery can distinguish a published copy from an unrelated file with identical contents.
+
 ## Quick start
 
 > [!IMPORTANT]
