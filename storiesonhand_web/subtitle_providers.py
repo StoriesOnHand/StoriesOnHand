@@ -101,15 +101,25 @@ def variant_tags(release):
     return source, resolution
 
 
-def rank_matches(results, identity, hearing):
-    """Use encoding evidence for review order only. Never promote a partial match."""
+def match_evidence(row, identity):
+    """Review points only. A score alone never authorizes a download."""
     expected = variant_tags(identity.get('release'))
+    tags = variant_tags(row.get('release'))
+    points = 30
+    reasons = []
+    for name, weight, left, right in zip(('source', 'resolution'), (20, 10), expected, tags):
+        if left and right:
+            same = len(left) == 1 and left == right
+            points += weight if same else -weight
+            reasons.append(('Same ' if same else 'Check ') + name)
+    if row.get('exact'):
+        points = 100 if row.get('hashMatch') is True else 80
+    return {'matchScore': points, 'matchReasons': reasons}
+
+
+def rank_matches(results, identity, hearing):
     def order(row):
-        tags = variant_tags(row.get('release'))
-        score = 0
-        for weight, left, right in zip((2, 1), expected, tags):
-            if left and right:
-                score += weight if len(left)==1 and left==right else -weight
+        score = match_evidence(row, identity)['matchScore']
         return (not row['exact'], not row['hashMatch'], row['hearingImpaired']!=(hearing=='prefer'),
                 -score, -row['downloads'])
     results.sort(key=order)

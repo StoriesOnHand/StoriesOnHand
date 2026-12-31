@@ -679,6 +679,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             path=request.path.rstrip('/')
             if not load_user():
                 response=app.send_static_file('video-login.html')
+            elif path=='/notifications':
+                return redirect('/settings?tab=general&inbox=1')
             elif path in ('/setup','/settings/setup'):
                 return redirect('/settings?tab=general&setup=1')
             elif path.startswith('/settings/'):

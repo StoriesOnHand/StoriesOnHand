@@ -1,5 +1,5 @@
 """Authenticated inbox and role-separated, write-only delivery settings."""
-import json
+import json,os
 from flask import Blueprint,jsonify,request
 from storiesonhand_core.notifications import list_events,mark_read
 from storiesonhand_core.community import Community
@@ -16,6 +16,10 @@ def register(app,db,account,authenticated,administrator,settings,worker):
     @authenticated
     def inbox():
         principal=account()
+        if request.args.get('scope')=='personal':
+            from storiesonhand_core.library import Principal
+            principal=Principal(principal.id)
+        video_only=os.getenv('STORIESONHAND_VIDEO_ONLY')=='1'
         from storiesonhand_core.content_policy import ContentPolicies
         policies=ContentPolicies(db());policy=policies.get(principal.id);blocked=Community(db()).blocks();cache={}
         def permits(event):
@@ -24,7 +28,8 @@ def register(app,db,account,authenticated,administrator,settings,worker):
             if identity not in cache:
                 row=db().execute('SELECT metadata FROM catalog WHERE id=?',(identity,)).fetchone()
                 item=json.loads(row[0]) if row else None
-                cache[identity]=bool(item and item.get('ref') not in blocked and policies.permits(policy,item))
+                cache[identity]=bool(item and (not video_only or item.get('kind') in ('movie','tv','anime'))
+                                     and item.get('ref') not in blocked and policies.permits(policy,item))
             return cache[identity]
         return result(lambda:list_events(db(),principal,int(request.args.get('page',1)),permits))
 

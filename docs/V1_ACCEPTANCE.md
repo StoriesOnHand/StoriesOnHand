@@ -29,7 +29,7 @@ documented workflows and verify them before marking a target complete.
 | --- | --- |
 | Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
 | Built-in indexers and quality profiles | Verify catalog imports, provider tests, direct search, feed updates, quality cutoffs and supported custom formats. Document unsupported rules. |
-| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. Validate rolling expiry on a live migration fixture. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
+| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. Validate rolling expiry against a running Seerr fixture. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
 | Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
 
 Fixture and live integration results are separate gates. A feature is not
@@ -116,3 +116,20 @@ accounts with uncached metadata and ARM hosts need separate measurements.
 - Publish a prebuilt install, release notes, a practical recovery guide, and
   an opt-in cutover checklist. Pause legacy services before replacing their
   writes. Preserve their data until the operator verifies the new setup.
+
+## Repeatable Linux media checks
+
+Run from the app root in a disposable Linux environment with FFmpeg, FFprobe,
+the Python dependencies, and a writable /dev/shm on a different filesystem
+from the temporary directory. The suite uses fictional media and a temporary database.
+
+```sh
+python -B -m unittest discover -s tests -p test_linux_media.py -v
+```
+
+Both tests must pass without skips. One simulates an interruption after copying
+250 videos and 250 subtitle files to a second filesystem. It verifies recovery,
+retry, destination bytes, preservation of the download links and database integrity.
+The other builds a short MKV and checks English dialogue, forced, SDH and French
+track detection, including external sidecars. These checks do not measure live
+provider availability, player preferences or physical power loss.

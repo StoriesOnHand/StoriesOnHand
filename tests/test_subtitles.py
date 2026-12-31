@@ -224,6 +224,23 @@ class SubtitleWorkTests(unittest.TestCase):
             self.work.process(self.db,row)
         return search,fetch
 
+    def test_excluded_sdh_never_downloads_even_for_exact_hash(self):
+        self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'exclude','forced':False})
+        _,fetch=self.run_job(self.scan(),candidates=[dict(self.candidate,hearingImpaired=True,hashMatch=True)])
+        fetch.assert_not_called()
+        self.assertFalse(self.path.with_suffix('.en.srt').exists())
+
+    def test_match_points_cannot_authorize_download(self):
+        from storiesonhand_web.subtitle_providers import match_evidence
+        partial=dict(self.candidate,exact=False,release='Show.WEB-DL.1080p',matchScore=100)
+        self.assertEqual(match_evidence(partial,partial)['matchScore'],60)
+        self.assertEqual(match_evidence(partial,{'release':'Show.BluRay.720p'}),
+                         {'matchScore':0,'matchReasons':['Check source','Check resolution']})
+        self.assertEqual(match_evidence(self.candidate,partial)['matchScore'],80)
+        self.assertEqual(match_evidence(dict(self.candidate,hashMatch=True),partial)['matchScore'],100)
+        _,fetch=self.run_job(self.scan(),candidates=[partial])
+        fetch.assert_not_called()
+
     def queue_verified_upgrade(self):
         self.work.save(self.db,self.admin,{'enabled':True,'languages':['en'],'hearing':'any','forced':False,'upgradeDays':14})
         initial=self.scan()
@@ -234,6 +251,14 @@ class SubtitleWorkTests(unittest.TestCase):
         self.assertEqual(original.read_bytes(),SRT)
         better=dict(self.candidate,fileId='verified-fixture',hashMatch=True)
         return row,original,better
+
+    def test_only_stronger_verified_matches_can_upgrade_older_baselines(self):
+        row,_,better=self.queue_verified_upgrade()
+        baseline=json.loads(row['identity'])['subtitleBaseline']
+        self.assertEqual(baseline.pop('matchScore'),80)
+        self.assertTrue(self.work.is_verified_upgrade(better,baseline))
+        self.assertFalse(self.work.is_verified_upgrade(better,dict(baseline,matchScore=100)))
+        self.assertFalse(self.work.is_verified_upgrade(dict(better,hashMatch=False,matchScore=100),baseline))
 
     def test_automatic_verified_upgrade_is_additive_and_not_repeated(self):
         row,original,better=self.queue_verified_upgrade()

@@ -201,6 +201,10 @@ Choose **Full dialogue**, **Forced only** or **Full and forced** for the server 
 
 In the subtitle queue, **Verified file match** means the provider matched the video hash. **Release name matches** means the names agree. For **Check timing**, preview the subtitles before selecting them. Similar video sources and resolutions help order the choices but cannot confirm synchronization.
 
+In the subtitle queue, expand **Check history** to see the last 20 status changes in your local time, newest first. Older jobs start with their last known status. Repeated updates that leave the status unchanged do not add entries.
+
+In **Settings → System → Subtitles**, compare matches before choosing a track. A verified file hash scores 100 and a matching release name scores 80. Other results start at 30 and gain or lose 20 for source and 10 for resolution when both sides have tags. These points help sort choices. Partial matches always need review. Preview timing if the editions differ.
+
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
 
 Check the player’s subtitle menu first. For external subtitle files, verify that the player can see the file alongside the matching movie or episode. Check the language, episode and timing. If using a subtitle provider, verify its connection and any required credentials.
@@ -248,6 +252,8 @@ Use **Select matching household requests for removal by default** if you usually
 
 **Viewing limits** filter what a member sees in Stories on Hand. Other players enforce their own rules. A saved policy or a hidden title alone cannot confirm that playback is blocked. Check the member’s actual player with harmless examples of allowed, restricted and unrated titles before relying on those limits.
 
+Open **Settings → General → Notifications** to review the last 90 days of updates. Choose **Open title** for details or **Mark as read** to clear one unread indicator. Use **Personal delivery** to choose a destination and events. Delivery starts off. For email, save the address, request a code and verify it before enabling delivery. Simple shows personal notices. Pro also shows administrator notices.
+
 Open **Reported Issues → Discussion** to read replies. Reporters and authorized helpers can send replies. Demo replies last for this visit only.
 
 In **Settings → Household**, select an active member and open **Help with requests and issues**. Enable viewing for the queue or issues first, then select any additional actions. Choose **Save permissions** and review the member and changes before confirming. Removing viewing also removes the related actions. These permissions do not give access to administrator settings.
@@ -266,7 +272,7 @@ Keep the original manager available until you have checked the import. [Avoid du
 
 ## Importing history
 
-Compare request counts and a few known titles before and after migration. Historical entries alone do not prove that files exist. Check the library and client history before starting an older request.
+Expand **Request breakdown** under each member in the Seerr preview to compare movies and TV requests. The 4K count is already included. Open **Review request limits** to see the next expiration of verified rolling usage in your local time. The count covers imported usage only. Local requests and stricter local rules can still limit new requests. Compare request counts and a few known titles before and after migration. Historical entries alone do not prove that files exist. Check the library and client history before starting an older request.
 
 ## Running alongside other managers
 

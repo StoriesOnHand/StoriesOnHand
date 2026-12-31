@@ -50,7 +50,7 @@ class SeerrSource:
                 if not isinstance(data,dict) or not isinstance(data.get('results'),list):raise ServiceError('The old server returned an unsupported Seerr response.')
                 page=data['results'];total=int(data.get('pageInfo',{}).get('results',len(page)))
                 for row in page:
-                    if type(row.get('id')) is not int:raise ServiceError('Old Seerr returned an invalid record identity.')
+                    if not isinstance(row,dict) or type(row.get('id')) is not int or row['id']<=0:raise ServiceError('Old Seerr returned an invalid record identity.')
                     rows[row['id']]=row
                 offset+=len(page)
                 if offset>=total or not page:break
@@ -147,11 +147,21 @@ class SeerrSource:
         usage={}
         for row in self.pages('request'):
             media=row.get('media') or {};owner=row.get('requestedBy') or {}
-            rows.append({'id':row['id'],'userId':owner.get('id'),'type':row.get('type'),'tmdbId':str(media.get('tmdbId') or ''),
+            if not isinstance(media,dict):
+                raise ServiceError('Seerr returned invalid title data. Check the request history and preview again.')
+            owner_id=owner.get('id') if isinstance(owner,dict) else None
+            if type(owner_id) is not int or owner_id<=0:
+                owner_id=None
+            seasons=row.get('seasons')
+            if seasons is None:
+                seasons=[]
+            if not isinstance(seasons,list) or any(not isinstance(s,dict) for s in seasons):
+                raise ServiceError('Seerr returned invalid season data. Check the request history and preview again.')
+            rows.append({'id':row['id'],'userId':owner_id,'type':row.get('type'),'tmdbId':str(media.get('tmdbId') or ''),
                 'status':row.get('status',0),'mediaStatus':media.get('status4k' if row.get('is4k') else 'status',1),'createdAt':row.get('createdAt') or '','updatedAt':row.get('updatedAt') or row.get('createdAt') or '',
-                'is4k':bool(row.get('is4k')),'seasons':[{k:s[k] for k in ('seasonNumber','status') if k in s} for s in row.get('seasons',[])]})
-            if type(owner.get('id')) is int:
-                usage.setdefault(owner['id'],[]).append(dict(rows[-1],ignoreQuota=row.get('ignoreQuota',False)))
+                'is4k':bool(row.get('is4k')),'seasons':[{k:s[k] for k in ('seasonNumber','status') if k in s} for s in seasons]})
+            if owner_id is not None:
+                usage.setdefault(owner_id,[]).append(dict(rows[-1],ignoreQuota=row.get('ignoreQuota',False)))
         # No password, media token, API key, session or source settings survive.
         # A one-way instance fingerprint survives using a different hostname
         # for the same server. The API credential itself is never persisted.
@@ -196,6 +206,9 @@ class HistoryMigration:
         data=SeerrSource(url,key).snapshot();plan=secrets.token_urlsafe(24);users=[];matched=0
         requires_review='watchlist' in data
         requests=Counter(row['userId'] for row in data['rows'])
+        movies=Counter(row['userId'] for row in data['rows'] if row.get('type')=='movie')
+        series=Counter(row['userId'] for row in data['rows'] if row.get('type')=='tv')
+        uhd=Counter(row['userId'] for row in data['rows'] if row.get('is4k') is True)
         watches=Counter(row['userId'] for row in data.get('watchlist',[]))
         with closing(self.connect()) as db:
             mappings={};eligible_policies=[]
@@ -208,6 +221,8 @@ class HistoryMigration:
                 name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
                               'targetName':name[0] if name else None,'requests':count,'watchlist':watch_count,
+                              'breakdown':dict(movies=movies[source_id],series=series[source_id],uhd=uhd[source_id],
+                                               other=count-movies[source_id]-series[source_id]),
                               'videoPolicy':imported_video_policy.preview(policy) if name and not name[1] and not imported_video_policy.read(db,target) else None})
                 if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
                 if target:mappings[str(source_id)]=target;matched+=count

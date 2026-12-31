@@ -40,6 +40,16 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual(list_events(self.db,self.admin)['unread'],1)
         self.assertEqual(list_events(self.db,self.bob,permits=lambda item:False)['unread'],0)
 
+    @patch.dict('os.environ',STORIESONHAND_VIDEO_ONLY='1')
+    def test_delivery_skips_legacy_catalog_notices_for_members_and_admins(self):
+        cid=self.library.catalog(kind='movie',provider='tmdb',provider_id='71',title='Example',
+                                 metadata={'kind':'legacy','ref':'legacy:71'})
+        with self.db:
+            self.db.execute('UPDATE catalog SET metadata=? WHERE id=?',(json.dumps({'kind':'legacy','ref':'legacy:71'}),cid))
+        for owner in (0,2):
+            self.assertFalse(self.worker.permitted(self.db,owner,{'catalog_id':cid}))
+            self.assertTrue(self.worker.permitted(self.db,owner,{}))
+
     def test_credentials_encrypted_write_only_and_scope_bound(self):
         identity=self.channel();secret=self.settings.value['channels'][identity]['token']
         self.assertNotIn(secret,self.settings.path.read_text())
@@ -136,6 +146,17 @@ class NotificationApiTests(unittest.TestCase):
         self.assertEqual(self.get('/api/admin/notification-settings').status_code,403)
         self.assertEqual(self.post('/api/admin/notification-settings/channels',{}).status_code,403)
         self.assertNotIn(identity,self.get('/api/notification-settings').data.decode())
+
+    def test_personal_inbox_excludes_admin_notices_and_other_accounts(self):
+        self.login()
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db,db:
+            for owner in (0,1,2):
+                emit(db,owner,'ready',f'Fixture {owner}','Test notice',key=f'owner-{owner}')
+        def titles(query):
+            body=self.get('/api/notifications'+query).json
+            return {row['title'] for row in body['items'] if row['title'].startswith('Fixture ')}
+        self.assertEqual(titles(''),{'Fixture 0','Fixture 1'})
+        self.assertEqual(titles('?scope=personal'),{'Fixture 1'})
 
     def test_request_notice_and_read_state(self):
         self.login();identity=self.get('/api/search?q=test').json['items'][0]['catalogId']

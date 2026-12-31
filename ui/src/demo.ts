@@ -3,6 +3,7 @@ import type {Row} from './hub';
 // The demo API has no write routes. Keep each visitor's examples in memory.
 export function createDemo() {
   const comments:Row[]=[];
+  let seen=false;
   let issueState='open';
   let preferences:Row={};
   const titles=new Map<number,Row>();
@@ -13,6 +14,7 @@ export function createDemo() {
   function apply(path:string,data:Row) {
     const [route,query]=path.split('?');
     const params=new URLSearchParams(query);
+    if(route==='notifications'&&seen)return {...data,unread:0,items:data.items.map((r:Row)=>({...r,isRead:true}))};
     if(route==='issues/1')return {...data,comments:[...comments]};
     if(route==='issues')return {...data,items:data.items.map((i:Row)=>({...i,state:issueState}))};
     if(route==='admin/library/organize')for(const item of data.items)organizer.set(item.id,item);
@@ -49,6 +51,7 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='notifications/read'&&body.id===1){seen=true;return {ok:true}}
     if(path==='issues/1/comments'){
       comments.push({body:body.body,byYou:true,created_at:new Date().toISOString()});
       return {ok:true,message:'Demo reply saved for this visit.'};

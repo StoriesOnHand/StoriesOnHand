@@ -135,7 +135,23 @@ class Bridge(unittest.TestCase):
         self.assertEqual(set(inventory(self.a)),set(snapshot(self.a)))
 
     def test_history_triggers_are_exact_and_old_stores_still_open(self):
-        from storiesonhand_web.state_bridge import inspect, ADDITIVE, ADDITIVE_HISTORY
+        from storiesonhand_web.state_bridge import inspect, ADDITIVE, ADDITIVE_HISTORY, ADDITIVE_SUBTITLE_HISTORY
+        with inspect(self.a) as db:
+            self.assertEqual(schema(db), ADDITIVE_SUBTITLE_HISTORY)
+        with closing(sqlite3.connect(self.a/DB)) as db:
+            db.executescript('''
+                DROP TRIGGER subtitle_changed;
+                CREATE TRIGGER subtitle_changed AFTER UPDATE ON subtitle_job
+                BEGIN SELECT 1; END;
+            ''')
+        with self.assertRaises(RuntimeError), inspect(self.a):
+            pass
+        with closing(sqlite3.connect(self.a/DB)) as db:
+            db.executescript('''
+                DROP TRIGGER subtitle_changed;
+                DROP TRIGGER subtitle_created;
+                DROP TABLE subtitle_transition;
+            ''')
         with inspect(self.a) as db:
             self.assertEqual(schema(db), ADDITIVE_HISTORY)
         with closing(sqlite3.connect(self.a/DB)) as db:

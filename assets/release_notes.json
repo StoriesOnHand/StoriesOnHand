@@ -2,6 +2,53 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.50",
+      "title": "Preview rolling request limits",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Review the next expiration for verified Seerr usage before importing. See how many movies or seasons leave the rolling window together."
+      ]
+    },
+    {
+      "version": "0.9.49",
+      "title": "Clearer Seerr migration previews",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Compare movie, TV and 4K request totals for each member before import. Missing season lists are accepted and invalid owner identifiers stay unmatched."
+      ]
+    },
+    {
+      "version": "0.9.48",
+      "title": "Subtitle check history",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Expand Check history on a subtitle job to see its last 20 status changes, newest first. Existing jobs start with their last known status."
+      ]
+    },
+    {
+      "version": "0.9.47",
+      "title": "Subtitle match details",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Compare subtitle matches by file, release name, source and resolution in the review queue.",
+        "Excluded hearing-impaired captions are checked again before download. Partial matches still require review."
+      ]
+    },
+    {
+      "version": "0.9.46",
+      "title": "Personal notifications",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Check notifications under Settings → General, open the related title or mark a notice as read. Simple view hides administrator notices.",
+        "Choose delivery methods and events for your account. New channels start disabled. Verify an email address before enabling it."
+      ]
+    },
+    {
       "version": "0.9.45",
       "title": "Faster library browsing and exact season ranges",
       "date": "2026-12-30",

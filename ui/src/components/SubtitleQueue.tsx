@@ -57,6 +57,7 @@ function Choices({job,run}:{job:Row;run:DoAction}){
  </div>
  {rows(job.candidates).map(c=><div key={c.id} className="review-item">
  <strong>{c.release||c.provider}</strong><p>{c.provider} · {c.language} {c.hashMatch?'· Verified file match':c.exact?'· Release name matches':'· Check timing'} {c.forced?'· Forced':''} {c.hearingImpaired?'· SDH':''}</p>
+ {Number.isFinite(c.matchScore)&&<p>Match {c.matchScore}/100{c.matchReasons?.map((reason:string)=><span key={reason}> · {reason}</span>)}</p>}
  <div className="actions">
  <button disabled={(fromFps==='same')!==(toFps==='same')} onClick={()=>run('preview',{candidateId:c.id,timing:{offsetMs,fromFps,toFps,captionLayout}})}>Preview timing</button>
  <button onClick={()=>run('exclude',{candidateId:c.id})}>Skip match</button>
@@ -111,6 +112,14 @@ export function SubtitleQueue({csrf,paused}:Props&{paused:boolean}){
  {rows(data.items).map(job=><article key={job.id} className="review-item">
  <h4>{job.title} · {job.language} {job.forced?'· Forced':''}</h4><small>{job.file}</small>
  <p>{job.state} · {job.message}</p>
+ {rows(job.history).length>0&&<details>
+ <summary>Check history</summary>
+ <ol className="my-2 space-y-1">
+ {rows(job.history).map((event,i)=><li key={i}>
+ <span className="capitalize">{event.state}</span> · <small>{new Date(event.changed*1000).toLocaleString()}</small>
+ </li>)}
+ </ol>
+ </details>}
  <Choices job={job} run={(action,body)=>run(job.id,action,body)}/>
  </article>)}
  {data.totalPages>1&&<div className="actions">

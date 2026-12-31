@@ -18,7 +18,7 @@ Stories on Hand is a self-hosted video manager for households. Pick a title from
 | --- | --- |
 | Give someone a hand with requests | **Settings → Household → member → Help with requests and issues**. Choose actions individually and review the changes before saving. |
 | Follow up on a playback problem | Open **Reported Issues → Discussion**. Reporters and authorized helpers can reply. |
-| Bring over Seerr limits | [Preview the migration](docs/MIGRATING_FROM_SEERR.md) and review any differences in dated request usage before importing. |
+| Bring over Seerr limits | [Preview the migration](docs/MIGRATING_FROM_SEERR.md) and review each member’s movie, TV and 4K counts and see when verified usage next expires. |
 | Check library performance | [Run the fictional library benchmark](docs/V1_ACCEPTANCE.md#library-paging-benchmark) to compare direct pages with continued browsing. |
 
 Check viewing restrictions in each player before relying on them. Stories on Hand can filter its own library. Playback enforcement depends on the media server.
@@ -41,7 +41,7 @@ Open **Help** in Settings or **Sign-in help** on the login page for the bundled 
 
 **Review an unmatched file** in [Library tools](https://demo.storiesonhand.com/settings?tab=system&panel=library-tools). Preview a folder, match a video to a Wanted item and try a filename preset for that copy. The public demo uses a fictional file.
 
-Automatic subtitle scans check recent imports first, then matched library titles. Choose full dialogue, forced tracks, or both per server or title. The subtitle queue can restore skipped matches for a single provider and keep the other exclusions.
+Automatic subtitle scans check recent imports first, then matched library titles. Choose full dialogue, forced tracks, or both per server or title. The subtitle queue shows the last 20 status changes per job, explains match scores and can restore skipped matches for a single provider and keep the other exclusions.
 
 **Release rules** shows the last check and result for each monitored indexer feed.
 

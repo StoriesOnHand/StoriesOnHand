@@ -3,7 +3,7 @@ from copy import deepcopy
 from html import escape
 from pathlib import Path
 from datetime import date,timedelta
-import json,os,re
+import json,os,re,time
 
 from flask import Flask, Response, jsonify, request, send_file
 
@@ -63,13 +63,17 @@ def create_demo():
     def plex_watchlist():return jsonify(mode='off',checked=None,message='No real account connected in the demo.',canConnect=False)
 
     @app.get('/api/notifications')
-    def notifications():return jsonify(items=[],unread=0,page=1,hasMore=False)
+    def notifications():
+        import time
+        return jsonify(items=[dict(id=1,title=ITEMS[2]['title'],catalogId=3,category='ready',isRead=False,
+                                   created=int(time.time())-600,message='This fictional movie is ready in My Library.')],
+                       unread=1,page=1,hasMore=False)
 
     @app.get('/api/notification-settings')
     @app.get('/api/admin/notification-settings')
     def notification_settings():
         from .notification_settings import FIELDS,LABELS
-        return jsonify(channels=[],servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
+        return jsonify(readOnly=True,channels=[],servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
             categories=['request','approval','ready','problem','issue'],emailAvailable=False,smtp={},
             kinds={k:{'name':LABELS[k],'fields':[{'key':a,'label':b,'secret':c,'optional':d} for a,b,c,d in v]} for k,v in FIELDS.items()})
 
@@ -367,6 +371,18 @@ def create_demo():
                 language='en',state='missing',message='Example only. No files will change.',candidates=[],
                 excludedCount=3,skippedProviders=[dict(provider='Beacon',count=2,token='demo-a'),
                                                   dict(provider='Harbor',count=1,token='demo-b')]))
+        if request.args.get('status','all') in ('all','review'):
+            from .subtitle_providers import match_evidence
+            video={'release':'Paper.Constellations.S01E01.WEB-DL.1080p'}
+            choices=[]
+            for key,edition in [('a','WEB-DL.720p'),('b','BluRay.1080p')]:
+                choice=dict(id=key,release='Paper.Constellations.S01E01.'+edition,provider='Beacon',
+                            language='en',exact=False,hashMatch=False,hearingImpaired=False,forced=False)
+                choices.append(choice | match_evidence(choice,video))
+            items.append(dict(id='example-review',title='Paper Constellations',file=video['release']+'.mkv',
+                language='en',state='review',message='Example only. Compare timing before choosing.',candidates=choices,
+                history=[dict(state='review',changed=1768492803),dict(state='searching',changed=1768492801),
+                         dict(state='queued',changed=1768492800)],excludedCount=0,skippedProviders=[]))
         return jsonify(items=items,page=1,totalPages=1,total=len(items))
 
     @app.get('/api/admin/subtitles/settings')
@@ -555,7 +571,14 @@ def create_demo():
     @app.get('/api/admin/migration/seerr')
     def demo_seerr():
         return jsonify(items=[dict(planId='example',status='completed',progress=100,
-            result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True)
+            result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True,
+            examplePreview=dict(matchedRequests=8,unmatchedRequests=0,accounts=[
+                dict(sourceId=24,sourceName='Demo Visitor',targetName='Demo Visitor',matched=True,
+                     requests=8,watchlist=2,breakdown=dict(movies=5,series=3,other=0,uhd=2),
+                     videoPolicy=dict(modes={kind:{'standard':'review','4k':'review'} for kind in ('movie','series')},
+                                      quotas=dict(movie=dict(limit=4,days=7,sourceUsed=3,expiringUnits=2,
+                                                             nextExpiry=int(time.time())+86400),
+                                                  series=dict(limit=0,days=0))))]))
 
     @app.get('/api/admin/naming')
     def naming():
