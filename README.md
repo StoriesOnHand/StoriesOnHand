@@ -112,6 +112,8 @@ Restart recovery updates inventory and job paths for verified files already move
 
 The live library refreshes after partial moves. A new preview can move just the remaining subtitles.
 
+TV season packs check explicit episode labels before import. Specials stay separate from regular seasons.
+
 ## Quick start
 
 > [!IMPORTANT]

@@ -127,12 +127,20 @@ def season_scope(title):
     return found,_SEASON.sub(' ',name)
 
 
+# Specials have their own request scope. Only reject explicit additions
+# so a show with "Specials" in its name can still be matched.
+_ADDED_SPECIALS = re.compile(
+    r'(?i)(?:[+&]|(?<![a-z0-9])(?:plus|including|includes|with|and)(?![a-z0-9]))[ ._-]*specials?(?![a-z0-9])'
+)
+
+
 def pack_identity(title,unit):
     try:rows=episodes(unit)
     except ValueError:return False
     from .episode_identity import combined
     name=re.sub(r'[._]+',' ',title.casefold())
     if re.search(r'\b(?:all seasons|complete series)\b',name):return False
+    if _ADDED_SPECIALS.search(title):return False
     spans=explicit_season_ranges(title)
     if spans:
         pairs=release_pairs(rows)
@@ -168,6 +176,8 @@ def reconcile(files,unit):
     multiple_seasons=len({row['season'] for row in rows})>1
     by_pair=release_pairs(rows)
     for file in files:
+        if _ADDED_SPECIALS.search(file.stem):
+            raise ValueError('Regular season packs cannot include added specials.')
         span=combined(file.stem)
         if span:
             matching=mapped_range(span,by_pair)
@@ -185,6 +195,14 @@ def reconcile(files,unit):
             else:
                 matching=[row for row in rows if matches(file.stem,row,anime=bool(unit.get('_anime')),_evidence=info)]
             if len(matching)!=1:raise ValueError('Every video must identify a verified episode or an exact requested range.')
+            if info['pairs'] and not unit.get('_anime'):
+                from .episode_identity import PAIR
+                season,number=next(iter(info['pairs']))
+                remainder=PAIR.sub(' ',file.stem)
+                seasons,_=season_scope(remainder)
+                labels={int(n) for n in re.findall(r'(?i)(?<![a-z0-9])(?:episode|ep|e)[ ._-]*(\d{1,4})(?![a-z0-9])',remainder)}
+                if seasons is None or seasons-{season} or labels-{number}:
+                    raise ValueError('Extra season or episode labels conflict with the TV episode number.')
             if unit.get('_anime') and info['pairs']:
                 from .episode_identity import PAIR
                 extra=evidence(PAIR.sub(' ',file.stem))['absolute']

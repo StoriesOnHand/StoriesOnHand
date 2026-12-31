@@ -78,6 +78,20 @@ class LinuxMediaChecks(unittest.TestCase):
                         packs.import_pack(db, job, '/data/downloads/pack', item)
                     self.assertFalse(list(target.rglob('*.mkv')))
                     wrong.rename(folder/'016.mkv')
+                else:
+                    source = folder/'Fictional.Show.S05E04.mkv'
+                    for label in ('S05E04 [Episode 03]', 'Season 04 S05E04', 'S00E01'):
+                        wrong = source.rename(folder/(label+'.mkv'))
+                        with self.assertRaises(InvalidDownload):
+                            packs.import_pack(db, job, '/data/downloads/pack', item)
+                        self.assertFalse(list(target.rglob('*.mkv')))
+                        wrong.rename(source)
+                    extra = folder/'Fictional.Show.S00E01.mkv'
+                    os.link(source, extra)
+                    with self.assertRaises(InvalidDownload):
+                        packs.import_pack(db, job, '/data/downloads/pack', item)
+                    self.assertFalse(list(target.rglob('*.mkv')))
+                    extra.unlink()
                 packs.import_pack(db, job, '/data/downloads/pack', item)
                 self.assertEqual(jobs.summary(request)['ready'], 4)
                 self.assertEqual(set(target.rglob('*.mkv')), set(expected.values()))
