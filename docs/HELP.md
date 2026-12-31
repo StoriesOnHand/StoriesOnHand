@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## A quality profile needs review
+
+Inspect the import preview for duplicate quality IDs, a cutoff outside the enabled tiers, nested groups or disabled members inside an enabled group. Correct the source profile and preview it again. Draft scores remain visible. Unsupported conditions do not contribute partial scores. If a format uses file size, choose a release reporting its size in bytes.
+
 ## A TV pack contains extra episodes
 
 Check the season and episode labels on each file against the requested release. If a regular pack includes extra specials or contradictory numbers, choose a matching release. Request specials separately. Reviewed alternate numbering uses the release numbers for these checks.

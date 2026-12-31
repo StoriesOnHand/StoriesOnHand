@@ -26,6 +26,8 @@ Linux fixtures verify the in-memory inventory after a second unlink fails, after
 
 The cross-season Linux media fixture rejects extra season-zero files and contradictory TV labels before library publication, then imports the corrected pack. It does not establish automatic special-season pack support.
 
+Synthetic Sonarr and Radarr previews cover duplicate tier and member IDs, invalid cutoff types, nested or disabled group members and unknown rules. Custom format tests verify negated size conditions at both boundaries and refuse unavailable byte counts.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

@@ -40,6 +40,16 @@ class CustomFormatTests(unittest.TestCase):
     def custom(self,specs,score=100,name='Fictional format'):
         return {'id':'b'*32,'name':name,'score':score,'specifications':specs}
 
+    def test_unknown_size_never_earns_a_negated_format_bonus(self):
+        spec=dict(rule(0,negate=True,implementation='SizeSpecification'),fields={'min':1,'max':3})
+        self.data['formats']=[self.custom([spec])]
+        for size in (None,0,-1,True,1.5,'invalid'):
+            with self.subTest(size=size), self.assertRaises(EvaluationUnavailable):
+                evaluate(self.data,dict(self.release,size=size),self.item)
+        for size,score in [(1,100),(2,0),(3,0),(4,100)]:
+            release=dict(self.release,size=size*1024**3)
+            self.assertEqual(evaluate(self.data,release,self.item)['customFormatScore'],score)
+
     def test_release_type_parsed_once_per_candidate(self):
         from unittest.mock import patch
         from storiesonhand_core.custom_formats import release_type
