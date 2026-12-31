@@ -308,8 +308,9 @@ class BulkMoves:
                 if counts['kept']:
                     message = f'{message} {counts["kept"]} verified copies were kept at the destination because the originals were already removed.'
                 with db:
-                    db.execute("""UPDATE library_bulk_move SET state='recovered', message=? WHERE id=? AND state='executing'""",
-                        (message[:500], plan_id))
+                    self._remap(db, counts['mapping'])
+                    db.execute("""UPDATE library_bulk_move SET state='recovered', moved_files=?, message=? WHERE id=? AND state='executing'""",
+                        (counts['kept'], message[:500], plan_id))
                 if isinstance(error, (ServiceError, ValueError)):
                     raise
                 raise ServiceError('The move stopped and original files were restored where they could be verified.') from None
@@ -330,10 +331,11 @@ class BulkMoves:
                 counts = self._rollback(db, row['id'])
                 message = 'The server restarted during this move. Verified originals were kept or restored. Preview again before retrying.'
                 if counts['kept']:
-                    message = 'The server restarted during this move. Finished verified copies were kept and unfinished files were restored.'
+                    message = 'The server restarted during this move. Verified moves were kept. Review both folders for remaining files and subtitles.'
                 with db:
-                    db.execute("""UPDATE library_bulk_move SET state='recovered', message=? WHERE id=? AND state='executing'""",
-                        (message, row['id']))
+                    self._remap(db, counts['mapping'])
+                    db.execute("""UPDATE library_bulk_move SET state='recovered', moved_files=?, message=? WHERE id=? AND state='executing'""",
+                        (counts['kept'], message, row['id']))
             for plan in db.execute("SELECT id FROM library_bulk_move WHERE state='complete'").fetchall():
                 self._clear_temps(db, plan['id'])
 
@@ -569,9 +571,13 @@ class BulkMoves:
 
     def _rollback(self, db, plan_id):
         plan = self._plan(db, plan_id)
+        mapping = {}
         restored = kept = 0
         if plan is None:
-            return {'restored': restored, 'kept': kept}
+            return {'restored': restored, 'kept': kept, 'mapping': mapping}
+        removing = {entry['ordinal'] for entry in db.execute(
+            "SELECT ordinal FROM library_bulk_move_journal WHERE plan_id=? AND phase='unlink' AND outcome IN ('started','ok')",
+            (plan_id,))}
         for row in reversed(self._file_rows(db, plan_id)):
             source, dest, temp = self._locations(plan, row)
             source_ok = self._matches(source, row)
@@ -587,6 +593,10 @@ class BulkMoves:
                         temp.unlink()
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'ok', 'planned')
                     restored += 1
+                    continue
+                elif source.is_symlink() or (row['ordinal'] not in removing and row['file_state'] != 'done'):
+                    self._mark(db, plan_id, row['ordinal'], 'rollback', 'refused', row['file_state'])
+                    continue
                 elif not source.exists() and dest_ok:
                     if published:
                         temp.unlink()
@@ -601,9 +611,15 @@ class BulkMoves:
                     kept += 1
                 else:
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'refused', row['file_state'])
+                    continue
+                try:
+                    library = self.setup.root
+                    mapping[source.absolute().relative_to(library).as_posix()] = dest.absolute().relative_to(library).as_posix()
+                except ValueError:
+                    continue
             except OSError:
                 self._mark(db, plan_id, row['ordinal'], 'rollback', 'failed', row['file_state'])
-        return {'restored': restored, 'kept': kept}
+        return {'restored': restored, 'kept': kept, 'mapping': mapping}
 
     def _clear_temps(self, db, plan_id):
         plan = self._plan(db, plan_id)
@@ -682,10 +698,12 @@ class BulkMoves:
                     value = json.loads(job['imported'])
                 except (TypeError, ValueError):
                     continue
+                if not isinstance(value, dict):
+                    continue
                 changed = False
                 for field in ('files', 'currentFiles'):
                     if isinstance(value.get(field), list):
-                        updated = [mapping.get(item, item) for item in value[field]]
+                        updated = [mapping.get(item, item) if isinstance(item, str) else item for item in value[field]]
                         if updated != value[field]:
                             value[field] = updated
                             changed = True
@@ -699,11 +717,13 @@ class BulkMoves:
                     value = json.loads(entry['payload'])
                 except (TypeError, ValueError):
                     continue
+                if not isinstance(value, dict) or not isinstance(value.get('paths'), list):
+                    continue
                 updated, changed = [], False
-                for raw in value.get('paths', []):
+                for raw in value['paths']:
                     try:
                         relative = Path(raw).absolute().relative_to(library).as_posix()
-                    except (ValueError, OSError):
+                    except (TypeError, ValueError, OSError):
                         updated.append(raw)
                         continue
                     if relative in mapping:

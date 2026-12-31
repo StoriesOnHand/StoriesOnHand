@@ -44,6 +44,10 @@ Household limits filter what a member sees in Stories on Hand. Sending limits to
 
 Refresh library matching after adding or moving episodes. My Library rebuilds the episode list when the inventory refreshes. Each page checks for a nonempty video under an approved folder. Check your folder mappings if an episode still appears missing.
 
+## A folder move stopped midway
+
+Check the moved count and both folders. A video may have moved while its subtitle remains in the original folder. Preview the remaining files again to reunite them. Verified moves update inventory and import records automatically.
+
 ## Destination changed during a move
 
 Review both folders before retrying. A replacement file stops the move even when its contents match. Recovery leaves uncertain copies and staging files for review. Resolve the conflict and create a fresh preview.
