@@ -5,12 +5,12 @@ import re
 LANGUAGES={'en':'English','es':'Spanish','fr':'French','de':'German','it':'Italian','pt':'Portuguese','nl':'Dutch',
  'pl':'Polish','ru':'Russian','uk':'Ukrainian','ja':'Japanese','ko':'Korean','zh':'Chinese','ar':'Arabic',
  'hi':'Hindi','tr':'Turkish','sv':'Swedish','no':'Norwegian','da':'Danish','fi':'Finnish','cs':'Czech',
- 'ro':'Romanian','hu':'Hungarian','he':'Hebrew','th':'Thai','vi':'Vietnamese','id':'Indonesian','el':'Greek','fa':'Persian','bn':'Bengali','ta':'Tamil'}
+ 'ro':'Romanian','hu':'Hungarian','he':'Hebrew','th':'Thai','vi':'Vietnamese','id':'Indonesian','el':'Greek','fa':'Persian','bn':'Bengali','ta':'Tamil','is':'Icelandic','lt':'Lithuanian','bg':'Bulgarian','sk':'Slovak','lv':'Latvian','ml':'Malayalam'}
 ALIASES={'eng':'en','spa':'es','fre':'fr','fra':'fr','ger':'de','deu':'de','ita':'it','por':'pt','dut':'nl','nld':'nl',
  'pol':'pl','rus':'ru','ukr':'uk','jpn':'ja','jap':'ja','kor':'ko','chi':'zh','zho':'zh','cmn':'zh','yue':'zh',
  'ara':'ar','hin':'hi','tur':'tr','swe':'sv','nor':'no','nob':'no','nb':'no','nno':'no','nn':'no','dan':'da',
  'fin':'fi','cze':'cs','ces':'cs','rum':'ro','ron':'ro','hun':'hu','heb':'he','tha':'th','vie':'vi','ind':'id',
- 'gre':'el','ell':'el','per':'fa','fas':'fa','ben':'bn','tam':'ta'}
+ 'gre':'el','ell':'el','per':'fa','fas':'fa','ben':'bn','tam':'ta','isl':'is','ice':'is','lit':'lt','bul':'bg','slk':'sk','slo':'sk','lav':'lv','mal':'ml'}
 ALIASES.update({name.casefold():code for code,name in LANGUAGES.items()})
 MODES={'dual','original','dubbed'}
 
@@ -55,26 +55,48 @@ class LanguagePreferences:
 def policy_key(policy):
  return policy['language']+':'+policy['foreignAudio'] if policy else ''
 
-def release_languages(release,titles=()):
- """Prefer explicit provider audio/subtitle fields; title tags are weaker evidence."""
- def codes(value):
-  if not isinstance(value,list):value=[value] if value else []
-  return {code for v in value if (code:=language(v.get('iso6391') or v.get('code') or v.get('name')) if isinstance(v,dict) else language(v))}
- audio=codes(release.get('languages') or release.get('language'));subs=codes(release.get('subtitleLanguages'))
+_NAMES={**{k:k for k in LANGUAGES},**ALIASES}
+_TOKEN='|'.join(map(re.escape,sorted(_NAMES,key=len,reverse=True)))
+_SUB=r'(?:sub(?:title)?s?|srt|vtt)'
+_TAG=re.compile(r'(?<![a-z])(?:('+_TOKEN+r')[ ._-]*'+_SUB+r'(?! *:)|'+_SUB+
+                r'[ ._:-]+('+_TOKEN+r')|('+_TOKEN+r'))(?![a-z])')
+
+
+def _codes(value):
+ values=value if isinstance(value,list) else [value] if value else []
+ known=set()
+ unknown=False
+ for v in values:
+  code=language(v.get('iso6391') or v.get('code') or v.get('name')) if isinstance(v,dict) else language(v)
+  if code:known.add(code)
+  else:unknown=True
+ return known,unknown
+
+
+def language_evidence(release,titles=()):
+ # Provider track lists take precedence independently for sound and captions.
+ listed=release.get('languages') or release.get('language')
+ captions=release.get('subtitleLanguages')
+ audio,unknown=_codes(listed)
+ subs,_=_codes(captions)
+ if listed and captions:return audio,subs,unknown
  title=str(release.get('title','')).casefold()
  for known in titles:
-  words=re.findall(r'\w+',str(known).casefold())
-  if words:title=re.sub(r'(?<!\w)'+r'[\W_]+'.join(map(re.escape,words))+r'(?!\w)',' ',title)
- names={**{k:k for k in LANGUAGES},**ALIASES}
- # Short language codes require delimiters; names do not match title substrings.
- for token,code in names.items():
-  if re.search(r'(?<![a-z])'+re.escape(token)+r'[ ._-]*(?:sub(?:title)?s?|srt|vtt)(?![a-z])',title):subs.add(code)
- stripped=re.sub(r'(?<![a-z])(?:'+'|'.join(map(re.escape,names))+r')[ ._-]*(?:sub(?:title)?s?|srt|vtt)(?![a-z])',' ',title)
- for token,code in names.items():
-  # Avoid confusing "It", "No" or other common title words with language tags.
-  if len(token)==2:continue
-  if re.search(r'(?<![a-z])'+re.escape(token)+r'(?![a-z])',stripped):audio.add(code)
+  words=re.findall(r'[^\W_]+',str(known).casefold())
+  if words:title=re.sub(r'(?<![^\W_])'+r'[\W_]+'.join(map(re.escape,words))+r'(?![^\W_])',' ',title)
+ for match in _TAG.finditer(title):
+  suffix,prefix,token=match.groups()
+  if suffix or prefix:
+   if not captions:subs.add(_NAMES[suffix or prefix])
+  elif not listed and len(token)>2:
+   audio.add(_NAMES[token])
+ return audio,subs,unknown
+
+
+def release_languages(release,titles=()):
+ audio,subs,_=language_evidence(release,titles)
  return audio,subs
+
 
 def assess_language(release,item,unit):
  policy=unit.get('_language') or item.get('_language')

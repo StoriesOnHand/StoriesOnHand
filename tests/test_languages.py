@@ -45,6 +45,16 @@ class LanguageTests(unittest.TestCase):
   a=assess(self.release('Japanese.English.English.Subs'),self.item,unit)
   b=assess(self.release('Japanese.English.Subs'),self.item,unit)
   self.assertTrue(a['eligible']);self.assertTrue(b['eligible']);self.assertGreater(a['score'],b['score'])
+ def test_provider_tracks_override_title_claims_and_separate_captions(self):
+  from storiesonhand_core.languages import release_languages
+  release=dict(self.release('Japanese.English.Subs'),languages=['fr'],subtitleLanguages=['de'])
+  self.assertEqual(release_languages(release),({'fr'},{'de'}))
+  self.assertFalse(assess(release,self.item,{'_language':{'language':'en','foreignAudio':'dual'}})['eligible'])
+  self.assertEqual(release_languages(self.release('JPN.Subs:English')),({'ja'},{'en'}))
+  self.assertEqual(release_languages(self.release('JPN.[Subs:English]')),({'ja'},{'en'}))
+  self.assertEqual(release_languages(self.release('Japanese.[Subtitles:English]')),({'ja'},{'en'}))
+  self.assertEqual(release_languages({'title':'The_French_Connection_1971_ENG'},['The French Connection']),({'en'},set()))
+
  def test_known_wrong_audio_or_subtitles_cannot_auto_download(self):
   unit={'_language':{'language':'en','foreignAudio':'dual'}}
   self.assertFalse(assess(self.release('French.French.Subs'),self.item,unit)['eligible'])

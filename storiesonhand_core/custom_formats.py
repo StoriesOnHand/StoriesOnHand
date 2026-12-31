@@ -11,7 +11,7 @@ import re
 import time
 import regex
 
-from .languages import language, release_languages
+from .languages import language, language_evidence
 from .indexer_flags import SUPPORTED_FLAGS
 
 SUPPORTED = frozenset(('ReleaseTitleSpecification', 'ReleaseGroupSpecification',
@@ -71,7 +71,7 @@ def validate_rule(rule, application):
         if implementation=='ReleaseTypeSpecification' and (application!='sonarr' or value not in range(5)):
             raise ValueError('This release type condition is not supported for this application.')
         if implementation=='LanguageSpecification':
-            if value not in {-2,0,*LANGUAGE_IDS,*LANGUAGE_TAILS[application]}:
+            if value not in {-2,*LANGUAGE_IDS,*LANGUAGE_TAILS[application]}:
                 raise ValueError('This language condition is not supported.')
             if 'exceptLanguage' in fields and type(fields['exceptLanguage']) is not bool:
                 raise ValueError('The language exception must be a boolean.')
@@ -176,11 +176,16 @@ def condition(rule, release, item, quality, application, deadline, facts=None):
         if flags is None:raise EvaluationUnavailable('Indexer flags could not be verified.')
         matched=flags&value==value
     elif implementation=='LanguageSpecification':
-        audio,_=release_languages(release,[item.get('title',''),*item.get('aliases',[])])
+        if facts is None:facts={}
+        if 'languages' not in facts:
+            facts['languages']=language_evidence(release,[item.get('title',''),*item.get('aliases',[])])
+        audio,_,unknown=facts['languages']
         if not audio:raise EvaluationUnavailable('Language tags required by this guide profile are not confirmed.')
         expected=language(item.get('language')) if value==-2 else {**LANGUAGE_IDS,**LANGUAGE_TAILS[application]}.get(value)
-        if value==-2 and not expected:raise EvaluationUnavailable('The original language required by this profile is not confirmed.')
+        if not expected:raise EvaluationUnavailable('The language required by this profile is not confirmed.')
         matched=any(code!=expected for code in audio) if fields.get('exceptLanguage') else expected in audio
+        if unknown and not matched:
+            raise EvaluationUnavailable('Incomplete audio tags cannot prove a language is absent.')
     else:raise EvaluationUnavailable('This custom format condition is not supported.')
     return not matched if rule['negate'] else matched
 

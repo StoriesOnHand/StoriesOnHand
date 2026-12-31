@@ -44,6 +44,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.90 tests in test_arr_migration.py and test_custom_formats.py cover source-specific indexer flags, review-only imports, missing evidence, explicit empty lists and negated conditions.
 
+0.9.91 tests cover partial audio tags, provider precedence, separate subtitle labels, title words and one language scan across multiple scoring rules.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
