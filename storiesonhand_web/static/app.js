@@ -948,12 +948,15 @@ async function previewAudienceSync(path){
       ? `Title rating · ${change.currentRating||'Not rated'} → ${change.rating}`
       : `Server rating ceiling · ${change.currentCeiling??'No ceiling'} → ${change.ceiling}. Block unrated · ${change.blockUnrated.join(', ')}`;
     const scope='rating' in change?'This affects the title on that server, not any account settings.':'This ceiling may hide more than the separate Stories on Hand caps. Local audience reviews, category rules and other permissions stay separate.';
-    content.innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close handoff">${icon('close')}</button><h2>${escape(preview.server)} audience handoff</h2><p>${escape(summary)}</p><p class="subtle">${scope}</p>${change.alreadyApplied?'<p>Already matches. Nothing needs to be sent.</p>':'<button type="button" class="primary" data-apply-audience>Confirm and send</button>'}<p data-audience-result role="status"></p></section>`;
+    content.innerHTML=`<section class="content-editor"><button class="close-dialog" data-close aria-label="Close handoff">${icon('close')}</button><h2>${escape(preview.server)} audience handoff</h2><p>${escape(summary)}</p><p class="subtle">${scope}</p>${change.playbackWarning?'<p role="alert">'+escape(change.playbackWarning)+'</p>':''}${change.alreadyApplied?'<p>Already matches. Nothing needs to be sent.</p>':'<button type="button" class="primary" data-apply-audience>Confirm and send</button>'}<p data-audience-result role="status"></p></section>`;
     const apply=content.querySelector('[data-apply-audience]');
+    if(apply&&change.playbackWarning)apply.textContent='I understand · Send catalog limits only';
     if(apply)apply.addEventListener('click',async()=>{
       apply.disabled=true;
       try{
-        const result=await api(path,{method:'POST',body:{preview:preview.preview}});
+        const body={preview:preview.preview};
+        if(change.playbackWarning)body.acknowledgeCatalogOnly=true;
+        const result=await api(path,{method:'POST',body});
         if(version===dialogVersion)content.querySelector('[data-audience-result]').textContent=result.message;
       }catch(error){if(version===dialogVersion)content.querySelector('[data-audience-result]').textContent=error.message;}
     });

@@ -108,9 +108,17 @@ def preview(policy):
             active = [(expiry,count) for expiry,count in quota['expirations'] if expiry>now]
             summary['sourceUsed']=sum(count for _,count in active)
             if active:
-                first=min(expiry for expiry,_ in active)
-                summary['nextExpiry']=first
-                summary['expiringUnits']=sum(count for expiry,count in active if expiry==first)
+                buckets = {}
+                for expiry, count in active:
+                    buckets[expiry] = buckets.get(expiry, 0) + count
+                dates = sorted(buckets)
+                summary['nextExpiry'] = dates[0]
+                summary['expiringUnits'] = buckets[dates[0]]
+                # Bound large household previews and omit request identities.
+                summary['laterExpirations'] = [
+                    {'at': expiry, 'units': buckets[expiry]} for expiry in dates[1:6]
+                ]
+                summary['moreExpirations'] = max(0, len(dates) - 6)
         result[group]=summary
     return dict(policy,quotas=result)
 

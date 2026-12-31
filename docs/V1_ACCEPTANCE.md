@@ -29,7 +29,7 @@ documented workflows and verify them before marking a target complete.
 | --- | --- |
 | Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
 | Built-in indexers and quality profiles | Verify catalog imports, provider tests, direct search, feed updates, quality cutoffs and supported custom formats. Document unsupported rules. |
-| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. Validate rolling expiry against a running Seerr fixture. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
+| Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. An isolated Seerr 3.5.2 server with four fictional movie requests (two simultaneous, one later, one already expired) reported 3, 1 and 0 units after advancing request ages by zero, five and seven days. Stories on Hand matched those totals using the original API records. Repeat for season quotas and inherited rolling limits. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
 | Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
 
 Playback guard fixtures cover paused alternate editions on Emby and Jellyfin, multipart Plex videos, incomplete session counts and missing mappings. Live server playback handoff remains unverified.
@@ -43,7 +43,7 @@ without copying another application's implementation.
 
 - Open blocker from isolated Jellyfin 12.4.0 acceptance. A fictional restricted
   account showed just the allowed fixture after policy read-back, but playback
-  isolation for the unrated fixture failed. Keep playback unverified until
+  isolation for the unrated fixture failed. The repeat test also failed for an over-limit title. The handoff now requires acknowledgment of its catalog-only scope. Keep playback unverified until
   independent review and a passing supported-client retest. No production
   media, user credentials or server policy were used for this check.
 - Isolated SABnzbd 5.2.0 confirmed paused queue progress, exact submission

@@ -2,6 +2,26 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.57",
+      "title": "Preview rolling request limits",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Seerr migration previews group movie and season usage that expires together. Expand Later expirations to see up to five dates after the next one."
+      ]
+    },
+    {
+      "version": "0.9.56",
+      "title": "Separate catalog limits from playback verification",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Household settings flag linked Jellyfin accounts. Confirm the scope of catalog limits before sending them. Playback remains unverified.",
+        "Library pages reuse folder locations while verifying each file individually.",
+        "Restricted searches skip unnecessary worker tasks for titles with current rating information."
+      ]
+    },
+    {
       "version": "0.9.55",
       "title": "Protect alternate editions during playback",
       "date": "2026-12-30",

@@ -105,6 +105,13 @@ export function HistoryImport({data,csrf}:Props){
  <small>{!quota?'Limit unknown':!quota.limit?'No quota':quota.days?quota.limit+' per '+quota.days+' days'+(quota.sourceUsed?' ('+quota.sourceUsed+' carried over)':''):quota.limit+' lifetime ('+(quota.sourceUsed||0)+' used)'}</small>
  {quota?.nextExpiry>0&&<p>Next expiration · {new Date(quota.nextExpiry*1000).toLocaleString()}
  {' · '}{quota.expiringUnits} {kind==='movie'?'movie':'season'}{quota.expiringUnits===1?'':'s'}</p>}
+ {quota?.laterExpirations?.length>0&&<details>
+ <summary>Later expirations</summary>
+ <p>When carried-over usage leaves the rolling window, in your local time.</p>
+ <ul>{quota.laterExpirations.map((entry:{at:number;units:number})=>
+ <li key={entry.at}>{new Date(entry.at*1000).toLocaleString()} · {entry.units} {kind==='movie'?'movie':'season'}{entry.units===1?'':'s'}</li>)}</ul>
+ {quota.moreExpirations>0&&<small>{quota.moreExpirations} more dates beyond this preview</small>}
+ </details>}
  </div>
  })}</details>}
  </div>)}

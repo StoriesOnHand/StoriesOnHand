@@ -366,22 +366,34 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def filter_content(items, principal=None):
         principal=principal or account()
         db();policy=g.content_policies.get(principal.id)
-        blocked=Community(db()).blocks()
+        def blocked_titles(rows):
+            # Single-title library checks use the primary key. Recheck after enrichment.
+            if isinstance(rows,(list,tuple)) and len(rows)==1:
+                ref=rows[0].get('ref') if rows[0] is not None else None
+                return {ref} if db().execute('SELECT 1 FROM blocked_title WHERE ref=?',(ref,)).fetchone() else set()
+            return Community(db()).blocks()
+        blocked=blocked_titles(items)
         candidates=[item for item in items if (not video_only or item.get('kind') in ('movie','tv','anime')) and item.get('ref') not in blocked and g.content_policies.categories_allowed(policy,item)]
         if policy['age'] is None and not policy['movieRating'] and not policy['tvRating']:
             return [item for item in candidates if g.content_policies.permits(policy,item)]
         # Fetch only public rating metadata in worker threads; all account and
         # SQLite policy decisions stay in the request thread.
-        def rated(item):
-            if item['kind'] in ('movie','tv','anime') and (policy['movieRating'] if item['kind']=='movie' else policy['tvRating']) and (not item.get('usRatingChecked') or item.get('usRatingCheckedAt',0)<time.time()-3600):
-                try:return catalogs.details(item)
+        cutoff=time.time()-3600
+        stale=[i for i,item in enumerate(candidates)
+               if g.content_policies.needs_rating(policy,item)
+               and (not item.get('usRatingChecked') or item.get('usRatingCheckedAt',0)<cutoff)]
+        enriched=list(candidates)
+        if stale:
+            def rated(i):
+                try:return catalogs.details(candidates[i])
                 except CatalogUnavailable:return None
-            return item
-        with ThreadPoolExecutor(max_workers=8) as pool:enriched=list(pool.map(rated,candidates))
+            with ThreadPoolExecutor(max_workers=min(8,len(stale))) as pool:
+                for i,item in zip(stale,pool.map(rated,stale)):
+                    enriched[i]=item
         from storiesonhand_core.privileges import active
         if not active(db(),principal):raise PermissionError()
-        policy=g.content_policies.get(principal.id);blocked=Community(db()).blocks()
-        return [item for item in enriched if item is not None and item.get('ref') not in blocked and g.content_policies.categories_allowed(policy,item) and g.content_policies.permits(policy,item)]
+        policy=g.content_policies.get(principal.id);blocked=blocked_titles(enriched)
+        return [item for item in enriched if item is not None and item.get('ref') not in blocked and g.content_policies.permits(policy,item)]
 
     def mature_allowed():
         # Per-account grant that lets a family-only reading source (Toonily)
@@ -2446,7 +2458,8 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         signer=URLSafeTimedSerializer(secret_key=config['session_secret'],salt='storiesonhand-audience-handoff-v1')
         expected=None
         if request.method=='POST':
-            if set(request.json)!={'preview'} or not isinstance(request.json['preview'],str) or len(request.json['preview'])>1200:
+            allowed = {'preview','acknowledgeCatalogOnly'} if provider=='jellyfin' else {'preview'}
+            if not isinstance(request.json,dict) or set(request.json)-allowed or not isinstance(request.json.get('preview'),str) or len(request.json['preview'])>1200:
                 raise ValueError('Preview this handoff first.')
             try:
                 proof=signer.loads(request.json['preview'],max_age=180)
@@ -2470,8 +2483,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 return jsonify(server=sync.SERVER_LABELS[provider],changes=plan[0],preview=signer.dumps([*slot,plan[1]]))
             if not isinstance(expected,str) or not hmac.compare_digest(expected,plan[1]):
                 return jsonify(message='The plan changed before it could be sent. Preview it again.'),409
+            if provider=='jellyfin' and request.json.get('acknowledgeCatalogOnly') is not True:
+                raise ValueError(sync.JELLYFIN_WARNING)
             message=sync.apply_plex_title(server,plan) if kind=='title' else sync.apply_linked_policy(server,plan)
         with db():g.accounts.audit(account().id,'audience-handoff-confirmed',{'targetType':kind,'targetId':identity,'provider':provider})
+        if kind=='member':
+            return jsonify(ok=True,message=message,playbackVerified=False)
         return jsonify(ok=True,message=message)
 
     @app.route('/api/admin/catalog/<int:identity>/audience/sync/<provider>',methods=['GET','POST'])

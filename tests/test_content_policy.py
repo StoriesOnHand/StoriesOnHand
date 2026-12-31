@@ -145,6 +145,17 @@ class ContentEnforcementTests(unittest.TestCase):
     def post(self,path,body,admin=False):
         return (self.admin if admin else self.member).post(path,json=body,base_url='https://storiesonhand.test',headers={'X-CSRF-Token':'admin-csrf' if admin else 'member-csrf','Origin':'https://storiesonhand.test'})
 
+    def test_only_stale_ratings_use_workers_and_unrated_titles_stay_hidden(self):
+        import time
+        for item in self.catalog.items:
+            item['usRatingCheckedAt']=time.time()
+        with patch('storiesonhand_web.app.ThreadPoolExecutor',side_effect=AssertionError('fresh ratings')):
+            self.assertEqual([i['providerId'] for i in self.get('/api/search?q=title').json['items']],['1'])
+        self.catalog.items[1]['usRatingCheckedAt']=0
+        with patch.object(self.catalog,'details',wraps=self.catalog.details) as details:
+            self.assertEqual([i['providerId'] for i in self.get('/api/search?q=title').json['items']],['1'])
+            self.assertEqual([call.args[0]['providerId'] for call in details.call_args_list],['2'])
+
     def test_search_and_recommendations_filter_on_server(self):
         for path in ('/api/search?q=title','/api/discover?kind=movie'):
             self.assertEqual(len(self.get(path).json['items']),1)
@@ -211,7 +222,15 @@ class ContentEnforcementTests(unittest.TestCase):
             self.assertEqual(self.post(url,{'preview':preview['preview']},True).status_code,409)
             self.assertEqual(player.writes,[])
             latest=self.get(url,True).json['preview']
-            self.assertEqual(self.post(url,{'preview':latest},True).status_code,200)
+            self.assertFalse(preview['changes']['playbackVerified'])
+            self.assertIn('12.4.0',preview['changes']['playbackWarning'])
+            for extra in ({},{'acknowledgeCatalogOnly':False},{'acknowledgeCatalogOnly':1}):
+                self.assertEqual(self.post(url,{'preview':latest,**extra},True).status_code,400)
+            self.assertEqual(player.writes,[])
+            sent=self.post(url,{'preview':latest,'acknowledgeCatalogOnly':True},True)
+            self.assertEqual(sent.status_code,200)
+            self.assertFalse(sent.json['playbackVerified'])
+            self.assertIn('catalog settings only',sent.json['message'])
             self.assertEqual(len(player.writes),1)
             self.assertEqual(player.policy['MaxParentalRating'],6)
 

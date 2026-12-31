@@ -6,7 +6,7 @@ or compatibility with every external provider and version.
 
 ## Version numbers and update channels
 
-Each application update pushed to dev must increment the version. Update both APP_VERSION defaults in Dockerfile and add a dated entry at the top of assets/release_notes.json and storiesonhand_web/release_notes.json. Keep the two histories identical and retain at most 60 entries. Promote the same tested version to main. The latest image tag stays unchanged.
+Each application update pushed to dev must increment the version. Update both APP_VERSION defaults in Dockerfile and add a dated entry at the top of assets/release_notes.json and storiesonhand_web/release_notes.json. Keep the two histories identical and retain the local archive. The public update feed serves at most 60 entries. Promote the same tested version to main. The latest image tag stays unchanged.
 
 - The publisher accepts three numeric components, such as `0.8.0`. The app displays the release stage separately.
 - A feature milestone advances MINOR and resets PATCH to zero. Subsequent updates increment PATCH, for example `0.8.0` to `0.8.1`.
