@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {DelegatedAccess} from './DelegatedAccess';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
 
@@ -66,6 +67,7 @@ export function HistoryImport({data,csrf}:Props){
  }
  function clear(){show(undefined);select([]);set({watchlist:false,blocklist:false,permissions:false})}
  function begin(planId:string,resume=false){
+   if(data.readOnly)return;
    if(!confirm(resume?'Resume the interrupted import with its reviewed choices?':'Import the selected history and options? No downloads will start.'))return;
    return run(async()=>{
      const r=await api(root+'/'+encodeURIComponent(planId)+'/start',undefined,{csrf,body:resume?{}:{sourceAccounts:ids,...choices}});
@@ -75,22 +77,29 @@ export function HistoryImport({data,csrf}:Props){
  return <fieldset disabled={busy} className="space-y-3">
  <h3>Seerr history</h3>
  <p>Match accounts by verified media server identities. Import requests as history without starting downloads. Title matching uses your TMDB connection or the shared Stories on Hand catalog.</p>
- <form autoComplete="off" className="actions" onSubmit={e=>{
+ {data.readOnly?<p>Try the permission draft below. Demo changes stay in this tab.</p>:<form autoComplete="off" className="actions" onSubmit={e=>{
    e.preventDefault();const form=e.currentTarget,values=new FormData(form);
    (form.elements.namedItem('apiKey') as HTMLInputElement).value='';
    clear();void run(async()=>show(await api(root+'/preview',undefined,{csrf,body:{url:String(values.get('address')).trim(),apiKey:String(values.get('apiKey')).trim()}})));
  }}>
  <label>Seerr address<input required name="address" type="url" onChange={clear}/></label>
  <label>Seerr administrator key<input required name="apiKey" type="password" autoComplete="off" onChange={clear}/></label>
- <button type="submit" disabled={running}>Preview history</button></form>
+ <button type="submit" disabled={running}>Preview history</button></form>}
  {plan&&<section>
  <p>{plan.matchedRequests} matched requests · {plan.unmatchedRequests} unmatched</p>
  {plan.warnings?.map((message:string,i:number)=><p key={i}>{message}</p>)}
  {rows(plan.accounts).map(row=><div key={row.sourceId} className="review-item">
- <label><input type="checkbox" disabled={!row.matched} checked={ids.includes(row.sourceId)}
+ <label><input type="checkbox" disabled={!!data.readOnly||!row.matched} checked={ids.includes(row.sourceId)}
  onChange={e=>select(e.target.checked?[...ids,row.sourceId]:ids.filter(k=>k!==row.sourceId))}/>
  {row.sourceName} → {row.matched?row.targetName:'No verified account'}</label>
  <small>{row.requests} requests · {row.watchlist} watchlist titles</small>
+ {row.helperReview&&<DelegatedAccess key={plan.planId+':'+row.helperReview.targetId} id={row.helperReview.targetId} name={row.targetName} busy={busy}
+ suggestions={row.helperReview.suggestions} act={async(path,body)=>{
+   lock(true);fail('');
+   try{if(data.readOnly)return {};return await api('admin/'+path,undefined,{csrf,body})}
+   catch(e){fail((e as Error).message);return {}}
+   finally{lock(false)}
+ }}/>}
  {row.breakdown&&row.requests>0&&<details>
  <summary>Request breakdown</summary>
  <p>Movies {row.breakdown.movies} · TV {row.breakdown.series}
@@ -116,14 +125,14 @@ export function HistoryImport({data,csrf}:Props){
  </div>
  })}</details>}
  </div>)}
- <div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{
+ {!data.readOnly&&<><div className="actions">{Object.entries({watchlist:'Include watchlists',blocklist:'Import '+plan.blocklist+' blocked titles for the household',permissions:'Apply reviewed request restrictions'}).map(([key,label])=>{
  const k=key as keyof typeof choices;
  if(k==='permissions'?!rows(plan.accounts).some(r=>r.videoPolicy):!plan[k])return null;
  return <label key={k}><input type="checkbox" checked={choices[k]} onChange={e=>set({...choices,[k]:e.target.checked})}/> {label}</label>
  })}</div>
  <p>{plan.message}</p>
  <button className="primary" disabled={running||(!ids.length&&!choices.blocklist)} onClick={()=>begin(plan.planId)}>Import reviewed history</button>
- <button onClick={clear}>Discard selection</button></section>}
+ <button onClick={clear}>Discard selection</button></>}</section>}
  {error&&<p role="alert">{error}</p>}
  <button onClick={()=>refresh(v=>v+1)}>Refresh import status</button>
  {records.filter(row=>row.status!=='ready').map(row=><div key={row.planId} className="review-item">
@@ -131,7 +140,7 @@ export function HistoryImport({data,csrf}:Props){
  <progress max={100} value={row.progress}/>
  {row.result?.message&&<p>{row.result.message}</p>}
  {Object.entries(row.result||{}).filter(([,v])=>typeof v==='number'&&v>0).map(([k,n])=><p key={k}>{k.replace(/[A-Z]/g,s=>' '+s.toLowerCase())} · {String(n)}</p>)}
- {row.status==='interrupted'&&<button disabled={running} onClick={()=>begin(row.planId,true)}>Resume reviewed import</button>}
+ {!data.readOnly&&row.status==='interrupted'&&<button disabled={running} onClick={()=>begin(row.planId,true)}>Resume reviewed import</button>}
  </div>)}
  </fieldset>
 }

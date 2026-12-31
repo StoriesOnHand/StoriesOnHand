@@ -19,6 +19,17 @@ from .connections import valid_url
 from .services import ServiceError
 
 
+def helper_suggestions(flags):
+    # https://github.com/seerr-team/seerr/blob/develop/server/lib/permissions.ts
+    # Show explicit review suggestions only. Never translate a privileged role.
+    if type(flags) is not int or not 0<=flags<2**31 or flags & (2|4|8):
+        return []
+    return [key for key,mask in (
+        ('requests.view',16384|16),('requests.approve',16),('requests.manage',16),
+        ('issues.view',2097152|1048576),('issues.reply',1048576),('issues.resolve',1048576),
+    ) if flags & mask]
+
+
 class SeerrSource:
     def __init__(self,url,key):
         if isinstance(url,str):
@@ -141,6 +152,8 @@ class SeerrSource:
                     identities.append({'provider':provider,'server_id':servers[provider],'remote_id':str(row[field])})
             users.append({'id':row['id'],'name':str(row.get('displayName') or row.get('username') or row.get('plexUsername') or row.get('jellyfinUsername') or 'Seerr member')[:150],'identities':identities})
             flags=row.get('permissions')
+            helpers=helper_suggestions(flags)
+            if identities and helpers:users[-1]['helpers']=helpers
             if identities and type(flags) is int and 0<=flags<2**31 and not flags&10:
                 permission_candidates.append((users[-1],flags))
         rows=[]
@@ -216,7 +229,7 @@ class HistoryMigration:
                 source_id=source_user['id']
                 count=requests[source_id];watch_count=watches[source_id]
                 policy=source_user.get('videoPolicy')
-                if not count and not watch_count and policy is None:continue
+                if not count and not watch_count and policy is None and not source_user.get('helpers'):continue
                 target=match_account(db,source_user['identities'])
                 name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
@@ -224,6 +237,8 @@ class HistoryMigration:
                               'breakdown':dict(movies=movies[source_id],series=series[source_id],uhd=uhd[source_id],
                                                other=count-movies[source_id]-series[source_id]),
                               'videoPolicy':imported_video_policy.preview(policy) if name and not name[1] and not imported_video_policy.read(db,target) else None})
+                if name and not name[1] and target!=1 and source_user.get('helpers'):
+                    users[-1]['helperReview']={'targetId':target,'suggestions':source_user['helpers']}
                 if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
                 if target:mappings[str(source_id)]=target;matched+=count
             if requires_review:data.update(suggestions=mappings,eligiblePolicies=eligible_policies)

@@ -140,8 +140,10 @@ class SourceTests(unittest.TestCase):
             'user/9/quota':{'email':'fictional@example.invalid','movie':{'limit':3,'days':7,'used':2,'remaining':1,'restricted':False},
                             'tv':{'used':0,'restricted':False}},
         }
-        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture','permissions':32}] if route=='user' else []):
+        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture','permissions':32|16384}] if route=='user' else []):
             data=client.snapshot()
+        self.assertEqual(data['users'][0]['helpers'],['requests.view'])
+        self.assertNotIn('permissions',data['users'][0])
         self.assertEqual(data['users'][0]['identities'],[{'provider':'emby','server_id':'fictional-emby','remote_id':'fixture'}])
         self.assertEqual([(x['type'],x['tmdbId']) for x in data['blocklist']],[('tv','81')])
         self.assertEqual([(x['userId'],x['tmdbId']) for x in data['watchlist']],[(9,'10')])
@@ -408,6 +410,25 @@ class MigrationWebTests(unittest.TestCase):
         with closing(service.connect()) as db:
             self.assertIsNone(db.execute('SELECT 1 FROM request').fetchone())
             self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
+
+    def test_helper_suggestions_never_grant_access(self):
+        from storiesonhand_web.migration import helper_suggestions
+        for flags in (True, -1, '16', 18, 20, 24, 2**31, 32, 4194304):
+            self.assertEqual(helper_suggestions(flags),[])
+        self.assertEqual(helper_suggestions(16384|2097152),['requests.view','issues.view'])
+        self.assertEqual(helper_suggestions(1048576),['issues.view','issues.reply','issues.resolve'])
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        data={'source':'fixture','users':[{'id':9,'name':'Helper','helpers':helper_suggestions(16),
+              'identities':[{'provider':'plex','server_id':'fixture','remote_id':'remote'}]}],
+              'rows':[],'watchlist':[],'blocklist':[]}
+        with patch.object(SeerrSource,'snapshot',return_value=data):
+            preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        self.assertEqual(preview['accounts'][0]['helperReview'],dict(targetId=2,
+            suggestions=['requests.view','requests.approve','requests.manage']))
+        with closing(service.connect()) as db:
+            self.assertFalse(db.execute('SELECT 1 FROM user_privilege WHERE user_id=2').fetchone())
 
     def test_video_policy_requires_opt_in_and_is_removable_only_by_admin(self):
         from storiesonhand_core.imported_video_policy import source_policy,read

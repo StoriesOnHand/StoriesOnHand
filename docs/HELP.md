@@ -16,6 +16,10 @@ Open your household’s server address. The public project website hosts this gu
 
 Choose a sign-in method offered by your administrator. If your usual provider is missing, ask the administrator to check its connection. Use the same account on your phone and computer so your watchlist and requests stay together.
 
+## Compare Seerr helper permissions
+
+Open a verified match in the Seerr import preview and expand **Compare Seerr helper permissions**. A Seerr match marks a comparable permission. Checkboxes show current Stories on Hand access. Use **Add matches to draft** to include suggested permissions without removing existing ones. **Reset draft** restores the last saved choices. Review each proposed change, choose **Save permissions** and confirm the member and changes. This takes effect immediately and independently of the history import. Canceling the import will leave saved permissions in place. Only the local administrator can grant access. Source administrator, settings and user management roles are excluded.
+
 ## Review Seerr quota dates
 
 In the Seerr import preview, expand **Review request limits** for a matched member. **Next expiration** shows the first group of carried-over movies or seasons that stops counting. **Later expirations** shows up to five more groups in local time. This is a preview of verified imported usage only. TV limits count seasons, including a new season with only one selected episode. For example, if three of five counted seasons expire today, two remain in use. Lifetime limits have no expiration. New requests may consume the newly available allowance.

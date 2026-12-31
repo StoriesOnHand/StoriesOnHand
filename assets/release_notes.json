@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.75",
+      "title": "Compare Seerr helper permissions",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Check request and issue permissions alongside the matched local account. Seerr matches are suggestions only.",
+        "Admins confirm each member separately. History imports never grant helper access."
+      ]
+    },
+    {
       "version": "0.9.74",
       "title": "Read import history only for titles being checked",
       "date": "2026-12-31",

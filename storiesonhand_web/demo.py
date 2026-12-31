@@ -595,7 +595,8 @@ def create_demo():
         return jsonify(items=[dict(planId='example',status='completed',progress=100,
             result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True,
             examplePreview=dict(matchedRequests=8,unmatchedRequests=0,accounts=[
-                dict(sourceId=24,sourceName='Demo Visitor',targetName='Demo Visitor',matched=True,
+                dict(sourceId=24,sourceName='Fictional queue helper',targetName='Fictional queue helper',matched=True,
+                     helperReview=dict(targetId=2,suggestions=['requests.view','requests.approve','requests.manage']),
                      requests=8,watchlist=2,breakdown=dict(movies=5,series=3,other=0,uhd=2),
                      videoPolicy=dict(modes={kind:{'standard':'review','4k':'review'} for kind in ('movie','series')},
                                       quotas=dict(movie=dict(limit=4,days=7,sourceUsed=3,expiringUnits=2,
