@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.86",
+      "title": "More reliable import lists",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Repeated entries count once per movie or show. Movies and shows with the same numeric ID stay separate.",
+        "Sync skips unavailable or mismatched titles and reports how many need another look."
+      ]
+    },
+    {
       "version": "0.9.85",
       "title": "Scheduled upgrades honor manual choices",
       "date": "2026-12-31",

@@ -122,6 +122,8 @@ Automatic upgrades recheck pending manual choices and retry limits before saving
 
 Scheduled quality upgrades select only fresh search results and preserve pending manual choices.
 
+Import lists count each movie or show once per sync and report unverified matches.
+
 ## Quick start
 
 > [!IMPORTANT]

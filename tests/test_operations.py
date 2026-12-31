@@ -439,6 +439,44 @@ class ImportListTests(unittest.TestCase):
         self.assertEqual(self.titles(), ['Listed Film'])  # requests are kept
 
 
+    def test_list_sync_deduplicates_per_kind_and_skips_unverified_titles(self):
+        from storiesonhand_web.catalog import CatalogUnavailable
+        lists = self.app.extensions['import_lists']
+        identity = self.post('/api/admin/lists', {'source': 'tmdb', 'identifier': '42'}).json['id']
+        with self.db:
+            self.db.execute("INSERT INTO import_list_exclusion VALUES('tmdb-movie',99,'fixture')")
+        def fetch(path, **params):
+            if path == 'list/42':
+                return {'items': [{'media_type':'movie','id':i} for i in (3,3,4,5,6,99,1,1,True,-1)]
+                        + [{'media_type':'tv','id':1}]}
+            if path == 'movie/3':raise CatalogUnavailable('private detail')
+            if path == 'movie/4':return {'id':99,'title':'Excluded'}
+            if path == 'movie/5':return {'id':5,'title':'   '}
+            if path == 'movie/6':return {'id':6,'title':'Wrong type','media_type':'tv'}
+            if path == 'movie/1':return {'id':1,'title':'First Film'}
+            if path == 'tv/1':return {'id':1,'name':'First Show'}
+            self.fail(path)
+        with patch.object(lists.catalogs, 'tmdb', side_effect=fetch) as fetched:
+            first = self.post(f'/api/admin/lists/{identity}/sync', {}).json
+            self.assertEqual(fetched.call_count, 7)
+            repeat = self.post(f'/api/admin/lists/{identity}/sync', {}).json
+        self.assertEqual((first['added'],first['skipped'],repeat['existing']), (2,5,2))
+        self.assertIn('Unavailable or unverified titles: 4',first['message'])
+        self.assertNotIn('private detail',first['message'])
+        self.assertEqual(self.titles(), ['First Film','First Show'])
+
+    def test_list_outage_saves_safe_status(self):
+        from storiesonhand_web.catalog import CatalogUnavailable
+        lists = self.app.extensions['import_lists']
+        identity = self.post('/api/admin/lists', {'source': 'tmdb', 'identifier': '42'}).json['id']
+        with patch.object(lists.catalogs,'tmdb',side_effect=CatalogUnavailable('private detail')):
+            result = self.post(f'/api/admin/lists/{identity}/sync', {}).json
+        self.assertFalse(result['ok'])
+        saved = self.db.execute('SELECT last_result FROM import_list WHERE id=?',(identity,)).fetchone()[0]
+        self.assertIn('List service unavailable', saved)
+        self.assertNotIn('private detail', saved)
+        self.assertEqual(self.titles(), [])
+
     def test_tmdb_pagination_and_resolution_budgets(self):
         from storiesonhand_web.operations import ImportLists
         lists = self.app.extensions['import_lists']

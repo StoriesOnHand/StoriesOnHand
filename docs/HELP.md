@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Checking an import list sync
+
+If the result shows unavailable or unverified titles, retry the sync later. The app skips titles when the catalog cannot confirm the ID, media type or name. Other verified titles can still be requested. Repeated entries count once per media type and ID. A list service outage appears in the last result.
+
 ## Scheduled upgrade searches
 
 A scheduled search leaves your existing file in place when you choose a release or a failure starts a cooldown. Older results may still appear in the list. Automatic selection uses only eligible results returned by the latest search.
