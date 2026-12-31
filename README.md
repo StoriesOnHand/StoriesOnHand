@@ -118,6 +118,8 @@ Sonarr and Radarr profile previews flag ambiguous quality groups and upgrade cut
 
 Feed matching groups repeated release IDs from the same provider and respects the configured video retry interval.
 
+Automatic upgrades recheck pending manual choices and retry limits before saving candidates.
+
 ## Quick start
 
 > [!IMPORTANT]

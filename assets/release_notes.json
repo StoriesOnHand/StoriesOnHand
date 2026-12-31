@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.84",
+      "title": "Manual release choices take priority",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Feed upgrades leave your pending manual selection and current copy intact.",
+        "The app checks release dates, cooldowns and blocked releases again before saving an upgrade."
+      ]
+    },
+    {
       "version": "0.9.83",
       "title": "Fewer repeat feed checks",
       "date": "2026-12-31",

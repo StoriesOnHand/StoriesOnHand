@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## A better release appeared while you were choosing a copy
+
+Your pending manual choice takes priority. If the job changes while an upgrade is being checked, the automatic check discards the new candidates. The current library file stays available. Review your selection in Requests before choosing another copy.
+
 ## A feed result arrived during cooldown
 
 A recent search, submission or failure can keep a request waiting. Feed checks leave the timer unchanged. Once it expires, a fresh match can queue the request if the release date and permissions allow it. The normal polling interval for each feed is 15 minutes.

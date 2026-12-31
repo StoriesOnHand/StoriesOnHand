@@ -1,5 +1,7 @@
 """Bounded opt-in upgrades; retiring earlier owned files needs separate consent."""
-import json,hashlib
+import json
+from storiesonhand_core import release_management, release_timing
+from . import video_guard
 import time
 from pathlib import Path
 from storiesonhand_core.acquisition import Jobs,assess
@@ -103,6 +105,8 @@ class UpgradeMonitor:
         if item.get('kind') not in ('movie','tv','anime') or not self.engine.permitted(db,job,item):return False
         item=self.engine.with_profile(db,item)
         if not policy(item.get('_quality',{}))['upgrades']:return False
+        guarded=self.engine.config.get('_video_only')
+        if guarded and video_guard.feed_waiting(db,job,item,unit):return False
         baseline=db.execute('SELECT payload FROM acquisition_release WHERE id=? AND job_id=?',(job['selected_release'],job['id'])).fetchone()
         imported=json.loads(job['imported'] or '{}')
         if not baseline or imported.get('existing') or not imported.get('files'):return False
@@ -111,18 +115,34 @@ class UpgradeMonitor:
         if not can_improve(item['_quality'],previous):return False
         candidates=[dict(r,assessment=assess(r,item,unit)) for r in releases[:20]]
         candidates=[r for r in candidates if better(item['_quality'],previous,r['assessment'])]
-        candidates=[r for r in candidates if not db.execute('SELECT 1 FROM acquisition_release WHERE job_id=? AND fingerprint=? AND rejected=1',
-            (job['id'],hashlib.sha256((r['provider']+'\0'+r['guid']).encode()).hexdigest())).fetchone()]
+        def usable(release):
+            key=release_management.fingerprint(release)
+            return not release_management.is_blocked(db,key) and not db.execute(
+                'SELECT 1 FROM acquisition_release WHERE job_id=? AND fingerprint=? AND (rejected=1 OR id=?)',
+                (job['id'],key,job['selected_release'])).fetchone()
+        candidates=[r for r in candidates if usable(r)]
         if not candidates:return False
         if not self.verify_baseline(imported,item,previous):return False
-        jobs.releases(job['id'],candidates)
         db.execute('BEGIN IMMEDIATE')
         try:
             current=db.execute('SELECT * FROM acquisition_job WHERE id=?',(job['id'],)).fetchone()
             if (not current or current['detached'] or current['state']!='available' or current['unit']!=job['unit']
                     or current['selected_release']!=job['selected_release'] or current['imported']!=job['imported']
+                    or current['updated']!=job['updated'] or current['client_id']!=job['client_id']
+                    or db.execute('SELECT 1 FROM release_selection WHERE job_id=?',(job['id'],)).fetchone()
+                    or release_timing.read(db)!=item.get('_releaseDelays')
                     or not jobs.enabled() or not jobs.feed_enabled() or self.engine.video_operation_busy(db,job['catalog_id']) or self.engine.profile_signature(db,self.engine.item(db,current))!=item['_profileSignature']
                     or not self.engine.permitted(db,current,self.engine.item(db,current),local_only=True)):db.rollback();return False
+            if guarded and video_guard.feed_waiting(db,current,self.engine.item(db,current),unit):
+                db.rollback()
+                return False
+            # Store choices only after the final checks, in the same transaction as the upgrade.
+            candidates=[r for r in candidates if usable(r)]
+            if not candidates:
+                db.rollback()
+                return False
+            for release in candidates:
+                jobs.record_release(job['id'],release)
             old={k:job[k] for k in ('imported','selected_release','client_id')}
             db.execute('INSERT INTO acquisition_upgrade(job_id,next_check,previous,message) VALUES(?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET previous=excluded.previous,next_check=excluded.next_check,message=excluded.message',
                 (job['id'],time.time()+900,json.dumps(old),'A better release was found in the feed; earlier files are kept.'))

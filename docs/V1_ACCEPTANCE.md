@@ -30,6 +30,8 @@ Synthetic Sonarr and Radarr previews cover duplicate tier and member IDs, invali
 
 Synthetic feed checks verify duplicate GUIDs within and across providers, a failure during assessment, retry expiry without timer extension and recovery from a transient source failure.
 
+Synthetic upgrade checks cover a manual selection, a changed job, a newly blocked candidate and a failure cooldown during verification. A reused release ID cannot overwrite the current copy’s quality evidence.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
