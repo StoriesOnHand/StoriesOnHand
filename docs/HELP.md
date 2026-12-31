@@ -237,6 +237,8 @@ In the subtitle queue, expand **Check history** to see the last 20 status change
 
 In **Settings → System → Subtitles**, compare matches before choosing a track. A verified file hash scores 100 and a matching release name scores 80. Other results start at 30 and gain or lose 20 for source and 10 for resolution when both sides have tags. These points help sort choices. Partial matches always need review. Preview timing if the editions differ.
 
+A subtitle stream marked as commentary does not satisfy an embedded subtitle request. The scan checks the language, forced flag and hearing preference. Consecutive checks can share one video probe. Rescan the title to refresh stream metadata.
+
 Subtitle scans recognize both `Movie.en.forced.srt` and `Movie.forced.eng.srt`. A file named `Movie.sdh.en.forced.srt` counts as forced English with hearing assistance. Use `Movie.en.sdh.srt` for full English captions. A leading `hi` is Hindi. Keep the video and subtitle names identical before the language and flags.
 
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
