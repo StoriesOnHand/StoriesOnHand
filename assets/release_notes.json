@@ -2,6 +2,15 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.50",
+      "title": "Preview rolling request limits",
+      "date": "2026-12-30",
+      "severity": "normal",
+      "changes": [
+        "Review the next expiration for verified Seerr usage before importing. See how many movies or seasons leave the rolling window together."
+      ]
+    },
+    {
       "version": "0.9.49",
       "title": "Clearer Seerr migration previews",
       "date": "2026-12-30",

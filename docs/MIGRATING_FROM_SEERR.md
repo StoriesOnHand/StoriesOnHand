@@ -49,6 +49,9 @@ For rolling limits, the preview compares each member’s dated requests with
 Movies count per request and shows count per season. Declined and quota-exempt
 requests are excluded. Only matching totals carry over, with each charge
 expiring at the original request time plus the configured number of days.
+Open **Review request limits** to see the next expiration and the number of movies
+or seasons expiring together. The local time shown is calculated at preview.
+Lifetime usage has no expiration.
 If dates are missing or totals disagree, the preview warns you. Only the limit
 and period transfer for that category. Review possible overlap with local usage
 before applying rules, especially if both apps were in use at once.

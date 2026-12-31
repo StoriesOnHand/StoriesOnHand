@@ -291,6 +291,50 @@ class MigrationWebTests(unittest.TestCase):
                     self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
                     self.assertIsNone(db.execute('SELECT 1 FROM blocked_title').fetchone())
 
+    def test_confirmed_rolling_import_expires_without_recharging_history(self):
+        from datetime import datetime,timezone
+        from storiesonhand_core import imported_video_policy as rules
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        now=int(time.time())
+        docs={'status':{},'auth/me':{'permissions':2},'settings/main':{},
+              'settings/plex':{'machineId':'fixture'},'settings/jellyfin':{},
+              'user/9/quota':{'movie':dict(limit=3,days=7,used=3,restricted=True),
+                              'tv':dict(used=0,restricted=False)}}
+        records=[source(i,requestedBy={'id':9},media={'tmdbId':i},status=2,
+                        createdAt=datetime.fromtimestamp(now-age*86400,timezone.utc).isoformat())
+                 for i,age in enumerate([6,6,4],1)]
+        users=[dict(id=9,plexId='remote',permissions=32)]
+        with patch.object(SeerrSource,'get',side_effect=lambda k,**kw:docs[k]), \
+             patch.object(SeerrSource,'optional_lists',return_value=dict(warnings=[],watchlist=[],blocklist=[])), \
+             patch.object(SeerrSource,'pages',side_effect=lambda path:users if path=='user' else records):
+            preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        quota=preview['accounts'][0]['videoPolicy']['quotas']['movie']
+        self.assertEqual((quota['nextExpiry'],quota['expiringUnits']),(now+86400,2))
+        self.assertNotIn('expirations',quota)
+        plan=preview['planId']
+        with patch('storiesonhand_web.migration.threading.Thread'):
+            service.start(1,plan,dict(sourceAccounts=[9],watchlist=False,blocklist=False,permissions=True))
+        def metadata(entry):
+            return dict(item(),providerId=entry[1],ref='tmdb:movie:'+entry[1])
+        with patch.object(service,'metadata',side_effect=metadata):
+            service.run(plan)
+        self.assertEqual(service.status(1,plan)['result']['policiesAdded'],1)
+        with closing(service.connect()) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM history_import').fetchone()[0],3)
+            policy=rules.read(db,2)
+            with self.assertRaisesRegex(ValueError,'7-day movie'):
+                rules.check(db,2,policy,{'movie'},{'movie':1},'standard',now+86399,False)
+            rules.check(db,2,policy,{'movie'},{'movie':2},'standard',now+86400,False)
+            self.assertEqual(db.execute('SELECT count(*) FROM request_budget').fetchone()[0],0)
+            with patch.object(rules.time,'time',return_value=now+86400):
+                remaining=rules.preview(policy)['quotas']['movie']
+                self.assertEqual((remaining['sourceUsed'],remaining['nextExpiry'],remaining['expiringUnits']),
+                                 (1,now+3*86400,1))
+            with patch.object(rules.time,'time',return_value=now+3*86400):
+                self.assertNotIn('nextExpiry',rules.preview(policy)['quotas']['movie'])
+
     def test_review_does_not_follow_a_changed_local_account_match(self):
         service=HistoryMigration(self.config,Catalog(self.config))
         with closing(service.connect()) as db,db:

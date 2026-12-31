@@ -101,10 +101,16 @@ def preview(policy):
     if not policy:
         return None
     result = {}
+    now = time.time()
     for group,quota in policy['quotas'].items():
         summary = {k:v for k,v in quota.items() if k!='expirations'}
         if quota.get('expirations'):
-            summary['sourceUsed']=source_usage(quota,time.time())
+            active = [(expiry,count) for expiry,count in quota['expirations'] if expiry>now]
+            summary['sourceUsed']=sum(count for _,count in active)
+            if active:
+                first=min(expiry for expiry,_ in active)
+                summary['nextExpiry']=first
+                summary['expiringUnits']=sum(count for expiry,count in active if expiry==first)
         result[group]=summary
     return dict(policy,quotas=result)
 

@@ -272,7 +272,7 @@ Keep the original manager available until you have checked the import. [Avoid du
 
 ## Importing history
 
-Expand **Request breakdown** under each member in the Seerr preview to compare movies and TV requests. The 4K count is already included. Compare request counts and a few known titles before and after migration. Historical entries alone do not prove that files exist. Check the library and client history before starting an older request.
+Expand **Request breakdown** under each member in the Seerr preview to compare movies and TV requests. The 4K count is already included. Open **Review request limits** to see the next expiration of verified rolling usage in your local time. The count covers imported usage only. Local requests and stricter local rules can still limit new requests. Compare request counts and a few known titles before and after migration. Historical entries alone do not prove that files exist. Check the library and client history before starting an older request.
 
 ## Running alongside other managers
 
