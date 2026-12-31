@@ -130,6 +130,30 @@ class SourceTests(unittest.TestCase):
             with patch.object(client,'get',side_effect=lambda path,**kw:{'permissions':2} if path=='auth/me' else {}),patch.object(client,'pages',return_value=[]):sources.append(client.snapshot()['source'])
         self.assertEqual(sources[0],sources[1]);self.assertNotIn(key,sources[0])
 
+    def test_tag_preview_keeps_manual_blocks_separate(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        tagged=dict(tmdbId=71,mediaType='movie',blocklistedTags='fixture-private',user={'id':3})
+        manual=dict(tmdbId=72,mediaType='tv',blocklistedTags=None)
+        def read(path,**opts):
+            if path=='blocklist':
+                return {'pageInfo':{'results':1},'results':[manual if opts['filter']=='manual' else tagged]}
+            return {'auth/me':{'permissions':2},'settings/main':{'blocklistedTags':'fixture-private'}}.get(path,{})
+        with patch.object(client,'get',side_effect=read),patch.object(client,'pages',return_value=[]):
+            data=client.snapshot()
+        self.assertEqual(data['tagReview'],dict(configured=True,matches=dict(total=1,sample=[dict(kind='movie',tmdbId='71')])))
+        self.assertEqual([x['tmdbId'] for x in data['blocklist']],['72'])
+        self.assertNotIn('fixture-private',json.dumps(data))
+        for total,entries in ((1,[manual]),(True,[tagged]),(2,[tagged]),(1,[None])):
+            with patch.object(client,'get',return_value={'pageInfo':{'results':total},'results':entries}):
+                self.assertIsNone(client.tag_preview())
+        with patch.object(client,'get',return_value={'pageInfo':{'results':2},'results':[manual,tagged]}):
+            result=client.optional_lists([])
+            self.assertEqual(result['blocklist'],[])
+            self.assertTrue(result['warnings'])
+        with patch.object(client,'get',return_value={'pageInfo':{'results':100},'results':[tagged]*20}) as get:
+            self.assertEqual(client.tag_preview()['total'],100)
+            get.assert_called_once_with('blocklist',take=20,skip=0,filter='blocklistedTags')
+
     def test_current_emby_identity_and_list_payload_contract(self):
         client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
         documents={
@@ -140,8 +164,10 @@ class SourceTests(unittest.TestCase):
             'user/9/quota':{'email':'fictional@example.invalid','movie':{'limit':3,'days':7,'used':2,'remaining':1,'restricted':False},
                             'tv':{'used':0,'restricted':False}},
         }
-        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture','permissions':32}] if route=='user' else []):
+        with patch.object(client,'get',side_effect=lambda path,**kw:documents[path]) as get,patch.object(client,'pages',side_effect=lambda route:[{'id':9,'userType':4,'jellyfinUserId':'fixture','permissions':32|16384}] if route=='user' else []):
             data=client.snapshot()
+        self.assertEqual(data['users'][0]['helpers'],['requests.view'])
+        self.assertNotIn('permissions',data['users'][0])
         self.assertEqual(data['users'][0]['identities'],[{'provider':'emby','server_id':'fictional-emby','remote_id':'fixture'}])
         self.assertEqual([(x['type'],x['tmdbId']) for x in data['blocklist']],[('tv','81')])
         self.assertEqual([(x['userId'],x['tmdbId']) for x in data['watchlist']],[(9,'10')])
@@ -408,6 +434,57 @@ class MigrationWebTests(unittest.TestCase):
         with closing(service.connect()) as db:
             self.assertIsNone(db.execute('SELECT 1 FROM request').fetchone())
             self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
+
+    def test_seerr_event_drafts_are_opt_in_and_owner_only(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        fixture={'source':'fixture','users':[{'id':9,'name':'Helper',
+            'identities':[{'provider':'plex','server_id':'fixture','remote_id':'remote'}]}],
+            'rows':[],'watchlist':[],'blocklist':[]}
+        response={'email':'hidden@example.invalid','notificationTypes':{'email':12,'pushbullet':True,
+                  'telegram':256,'pushover':-1,'unknown':8},'telegramChatId':'never-retain'}
+        for read,save in ((False,False),(True,False),(True,True)):
+            with patch.object(SeerrSource,'snapshot',return_value=json.loads(json.dumps(fixture))),patch.object(SeerrSource,'get',return_value=response) as get:
+                preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20),read)
+            if not read:
+                get.assert_not_called()
+                continue
+            get.assert_called_once_with('user/9/settings/notifications')
+            self.assertTrue(preview['accounts'][0]['hasEvents'])
+            with closing(service.connect()) as db:
+                payload=service.cipher.decrypt(db.execute('SELECT payload FROM history_plan WHERE id=?',(preview['planId'],)).fetchone()[0])
+                self.assertNotIn(b'never-retain',payload)
+                self.assertNotIn(b'hidden@example.invalid',payload)
+            with patch('storiesonhand_web.migration.threading.Thread'):
+                service.start(1,preview['planId'],dict(sourceAccounts=[9],watchlist=False,blocklist=False,notifications=save))
+            service.run(preview['planId'])
+            self.assertEqual(service.status(1,preview['planId'])['status'],'completed')
+            for user in (1,2):
+                self.client=self.app.test_client()
+                self.login(user)
+                data=self.client.get('/api/notification-settings',base_url='https://gather.test').json
+                self.assertEqual(data.get('channels'),[],(user,data.get('message')))
+                self.assertEqual(data.get('eventDrafts'),{'email':['approval','ready'],'telegram':['issue']} if user==2 and save else None)
+
+    def test_helper_suggestions_never_grant_access(self):
+        from storiesonhand_web.migration import helper_suggestions
+        for flags in (True, -1, '16', 18, 20, 24, 2**31, 32, 4194304):
+            self.assertEqual(helper_suggestions(flags),[])
+        self.assertEqual(helper_suggestions(16384|2097152),['requests.view','issues.view'])
+        self.assertEqual(helper_suggestions(1048576),['issues.view','issues.reply','issues.resolve'])
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','remote',2)")
+        data={'source':'fixture','users':[{'id':9,'name':'Helper','helpers':helper_suggestions(16),
+              'identities':[{'provider':'plex','server_id':'fixture','remote_id':'remote'}]}],
+              'rows':[],'watchlist':[],'blocklist':[]}
+        with patch.object(SeerrSource,'snapshot',return_value=data):
+            preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        self.assertEqual(preview['accounts'][0]['helperReview'],dict(targetId=2,
+            suggestions=['requests.view','requests.approve','requests.manage']))
+        with closing(service.connect()) as db:
+            self.assertFalse(db.execute('SELECT 1 FROM user_privilege WHERE user_id=2').fetchone())
 
     def test_video_policy_requires_opt_in_and_is_removable_only_by_admin(self):
         from storiesonhand_core.imported_video_policy import source_policy,read

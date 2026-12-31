@@ -2,6 +2,46 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.77",
+      "title": "Review tag matches before importing a Seerr blocklist",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Compare manual blocks with a sample of up to 20 tag matches. Unavailable results are marked unknown.",
+        "Tag matches stay out of manual imports. Mixed lists are skipped for review."
+      ]
+    },
+    {
+      "version": "0.9.76",
+      "title": "Bring over Seerr notification choices privately",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Administrators can offer matched members event categories for email, Telegram, Pushbullet and Pushover.",
+        "Each member can review those events in Personal delivery. Importing choices never sets a destination or enables messages."
+      ]
+    },
+    {
+      "version": "0.9.75",
+      "title": "Compare Seerr helper permissions",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Check request and issue permissions alongside the matched local account. Seerr matches are suggestions only.",
+        "Admins confirm each member separately. History imports never grant helper access."
+      ]
+    },
+    {
+      "version": "0.9.74",
+      "title": "Read import history only for titles being checked",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Large histories load fewer file records when checking availability. Existing requests and detached video imports retain their previous rules.",
+        "The demo uses fictional titles and the same release notes."
+      ]
+    },
+    {
       "version": "0.9.73",
       "title": "Faster availability checks for multi-episode files",
       "date": "2026-12-31",

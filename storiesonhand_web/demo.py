@@ -74,7 +74,7 @@ def create_demo():
     @app.get('/api/admin/notification-settings')
     def notification_settings():
         from .notification_settings import FIELDS,LABELS
-        return jsonify(readOnly=True,channels=[],servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
+        return jsonify(readOnly=True,channels=[],eventDrafts={'email':['ready','approval']},servers=[{'id':'ntfy-public','kind':'ntfy','name':'ntfy.sh'}],
             categories=['request','approval','ready','problem','issue'],emailAvailable=False,smtp={},
             kinds={k:{'name':LABELS[k],'fields':[{'key':a,'label':b,'secret':c,'optional':d} for a,b,c,d in v]} for k,v in FIELDS.items()})
 
@@ -594,8 +594,10 @@ def create_demo():
     def demo_seerr():
         return jsonify(items=[dict(planId='example',status='completed',progress=100,
             result=dict(message='Example history only. Imports are disabled in the demo.'))],readOnly=True,
-            examplePreview=dict(matchedRequests=8,unmatchedRequests=0,accounts=[
-                dict(sourceId=24,sourceName='Demo Visitor',targetName='Demo Visitor',matched=True,
+            examplePreview=dict(blocklist=1,tagReview=dict(configured=True,matches=dict(total=2,
+                sample=[dict(kind='movie',tmdbId='900000001'),dict(kind='tv',tmdbId='900000002')])),matchedRequests=8,unmatchedRequests=0,accounts=[
+                dict(sourceId=24,sourceName='Fictional queue helper',targetName='Fictional queue helper',matched=True,
+                     helperReview=dict(targetId=2,suggestions=['requests.view','requests.approve','requests.manage']),
                      requests=8,watchlist=2,breakdown=dict(movies=5,series=3,other=0,uhd=2),
                      videoPolicy=dict(modes={kind:{'standard':'review','4k':'review'} for kind in ('movie','series')},
                                       quotas=dict(movie=dict(limit=4,days=7,sourceUsed=3,expiringUnits=2,

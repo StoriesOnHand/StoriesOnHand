@@ -1864,7 +1864,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
                 if item.get('kind') not in kinds or item.get('nativeMigration') or not item.get('ref'):continue
                 ref=item['ref']
                 if (ref not in evidence.inventory and ref not in evidence.live_index
-                        and ref not in evidence.live_episodes and identity not in evidence.native):continue
+                        and ref not in evidence.live_episodes and identity not in evidence.job_ids):continue
                 if needle and needle not in key(item.get('title','')):continue
                 if not filter_content([item]):continue
                 status=evidence.get(item,identity)
@@ -2165,8 +2165,11 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.post('/api/admin/migration/seerr/preview')
     @administrator
     def preview_history():
-        if set(request.json)-{'url','apiKey'}:raise ValueError('Check the old Seerr connection fields.')
-        return jsonify(migration.preview(account().id,request.json.get('url'),request.json.get('apiKey')))
+        if (not isinstance(request.json,dict) or set(request.json)-{'url','apiKey','notifications'}
+                or type(request.json.get('notifications',False)) is not bool):
+            raise ValueError('Check the old Seerr connection fields.')
+        return jsonify(migration.preview(account().id,request.json.get('url'),request.json.get('apiKey'),
+                                         request.json.get('notifications',False)))
 
     @app.get('/api/admin/migration/seerr')
     @administrator

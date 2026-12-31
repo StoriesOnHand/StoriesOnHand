@@ -89,6 +89,28 @@ class InventoryTests(unittest.TestCase):
     self.assertEqual(status.video_units(item,1),{'s01e01','s01e02','s03e01'})
     self.assertEqual(probe.call_count,6)
 
+ def test_job_history_loads_only_selected_titles_and_keeps_import_rules(self):
+  from storiesonhand_web.availability import Availability
+  with closing(sqlite3.connect(':memory:')) as db:
+   db.executescript('''
+   CREATE TABLE request(catalog_id INTEGER);
+   CREATE TABLE catalog(id INTEGER PRIMARY KEY,kind TEXT);
+   CREATE TABLE acquisition_job(catalog_id INTEGER,unit_key TEXT,state TEXT,imported TEXT,detached INTEGER);
+   INSERT INTO catalog VALUES(1,'tv'),(2,'movie');
+   INSERT INTO request VALUES(2);
+   INSERT INTO acquisition_job VALUES(1,'s01e01','available','first',1),
+     (1,'s01e02','monitoring',NULL,1),(1,'season-pack:1','available','pack',0),
+     (2,'title','available','other',0);
+   ''')
+   a=Availability(self.config,db)
+   self.assertEqual(a.native,{})
+   self.assertEqual(a.requested,{2})
+   self.assertEqual(a.job_ids,{1,2})
+   self.assertEqual(a.native_rows(1),[('s01e01','available','first')])
+   self.assertNotIn(2,a.native)
+   self.assertIs(a.native_rows(1),a.native_rows(1))
+   self.assertEqual(Availability(self.config,db).native,{})
+
  def test_path_mapping_requires_a_real_file_inside_approved_mount(self):
   path=self.library/'video/film.mkv';path.write_bytes(b'fixture')
   self.assertEqual(self.inventory.local_path('jellyfin','/media/film.mkv'),str(path))

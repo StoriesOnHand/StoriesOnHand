@@ -79,12 +79,20 @@ class Availability:
   for ref,paths in config.get('existing_inventory',{}).items():
    # Episode inventory keys have a suffix after the canonical catalog identity.
    key=':'.join(ref.split(':')[:3]);self.inventory.setdefault(key,[]).extend(paths)
+  # Only collect candidate IDs. The covering catalog index avoids reading
+  # every imported manifest before the viewer even selects a page.
+  self.job_ids=set()
   if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='acquisition_job'").fetchone():
-   # Cancellation stops monitoring, not ownership of files already imported.
-   for row in db.execute("""SELECT j.catalog_id,j.unit_key,j.state,j.imported FROM acquisition_job j
-       JOIN catalog c ON c.id=j.catalog_id WHERE j.unit_key NOT LIKE 'season-pack:%'
-       AND (j.detached=0 OR (j.state='available' AND c.kind IN ('movie','tv','anime')))"""):
-    self.native.setdefault(row[0],[]).append(tuple(row[1:]))
+   self.job_ids={row[0] for row in db.execute("SELECT DISTINCT catalog_id FROM acquisition_job")}
+
+ def native_rows(self,identity):
+  if identity not in self.native and identity in self.job_ids:
+   # Detached imports still count if the video remains in the library.
+   self.native[identity]=[tuple(row) for row in self.db.execute("""SELECT j.unit_key,j.state,j.imported
+       FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
+       WHERE j.catalog_id=? AND j.unit_key NOT LIKE 'season-pack:%'
+       AND (j.detached=0 OR (j.state='available' AND c.kind IN ('movie','tv','anime')))""",(identity,))]
+  return self.native.get(identity,())
 
  def video_import_present(self,encoded):
   return video_import_present(self.config,encoded)
@@ -121,7 +129,7 @@ class Availability:
     paths=self.live.matches(item) if key=='title' else (p for row in self.live_index.get(name,()) for p in row.get('paths',()))
     if any(present(p) for p in paths):keys.add(key)
   imports={}
-  for key,state,encoded in self.native.get(identity,()):
+  for key,state,encoded in self.native_rows(identity):
    if state!='available' or key in keys or not isinstance(encoded,(str,bytes)):continue
    # Identical manifests include the root selection as well as the paths.
    if encoded not in imports:imports[encoded]=self.video_import_present(encoded)
@@ -134,7 +142,7 @@ class Availability:
    seasons=[s for s in item.get('seasonList',[]) if s.get('number',0)>0]
    complete=item['kind']=='movie' or (bool(seasons) and all(
        s.get('episodeCount') and all(f"s{s['number']:02}e{n:02}" in keys for n in range(1,s['episodeCount']+1))
-       for s in seasons) and not any(row[1]=='monitoring' for row in self.native.get(identity,())))
+       for s in seasons) and not any(row[1]=='monitoring' for row in self.native_rows(identity)))
    return {'inLibrary':bool(keys),'availability':'missing' if not keys else 'available' if complete else 'partial',
            'requestedGlobally':identity in self.requested}
   existing=Path(self.config.get('engine',{}).get('existing_root','/existing')).resolve()
@@ -142,7 +150,7 @@ class Availability:
   for relative in self.inventory.get(item['ref'],[]):
    p=(existing/relative.lstrip('/')).resolve()
    if p.is_relative_to(existing) and p.is_file():found=True;break
-  rows=self.native.get(identity,[]);units=[r for r in rows if r[0]!='title'] or rows;ready=0
+  rows=self.native_rows(identity);units=[r for r in rows if r[0]!='title'] or rows;ready=0
   for key,state,encoded in units:
    if state!='available' or not encoded:continue
    data=json.loads(encoded)
