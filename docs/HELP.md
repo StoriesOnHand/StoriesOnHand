@@ -239,6 +239,8 @@ In **Settings → System → Subtitles**, compare matches before choosing a trac
 
 On a title page in Pro, choose **Find subtitles**, then **Inspect tracks**. Select **Preview captions** to read the first 480 characters of an embedded text track. Check the actual dialogue when language labels are uncertain. **Download SRT** reads the selected track again and saves a separate file in your browser. The video stays unchanged. Image tracks need OCR. The demo offers fictional previews only.
 
+For Blu-ray PGS tracks, expand **Read image captions (OCR)**. Enter the start time in seconds and a duration of 1 to 300 seconds. Choose the installed language matching the caption text. The standard image includes English. Choose **Convert section to SRT**, check the sample and download the separate file. Changing the window clears the result. Timestamps follow the video. Complex layouts may require another tool. The app does not replace the video or install the converted file.
+
 A subtitle stream marked as commentary does not satisfy an embedded subtitle request. The scan checks the language, forced flag and hearing preference. Consecutive checks can share one video probe. Rescan the title to refresh stream metadata.
 
 Subtitle scans recognize both `Movie.en.forced.srt` and `Movie.forced.eng.srt`. A file named `Movie.sdh.en.forced.srt` counts as forced English with hearing assistance. Use `Movie.en.sdh.srt` for full English captions. A leading `hi` is Hindi. Keep the video and subtitle names identical before the language and flags.

@@ -67,6 +67,8 @@ Use **Check qBittorrent** to review a cleanup reminder. Marking it reviewed reco
 
 Admins can preview embedded text captions before downloading an SRT. [Try a fictional title](https://demo.storiesonhand.com/discover?title=1) and choose **Find subtitles**.
 
+For Blu-ray PGS captions, **Inspect tracks** offers local OCR for up to five minutes at a time. Choose an installed recognition language and check the sample before downloading.
+
 Subtitle scans ignore embedded tracks flagged as commentary and reuse stream metadata for consecutive checks of the same video within one scan.
 
 Subtitle scans recognize full and forced English tracks independently, including files with flags before the language code.

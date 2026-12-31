@@ -188,7 +188,9 @@ def register(app,engine,db,account,admin,catalog_item):
                         if ocr is not None:
                             if not selected or selected['codec']!='hdmv_pgs_subtitle':
                                 raise ValueError('This OCR mode reads Blu-ray PGS image tracks.')
-                            from .pgs_ocr import export
+                            from .pgs_ocr import export,installed_languages
+                            if ocr['language'] not in installed_languages():
+                                raise ValueError('Select an installed OCR language. Inspect the tracks again.')
                             content=export(video,selected['index'],ocr['start'],ocr['seconds'],ocr['language'])
                         else:
                             if selected is None or not selected['exportable']:
@@ -201,7 +203,13 @@ def register(app,engine,db,account,admin,catalog_item):
             _,checked,_=embedded_videos(identity,body['offset'])
             if (body['video'] not in checked or before.st_ctime_ns!=after.st_ctime_ns):
                 raise ValueError('The video or its access changed. Refresh the file list.')
-            if 'track' not in body:return jsonify(tracks=tracks)
+            if 'track' not in body:
+                if any(t['codec']=='hdmv_pgs_subtitle' for t in tracks):
+                    from .pgs_ocr import installed_languages
+                    languages=installed_languages()
+                    for track in tracks:
+                        if track['codec']=='hdmv_pgs_subtitle':track['ocrLanguages']=languages
+                return jsonify(tracks=tracks)
             if body.get('preview'):
                 return jsonify(sample=content.decode('utf-8')[:480])
             language=selected.get('language') or 'und'

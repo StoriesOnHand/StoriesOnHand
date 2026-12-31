@@ -101,6 +101,8 @@ The FFmpeg fixture in `test_real_embedded_tracks_share_probe_and_ignore_commenta
 
 The extraction fixture in `test_subtitle_routes.py` verifies separate English SDH, English forced and French commentary streams with distinct text. Each sample and export must match the selected index. The test checks private caching, filename flags, source integrity and rejection of a changed video.
 
+React Inspect tracks exposes bounded local PGS recognition. Route tests reject text tracks, missing language models and invalid windows. The isolated Linux test suite uses actual Tesseract on synthetic image cues. Test a representative licensed disc collection before claiming broad layout support.
+
 ## Managed seeding after worker restart
 
 Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.

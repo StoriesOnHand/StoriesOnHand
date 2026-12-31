@@ -96,6 +96,20 @@ class SubtitleRouteTests(unittest.TestCase):
         self.assertEqual(result.status_code,200,result.json)
         track=result.json['tracks'][0]
         tracks=result.json['tracks']
+        ocr=dict(start=0,seconds=4,language='eng')
+        self.assertEqual(self.post(url,dict(choice,track=track['index'],ocr=ocr)).status_code,400)
+        from unittest.mock import patch
+        with patch('storiesonhand_web.embedded_subtitles.track_choices',return_value=[dict(track,codec='hdmv_pgs_subtitle',exportable=False)]), \
+             patch('storiesonhand_web.pgs_ocr.installed_languages',return_value=['eng']), \
+             patch('storiesonhand_web.pgs_ocr.export',return_value=b'fixture') as convert:
+            self.assertEqual(self.post(url,choice).json['tracks'][0]['ocrLanguages'],['eng'])
+            for bad in (dict(seconds=301),dict(seconds=0),dict(start=-1),dict(start=43200),dict(language='fra')):
+                self.assertEqual(self.post(url,dict(choice,track=track['index'],ocr=dict(ocr,**bad))).status_code,400)
+            convert.assert_not_called()
+            result=self.post(url,dict(choice,track=track['index'],ocr=ocr))
+            self.assertEqual(result.status_code,200,result.json)
+            self.assertEqual(result.json['content'],'fixture')
+            self.assertEqual(convert.call_args.args[1:],(track['index'],0,4,'eng'))
         self.assertEqual([(t['language'],t['forced'],t['hearingImpaired'],t['commentary']) for t in tracks],
                          [('en',False,True,False),('en',True,False,False),('fr',False,False,True)])
         for selected,suffix,text in zip(tracks,('.en.sdh.srt','.en.forced.srt','.fr.commentary.srt'),

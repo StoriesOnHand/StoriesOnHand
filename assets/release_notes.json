@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.69",
+      "title": "Convert Blu-ray image captions in Inspect tracks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Select an installed OCR language and up to five minutes of a PGS track. Review a sample before downloading the separate SRT.",
+        "The demo uses fictional captions. Unsupported image formats stay unavailable and the original video stays unchanged."
+      ]
+    },
+    {
       "version": "0.9.68",
       "title": "Preview embedded captions before downloading",
       "date": "2026-12-31",

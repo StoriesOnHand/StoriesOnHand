@@ -167,6 +167,22 @@ def timestamp(milliseconds):
     return f'{hours:02}:{minutes:02}:{seconds:02},{ms:03}'
 
 
+def installed_languages():
+    """Only expose usable model codes. Tesseract also prints its local path."""
+    with tempfile.TemporaryFile() as output:
+        try:
+            run=subprocess.run(['tesseract','--list-langs'],stdout=output,
+                               stderr=subprocess.DEVNULL,timeout=4)
+        except (OSError,subprocess.TimeoutExpired):
+            return []
+        output.seek(0)
+        data=output.read(32769)
+    if run.returncode or len(data)>32768:return []
+    codes=data.decode('utf-8',errors='replace').splitlines()
+    return sorted({code for code in codes if code not in ('osd','equ')
+                   and re.fullmatch('[a-z]{3}(?:_[a-z]{3,4})?',code)})
+
+
 def recognize(png,language,timeout):
     try:
         with tempfile.TemporaryFile() as result:
