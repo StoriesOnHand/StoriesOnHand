@@ -67,10 +67,17 @@ class SubtitleRouteTests(unittest.TestCase):
     def test_real_embedded_subtitle_exports_only_verified_text_tracks(self):
         root=self.root/'library';folder=root/'Movies';folder.mkdir(parents=True)
         subtitles=self.root/'fixture.srt';video=folder/'Fictional.mkv'
+        forced=self.root/'forced.srt'
+        commentary=self.root/'comment.srt'
+        forced.write_bytes(b'1\n00:00:01,000 --> 00:00:02,000\nForced example\n')
+        commentary.write_bytes(b'1\n00:00:01,000 --> 00:00:02,000\nCommentary example\n')
         subtitles.write_bytes(b'1\n00:00:01,000 --> 00:00:02,000\nFictional embedded caption\n')
         subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=3',
-                        '-i',str(subtitles),'-map','0:v','-map','1:s','-c:v','libx264','-c:s','srt',
-                        '-metadata:s:s:0','language=eng',str(video)],check=True,capture_output=True,timeout=20)
+                        '-i',str(subtitles),'-i',str(forced),'-i',str(commentary),'-map','0:v','-map','1:s','-c:v','libx264','-c:s','srt',
+                        '-map','2:s','-map','3:s','-metadata:s:s:0','language=eng',
+                        '-metadata:s:s:1','language=eng','-metadata:s:s:2','language=fra',
+                        '-disposition:s:0','hearing_impaired','-disposition:s:1','forced',
+                        '-disposition:s:2','comment',str(video)],check=True,capture_output=True,timeout=20)
         before=video.read_bytes()
         self.config['engine'].update(library_root=str(root),library_write_roots=[str(root)],import_mode='shared-library')
         from storiesonhand_core.profiles import Profiles
@@ -88,6 +95,35 @@ class SubtitleRouteTests(unittest.TestCase):
         result=self.post(url,choice)
         self.assertEqual(result.status_code,200,result.json)
         track=result.json['tracks'][0]
+        tracks=result.json['tracks']
+        ocr=dict(start=0,seconds=4,language='eng')
+        self.assertEqual(self.post(url,dict(choice,track=track['index'],ocr=ocr)).status_code,400)
+        from unittest.mock import patch
+        with patch('storiesonhand_web.embedded_subtitles.track_choices',return_value=[dict(track,codec='hdmv_pgs_subtitle',exportable=False)]), \
+             patch('storiesonhand_web.pgs_ocr.installed_languages',return_value=['eng']), \
+             patch('storiesonhand_web.pgs_ocr.export',return_value=b'fixture') as convert:
+            self.assertEqual(self.post(url,choice).json['tracks'][0]['ocrLanguages'],['eng'])
+            for bad in (dict(seconds=301),dict(seconds=0),dict(start=-1),dict(start=43200),dict(language='fra')):
+                self.assertEqual(self.post(url,dict(choice,track=track['index'],ocr=dict(ocr,**bad))).status_code,400)
+            convert.assert_not_called()
+            result=self.post(url,dict(choice,track=track['index'],ocr=ocr))
+            self.assertEqual(result.status_code,200,result.json)
+            self.assertEqual(result.json['content'],'fixture')
+            self.assertEqual(convert.call_args.args[1:],(track['index'],0,4,'eng'))
+        self.assertEqual([(t['language'],t['forced'],t['hearingImpaired'],t['commentary']) for t in tracks],
+                         [('en',False,True,False),('en',True,False,False),('fr',False,False,True)])
+        for selected,suffix,text in zip(tracks,('.en.sdh.srt','.en.forced.srt','.fr.commentary.srt'),
+                                        ('Fictional embedded caption','Forced example','Commentary example')):
+            body=dict(choice,track=selected['index'])
+            response=self.post(url,dict(body,preview=True))
+            self.assertEqual(set(response.json),{'sample'})
+            self.assertIn(text,response.json['sample'])
+            self.assertLessEqual(len(response.json['sample']),480)
+            self.assertIn('no-store',response.headers['Cache-Control'])
+            export=self.post(url,body).json
+            self.assertIn(text,export['content'])
+            self.assertTrue(export['filename'].endswith(suffix))
+        self.assertEqual(self.post(url,dict(choice,track=track['index'],preview=1)).status_code,400)
         self.assertEqual((track['language'],track['codec'],track['exportable']),('en','subrip',True))
         self.assertEqual(self.post(url,dict(choice,track=0)).status_code,400)
         result=self.post(url,dict(choice,track=track['index']))
@@ -98,6 +134,7 @@ class SubtitleRouteTests(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()),[video])
         video.write_bytes(before+b' changed')
         self.assertEqual(self.post(url,dict(choice,track=track['index'])).status_code,400)
+        self.assertEqual(self.post(url,dict(choice,track=track['index'],preview=True)).status_code,400)
         with self.db:self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.post(url,choice).status_code,403)
 

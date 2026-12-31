@@ -179,6 +179,66 @@ class ActivityEndpointTests(unittest.TestCase):
     tearDown=fixture.VisibilityTests.tearDown
     get=fixture.VisibilityTests.get
 
+    def test_seed_review_is_scoped_read_only_and_never_rearms_cleanup(self):
+        import json
+        from unittest.mock import patch,MagicMock
+        from storiesonhand_core.library import Library
+        from storiesonhand_core.job_history import install
+        from storiesonhand_web.services import ServiceError
+        item=dict(kind='movie',title='Fixture',ref='tmdb:movie:111',provider='tmdb',providerId='111')
+        cid=Library(self.db).catalog(kind='movie',provider='tmdb',provider_id='111',title='Fixture',metadata=item)
+        Jobs(self.db)
+        install(self.db)
+        unit=dict(_managedSeed=dict(release=5,hash='a'*40,cleanupAttempt=10))
+        with self.db:
+            self.db.execute("""INSERT INTO acquisition_job(id,catalog_id,unit_key,unit,state,selected_release,
+                client_id,updated) VALUES(22,?,'title',?,'available',5,'qbittorrent:gather-22-5','fixture')""",
+                (cid,json.dumps(unit)))
+        url='/api/admin/activity/history/22/seed-review'
+        def ack(token,csrf='fixture',client=None):
+            return (client or self.admin).post(url,base_url='https://gather.test',json={'receipt':token},
+                headers={'X-CSRF-Token':csrf})
+        services=self.app.extensions['engine'].services
+        session=MagicMock()
+        qb=self.enterContext(patch.object(services,'qb',return_value=(session,'https://fixture.invalid')))
+        self.assertEqual(self.get(url).status_code,403)
+        qb.assert_not_called()
+        row=dict(hash='a'*40,category='gather',tags='gather-22-5')
+        response=session.get.return_value
+        response.status_code=200
+        for invalid in ([row,row],[dict(row,hash='b'*40)],[dict(row,category='personal')],[dict(row,tags='changed')]):
+            response.json.return_value=invalid
+            self.assertEqual(self.get(url,True).status_code,400)
+        response.json.side_effect=[[],[row]]
+        self.assertEqual(self.get(url,True).status_code,400)
+        response.json.side_effect=None
+        with patch.object(services,'qb',side_effect=ServiceError('private')):
+            failed=self.get(url,True)
+            self.assertEqual(failed.status_code,400)
+            self.assertNotIn('private',failed.text)
+        response.json.return_value=[]
+        result=self.get(url,True)
+        self.assertEqual(result.json['status'],'absent')
+        self.assertNotIn('a'*40,result.text)
+        receipt=result.json['receipt']
+        self.assertEqual(ack(receipt,client=self.member).status_code,403)
+        self.assertGreaterEqual(ack(receipt,csrf='bad').status_code,400)
+        self.assertEqual(ack('fake').status_code,400)
+        with self.db:self.db.execute("UPDATE acquisition_job SET updated='changed' WHERE id=22")
+        self.assertEqual(ack(receipt).status_code,400)
+        response.json.return_value=[row]
+        result=self.get(url,True)
+        self.assertEqual(result.json['status'],'present')
+        receipt=result.json['receipt']
+        self.assertEqual(ack(receipt).status_code,200)
+        self.assertEqual(ack(receipt).status_code,400)
+        session.post.assert_not_called()
+        self.assertEqual(self.get('/api/admin/activity/history?status=attention',True).json['total'],0)
+        saved=json.loads(self.db.execute('SELECT unit FROM acquisition_job WHERE id=22').fetchone()[0])
+        self.assertEqual(saved['_managedSeed']['cleanupAttempt'],10)
+        self.assertTrue(saved['_managedSeed']['reviewedAt'])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM account_audit WHERE event='seed-cleanup-reviewed'").fetchone()[0],1)
+
     def test_admin_only_and_invalid_filters_rejected(self):
         url='/api/admin/activity/history'
         self.assertEqual(self.get(url).status_code,403)

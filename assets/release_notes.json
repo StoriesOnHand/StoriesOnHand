@@ -2,6 +2,136 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.73",
+      "title": "Faster availability checks for multi-episode files",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Episodes sharing a configured path or identical import record now reuse file checks within one title lookup.",
+        "The next lookup checks disk again. Existing and imported library locations keep separate access rules."
+      ]
+    },
+    {
+      "version": "0.9.72",
+      "title": "Stricter checks for household viewing limits",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Jellyfin and Emby catalog updates now flag unexpected permission fields or types on read-back.",
+        "Household highlights Jellyfin accounts with playback enabled across all libraries. Playback protection remains unverified."
+      ]
+    },
+    {
+      "version": "0.9.71",
+      "title": "Translate short SRT excerpts",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Choose languages from LibreTranslate, confirm before sending text and preview the timed result.",
+        "The editor loads on demand. The demo uses fictional captions and sends nothing to a translator."
+      ]
+    },
+    {
+      "version": "0.9.70",
+      "title": "Preview speech captions for a short clip",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Inspect audio locally and authorize each clip separately before sending up to 120 seconds to your speech provider.",
+        "Preview and download a separate SRT. Try the fictional demo without uploading audio."
+      ]
+    },
+    {
+      "version": "0.9.69",
+      "title": "Convert Blu-ray image captions in Inspect tracks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Select an installed OCR language and up to five minutes of a PGS track. Review a sample before downloading the separate SRT.",
+        "The demo uses fictional captions. Unsupported image formats stay unavailable and the original video stays unchanged."
+      ]
+    },
+    {
+      "version": "0.9.68",
+      "title": "Preview embedded captions before downloading",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Inspect tracks shows the language, stream number, commentary, forced and SDH flags. Preview the first 480 characters of a text track before exporting it.",
+        "SRT filenames include language and track flags. The demo uses fictional read-only samples."
+      ]
+    },
+    {
+      "version": "0.9.67",
+      "title": "Faster embedded subtitle checks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "A commentary track alone no longer counts as full dialogue or forced subtitles.",
+        "Consecutive subtitle checks for the same unchanged video in one scan can share a single stream probe. A new scan checks the streams again."
+      ]
+    },
+    {
+      "version": "0.9.66",
+      "title": "Recognize more subtitle filenames",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Subtitle scans recognize flags before the language, including .forced.eng.srt and .sdh.en.forced.srt.",
+        "Full and forced tracks stay separate. Scans still check hearing preferences and skip ambiguous language combinations."
+      ]
+    },
+    {
+      "version": "0.9.65",
+      "title": "Check a torrent cleanup reminder",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Admins can compare the original torrent hash and tag with qBittorrent from Job history. Conflicting or unavailable results keep the reminder open.",
+        "Mark reviewed records an audit entry and clears the reminder without sending a cleanup command or enabling retries."
+      ]
+    },
+    {
+      "version": "0.9.64",
+      "title": "Review unconfirmed torrent cleanup",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "The worker saves a cleanup attempt before contacting qBittorrent. A restart or lost reply cannot automatically repeat the action for that transfer.",
+        "Pro job history flags unconfirmed cleanup under Needs attention while the library title stays available."
+      ]
+    },
+    {
+      "version": "0.9.63",
+      "title": "Faster, safer torrent seeding checks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "The worker groups torrent tags once per check and skips conflicting tags.",
+        "Cleanup checks again for shared transfers immediately before contacting the client. A detached reference also keeps the source protected."
+      ]
+    },
+    {
+      "version": "0.9.62",
+      "title": "Safer tracking after SABnzbd restarts",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Failed queue or history reads keep the last known progress while the client restarts.",
+        "Tracking pauses for review if the queued name or category no longer matches the submitted release."
+      ]
+    },
+    {
+      "version": "0.9.61",
+      "title": "Review Jellyfin access and load multi-episode files faster",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Household admins can check a linked Jellyfin member’s library scope, playback, downloads and Live TV permissions without changing the account. Playback enforcement remains unverified.",
+        "My Library now checks a shared episode file once per title lookup and rechecks it the next time."
+      ]
+    },
+    {
       "version": "0.9.60",
       "title": "Reconnect shared torrents after a restart",
       "date": "2026-12-31",

@@ -2499,6 +2499,17 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @administrator
     def sync_member_audience(identity,provider):return audience_server_sync('member',identity,provider)
 
+    @app.get('/api/admin/users/<int:identity>/jellyfin-access')
+    @administrator
+    def review_jellyfin_access(identity):
+        from . import audience_sync as sync
+        target=g.accounts.get(identity) if identity<2**63 else None
+        if not target or target['is_admin'] or target['disabled']:
+            raise ValueError('Choose an active non-administrator profile.')
+        with sync.Server(config,'jellyfin') as server:
+            server.verify()
+            return jsonify(sync.jellyfin_access(server,db(),identity))
+
     @app.post('/api/admin/users/sync')
     @administrator
     def sync_users():
@@ -2614,6 +2625,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
 
     from .video_repair import register as register_video_repair
     register_video_repair(app, db, administrator, account, catalogs, filter_content, config['session_secret'])
+
+    @app.route('/api/admin/activity/history/<int:identity>/seed-review',methods=['GET','POST'])
+    @administrator
+    def seed_review(identity):
+        from .seeding import review_cleanup
+        return jsonify(review_cleanup(db(),engine.services,identity,account().id,catalog_item,
+                                      config['session_secret'],g.accounts.audit))
 
     @app.post('/api/admin/activity/history/<int:identity>/reconnect')
     @administrator

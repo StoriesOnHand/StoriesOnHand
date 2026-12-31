@@ -204,6 +204,19 @@ def create_demo():
         if not found or found['kind'] not in ('tv','anime') or season not in (1,2,3):return jsonify(message='Choose a fictional show season.'),404
         return jsonify(items=[{'number':n,'season':season,'name':'A new beginning' if n==1 else f'Example episode {n}','airDate':f'202{season}-01-{n:02}','aired':True,'runtime':24,'inLibrary':(season==1 and n<=3 if identity==101 else found['inLibrary']),'requested':False,'requestedByYou':False,'description':'A fictional episode overview. No downloadable episode is supplied.'} for n in range(1,11)],page=1,hasMore=False,season=season,total=10)
 
+    @app.get('/api/admin/subtitles/translation')
+    def demo_translation():
+        return jsonify(configured=True,demo=True,connection='fictional',languages=[
+            dict(code='en',name='English',targets=['es']),dict(code='es',name='Spanish',targets=[])])
+
+    @app.get('/api/admin/catalog/<int:identity>/subtitles/local')
+    def demo_local_subtitles(identity):
+        return jsonify(items=[],hasMore=False)
+
+    @app.get('/api/admin/catalog/<int:identity>/subtitles/embedded')
+    def demo_embedded_subtitles(identity):
+        return jsonify(items=[dict(id='demo-video',name='Sample clip.mkv')],hasMore=False)
+
     @app.get('/api/admin/catalog/<int:identity>/numbering')
     def numbering_preview(identity):
         response=episodes(identity)
@@ -438,6 +451,10 @@ def create_demo():
         return jsonify(automaticFolderId=folder.get('id'),defaultProfileId=1,kind=found['kind'],variants=[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],profiles=[{'id':1,'name':'Fictional balanced profile','preferred':1080},{'id':2,'name':'Ultra HD','preferred':2160}],folders=[folder] if folder else [],
                        options={'variant':'standard','profileId':None,'folderId':None} if identity else None,canConfigure=True,readOnly=True)
 
+    @app.get('/api/admin/activity/history/29/seed-review')
+    def demo_seed_review():
+        return jsonify(status="present",readOnly=True)
+
     @app.get('/api/admin/activity/history')
     def video_job_history():
         import sqlite3
@@ -449,7 +466,7 @@ def create_demo():
                 CREATE TABLE catalog(id INTEGER PRIMARY KEY,title TEXT,kind TEXT);
                 INSERT INTO catalog VALUES(1,'The Last Lighthouse','tv');
                 CREATE TABLE acquisition_job(id INTEGER PRIMARY KEY,catalog_id,unit_key,
-                    state,progress,updated,detached DEFAULT 0,selected_release,client_id,message);
+                    state,progress,updated,detached DEFAULT 0,selected_release,client_id,message,unit DEFAULT '{}');
             ''')
             install(db)
             for job, state, percent in [(29,'available',100),(30,'downloading',62),(31,'blocked',100),(32,'blocked',48)]:
@@ -465,6 +482,7 @@ def create_demo():
                                (step,None if step=='searching' else 1,job))
                 db.execute("UPDATE video_job_event SET occurred=strftime('%Y-%m-%dT%H:%M:%SZ','2026-01-15 15:00:00',id||' minutes')")
                 db.execute('UPDATE acquisition_job SET updated=(SELECT max(occurred) FROM video_job_event WHERE job_id=?) WHERE id=?',(job,job))
+            db.execute("UPDATE acquisition_job SET unit=? WHERE id=29",('{"_managedSeed":{"cleanupAttempt":1}}',))
             from storiesonhand_core.client_observation import MISSING
             db.execute("UPDATE acquisition_job SET message=?,client_id='sabnzbd:sample' WHERE id=32",(MISSING,))
             try:
@@ -596,6 +614,11 @@ def create_demo():
     @app.get('/api/admin/connections')
     @app.get('/api/admin/connections/configuration')
     def connections():return jsonify(items=[],message='No services are connected to this isolated demo.')
+
+    @app.get('/api/admin/users/2/jellyfin-access')
+    def demo_jellyfin_access():
+        return jsonify(playbackVerified=False,libraryAccess='all',mediaPlayback=True,
+                       liveTV=False,downloads=False,readOnly=True)
 
     @app.get('/api/admin/users/2/privileges')
     def demo_member_privileges():

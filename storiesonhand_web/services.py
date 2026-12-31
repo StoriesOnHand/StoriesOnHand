@@ -572,8 +572,12 @@ class Services:
         payload=self.sab(mode,nzo_ids=identifier,limit=20)
         part=payload.get(mode) if isinstance(payload,dict) else None
         rows=part.get('slots') if isinstance(part,dict) else None
-        if (not isinstance(rows,list) or len(rows)>1 or any(
-                not isinstance(row,dict) or row.get('nzo_id')!=identifier for row in rows)):
+        # A client restarting can return an error alongside an empty queue.
+        # Only successful reads can count toward a missing-transfer decision.
+        if (not isinstance(rows,list) or len(rows)>1
+                or payload.get('error') or payload.get('status') is False
+                or part.get('error') or part.get('status') is False
+                or any(not isinstance(row,dict) or row.get('nzo_id')!=identifier for row in rows)):
             raise ServiceError('SABnzbd did not return an unambiguous job status.')
         return rows[0] if rows else None
 
@@ -592,7 +596,11 @@ class Services:
         if client=='sabnzbd':
             slot=self.sab_job('queue',identifier)
             if slot is not None:
-                value=float(str(slot.get('percentage',0)).strip('%'))
+                if submission and (slot.get('cat')!='gather' or slot.get('filename')!='Stories on Hand-'+submission):
+                    return {'state':'blocked','progress':0,
+                            'message':'SABnzbd queue entry changed. Check the job name and category before reconnecting.'}
+                try:value=float(str(slot.get('percentage',0)).strip('%'))
+                except ValueError:raise ServiceError('SABnzbd returned an invalid progress value.') from None
                 if not math.isfinite(value) or not 0<=value<=100:
                     raise ServiceError('SABnzbd returned an invalid progress value.')
                 status=slot.get('status')

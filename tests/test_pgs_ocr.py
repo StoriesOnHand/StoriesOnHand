@@ -145,6 +145,17 @@ class PgsTests(unittest.TestCase):
             self.assertIn(b'STORY TEST',actual.upper())
             self.assertEqual(video.read_bytes(),original)
 
+    def test_language_listing_excludes_paths_and_auxiliary_models(self):
+        from storiesonhand_web.pgs_ocr import installed_languages
+        def fake(command,stdout,**kwargs):
+            self.assertEqual(command,['tesseract','--list-langs'])
+            stdout.write(b'List of languages in /private/path\neng\neng\nchi_sim\nosd\nequ\n../fra\n')
+            return subprocess.CompletedProcess(command,0)
+        with patch('storiesonhand_web.pgs_ocr.subprocess.run',side_effect=fake):
+            self.assertEqual(installed_languages(),['chi_sim','eng'])
+        with patch('storiesonhand_web.pgs_ocr.subprocess.run',side_effect=OSError):
+            self.assertEqual(installed_languages(),[])
+
     def test_unsupported_layout_and_ocr_failure(self):
         from storiesonhand_web.services import ServiceError
         data = bytearray(sample())

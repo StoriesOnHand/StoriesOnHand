@@ -22,6 +22,8 @@ In the Seerr import preview, expand **Review request limits** for a matched memb
 
 ## Viewing limits and Jellyfin
 
+In **Settings → Household**, select an active, linked member and choose **Check Jellyfin access**. This reads library scope, playback, downloads and Live TV permissions without playing media or saving changes. Unknown means the server did not supply a usable answer. All libraries includes future libraries. The demo shows the warning for this scope when playback is enabled. If policy confirmation fails after a save, review permissions directly on the server before retrying. The change may already have applied. Review [Jellyfin user permissions](https://jellyfin.org/docs/general/server/users/adding-managing-users/) and restrict access to approved libraries. Check again after changes.
+
 Household limits filter what a member sees in Stories on Hand. Sending limits to Jellyfin updates catalog settings. A successful confirmation only verifies the saved settings. **Playback remains unverified.** Keep restricted viewers away from libraries containing unsuitable material. For sensitive collections, use a separate server that only has access to approved files until playback isolation has been independently verified. Review existing device sessions and offline copies separately.
 
 ## Missing episodes in My Library
@@ -122,6 +124,8 @@ In Pro, go to **Settings → System → Library tools → Repair artwork and det
 The app uses the same TMDB or Cinemeta record. It skips missing provider values. This updates the saved catalog entry only. It does not rematch files, change age ratings or release dates, or write to a media server. Later provider refreshes can supply newer details.
 
 ## Follow a job
+
+If SABnzbd restarts, give its queue time to reload. A failed status check keeps the last known progress. If you see **SABnzbd queue entry changed**, compare the original job name and category with the transfer in SABnzbd. Check both Queue and History before starting another copy.
 
 If a shared torrent disappeared during a qBittorrent restart, wait for its queue to finish loading. In **Settings → System → Job history**, find the blocked job under **Needs attention** and check for the original transfer. Only one usable torrent matching the saved release hash can reconnect. If the check fails, inspect the client for missing files or duplicate entries before trying again.
 
@@ -233,11 +237,25 @@ In the subtitle queue, expand **Check history** to see the last 20 status change
 
 In **Settings → System → Subtitles**, compare matches before choosing a track. A verified file hash scores 100 and a matching release name scores 80. Other results start at 30 and gain or lose 20 for source and 10 for resolution when both sides have tags. These points help sort choices. Partial matches always need review. Preview timing if the editions differ.
 
+On a title page in Pro, choose **Find subtitles**, then **Inspect tracks**. Select **Preview captions** to read the first 480 characters of an embedded text track. Check the actual dialogue when language labels are uncertain. **Download SRT** reads the selected track again and saves a separate file in your browser. The video stays unchanged. Image tracks need OCR. The demo offers fictional previews only.
+
+Under **Inspect tracks**, choose **Inspect audio for transcription** to list audio locally. Sending a clip to the configured speech provider may transfer audio outside your server and incur charges. Choose an audio track, a start time in seconds and a length of 1 to 120 seconds. Leave the language blank for detection or enter a two-letter code. Check the permission box and select **Send clip and transcribe**. Changing any field clears permission and the preview. Review the transcript and download the separate SRT. The demo uses fictional dialogue.
+
+In **Subtitles**, select **Translate an SRT excerpt** and **Load translation languages**. Paste up to 48 numbered cues (4,500 text characters total, 3,000 per cue). Choose both languages and confirm before sending text to LibreTranslate. Review the preview and download a separate SRT. Editing the selection clears permission and results. Timestamps stay local. Closing clears the excerpt.
+
+For Blu-ray PGS tracks, expand **Read image captions (OCR)**. Enter the start time in seconds and a duration of 1 to 300 seconds. Choose the installed language matching the caption text. The standard image includes English. Choose **Convert section to SRT**, check the sample and download the separate file. Changing the window clears the result. Timestamps follow the video. Complex layouts may require another tool. The app does not replace the video or install the converted file.
+
+A subtitle stream marked as commentary does not satisfy an embedded subtitle request. The scan checks the language, forced flag and hearing preference. Consecutive checks can share one video probe. Rescan the title to refresh stream metadata.
+
+Subtitle scans recognize both `Movie.en.forced.srt` and `Movie.forced.eng.srt`. A file named `Movie.sdh.en.forced.srt` counts as forced English with hearing assistance. Use `Movie.en.sdh.srt` for full English captions. A leading `hi` is Hindi. Keep the video and subtitle names identical before the language and flags.
+
 In **Settings → System → Subtitles**, expand **Skipped matches** under a queue item. Choose a provider to let that provider’s skipped matches appear again for this job, or choose **Restore all skipped matches**. Both options queue a fresh check. Refresh the queue if another administrator has changed the selection.
 
 Check the player’s subtitle menu first. For external subtitle files, verify that the player can see the file alongside the matching movie or episode. Check the language, episode and timing. If using a subtitle provider, verify its connection and any required credentials.
 
 ## Episode numbering
+
+If several episodes share one file, losing that file can change the whole season to partially available. Restore access to the file and reload the title to recheck the affected episodes.
 
 In Pro, open a show and choose **Review episode order → Number several episodes**. Select a consecutive range on the current page. For example, to match episodes 50–55 with season 2 episodes 1–6, enter season 2 and start at 1. For anime numbered across seasons, choose continuous numbers instead. Verify names and air dates against the release.
 
@@ -263,6 +281,8 @@ Under **Retry cooldown**, set **Minutes between attempts** from 1 to 10,080. For
 In **Settings → System → Torrent seeding**, open **After a torrent finishes**. Choose the behavior that matches your tracker and storage.
 
 - **Immediate import and verified cleanup** uses a hard link where supported. Set the minimum days, for example 30. The library and source must support hard links on the same filesystem. Both paths refer to the same file data.
+- Restarting preserves the original seed duration. If the source stays after that time, check for conflicting tags and other jobs referencing the same torrent, including detached transfers. Leave shared files in place.
+- **Check torrent cleanup** in **Settings → System → Job history → Needs attention** means Stories on Hand could not confirm cleanup. This can happen after an interruption, even before the client received the request. The worker will not send it again automatically. Check qBittorrent for the original transfer and verify the library copy plays. Keep the source if anything is unclear. Select **Check qBittorrent** to compare the original hash and tag. If they disagree or the client is unavailable, the reminder stays open. A missing transfer does not prove the files were removed. After checking the library, choose **Mark reviewed** within five minutes. This records the review without changing any files or restarting cleanup.
 - Cleanup requires the full seed time, a stopped torrent and a verified library link for every file. Shared or unverified files are kept. Check tracker ratio rules separately.
 - With managed cleanup off, **Wait before library import** delays import after completion. Zero means immediately. The client controls the source. The separate seeding limit is in minutes for new torrents.
 

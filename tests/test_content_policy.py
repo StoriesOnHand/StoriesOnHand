@@ -215,6 +215,19 @@ class ContentEnforcementTests(unittest.TestCase):
         with patch('storiesonhand_web.audience_sync.Server',side_effect=lambda *_:nullcontext(player)):
             self.assertEqual(self.get(url).status_code,403)
             self.assertEqual(self.post(url,{'preview':'not-a-preview'},True).status_code,400)
+            review=f'/api/admin/users/{self.member_id}/jellyfin-access'
+            self.assertEqual(self.get(review).status_code,403)
+            self.assertEqual(self.get('/api/admin/users/1/jellyfin-access',True).status_code,400)
+            for all_folders,folders,expected in ((None,[],'unknown'),(1,[],'unknown'),(True,[],'all'),
+                    (False,['private-fixture'],'selected'),(False,[],'none'),(False,[None],'unknown')):
+                player.policy.update(EnableAllFolders=all_folders,EnabledFolders=folders,
+                    EnableMediaPlayback=True,EnableLiveTvAccess=False,EnableContentDownloading='false')
+                report=self.get(review,True)
+                self.assertEqual(report.status_code,200,report.text)
+                self.assertEqual(report.json,dict(playbackVerified=False,libraryAccess=expected,
+                    mediaPlayback=True,liveTV=False,downloads=None))
+                self.assertTrue(report.cache_control.no_store)
+            player.policy.update(EnableAllFolders=False,EnabledFolders=[])
             preview=self.get(url,True).json
             self.assertNotIn('member',preview)
             self.assertEqual(player.writes,[])

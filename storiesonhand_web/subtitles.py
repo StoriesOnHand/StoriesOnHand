@@ -54,7 +54,7 @@ SCHEMA='''CREATE TABLE IF NOT EXISTS subtitle_job(
  content BLOB NOT NULL,before_sample TEXT NOT NULL,after_sample TEXT NOT NULL,expires REAL NOT NULL);'''
 DEFAULTS={'enabled':False,'languages':['en'],'hearing':'any','forced':False}
 VIDEO_SUFFIXES={'.mkv','.mp4','.m4v','.avi','.mov','.webm'}
-EMBEDDED_AVAILABLE='A matching embedded subtitle is already in the video.'
+EMBEDDED_AVAILABLE='A matching non-commentary subtitle is embedded in the video.'
 SIDECAR_AVAILABLE='An existing subtitle was kept.'
 SIDECAR_EXTENSIONS={'.srt','.vtt','.ass','.ssa','.sub'}
 SIDECAR_SCAN_LIMIT=4096
@@ -95,6 +95,7 @@ class Subtitles:
     def __init__(self,engine):
         self.engine=engine;self.providers=SubtitleProviders(engine.config);self.stop=threading.Event();self.wake=threading.Event();self.lock=threading.Lock();self.thread=None;self.start_lock=threading.Lock()
         self.scan_queue=deque();self.offsets={};self.next_scan=0
+        self._last_probe=(None,None)
         with closing(engine.connection()) as db,db:
             db.executescript(SCHEMA)
 
@@ -306,7 +307,14 @@ class Subtitles:
                 if not entry.name.startswith(prefix):continue
                 stem,ext=os.path.splitext(entry.name[len(prefix):].casefold())
                 if ext not in SIDECAR_EXTENSIONS:continue
-                code,*markers=stem.split('.')
+                # Managers may write .forced.eng or .sdh.en.forced.
+                # 'hi' in first position is Hindi, never infer an HI flag
+                # from it. Require one explicit language and reject mixtures.
+                markers=stem.split('.')
+                position=next((i for i,m in enumerate(markers)
+                               if m not in ('forced','sdh','cc','default')),None)
+                if position is None:continue
+                code=markers.pop(position)
                 if code not in codes or ('forced' in markers)!=policy['forced']:continue
                 if policy['hearing']=='exclude' and {'sdh','hi','cc'}.intersection(markers):continue
                 if any(marker not in ('forced','sdh','hi','cc','default','verified')
@@ -344,7 +352,7 @@ class Subtitles:
                 # episode alone cannot establish timing across an entire combined file.
                 if unit.get('episodeEnd') is not None:continue
                 identity.update(season=unit['season'],episode=unit['episode'])
-            identity.update(fingerprint=fingerprint(path),release=path.stem)
+            identity.update(fingerprint=fingerprint(path),release=path.stem,probeBatch=secrets.token_hex(12))
             if job.get('selected_release'):
                 release=db.execute('SELECT payload FROM acquisition_release WHERE id=?',(job['selected_release'],)).fetchone()
                 if release:identity['release']=str(json.loads(release[0]).get('title') or path.stem)[:500]
@@ -407,7 +415,16 @@ class Subtitles:
                 indices=(0,1,2,3,5) if os.name=='nt' else range(6)
                 if not stat.S_ISREG(st.st_mode) or any(observed[i]!=identity['fingerprint'][i] for i in indices):raise ServiceError('The video changed before its subtitle identity could be checked.')
                 identity['hash']=movie_hash(stream,identity['fingerprint'][2])
-                identity['embedded']=self.embedded(stream,path)
+                # Consecutive language and forced jobs from this scan can
+                # share stream metadata. Never cache authorization or paths
+                # across a rescan, and keep checking the open file each time.
+                batch=identity.get('probeBatch')
+                key=(batch,str(path),tuple(observed))
+                previous,tracks=self._last_probe
+                if not batch or previous!=key:
+                    tracks=self.embedded(stream,path)
+                    if batch:self._last_probe=(key,tracks)
+                identity['embedded']=[dict(track) for track in tracks]
         self.authorize(db,row)
         if identity.get('tmdbId') and not identity.get('imdbId') and not identity.get('tvdbId'):
             item=json.loads(db.execute('SELECT metadata FROM catalog WHERE id=?',(row['catalog_id'],)).fetchone()[0])
@@ -432,8 +449,15 @@ class Subtitles:
                 output.seek(0);raw=output.read(200001)
                 if result.returncode or len(raw)>200000:raise ValueError()
                 rows=json.loads(raw).get('streams',[])
-                return [{'kind':row.get('codec_type'),'language':subtitle_language(row.get('tags',{}).get('language')),'forced':bool(row.get('disposition',{}).get('forced')),
-                    'hearingImpaired':bool(row.get('disposition',{}).get('hearing_impaired'))} for row in rows[:100] if row.get('codec_type') in ('audio','subtitle') and not (row.get('codec_type')=='audio' and any(row.get('disposition',{}).get(flag) for flag in ('comment','visual_impaired')))]
+                tracks=[]
+                for row in rows[:100]:
+                    kind=row.get('codec_type')
+                    flags=row.get('disposition',{})
+                    if kind not in ('audio','subtitle') or flags.get('comment'):continue
+                    if kind=='audio' and flags.get('visual_impaired'):continue
+                    tracks.append(dict(kind=kind,language=subtitle_language(row.get('tags',{}).get('language')),
+                                       forced=bool(flags.get('forced')),hearingImpaired=bool(flags.get('hearing_impaired'))))
+                return tracks
             except (OSError,subprocess.TimeoutExpired,ValueError,TypeError):
                 raise ServiceError('The video’s embedded subtitles could not be checked. Verify ffprobe and the file, then retry.') from None
 

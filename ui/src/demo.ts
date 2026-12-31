@@ -51,6 +51,18 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='admin/subtitles/translation')return {cues:['El faro sigue encendido.']};
+    if(/^admin\/catalog\/\d+\/subtitles\/speech$/.test(path)&&body.video==='demo-video'){
+      if(body.track===0)return {content:'Fictional transcript · The lighthouse is still on.'};
+      return {demo:true,connection:'fictional',tracks:[{index:0,language:'eng'}]};
+    }
+    if(/^admin\/catalog\/\d+\/subtitles\/embedded$/.test(path)&&body.video==='demo-video'){
+      const samples=['[Waves breaking] The lighthouse is still on.','Welcome home.','We filmed this scene at dusk.'];
+      if(body.preview===true&&samples[body.track-1])return {sample:samples[body.track-1]};
+      if(body.ocr&&body.track===4)return {sample:'Fictional OCR sample. The lighthouse is still on.'};
+      return {tracks:[...samples.map((_,i)=>({index:i+1,language:'en',codec:'subrip',hearingImpaired:i===0,forced:i===1,commentary:i===2,exportable:true,readOnly:true})),
+        {index:4,language:'en',codec:'hdmv_pgs_subtitle',ocrLanguages:['eng'],readOnly:true}]};
+    }
     if(path==='notifications/read'&&body.id===1){seen=true;return {ok:true}}
     if(path==='issues/1/comments'){
       comments.push({body:body.body,byYou:true,created_at:new Date().toISOString()});

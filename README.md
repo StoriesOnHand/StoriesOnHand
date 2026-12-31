@@ -57,6 +57,28 @@ Automatic subtitle scans check recent imports first, then matched library titles
 
 **Release rules** shows the last check and result for each monitored indexer feed.
 
+In **Household**, admins can review linked Jellyfin permissions without changing the account. Unexpected permission changes after a Jellyfin or Emby catalog update prevent confirmation. Playback enforcement remains unverified. My Library reuses checks for shared episode paths and identical import records within one title lookup. See the [repeatable benchmark](docs/V1_ACCEPTANCE.md#shared-import-benchmark).
+
+SABnzbd tracking checks the original name and category before reporting progress. Failed status reads preserve the previous progress.
+
+If qBittorrent cleanup cannot be confirmed, the worker stops automatic retries. Open **Job history → Needs attention** to [review the fictional example](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=29).
+
+Use **Check qBittorrent** to review a cleanup reminder. Marking it reviewed records the admin decision and leaves automatic retries disabled.
+
+Admins can preview embedded text captions before downloading an SRT. [Try a fictional title](https://demo.storiesonhand.com/discover?title=1) and choose **Find subtitles**.
+
+Under **Inspect tracks**, choose **Inspect audio for transcription** to list audio locally. Sending a clip to the configured speech provider may transfer audio outside your server and incur charges.
+
+In **Subtitles**, select **Translate an SRT excerpt** and **Load translation languages**. Paste up to 48 numbered cues (4,500 text characters total, 3,000 per cue). Choose both languages and confirm before sending text to LibreTranslate. Review the preview and download a separate SRT. Editing the selection clears permission and results. Timestamps stay local. Closing clears the excerpt.
+
+For Blu-ray PGS captions, **Inspect tracks** offers local OCR for up to five minutes at a time. Choose an installed recognition language and check the sample before downloading.
+
+Subtitle scans ignore embedded tracks flagged as commentary and reuse stream metadata for consecutive checks of the same video within one scan.
+
+Subtitle scans recognize full and forced English tracks independently, including files with flags before the language code.
+
+Managed seeding retains the original duration across restarts. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
+
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.
 
 **Job history** in Pro can reconnect a missing transfer when the client confirms the original release and download ID. It never submits a second download. It shows when a job searched, selected a release, downloaded or started importing. Open it from a linked error or [try the fictional history in the demo](https://demo.storiesonhand.com/settings?tab=system&panel=history&job=31).

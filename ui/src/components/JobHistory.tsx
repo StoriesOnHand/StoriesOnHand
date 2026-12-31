@@ -21,6 +21,31 @@ function Reconnect({job,csrf}:{job:Row;csrf:string}){
  </div>
 }
 
+function SeedReview({job,csrf,refresh}:{job:Row;csrf:string;refresh:()=>void}){
+ const [busy,lock]=useState(false),[notice,say]=useState(''),[receipt,save]=useState('');
+ const path='admin/activity/history/'+job.id+'/seed-review';
+ async function review(ack:boolean){
+  lock(true);save('');say('');
+  try{
+   if(ack){
+    await api(path,undefined,{csrf,body:{receipt}});
+    refresh();
+   }else{
+    const result=await api(path);
+    say((result.readOnly?'Demo. ':'')+(result.status==='present'?'The original torrent is still listed.':'The original torrent is no longer listed. Verify the library file separately.'));
+    if(!result.readOnly)save(result.receipt);
+   }
+  }catch(e){say(e instanceof Error?e.message:'Check the client and try again.')}
+  finally{lock(false)}
+ }
+ return <div className="mt-3 space-y-2 text-sm">
+  <p>Cleanup could not be confirmed. Automatic retries are paused. Check the original torrent and verify your library copy. Marking this reviewed only clears the reminder.</p>
+  <button type="button" className={control} disabled={busy} onClick={()=>review(false)}>Check qBittorrent</button>
+  <p role="status">{notice}</p>
+  {receipt&&<button type="button" disabled={busy} className={control} onClick={()=>review(true)}>Mark reviewed</button>}
+ </div>
+}
+
 export function JobHistory({csrf}:{csrf:string}){
  const [q,search]=useState(()=>{
   const job=new URLSearchParams(location.search).get('job');
@@ -56,8 +81,10 @@ export function JobHistory({csrf}:{csrf:string}){
    <summary className="cursor-pointer">
     <strong>{r.title}</strong> · {r.label} · #{r.id}
     <span className="block text-sm mt-1 capitalize text-primary">{r.state} {r.state==='downloading'&&r.percent+'%'} · {date(r.updated)}</span>
+    {r.seedReview&&<span className="block text-sm mt-1 font-semibold text-amber-300">Check torrent cleanup</span>}
     {r.state==='downloading'&&<progress className="w-full" aria-label="Download progress" max="100" value={r.percent}/>}
    </summary>
+   {r.seedReview&&<SeedReview job={r} csrf={csrf} refresh={()=>reload(n=>n+1)}/>}
    {!!r.missingRelease&&<Reconnect job={r} csrf={csrf}/>}
    <ol className="mt-3 border-l border-outline-variant/50 pl-4 text-sm">
     {r.events.map((event:Row,i:number)=><li key={i} className="py-1 flex flex-wrap gap-x-4">

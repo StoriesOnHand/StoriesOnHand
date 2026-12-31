@@ -5,6 +5,8 @@ from unittest.mock import patch,Mock
 import json
 import os
 import sqlite3
+import shutil
+import subprocess
 import time
 import unittest
 
@@ -200,6 +202,101 @@ class SubtitleWorkTests(unittest.TestCase):
         download.assert_not_called()
         self.assertEqual(original.read_bytes(),SRT.replace(b'fictional',b'original'))
         self.assertEqual([entry.read_bytes() for entry in original.parent.glob('*.alternate-*.srt')],[SRT])
+
+    def test_flag_first_sidecars_require_explicit_unambiguous_language(self):
+        for suffix,forced,sdh in (('.forced.ENG.srt',True,False),('.SDH.en.forced.srt',True,True),
+                                   ('.default.CC.eng.srt',False,True),('.default.en.srt',False,False)):
+            with self.subTest(suffix=suffix):
+                sidecar=self.path.with_suffix(suffix)
+                sidecar.write_bytes(SRT)
+                policy=dict(language='en',forced=forced,hearing='any')
+                self.assertTrue(self.work.existing_sidecar(self.path,policy))
+                self.assertFalse(self.work.existing_sidecar(self.path,dict(policy,forced=not forced)))
+                self.assertEqual(self.work.existing_sidecar(self.path,dict(policy,hearing='exclude')),not sdh)
+                sidecar.rename(sidecar.with_suffix('.fixture'))
+        for suffix in ('.forced.fr.en.srt','.forced.hi.en.srt','.forced.sdh.srt','.forced.eng.fr.srt','.forced.hi.srt'):
+            self.path.with_suffix(suffix).write_bytes(SRT)
+        self.assertFalse(self.work.existing_sidecar(self.path,dict(language='en',forced=True,hearing='any')))
+        self.assertTrue(self.work.existing_sidecar(self.path,dict(language='hi',forced=True,hearing='exclude')))
+
+    def test_both_english_tracks_persist_independently_across_restart(self):
+        self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='prefer'))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],2)
+        def track(forced):
+            return next(r for r in self.db.execute('SELECT * FROM subtitle_job')
+                        if json.loads(r['policy'])['forced']==forced)
+        full=dict(self.candidate,hearingImpaired=True)
+        forced=dict(self.candidate,forced=True,fileId='forced')
+        wrong=dict(self.candidate,language='fr',hashMatch=True)
+        # Skip a candidate on the forced job only. The same provider ID
+        # remains eligible on the full track, including after a worker restart.
+        forced['fileId']=full['fileId']
+        self.run_job(track(True),candidates=[dict(forced,exact=False)])
+        review=track(True)
+        with self.db:self.work.exclude(self.db,review,json.loads(review['candidates'])[0]['id'])
+        self.run_job(track(False),candidates=[wrong,forced,full])
+        self.assertEqual(self.path.with_suffix('.en.sdh.srt').read_bytes(),SRT)
+        self.work.stop.set()
+        restart=fixtures.Engine(self.config,None,self.inventory)
+        self.work=Subtitles(restart)
+        self.addCleanup(self.work.stop.set)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],1)
+        _,download=self.run_job(track(True),candidates=[forced])
+        download.assert_not_called()
+        # Exercise the action against the same temporary job database.
+        # The full admin and CSRF boundary is tested in test_subtitle_routes.
+        from flask import Flask
+        from storiesonhand_web.subtitle_routes import register
+        app=Flask(__name__)
+        app.testing=True
+        register(app,restart,lambda:self.db,lambda:self.admin,lambda view:view,lambda _:self.item)
+        self.addCleanup(app.extensions['subtitles'].stop.set)
+        restored=app.test_client().post('/api/admin/subtitles/'+track(True)['id']+'/restore-exclusions',json={})
+        self.assertEqual(restored.status_code,200,restored.text)
+        self.assertFalse(self.work.excluded(self.db,track(True)['id']))
+        caption=SRT.replace(b'fictional',b'forced')
+        self.run_job(track(True),candidates=[wrong,full,forced],download=lambda _:caption)
+        self.assertEqual(self.path.with_suffix('.en.forced.srt').read_bytes(),caption)
+        self.assertEqual(self.path.with_suffix('.en.sdh.srt').read_bytes(),SRT)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM subtitle_job WHERE state='available'").fetchone()[0],2)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg fixture required')
+    def test_real_embedded_tracks_share_probe_and_ignore_commentary(self):
+        caption=self.root/'fixture.srt'
+        caption.write_bytes(SRT)
+        output=self.root/'fixture.mkv'
+        cmd=['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=3',
+             '-i',str(caption),'-map','0:v','-c:v','mpeg4','-c:s','srt']
+        for index,(language,flag) in enumerate([('eng','comment'),('eng','forced'),('eng','hearing_impaired'),('fra','0')]):
+            cmd+=['-map','1:s','-metadata:s:s:'+str(index),'language='+language,'-disposition:s:'+str(index),flag]
+        subprocess.run(cmd+[str(output)],check=True,timeout=20)
+        self.path.write_bytes(output.read_bytes())
+        original=self.path.read_bytes()
+        def check(hearing,missing):
+            self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing=hearing))
+            self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],2)
+            with patch.object(self.work,'embedded',wraps=self.work.embedded) as probe, \
+                 patch.object(self.work.providers,'search',return_value=([],False)) as search, \
+                 patch.object(self.work.providers,'download') as fetch:
+                jobs=self.db.execute("SELECT * FROM subtitle_job WHERE state='queued'").fetchall()
+                self.assertEqual(len(jobs),2)
+                for job in jobs:self.work.process(self.db,job)
+                probe.assert_called_once()
+                fetch.assert_not_called()
+                self.assertEqual(search.call_count,int(missing))
+                for job in jobs:
+                    state=self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(job['id'],)).fetchone()[0]
+                    forced=json.loads(job['policy'])['forced']
+                    self.assertEqual(state,'missing' if missing and not forced else 'available')
+        check('exclude',True)
+        check('exclude',True)
+        self.work.stop.set()
+        self.work=Subtitles(fixtures.Engine(self.config,None,self.inventory))
+        self.addCleanup(self.work.stop.set)
+        check('prefer',False)
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
+        self.assertEqual(self.path.read_bytes(),original)
 
     def test_full_and_forced_are_independent(self):
         self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='any'))

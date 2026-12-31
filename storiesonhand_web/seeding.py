@@ -1,5 +1,6 @@
 """Retire only owned, completed torrents whose entire contents remain linked."""
 import errno
+import requests
 import json
 import os
 from pathlib import Path
@@ -85,10 +86,111 @@ def retained_paths(db, job):
             for name in record.get("files", [])]
 
 
+def unique_seed_slots(slots):
+    """Index tags once per poll. Any second claim makes the tag ambiguous."""
+    indexed = {}
+    for slot in slots:
+        tags = slot.get("tags")
+        if not isinstance(tags, str):
+            continue
+        for value in tags.split(","):
+            tag = value.strip()
+            if tag.startswith("gather-"):
+                indexed[tag] = None if tag in indexed else slot
+    return indexed
+
+
+def shared_receipt(db, job, digest):
+    # A shared transfer can be registered while the client manifest loads.
+    # Detached transfers are outside our control and still need protection.
+    return db.execute("""SELECT 1 FROM acquisition_job WHERE id<>?
+        AND client_id COLLATE NOCASE IN (?,?) LIMIT 1""",
+        (job["id"], job["client_id"], "qbittorrent-shared:"+digest)).fetchone()
+
+
+def still_safe(engine,db,job,digest,folder,content,root,manifest):
+    live=db.execute("SELECT * FROM acquisition_job WHERE id=?",(job["id"],)).fetchone()
+    if (not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds")
+            or shared_receipt(db,job,digest)):
+        return False
+    try:
+        return intact(folder,content,root,retained_paths(db,job),manifest)
+    except (OSError,ValueError,KeyError,TypeError):
+        return False
+
+
+def review_cleanup(db,services,identity,actor,catalog_item,secret,audit):
+    """Read the original client receipt. Acknowledgment never rearms cleanup."""
+    from flask import request
+    from itsdangerous import URLSafeTimedSerializer, BadSignature
+    from .services import ServiceError
+    from hashlib import sha256
+    import re
+
+    signer=URLSafeTimedSerializer(secret,salt="seed-review-v1")
+    stale="Refresh job history and check the original transfer again."
+    if identity>=2**63:
+        raise ValueError(stale)
+    def current():
+        job=db.execute("""SELECT * FROM acquisition_job WHERE id=? AND detached=0
+            AND state IN ('available','expanded')""",(identity,)).fetchone()
+        if not job or catalog_item(job["catalog_id"]).get("kind") not in ("movie","tv","anime"):
+            raise ValueError(stale)
+        unit=json.loads(job["unit"])
+        policy=unit.get("_managedSeed") if isinstance(unit,dict) else None
+        tag=f"gather-{identity}-{job['selected_release']}"
+        if (not isinstance(policy,dict) or type(policy.get("cleanupAttempt")) is not int
+                or "reviewedAt" in policy or "removed" in policy
+                or policy.get("release")!=job["selected_release"] or not job["selected_release"]
+                or job["client_id"]!="qbittorrent:"+tag or not isinstance(policy.get("hash"),str)
+                or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})",policy["hash"])):
+            raise ValueError(stale)
+        revision=sha256(json.dumps(dict(job),sort_keys=True).encode()).hexdigest()
+        return unit,tag,[actor,identity,revision]
+
+    if request.method=="GET":
+        unit,tag,key=current()
+        digest=unit["_managedSeed"]["hash"]
+        try:
+            session,base=services.qb()
+            with session:
+                rows=services.qb_submission_lookup(session,base,{"hashes":digest})
+                tagged=services.qb_submission_lookup(session,base,{"tag":tag})
+        except (ServiceError,requests.RequestException,KeyError,ValueError):
+            raise ValueError("Cannot confirm the transfer. Check the qBittorrent connection.") from None
+        if len(rows)!=len(tagged) or any(
+                len(matches)!=1 or not services.matches_torrent(matches[0],digest,shared=True)
+                or matches[0].get("tags")!=tag or matches[0].get("category")!="gather"
+                for matches in (rows,tagged) if matches):
+            raise ValueError("The client identity conflicts with this job. Review qBittorrent manually.")
+        if current()[2]!=key:
+            raise ValueError(stale)
+        status="present" if rows else "absent"
+        return dict(status=status,receipt=signer.dumps([key,status]))
+
+    body=request.get_json(silent=True)
+    if not isinstance(body,dict) or set(body)!={"receipt"} or not isinstance(body["receipt"],str):
+        raise ValueError(stale)
+    try:
+        key,status=signer.loads(body["receipt"],max_age=300)
+    except (BadSignature,ValueError,TypeError):
+        raise ValueError(stale) from None
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        unit,_,expected=current()
+        if key!=expected:
+            raise ValueError(stale)
+        unit["_managedSeed"]["reviewedAt"]=int(time.time())
+        db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps(unit),identity))
+        audit(actor,"seed-cleanup-reviewed",dict(job=identity,observation=status))
+    return dict(ok=True)
+
+
 def finish_seeds(engine, db):
     jobs = db.execute("""
         SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('available','expanded')
         AND client_id LIKE 'qbittorrent:gather-%' AND json_extract(unit,'$._managedSeed.hash') IS NOT NULL
+        AND json_extract(unit,'$._managedSeed.cleanupAttempt') IS NULL
         AND json_extract(unit,'$._managedSeed.removed') IS NULL""").fetchall()
     if not jobs:
         return
@@ -99,19 +201,18 @@ def finish_seeds(engine, db):
     session, base = services.qb()
     with session:
         slots = services.qb_submission_lookup(session,base,{"category":"gather"})
+        indexed = unique_seed_slots(slots)
         for job in jobs:
             unit = json.loads(job["unit"])
             policy = unit["_managedSeed"]
             tag = f"gather-{job['id']}-{job['selected_release']}"
             if policy["release"] != job["selected_release"] or job["client_id"] != "qbittorrent:"+tag:
                 continue
-            candidates = [s for s in slots if services.matches_torrent(s,tag)]
-            if len(candidates)!=1 or not ready(candidates[0],tag,policy):
+            info = indexed.get(tag)
+            if not info or not services.matches_torrent(info,tag) or not ready(info,tag,policy):
                 continue
-            info = candidates[0]
             digest = info["hash"]
-            if db.execute("SELECT 1 FROM acquisition_job WHERE id!=? AND detached=0 AND client_id IN (?,?)",
-                          (job["id"],job["client_id"],"qbittorrent-shared:"+digest)).fetchone():
+            if shared_receipt(db,job,digest):
                 continue
             settings = engine.config["download_clients"]["qbittorrent"]
             if info.get("save_path","").rstrip("/") != settings["save_path"].rstrip("/")+"/"+tag:
@@ -130,16 +231,23 @@ def finish_seeds(engine, db):
                 continue
             with engine.video_library_lock, db:
                 db.execute("BEGIN IMMEDIATE")
-                live = db.execute("SELECT * FROM acquisition_job WHERE id=?",(job["id"],)).fetchone()
-                if not live or dict(live)!=dict(job) or not engine.config.get("_managed_seeds"):
+                if not still_safe(engine,db,job,digest,folder,content,delivery.root,manifest):
+                    continue
+                # Persist the attempt before the irreversible call. A process
+                # exit, lost reply or rejected request requires human review.
+                policy["cleanupAttempt"]=int(time.time())
+                claimed=dict(job,unit=json.dumps(unit))
+                db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(claimed["unit"],job["id"]))
+                db.commit()
+                db.execute("BEGIN IMMEDIATE")
+                if not still_safe(engine,db,claimed,digest,folder,content,delivery.root,manifest):
                     continue
                 try:
-                    if not intact(folder,content,delivery.root,retained_paths(db,job),manifest):
-                        continue
-                except (OSError,ValueError,KeyError,TypeError):
+                    result = session.post(base+"/api/v2/torrents/delete",data={"hashes":digest,"deleteFiles":"true"},
+                                          timeout=10,allow_redirects=False)
+                except requests.RequestException:
                     continue
-                result = session.post(base+"/api/v2/torrents/delete",data={"hashes":digest,"deleteFiles":"true"},
-                                      timeout=10,allow_redirects=False)
-                if result.status_code==200:
+                if result.status_code==200 and result.content.strip() in (b"",b"Ok."):
+                    del policy["cleanupAttempt"]
                     policy["removed"]=int(time.time())
                     db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps(unit),job["id"]))

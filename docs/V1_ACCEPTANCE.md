@@ -30,7 +30,7 @@ documented workflows and verify them before marking a target complete.
 | Sonarr and Radarr | Verify the queued, recoverable bulk folder moves on supported filesystems. Expand alternate ordering, cross-season/anime packs and curated profile conditions. Exercise imports, hardlinks, corrections, upgrades, list intake and client recovery against real supported clients. |
 | Built-in indexers and quality profiles | Verify catalog imports, provider tests, direct search, feed updates, quality cutoffs and supported custom formats. Document unsupported rules. |
 | Seerr | The preview and confirmed policy import passed against an isolated Seerr 3.5.2 instance with fictional linked users and explicit, inherited, unlimited, and lifetime quotas. Fixture tests cover lifetime usage and rolling usage that reconciles with dated requests. A temporary SQLite migration with synthetic Seerr responses also verifies simultaneous expirations after confirmation. An isolated Seerr 3.5.2 server with four fictional movie requests (two simultaneous, one later, one already expired) reported 3, 1 and 0 units after advancing request ages by zero, five and seven days. Stories on Hand matched those totals using the original API records. Explicit and inherited TV limits of five seasons per seven days on the isolated server reported 5, 2 and 0 used at the same checkpoints. A separate SQLite confirmation test verified that three seasons become available at the first expiry and the initial import makes no new charges. Unverified usage, delegated/admin role mapping, notification preferences and tag block rules do not transfer. Verify requests and restricted playback handoff on each retained media server. |
-| Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
+| Bazarr | Expand provider coverage and safe score-based upgrades. Supported PGS OCR, configured-provider speech-to-SRT and translation are bounded, explicit operations. The translation panel supports pasted SRT excerpts only. Verify timing preservation and text-only consent. Inspect tracks requires fresh permission per speech clip. Verify edited selections clear permission and preview. Broader bitmap formats, full-track automation and installed-provider acceptance are open. Verify history, forced/HI language preferences, blacklist and restore with real subtitle files. |
 
 Playback guard fixtures cover paused alternate editions on Emby and Jellyfin, multipart Plex videos, incomplete session counts and missing mappings. Live server playback handoff remains unverified.
 
@@ -85,13 +85,43 @@ per-title local age and category rules are not synchronized by these handoffs.
   preserve seeding, support a configurable recycle window and recover safely
   after restarts. Surface per-transfer progress, ETA and useful error references.
 
+## Jellyfin permission review
+
+The admin review reports linked policy flags only. Fixture coverage checks unknown and malformed fields, administrator exclusion, viewer refusal, response privacy and zero policy writes. Read-back fixtures reject added permissions, dropped fields, malformed unrated lists and numeric substitutions for flags. No flag can clear the independent playback release gate.
+
+## SABnzbd restart recovery
+
+An isolated SABnzbd 5.2.0 process restarted with a paused fictional NZB, no servers and networking disabled. The 0.9.62 adapter recovered the same ID and refused to submit a duplicate. Run `python -B -m unittest discover -s tests -p test_download_completion.py` for simulated queue-to-history handover, incomplete responses, category changes and import readiness. Real provider completion remains unverified.
+
+## Subtitle track recovery
+
+The fictional SRT workflow in `tests/test_subtitles.py` writes full English SDH and forced English files beside the same temporary video. It restarts the worker between tracks, rejects a different language, preserves a skipped provider match across rescans, restores that match through the subtitle action and checks that neither file is downloaded again. The separate route suite exercises admin authorization and CSRF. Live provider acceptance remains open.
+
+The FFmpeg fixture in `test_real_embedded_tracks_share_probe_and_ignore_commentary` creates a silent local Matroska clip with English commentary, English forced, English hearing-impaired and French dialogue tracks. Each pair of English requests runs one ffprobe. A manual rescan probes again. A fresh worker honors the changed hearing preference and preserves the file. Provider calls are mocked.
+
+The extraction fixture in `test_subtitle_routes.py` verifies separate English SDH, English forced and French commentary streams with distinct text. Each sample and export must match the selected index. The test checks private caching, filename flags, source integrity and rejection of a changed video.
+
+React Inspect tracks exposes bounded local PGS recognition. Route tests reject text tracks, missing language models and invalid windows. The isolated Linux test suite uses actual Tesseract on synthetic image cues. Test a representative licensed disc collection before claiming broad layout support.
+
+## Managed seeding after worker restart
+
+Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.
+
+A separate restart fixture reads the committed attempt from another connection during the mocked cleanup. A timeout, HTTP 503 and negative HTTP 200 body all stop further attempts. Job history flags review without returning the transfer hash. A successful response clears that flag.
+
+The admin review tests in `tests/test_activity.py` cover absent, present, contradictory and unavailable client results. Only matching hash and tag observations or two empty results allow acknowledgment. An actor-bound receipt expires after five minutes. The original attempt survives acknowledgment. Stale, duplicate, member and invalid CSRF submissions fail.
+
 ## Shared torrent restart recovery
 
-Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The combined admin workflow against a restarted client still needs an end-to-end check.
+Run `python -B -m unittest discover -s tests -p test_missing_transfer.py`. A fresh worker reopens the fixture database and checks a simulated qBittorrent queue. Missing, duplicate, changed and unusable transfers stay blocked. A unique match reconnects once without a submission or client write. Separately, a network-isolated qBittorrent 5.2.4 process restarted with the same temporary state. The 0.9.57 adapter recovered its owned tag and confirmed both owned and shared status against one pre-existing fictional file. There were zero downloaded bytes. The published 0.9.60 admin endpoint also reconnected an isolated shared transfer after a real client restart. Invalid CSRF, member access and a second reconnect were refused. The tag stayed unchanged and one file remained.
+
+## Shared import benchmark
+
+Run `PYTHONPATH=. python -B tests/check_shared_imports.py` with server dependencies. The fixture measures 15 lookups for 200 episodes sharing ten files across configured paths and completed imports. It then empties one file of each kind and verifies 160 units remain. Local timing excludes database setup, inventory refresh, remote storage and rendering.
 
 ## Episode inventory benchmark
 
-Run `PYTHONPATH=. python -B tests/check_episode_pages.py` from the app root with the server dependencies installed. This measures seven first-page loads using 5,000 shows, 50,000 episode mappings and a single nonempty local test file. It checks availability for each of the first 48 shows. The benchmark excludes inventory creation and does not represent remote disk latency.
+Run `PYTHONPATH=. python -B tests/check_episode_pages.py` from the app root with the server dependencies installed. This measures seven first-page loads using 5,000 shows, 50,000 episode mappings and nonempty fictional files reused across pages. Set SOH_FIXTURE_SPAN to 1, 2 or 10 for separate episodes, pairs or a single file per season (default). It checks availability for each of the first 48 shows. The benchmark excludes inventory creation and does not represent remote disk latency.
 
 ## Library paging benchmark
 
