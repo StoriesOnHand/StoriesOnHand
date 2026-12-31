@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.91",
+      "title": "More accurate multilingual release scoring",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Explicit audio and subtitle lists take priority over filename claims. Unknown tracks cannot prove that a language is missing.",
+        "Quality rules share a single language scan per release and recognize six additional languages."
+      ]
+    },
+    {
       "version": "0.9.90",
       "title": "More reliable indexer flag scoring",
       "date": "2026-12-31",

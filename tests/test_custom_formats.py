@@ -138,6 +138,24 @@ class CustomFormatTests(unittest.TestCase):
         self.assertEqual(evaluate(self.data,dict(self.release,languages=['en'],subtitleLanguages=['ja']),self.item)['customFormatScore'],0)
         self.assertEqual(evaluate(self.data,dict(self.release,languages=['en','ja']),self.item)['customFormatScore'],100)
 
+    def test_partial_audio_never_proves_absence_or_adds_a_title_language(self):
+        from unittest.mock import patch
+        from storiesonhand_core.languages import language_evidence
+        spec=rule(1,True,True,'LanguageSpecification')
+        self.data['formats']=[self.custom([spec])]
+        for tags in (['und'],['ja','und'],[{'name':'Japanese'},None]):
+            with self.assertRaises(EvaluationUnavailable):
+                evaluate(self.data,dict(self.release,languages=tags),self.item)
+        release=dict(self.release,languages=['ja'],title='Example.English.1080p')
+        self.assertEqual(evaluate(self.data,release,self.item)['customFormatScore'],100)
+        self.data['formats']=[self.custom([rule(v,False,False,'LanguageSpecification')]) for v in (1,8)]
+        with patch('storiesonhand_core.custom_formats.language_evidence',wraps=language_evidence) as parse:
+            result=evaluate(self.data,dict(release,languages=['ja','eng','und']),self.item)
+            self.assertEqual(result['customFormatScore'],200)
+            self.assertEqual(parse.call_count,1)
+        with self.assertRaises(ValueError):
+            validate_formats([self.custom([rule(0,True,True,'LanguageSpecification')])],'radarr')
+
     def test_hostile_pattern_is_stopped_without_partial_scores(self):
         self.data['formats']=[self.custom([rule(r'(a|aa)+$')],-10000)]
         start=time.monotonic()

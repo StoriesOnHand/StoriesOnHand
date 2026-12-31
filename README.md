@@ -132,6 +132,8 @@ Anime searches and pack imports check mixed episode numbers against verified map
 
 Scored indexer flags are checked against the source application before profile activation.
 
+Language scoring prioritizes provider track lists and checks audio separately from subtitles.
+
 ## Quick start
 
 > [!IMPORTANT]
