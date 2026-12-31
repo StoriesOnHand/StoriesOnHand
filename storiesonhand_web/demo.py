@@ -199,6 +199,15 @@ def create_demo():
         if not found or found['kind'] not in ('tv','anime') or season not in (1,2,3):return jsonify(message='Choose a fictional show season.'),404
         return jsonify(items=[{'number':n,'season':season,'name':'A new beginning' if n==1 else f'Example episode {n}','airDate':f'202{season}-01-{n:02}','aired':True,'runtime':24,'inLibrary':(season==1 and n<=3 if identity==101 else found['inLibrary']),'requested':False,'requestedByYou':False,'description':'A fictional episode overview. No downloadable episode is supplied.'} for n in range(1,11)],page=1,hasMore=False,season=season,total=10)
 
+    @app.get('/api/admin/catalog/<int:identity>/numbering')
+    def numbering_preview(identity):
+        response=episodes(identity)
+        if not isinstance(response,Response):return response
+        data=response.get_json()
+        data.update(readOnly=True,totalPages=1,revision='demo',
+                    seasons=[dict(number=n,name=f'Season {n}') for n in (1,2,3)])
+        return jsonify(data)
+
     @app.get('/api/catalog/<int:identity>/providers')
     def providers(identity):
         found=item(identity)

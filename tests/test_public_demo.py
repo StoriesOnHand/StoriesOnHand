@@ -26,6 +26,14 @@ class DemoTests(unittest.TestCase):
             self.assertFalse(any(ids & seen for seen in groups))
             groups.append(ids)
 
+    def test_numbering_is_fictional_and_read_only(self):
+        endpoint='/api/admin/catalog/101/numbering'
+        result=self.client.get(endpoint+'?season=2').json
+        self.assertTrue(result['readOnly'])
+        self.assertEqual([r['number'] for r in result['items']],list(range(1,11)))
+        self.assertEqual(self.client.post(endpoint,json={}).status_code,403)
+        self.assertEqual(self.client.get(endpoint+'?season=5').status_code,404)
+
     def test_demo_hub_and_role_data(self):
         with self.client.get('/discover') as page:
             self.assertIn(b'/assets/hub/',page.data)
