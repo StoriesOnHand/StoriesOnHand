@@ -96,6 +96,36 @@ class OperationsTests(unittest.TestCase):
             engine.tick()
             self.assertEqual(process.call_args.args[1]['id'], second)
 
+    def test_video_older_episode_beats_newly_eligible_retry(self):
+        engine = self.app.extensions['engine']
+        engine.config['_video_only'] = True
+        Jobs(self.db).set_enabled(True)
+        retry = self.job('tv', 's01e01', 'waiting')
+        unseen = self.job('tv', 's01e02', 'queued')
+        held = self.job('tv', 's01e03', 'waiting')
+        with self.db:
+            self.db.execute("UPDATE acquisition_job SET updated='2026-01-02T00:00:00+00:00' WHERE id=?", (retry,))
+            self.db.execute("UPDATE acquisition_job SET updated='2026-01-01T00:00:00+00:00' WHERE id=?", (unseen,))
+            self.db.execute("UPDATE acquisition_job SET updated='2099-01-01T00:00:00+00:00' WHERE id=?", (held,))
+        with patch.object(engine, 'enqueue_saved_requests'),patch.object(engine, 'process') as process:
+            engine.tick()
+            self.assertEqual(process.call_args.args[1]['id'], unseen)
+            with self.db:
+                self.db.execute("UPDATE acquisition_job SET state='manual' WHERE id=?", (unseen,))
+            engine.tick()
+            self.assertEqual(process.call_args.args[1]['id'], retry)
+        self.assertEqual(self.db.execute('SELECT state FROM acquisition_job WHERE id=?',(held,)).fetchone()[0],'waiting')
+
+    def test_system_separates_detached_history_from_queue(self):
+        old = self.job('movie', 'title', 'waiting')
+        with self.db:
+            self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(old,))
+        self.job('tv','s01e01','waiting')
+        self.job('tv','s01e02','queued')
+        self.job('tv','s01e03','searching')
+        info = self.owner.get('/api/admin/video-system',base_url=BASE).json
+        self.assertEqual(info['queueCounts'],dict(waiting=1,queued=1,searching=1,detached=1))
+
     def test_manual_series_preparation_does_not_wait_for_download_slots(self):
         engine=self.app.extensions['engine']
         Jobs(self.db).set_enabled(True)

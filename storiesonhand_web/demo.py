@@ -296,7 +296,7 @@ def create_demo():
 
     @app.get('/api/admin/video-system')
     def system():
-        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True,minutes=42,dbMB=18,freeGB=240,journal="WAL",jobs=5,seedMinutes=43200,retryMinutes=360,managedSeeds=True)
+        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True,minutes=42,dbMB=18,freeGB=240,journal="WAL",jobs=9,queueCounts=dict(detached=2,queued=3,searching=0,waiting=1),seedMinutes=43200,retryMinutes=360,managedSeeds=True)
 
     @app.get('/api/admin/flaresolverr')
     def demo_service_health():return jsonify(address='',readOnly=True)

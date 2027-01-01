@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.123",
+      "title": "Episode retries and queue diagnostics",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Older queued episodes get a turn ahead of more recently checked episodes at the same priority.",
+        "System diagnostics separates queued, searching and waiting jobs from detached history."
+      ]
+    },
+    {
       "version": "0.9.122",
       "title": "Fairer searches across requests",
       "date": "2027-01-01",
