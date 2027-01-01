@@ -241,6 +241,7 @@ def create_demo():
         found=item(identity) or ITEMS[0];rows=[deepcopy(i) for i in ITEMS if i['kind']==found['kind']][:3]
         return jsonify(ref=f'demo:collection:{identity}',title='The Lighthouse Collection',type='movie_collection',knownCount=3,expectedCount=3,complete=True,items=rows)
 
+    @app.get('/api/requests/transfers')
     @app.get('/api/requests')
     @app.get('/api/requests/shared')
     def requests_list():
@@ -248,8 +249,10 @@ def create_demo():
         rows[2].update(state='partial',message='3 of 30 episodes in your library.')
         for row in rows:row.update(owner='Demo Visitor',variant='standard',mine=True)
         rows[-1].update(state='downloading', message='Simulated episode downloads', total=2,
-                        transfers=[{'jobId':901,'label':'S01E01','percent':64,'secondsLeft':480},
-                                   {'jobId':902,'label':'S01E02','percent':27,'secondsLeft':1140}])
+                        transfers=[{'jobId':901,'client':'qBittorrent','label':'S01E01','percent':64,'secondsLeft':480},
+                                   {'jobId':902,'client':'SABnzbd','label':'S01E02','percent':27,'secondsLeft':1140}])
+        if request.path.endswith('/transfers'):
+            return jsonify(items=[rows[-1]])
         kind=request.args.get('kind');rows=[r for r in rows if not kind or kind=='all' or r['kind']==kind]
         status=request.args.get('status','all')
         q=request.args.get('q','').strip().casefold()
@@ -337,6 +340,7 @@ def create_demo():
             row={'jobId':900+index,'catalogId':title['catalogId'],'title':title['title'],'kind':kind,'cover':title['cover'],'year':title['year'],
                 'unit':'S01E01' if kind=='tv' else None,'state':'available' if cutoff else 'waiting',
                 'message':'Fictional example only; the demo never starts downloads.','updated':'2026-01-15T16:00:00Z'}
+            if cutoff and 'catalog_id' in request.args and str(row['catalogId'])!=request.args['catalog_id']:continue
             if cutoff:row.update(currentQuality='WEBDL-1080p',customFormatScore=0,cutoff='Bluray-1080p',cutoffFormatScore=100)
             rows.append(row)
         try:return jsonify(**operation_page(rows))

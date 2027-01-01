@@ -1682,6 +1682,42 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         return jsonify(id=request_id, status='queued' if enabled else 'saved', downloadsEnabled=enabled,
                        message='Request queued. Stories on Hand will search your providers and choose a matching copy.' if enabled else 'Saved to Stories on Hand. Requests are currently paused.'), 201
 
+    @app.get('/api/requests/transfers')
+    @authenticated
+    def live_transfers():
+        # Only read the worker's samples. Browser tabs never contact a client
+        # or trigger a metadata lookup, dispatch or file verification.
+        from .operations import visible as permitted
+        from storiesonhand_core.request_policy import allowed as approved
+        conn=db()
+        principal=account()
+        if not conn.execute("SELECT 1 FROM acquisition_job WHERE detached=0 AND state='downloading' LIMIT 1").fetchone():
+            return jsonify(items=[])
+        household=request.args.get('scope')=='all' and privilege(conn,principal,'requests.view')
+        enabled=MediaTypes(conn).get()
+        clients={row[0]:('qBittorrent' if row[1].startswith(('qbittorrent:','qbittorrent-shared:'))
+                         else 'SABnzbd' if row[1].startswith('sabnzbd:') else 'Download client')
+                 for row in conn.execute("SELECT id,coalesce(client_id,'') FROM acquisition_job WHERE detached=0 AND state='downloading'")}
+        jobs=job_service()
+        candidates=conn.execute("""SELECT r.id,c.metadata,c.id AS catalog_id,c.kind,c.title
+            FROM request r JOIN catalog c ON c.id=r.catalog_id
+            WHERE (? OR r.owner_id=?) AND r.catalog_id IN
+            (SELECT catalog_id FROM acquisition_job WHERE detached=0 AND state='downloading')
+            ORDER BY r.id DESC""",(household,principal.id))
+        result=[]
+        for row in candidates:
+            if row['kind'] not in ('movie','tv','anime') or row['kind'] not in enabled:
+                continue
+            if not permitted(conn,principal,row['metadata']) or not approved(conn,row['id']):
+                continue
+            transfers=jobs.transfers(request_id=row['id'],include_job_id=True)
+            if transfers:
+                for sample in transfers:
+                    sample['client']=clients.get(sample['jobId'],'Download client')
+                result.append(dict(id=row['id'],catalogId=row['catalog_id'],kind=row['kind'],
+                                   title=row['title'],state='downloading',transfers=transfers))
+        return jsonify(items=result)
+
     @app.get('/api/requests')
     @authenticated
     def list_requests():

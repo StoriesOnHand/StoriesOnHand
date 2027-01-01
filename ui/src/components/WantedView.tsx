@@ -15,6 +15,7 @@ import { MediaPoster } from './MediaPoster';
 
 interface WantedViewProps {
   wanted: WantedItem[];
+  canSearch: boolean;
   onSearchItems: (ids: string[]) => void;
   onImportFile?: (item: WantedItem) => void;
   onSelectMedia: (mediaId: string) => void;
@@ -22,6 +23,7 @@ interface WantedViewProps {
 
 export const WantedView: React.FC<WantedViewProps> = ({
   wanted,
+  canSearch,
   onSearchItems,
   onImportFile,
   onSelectMedia,
@@ -72,10 +74,10 @@ export const WantedView: React.FC<WantedViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {canSearch && <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={checkedIds.length === 0}
+            disabled={checkedIds.length === 0 || checkedIds.length>500}
             onClick={() => {
               onSearchItems(checkedIds);
               setSelectedIds({});
@@ -87,14 +89,14 @@ export const WantedView: React.FC<WantedViewProps> = ({
           </button>
           <button
             type="button"
-            disabled={visible.length === 0}
+            disabled={visible.length === 0 || visible.length>500}
             onClick={() => onSearchItems(visible.map((v) => v.id))}
             className="px-3.5 py-2 rounded-xl glass-panel text-on-surface text-xs font-medium inline-flex items-center gap-1.5 hover:border-primary/45 disabled:opacity-40 transition-all"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            Search all {activeTab === 'missing' ? 'missing' : 'cutoff'}
+            Search visible ({visible.length})
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* Tabs + Kind Dropdown */}
@@ -102,6 +104,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
         <div className="inline-flex items-center p-1 rounded-xl glass-well">
           <button
             type="button"
+            aria-pressed={activeTab === 'missing'}
             onClick={() => {
               setActiveTab('missing');
               setSelectedIds({});
@@ -117,6 +120,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={activeTab === 'cutoff'}
             onClick={() => {
               setActiveTab('cutoff');
               setSelectedIds({});
@@ -133,6 +137,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
         </div>
 
         <select
+          aria-label="Filter wanted media by type"
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value as MediaKind | 'all')}
           className="px-3 py-1.5 rounded-xl glass-well text-xs text-on-surface focus:outline-none focus:border-primary/50"
@@ -146,9 +151,11 @@ export const WantedView: React.FC<WantedViewProps> = ({
 
       {/* Bulk Select Header + Items */}
       <div className="glass-panel rounded-3xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between text-xs text-on-surface-variant">
+        {canSearch && <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between text-xs text-on-surface-variant">
           <button
             type="button"
+            aria-pressed={allChecked}
+            disabled={!visible.length}
             onClick={toggleAll}
             className="inline-flex items-center gap-2 hover:text-on-surface transition-colors"
           >
@@ -160,9 +167,9 @@ export const WantedView: React.FC<WantedViewProps> = ({
             <span>Select all visible ({visible.length})</span>
           </button>
           <span className="font-mono text-[11px]">
-            {activeTab === 'missing' ? 'Auto-search enabled' : 'Upgrade monitor active'}
+            {visible.length>500?'Choose up to 500 at once':checkedIds.length+' selected'}
           </span>
-        </div>
+        </div>}
 
         {visible.length === 0 ? (
           <div className="p-12 text-center text-sm text-on-surface-variant">
@@ -173,8 +180,8 @@ export const WantedView: React.FC<WantedViewProps> = ({
             {visible.map((item) => {
               const checked = !!selectedIds[item.id];
               const scorePct =
-                item.formatScore !== undefined && item.cutoffScore
-                  ? Math.min(100, Math.round((item.formatScore / item.cutoffScore) * 100))
+                item.formatScore !== undefined && item.cutoffScore !== undefined && item.cutoffScore > 0
+                  ? Math.max(0, Math.min(100, Math.round((item.formatScore / item.cutoffScore) * 100)))
                   : null;
               return (
                 <div
@@ -184,8 +191,10 @@ export const WantedView: React.FC<WantedViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <button
+                    {canSearch && <button
                       type="button"
+                      aria-label={['Select', item.title, item.unit].filter(Boolean).join(' ')}
+                      aria-pressed={checked}
                       onClick={() => toggleOne(item.id)}
                       className="text-on-surface-variant hover:text-primary shrink-0"
                     >
@@ -194,7 +203,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
                       ) : (
                         <Square className="w-4 h-4" />
                       )}
-                    </button>
+                    </button>}
 
                     <button
                       type="button"
@@ -250,9 +259,9 @@ export const WantedView: React.FC<WantedViewProps> = ({
                             <span className="px-2 py-0.5 rounded bg-tertiary/15 border border-tertiary/30 text-tertiary">
                               {item.cutoffQuality}
                             </span>
-                            {scorePct !== null && (
+                            {item.formatScore !== undefined && item.cutoffScore !== undefined && (
                               <span className="text-[11px] text-on-surface-variant">
-                                {item.formatScore} / {item.cutoffScore}
+                                Score {item.formatScore} / {item.cutoffScore}
                               </span>
                             )}
                           </div>
@@ -283,16 +292,18 @@ export const WantedView: React.FC<WantedViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0">
-                    <button
+                    {canSearch && <button
                       type="button"
+                      aria-label={['Search for',item.title,item.unit].filter(Boolean).join(' ')}
                       onClick={() => onSearchItems([item.id])}
                       className="px-3 py-1.5 rounded-xl bg-primary/15 border border-primary/35 text-primary hover:bg-primary hover:text-[#07131C] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                     >
                       <Search className="w-3.5 h-3.5" />
                       Search
-                    </button>
+                    </button>}
                     {onImportFile && <button
                       type="button"
+                      aria-label={['Import file for',item.title,item.unit].filter(Boolean).join(' ')}
                       onClick={() => onImportFile(item)}
                       className="px-3 py-1.5 rounded-xl glass-well text-on-surface-variant hover:text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                     >

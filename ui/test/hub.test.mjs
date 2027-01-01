@@ -2,6 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mediaItems, requestItem, calendarEvents, mergePages } from '../src/hub.ts';
 import * as hub from '../src/hub.ts';
+
+test('Wanted reads current quality and preserves zero or negative format scores',()=>{
+  for (const score of [0,-20,50]) {
+    const [item]=hub.wantedItems([{kind:'movie',catalogId:4,jobId:8,currentQuality:'WEB-720p',cutoff:'BluRay-1080p',customFormatScore:score,cutoffFormatScore:100}],'cutoff');
+    assert.deepEqual([item.currentQuality,item.cutoffQuality,item.formatScore,item.cutoffScore],['WEB-720p','BluRay-1080p',score,100]);
+  }
+});
 import { allowed, viewSessionFor, loadView } from '../src/api.ts';
 
 test('show request scopes distinguish specials, future seasons and episode exclusions',()=>{

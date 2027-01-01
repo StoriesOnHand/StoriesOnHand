@@ -402,7 +402,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                                 <Radio className="w-3 h-3 text-primary" />
                                 <span>{tr.client}</span>
                                 <span>·</span>
-                                <span className="font-mono">{tr.eta}</span>
+                                <span className="font-mono">{tr.eta==='ETA unknown' ? 'ETA unknown' : 'ETA '+tr.eta}</span>
                               </div>
                             </div>
 

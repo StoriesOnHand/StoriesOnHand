@@ -37,6 +37,29 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
     void run(()=>load(undefined,controller.signal),controller.signal);
     return ()=>controller.abort();
   },[]);
+  useEffect(()=>{
+    if(busy||error||query||(!page.preparing&&!['searching','expanding','queued'].includes(job?.state)))return;
+    const controller=new AbortController();
+    let attempts=0;
+    let timer=0;
+    async function check(){
+      if(controller.signal.aborted||++attempts>30)return;
+      if(!document.hidden){
+        try{
+          const result=await api(base+'/releases'+(job?'?jobId='+job.id:''),controller.signal);
+          if(controller.signal.aborted)return;
+          if(result.selectedJob!==page.selectedJob||result.preparing!==page.preparing||
+             rows(result.jobs).find(j=>j.id===result.selectedJob)?.state!==job?.state||rows(result.items).length!==rows(page.items).length){
+            setPage(result);
+            return;
+          }
+        }catch{ return }
+      }
+      timer=window.setTimeout(check,2000);
+    }
+    timer=window.setTimeout(check,2000);
+    return ()=>{controller.abort();clearTimeout(timer)};
+  },[base,busy,error,query,page]);
   const button='rounded-xl bg-primary px-4 py-2.5 text-on-primary font-semibold disabled:opacity-50';
   return <dialog ref={dialog} aria-labelledby="release-heading" onCancel={e=>{e.preventDefault();if(!busy)close()}}
     className="m-auto max-h-[88dvh] w-[min(94vw,46rem)] overflow-y-auto bg-surface-container rounded-3xl border border-outline-variant/40 text-on-surface backdrop:bg-black/70">
@@ -60,7 +83,7 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
       {!!page.items?.length && <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Filter releases" aria-label="Filter releases" className="rounded-xl px-3 py-2 w-full text-base bg-surface"/>}
     </div>
     <div className="p-4 space-y-3 text-sm">
-      {!busy && !job && prepared && <p className="mb-2">Preparing episodes. Refresh to see which ones are available.</p>}
+      {!busy && !job && prepared && <p className="mb-2">Preparing episodes. This list refreshes automatically for one minute.</p>}
       {!busy && !job && (req.canStart && !prepared ?
         <button className={button} onClick={()=>void run(async()=>{
           await post(base+'/start',{manual:true,savedAt:req.createdAt,catalogId:Number(req.mediaId)});

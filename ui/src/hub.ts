@@ -92,9 +92,9 @@ export function requestItem(r: Row, canDecide: boolean): HouseholdRequest {
   const hold = r.kind === 'movie' && state === 'unreleased' && r.release?.released === false && !!r.release?.reason;
   const transfers: TransferItem[] = ['downloading','partial'].includes(state) ? rows(r.transfers)
     .filter(t => validId(t.jobId)).map(t => ({
-      id:String(t.jobId), title:text(r.title), subtitle:text(t.label) || 'Download', client:r.kind,
+      id:String(t.jobId), title:text(r.title), subtitle:text(t.label) || 'Download', client:text(t.client) || 'Download client',
       progress:typeof t.percent==='number' && t.percent>=0 && t.percent<=100 ? t.percent : undefined, tone:'primary',
-      eta:validId(t.secondsLeft) ? `~${Math.ceil(t.secondsLeft/60)} min` : 'ETA unknown',
+      eta:validId(t.secondsLeft) ? (t.secondsLeft<60 ? `~${t.secondsLeft} sec` : `~${Math.ceil(t.secondsLeft/60)} min`) : 'ETA unknown',
     })) : [];
   const status = transfers.length ? 'downloading' : hold || state === 'waiting' ? 'waiting' : state === 'available' ? 'ready' :
     ['pending','downloading','declined','ready'].includes(state) ? state : 'active';
@@ -147,7 +147,8 @@ export function wantedItems(items: Row[], tab: WantedItem['tab']): WantedItem[] 
     id: String(r.jobId), mediaId: String(r.catalogId), title: text(r.title), kind:r.kind, posterUrl: art(r.cover), tab,
     unit: text(r.unit), message: r.state === 'unreleased' && r.release?.reason ? text(r.release.message) : text(r.message),
     state: tab === 'cutoff' ? 'upgrade' : r.state === 'searching' ? 'searching' : 'waiting',
-    currentQuality: text(r.quality), cutoffQuality: text(r.cutoff),
+    currentQuality: text(r.currentQuality) || text(r.quality), cutoffQuality: text(r.cutoff),
+    formatScore: number(r.customFormatScore), cutoffScore: number(r.cutoffFormatScore),
   }));
 }
 

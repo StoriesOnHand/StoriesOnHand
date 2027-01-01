@@ -9,6 +9,12 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_demo_transfer_samples_are_fictional_and_read_only(self):
+        url='/api/requests/transfers'
+        samples=self.client.get(url).json['items'][0]['transfers']
+        self.assertEqual([(t['client'],t['secondsLeft']) for t in samples],[('qBittorrent',480),('SABnzbd',1140)])
+        self.assertNotEqual(self.client.post(url).status_code,200)
+
     def test_watchlist_search(self):
         for kind,count in [('movie',1),('tv',0)]:
             data=self.client.get('/api/watchlist?q=pines&kind='+kind).json
