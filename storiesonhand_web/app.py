@@ -2635,6 +2635,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     from .video_repair import register as register_video_repair
     register_video_repair(app, db, administrator, account, catalogs, filter_content, config['session_secret'])
 
+    @app.get('/api/admin/activity/history/<int:identity>/seed-status')
+    @administrator
+    def seed_status_check(identity):
+        from .seeding import seed_status
+        return jsonify(seed_status(db(),engine.services,identity,catalog_item,config))
+
     @app.route('/api/admin/activity/history/<int:identity>/seed-review',methods=['GET','POST'])
     @administrator
     def seed_review(identity):

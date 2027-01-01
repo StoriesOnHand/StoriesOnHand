@@ -21,6 +21,22 @@ function Reconnect({job,csrf}:{job:Row;csrf:string}){
  </div>
 }
 
+function SeedStatus({job}:{job:Row}){
+ const [busy,lock]=useState(false),[notice,say]=useState('');
+ async function check(){
+  lock(true);say('');
+  try{
+   const result=await api('admin/activity/history/'+job.id+'/seed-status');
+   say(result.message);
+  }catch(e){say(e instanceof Error?e.message:'Check qBittorrent and try again.')}
+  finally{lock(false)}
+ }
+ return <div className="mt-3 space-y-2 text-sm">
+  <button type="button" className={control} disabled={busy} onClick={check}>{busy?'Checking…':'Check seeding status'}</button>
+  <p role="status">{notice}</p>
+ </div>
+}
+
 function SeedReview({job,csrf,refresh}:{job:Row;csrf:string;refresh:()=>void}){
  const [busy,lock]=useState(false),[notice,say]=useState(''),[receipt,save]=useState('');
  const path='admin/activity/history/'+job.id+'/seed-review';
@@ -87,6 +103,7 @@ export function JobHistory({csrf}:{csrf:string}){
    {r.seedMinimumMinutes>0&&<p className="mt-2 text-sm">Original seeding minimum · {r.seedMinimumMinutes%1440===0
     ? (r.seedMinimumMinutes/1440)+(r.seedMinimumMinutes===1440?' day':' days')
     : r.seedMinimumMinutes.toLocaleString()+(r.seedMinimumMinutes===1?' minute':' minutes')}. A longer qBittorrent limit also applies.</p>}
+   {r.canCheckSeed&&<SeedStatus key={r.id+":"+r.updated} job={r}/>}
    {r.seedReview&&<SeedReview job={r} csrf={csrf} refresh={()=>reload(n=>n+1)}/>}
    {!!r.missingRelease&&<Reconnect job={r} csrf={csrf}/>}
    <ol className="mt-3 border-l border-outline-variant/50 pl-4 text-sm">

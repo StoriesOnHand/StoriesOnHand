@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.118",
+      "title": "Check why a torrent is still seeding",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "In Pro, expand an imported managed torrent in Job history and select Check seeding status.",
+        "See stalled transfers, longer client limits and missing transfers without stopping or removing anything."
+      ]
+    },
+    {
       "version": "0.9.117",
       "title": "See the original torrent seeding minimum",
       "date": "2027-01-01",

@@ -9,6 +9,16 @@ EVENTS = 25
 SEED_REVIEW = "CASE WHEN json_valid(j.unit) THEN json_extract(j.unit,'$._managedSeed.cleanupAttempt') IS NOT NULL AND json_extract(j.unit,'$._managedSeed.reviewedAt') IS NULL ELSE 0 END"
 
 
+PENDING_SEED = """
+CASE WHEN json_valid(j.unit) THEN j.state IN ('available','expanded')
+    AND json_type(j.unit,'$._managedSeed.cleanupAttempt') IS NULL
+    AND json_type(j.unit,'$._managedSeed.removed') IS NULL
+    AND json_type(j.unit,'$._managedSeed.reviewedAt') IS NULL
+    AND json_type(j.unit,'$._managedSeed.hash')='text'
+    AND length(json_extract(j.unit,'$._managedSeed.hash')) IN (40,64)
+    END
+"""
+
 # Expose only the original numeric minimum for this managed submission.
 SEED_MINIMUM = """
 CASE WHEN json_valid(j.unit) THEN CASE WHEN
@@ -93,14 +103,15 @@ def history(db, args):
     page = min(pages, _page(args.get('page', 1)))
     offset = min(399, _page(args.get('eventPage', 1))-1) if exact else 0
     items = []
-    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message,' + SEED_REVIEW + ' AS seed_review,' + SEED_MINIMUM + ' AS seed_minimum' +
+    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message,' + SEED_REVIEW + ' AS seed_review,' + SEED_MINIMUM + ' AS seed_minimum,' + PENDING_SEED + ' AS pending_seed' +
                           source + ' ORDER BY j.updated DESC,j.id DESC LIMIT ? OFFSET ?',
                           [*params, PAGE, (page-1)*PAGE]):
         events = db.execute('''SELECT occurred,state,selected FROM video_job_event
             WHERE job_id=? ORDER BY id DESC LIMIT ? OFFSET ?''',
             (row['id'], EVENTS+1, offset*EVENTS)).fetchall()
         state = row['state'] if row['state'] in KNOWN else 'other'
-        items.append(dict(id=row['id'], seedMinimumMinutes=row['seed_minimum'], seedReview=bool(row['seed_review']), missingRelease=row['selected_release'] if missing_transfer(row) else None,
+        items.append(dict(id=row['id'], seedMinimumMinutes=row['seed_minimum'],
+                          canCheckSeed=bool(row['seed_minimum'] and row['pending_seed']), seedReview=bool(row['seed_review']), missingRelease=row['selected_release'] if missing_transfer(row) else None,
                           title=row['title'], label=_unit_label(row['unit_key'], None),
                           state='detached' if row['detached'] else state, updated=row['updated'],
                           percent=max(0,min(100,round(row['progress'] or 0))),
