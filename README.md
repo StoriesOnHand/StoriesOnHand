@@ -144,6 +144,8 @@ SABnzbd recovery checks queue and history counts before deciding whether a job i
 
 Direct indexers keep their own results and retry schedules during catalog outages.
 
+Seerr previews skip inconsistent manual blocklists while keeping request history available for review.
+
 ## Quick start
 
 > [!IMPORTANT]
