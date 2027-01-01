@@ -232,6 +232,9 @@ jobs:
           docker build --build-arg APP_REVISION="$GITHUB_SHA" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t candidate .
           test "$(docker inspect -f '{{.Architecture}}' candidate)" = "$ARCH"
           docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 -e STORIESONHAND_VIDEO_ONLY=1 candidate python -B -m unittest discover -s tests -p test_video_hub.py
+      - name: Verify concurrent library paging during refresh
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777,size=256m --cpus 2 --memory 512m -e PYTHONPATH=/app candidate python -B tests/check_concurrent_pages.py
       - name: Rehearse the upgrade and rollback with isolated data
         run: |
           bash scripts/rehearse_video_upgrade.sh --pull-baseline
