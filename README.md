@@ -79,7 +79,7 @@ Subtitle scans ignore embedded tracks flagged as commentary and reuse stream met
 
 Subtitle scans recognize full and forced English tracks independently, including files with flags before the language code.
 
-Managed seeding retains the original duration across restarts. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
+Job history shows the original managed seeding minimum. Cleanup respects that duration across restarts and waits for longer per-torrent time limits reported by qBittorrent. Cleanup skips ambiguous tags and rechecks shared or detached references before retiring a source.
 
 After a qBittorrent restart, Pro can resume tracking a shared torrent by its original hash. Shared torrents keep their existing ownership and tags.
 

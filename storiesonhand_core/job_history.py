@@ -9,6 +9,17 @@ EVENTS = 25
 SEED_REVIEW = "CASE WHEN json_valid(j.unit) THEN json_extract(j.unit,'$._managedSeed.cleanupAttempt') IS NOT NULL AND json_extract(j.unit,'$._managedSeed.reviewedAt') IS NULL ELSE 0 END"
 
 
+# Expose only the original numeric minimum for this managed submission.
+SEED_MINIMUM = """
+CASE WHEN json_valid(j.unit) THEN CASE WHEN
+    j.detached=0 AND j.client_id='qbittorrent:gather-'||j.id||'-'||j.selected_release
+    AND json_extract(j.unit,'$._managedSeed.release')=j.selected_release
+    AND json_type(j.unit,'$._managedSeed.minutes')='integer'
+    AND json_extract(j.unit,'$._managedSeed.minutes') BETWEEN 1 AND 525600
+    THEN json_extract(j.unit,'$._managedSeed.minutes') END END
+"""
+
+
 def install(db):
     db.executescript("""
         CREATE TABLE IF NOT EXISTS video_job_event(
@@ -82,14 +93,14 @@ def history(db, args):
     page = min(pages, _page(args.get('page', 1)))
     offset = min(399, _page(args.get('eventPage', 1))-1) if exact else 0
     items = []
-    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message,' + SEED_REVIEW + ' AS seed_review' +
+    for row in db.execute('SELECT j.id,c.title,j.unit_key,j.detached,j.state,j.updated,j.progress,j.client_id,j.selected_release,j.message,' + SEED_REVIEW + ' AS seed_review,' + SEED_MINIMUM + ' AS seed_minimum' +
                           source + ' ORDER BY j.updated DESC,j.id DESC LIMIT ? OFFSET ?',
                           [*params, PAGE, (page-1)*PAGE]):
         events = db.execute('''SELECT occurred,state,selected FROM video_job_event
             WHERE job_id=? ORDER BY id DESC LIMIT ? OFFSET ?''',
             (row['id'], EVENTS+1, offset*EVENTS)).fetchall()
         state = row['state'] if row['state'] in KNOWN else 'other'
-        items.append(dict(id=row['id'], seedReview=bool(row['seed_review']), missingRelease=row['selected_release'] if missing_transfer(row) else None,
+        items.append(dict(id=row['id'], seedMinimumMinutes=row['seed_minimum'], seedReview=bool(row['seed_review']), missingRelease=row['selected_release'] if missing_transfer(row) else None,
                           title=row['title'], label=_unit_label(row['unit_key'], None),
                           state='detached' if row['detached'] else state, updated=row['updated'],
                           percent=max(0,min(100,round(row['progress'] or 0))),

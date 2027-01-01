@@ -84,6 +84,9 @@ export function JobHistory({csrf}:{csrf:string}){
     {r.seedReview&&<span className="block text-sm mt-1 font-semibold text-amber-300">Check torrent cleanup</span>}
     {r.state==='downloading'&&<progress className="w-full" aria-label="Download progress" max="100" value={r.percent}/>}
    </summary>
+   {r.seedMinimumMinutes>0&&<p className="mt-2 text-sm">Original seeding minimum · {r.seedMinimumMinutes%1440===0
+    ? (r.seedMinimumMinutes/1440)+(r.seedMinimumMinutes===1440?' day':' days')
+    : r.seedMinimumMinutes.toLocaleString()+(r.seedMinimumMinutes===1?' minute':' minutes')}. A longer qBittorrent limit also applies.</p>}
    {r.seedReview&&<SeedReview job={r} csrf={csrf} refresh={()=>reload(n=>n+1)}/>}
    {!!r.missingRelease&&<Reconnect job={r} csrf={csrf}/>}
    <ol className="mt-3 border-l border-outline-variant/50 pl-4 text-sm">
