@@ -31,14 +31,22 @@ def stage_link(source, stage):
 
 def ready(slot, tag, policy):
     minutes = policy.get("minutes")
+    # A longer per-transfer client setting can extend the original minimum.
+    # Never lower that minimum when a client restarts or defaults change.
+    client_limit = slot.get("seeding_time_limit", -2)
+    if type(client_limit) is not int or client_limit < -2:
+        return False
     elapsed = slot.get("seeding_time")
     completed = slot.get("completion_on")
-    return (type(minutes) is int and 1 <= minutes <= 525600
+    if type(minutes) is not int or not 1 <= minutes <= 525600:
+        return False
+    required = max(minutes, client_limit) * 60
+    return (type(slot.get("progress")) in (int, float)
             and slot.get("hash") == policy.get("hash")
             and slot.get("category") == "gather" and slot.get("tags") == tag
             and slot.get("progress") == 1 and slot.get("state") in ("pausedUP", "stoppedUP")
-            and type(completed) is int and 0 < completed <= time.time() - minutes * 60
-            and type(elapsed) is int and elapsed >= minutes * 60)
+            and type(completed) is int and 0 < completed <= time.time() - required
+            and type(elapsed) is int and elapsed >= required)
 
 
 def intact(folder, content, library, files, manifest):

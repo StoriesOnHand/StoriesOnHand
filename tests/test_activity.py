@@ -25,6 +25,25 @@ class ActivityTests(unittest.TestCase):
         self.db.execute('INSERT INTO acquisition_job(catalog_id,unit_key,unit,state,updated,detached) VALUES(?,?,?,?,?,?)',
                         (identity,unit,'{}',state,'2026-01-01T12:00:00Z',detached))
 
+    def test_job_history_only_exposes_valid_managed_seed_minimum(self):
+        from storiesonhand_core.job_history import install, history
+        import json
+        self.title('Fixture',states=('available',))
+        install(self.db)
+        for minutes,release,client,expected in (
+            (43200,3,'qbittorrent:gather-1-3',43200),
+            (1,3,'qbittorrent:gather-1-3',1),
+            (43200,3,'qbittorrent-shared:fixture',None),
+            (43200,2,'qbittorrent:gather-1-3',None),
+            (True,3,'qbittorrent:gather-1-3',None),
+            (0,3,'qbittorrent:gather-1-3',None)):
+            unit=json.dumps(dict(_managedSeed=dict(minutes=minutes,release=release,hash='private-value')))
+            self.db.execute('UPDATE acquisition_job SET unit=?,selected_release=3,client_id=?',(unit,client))
+            result=history(self.db,{})['items'][0]
+            self.assertEqual(result['seedMinimumMinutes'],expected)
+            self.assertNotIn('private-value',json.dumps(result))
+            self.assertNotIn('qbittorrent',json.dumps(result))
+
     def test_history_upgrade_privacy_and_rollback(self):
         from storiesonhand_core.job_history import install, history
         self.title("Pilot’s 100%_show")

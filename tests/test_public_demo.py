@@ -9,6 +9,12 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_seed_example_shows_original_duration_without_client_details(self):
+        result=self.client.get('/api/admin/activity/history?q=%2329')
+        self.assertEqual(result.json['items'][0]['seedMinimumMinutes'],43200)
+        self.assertTrue(result.json['items'][0]['seedReview'])
+        self.assertNotIn(b'gather-29',result.data)
+
     def test_only_versioned_bundles_get_long_lived_cache(self):
         from flask import Response
         app = self.client.application

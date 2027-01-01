@@ -482,7 +482,8 @@ def create_demo():
                                (step,None if step=='searching' else 1,job))
                 db.execute("UPDATE video_job_event SET occurred=strftime('%Y-%m-%dT%H:%M:%SZ','2026-01-15 15:00:00',id||' minutes')")
                 db.execute('UPDATE acquisition_job SET updated=(SELECT max(occurred) FROM video_job_event WHERE job_id=?) WHERE id=?',(job,job))
-            db.execute("UPDATE acquisition_job SET unit=? WHERE id=29",('{"_managedSeed":{"cleanupAttempt":1}}',))
+            db.execute("UPDATE acquisition_job SET unit=?,client_id='qbittorrent:gather-29-1' WHERE id=29",
+                       ('{"_managedSeed":{"cleanupAttempt":1,"minutes":43200,"release":1}}',))
             from storiesonhand_core.client_observation import MISSING
             db.execute("UPDATE acquisition_job SET message=?,client_id='sabnzbd:sample' WHERE id=32",(MISSING,))
             try:

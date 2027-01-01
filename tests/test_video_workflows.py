@@ -61,6 +61,21 @@ class VideoWorkflowTests(unittest.TestCase):
         self.assertIsNone(indexed['gather-2-1'])
         self.assertIs(indexed['gather-4999-1'],slots[-1])
 
+    def test_elapsed_time_and_client_minimum_must_both_be_met_after_restart(self):
+        from storiesonhand_web.seeding import ready
+        policy=dict(hash='a'*40,minutes=1)
+        slot=dict(category='gather',tags='fixture',hash=policy['hash'],state='stoppedUP',
+                  progress=1,completion_on=1000,seeding_time=60,seeding_time_limit=1)
+        with patch('storiesonhand_web.seeding.time.time',return_value=1120):
+            self.assertTrue(ready(slot,'fixture',policy))
+            for limit in (2,True,None,'1',-3):
+                self.assertFalse(ready(dict(slot,seeding_time_limit=limit),'fixture',policy))
+            self.assertTrue(ready(dict(slot,seeding_time=120,seeding_time_limit=2),'fixture',policy))
+            self.assertFalse(ready(dict(slot,seeding_time=120,seeding_time_limit=2,completion_on=1001),'fixture',policy))
+            self.assertFalse(ready(dict(slot,seeding_time=29),'fixture',policy))
+            self.assertFalse(ready(dict(slot,state='stalledUP'),'fixture',policy))
+            self.assertFalse(ready(dict(slot,seeding_time_limit=-1),'fixture',dict(policy,minutes=2)))
+
     def test_immediate_link_and_verified_seed_retirement(self):
         self.seed_retirement()
 
@@ -132,7 +147,19 @@ class VideoWorkflowTests(unittest.TestCase):
         session.post.assert_not_called()
         slot.update(seeding_time=2592001,state='uploading')
         check()
-        slot.update(state='stoppedUP',tags=tag+',other')
+        slot.update(state='stoppedUP',seeding_time_limit=43201)
+        check()
+        session.post.assert_not_called()
+        slot.update(seeding_time_limit=43200)
+        def extend_during_manifest(url,**kwargs):
+            if url.endswith('/files'):slot.update(seeding_time_limit=43201)
+            return get(url,**kwargs)
+        session.get.side_effect=extend_during_manifest
+        check()
+        self.assertEqual(slot['seeding_time_limit'],43201)
+        session.post.assert_not_called()
+        session.get.side_effect=get
+        slot.update(state='stoppedUP',tags=tag+',other',seeding_time_limit=43200)
         check()
         slot.update(tags=tag)
         extra=source.with_name('extra')
@@ -178,6 +205,7 @@ class VideoWorkflowTests(unittest.TestCase):
         row=history(self.db,{'q':f'#{jid}'})['items'][0]
         self.assertEqual(row['state'],'available')
         self.assertEqual(row['seedReview'],failure is not None)
+        self.assertEqual(row['seedMinimumMinutes'],43200)
         self.assertNotIn('a'*40,json.dumps(row))
         if failure is not None:
             self.assertEqual(history(self.db,{'status':'attention'})['total'],1)

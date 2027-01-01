@@ -88,8 +88,8 @@ without copying another application's implementation.
   against a live provider remains outside this check.
 - Isolated qBittorrent 5.2.4 confirmed managed and shared completion, incorrect
   identity refusal and the import hold using a pre-existing fictional file
-  with networking disabled. Real seeding duration and end-to-end client recovery still
-  need separate checks.
+  with networking disabled. An isolated restart retained a one-minute limit and
+  completion timestamp. Live tracker behavior remains unverified.
 
 - Keep official certification, country, provider advisories, local age review
   and imported metadata as distinct evidence. Age policies cannot turn an
@@ -144,6 +144,8 @@ The extraction fixture in `test_subtitle_routes.py` verifies separate English SD
 React Inspect tracks exposes bounded local PGS recognition. Route tests reject text tracks, missing language models and invalid windows. The isolated Linux test suite uses actual Tesseract on synthetic image cues. Test a representative licensed disc collection before claiming broad layout support.
 
 ## Managed seeding after worker restart
+
+An isolated qBittorrent 5.2.4 instance opened a pre-existing nine-byte fictional file without networking. A second process reopened its state with the original completion timestamp and one-minute limit. The client showed 29 seconds while stalled, even after the minimum elapsed. Stopping the temporary fixture via the client updated the counter to 81 seconds. Only the one-minute check passed, and the thirty-day check stayed closed. No transfer was removed. This verifies timer continuity, not automatic stop timing. Regression tests also require a longer positive client limit to pass both time checks.
 
 Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.
 
