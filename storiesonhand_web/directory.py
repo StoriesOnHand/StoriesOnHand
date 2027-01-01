@@ -8,7 +8,7 @@ import threading
 import requests
 from defusedxml import ElementTree
 
-from storiesonhand_core.accounts import Accounts
+from storiesonhand_core.accounts import Accounts,DisabledAccountLink
 from storiesonhand_core.library import Principal
 from .media_auth import MediaAuth
 
@@ -88,7 +88,12 @@ class UserDirectory:
                     target=lookup(group['primary'])
                     if not target:continue
                     sources={lookup(entry) for entry in group['accounts']}-{None,target}
-                    if sources:accounts.merge(Principal(1,is_admin=True),target_id=target,source_ids=sorted(sources),evidence='owner-confirmed-server-roster')
+                    if sources:
+                        try:
+                            accounts.merge(Principal(1,is_admin=True),target_id=target,source_ids=sorted(sources),evidence='owner-confirmed-server-roster')
+                        except DisabledAccountLink:
+                            # Leave the entire group separate. Continue syncing other groups.
+                            continue
             return True
         finally:self.lock.release()
 

@@ -42,6 +42,40 @@ class AdministrationFixture(unittest.TestCase):
         return save(self.db,Principal(1,is_admin=True),self.delegate,{key:key in keys for key in CAPABILITIES})
 
 
+class LinkedHistoryTests(AdministrationFixture):
+    def link(self):
+        return self.post(1,'/api/admin/users/merge',dict(targetId=self.member,sourceIds=[self.other],confirmed=True))
+
+    def test_disabled_member_stays_separate_in_either_direction(self):
+        for disabled in (self.member,self.other):
+            with self.db:self.db.execute('UPDATE gather_user SET disabled=(id=?)',(disabled,))
+            self.assertEqual(self.link().status_code,400)
+            self.assertEqual(self.db.execute("SELECT user_id FROM media_identity WHERE remote_id='other'").fetchone()[0],self.other)
+
+    def test_linked_history_and_issues_are_private_and_source_session_ends(self):
+        from storiesonhand_core.history import import_record,match_account
+        library=Library(self.db)
+        source=Principal(self.other,True)
+        row=dict(id=17,type='movie',status=2,tmdbId='123',createdAt='2025-01-02T03:04:05Z')
+        with self.db:import_record(library,'fictional',row,self.item,self.other)
+        issue=Community(self.db).create(source,self.catalog,'video','Fictional playback issue')
+        path=f'/api/issues/{issue}'
+        self.assertEqual(self.post(self.other,path+'/comments',{'body':'Private followup'}).status_code,200)
+        self.assertEqual(self.get(self.member,path).status_code,403)
+        self.assertEqual(self.link().status_code,200)
+        for remote in ('member','other'):
+            self.assertEqual(match_account(self.db,[dict(provider='emby',server_id='fictional',remote_id=remote)]),self.member)
+        with self.db:self.assertFalse(import_record(library,'fictional',row,self.item,self.member)['imported'])
+        self.assertEqual(len(library.requests(Principal(self.member,True))),1)
+        self.assertEqual(library.requests(Principal(self.delegate,True)),[])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+        self.assertEqual(self.get(self.other,path).status_code,401)
+        self.assertEqual(self.get(self.delegate,path).status_code,403)
+        reply=self.get(self.member,path).json['comments'][-1]
+        self.assertEqual(reply['body'],'Private followup')
+        self.assertTrue(reply['byYou'])
+
+
 class MemberPermissionTests(AdministrationFixture):
     def helper_preview(self):
         from unittest.mock import patch

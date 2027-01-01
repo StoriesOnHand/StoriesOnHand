@@ -33,7 +33,7 @@ My Library indexes episode references during refresh and checks file availabilit
 
 ## Try the new settings
 
-Seerr helper permissions require a unique account match at confirmation. Review rolling Seerr quotas before migration. The preview groups requests that expire together and shows upcoming changes in local time.
+Disabled profiles stay separate during account linking, including scheduled sync. Seerr helper permissions require a unique account match at confirmation. Review rolling Seerr quotas before migration. The preview groups requests that expire together and shows upcoming changes in local time.
 
 Admins can test a sample release name against a reviewed quality preset before activation. Scores are computed locally without contacting an indexer.
 

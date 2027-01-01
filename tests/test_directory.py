@@ -21,6 +21,20 @@ class DirectoryTests(unittest.TestCase):
     def read(self):
         db=sqlite3.connect(Path(self.temp.name)/'gather.sqlite3');db.row_factory=sqlite3.Row;return db
     def entry(self,identity):return {'provider':'emby','server_id':'server','remote_id':identity,'name':identity,'active':True}
+    def test_disabled_group_is_skipped_without_stopping_other_groups(self):
+        def identity(name):return dict(provider='emby',server_id='server',remote_id=name)
+        rows=[self.entry(name) for name in ('a','b','c','d')]
+        with patch.object(self.directory,'fetch',return_value=rows):
+            self.directory.sync()
+            with closing(self.read()) as db,db:
+                db.execute("UPDATE gather_user SET disabled=1 WHERE display_name='b'")
+            self.config['verified_account_groups']=[dict(primary=identity(a),accounts=[identity(b)]) for a,b in [('a','b'),('c','d')]]
+            self.assertTrue(self.directory.sync())
+        with closing(self.read()) as db:
+            ids=dict(db.execute('SELECT remote_id,user_id FROM media_identity'))
+            self.assertNotEqual(ids['a'],ids['b'])
+            self.assertEqual(ids['c'],ids['d'])
+
     def test_new_server_user_is_provisioned_without_a_login(self):
         with patch.object(self.directory,'fetch',return_value=[self.entry('Reader')]):self.directory.sync()
         with closing(self.read()) as db:
