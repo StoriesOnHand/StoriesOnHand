@@ -1,5 +1,4 @@
 import { SeasonBrowser } from './SeasonBrowser';
-import { matchesTitle } from '../titleSearch';
 import { cardLabel } from '../status';
 import React, { useMemo, useState } from 'react';
 import {
@@ -66,22 +65,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return media.filter((item) => {
       if (!enabledKinds[item.kind]) return false;
       if (mode === 'watchlist' && !item.watchlisted) return false;
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (mode==='watchlist' && q) {
-        const hit =
-          matchesTitle(item.title, q) ||
-          item.genres.some((g) => g.toLowerCase().includes(q)) ||
-          matchesTitle(item.creatorOrNetwork ?? '', q);
-        if (!hit) return false;
-      }
       return true;
     });
-  }, [media, mode, kindFilter, statusFilter, search, enabledKinds]);
+  }, [media, mode, kindFilter, statusFilter, enabledKinds]);
 
   const titleText =
     mode === 'watchlist'
@@ -107,17 +98,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto">
-          <form className="relative flex-1 md:w-64" onSubmit={e=>{e.preventDefault();if(mode==='library')onSearch(search)}}>
+          <form className="relative flex-1 md:w-64" onSubmit={e=>{e.preventDefault();onSearch(search)}}>
             <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
-              type="search" aria-label="Search library" maxLength={150}
+              type="search" aria-label={mode==='library'?'Search library':'Search watchlist'} maxLength={150}
               value={search}
               onChange={(e) => {setSearch(e.target.value);if(!e.target.value && initialSearch)onSearch('')}}
-              placeholder={mode==='library'?'Search all titles…':'Filter watchlist…'}
+              placeholder={mode==='library'?'Search all titles…':'Title, genre or network…'}
               className="w-full pl-10 pr-4 py-2 rounded-xl glass-well text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary/50"
             />
           </form>
-          {mode==='library' && <button className="text-sm text-primary py-2" onClick={()=>onSearch(search)}>Search</button>}
+          <button className="text-sm text-primary py-2" onClick={()=>onSearch(search)}>Search</button>
 
           {/* Grid / List View Switcher */}
           <div className="inline-flex items-center p-1 rounded-xl glass-well shrink-0">
@@ -184,7 +175,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             No matching titles
           </div>
           <p className="text-sm text-on-surface-variant mt-1">
-            {mode === 'watchlist'
+            {mode === 'watchlist' && !initialSearch && kindFilter==='all' && statusFilter==='all'
               ? 'Bookmark titles from Discover or My Library to track them here.'
               : initialSearch || statusFilter!=='all' || kindFilter!=='all' ? 'Clear your search or filters to see more titles.' : 'No matched video files yet. Check the media server connection and library paths in Settings.'}
           </p>

@@ -2551,8 +2551,37 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def watchlist():
         page=int(request.args.get('page',1))
         if not 1<=page<=1000:raise ValueError('Choose a valid watchlist page.')
-        rows=db().execute('SELECT c.metadata FROM watchlist w JOIN catalog c ON c.id=w.catalog_id WHERE w.user_id=? ORDER BY w.created_at DESC LIMIT 49 OFFSET ?',(account().id,(page-1)*48)).fetchall()
-        return jsonify(items=remember(filter_content([json.loads(row[0]) for row in rows[:48]])),hasMore=len(rows)>48,page=page)
+        from .watchlist_search import matches
+        query=request.args.get('q','').strip()
+        kind=request.args.get('kind','')
+        if len(query)>150:raise ValueError('Shorten the watchlist search.')
+        principal=account()
+        conn=db()
+        policy=g.content_policies.get(principal.id)
+        enabled=MediaTypes(conn).get()
+        skip=(page-1)*48
+        offset=0
+        visible=[]
+        # Count only permitted matches, including the lookahead for Load more.
+        while len(visible)<49:
+            rows=conn.execute('''SELECT c.metadata FROM watchlist w JOIN catalog c ON c.id=w.catalog_id
+                WHERE w.user_id=? ORDER BY w.created_at DESC,w.catalog_id DESC LIMIT 64 OFFSET ?''',
+                (principal.id,offset)).fetchall()
+            candidates=[json.loads(row[0]) for row in rows]
+            allowed=filter_content([item for item in candidates if item.get("kind") in enabled and matches(item,query,kind)],principal)
+            visible.extend(allowed[skip:])
+            skip=max(0,skip-len(allowed))
+            if len(rows)<64:break
+            offset+=64
+        # A later batch can fetch ratings while household settings change.
+        from storiesonhand_core.privileges import active
+        if (not active(conn,principal) or g.content_policies.get(principal.id)!=policy
+                or MediaTypes(conn).get()!=enabled):
+            raise PermissionError()
+        blocked=Community(conn).blocks()
+        if any(item.get('ref') in blocked or not g.content_policies.permits(policy,item) for item in visible):
+            raise PermissionError()
+        return jsonify(items=remember(visible[:48]),hasMore=len(visible)>48,page=page)
 
     @app.post('/api/catalog/<int:identity>/watchlist')
     @authenticated

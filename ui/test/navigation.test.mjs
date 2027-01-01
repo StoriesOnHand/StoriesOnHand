@@ -3,6 +3,13 @@ import { test } from 'node:test';
 import { calendarMonth, readRoute, routePath, pageRows } from '../src/navigation.ts';
 
 const route = path => readRoute(new URL(path, 'http://localhost'));
+test('saved title search stays in Watchlist', () => {
+  const r=route('/watchlist?q=Wolf%27s&kind=tv');
+  assert.equal(r.term,"Wolf's");
+  assert.equal(r.kind,'tv');
+  assert.equal(routePath(r).split('?')[0],'/watchlist');
+  assert.deepEqual(route(routePath(r)),r);
+});
 test('page links, settings, search and detail survive browser history and reload', () => {
   for (const link of ['/', '/search?q=Two+Titles&kind=movie', '/library?kind=tv', '/library?q=John%27s&kind=movie', '/settings?tab=quality', '/requests', '/calendar', '/discover?title=42', '/issues?report=55']) {
     const original = route(link);

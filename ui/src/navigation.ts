@@ -27,7 +27,7 @@ export function readRoute(url: URL): Route {
     ? {requestStatus:status} : {};
   return {view,...calendar,...requestFilter,...(view==='requests' && params.get('q') ? {requestTitle:params.get('q')!.trim().slice(0,150)} : {}),...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
     kind: kinds.includes(kind) ? kind : 'all', report: view === 'issues' ? localId('report') : undefined,
-    term: view==='library' || url.pathname === '/search' ? (params.get('q') ?? '').trim().slice(0,150) : ''};
+    term: view==='library' || view==='watchlist' || url.pathname === '/search' ? (params.get('q') ?? '').trim().slice(0,150) : ''};
 }
 export function routePath(route: Route): string {
   const params = new URLSearchParams();
@@ -43,7 +43,7 @@ export function routePath(route: Route): string {
   if (route.view === 'detail' && route.selected) params.set('title',route.selected);
   if (route.view === 'issues' && route.report) params.set('report',route.report);
   if (route.view === 'settings' && route.tab !== 'general') params.set('tab',route.tab);
-  const page = route.term && route.view!=='library' ? 'search' : route.view === 'detail' ? 'discover' : route.view;
+  const page = route.term && route.view!=='library' && route.view!=='watchlist' ? 'search' : route.view === 'detail' ? 'discover' : route.view;
   return `/${page}${params.size ? '?' + params : ''}`;
 }
 export function pageRows(current: Row[], pages: Row[]) {

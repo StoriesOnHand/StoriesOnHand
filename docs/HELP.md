@@ -10,6 +10,8 @@ Find a movie or show in **Discover**. Open the title to check the year, release 
 
 Setting up the server? Start with the [administrator checklist](#administrator-setup-checklist). Already made a request? [Check what’s holding it up](#request-status-and-troubleshooting).
 
+Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.
+
 ## Sign in
 
 Open your household’s server address. The public project website hosts this guide and cannot sign you into your household.
