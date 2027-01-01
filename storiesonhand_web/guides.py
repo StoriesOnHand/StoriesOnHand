@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 import re
 
-from storiesonhand_core.custom_formats import SUPPORTED,validate_formats
+from storiesonhand_core.custom_formats import SUPPORTED,validate_formats,validate_rule
 from storiesonhand_core.trash_import import preview,reviewed_payload
 
 DATA=Path(__file__).parent/'data'/'trash-guides.json'
@@ -47,8 +47,30 @@ def plan(actor,path,revision,max_size_gb=None,scores=None,*,data=None):
     result=preview(actor,application=application,revision=revision,profile=profile,formats=formats,
                    supported_implementations=SUPPORTED,score_set=profile.get('trash_score_set','default'),max_size_gb=max_size_gb,allow_default_scores=True,score_overrides=scores)
     blockers=list(result.blockers)
-    try:validate_formats(json.loads(result.payload_json)['formats'],application)
-    except ValueError as error:blockers.append(str(error))
+    resolved=json.loads(result.payload_json)['formats']
+    try:validate_formats(resolved,application)
+    except ValueError as error:
+        # Keep structural limits even when collecting more than the first error.
+        if len(resolved)>128 or sum(len(f['specifications']) for f in resolved)>5000:
+            blockers.append(str(error))
+        else:
+            for entry in resolved:
+                name=entry['name']
+                rules=entry['specifications']
+                if len(rules)>256:
+                    blockers.append(f'{name} · Too many conditions (maximum 256).')
+                    continue
+                if type(entry['score']) is int and abs(entry['score'])>1000000:
+                    blockers.append(f'{name} · Score must be between -1000000 and 1000000.')
+                for index,rule in enumerate(rules,1):
+                    if not isinstance(rule.get('implementation'),str) or rule['implementation'] not in SUPPORTED:
+                        # preview already reports this format by name.
+                        continue
+                    try:validate_rule(rule,application)
+                    except ValueError as reason:
+                        blockers.append(f'{name} · Condition {index} · {reason}')
+                        break
+            if not blockers:blockers.append(str(error))
     return replace(result,blockers=tuple(dict.fromkeys(blockers)))
 
 

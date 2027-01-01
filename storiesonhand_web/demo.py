@@ -554,7 +554,9 @@ def create_demo():
                 ('radarr','Fictional HD movie guide',['WEBDL-1080p','Bluray-1080p'],120,4,8),
                 ('sonarr','Fictional TV and anime guide',['WEBDL-720p','WEBDL-1080p'],45,.5,2)]:
             rows.append({'path':'demo/guides/'+application+'/fictional.json','application':application,'name':name,
-                'description':'Fictional catalog example. Profile review, imports and settings changes are disabled in this demo.',
+                'description':'Fictional compatibility review. Imports and changes are disabled.',
+                'exampleIssues':['Example resolution · Condition 1 · This resolution condition is not supported.',
+                                 'No explicit default score for Example source'],
                 'qualities':qualities,'cutoff':qualities[0],'formatCount':2,'available':False,'ready':False,
                 'sizeEstimate':{'items':[{'label':'Example movie' if application=='radarr' else 'Example episode','minutes':minutes,'minimumGB':minimum,'maximumGB':maximum}],
                     'note':'Illustrative fictional sizes; actual releases vary.'}})

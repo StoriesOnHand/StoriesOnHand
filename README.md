@@ -270,4 +270,6 @@ Full and forced tracks have separate jobs. SubDL can supply a full track but can
 
 **Search queue** · An interrupted search can retry after the cooldown if a restart closes the search pool or the database is busy saving results. Eligible requests take turns, even while a large series has episodes left to search. System diagnostics separates detached history from pending searches.
 
+**Guide compatibility** · Review a preset to see which custom formats prevent activation. A score of zero cannot bypass an unsupported condition.
+
 **Quality profiles** · In Pro, open Settings → Quality → Updates to refresh TRaSH Guides manually or on a schedule. Review preset changes before applying them.

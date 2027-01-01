@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.129",
+      "title": "See why a guide preset cannot activate",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Review affected custom formats together with the first incompatible condition in each.",
+        "Try the fictional guide review in the demo without saving changes."
+      ]
+    },
+    {
       "version": "0.9.128",
       "title": "Compare saved subtitle upgrades",
       "date": "2027-01-01",
