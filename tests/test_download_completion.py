@@ -173,6 +173,21 @@ class DownloadAdapterTests(unittest.TestCase):
         self.assertEqual(read(empty,{'history':{'slots':[history]}})['state'],'importing')
         self.assertEqual(self.clients.writes,[])
 
+    def test_sab_inconsistent_counts_never_confirm_absence_or_completion(self):
+        from storiesonhand_web.services import DownloadNotPresent
+        job = self.clients.sab_id
+        row = {'nzo_id':job, 'status':'Completed', 'storage':'/downloads/example'}
+        for mode in ('queue', 'history'):
+            for slots, count in (([],1), ([row],'0'), ([row],True), ([],None), ([], '9'*5000)):
+                with self.subTest(mode=mode, size=len(slots)), patch.object(
+                        self.service,'sab',return_value={mode:{'slots':slots,'noofslots':count}}):
+                    with self.assertRaises(ServiceError) as error:
+                        self.service.sab_job(mode,job)
+                    self.assertNotIsInstance(error.exception, DownloadNotPresent)
+            for count in (1,'1'):
+                with patch.object(self.service,'sab',return_value={mode:{'slots':[row],'noofslots':count}}):
+                    self.assertEqual(self.service.sab_job(mode, job), row)
+
     def test_sab_failed_reads_cannot_report_absence_or_publish_files(self):
         from storiesonhand_web.services import DownloadNotPresent
         for mode in ('queue','history'):

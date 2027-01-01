@@ -52,6 +52,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.94 bulk move tests cover identical replacements after interruption, source identity changes and a second interruption before catalog commit.
 
+Isolated client recovery checks used a preexisting fictional file with qBittorrent 5.2.4 and a paused fictional submission with SABnzbd 5.2.0. Recovery found the same submission after restart. Filtered SABnzbd counts matched the returned rows. Regression tests reject inconsistent counts in queue and history. Live downloads were excluded.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current
