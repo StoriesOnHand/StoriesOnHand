@@ -456,3 +456,5 @@ In Pro, hover over a poster or row, or use Tab to reach the trash button. On a t
 ### Upgrade checks
 
 Before publication, Linux builds check an upgrade from 0.9.105, restart the prepared copy and reopen the original store with the previous image. These checks use fictional data. Keep your original image, configuration and database together for rollback. See the [upgrade guide](https://github.com/StoriesOnHand/StoriesOnHand/blob/main/docs/PYTHON_UPGRADE.md).
+
+The upgrade check also verifies a separate media volume with a seeding hard link and English subtitle files. Keep the same container paths for your library and downloads when switching images. After restarting, confirm an existing title still appears in My Library before enabling automation.

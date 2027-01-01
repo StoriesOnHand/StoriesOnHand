@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.107",
+      "title": "Verify mounted libraries during upgrades",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Release checks now keep the fictional library on a separate volume across upgrade, restart and rollback.",
+        "Both builds check the saved library match, seeding hard link and full and forced subtitle files."
+      ]
+    },
+    {
       "version": "0.9.106",
       "title": "Check upgrades before publishing",
       "date": "2027-01-01",
