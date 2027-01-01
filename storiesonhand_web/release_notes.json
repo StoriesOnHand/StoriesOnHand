@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.125",
+      "title": "More reliable dialogue subtitle searches",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "A forced or commentary label no longer satisfies a full dialogue search when the media file omits its track flags.",
+        "Track inspection recognizes SDH labels and shows when a partial track may need a companion subtitle."
+      ]
+    },
+    {
       "version": "0.9.124",
       "title": "Reliable upgrade checks and clearer retry reasons",
       "date": "2027-01-01",

@@ -291,6 +291,50 @@ class SubtitleWorkTests(unittest.TestCase):
         self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM subtitle_job WHERE state='available'").fetchone()[0],2)
 
+    def test_label_only_partial_tracks_leave_full_dialogue_searchable(self):
+        from storiesonhand_web.embedded_subtitles import track_choices
+        rows = [
+            dict(index=i,codec_type='subtitle',codec_name='subrip',
+                 tags={'language':code,'title':title},disposition={})
+            for i,(code,title) in enumerate([
+                ('eng','English (Forced)'),('eng','Signs & Songs'),
+                ('eng','Director Commentary'),('und','English [SDH]'),
+                ('fra','English'),('und','English / French')])]
+        payload=json.dumps(dict(streams=rows)).encode()
+        def probe(command, **kwargs):
+            kwargs['stdout'].write(payload)
+            return subprocess.CompletedProcess(command,0)
+        with self.path.open('rb') as video, patch('subprocess.run', side_effect=probe):
+            tracks=self.work.embedded(video,self.path)
+        self.assertEqual(len(tracks),5)
+        self.assertEqual([v['forced'] for v in tracks[:2]],[True,True])
+        self.assertTrue(tracks[2]['hearingImpaired'])
+        self.assertEqual([v['language'] for v in tracks[2:]],['en','fr',None])
+        with patch('storiesonhand_web.embedded_subtitles.run_media',return_value=payload):
+            choices=track_choices(None)
+        self.assertTrue(choices[1]['forced'])
+        self.assertTrue(choices[2]['commentary'])
+        self.assertEqual(choices[3]['language'],'en')
+        self.assertTrue(choices[3]['hearingImpaired'])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg fixture required')
+    def test_forced_title_without_flag_does_not_suppress_full_search(self):
+        caption=self.root/'forced-only.srt'
+        caption.write_bytes(SRT)
+        output=self.root/'forced-only.mkv'
+        subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=black:s=160x90:r=1:d=3',
+                        '-i',str(caption),'-map','0:v','-map','1:s','-c:v','mpeg4','-c:s','srt',
+                        '-metadata:s:s:0','language=eng','-metadata:s:s:0','title=English (Forced)',
+                        '-disposition:s:0','0',str(output)],check=True,timeout=20)
+        self.path.write_bytes(output.read_bytes())
+        self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='any'))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],2)
+        with patch.object(self.work.providers,'search',return_value=([],False)) as search:
+            for job in self.db.execute("SELECT * FROM subtitle_job WHERE state='queued'").fetchall():
+                self.work.process(self.db,job)
+            search.assert_called_once()
+            self.assertFalse(search.call_args.kwargs['forced'])
+
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg fixture required')
     def test_real_embedded_tracks_share_probe_and_ignore_commentary(self):
         caption=self.root/'fixture.srt'

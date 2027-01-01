@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 
+from storiesonhand_core.languages import caption_traits
 from .services import ServiceError
 from .subtitle_languages import subtitle_language
 from .subtitle_providers import MAX_FILE, SubtitleProviderError, clean_srt
@@ -29,15 +30,12 @@ def run_media(command,video,limit,timeout):
 
 def track_choices(video):
     command=['ffprobe','-v','error',*INPUT,'-select_streams','s','-show_entries',
-             'stream=index,codec_name:stream_tags=language:stream_disposition=forced,hearing_impaired,comment','-of','json','fd:']
+             'stream=index,codec_name:stream_tags=language,title:stream_disposition=forced,hearing_impaired,comment','-of','json','fd:']
     try:
         raw=json.loads(run_media(command,video,192000,12))
         rows=raw.get('streams',[])
         if not isinstance(rows,list) or len(rows)>100:raise ValueError()
-        return [{'index':row['index'],'codec':row['codec_name'],'language':subtitle_language(row.get('tags',{}).get('language')),
-                 'forced':row.get('disposition',{}).get('forced')==1,
-                 'commentary':row.get('disposition',{}).get('comment')==1,
-                 'hearingImpaired':row.get('disposition',{}).get('hearing_impaired')==1,
+        return [{'index':row['index'],'codec':row['codec_name'],**caption_traits(row,subtitle_language),
                  'exportable':row['codec_name'] in TEXT}
                 for row in rows if type(row.get('index')) is int and 0<=row['index']<1024 and isinstance(row.get('codec_name'),str)]
     except (ValueError,TypeError,AttributeError):

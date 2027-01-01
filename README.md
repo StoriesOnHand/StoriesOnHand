@@ -262,6 +262,8 @@ Full and forced tracks have separate jobs. SubDL can supply a full track but can
 
 **Requests** · Upgrade checks read saved profiles without reseeding defaults. Retry messages distinguish language mismatches from failed validation.
 
+**Subtitle checks** · Import, inspection and provider searches use the same embedded caption labels. Commentary and forced tracks leave the full dialogue search open.
+
 **Search queue** · Eligible requests take turns, even while a large series has episodes left to search. System diagnostics separates detached history from pending searches.
 
 **Quality profiles** · In Pro, open Settings → Quality → Updates to refresh TRaSH Guides manually or on a schedule. Review preset changes before applying them.
