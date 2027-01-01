@@ -23,8 +23,8 @@ class LinuxMediaChecks(unittest.TestCase):
         from storiesonhand_web.season_packs import SeasonPacks
         from storiesonhand_web.services import InvalidDownload
 
-        for kind in ('tv', 'anime'):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory, \
+        for kind, specials in (('tv', False), ('anime', False), ('tv', True)):
+            with self.subTest(kind=kind, specials=specials), tempfile.TemporaryDirectory() as directory, \
                     closing(sqlite3.connect(Path(directory)/'gather.sqlite3')) as db:
                 root = Path(directory)
                 folder = root/'downloads'/'pack'
@@ -39,12 +39,17 @@ class LinuxMediaChecks(unittest.TestCase):
                             providerId='1', ref='tmdb:tv:1', destination='Series')
                 cid = lib.catalog(kind=kind, provider='tmdb', provider_id='1', title=item['title'], metadata=item)
                 request = lib.request(actor, cid)
+                if specials:
+                    from storiesonhand_core.seasons import SeasonRequests
+                    SeasonRequests(db).merge(request,dict(mode='all',includeSpecials=True))
                 manifest = []
                 expected = {}
                 for i in range(4):
-                    s, n = i//2+1, i%2+1
+                    s, n = i//2+(0 if specials else 1), i%2+1
                     row = dict(season=s, episode=n, runtime=24)
-                    if kind == 'anime':
+                    if specials:
+                        name = f'Fictional.Show.S{s:02}E{n:02}.mkv'
+                    elif kind == 'anime':
                         row.update(absolute=13+i, absoluteVerified=True)
                         name = f'{13+i:03}.mkv'
                     else:
@@ -57,10 +62,13 @@ class LinuxMediaChecks(unittest.TestCase):
                                     '-shortest', '-c:v', 'mpeg4', '-c:a', 'aac', '-metadata', f'title={name}',
                                     str(source)], check=True, timeout=30)
                     expected[source] = target/'Fictional Show (2026)'/f'Season {s:02}'/f'Fictional Show (2026) - S{s:02}E{n:02}.mkv'
-                parent = jobs.enqueue(request, cid, dict(key='season-pack:1-2', season=1, _pack=manifest,
-                                                        _packSeasons=[1,2], _anime=kind=='anime'))
+                parent = jobs.enqueue(request, cid, dict(key='season-pack:0-1' if specials else 'season-pack:1-2',
+                                                        season=manifest[0]['season'], _pack=manifest,
+                                                        _packSeasons=[0,1] if specials else [1,2], _anime=kind=='anime'))
                 jobs.update(parent, state='importing')
                 label = 'Episodes.13-16' if kind=='anime' else 'S04E03-E04 + S05E03-E04'
+                if specials:
+                    label = 'S00E01-E02 + S01E01-E02'
                 jobs.releases(parent, [dict(provider='fixture', guid='fixture-pack', protocol='usenet',
                                             title=f'Fictional.Show.{label}.720p.WEB-DL', size=2**30)])
                 rid = db.execute('SELECT id FROM acquisition_release WHERE job_id=?',(parent,)).fetchone()[0]
@@ -72,7 +80,13 @@ class LinuxMediaChecks(unittest.TestCase):
                     library_root=str(root/'library'), library_write_roots=[str(target)], minimum_free_gb=0)), None)
                 job = db.execute('SELECT * FROM acquisition_job WHERE id=?',(parent,)).fetchone()
                 packs = SeasonPacks(engine)
-                if kind=='anime':
+                if specials:
+                    wrong = (folder/'Fictional.Show.S00E01.mkv').rename(folder/'Fictional.Show.S01E03.mkv')
+                    with self.assertRaises(InvalidDownload):
+                        packs.import_pack(db, job, '/data/downloads/pack', item)
+                    self.assertFalse(list(target.rglob('*.mkv')))
+                    wrong.rename(folder/'Fictional.Show.S00E01.mkv')
+                elif kind=='anime':
                     wrong = (folder/'016.mkv').rename(folder/'S02E02 [Episode 013].mkv')
                     with self.assertRaises(InvalidDownload):
                         packs.import_pack(db, job, '/data/downloads/pack', item)

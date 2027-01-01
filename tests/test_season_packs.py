@@ -12,6 +12,25 @@ from storiesonhand_web.services import InvalidDownload
 class SeasonPackTests(unittest.TestCase):
     def setUp(self):
         self.unit={'key':'season-pack:1','season':1,'_pack':[{'season':1,'episode':1,'runtime':24},{'season':1,'episode':2,'runtime':24}],'runtime':48}
+    def test_requested_specials_require_exact_episode_scope(self):
+        from storiesonhand_core.seasons import includes_unit
+        from storiesonhand_core.season_packs import search_range
+        unit=dict(self.unit, season=0, _pack=[dict(season=0,episode=1)]+self.unit['_pack'])
+        self.assertFalse(includes_unit(None,unit))
+        self.assertTrue(includes_unit(dict(mode='all',includeSpecials=True),unit))
+        self.assertFalse(includes_unit(dict(mode='all',includeSpecials=True,excludedEpisodes={'0':[1]}),unit))
+        query=search_range(unit)
+        self.assertEqual(query,' S00E01 + S01E01-E02')
+        self.assertTrue(pack_identity('Fixture'+query,unit))
+        for label in ('S00-S01','S01 + Specials','S01E01-E02','S00E01-E02 + S01E01-E02'):
+            self.assertFalse(pack_identity('Fixture '+label,unit))
+        files=[Path('S00E01.mkv'),Path('S01E01-E02.mkv')]
+        self.assertEqual(set(reconcile(files,unit)),{(0,1),(1,1),(1,2)})
+        for bad in ('Episode 01','S00E02','S00E01 S01E01','S00E01 Episode 02'):
+            with self.assertRaises(ValueError):reconcile([Path(bad+'.mkv'),files[1]],unit)
+        mapped=dict(unit,_pack=[dict(season=0,episode=1,scene=dict(season=1,episode=1))]+self.unit['_pack'])
+        with self.assertRaises(ValueError):reconcile(files,mapped)
+
     def test_regular_packs_exclude_extra_specials_and_contradictory_tv_labels(self):
         unit = dict(self.unit, _pack=self.unit['_pack']+[dict(season=2,episode=n) for n in (1,2)])
         for label in ('S01-S02 + Specials','S01-S02.including.specials','S01-S02_plus_specials_720p','S01E01-E02 + S02E01-E02 & Specials',

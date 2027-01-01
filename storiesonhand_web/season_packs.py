@@ -58,7 +58,7 @@ class SeasonPacks:
     def __init__(self,engine):self.engine=engine
 
     def enqueue(self,db,subscriptions,item,season,episodes,manual,*,parent=None):
-        if manual or season<1 or not 2<=len(episodes)<=300:return
+        if manual or season<0 or not 2<=len(episodes)<=300:return
         if not policy(self.engine.with_profile(db,item).get('_quality',{}))['seasonPacks']:return
         seasons=sorted({e.get('season',season) for e in episodes});label='-'.join(map(str,seasons))
         unit={'key':'season-pack:'+label,'name':'Season '+label+' pack','season':season,'_packSeasons':seasons,'_pack':episodes,'_anime':item.get('kind')=='anime',

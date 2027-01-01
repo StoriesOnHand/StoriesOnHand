@@ -267,6 +267,21 @@ class SeasonScopeTests(unittest.TestCase):
         self.engine.catalog=Catalog();self.engine.process(self.db,self.job(parent))
         self.assertEqual({r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key<>'title'")},{'s02e02','s02e04'})
 
+    def test_explicit_specials_keep_regular_pack_fallback(self):
+        self.select(self.a,[0,1,2])
+        parent=self.jobs.enqueue(self.a,self.catalog)
+        class Catalog:
+            def tmdb(_,path):
+                if path=='tv/12':
+                    return dict(status='Ended',seasons=[dict(season_number=s,episode_count=2,air_date='2024-01-01') for s in range(3)])
+                return dict(episodes=[dict(episode_number=n,name='Fixture',air_date='2024-01-01') for n in (1,2)])
+        self.engine.catalog=Catalog()
+        with patch.object(self.engine,'with_profile',return_value=dict(self.item,catalogId=self.catalog,_quality={'videoPolicy':{'seasonPacks':True}})):
+            for _ in range(3):
+                self.engine.process(self.db,self.job(parent))
+        keys={r[0] for r in self.db.execute("SELECT unit_key FROM acquisition_job WHERE unit_key LIKE 'season-pack:%'")}
+        self.assertEqual(keys,{'season-pack:0','season-pack:1','season-pack:2','season-pack:0-1-2','season-pack:1-2'})
+
     def test_selected_season_expands_only_its_aired_episodes_and_keeps_specials_out(self):
         self.select(self.a,[2]);parent=self.jobs.enqueue(self.a,self.catalog)
         class Catalog:

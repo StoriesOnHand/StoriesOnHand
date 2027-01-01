@@ -790,7 +790,10 @@ class Engine:
                     # A returning show can have fully aired earlier seasons. Both
                     # series counts and this season's exact episode list must agree.
                     expected=unit.get('seasonCounts',{}).get(str(season_number))
-                    if (season_number>0 and type(expected) is int and expected>1 and len(pack_episodes)==expected
+                    from storiesonhand_core.seasons import whole_season
+                    selected_specials=season_number==0 and whole_season(unit.get('_tvScope'),0)
+                    if ((season_number>0 or selected_specials) and type(expected) is int
+                            and expected>=(1 if selected_specials else 2) and len(pack_episodes)==expected
                             and {e['episode'] for e in pack_episodes}==set(range(1,expected+1))
                             and len(details.get('episodes',[]))==expected):
                         from .season_packs import SeasonPacks
@@ -799,8 +802,13 @@ class Engine:
                 unit['seasons']=remaining[1:]
                 if not unit['seasons'] and len(unit.get('packSeasons',{}))>1:
                     from .season_packs import SeasonPacks
-                    complete=[e for season in sorted(unit['packSeasons'],key=int) for e in unit['packSeasons'][season]]
-                    if len(complete)<=300:SeasonPacks(self).enqueue(db,subscriptions,item,min(e['season'] for e in complete),complete,unit.get('manual',False),parent=job)
+                    # Keep the regular-only fallback when specials are selected.
+                    keys=sorted(unit['packSeasons'],key=int)
+                    groups=[keys]
+                    if '0' in keys and len(keys)>2:groups.append(keys[1:])
+                    for group in groups:
+                        complete=[e for season in group for e in unit['packSeasons'][season]]
+                        if len(complete)<=300:SeasonPacks(self).enqueue(db,subscriptions,item,min(e['season'] for e in complete),complete,unit.get('manual',False),parent=job)
                 unit['expanded']=unit.get('expanded',0)+count
                 with db:db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps(unit),job['id']))
                 jobs.update(job['id'],state='queued' if unit['seasons'] else 'monitoring' if unit.get('ongoing') else 'expanded' if remaining else 'waiting',message='Checking the next season' if unit['seasons'] else 'Aired episodes scheduled; new episodes are checked every six hours.' if unit.get('ongoing') else 'Aired episodes scheduled' if remaining else 'No aired episodes yet')

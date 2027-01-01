@@ -10,7 +10,7 @@ def episodes(unit):
     for row in rows:
         if not isinstance(row,dict):raise ValueError('Invalid episode manifest.')
         season=row.get('season',unit.get('season'));number=row.get('episode')
-        if type(season) is not int or not 1<=season<=1000 or type(number) is not int or not 1<=number<=10000 or (season,number) in seen:raise ValueError('Invalid or duplicate episode identity.')
+        if type(season) is not int or not 0<=season<=1000 or type(number) is not int or not 1<=number<=10000 or (season,number) in seen:raise ValueError('Invalid or duplicate episode identity.')
         seen.add((season,number));result.append(dict(row,season=season))
         if row.get('absolute') is not None:
             value=row['absolute']
@@ -72,7 +72,7 @@ def explicit_season_ranges(title):
             number=int(n or y)
             if number<1:return ()
             span=(int(s or x),number,number)
-        if not span or span[0]<1 or (i and span[0]<=spans[-1][0]):return ()
+        if not span or span[0]<0 or (i and span[0]<=spans[-1][0]):return ()
         spans.append(span)
     if sum(last-first+1 for _,first,last in spans)>300:return ()
     # Apply single-range checks to all other text, including contradictory tags.
@@ -94,14 +94,14 @@ def search_range(unit):
     """Prefer an explicit mapped range when a season label is insufficient."""
     try:rows=episodes(unit)
     except ValueError:return ''
-    if not any(row.get('scene') or row.get('_numberingScheme')=='alternate' for row in rows):return ''
+    if not any(row['season']==0 or row.get('scene') or row.get('_numberingScheme')=='alternate' for row in rows):return ''
     pairs=release_pairs(rows)
     if len(pairs)!=len(rows):return ''
     groups={}
     for season,episode in sorted(pairs):
         groups.setdefault(season,[]).append(episode)
     if 2<=len(groups)<=5:
-        if any(not 1<=s<=999 or not 1<=nums[0]<=nums[-1]<=9999 or nums[-1]-nums[0]+1!=len(nums) for s,nums in groups.items()):
+        if any(not 0<=s<=999 or not 1<=nums[0]<=nums[-1]<=9999 or nums[-1]-nums[0]+1!=len(nums) for s,nums in groups.items()):
             return ''
         return ' '+' + '.join(
             f'S{s:02}E{nums[0]:02}' + (f'-E{nums[-1]:02}' if len(nums)>1 else '')
@@ -119,6 +119,7 @@ def absolute_bounds(unit):
         rows = episodes(unit)
     except ValueError:
         return None
+    if any(row['season']==0 for row in rows):return None
     if any(row.get('absoluteVerified') is not True or type(row.get('absolute')) is not int for row in rows):
         return None
     numbers = sorted(row['absolute'] for row in rows)
@@ -172,6 +173,8 @@ def pack_identity(title,unit):
     span=combined(title)
     if span:
         return len(mapped_range(span,release_pairs(rows)))==len(rows)
+    # Specials require exact episode evidence, even when a season is complete.
+    if any(row['season']==0 for row in rows):return False
     # A season label gives no end point in alternate numbering. The requested
     # canonical scope can cover only part of the named release season.
     alternate=any(e.get('scene') or e.get('_numberingScheme')=='alternate' for e in rows)
@@ -198,6 +201,8 @@ def reconcile(files,unit):
     from .episode_identity import combined,evidence,matches
     multiple_seasons=len({row['season'] for row in rows})>1
     by_pair=release_pairs(rows)
+    if any(row['season']==0 for row in rows) and len(by_pair)!=len(rows):
+        raise ValueError('Specials need unique season and episode mappings.')
     for file in files:
         if _ADDED_SPECIALS.search(file.stem):
             raise ValueError('Regular season packs cannot include added specials.')
@@ -215,6 +220,8 @@ def reconcile(files,unit):
                 raise ValueError('A combined file must map to consecutive episodes in one library season, in order.')
         else:
             info=evidence(file.stem)
+            if not info['pairs'] and any(row['season']==0 for row in rows):
+                raise ValueError('Files in a specials pack must specify season and episode.')
             if info['pairs']:
                 matching=by_pair.get(next(iter(info['pairs'])),[]) if len(info['pairs'])==1 and not info['multi'] else []
             else:
