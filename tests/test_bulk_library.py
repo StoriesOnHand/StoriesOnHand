@@ -444,6 +444,27 @@ class PagedMoveTests(unittest.TestCase):
         self.assertTrue(dest.samefile(temp))
         self.assertEqual(source.read_bytes(),dest.read_bytes())
 
+    def test_restart_retries_only_verified_recovery_cleanup(self):
+        from unittest.mock import patch
+        key, (source, dest, temp) = self.interrupted_move()
+        source.unlink()
+        with patch.object(self.moves, '_clear_temps'):
+            self.moves.recover(self.db)
+        self.assertTrue(dest.samefile(temp))
+        BulkMoves(self.setup, self.engine).recover(self.db)
+        self.assertFalse(temp.exists())
+        self.assertEqual(dest.read_bytes(), b'fictional bytes')
+
+    def test_review_retains_staging_even_after_source_unlink_was_logged(self):
+        key, (source, dest, temp) = self.interrupted_move()
+        self.moves._unlink_sources(self.db, self.moves._require_executing(self.db, key))
+        source.write_bytes(b'replacement')
+        for _ in range(2):
+            self.moves.recover(self.db)
+            self.assertTrue(dest.samefile(temp))
+            self.assertEqual(source.read_bytes(), b'replacement')
+            self.assertIn('Files needing review: 1', self.moves._plan(self.db, key)['message'])
+
     def test_second_interruption_keeps_publication_proof_until_commit(self):
         key, (source, dest, temp) = self.interrupted_move()
         source.unlink()

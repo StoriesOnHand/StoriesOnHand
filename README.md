@@ -138,7 +138,7 @@ Automatic subtitle downloads can switch to another exact provider match after an
 
 Automatic subtitle upgrades check for an existing verified alternate before contacting providers.
 
-Interrupted folder moves leave unexpected replacements in place for review.
+Interrupted folder moves leave unexpected replacements in place for review. After a second restart, cleanup resumes for verified moves only.
 
 SABnzbd recovery checks queue and history counts before deciding whether a job is missing or ready to import.
 
