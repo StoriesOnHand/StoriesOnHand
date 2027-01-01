@@ -138,6 +138,8 @@ An isolated SABnzbd 5.2.0 process restarted with a paused fictional NZB, no serv
 
 ## Subtitle track recovery
 
+Verified automatic upgrades retain the original and store the new match score. Queue tests check that only completed comparisons are shown and file digests stay private.
+
 The fictional SRT workflow in `tests/test_subtitles.py` writes full English SDH and forced English files beside the same temporary video. It restarts the worker between tracks, rejects a different language, preserves a skipped provider match across rescans, restores that match through the subtitle action and checks that neither file is downloaded again. The separate route suite exercises admin authorization and CSRF. Live provider acceptance remains open.
 
 The FFmpeg fixture in `test_real_embedded_tracks_share_probe_and_ignore_commentary` creates a silent local Matroska clip with English commentary, English forced, English hearing-impaired and French dialogue tracks. Each pair of English requests runs one ffprobe. A manual rescan probes again. A fresh worker honors the changed hearing preference and preserves the file. Provider calls are mocked.

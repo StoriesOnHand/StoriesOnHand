@@ -142,6 +142,8 @@ Language scoring prioritizes provider track lists and checks audio separately fr
 
 Automatic subtitle downloads can switch to another exact provider match after an outage.
 
+The subtitle queue compares the original and verified file match scores after a new automatic upgrade. Both files stay available.
+
 Automatic subtitle upgrades check for an existing verified alternate before contacting providers.
 
 Interrupted folder moves leave unexpected replacements in place for review. After a second restart, cleanup resumes for verified moves only.

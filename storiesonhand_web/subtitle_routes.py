@@ -403,10 +403,16 @@ def register(app,engine,db,account,admin,catalog_item):
             from .subtitle_providers import match_evidence
             identity=json.loads(row['identity'])
             choice=json.loads(row['policy'])
+            comparison=None
+            if choice.get('automaticUpgrade') and row['state']=='available' and identity.get('verifiedMatchScore')==100:
+                baseline=identity.get('subtitleBaseline')
+                score=baseline.get('matchScore') if isinstance(baseline,dict) else None
+                if type(score) is int and 0<=score<100:
+                    comparison=dict(original=score,verified=100)
             preview=db().execute('SELECT before_sample,after_sample,expires FROM subtitle_preview WHERE job_id=? AND identity=? AND signature=?',(row['id'],row['identity'],row['signature'])).fetchone() if row['state']=='preview' and row['actor_id']==account().id else None
             return {'id':row['id'],'catalogId':row['catalog_id'],'title':row['title'],'file':Path(row['media']).name,'state':row['state'],'message':row['message'],
                 'language':choice['language'],'forced':choice['forced'],'upgrade':choice.get('upgrade',False),'updated':row['updated'],'attempts':row['attempts'],'excludedCount':row['excluded'],
-                'history':timeline[row['id']] or [dict(state=row['state'],changed=row['updated'])],
+                'upgradeScores':comparison,'history':timeline[row['id']] or [dict(state=row['state'],changed=row['updated'])],
                 'skippedProviders':list(skipped_groups(row)) if row['excluded'] else [],
                 'timingPreview':{'before':json.loads(preview[0]),'after':json.loads(preview[1]),'expired':preview[2]<time.time()} if preview else None,
                 'candidates':[{key:c[key] for key in ('id','provider','release','language','hearingImpaired','forced','exact','hashMatch')} | match_evidence(c,identity) for c in json.loads(row['candidates'])]}

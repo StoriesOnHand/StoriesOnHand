@@ -525,6 +525,7 @@ class Subtitles:
                             ('The verified release is identical to the existing subtitle.',time.time(),row['id'],row['identity']))
                         return
                     target=self.verified_target(path,policy,baseline)
+                    media["verifiedMatchScore"]=match_evidence(candidate,media)["matchScore"]
                 else:
                     target=target.with_name(target.stem+'.alternate-'+digest[:12]+target.suffix)
             with video_parent(guard.root,row['media']) as (parent,name):

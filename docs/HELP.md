@@ -70,6 +70,8 @@ Opt-in upgrades keep the original file and use a separate .verified.srt name. If
 
 ## When a subtitle download fails
 
+In **Subtitle queue**, filter by **available** to compare saved upgrades. A release name match scores 80/100 and a verified video hash scores 100/100. These scores measure file matching only. Check translation and timing during playback. Earlier saves without recorded scores have no comparison.
+
 For missing subtitles, the app tries one exact match per provider, up to three providers. It keeps your language, forced track and hearing preferences. Manual choices, timing previews and upgrades stay on the selected file. If every attempt fails, the longest provider retry delay applies.
 
 ## Audio and subtitle evidence
