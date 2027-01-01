@@ -9,7 +9,7 @@ export function RequestActivity({req,stale}:{req:HouseholdRequest;stale?:boolean
         <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true"/>
         Searching indexers now{req.searchingCount>1?' · '+req.searchingCount+' jobs':''}
       </div>}
-      {!!req.queuedCount && <div className="text-xs text-on-surface-variant">{req.queuedCount} queued · waiting for the worker</div>}
+      {!!req.queuedCount && <div className="text-xs text-on-surface-variant">{req.queuedCount} queued · requests take turns</div>}
     </>}
     {req.transfers.map(tr => (
       <div key={tr.id} className="max-w-lg pt-1">

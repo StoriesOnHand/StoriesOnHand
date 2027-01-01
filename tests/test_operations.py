@@ -76,6 +76,26 @@ class OperationsTests(unittest.TestCase):
         with self.db:self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(job,))
         self.assertEqual(self.owner.get(url,base_url=BASE).json['items'],[])
 
+    def test_video_queue_rotates_across_requests_before_draining_series(self):
+        engine = self.app.extensions['engine']
+        engine.config['_video_only'] = True
+        Jobs(self.db).set_enabled(True)
+        first = self.job('tv', 's01e01', 'queued')
+        second = self.job('tv', 's01e02', 'queued')
+        for n in range(3, 175):
+            self.job('tv', f's01e{n:02}', 'queued')
+        with patch.object(engine, 'process') as process:
+            engine.tick()
+            self.assertEqual(process.call_args.args[1]['id'], first)
+            with self.db:
+                self.db.execute("UPDATE acquisition_job SET state='manual' WHERE id=?", (first,))
+            movie = self.job('movie', 'title', 'queued')
+            engine.tick()
+            self.assertEqual(process.call_args.args[1]['id'], movie)
+            # Even a job that remains queued must give the series its next turn.
+            engine.tick()
+            self.assertEqual(process.call_args.args[1]['id'], second)
+
     def test_manual_series_preparation_does_not_wait_for_download_slots(self):
         engine=self.app.extensions['engine']
         Jobs(self.db).set_enabled(True)

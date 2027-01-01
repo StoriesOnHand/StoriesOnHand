@@ -432,7 +432,16 @@ class Engine:
                     held=tuple(sorted(self.video_held_catalogs(db)));placeholders=','.join('?' for _ in held) or '-1'
                     # A manual TV parent only discovers episodes. It never
                     # submits media, so busy download slots need not delay it.
-                    pending=db.execute("""SELECT j.* FROM acquisition_job j WHERE j.detached=0 AND j.state IN ('queued','retrying')
+                    # Rotate eligible video requests before sorting their individual units.
+                    # Keep the cursor across ticks and restarts under the worker lease.
+                    video_queue = self.config.get('_video_only')
+                    cursor = db.execute("SELECT value FROM engine_setting WHERE key='video-last-request'").fetchone() if video_queue else None
+                    previous = int(cursor[0]) if cursor and str(cursor[0]).isdigit() else 0
+                    pending=db.execute("""WITH active_requests AS (
+                        SELECT request_id, count(*) AS slots FROM acquisition_job
+                        WHERE detached=0 AND state IN ('downloading','importing','submitting') GROUP BY request_id
+                    )
+                    SELECT j.* FROM acquisition_job j LEFT JOIN active_requests a ON a.request_id=j.request_id WHERE j.detached=0 AND j.state IN ('queued','retrying')
                         AND (?<2 OR (j.unit_key='title' AND json_extract(j.unit,'$.manual')=1
                             AND j.catalog_id IN (SELECT id FROM catalog WHERE kind IN ('tv','anime'))))
                         AND NOT EXISTS(SELECT 1 FROM release_selection s WHERE s.job_id=j.id)
@@ -444,13 +453,20 @@ class Engine:
                                 AND json_extract(e.value,'$.episode')=json_extract(j.unit,'$.episode'))
                             AND (p.state IN ('queued','retrying','searching','submitting','uncertain','downloading','importing')
                                 OR (p.state='manual' AND json_extract(p.unit,'$._submissionReviewHold')=1))))
-                        ORDER BY CASE WHEN j.unit_key='title' AND json_extract(j.unit,'$.manual')=1 THEN -2
+                        ORDER BY CASE WHEN j.unit_key='title' AND json_extract(j.unit,'$.manual')=1 THEN 0 ELSE 1 END,
+                        CASE WHEN ? THEN coalesce(a.slots,0) END,
+                        CASE WHEN ? THEN j.request_id<=? END,
+                        CASE WHEN ? THEN j.request_id END,
+                        CASE WHEN j.unit_key='title' AND json_extract(j.unit,'$.manual')=1 THEN -2
                         WHEN j.unit_key='title' AND json_array_length(j.unit,'$.seasons')>0 THEN -1 WHEN j.unit_key LIKE 'season-pack:%' THEN 0 ELSE 1 END,
                         CASE WHEN j.unit_key LIKE 'season-pack:%' THEN json_array_length(j.unit,'$._pack') ELSE 0 END DESC,
-                        (SELECT count(*) FROM acquisition_job other WHERE other.request_id=j.request_id AND other.detached=0
-                        AND other.state IN ('downloading','importing','submitting')),j.id LIMIT 20""",(count,*held)).fetchall()
+                        coalesce(a.slots,0),j.id LIMIT 20""",(count,*held,video_queue,video_queue,previous,video_queue)).fetchall()
                     job=next((candidate for candidate in pending if not self.video_operation_busy(db,candidate['catalog_id'])),None)
                     if job:
+                        if video_queue:
+                            with db:
+                                db.execute("INSERT OR REPLACE INTO engine_setting(key,value) VALUES('video-last-request',?)",
+                                           (str(job['request_id']),))
                         self.process(db,job)
                         self._processed_queue = True
                 finally:
