@@ -112,6 +112,55 @@ class LinuxMediaChecks(unittest.TestCase):
                 for src, dest in expected.items():
                     self.assertEqual(src.read_bytes(), dest.read_bytes())
 
+    def test_process_exit_after_recovery_commit_on_second_volume(self):
+        import json
+        from test_bulk_library import PagedMoveTests, BulkMoves
+
+        if not os.access('/dev/shm', os.W_OK):
+            self.skipTest('Needs writable shared memory')
+        fixture = PagedMoveTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        with tempfile.TemporaryDirectory(dir='/dev/shm') as other:
+            dest = Path(other)
+            if fixture.source.stat().st_dev == dest.stat().st_dev:
+                self.skipTest('Needs two distinct filesystems')
+            fixture.config['engine'].update(
+                library_root='/', import_mode='shared-library',
+                library_write_roots=[str(fixture.source), str(dest)])
+            fixture.destination_id = fixture._folder('Second volume', dest)
+            download = fixture.downloads / 'fictional.mkv'
+            download.write_bytes(b'fictional video')
+            os.link(download, fixture.source / download.name)
+            db, moves = fixture.db, fixture.moves
+            key = fixture.preview()['planId']
+            moves.claim(db, fixture.actor, key, 'Movies')
+            plan = moves._require_executing(db, key)
+            moves._copy_all(db, plan)
+            moves._unlink_sources(db, plan)
+            _, target, staging = moves._locations(plan, moves._file_rows(db, key)[0])
+            # Stop a separate worker after its remap commits, before staging cleanup.
+            worker = '''
+import json, os, sys
+from storiesonhand_web.bulk_library import BulkMoves
+from storiesonhand_web.library_setup import LibrarySetup
+moves = BulkMoves(LibrarySetup(json.load(sys.stdin)))
+moves._clear_temps = lambda db, plan: os._exit(73)
+moves.recover(moves.connect())
+'''
+            child = subprocess.run([sys.executable, '-B', '-c', worker],
+                                   input=json.dumps(fixture.config), text=True, timeout=30)
+            self.assertEqual(child.returncode, 73)
+            self.assertEqual(moves._plan(db, key)['state'], 'recovered')
+            self.assertTrue(target.samefile(staging))
+            for _ in range(2):
+                BulkMoves(fixture.setup, fixture.engine).recover(db)
+                self.assertFalse(staging.exists())
+                self.assertEqual(target.read_bytes(), b'fictional video')
+                self.assertEqual(download.read_bytes(), b'fictional video')
+                self.assertEqual(moves._plan(db, key)['moved_files'], 1)
+                self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
     def test_move_recovers_before_retry_on_second_volume(self):
         from test_bulk_library import PagedMoveTests, BulkMoveQueue, BulkMoves
 

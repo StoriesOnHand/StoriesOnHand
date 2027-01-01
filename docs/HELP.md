@@ -56,7 +56,7 @@ If SABnzbd reports a different job count than it returns, Stories on Hand waits 
 
 ## Reviewing interrupted folder moves
 
-If recovery reports files needing review, compare both folders before retrying. A replacement with identical content can still be a different file. Keep any staging files until you have verified your copies. Preview the remaining move again.
+If recovery reports files needing review, compare both folders before retrying. A replacement with identical content can still be a different file. If the server restarts again after recording recovery, it retries cleanup for verified moves. It leaves staging files for unresolved entries in place. Keep these until you have verified your copies. Preview the remaining move again.
 
 ## Protecting existing subtitles
 

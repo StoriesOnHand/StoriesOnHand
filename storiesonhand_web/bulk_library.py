@@ -335,6 +335,9 @@ class BulkMoves:
         with self.exclusive() as held:
             if not held:
                 return
+            # A worker may exit after committing the remap but before cleanup.
+            for plan in db.execute("SELECT id FROM library_bulk_move WHERE state IN ('complete','recovered') AND moved_files>0").fetchall():
+                self._clear_temps(db, plan['id'])
             rows = db.execute("SELECT id FROM library_bulk_move WHERE state='executing'").fetchall()
             refresh = False
             for row in rows:
@@ -352,8 +355,6 @@ class BulkMoves:
                 refresh = refresh or bool(counts['mapping'])
             if refresh:
                 self._refresh_inventory()
-            for plan in db.execute("SELECT id FROM library_bulk_move WHERE state='complete'").fetchall():
-                self._clear_temps(db, plan['id'])
 
     def status(self, db, actor, plan_id):
         self.ensure(db)
@@ -649,14 +650,23 @@ class BulkMoves:
 
     def _clear_temps(self, db, plan_id):
         plan = self._plan(db, plan_id)
-        for row in self._file_rows(db, plan_id):
-            if row['file_state'] != 'done':continue
-            _source, dest, temp = self._locations(plan, row)
-            if self._published(temp, dest) and self._matches(dest, row):
-                try:
-                    temp.unlink()
-                except OSError:
+        # 'done' alone can describe an unlink followed by a refused rollback.
+        phase = 'rollback' if plan['state'] == 'recovered' else 'unlink'
+        rows = db.execute('''SELECT f.* FROM library_bulk_move_file f
+            JOIN library_bulk_move_journal j USING(plan_id,ordinal)
+            WHERE f.plan_id=? AND f.file_state='done' AND j.phase=? AND j.outcome='ok' ''',
+            (plan_id, phase))
+        for row in rows:
+            source, dest, temp = self._locations(plan, row)
+            try:
+                if not self._published(temp, dest) or os.path.lexists(source):
                     continue
+                if dest.parent.resolve(strict=True) != dest.parent.absolute():
+                    continue
+                if self._matches(dest, row) and self._published(temp, dest):
+                    temp.unlink()
+            except (OSError, RuntimeError):
+                continue
 
     def _locations(self, plan, row):
         relative = Path(row['relative_path'])
