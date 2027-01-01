@@ -248,7 +248,7 @@ def create_demo():
         rows=[dict(deepcopy(ITEMS[n]),id=n+1,state='available' if n==2 else 'waiting',message='Ready in the fictional library' if n==2 else 'Illustrative pending request',created_at='2026-01-15T16:00:00Z',canManage=True) for n in (0,2,12,35)]
         rows[2].update(state='partial',message='3 of 30 episodes in your library.')
         for row in rows:row.update(owner='Demo Visitor',variant='standard',mine=True)
-        rows[-1].update(state='downloading', message='Simulated episode downloads', total=2,
+        rows[-1].update(state='downloading', message='Simulated episode downloads', total=5, queuedCount=3,
                         transfers=[{'jobId':901,'client':'qBittorrent','label':'S01E01','percent':64,'secondsLeft':480},
                                    {'jobId':902,'client':'SABnzbd','label':'S01E02','percent':27,'secondsLeft':1140}])
         if request.path.endswith('/transfers'):

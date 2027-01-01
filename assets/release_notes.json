@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.122",
+      "title": "Fairer searches across requests",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Eligible requests take turns so large episode backlogs no longer monopolize ordinary searches.",
+        "Requests shows queued counts alongside active downloads. Release holds, download slots and retry intervals still apply."
+      ]
+    },
+    {
       "version": "0.9.121",
       "title": "Quality profiles and scheduled updates",
       "date": "2027-01-01",

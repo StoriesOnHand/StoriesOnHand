@@ -253,4 +253,6 @@ A child process exits after recovery commits but before staging cleanup. Two res
 track detection, including external sidecars. These checks do not measure live
 provider availability, player preferences or physical power loss.
 
+Queue rotation checks a new movie alongside 174 fictional episodes without submitting a download.
+
 Quality checks cover administrator access, stale reviews, scheduled refresh, disabled schedules and last-good catalog retention in test_guide_api.
