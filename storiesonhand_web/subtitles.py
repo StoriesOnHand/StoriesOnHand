@@ -19,6 +19,7 @@ from storiesonhand_core.content_policy import ContentPolicies
 from .subtitle_languages import subtitle_language,sidecar_codes
 from storiesonhand_core.library import Principal
 from .library_removal import LibraryRemoval, fingerprint, retired
+from storiesonhand_core.languages import caption_traits
 from .services import ServiceError
 from .subtitle_providers import SubtitleProviders, SubtitleProviderError, MAX_FILE, movie_hash, match_evidence
 from .video_library_actions import VideoLibraryActions
@@ -480,7 +481,7 @@ class Subtitles:
             try:
                 result=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi',
                     '-probesize','1000000','-analyzeduration','1000000',
-                    '-show_entries','stream=codec_type:stream_tags=language:stream_disposition=forced,hearing_impaired,comment,visual_impaired','-of','json',source],
+                    '-show_entries','stream=codec_type:stream_tags=language,title:stream_disposition=forced,hearing_impaired,comment,visual_impaired','-of','json',source],
                     stdout=output,stderr=subprocess.DEVNULL,timeout=15,**inherited)
                 output.seek(0);raw=output.read(200001)
                 if result.returncode or len(raw)>200000:raise ValueError()
@@ -490,6 +491,10 @@ class Subtitles:
                     kind=row.get('codec_type')
                     flags=row.get('disposition',{})
                     if kind not in ('audio','subtitle') or flags.get('comment'):continue
+                    if kind=='subtitle':
+                        track=caption_traits(row,subtitle_language)
+                        if not track.pop('commentary'):tracks.append(dict(kind=kind,**track))
+                        continue
                     if kind=='audio' and flags.get('visual_impaired'):continue
                     tracks.append(dict(kind=kind,language=subtitle_language(row.get('tags',{}).get('language')),
                                        forced=bool(flags.get('forced')),hearingImpaired=bool(flags.get('hearing_impaired'))))

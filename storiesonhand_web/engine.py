@@ -1908,7 +1908,7 @@ class Engine:
                 if not f.read(8).startswith(b'%PDF-'):raise InvalidDownload('Not a valid PDF.')
         else:
             r=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,mp3,flac,aac,ogg,wav',
-                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,color_transfer,bits_per_raw_sample,channels,channel_layout:stream_tags=language,title:stream_disposition=forced','-of','json',str(file)],capture_output=True,text=True,timeout=30,
+                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,color_transfer,bits_per_raw_sample,channels,channel_layout:stream_tags=language,title:stream_disposition=forced,comment','-of','json',str(file)],capture_output=True,text=True,timeout=30,
                 **({'pass_fds':inherit_fds} if inherit_fds else {}))
             if r.returncode:raise InvalidDownload('Media validation failed.')
             data=json.loads(r.stdout)

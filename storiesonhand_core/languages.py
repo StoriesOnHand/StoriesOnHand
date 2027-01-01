@@ -119,17 +119,26 @@ def assess_language(release,item,unit):
   if preferred in audio:score+=60
  return reasons,score,{'preferred':preferred,'foreignAudio':policy['foreignAudio'],'audio':sorted(audio),'subtitles':sorted(subs),'verified':False}
 
-def dialogue_language(stream):
+def caption_traits(stream, resolve=language):
+ # Track names supplement dispositions. Do not expose arbitrary titles to the UI.
  tags=stream.get('tags') or {}
- title=str(tags.get('title','')).strip().casefold()
- if (stream.get('disposition') or {}).get('forced') or re.search(r'\b(forced|signs(?:\s*(?:&|and|/)\s*songs)?|songs only|commentary)\b',title):
-  return None
- code=language(tags.get('language'))
- if code:return code
- # Only accept explicit language names on untagged dialogue tracks.
- if tags.get('language','').lower() not in ('','und'):return None
- label=re.sub(r'[\s\[(]+(?:full|sdh|cc|dialogue|subtitles)[\])]?$','',title)
- return language(label) if label in {v.casefold() for v in LANGUAGES.values()} else None
+ flags=stream.get('disposition') or {}
+ title=str(tags.get('title',''))[:256].strip().casefold()
+ forced=bool(flags.get('forced') or re.search(r'\b(?:forced|signs(?:\s*(?:&|and|/)\s*songs)?|songs only)\b',title))
+ commentary=bool(flags.get('comment') or re.search(r'\bcommentary\b',title))
+ hearing=bool(flags.get('hearing_impaired') or re.search(r'\b(?:sdh|cc|hearing[ -]impaired)\b',title))
+ raw=tags.get('language')
+ code=resolve(raw)
+ if not code and str(raw or '').strip().casefold() in ('','und'):
+  # A specific tag takes precedence over the free-form display label.
+  label=re.sub(r'[\s\[(]+(?:full|sdh|cc|dialogue|subtitles|forced|commentary)[\])]?$','',title)
+  if label in {v.casefold() for v in LANGUAGES.values()}:code=resolve(label)
+ return dict(language=code,forced=forced,commentary=commentary,hearingImpaired=hearing)
+
+
+def dialogue_language(stream):
+ track=caption_traits(stream)
+ return None if track['forced'] or track['commentary'] else track['language']
 
 
 def verify_streams(streams,item):

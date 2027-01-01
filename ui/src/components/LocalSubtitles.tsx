@@ -119,6 +119,7 @@ export function LocalSubtitles({id,csrf}:{id:string;csrf:string}){
   {files.map(f=><div key={f.id}>{f.name}</div>)}
   {videos.map(v=><div key={v.id}><button className="text-primary text-left" onClick={()=>inspect(v.id)}>{v.name} · Inspect tracks</button>
   {current===v.id&&<Suspense fallback={null}><SpeechClip root={root} video={v.id} csrf={csrf} offset={offset} save={saveSrt}/></Suspense>}
+  {current===v.id&&tracks.some(t=>t.forced||t.commentary)&&<p className="mt-2 text-sm text-on-surface-variant">Forced and commentary tracks do not count as full dialogue. Preview captions to check coverage.</p>}
   {current===v.id&&tracks.map(t=><div key={t.index} className="mt-2 rounded-xl border border-outline-variant/40 p-3 text-sm">
    <div className="flex flex-wrap items-center gap-3">
     <strong>Track {t.index} · {t.language||'Unknown language'}</strong>

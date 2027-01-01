@@ -75,7 +75,7 @@ export function createDemo() {
       return {demo:true,connection:'fictional',tracks:[{index:0,language:'eng'}]};
     }
     if(/^admin\/catalog\/\d+\/subtitles\/embedded$/.test(path)&&body.video==='demo-video'){
-      const samples=['[Waves breaking] The lighthouse is still on.','Welcome home.','We filmed this scene at dusk.'];
+      const samples=['[Waves breaking] The lighthouse is still on.','[Harbor sign] Welcome home.','We filmed this scene at dusk.'];
       if(body.preview===true&&samples[body.track-1])return {sample:samples[body.track-1]};
       if(body.ocr&&body.track===4)return {sample:'Fictional OCR sample. The lighthouse is still on.'};
       return {tracks:[...samples.map((_,i)=>({index:i+1,language:'en',codec:'subrip',hearingImpaired:i===0,forced:i===1,commentary:i===2,exportable:true,readOnly:true})),

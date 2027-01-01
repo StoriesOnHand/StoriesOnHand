@@ -253,6 +253,8 @@ A child process exits after recovery commits but before staging cleanup. Two res
 track detection, including external sidecars. These checks do not measure live
 provider availability, player preferences or physical power loss.
 
+A fictional MKV with an English forced title and no disposition must trigger only the full dialogue search when both tracks are requested. Track inspection tests cover commentary, language conflicts and SDH labels.
+
 Upgrade checks must succeed on a read-only connection while another writer holds a transaction.
 
 Episode checks distinguish first searches from newly eligible retries and verify detached history stays outside the pending counts. Queue rotation checks a new movie alongside 174 fictional episodes without submitting a download.
