@@ -448,3 +448,7 @@ Include the build, device, browser, time, title, episode and last visible status
 ## Limits, license and responsible use
 
 Only connect services and use media you are authorized to access. Review the [responsible-use notice](/disclaimer) and [license](/license).
+
+### Remove a title from My Library
+
+In Pro, hover over a poster or row, or use Tab to reach the trash button. On a touchscreen, tap the trash button directly. Review the files and any matching requests before confirming. Check the recovery period carefully. If the recycle bin is off, deletion is permanent. Simple mode and the public demo hide this action.

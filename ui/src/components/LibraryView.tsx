@@ -4,6 +4,7 @@ import { cardLabel } from '../status';
 import React, { useMemo, useState } from 'react';
 import {
   Bookmark,
+  Trash2,
   ChevronDown,
   ChevronUp,
   Search,
@@ -22,6 +23,7 @@ import { MediaPoster } from './MediaPoster';
 
 interface LibraryViewProps {
   mode: 'library' | 'watchlist';
+  onRemove?: (item:MediaItem)=>void;
   initialSearch:string;
   onSearch:(q:string)=>void;
   media: MediaItem[];
@@ -37,7 +39,7 @@ interface LibraryViewProps {
 type StatusFilter = 'all' | 'partial' | 'available' | 'downloading' | 'upgrade_wanted' | 'requestable';
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
-  mode, initialSearch, onSearch,
+  mode, initialSearch, onSearch, onRemove,
   media,
   kindFilter,
   enabledKinds,
@@ -46,6 +48,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onToggleMonitor,
   onRequestUpgrade,
 }) => {
+  const removeButton = (item:MediaItem) => mode==='library' && onRemove &&
+    ['available','partial'].includes(item.cardState) && (
+      <button type="button" aria-label={`Review removal of ${item.title}`} title="Remove from library"
+        onClick={()=>onRemove(item)}
+        className="shrink-0 size-11 inline-grid place-items-center rounded-xl text-on-surface-variant hover:text-red-300 hover:bg-red-500/15 focus-visible:ring-2 focus-visible:ring-primary [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+        <Trash2 size={18} aria-hidden="true" />
+      </button>
+    );
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
@@ -282,6 +292,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {item.fileSize}
                     </span>
                   )}
+                  {removeButton(item)}
                 </div>
               </div>
             );
@@ -298,7 +309,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             return (
               <div
                 key={item.id}
-                className="glass-panel rounded-2xl hover:border-primary/35 transition-all overflow-hidden"
+                className="group glass-panel rounded-2xl hover:border-primary/35 transition-all overflow-hidden"
               >
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center gap-4">
                   <button
@@ -411,6 +422,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {item.monitored ? 'Monitored' : 'Unmonitored'}
                     </button>}
 
+                    {removeButton(item)}
                     <button
                       type="button"
                       onClick={() => onToggleWatchlist(item.id)}
