@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.101",
+      "title": "Subtitle choice history",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Check history now shows when a subtitle was skipped, even if other results stayed in review.",
+        "Clearing skips for one provider or the entire track appears in that track\u2019s history."
+      ]
+    },
+    {
       "version": "0.9.100",
       "title": "Personal notification checks",
       "date": "2026-12-31",

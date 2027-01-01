@@ -152,6 +152,8 @@ Notification drafts require a unique Seerr match at preview and save. The all-ev
 
 Notification delivery checks the intended member, event selection and destination revision before sending queued notices.
 
+Subtitle check history records release skips and provider or track resets without storing captions in the timeline.
+
 ## Quick start
 
 > [!IMPORTANT]

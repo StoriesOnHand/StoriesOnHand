@@ -466,8 +466,11 @@ def register(app,engine,db,account,admin,catalog_item):
                     group=next((g for g in skipped_groups(row) if hmac.compare_digest(g['token'],token)),None)
                     if not group:raise ValueError('Skipped matches changed. Refresh the subtitle queue.')
                     db().execute('DELETE FROM subtitle_exclusion WHERE job_id=? AND provider=?',(identity,group['provider']))
+                    work.record_choice(db(),identity,'provider skips cleared')
                 if action=='restore-exclusions':
-                    db().execute('DELETE FROM subtitle_exclusion WHERE job_id=?',(identity,))
+                    removed=db().execute('DELETE FROM subtitle_exclusion WHERE job_id=?',(identity,))
+                    if removed.rowcount:
+                        work.record_choice(db(),identity,'all skips cleared')
                 selected=None
                 if action in ('choose','preview'):
                     selected=body['candidateId']
