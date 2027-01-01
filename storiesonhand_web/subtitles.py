@@ -272,6 +272,26 @@ class Subtitles:
         stamp=baseline.get('saved')
         return type(stamp) in (int,float) and 0<=time.time()-stamp<=days*86400
 
+    @classmethod
+    def verified_target(cls,path,policy,baseline):
+        target=cls.target(path,policy,baseline)
+        return target.with_name(target.stem+'.verified'+target.suffix)
+
+    @staticmethod
+    def can_improve(baseline):
+        # Legacy managed subtitles predate stored scores and were exact matches.
+        score=baseline.get('matchScore',80)
+        return type(score) is int and 0<=score<100
+
+    def check_upgrade_target(self,path,policy,baseline,parent):
+        self.verify_baseline(path,policy,baseline,parent)
+        target=self.verified_target(path,policy,baseline)
+        try:
+            if parent is not None:os.stat(target.name,dir_fd=parent,follow_symlinks=False)
+            else:target.lstat()
+        except FileNotFoundError:return True
+        return False
+
     def verify_baseline(self,path,policy,baseline,parent=None):
         original=self.target(path,policy,baseline)
         source=original.name if parent is not None else original
@@ -373,6 +393,7 @@ class Subtitles:
                     if not normal:continue
                     known=json.loads(normal['identity']);baseline=known.get('managedSubtitle')
                     if known.get('fingerprint')!=identity['fingerprint'] or not self.recent_baseline(baseline,days):continue
+                    if not self.can_improve(baseline):continue
                     policy.update(upgrade=True,automaticUpgrade=True)
                     job_identity['subtitleBaseline']=baseline
                 payload=json.dumps(policy,sort_keys=True)
@@ -477,11 +498,13 @@ class Subtitles:
                     if not self.is_verified_upgrade(candidate,baseline) or row['selected']:
                         raise ServiceError('This alternate is not verified against the same video file and subtitle type.')
                     if digest==baseline['sha256']:
+                        with video_parent(guard.root,row['media']) as (parent,_):
+                            self.verify_baseline(path,policy,baseline,parent)
                         with db:db.execute("""UPDATE subtitle_job SET state='skipped',message=?,candidates='[]',updated=?
                             WHERE id=? AND identity=? AND state='downloading'""",
                             ('The verified release is identical to the existing subtitle.',time.time(),row['id'],row['identity']))
                         return
-                    target=target.with_name(target.stem+'.verified'+target.suffix)
+                    target=self.verified_target(path,policy,baseline)
                 else:
                     target=target.with_name(target.stem+'.alternate-'+digest[:12]+target.suffix)
             with video_parent(guard.root,row['media']) as (parent,name):
@@ -533,9 +556,10 @@ class Subtitles:
                 and (policy['hearing']!='exclude' or candidate.get('hearingImpaired') is False))
 
     def is_verified_upgrade(self,candidate,baseline):
-        return (candidate['exact'] and candidate.get('hashMatch') is True
-                and baseline.get('matchScore',80)<100
-                and bool(candidate.get('hearingImpaired'))==baseline['hearingImpaired']
+        return (candidate.get('exact') is True and candidate.get('hashMatch') is True
+                and self.can_improve(baseline)
+                and type(baseline.get('hearingImpaired')) is bool
+                and candidate.get('hearingImpaired') is baseline['hearingImpaired']
                 and list(self.release_key(candidate))!=baseline['release'])
 
     def download_exact(self,db,row,policy,choices):
@@ -571,7 +595,9 @@ class Subtitles:
             if automatic:
                 baseline=json.loads(row['identity'])['subtitleBaseline']
                 with video_parent(guard.root,row['media']) as (parent,_):
-                    self.verify_baseline(path,policy,baseline,parent)
+                    if not self.can_improve(baseline) or not self.check_upgrade_target(path,policy,baseline,parent):
+                        self.fail(db,row,'No upgrade needed or the alternate path is occupied. Existing files were kept.',86400,state='skipped')
+                        return
             if not upgrade and self.existing_sidecar(path,policy):
                 with db:db.execute("UPDATE subtitle_job SET state='available',message=?,updated=? WHERE id=? AND identity=?",(SIDECAR_AVAILABLE,time.time(),row['id'],row['identity']))
                 return
@@ -628,6 +654,11 @@ class Subtitles:
                     with db:db.execute("UPDATE subtitle_job SET state=?,message=?,due=?,attempts=attempts+1,updated=? WHERE id=? AND identity=?",('review' if candidates or upgrade else 'missing',message,now+delay,now,row['id'],row['identity']))
                     return
             self.authorize(db,row)
+            if automatic:
+                with video_parent(guard.root,row['media']) as (parent,_):
+                    if not self.check_upgrade_target(path,policy,baseline,parent):
+                        self.fail(db,row,'The alternate path is occupied. Existing files were kept.',86400,state='skipped')
+                        return
             with db:db.execute("UPDATE subtitle_job SET state='downloading',message='Downloading and checking subtitle timing.',updated=? WHERE id=? AND identity=?",(time.time(),row['id'],row['identity']))
             if not self.matches_track(candidate,policy):
                 raise ServiceError('Subtitle language or track type changed. Search again.')

@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Protecting existing subtitles
+
+Opt-in upgrades keep the original file and use a separate .verified.srt name. If that path is occupied, the app skips the upgrade. It checks again after the search. A changed original stops publication, even if the download matches an earlier copy.
+
 ## When a subtitle download fails
 
 For missing subtitles, the app tries one exact match per provider, up to three providers. It keeps your language, forced track and hearing preferences. Manual choices, timing previews and upgrades stay on the selected file. If every attempt fails, the longest provider retry delay applies.

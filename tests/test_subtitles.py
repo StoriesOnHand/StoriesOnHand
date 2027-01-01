@@ -354,7 +354,10 @@ class SubtitleWorkTests(unittest.TestCase):
         baseline=json.loads(row['identity'])['subtitleBaseline']
         self.assertEqual(baseline.pop('matchScore'),80)
         self.assertTrue(self.work.is_verified_upgrade(better,baseline))
-        self.assertFalse(self.work.is_verified_upgrade(better,dict(baseline,matchScore=100)))
+        for score in (100,101,True,-1,'80',None):
+            self.assertFalse(self.work.is_verified_upgrade(better,dict(baseline,matchScore=score)))
+        self.assertFalse(self.work.is_verified_upgrade(dict(better,hearingImpaired=None),baseline))
+        self.assertFalse(self.work.is_verified_upgrade(dict(better,exact=1),baseline))
         self.assertFalse(self.work.is_verified_upgrade(dict(better,hashMatch=False,matchScore=100),baseline))
 
     def test_automatic_verified_upgrade_is_additive_and_not_repeated(self):
@@ -393,9 +396,33 @@ class SubtitleWorkTests(unittest.TestCase):
         row,original,better=self.queue_verified_upgrade()
         alternate=self.path.with_suffix('.en.verified.srt')
         alternate.write_bytes(SRT.replace(b'fictional',b'existing'))
-        self.run_job(row,candidates=[better],download=lambda _:SRT.replace(b'fictional',b'revised'))
+        search,download=self.run_job(row,candidates=[better],download=lambda _:SRT.replace(b'fictional',b'revised'))
+        search.assert_not_called()
+        download.assert_not_called()
         self.assertEqual(original.read_bytes(),SRT)
         self.assertEqual(alternate.read_bytes(),SRT.replace(b'fictional',b'existing'))
+
+    def test_upgrade_target_created_during_search_prevents_download(self):
+        row,original,better=self.queue_verified_upgrade()
+        alternate=self.path.with_suffix('.en.verified.srt')
+        def search(*args,**kwargs):
+            alternate.write_bytes(b'existing alternate')
+            return [better],False
+        with patch.object(self.work,'embedded',return_value=[]),patch.object(self.work.providers,'search',side_effect=search),patch.object(self.work.providers,'download') as download:
+            self.work.process(self.db,row)
+        download.assert_not_called()
+        self.assertEqual(alternate.read_bytes(),b'existing alternate')
+        self.assertEqual(original.read_bytes(),SRT)
+
+    def test_identical_provider_response_cannot_mask_a_user_edit(self):
+        row,original,better=self.queue_verified_upgrade()
+        def edit(_):
+            original.write_bytes(b'my edited captions')
+            return SRT
+        self.run_job(row,candidates=[better],download=edit)
+        self.assertEqual(original.read_bytes(),b'my edited captions')
+        self.assertEqual(self.db.execute('SELECT state FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()[0],'failed')
+        self.assertFalse(self.path.with_suffix('.en.verified.srt').exists())
 
     def test_verified_upgrade_requires_new_hash_evidence_and_opt_in(self):
         row,original,better=self.queue_verified_upgrade()
