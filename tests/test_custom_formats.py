@@ -40,6 +40,20 @@ class CustomFormatTests(unittest.TestCase):
     def custom(self,specs,score=100,name='Fictional format'):
         return {'id':'b'*32,'name':name,'score':score,'specifications':specs}
 
+    def test_sample_explains_unmet_rules_without_changing_scoring(self):
+        for app,bit in [('radarr',32),('sonarr',8)]:
+            flag=dict(rule(bit,required=True,implementation='IndexerFlagSpecification'),name='Internal release')
+            data=dict(self.data,application=app,formats=[self.custom([flag,rule('Harbor')])])
+            release=dict(self.release,indexerFlags=[])
+            result=evaluate(data,release,self.item,explain=True)
+            self.assertEqual(result.pop('formatReview')[0]['failures'],[dict(condition='IndexerFlag',required=['Internal release'])])
+            self.assertEqual(result,evaluate(data,release,self.item))
+            self.assertEqual(result['customFormatScore'],0)
+            release['indexerFlags']=['internal']
+            self.assertEqual(evaluate(data,release,self.item,explain=True)['customFormatScore'],100)
+            release['title']='Different'
+            self.assertEqual(evaluate(data,release,self.item,explain=True)['formatReview'][0]['failures'],[dict(condition='ReleaseTitle',required=[])])
+
     def test_negated_indexer_flags_require_explicit_evidence(self):
         for app,bit in [('radarr',32),('sonarr',8)]:
             spec=rule(bit,negate=True,implementation='IndexerFlagSpecification')

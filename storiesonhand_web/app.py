@@ -2787,7 +2787,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         from .guides import synchronize
         from storiesonhand_core.custom_formats import evaluate, EvaluationUnavailable
         body = request.get_json(silent=True)
-        fields = {'path', 'revision', 'scores', 'maxSizeGB', 'digest', 'title', 'sizeGB', 'audio', 'original'}
+        fields = {'path', 'revision', 'scores', 'maxSizeGB', 'digest', 'title', 'sizeGB', 'audio', 'original', 'indexerFlags'}
         if not isinstance(body, dict) or set(body) - fields:
             raise ValueError('Check the sample fields.')
         title, size = body.get('title'), body.get('sizeGB')
@@ -2801,9 +2801,15 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         review, sync = synchronize(db(), account(), body)
         if not review.ready or body.get('digest') != sync['digest']:
             raise ValueError('Review the profile again before testing a sample.')
-        release = dict(title=title.strip(), size=int(size * 1024**3), languages=[body['audio']])
+        from storiesonhand_core.indexer_flags import COMMON
+        flags = body.get('indexerFlags', [])
+        if (not isinstance(flags, list) or len(flags)>len(COMMON)
+                or any(not isinstance(flag,str) or flag not in COMMON for flag in flags)
+                or len(set(flags)) != len(flags)):
+            raise ValueError('Select each supported sample indexer flag at most once.')
+        release = dict(title=title.strip(), size=int(size * 1024**3), languages=[body['audio']], indexerFlags=flags)
         try:
-            result = evaluate(json.loads(review.payload_json), release, dict(language=body['original']))
+            result = evaluate(json.loads(review.payload_json), release, dict(language=body['original']), explain=True)
         except EvaluationUnavailable as exc:
             raise ValueError(str(exc)) from None
         return jsonify(result=result, previewOnly=True, message='Sample scored. No changes made.')

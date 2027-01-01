@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.110",
+      "title": "See why a sample release missed a format",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Select sample indexer flags when testing a reviewed guide preset.",
+        "Expand unmatched formats to see failed condition groups and unmet required rules. The demo uses fictional scoring."
+      ]
+    },
+    {
       "version": "0.9.109",
       "title": "Match requested specials in season packs",
       "date": "2027-01-01",

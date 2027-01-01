@@ -245,3 +245,7 @@ You can keep browsing My Library during a refresh. Reload after it finishes to s
 ### Specials in season packs
 
 Select the full Specials season to include it. With season packs enabled, a complete aired season can match an exact release such as `S00E01-E02 + S01E01-E02`. The files must identify each episode by season and number. A label like “plus specials” is too vague. Regular season searches still work separately.
+
+### Explain a sample score
+
+In Pro, open Settings → Quality and review a guide preset. Expand **Test a release name**, enter the sample and select its indexer flags. Leaving all flags unchecked simulates a release with no flags. Choose **Score sample**, then expand **Why other formats did not match** to see failed conditions. Testing leaves profiles and downloads unchanged. Actual releases with unknown flags still require verification. The public demo uses two fictional rules.
