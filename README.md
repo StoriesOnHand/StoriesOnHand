@@ -140,6 +140,8 @@ Automatic subtitle upgrades check for an existing verified alternate before cont
 
 Interrupted folder moves leave unexpected replacements in place for review.
 
+SABnzbd recovery checks queue and history counts before deciding whether a job is missing or ready to import.
+
 ## Quick start
 
 > [!IMPORTANT]

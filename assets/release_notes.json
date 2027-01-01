@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.95",
+      "title": "Safer download recovery",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Incomplete SABnzbd queue and history results can no longer confirm that a transfer disappeared or finished.",
+        "Recovery checks reported job counts before reconnecting to an existing submission."
+      ]
+    },
+    {
       "version": "0.9.94",
       "title": "Safer recovery for interrupted folder moves",
       "date": "2026-12-31",

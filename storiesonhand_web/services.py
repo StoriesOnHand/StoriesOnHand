@@ -39,6 +39,12 @@ def download_eta(client, slot):
     return value if value > 0 else None
 
 
+def _sab_count_matches(part):
+    expected = len(part['slots'])
+    count = part.get('noofslots', expected)
+    return (type(count) is int and count == expected) or count == str(expected)
+
+
 class Services:
     def __init__(self,config):self.config=config
 
@@ -478,8 +484,7 @@ class Services:
                     if not isinstance(data,dict) or not isinstance(data.get('slots'),list) or len(data['slots'])>=1000:raise ServiceError(unclear)
                     if data.get('error') or data.get('status') is False:
                         raise ServiceError(unclear)
-                    count = data.get('noofslots', len(data['slots']))
-                    if not str(count).isascii() or not str(count).isdigit() or int(count) != len(data['slots']):
+                    if not _sab_count_matches(data):
                         raise ServiceError(unclear)
                     for row in data['slots']:
                         label=row.get('filename' if mode=='queue' else 'name');category=row.get('cat' if mode=='queue' else 'category');identity=row.get('nzo_id')
@@ -574,7 +579,7 @@ class Services:
         rows=part.get('slots') if isinstance(part,dict) else None
         # A client restarting can return an error alongside an empty queue.
         # Only successful reads can count toward a missing-transfer decision.
-        if (not isinstance(rows,list) or len(rows)>1
+        if (not isinstance(rows,list) or len(rows)>1 or not _sab_count_matches(part)
                 or payload.get('error') or payload.get('status') is False
                 or part.get('error') or part.get('status') is False
                 or any(not isinstance(row,dict) or row.get('nzo_id')!=identifier for row in rows)):

@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Checking an interrupted Usenet transfer
+
+If SABnzbd reports a different job count than it returns, Stories on Hand waits for a consistent response. Check the queue and history in SABnzbd and let the next status check run before submitting another copy.
+
 ## Reviewing interrupted folder moves
 
 If recovery reports files needing review, compare both folders before retrying. A replacement with identical content can still be a different file. Keep any staging files until you have verified your copies. Preview the remaining move again.
