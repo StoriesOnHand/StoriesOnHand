@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
 import { readRoute, routePath, type Filter, type Route } from './navigation';
-import { calendarEvents, shelfKind, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
+import { transferQueue, requestItem, calendarEvents, shelfKind, shelves, chosenShelves, issueTypes, kinds, preferenceUpdate, rows, text, validId, type Row } from './hub';
 import { MediaPoster } from './components/MediaPoster';
 import { AppShell } from './components/AppShell';
 import { CommandPalette } from './components/CommandPalette';
@@ -110,7 +110,37 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const baseData = snapshot?.key === key ? snapshot.data : undefined;
   const [charts,showCharts]=useState<{snapshot:typeof snapshot;lists:Record<string,MediaItem[]>;local:boolean}>();
   const currentCharts=charts?.snapshot===snapshot?charts:undefined;
-  const data=baseData&&currentCharts?{...baseData,media:[...new Map([...baseData.media,...Object.values(currentCharts.lists).flat()].map(item=>[item.id,item])).values()]}:baseData;
+  const [samples,setSamples]=useState<{session:Row;list:ReturnType<typeof requestItem>[]}>();
+  const merged=baseData&&currentCharts?{...baseData,media:[...new Map([...baseData.media,...Object.values(currentCharts.lists).flat()].map(item=>[item.id,item])).values()]}:baseData;
+  const live=samples?.session===session?samples.list:undefined;
+  const byRequest=new Map(live?.map(r=>[r.id,r.transfers]));
+  const updateTransfer=(r:ReturnType<typeof requestItem>)=>live?{...r,transfers:byRequest.get(r.id)??[]}:r;
+  const data=merged&&live?{...merged,transfers:transferQueue(live),
+    requests:merged.requests.map(updateTransfer),activity:merged.activity&&updateTransfer(merged.activity)}:merged;
+  useEffect(()=>{
+    const controller=new AbortController();
+    let timer=0,running=false;
+    async function poll(){
+      timer=0;
+      if(running||document.hidden||controller.signal.aborted)return;
+      running=true;
+      let delay=6000;
+      try{
+        const response=await api('requests/transfers'+(allowed(user,'requests.view')?'?scope=all':''),controller.signal);
+        if(controller.signal.aborted)return;
+        const list=rows(response.items).map(r=>requestItem(r,false));
+        setSamples({session,list});
+        if(list.length)delay=2000;
+      }catch{if(!controller.signal.aborted)setSamples(undefined)}
+      running=false;
+      if(!document.hidden&&!controller.signal.aborted)timer=window.setTimeout(poll,delay);
+    }
+    const resume=()=>{if(!document.hidden&&!timer)void poll()};
+    const visibleAgain=()=>{if(document.hidden){clearTimeout(timer);timer=0}else resume()};
+    document.addEventListener('visibilitychange',visibleAgain);
+    void poll();
+    return ()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visibleAgain)};
+  },[session,user]);
   useEffect(()=>{
     if(!baseData||activeView!=='discover'||term||route.shelf)return;
     const ctrl=new AbortController();
@@ -129,16 +159,16 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   // Schedule after the last response, so slow servers never accumulate polls.
   useEffect(()=>{
     if(loading)return;
-    const detail=data?.activity;
+    const detail=baseData?.activity;
     if(activeView==='detail' && detail && (detail.searchingCount||detail.queuedCount||detail.transfers.length)){
       const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},8000);
       return ()=>window.clearTimeout(timer);
     }
     if(activeView!=='requests')return;
-    const busy=data?.transfers.length || data?.requests.some(r=>r.searchingCount||r.queuedCount||r.transfers.length);
+    const busy=baseData?.transfers.length || baseData?.requests.some(r=>r.searchingCount||r.queuedCount||r.transfers.length);
     const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},busy||route.requestStatus==='searching'?8000:30000);
     return ()=>window.clearTimeout(timer);
-  },[activeView,loading,data,refresh,route.requestStatus]);
+  },[activeView,loading,baseData,refresh,route.requestStatus]);
   const toast = useCallback((message:string,tone:ToastMessage['tone']='success')=>{
     const id = ++sequence.current;
     setToasts(prev=>[...prev.slice(-2),{id,message,tone}]);
@@ -303,9 +333,14 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   };
   const handleUpgrade = async (id:string)=>{
     try {
-      const results = await api('wanted/cutoff?per_page=100');
-      const jobIds = rows(results.items).filter(r=>String(r.catalogId)===id && validId(r.jobId)).map(r=>r.jobId);
-      if (!jobIds.length) {toast('No eligible upgrade jobs for this title on the current Wanted page.','primary');return;}
+      const jobIds:number[]=[];
+      for(let page=1;page<=5;page++){
+        const results=await api(`wanted/cutoff?per_page=100&catalog_id=${encodeURIComponent(id)}&page=${page}`);
+        jobIds.push(...rows(results.items).filter(r=>String(r.catalogId)===id && validId(r.jobId)).map(r=>r.jobId));
+        if(!results.hasMore)break;
+        if(page===5){toast('Select up to 500 episodes at a time in Wanted.','warning');return;}
+      }
+      if (!jobIds.length) {toast('No eligible upgrades for this title.','primary');return;}
       await change('wanted/search',{jobIds,upgrades:true},'Upgrade check scheduled.');
     } catch(e) {toast(message(e),'warning');}
   };
@@ -472,6 +507,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         {activeView === 'wanted' && allowed(user,'requests.view') && (
           <WantedView
             wanted={state.wanted}
+            canSearch={allowed(user,'requests.manage')}
             onSearchItems={handleSearchWanted}
             onImportFile={user.admin ? handleImportWantedFile : undefined}
             onSelectMedia={handleSelectMedia}

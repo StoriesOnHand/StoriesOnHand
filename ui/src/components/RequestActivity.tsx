@@ -15,7 +15,7 @@ export function RequestActivity({req,stale}:{req:HouseholdRequest;stale?:boolean
       <div key={tr.id} className="max-w-lg pt-1">
         <div className="flex flex-wrap gap-x-2 justify-between text-[11px] font-mono text-primary mb-1">
           <span>{tr.subtitle}</span>
-          <span>{tr.progress == null ? 'Downloading' : `${tr.progress}%`} · {tr.eta}</span>
+          <span>{tr.progress == null ? 'Downloading' : `${tr.progress}%`} · {tr.eta==='ETA unknown' ? 'ETA unknown' : 'ETA '+tr.eta}</span>
         </div>
         <div role="progressbar" aria-label={req.title+' · '+tr.subtitle} aria-valuenow={tr.progress}
           className="h-2 rounded-full bg-surface-container-highest overflow-hidden">

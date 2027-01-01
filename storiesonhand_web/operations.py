@@ -70,23 +70,29 @@ class Wanted:
             total += 1
         return {'items': items, 'total': total, 'page': page, 'perPage': size, 'hasMore': start + size < total}
 
-    def cutoff(self, db, principal, page=1, size=50, kind=None):
+    def cutoff(self, db, principal, page=1, size=50, kind=None, catalog_id=None):
         """Available copies the active profile would still upgrade (same rule the upgrade worker uses)."""
         from storiesonhand_core.quality_policy import baseline, can_improve
         rows = db.execute('''SELECT j.*,c.title,c.kind,c.metadata,r.payload FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
             JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
             WHERE j.detached=0 AND j.state='available' AND c.kind IN ('movie','tv','anime')''' + (' AND c.kind=?' if kind else '') +
-                          ' ORDER BY j.updated DESC LIMIT 2000', (kind,) if kind else ()).fetchall()
+                          (' AND j.catalog_id=?' if catalog_id is not None else '') +
+                          ' ORDER BY j.updated DESC,j.id DESC',
+                          ((kind,) if kind else ()) + ((catalog_id,) if catalog_id is not None else ()))
         result = []
+        total = 0
+        start = (page - 1) * size
         for row in rows:
             try:
-                if not visible(db, principal, row['metadata']):continue
                 imported = json.loads(row['imported'] or '{}')
-                if imported.get('existing') or not imported.get('files'):continue
+                if not isinstance(imported,dict) or imported.get('existing') or not imported.get('files'):continue
+                if not visible(db, principal, row['metadata']):continue
                 item = self.engine.with_profile(db, self.engine.item(db, row))
                 definition = item.get('_quality', {})
                 current = baseline(definition, assess(json.loads(row['payload']), item, json.loads(row['unit'])))
                 if not can_improve(definition, current):continue
+                total += 1
+                if not start < total <= start + size:continue
                 entry = self.row(row)
                 entry.update(currentQuality=current.get('quality') or (f"{current['resolution']}p" if current.get('resolution') else None),
                              customFormatScore=current.get('customFormatScore', 0),
@@ -94,8 +100,7 @@ class Wanted:
                 result.append(entry)
             except (ValueError, TypeError, KeyError):
                 continue  # a profile that cannot be evaluated is not guessed as "unmet"
-        start = (page - 1) * size
-        return {'items': result[start:start + size], 'total': len(result), 'page': page, 'perPage': size, 'hasMore': start + size < len(result)}
+        return {'items': result, 'total': total, 'page': page, 'perPage': size, 'hasMore': start + size < total}
 
     @staticmethod
     def row(row):
@@ -743,7 +748,12 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     @authenticated
     def wanted_cutoff():
         require('requests.view');page, size, kind = page_args()
-        Jobs(db());return jsonify(wanted.cutoff(db(), account(), page, size, kind))
+        identity = request.args.get('catalog_id')
+        if identity is not None:
+            if not re.fullmatch(r'[1-9][0-9]{0,18}', identity) or int(identity) >= 2**63:
+                raise ValueError('Choose a valid catalog title.')
+            identity = int(identity)
+        Jobs(db());return jsonify(wanted.cutoff(db(), account(), page, size, kind, identity))
 
     @app.post('/api/wanted/search')
     @authenticated

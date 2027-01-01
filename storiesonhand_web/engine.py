@@ -201,9 +201,57 @@ class Engine:
                         finish_seeds(self,seeds)
                 except Exception as error:
                     self.events.record('seeding.failed',error,component='engine')
-            try:self.tick()
-            except Exception as error:self.events.record('engine.failed',error,component='engine')
-            self.wake.wait(15);self.wake.clear()
+            try:
+                self.tick()
+                self.wait_for_work()
+            except Exception as error:
+                self.events.record('engine.failed',error,component='engine')
+                self.wake.wait(15)
+            self.wake.clear()
+
+    def wait_for_work(self):
+        # Keep the normal maintenance cadence. Only poll existing transfers
+        # between full passes. A new request may wake us at any time.
+        if not self.config.get('_video_only'):
+            self.wake.wait(15)
+            return
+        deadline = time.monotonic() + 15
+        while not self.stop.is_set():
+            with closing(self.connection()) as db:
+                count = db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing')").fetchone()[0]
+                queued = db.execute("SELECT 1 FROM acquisition_job WHERE detached=0 AND state='queued' LIMIT 1").fetchone()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            hurry = queued and count < 2 and getattr(self, '_processed_queue', False)
+            if not count and not hurry:
+                self.wake.wait(remaining)
+                return
+            if self.wake.wait(min(remaining, 2)) or hurry or self.stop.is_set() or time.monotonic() >= deadline:
+                return
+            self.tick(transfers_only=True)
+            if getattr(self, '_freed_slot', False):
+                return
+
+    def poll_active(self, db):
+        # A restored backlog may exceed the two simultaneous submission slots.
+        # Rotate a bounded batch so a stuck transfer cannot starve later ones.
+        cursor = getattr(self, '_transfer_cursor', 0)
+        active = db.execute("""SELECT * FROM acquisition_job WHERE detached=0
+            AND state IN ('downloading','importing')
+            ORDER BY (id<=?), id LIMIT 4""", (cursor,)).fetchall()
+        self._freed_slot = False
+        for job in active:
+            self._transfer_cursor = job['id']
+            if self.video_operation_busy(db,job['catalog_id']):
+                continue
+            current = db.execute("SELECT * FROM acquisition_job WHERE id=? AND detached=0 AND state IN ('downloading','importing')",(job['id'],)).fetchone()
+            if not current:
+                continue
+            self.poll(db,current)
+            if not db.execute("SELECT 1 FROM acquisition_job WHERE id=? AND detached=0 AND state IN ('downloading','importing')",(job['id'],)).fetchone():
+                self._freed_slot = True
+
 
     @staticmethod
     def remember_start_mode(db,request_id,manual,*,pending=True):
@@ -293,7 +341,7 @@ class Engine:
         for request_id in subscriptions:identity=Jobs(db).enqueue(request_id,item['catalogId'],unit,expected_parent=parent)
         if manual and previous is None:Jobs(db).update(identity,state='manual',message='Waiting for an administrator to choose a version.')
 
-    def tick(self):
+    def tick(self, *, transfers_only=False):
         if not self.worker_lock.acquire(blocking=False):return
         try:
             with closing(self.connection()) as db:
@@ -312,6 +360,10 @@ class Engine:
                     if prune:self.release_prune_after=stamp+86400
                 except Exception:db.rollback();raise
                 try:
+                    if transfers_only:
+                        self.poll_active(db)
+                        return
+                    self._processed_queue = False
                     # Claim the lease before any remote selection work; never
                     # hold the database writer lock over a client/provider call.
                     if jobs.enabled():
@@ -339,9 +391,7 @@ class Engine:
                                 db.execute('DELETE FROM engine_setting WHERE key=?',(f"video-force:{selection['job_id']}:{selection['release_id']}",))
                                 db.execute('DELETE FROM release_selection WHERE job_id=? AND release_id=?',(selection['job_id'],selection['release_id']))
                             break
-                    active=db.execute("SELECT * FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing') ORDER BY id LIMIT 2").fetchall()
-                    for job in active:
-                        if not self.video_operation_busy(db,job['catalog_id']):self.poll(db,job)
+                    self.poll_active(db)
                     if not jobs.enabled():return
                     refresh=db.execute("""SELECT r.id,r.catalog_id,c.metadata FROM request_tv_refresh f
                         JOIN request r ON r.id=f.request_id JOIN catalog c ON c.id=r.catalog_id
@@ -379,9 +429,12 @@ class Engine:
                         else:
                             db.execute("UPDATE acquisition_job SET state='queued' WHERE state='waiting' AND updated<? AND detached=0",(retry_cutoff,))
                     count=db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing','submitting','uncertain')").fetchone()[0]
-                    if count>=2:return
                     held=tuple(sorted(self.video_held_catalogs(db)));placeholders=','.join('?' for _ in held) or '-1'
+                    # A manual TV parent only discovers episodes. It never
+                    # submits media, so busy download slots need not delay it.
                     pending=db.execute("""SELECT j.* FROM acquisition_job j WHERE j.detached=0 AND j.state IN ('queued','retrying')
+                        AND (?<2 OR (j.unit_key='title' AND json_extract(j.unit,'$.manual')=1
+                            AND j.catalog_id IN (SELECT id FROM catalog WHERE kind IN ('tv','anime'))))
                         AND NOT EXISTS(SELECT 1 FROM release_selection s WHERE s.job_id=j.id)
                         AND j.catalog_id NOT IN ("""+placeholders+""")
                         AND (json_extract(j.unit,'$.episode') IS NULL OR NOT EXISTS(SELECT 1 FROM acquisition_job p
@@ -391,12 +444,15 @@ class Engine:
                                 AND json_extract(e.value,'$.episode')=json_extract(j.unit,'$.episode'))
                             AND (p.state IN ('queued','retrying','searching','submitting','uncertain','downloading','importing')
                                 OR (p.state='manual' AND json_extract(p.unit,'$._submissionReviewHold')=1))))
-                        ORDER BY CASE WHEN j.unit_key='title' AND json_array_length(j.unit,'$.seasons')>0 THEN -1 WHEN j.unit_key LIKE 'season-pack:%' THEN 0 ELSE 1 END,
+                        ORDER BY CASE WHEN j.unit_key='title' AND json_extract(j.unit,'$.manual')=1 THEN -2
+                        WHEN j.unit_key='title' AND json_array_length(j.unit,'$.seasons')>0 THEN -1 WHEN j.unit_key LIKE 'season-pack:%' THEN 0 ELSE 1 END,
                         CASE WHEN j.unit_key LIKE 'season-pack:%' THEN json_array_length(j.unit,'$._pack') ELSE 0 END DESC,
                         (SELECT count(*) FROM acquisition_job other WHERE other.request_id=j.request_id AND other.detached=0
-                        AND other.state IN ('downloading','importing','submitting')),j.id LIMIT 20""",tuple(held)).fetchall()
+                        AND other.state IN ('downloading','importing','submitting')),j.id LIMIT 20""",(count,*held)).fetchall()
                     job=next((candidate for candidate in pending if not self.video_operation_busy(db,candidate['catalog_id'])),None)
-                    if job:self.process(db,job)
+                    if job:
+                        self.process(db,job)
+                        self._processed_queue = True
                 finally:
                     with db:db.execute("DELETE FROM engine_setting WHERE key='worker-lease'")
         finally:self.worker_lock.release()

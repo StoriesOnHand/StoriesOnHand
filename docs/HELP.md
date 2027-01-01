@@ -12,6 +12,8 @@ Setting up the server? Start with the [administrator checklist](#administrator-s
 
 Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.
 
+During a download, open **Live queue** for progress and the time remaining reported by your downloader. Estimates may be unavailable while queued, stalled, checking or unpacking. The worker checks active transfers between regular work cycles. Slow clients, file checks or searches can delay a sample. When preparing a manual series request, leave the picker open to see new episodes appear. In **Wanted**, select up to 500 visible items to search. **Cutoff unmet** compares the current quality and score with the profile target.
+
 ## Sign in
 
 Open your household’s server address. The public project website hosts this guide and cannot sign you into your household.

@@ -91,6 +91,10 @@ Choose a section in **Settings** or search for a task by name. **General** keeps
 
 Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.
 
+## Live download progress
+
+The queue reads worker samples for qBittorrent and SABnzbd without reloading the whole catalog. Active tabs check about every two seconds during transfers. A missing client estimate appears as ETA unknown. Wanted shows the current quality, target and format scores when available.
+
 ## From watchlist to movie night
 
 Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.

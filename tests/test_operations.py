@@ -61,6 +61,54 @@ class OperationsTests(unittest.TestCase):
         self.db.execute('UPDATE acquisition_job SET state=?,message=? WHERE id=?', (state, extra.get('message', ''), identity)); self.db.commit()
         return identity
 
+    def test_fast_transfer_view_filters_permissions_and_hides_client_identifiers(self):
+        url='/api/requests/transfers?scope=all'
+        self.assertEqual(self.owner.get(url,base_url=BASE).json['items'],[])
+        job=self.job('movie','title','downloading')
+        Jobs(self.db).update(job,state='downloading',progress=36,client_id='sabnzbd:private',eta_seconds=78)
+        result=self.owner.get(url,base_url=BASE)
+        transfer=result.json['items'][0]['transfers'][0]
+        self.assertEqual(transfer['percent'],36)
+        self.assertEqual(transfer['client'],'SABnzbd')
+        self.assertIn(transfer['secondsLeft'],range(75,79))
+        self.assertNotIn('private',result.text)
+        self.assertEqual(self.member.get(url,base_url=BASE).json['items'],[])
+        with self.db:self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(job,))
+        self.assertEqual(self.owner.get(url,base_url=BASE).json['items'],[])
+
+    def test_manual_series_preparation_does_not_wait_for_download_slots(self):
+        engine=self.app.extensions['engine']
+        Jobs(self.db).set_enabled(True)
+        self.job('tv','s01e01','downloading')
+        self.job('tv','s01e02','downloading')
+        self.job('movie','title','queued')
+        manual=self.job('tv','title','queued')
+        with self.db:
+            self.db.execute('UPDATE acquisition_job SET unit=? WHERE id=?',(json.dumps({'manual':True}),manual))
+        with patch.object(engine,'poll'),patch.object(engine,'process') as process:
+            engine.tick()
+            self.assertEqual(process.call_args.args[1]['id'],manual)
+            with self.db:
+                self.db.execute("UPDATE acquisition_job SET state='expanded' WHERE id=?",(manual,))
+            process.reset_mock()
+            engine.tick()
+            process.assert_not_called()
+
+    def test_transfer_polls_rotate_and_do_not_trigger_search(self):
+        engine=self.app.extensions['engine']
+        ids=[self.job('tv',f's01e{n:02}','downloading') for n in range(1,7)]
+        seen=[]
+        def observe(db,row):
+            seen.append(row['id'])
+            if row['id']==ids[2]:
+                with db:db.execute("UPDATE acquisition_job SET state='available' WHERE id=?",(row['id'],))
+        with patch.object(engine,'poll',side_effect=observe),patch.object(engine,'process') as search:
+            engine.tick(transfers_only=True)
+            self.assertTrue(engine._freed_slot)
+            engine.tick(transfers_only=True)
+            self.assertEqual(seen[:6],ids)
+            search.assert_not_called()
+
     def test_missing_lists_unfinished_jobs_only_and_needs_view_permission(self):
         waiting = self.job('movie', 'title', 'waiting', message='No matching copy found yet.')
         self.job('tv', 's01e01', 'available'); self.job('tv', 's01e02', 'monitoring'); failed = self.job('tv', 's01e03', 'failed')
@@ -88,9 +136,33 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(self.owner.get('/api/wanted/cutoff', base_url=BASE).json['total'], 0)  # default profiles do not upgrade
         with patch('storiesonhand_core.quality_policy.can_improve', return_value=True):
             rows = self.owner.get('/api/wanted/cutoff', base_url=BASE).json['items']
+            path='/api/wanted/cutoff?catalog_id='
+            self.assertEqual(self.owner.get(path+str(self.ids['movie']),base_url=BASE).json['items'], rows)
+            self.assertEqual(self.owner.get(path+str(self.ids['tv']),base_url=BASE).json['total'],0)
+            for invalid in ('', '0','-1','none',str(2**63)):
+                self.assertEqual(self.owner.get(path+invalid,base_url=BASE).status_code,400)
         self.assertEqual([row['jobId'] for row in rows], [identity])
         self.assertEqual(self.post('/api/wanted/search', {'jobIds': [identity], 'upgrades': True}).json['count'], 1)
         self.assertEqual(self.db.execute('SELECT next_check FROM acquisition_upgrade WHERE job_id=?', (identity,)).fetchone()[0], 0)
+
+    def test_upgrade_results_include_older_titles_beyond_two_thousand_newer_rows(self):
+        old = self.job('movie','title','available')
+        payload = json.dumps(dict(title='Fictional.Harbor.2026.720p.WEB-DL',protocol='usenet',
+                                  provider='x',guid='g',size=2*1024**3,fetched=time.time()))
+        with self.db:
+            self.db.executemany('''INSERT INTO acquisition_job(request_id,catalog_id,unit_key,unit,state,updated)
+                 VALUES(?,?,?,'{}','available','2099-01-01')''',
+                 ((self.requests['tv'],self.ids['tv'],f's01e{n:02}') for n in range(1,2001)))
+            self.db.execute('''INSERT INTO acquisition_release(job_id,fingerprint,payload)
+                SELECT id,'fixture-'||id,? FROM acquisition_job WHERE state='available' ''',(payload,))
+            self.db.execute('''UPDATE acquisition_job SET selected_release=(
+                SELECT id FROM acquisition_release WHERE job_id=acquisition_job.id)
+                WHERE state='available' ''')
+            self.db.execute("UPDATE acquisition_job SET imported=? WHERE id=?",(json.dumps({'files':['fixture.mkv']}),old))
+        with patch('storiesonhand_core.quality_policy.can_improve',return_value=True):
+            data=self.owner.get('/api/wanted/cutoff',base_url=BASE).json
+        self.assertEqual(data['total'],1)
+        self.assertEqual(data['items'][0]['jobId'],old)
 
     def test_calendar_pages_and_private_scope(self):
         from unittest.mock import patch
