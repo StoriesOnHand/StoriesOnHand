@@ -177,7 +177,7 @@ A missing date is a reason to wait. Repeated searches cannot supply a confirmed 
 Administrators can review candidates before starting a download.
 
 1. Open **Requests** and choose **Choose release** on the request.
-2. Select the movie or the exact episode. **Search now** refreshes results without starting a download.
+2. Select the movie or the exact episode. **Search now** refreshes results without starting a download. If episodes are blocked, use **Review** to jump to the next one and read its reason. Blocked searches respect the configured retry interval. Searching alone leaves the block in place until you choose a release.
 3. Compare the release name, quality, size and source. Expand **Format score** for scored results to see which rules added or subtracted points. Older searches may omit the minimum until you refresh. Clear any text filter if the list looks empty.
 4. Select **Force download** and confirm only the release you want.
 

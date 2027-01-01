@@ -101,7 +101,7 @@ def search(engine, db, job, item, *, actor=None):
                 manual_target(db, job, item, actor)
                 if not engine.current_job(db, job, states=(job['state'],)):
                     raise ValueError('Refresh the request before searching.')
-            reserve(db, job, item, 'search', override=actor is not None)
+            reserve(db, job, item, 'search', override=actor is not None and job['state']!='blocked')
 
 
 def retry_details(db, request_id):
