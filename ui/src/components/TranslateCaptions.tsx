@@ -38,9 +38,9 @@ export default function TranslateCaptions({csrf,save}:{csrf:string;save:(value:R
  const options=(list:Row[])=>list.map(l=><option key={l.code} value={l.code}>{l.name}</option>);
  return <fieldset disabled={busy} className="space-y-3 min-w-0 text-sm">
  {!info?<button className="text-primary" onClick={load}>Load translation languages</button>:<>
- <p>Paste up to 48 numbered SRT cues with timestamps. Limit 4,500 text characters, 3,000 per cue. Times stay in your browser.</p>
+ <p>Paste up to 48 numbered SRT cues with timestamps. Limit 4,500 text characters, 3,000 per cue. Times stay in your browser. Formatting is removed before translation.</p>
  <textarea aria-label="SRT excerpt" className="w-full rounded-lg bg-surface p-2" rows={5} value={raw} maxLength={12000} readOnly={!!info.demo} onChange={e=>{reset();edit(e.target.value)}}/>
- {raw&&!cues.length&&<p>Check the timestamp format (00:00:01,000 --&gt; 00:00:03,000), blank lines and size limits.</p>}
+ {raw&&!cues.length&&<p>Check the timestamp format (00:00:01,000 --&gt; 00:00:03,000), cue order, formatting, blank lines and size limits.</p>}
  <div className="flex flex-wrap gap-3">
  <label className="min-w-0">From<select className="block max-w-full bg-surface p-2" value={source} onChange={e=>{reset();from(e.target.value);to('')}}><option value="">Original language</option>{options(languages)}</select></label>
  <label className="min-w-0">To<select className="block max-w-full bg-surface p-2" disabled={!pair} value={target} onChange={e=>{reset();to(e.target.value)}}><option value="">Translation language</option>{options(targets)}</select></label>

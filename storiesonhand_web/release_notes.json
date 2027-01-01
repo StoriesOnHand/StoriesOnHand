@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.102",
+      "title": "Text-only subtitle translation",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "SRT previews remove formatting before sending captions to the translator.",
+        "Out-of-order cues are flagged before translation. Overlapping cues keep their original timestamps."
+      ]
+    },
+    {
       "version": "0.9.101",
       "title": "Subtitle choice history",
       "date": "2026-12-31",
