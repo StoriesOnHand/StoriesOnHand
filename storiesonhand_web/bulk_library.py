@@ -307,10 +307,13 @@ class BulkMoves:
                 message = str(error) if isinstance(error, (ServiceError, ValueError)) else 'The move stopped and original files were restored where they could be verified.'
                 if counts['kept']:
                     message = f'{message} {counts["kept"]} verified copies were kept at the destination because the originals were already removed.'
+                if counts['review']:
+                    message = f"Files needing review: {counts['review']}. Check both folders before retrying. " + message
                 with db:
                     self._remap(db, counts['mapping'])
                     db.execute("""UPDATE library_bulk_move SET state='recovered', moved_files=?, message=? WHERE id=? AND state='executing'""",
                         (counts['kept'], message[:500], plan_id))
+                self._clear_temps(db, plan_id)
                 if counts['mapping']:
                     self._refresh_inventory()
                 if isinstance(error, (ServiceError, ValueError)):
@@ -339,10 +342,13 @@ class BulkMoves:
                 message = 'The server restarted during this move. Verified originals were kept or restored. Preview again before retrying.'
                 if counts['kept']:
                     message = 'The server restarted during this move. Verified moves were kept. Review both folders for remaining files and subtitles.'
+                if counts['review']:
+                    message = f"Files needing review: {counts['review']}. Check both folders before retrying. " + message
                 with db:
                     self._remap(db, counts['mapping'])
                     db.execute("""UPDATE library_bulk_move SET state='recovered', moved_files=?, message=? WHERE id=? AND state='executing'""",
                         (counts['kept'], message, row['id']))
+                self._clear_temps(db, row['id'])
                 refresh = refresh or bool(counts['mapping'])
             if refresh:
                 self._refresh_inventory()
@@ -583,12 +589,13 @@ class BulkMoves:
         plan = self._plan(db, plan_id)
         mapping = {}
         restored = kept = 0
+        files = self._file_rows(db, plan_id) if plan is not None else []
         if plan is None:
-            return {'restored': restored, 'kept': kept, 'mapping': mapping}
+            return {'restored': restored, 'kept': kept, 'mapping': mapping, 'review': len(files) - kept - restored}
         removing = {entry['ordinal'] for entry in db.execute(
             "SELECT ordinal FROM library_bulk_move_journal WHERE plan_id=? AND phase='unlink' AND outcome IN ('started','ok')",
             (plan_id,))}
-        for row in reversed(self._file_rows(db, plan_id)):
+        for row in reversed(files):
             source, dest, temp = self._locations(plan, row)
             source_ok = self._matches(source, row)
             dest_ok = self._matches(dest, row)
@@ -598,6 +605,15 @@ class BulkMoves:
             published = reserved and temp_ok and dest_ok and self._published(temp, dest)
             try:
                 if source_ok:
+                    # A new file with identical bytes is not the previewed source.
+                    try:
+                        self._expect(source, row)
+                    except ServiceError:
+                        self._mark(db, plan_id, row['ordinal'], 'rollback', 'refused', row['file_state'])
+                        continue
+                    if not published and (os.path.lexists(dest) or os.path.lexists(temp)):
+                        self._mark(db, plan_id, row['ordinal'], 'rollback', 'refused', row['file_state'])
+                        continue
                     if published and not source.samefile(dest):
                         dest.unlink()
                         temp.unlink()
@@ -607,16 +623,16 @@ class BulkMoves:
                 elif source.is_symlink() or (row['ordinal'] not in removing and row['file_state'] != 'done'):
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'refused', row['file_state'])
                     continue
-                elif not source.exists() and dest_ok:
-                    if published:
-                        temp.unlink()
+                elif not source.exists() and published:
+                    # Keep proof of publication until the catalog remap commits.
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'ok', 'done')
                     kept += 1
                 elif not source.exists() and not dest.exists() and temp_ok and reserved:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     if not dest.exists():
                         os.link(temp, dest, follow_symlinks=False)
-                        temp.unlink()
+                    if not self._published(temp, dest) or not self._matches(dest, row):
+                        raise OSError('Destination changed during recovery.')
                     self._mark(db, plan_id, row['ordinal'], 'rollback', 'ok', 'done')
                     kept += 1
                 else:
@@ -629,11 +645,12 @@ class BulkMoves:
                     continue
             except OSError:
                 self._mark(db, plan_id, row['ordinal'], 'rollback', 'failed', row['file_state'])
-        return {'restored': restored, 'kept': kept, 'mapping': mapping}
+        return {'restored': restored, 'kept': kept, 'mapping': mapping, 'review': len(files) - kept - restored}
 
     def _clear_temps(self, db, plan_id):
         plan = self._plan(db, plan_id)
         for row in self._file_rows(db, plan_id):
+            if row['file_state'] != 'done':continue
             _source, dest, temp = self._locations(plan, row)
             if self._published(temp, dest) and self._matches(dest, row):
                 try:

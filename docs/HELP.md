@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## Reviewing interrupted folder moves
+
+If recovery reports files needing review, compare both folders before retrying. A replacement with identical content can still be a different file. Keep any staging files until you have verified your copies. Preview the remaining move again.
+
 ## Protecting existing subtitles
 
 Opt-in upgrades keep the original file and use a separate .verified.srt name. If that path is occupied, the app skips the upgrade. It checks again after the search. A changed original stops publication, even if the download matches an earlier copy.
