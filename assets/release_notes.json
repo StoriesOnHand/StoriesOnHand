@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.126",
+      "title": "Interrupted searches can recover",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Searches interrupted by a closing worker pool or a busy database while saving results wait for the normal retry interval.",
+        "Existing holds stay in place. Other failures still require review."
+      ]
+    },
+    {
       "version": "0.9.125",
       "title": "More reliable dialogue subtitle searches",
       "date": "2027-01-01",

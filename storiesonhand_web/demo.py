@@ -246,6 +246,7 @@ def create_demo():
     @app.get('/api/requests/shared')
     def requests_list():
         rows=[dict(deepcopy(ITEMS[n]),id=n+1,state='available' if n==2 else 'waiting',message='Ready in the fictional library' if n==2 else 'Illustrative pending request',created_at='2026-01-15T16:00:00Z',canManage=True) for n in (0,2,12,35)]
+        rows[0].update(message='Search interrupted during shutdown. Stories on Hand will retry automatically.')
         rows[2].update(state='partial',message='3 of 30 episodes in your library.',
                        retryDetails=[dict(unit='S01E04',reason='Full subtitles missing or unverified',retryAt=int(time.time())+1200)])
         for row in rows:row.update(owner='Demo Visitor',variant='standard',mine=True)

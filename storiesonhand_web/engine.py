@@ -963,9 +963,23 @@ class Engine:
             rejected.update(jobs.previous_failures(job['id']))
             rejected.update(release_management.blocked_fingerprints(db))
             video_guard.search(self,db,job,item)
-            releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
-            if superseded():return
-            jobs.releases(job['id'],releases)
+            try:
+                releases,responded=self.services.search(item,unit,**({'rejected':rejected} if rejected else {}))
+            except RuntimeError as error:
+                if str(error) not in ('cannot schedule new futures after shutdown',
+                                      'cannot schedule new futures after interpreter shutdown'):
+                    raise
+                raise ServiceError('Search interrupted during shutdown.') from error
+            try:
+                # Recheck ownership under the same write lock as the results.
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if superseded():return
+                    jobs.releases(job['id'],releases)
+            except sqlite3.OperationalError as error:
+                if (getattr(error,'sqlite_errorcode',0) & 255) not in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):
+                    raise
+                raise ServiceError('The database was busy saving search results.') from error
             choices=jobs.choices(job['id'])
             eligible=routable(choices)
             if not eligible:
