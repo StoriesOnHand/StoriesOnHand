@@ -161,7 +161,7 @@ function SampleScore({act,profile}:{act:Action;profile:Row}){
  }
  return <details>
    <summary>Test a release name</summary>
-   <p>Preview quality and format points without searching or downloading. Select any flags reported by your indexer. Other request rules still apply.</p>
+   <p>Preview quality and format points without searching or downloading. Select any flags reported by your indexer. Try 1080p or 1920x1080. Conflicting resolutions stop scoring. Other request rules still apply.</p>
    {field('title','Release name')}
    {field('sizeGB','File size (GB)')}
    {field('audio','Audio language (two letters)')}

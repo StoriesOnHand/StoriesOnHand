@@ -114,7 +114,7 @@ The live library refreshes after partial moves. A new preview can move just the 
 
 TV season packs check explicit episode labels before import. Specials stay separate from regular seasons.
 
-Sonarr and Radarr profile previews flag ambiguous quality groups and upgrade cutoffs before activation. Size-based custom formats require a verified positive byte count.
+Sonarr and Radarr profile previews flag ambiguous quality groups and upgrade cutoffs before activation. Size-based custom formats require a verified positive byte count. Profile previews and requests share resolution checks for 4K, pixel dimensions and conflicting labels.
 
 Feed matching groups repeated release IDs from the same provider and respects the configured video retry interval.
 

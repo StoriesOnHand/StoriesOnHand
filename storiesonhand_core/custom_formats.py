@@ -92,14 +92,37 @@ def validate_formats(formats, application):
         for rule in rules:validate_rule(rule,application)
 
 
+_VIDEO_LABEL = re.compile(
+    r'\b(?:(3840|1920|1280)\s*[x×]\s*(2160|1080|720)|'
+    r'(2160|1080|720|576|480)[pi](?:24|25|30|50|60)?(?:fps)?|4k)\b'
+)
+
+
+def video_resolution(title):
+    """Return zero for missing evidence and None for contradictory labels."""
+    text=re.sub(r'[._]+',' ',title.casefold())
+    heights=set()
+    for match in _VIDEO_LABEL.finditer(text):
+        width,height,scan=match.groups()
+        if width and int(width)*9!=int(height)*16:return None
+        heights.add(int(height or scan or 2160))
+    if not heights:
+        # Keep legacy bare heights, but avoid episode labels and size/bitrate tags.
+        text=re.sub(r'\b(?:episode|ep|e|s\d{1,3} *e)[ -]*\d+\b',' ',text)
+        heights={int(n) for n in re.findall(
+            r'\b(2160|1080|720|576|480)\b(?! *(?:[kmg]i?b(?:ps)?|hz|fps|bit|x)\b)',text)}
+    if len(heights)>1:return None
+    return next(iter(heights),0)
+
+
 def media_quality(title, application):
     """Conservative source parsing; unknown quality never satisfies an enabled tier."""
     text=re.sub(r'[._]+',' ',title.casefold())
-    resolution=next((n for n in (2160,1080,720,576,480) if re.search(r'(?<!\d)'+str(n)+r'[pi]?(?!\d)',text)),0)
+    resolution=video_resolution(title)
     modifier=0;source='Unknown'
-    if re.search(r'\b(?:bdmv|bd50|bd25|br disk|blu ray disk)\b',text):source='BR-DISK';modifier=4
+    if re.search(r'\b(?:bdmv|bd50|bd25|br disk|blu[ -]?ray disk)\b',text):source='BR-DISK';modifier=4
     elif re.search(r'\bremux\b',text):source='Remux';modifier=5
-    elif re.search(r'\b(?:bluray|blu ray|bdrip)\b',text):source='Bluray'
+    elif re.search(r'\b(?:blu[ -]?ray|bdrip)\b',text):source='Bluray'
     elif re.search(r'\b(?:web[ -]?dl|webdl)\b',text):source='WEBDL'
     elif re.search(r'\bweb[ -]?rip\b',text):source='WEBRip'
     elif re.search(r'\bhdtv\b',text):source='HDTV'
@@ -195,6 +218,8 @@ def condition(rule, release, item, quality, application, deadline, facts=None):
 def evaluate(definition, release, item, *, seconds=.08, explain=False):
     application=definition['application'];profile=definition['profile'];formats=definition['formats']
     quality=media_quality(str(release.get('title','')),application)
+    if quality['resolution'] is None:
+        raise EvaluationUnavailable('Conflicting resolution labels')
     rank=0;group=None
     for index,tier in enumerate(profile['items']):
         if quality['name'] in tier.get('items',[tier['name']]) and tier['allowed']:

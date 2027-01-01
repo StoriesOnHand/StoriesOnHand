@@ -104,6 +104,8 @@ A recent search, submission or failure can keep a request waiting. Feed checks l
 
 ## A quality profile needs review
 
+Use **Test a release name** before changing a profile. Standard dimensions like **1920x1080** match **1080p**. **4K** and **3840x2160** match **2160p**. If a release lists both 4K and 1080p, choose one with a clear resolution.
+
 Inspect the import preview for duplicate quality IDs, a cutoff outside the enabled tiers, nested groups or disabled members inside an enabled group. Correct the source profile and preview it again. Draft scores remain visible. Unsupported conditions do not contribute partial scores. If a format uses file size, choose a release reporting its size in bytes.
 
 ## A TV pack contains extra episodes

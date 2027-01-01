@@ -121,6 +121,41 @@ class CustomFormatTests(unittest.TestCase):
                         dict(self.release,size=21*1024**3)):
             self.assertFalse(assess(release,dict(self.item,_quality=self.data),{})['eligible'])
 
+    def test_profile_preview_and_selection_agree_on_resolution(self):
+        for app,source in [('radarr',9),('sonarr',6)]:
+            active=dict(self.data,application=app,formats=[self.custom([
+                rule(1080,True,False,'ResolutionSpecification'),
+                rule(source,True,False,'SourceSpecification')])])
+            for label in ('1080p','1920x1080','1920×1080','1920 x 1080','1920x1080.1080p'):
+                title=f'Fictional.Harbor.2024.{label}.Blu-ray.x264-EXAMPLE'
+                release=dict(self.release,title=title)
+                preview=evaluate(active,release,self.item,explain=True)
+                selected=assess(release,dict(self.item,_quality=active),{'_requestOptions':{'variant':'standard'}})
+                self.assertEqual(preview['quality'],'Bluray-1080p',title)
+                self.assertTrue(selected['eligible'],selected)
+                self.assertEqual(selected['resolution'],1080)
+                self.assertEqual(preview['customFormatScore'],100)
+                self.assertEqual(selected['customFormatScore'],100)
+
+    def test_uhd_variants_and_conflicting_labels(self):
+        for label in ('4K','3840x2160','4K.2160p','3840x2160.4K'):
+            release=dict(self.release,title=self.release['title'].replace('1080p',label))
+            self.assertEqual(media_quality(release['title'],'radarr')['name'],'WEBDL-2160p')
+            self.assertTrue(assess(release,self.item,{'_requestOptions':{'variant':'4k'}})['eligible'])
+            self.assertFalse(assess(release,self.item,{'_requestOptions':{'variant':'standard'}})['selectable'])
+        for label in ('4K.1080p','1920x1080.720p','1080p.2160p'):
+            release=dict(self.release,title=self.release['title'].replace('1080p',label))
+            result=assess(release,dict(self.item,_quality=self.data),{})
+            self.assertFalse(result['selectable'])
+            self.assertFalse(result['eligible'])
+            self.assertIn('Conflicting resolution labels',result['reasons'])
+            with self.assertRaises(EvaluationUnavailable):evaluate(self.data,release,self.item)
+
+    def test_episode_numbers_and_bitrates_do_not_set_quality(self):
+        for label in ('S02E2160','Episode 1080','EP.720','2160kbps','1080 MB','480 Hz','2160p60fpsx'):
+            self.assertEqual(media_quality('Story.'+label+'.WEB-DL','sonarr')['resolution'],0,label)
+        self.assertEqual(media_quality('Story.S02E2160.720p.WEB-DL','sonarr')['resolution'],720)
+
     def test_application_source_enums_are_distinct(self):
         self.assertEqual(media_quality(self.release['title'],'radarr')['source'],7)
         self.assertEqual(media_quality(self.release['title'],'sonarr')['source'],3)
