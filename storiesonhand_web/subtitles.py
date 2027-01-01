@@ -637,6 +637,7 @@ class Subtitles:
                     return
                 candidates,partial=self.providers.search(identity,policy['language'],hearing=policy['hearing'],forced=policy['forced'])
                 self.authorize(db,row)
+                partial_delay=max(21600,partial) if partial else 0
                 # Rank first, then skip excluded and duplicate provider files before
                 # limiting what is saved. A skipped file should reveal the next match.
                 seen=self.excluded(db,row['id'])
@@ -652,7 +653,7 @@ class Subtitles:
                 if automatic:
                     candidate=next((v for v in candidates if self.is_verified_upgrade(v,baseline)),None)
                     if candidate is None:
-                        self.fail(db,row,'No better file-hash match yet. The original subtitle was kept.',21600 if partial else 86400)
+                        self.fail(db,row,'No better file-hash match yet. The original subtitle was kept.',partial_delay or 86400)
                         return
                 else:
                     with db:db.execute('UPDATE subtitle_job SET candidates=?,updated=? WHERE id=? AND identity=?',(json.dumps(candidates),time.time(),row['id'],row['identity']))
@@ -662,9 +663,9 @@ class Subtitles:
                     if upgrade and not candidates:message='No alternate subtitles were found. Search again when ready.'
                     if partial:message+=' One provider is temporarily unavailable.'
                     # Search first at 6 hours, then back off to at most a week
-                    # for persistent misses. A provider outage must not push a
-                    # search out by days, and "Search again" resets attempts.
-                    delay=21600 if partial else min(604800,21600*2**min(5,max(0,row['attempts'])))
+                    # for persistent misses. Partial outages respect provider
+                    # cooldowns without inheriting the missed-search multiplier.
+                    delay=partial_delay or min(604800,21600*2**min(5,max(0,row['attempts'])))
                     now=time.time()
                     with db:db.execute("UPDATE subtitle_job SET state=?,message=?,due=?,attempts=attempts+1,updated=? WHERE id=? AND identity=?",('review' if candidates or upgrade else 'missing',message,now+delay,now,row['id'],row['identity']))
                     return
@@ -686,7 +687,13 @@ class Subtitles:
                 content=preview['content']
             else:
                 if not row['selected'] and not timing and not upgrade and not automatic:
-                    candidate,content=self.download_exact(db,row,policy,candidates)
+                    try:
+                        candidate,content=self.download_exact(db,row,policy,candidates)
+                    except SubtitleProviderError as error:
+                        # Keep longer search cooldowns if the fallback file also fails.
+                        if partial and partial>error.retry_after:
+                            raise SubtitleProviderError(str(error),retry_after=partial) from error
+                        raise
                 else:
                     content=self.providers.download(candidate)
                 if timing:

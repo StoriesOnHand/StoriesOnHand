@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.111",
+      "title": "Separate forced subtitle outages from missing results",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Full tracks can use a fallback while forced tracks keep their own OpenSubtitles retry.",
+        "Failed searches and fallback downloads respect longer provider delays, up to seven days."
+      ]
+    },
+    {
       "version": "0.9.110",
       "title": "See why a sample release missed a format",
       "date": "2027-01-01",

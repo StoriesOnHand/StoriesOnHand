@@ -80,6 +80,29 @@ class SubtitleProviderTests(unittest.TestCase):
         self.assertEqual(len(rows),1);self.assertTrue(rows[0]['exact']);self.assertFalse(rows[0]['hashMatch'])
         self.assertEqual(remote.call_args.kwargs['params']['parent_tmdb_id'],42)
 
+    def test_busy_provider_respects_bounded_retry_after_and_closes(self):
+        from storiesonhand_web.subtitle_providers import response_bytes
+        for status,header,expected in [(429,'7200',7200),(429,'60',3600),(503,'invalid',900),
+                                       (429,'99999999',604800),(503,'Thu, 01 Jan 1970 02:00:00 GMT',7200)]:
+            response=Mock(status_code=status,headers={'Retry-After':header})
+            with patch('storiesonhand_web.subtitle_providers.time.time',return_value=0), self.assertRaises(SubtitleProviderError) as raised:
+                response_bytes(response,1024)
+            self.assertEqual(raised.exception.retry_after,expected)
+            response.close.assert_called_once()
+
+    def test_only_capable_providers_count_and_longest_outage_wins(self):
+        providers=SubtitleProviders({'services':{'subdl':{'api_key':'fictional'}}})
+        with patch('storiesonhand_web.subdl.search') as fallback:
+            with self.assertRaisesRegex(SubtitleProviderError,'OpenSubtitles'):
+                providers.search({'tmdbId':42},'en',forced=True)
+            fallback.assert_not_called()
+            providers.config['services']['opensubtitles']={'api_key':'fictional'}
+            fallback.side_effect=SubtitleProviderError('Busy',retry_after=43200)
+            with patch.object(providers,'opensubtitles',side_effect=SubtitleProviderError('Unavailable')):
+                with self.assertRaises(SubtitleProviderError) as raised:
+                    providers.search({'tmdbId':42},'en')
+                self.assertEqual(raised.exception.retry_after,43200)
+
     def test_bad_rows_and_failed_secondary_provider_keep_valid_choices(self):
         identity=dict(tmdbId=42,tvdbId=5,season=1,episode=2,release='月の島.S01E02')
         attrs=dict(language='en',feature_details=dict(parent_tmdb_id=42,season_number=1,episode_number=2),
@@ -304,6 +327,45 @@ class SubtitleWorkTests(unittest.TestCase):
         check('prefer',False)
         self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
         self.assertEqual(self.path.read_bytes(),original)
+
+    def test_full_fallback_forced_outage_and_recovery_remain_independent(self):
+        self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='any'))
+        self.assertEqual(self.work.scan(self.db,self.admin,self.identity)['queued'],2)
+        jobs={json.loads(r['policy'])['forced']:r for r in self.db.execute('SELECT * FROM subtitle_job')}
+        full=dict(self.candidate,provider='subdl')
+        forced=dict(self.candidate,provider='opensubtitles',fileId=22,forced=True)
+        providers=SubtitleProviders({'services':{name:{'api_key':'fictional'} for name in ('opensubtitles','subdl')}})
+        with patch.object(self.work,'providers',providers),patch.object(self.work,'embedded',return_value=[]), \
+                patch.object(providers,'opensubtitles',side_effect=SubtitleProviderError('Quota',retry_after=43200)) as primary, \
+                patch('storiesonhand_web.subdl.search',return_value=[full]) as fallback, \
+                patch.object(providers,'download',return_value=SRT) as download:
+            self.work.process(self.db,jobs[False])
+            self.work.process(self.db,jobs[True])
+            fallback.assert_called_once()
+            download.assert_called_once()
+            self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT)
+            self.assertFalse(self.path.with_suffix('.en.forced.srt').exists())
+            row=self.db.execute('SELECT * FROM subtitle_job WHERE id=?',(jobs[True]['id'],)).fetchone()
+            self.assertEqual(row['state'],'failed')
+            self.assertAlmostEqual(row['due']-row['updated'],43200,delta=1)
+            primary.side_effect=None
+            primary.return_value=[forced]
+            self.work.process(self.db,row)
+            self.assertEqual(self.path.with_suffix('.en.forced.srt').read_bytes(),SRT)
+            self.assertEqual(self.path.with_suffix('.en.srt').read_bytes(),SRT)
+            self.assertEqual([call.args[0]['forced'] for call in download.call_args_list],[False,True])
+            fallback.assert_called_once()
+
+    def test_partial_provider_cooldown_survives_empty_search_and_failed_fallback(self):
+        row=self.scan()
+        with patch.object(self.work,'embedded',return_value=[]), patch.object(self.work.providers,'search') as search, \
+                patch.object(self.work.providers,'download',side_effect=SubtitleProviderError('Busy',retry_after=900)):
+            for choices,state in [([], 'missing'),([self.candidate],'failed')]:
+                search.return_value=(choices,43200)
+                self.work.process(self.db,row)
+                row=self.db.execute('SELECT * FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()
+                self.assertEqual(row['state'],state)
+                self.assertAlmostEqual(row['due']-row['updated'],43200,delta=1)
 
     def test_full_and_forced_are_independent(self):
         self.work.save(self.db,self.admin,dict(enabled=True,languages=['en'],forced=False,bothTracks=True,hearing='any'))

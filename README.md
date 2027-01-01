@@ -249,3 +249,7 @@ Select the full Specials season to include it. With season packs enabled, a comp
 ### Explain a sample score
 
 In Pro, open Settings → Quality and review a guide preset. Expand **Test a release name**, enter the sample and select its indexer flags. Leaving all flags unchecked simulates a release with no flags. Choose **Score sample**, then expand **Why other formats did not match** to see failed conditions. Testing leaves profiles and downloads unchanged. Actual releases with unknown flags still require verification. The public demo uses two fictional rules.
+
+### When only the full subtitle arrives
+
+Full and forced tracks have separate jobs. SubDL can supply a full track but cannot verify forced dialogue. Check the OpenSubtitles connection for forced tracks. A provider outage now reports the failure separately from a search with no matches. Automatic retries for that job respect longer provider delays up to seven days.
