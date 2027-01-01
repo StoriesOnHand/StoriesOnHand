@@ -410,6 +410,50 @@ class PagedMoveTests(unittest.TestCase):
         BulkMoves(self.setup, self.engine).recover(self.db)
         self.assertEqual(dest.read_bytes(), original.read_bytes())
 
+    def interrupted_move(self):
+        self.allow()
+        source = self.source / 'fixture.mkv'
+        source.write_bytes(b'fictional bytes')
+        key = self.preview()['planId']
+        self.moves.claim(self.db, self.actor, key, 'Movies')
+        plan = self.moves._require_executing(self.db, key)
+        self.moves._copy_all(self.db, plan)
+        row = self.moves._file_rows(self.db, key)[0]
+        self.moves._mark(self.db, key, row['ordinal'], 'unlink', 'started', 'verified')
+        return key, self.moves._locations(plan, row)
+
+    def test_restart_refuses_identical_destination_replacement_after_unlink(self):
+        key, (source, dest, temp) = self.interrupted_move()
+        source.unlink()
+        dest.unlink()
+        dest.write_bytes(temp.read_bytes())
+        self.moves.recover(self.db)
+        plan = self.moves._plan(self.db, key)
+        self.assertEqual(plan['moved_files'], 0)
+        self.assertIn('Files needing review: 1', plan['message'])
+        self.assertFalse(dest.samefile(temp))
+        self.assertEqual(temp.read_bytes(), b'fictional bytes')
+
+    def test_restart_preserves_copies_if_original_was_replaced(self):
+        key, (source, dest, temp) = self.interrupted_move()
+        replacement = self.source / 'new.mkv'
+        replacement.write_bytes(source.read_bytes())
+        replacement.replace(source)
+        self.moves.recover(self.db)
+        self.assertIn('Files needing review: 1', self.moves._plan(self.db,key)['message'])
+        self.assertTrue(dest.samefile(temp))
+        self.assertEqual(source.read_bytes(),dest.read_bytes())
+
+    def test_second_interruption_keeps_publication_proof_until_commit(self):
+        key, (source, dest, temp) = self.interrupted_move()
+        source.unlink()
+        self.assertEqual(self.moves._rollback(self.db,key)['kept'],1)
+        self.assertTrue(dest.samefile(temp))
+        BulkMoves(self.setup,self.engine).recover(self.db)
+        self.assertFalse(temp.exists())
+        self.assertEqual(self.moves._plan(self.db,key)['moved_files'],1)
+        self.assertEqual(dest.read_bytes(),b'fictional bytes')
+
     def test_crash_during_copy_restores_originals_and_keeps_finished_copies(self):
         self.allow()
         first = self.source / 'first.mkv'

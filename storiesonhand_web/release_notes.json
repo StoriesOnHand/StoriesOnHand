@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.94",
+      "title": "Safer recovery for interrupted folder moves",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Recovery checks file identity as well as content. Replaced files are left for review.",
+        "Verified copies retain their staging link until the library update commits, even during a second interruption."
+      ]
+    },
+    {
       "version": "0.9.93",
       "title": "Safer subtitle upgrades",
       "date": "2026-12-31",

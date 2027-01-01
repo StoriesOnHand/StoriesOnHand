@@ -50,6 +50,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 0.9.93 subtitle tests cover invalid scores, unknown hearing flags, alternate files appearing during search, and edits during identical downloads.
 
+0.9.94 bulk move tests cover identical replacements after interruption, source identity changes and a second interruption before catalog commit.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

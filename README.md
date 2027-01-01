@@ -138,6 +138,8 @@ Automatic subtitle downloads can switch to another exact provider match after an
 
 Automatic subtitle upgrades check for an existing verified alternate before contacting providers.
 
+Interrupted folder moves leave unexpected replacements in place for review.
+
 ## Quick start
 
 > [!IMPORTANT]
