@@ -237,6 +237,20 @@ class SubtitleRouteTests(unittest.TestCase):
             self.db.execute('UPDATE gather_user SET is_admin=0 WHERE id=1')
         self.assertEqual(self.post(url,choice).status_code,403)
 
+    def test_verified_scores_are_limited_to_saved_upgrades(self):
+        key='a'*32
+        with self.db:
+            self.insert(key,'available',time.time())
+            self.db.execute("UPDATE subtitle_job SET identity=?,policy=? WHERE id=?",
+                (json.dumps(dict(verifiedMatchScore=100,subtitleBaseline=dict(matchScore=80,sha256='private-fixture'))),
+                 json.dumps(dict(language='en',forced=False,upgrade=True,automaticUpgrade=True)),key))
+        def report():return self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
+        row=report()
+        self.assertEqual(row['upgradeScores'],dict(original=80,verified=100))
+        self.assertNotIn('private-fixture',str(row))
+        with self.db:self.db.execute("UPDATE subtitle_job SET state='skipped' WHERE id=?",(key,))
+        self.assertIsNone(report()['upgradeScores'])
+
     def insert(self,identity,state,stamp):
         self.db.execute('''INSERT INTO subtitle_job(id,actor_id,catalog_id,media,identity,policy,signature,state,message,due,updated)
             VALUES(?,1,?,?,? ,?,'fictional',?,'Fictional status',0,?)''',

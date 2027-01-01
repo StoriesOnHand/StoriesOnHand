@@ -482,6 +482,8 @@ class SubtitleWorkTests(unittest.TestCase):
         self.assertEqual(download.call_args.args[0]['fileId'],'verified-fixture')
         self.assertEqual(original.read_bytes(),SRT)
         self.assertEqual(self.path.with_suffix('.en.verified.srt').read_bytes(),upgraded)
+        saved=json.loads(self.db.execute('SELECT identity FROM subtitle_job WHERE id=?',(row['id'],)).fetchone()[0])
+        self.assertEqual((saved['subtitleBaseline']['matchScore'],saved['verifiedMatchScore']),(80,100))
         self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
 
     def test_existing_sidecar_accepts_reordered_flags_but_never_mixes_subtitle_types(self):

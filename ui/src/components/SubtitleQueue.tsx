@@ -112,6 +112,10 @@ export function SubtitleQueue({csrf,paused}:Props&{paused:boolean}){
  {rows(data.items).map(job=><article key={job.id} className="review-item">
  <h4>{job.title} · {job.language} {job.forced?'· Forced':''}</h4><small>{job.file}</small>
  <p>{job.state} · {job.message}</p>
+ {job.upgradeScores&&<div className="my-2 rounded-xl bg-primary/10 px-3 py-2 text-sm">
+ <strong>File match · {job.upgradeScores.original}/100 → {job.upgradeScores.verified}/100</strong>
+ <p>The alternate matches the video file hash. Both tracks are saved. Check timing and translation during playback.</p>
+ </div>}
  {rows(job.history).length>0&&<details>
  <summary>Check history</summary>
  <ol className="my-2 space-y-1">

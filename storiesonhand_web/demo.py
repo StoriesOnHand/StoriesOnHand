@@ -413,6 +413,10 @@ def create_demo():
                 language='en',state='review',message='Example only. Compare timing before choosing.',candidates=choices,
                 history=[dict(state='review',changed=1768492803),dict(state='searching',changed=1768492801),
                          dict(state='queued',changed=1768492800)],excludedCount=0,skippedProviders=[]))
+        if request.args.get('status','all') in ('all','available'):
+            items.append(dict(id='example-upgrade',title='The Silver Orchard',file='Orchard.S01E01.mkv',
+                language='en',forced=False,state='available',upgrade=True,upgradeScores=dict(original=80,verified=100),
+                message='Verified alternate saved. Original kept.',candidates=[]))
         return jsonify(items=items,page=1,totalPages=1,total=len(items))
 
     @app.get('/api/admin/subtitles/settings')
