@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.109",
+      "title": "Match requested specials in season packs",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "When you select Specials and season packs are enabled, complete aired specials can match explicit episode ranges alongside regular seasons.",
+        "Regular seasons keep their own search. Ambiguous extras and conflicting episode labels are rejected."
+      ]
+    },
+    {
       "version": "0.9.108",
       "title": "Check library browsing during refresh",
       "date": "2027-01-01",

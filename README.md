@@ -241,3 +241,7 @@ The upgrade check also verifies a separate media volume with a seeding hard link
 ### Browsing during library refresh
 
 You can keep browsing My Library during a refresh. Reload after it finishes to see newly indexed titles. The release checks verify four sessions browsing 5,000 fictional movies during three refreshes. See the [benchmark and limitations](https://github.com/StoriesOnHand/StoriesOnHand/blob/main/docs/V1_ACCEPTANCE.md#concurrent-paging-during-refresh).
+
+### Specials in season packs
+
+Select the full Specials season to include it. With season packs enabled, a complete aired season can match an exact release such as `S00E01-E02 + S01E01-E02`. The files must identify each episode by season and number. A label like “plus specials” is too vague. Regular season searches still work separately.

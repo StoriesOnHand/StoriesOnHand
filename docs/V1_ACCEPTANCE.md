@@ -24,7 +24,7 @@ An isolated restart after the first source unlink tests import history, inventor
 
 Linux fixtures verify the in-memory inventory after a second unlink fails, after restart recovery and after retrying the remaining subtitle alone.
 
-The cross-season Linux media fixture rejects extra season-zero files and contradictory TV labels before library publication, then imports the corrected pack. It does not establish automatic special-season pack support.
+The cross-season Linux media fixture rejects extra season-zero files and contradictory TV labels before library publication, then imports the corrected pack. A separate case opts into Season 00 and imports an explicitly labeled mixed pack to Season 00 and Season 01 folders. Expansion tests retain the regular-only fallback. Generic extras, absolute-only specials and ambiguous mappings are unsupported.
 
 Synthetic Sonarr and Radarr previews cover duplicate tier and member IDs, invalid cutoff types, nested or disabled group members and unknown rules. Custom format tests verify negated size conditions at both boundaries and refuse unavailable byte counts.
 
