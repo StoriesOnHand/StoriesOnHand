@@ -25,6 +25,68 @@ class VideoHub(unittest.TestCase):
             self.assertEqual(logo.data, (static/'stories-mark.png').read_bytes())
         self.assertIn('/soh-39f99e6c.png', (static/'hub/index.html').read_text(encoding='utf8'))
 
+    def test_video_upgrade_and_return_to_original_store(self):
+        import json
+        import sqlite3
+        from contextlib import closing
+        from unittest.mock import patch
+        from storiesonhand_core.library import Library, Principal
+        from storiesonhand_web.python_upgrade import DB, prepare
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, STORIESONHAND_VIDEO_ONLY='1'):
+            root=Path(folder)
+            original,config,candidate=root/'original',root/'config',root/'candidate'
+            config.mkdir()
+            password=secrets.token_urlsafe(24)
+            origin='http://127.0.0.1'
+            settings=dict(public_url=origin,session_secret=secrets.token_urlsafe(40),
+                          owner=dict(username='fixture',password_hash=generate_password_hash(password)),
+                          disable_background=True,engine=dict(test_library=folder))
+            (config/'settings.json').write_text(json.dumps(settings))
+
+            def boot(data):
+                client=create_app(dict(settings,data_dir=str(data))).test_client()
+                self.assertEqual(client.get('/api/requests',base_url=origin).status_code,401)
+                csrf=client.get('/api/session',base_url=origin).json['csrf']
+                login=client.post('/api/login',base_url=origin,json=dict(username='fixture',password=password),
+                                  headers={'Origin':origin,'X-CSRF-Token':csrf})
+                self.assertEqual(login.status_code,200)
+                with client.get('/requests',base_url=origin) as page:
+                    self.assertIn(b'/assets/hub/static/',page.data)
+                response=client.get('/api/requests',base_url=origin)
+                self.assertEqual(response.status_code,200)
+                return response.data
+
+            self.assertNotIn(b'Fixture Voyage',boot(original))
+            with closing(sqlite3.connect(original/DB)) as db,db:
+                db.row_factory=sqlite3.Row
+                library=Library(db)
+                item=dict(kind='movie',title='Fixture Voyage',ref='tmdb:movie:943211',provider='tmdb',providerId='943211')
+                cid=library.catalog(kind='movie',provider='tmdb',provider_id='943211',title=item['title'],metadata=item)
+                request=library.request(Principal(1,True,True),cid)
+                db.execute("DELETE FROM engine_setting WHERE key IN ('video-first-id','video-startup-v1')")
+                db.executemany('INSERT OR REPLACE INTO engine_setting VALUES(?,?)',
+                               [('enabled','true'),('release-feed-enabled','true'),('video-retry-minutes','47')])
+            before=(original/DB).read_bytes()
+            self.assertFalse(candidate.exists())
+            self.assertEqual(prepare(original,config)['request'],1)
+            self.assertFalse(candidate.exists())
+            self.assertEqual(prepare(original,config,candidate)['request'],1)
+            for _ in range(2):
+                self.assertIn(b'Fixture Voyage',boot(candidate/'data'))
+                with closing(sqlite3.connect(candidate/'data'/DB)) as db:
+                    flags=dict(db.execute('SELECT key,value FROM engine_setting'))
+                    self.assertEqual(flags['video-first-id'],str(request+1))
+                    self.assertEqual(flags['new-video-only'],'true')
+                    self.assertEqual((flags['enabled'],flags['release-feed-enabled']),('false','false'))
+                    self.assertEqual(flags['video-retry-minutes'],'47')
+                    self.assertEqual(db.execute('SELECT count(*) FROM acquisition_job').fetchone()[0],0)
+                    self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+            self.assertEqual((original/DB).read_bytes(),before)
+            self.assertIn(b'Fixture Voyage',boot(original))
+            with closing(sqlite3.connect(original/DB)) as db:
+                self.assertEqual(dict(db.execute('SELECT key,value FROM engine_setting'))['enabled'],'true')
+
     def test_authenticated_routes(self):
         from unittest.mock import patch
         for mode in ('0', '1'):

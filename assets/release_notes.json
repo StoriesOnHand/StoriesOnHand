@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.104",
+      "title": "Keep existing requests on hold during upgrades",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Offline upgrades now set a missing automatic download cutoff after the last existing request.",
+        "The prepared copy keeps its previous cutoff when present. Downloads and release feeds stay paused for review."
+      ]
+    },
+    {
       "version": "0.9.103",
       "title": "Review the audio clip before transcription",
       "date": "2027-01-01",

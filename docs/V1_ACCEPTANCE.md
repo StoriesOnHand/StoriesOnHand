@@ -187,6 +187,10 @@ availability. A provisional local target is under 250 ms for continued pages
 in this fixture. Network storage, concurrent users, client rendering, restricted
 accounts with uncached metadata and ARM hosts need separate measurements.
 
+## Video upgrade rehearsal
+
+The packaged video hub suite runs on each native Linux release builder. Its isolated fixture signs in to a fresh install, adds an existing request, removes the startup marker and cutoff to simulate the older layout, runs preflight and stages a copy. Two candidate starts check request visibility, paused automation, retry settings, job count and SQLite integrity. The test compares original database bytes and returns to the original store. This uses the candidate binary for both stores. Separately rehearse switching image versions and restoring external mounts.
+
 ## Final release gate
 
 - Demonstrate the complete workflow on fictional libraries with fresh install,

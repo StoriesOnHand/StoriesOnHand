@@ -77,7 +77,10 @@ def prepare(data, config, destination=None):
         with closing(sqlite3.connect(target/DB)) as conn:
             with conn:
                 conn.executemany('INSERT OR REPLACE INTO engine_setting(key,value) VALUES(?,?)',
-                                 [('enabled','false'),('release-feed-enabled','false')])
+                                 [('enabled','false'),('release-feed-enabled','false'),('new-video-only','true')])
+                # Explicit video mode skips the legacy startup migration. Protect
+                # existing requests on the staged copy before its first boot.
+                conn.execute("INSERT OR IGNORE INTO engine_setting(key,value) SELECT 'video-first-id',coalesce(max(id),0)+1 FROM request")
             check(conn.execute('PRAGMA integrity_check').fetchall()==[('ok',)], 'Copy failed integrity verification.')
             for table,count in counts.items():
                 check(conn.execute('SELECT count(*) FROM '+table).fetchone()==(count,), 'Record counts changed.')
