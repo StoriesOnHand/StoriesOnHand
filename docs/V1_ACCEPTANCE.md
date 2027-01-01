@@ -224,6 +224,10 @@ changing membership, real network storage or metadata fetches.
 
 The packaged video hub suite runs on each native Linux release builder. Its isolated fixture signs in to a fresh install, adds an existing request, removes the startup marker and cutoff to simulate the older layout, runs preflight and stages a copy. Two candidate starts check request visibility, paused automation, retry settings, job count and SQLite integrity. The test compares original database bytes and returns to the original store. This uses the candidate binary for both stores. Before staging each native image, run `bash scripts/rehearse_video_upgrade.sh --pull-baseline` and `bash scripts/rehearse_video_upgrade.sh candidate`. This starts version 0.9.105 with fictional data, simulates a missing cutoff, stages a copy with the candidate, reopens that copy in another container and returns to the old image and original database. Each application container runs offline. A second disposable Docker volume holds the library and downloads. The original image indexes a fictional movie linked to a seed file plus two subtitle sidecars. Each boot must find only the library path without reindexing, reject the download path and preserve the files, contents, hard links, ownership and modes. This covers Docker volumes on native Linux runners. Network filesystems and physical power loss require separate verification.
 
+## Keyboard navigation
+
+Run the exported function in tests/check_search_keyboard.cjs with a fresh Playwright page and the origin of a GET-only fictional demo at phone, tablet and desktop widths. Check both modes for initial focus, reverse tabbing, Escape, focus return, shortcut reopening and an accessible close button.
+
 ## Final release gate
 
 - Demonstrate the complete workflow on fictional libraries with fresh install,
