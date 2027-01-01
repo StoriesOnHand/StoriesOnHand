@@ -452,3 +452,7 @@ Only connect services and use media you are authorized to access. Review the [re
 ### Remove a title from My Library
 
 In Pro, hover over a poster or row, or use Tab to reach the trash button. On a touchscreen, tap the trash button directly. Review the files and any matching requests before confirming. Check the recovery period carefully. If the recycle bin is off, deletion is permanent. Simple mode and the public demo hide this action.
+
+### Upgrade checks
+
+Before publication, Linux builds check an upgrade from 0.9.105, restart the prepared copy and reopen the original store with the previous image. These checks use fictional data. Keep your original image, configuration and database together for rollback. See the [upgrade guide](PYTHON_UPGRADE.md).

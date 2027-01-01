@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.106",
+      "title": "Check upgrades before publishing",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Linux release builds now rehearse a staged upgrade and restart on both amd64 and arm64.",
+        "The previous image must reopen the original fictional library before the candidate can be published."
+      ]
+    },
+    {
       "version": "0.9.105",
       "title": "Review removals from My Library",
       "date": "2027-01-01",

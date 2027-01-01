@@ -189,7 +189,7 @@ accounts with uncached metadata and ARM hosts need separate measurements.
 
 ## Video upgrade rehearsal
 
-The packaged video hub suite runs on each native Linux release builder. Its isolated fixture signs in to a fresh install, adds an existing request, removes the startup marker and cutoff to simulate the older layout, runs preflight and stages a copy. Two candidate starts check request visibility, paused automation, retry settings, job count and SQLite integrity. The test compares original database bytes and returns to the original store. This uses the candidate binary for both stores. Separately rehearse switching image versions and restoring external mounts.
+The packaged video hub suite runs on each native Linux release builder. Its isolated fixture signs in to a fresh install, adds an existing request, removes the startup marker and cutoff to simulate the older layout, runs preflight and stages a copy. Two candidate starts check request visibility, paused automation, retry settings, job count and SQLite integrity. The test compares original database bytes and returns to the original store. This uses the candidate binary for both stores. Before staging each native image, run `bash scripts/rehearse_video_upgrade.sh --pull-baseline` and `bash scripts/rehearse_video_upgrade.sh candidate`. This starts version 0.9.105 with fictional data, simulates a missing cutoff, stages a copy with the candidate, reopens that copy in another container and returns to the old image and original database. Each application container runs offline. This does not exercise external media mounts or physical power loss.
 
 ## Final release gate
 
