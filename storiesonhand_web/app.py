@@ -2176,6 +2176,12 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def history_plans():
         return jsonify(items=[{'planId':row['id'],**migration.status(account().id,row['id'])} for row in db().execute('SELECT id FROM history_plan WHERE actor=? AND expires>? ORDER BY rowid DESC LIMIT 5',(account().id,time.time()))])
 
+    @app.post('/api/admin/migration/seerr/<plan>/helper')
+    @administrator
+    def save_history_helper(plan):
+        updates=migration.save_helper(db(),account(),plan,request.get_json(silent=True))
+        return jsonify(members=[{'id':identity,'capabilities':value} for identity,value in updates.items()])
+
     @app.post('/api/admin/migration/seerr/<plan>/start')
     @administrator
     def import_history(plan):return jsonify(migration.start(account().id,plan,request.get_json(silent=True))),202

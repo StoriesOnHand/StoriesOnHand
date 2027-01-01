@@ -43,6 +43,50 @@ class AdministrationFixture(unittest.TestCase):
 
 
 class MemberPermissionTests(AdministrationFixture):
+    def helper_preview(self):
+        from unittest.mock import patch
+        from storiesonhand_web.migration import SeerrSource,helper_suggestions
+        users=[dict(id=i,name=remote,helpers=helper_suggestions(16),
+                    identities=[dict(provider='emby',server_id='fictional',remote_id=remote)])
+               for i,remote in [(9,'delegate'),(10,'other')]]
+        data=dict(source='fixture',users=users,rows=[],watchlist=[],blocklist=[])
+        with patch.object(SeerrSource,'snapshot',return_value=data):
+            plan=self.post(1,'/api/admin/migration/seerr/preview',
+                           dict(url='https://old.example.invalid',apiKey=secrets.token_urlsafe(20))).json
+        target=plan['accounts'][0]['helperReview']['targetId']
+        self.assertEqual(target,self.delegate)
+        return '/api/admin/migration/seerr/'+plan['planId']+'/helper',dict(
+            sourceId=9,targetId=target,changes={'requests.approve':True})
+
+    def test_helper_preview_requires_current_unique_match(self):
+        url,body=self.helper_preview()
+        self.assertEqual(self.post(self.member,url,body).status_code,403)
+        self.assertEqual(self.post(1,url,dict(body,targetId=self.other)).status_code,400)
+        with self.db:self.db.execute("UPDATE media_identity SET user_id=? WHERE remote_id='other'",(self.delegate,))
+        self.assertEqual(self.post(1,url,body).status_code,400)
+        with self.db:self.db.execute("UPDATE media_identity SET user_id=? WHERE remote_id='other'",(self.other,))
+        for change in ("actor=2","actor=1,status='running'","status='ready',expires=0"):
+            with self.db:self.db.execute('UPDATE history_plan SET '+change)
+            self.assertEqual(self.post(1,url,body).status_code,400)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM user_privilege').fetchone()[0],0)
+
+    def test_helper_preview_approval_preserves_privacy(self):
+        url,body=self.helper_preview()
+        result=self.post(1,url,body)
+        self.assertEqual(result.status_code,200,result.json)
+        grants=result.json['members'][0]['capabilities']
+        self.assertEqual({k for k,v in grants.items() if v},{'requests.approve','requests.view'})
+        rid=Library(self.db).request(Principal(self.member,True),self.catalog)
+        with self.db:self.db.execute("UPDATE request_approval SET state='pending' WHERE request_id=?",(rid,))
+        queue=self.get(self.delegate,'/api/requests?scope=all').json
+        self.assertEqual(len(queue['items']),1)
+        for field in ('Fictional requester','owner_id','requesters'):self.assertNotIn(field,json.dumps(queue))
+        self.assertFalse(queue['items'][0]['canManage'])
+        self.assertEqual(self.post(self.delegate,f'/api/admin/requests/{rid}/decision',{'decision':'approved'}).status_code,200)
+        self.assertEqual(self.get(self.delegate,f'/api/requests/{rid}/releases').status_code,403)
+        self.assertEqual(self.post(self.delegate,url,body).status_code,403)
+
+
     def test_only_admin_can_read_one_active_members_grants(self):
         self.grant('requests.approve')
         url=f'/api/admin/users/{self.delegate}/privileges'

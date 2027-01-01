@@ -335,6 +335,26 @@ class HistoryMigration:
                 'watchlist':sum(watches.values()),'blocklist':len(data.get('blocklist',[])),'warnings':data.get('warnings',[]),
                 'message':'Only reviewed matches and selected data will import. No downloads will start. Optional video policies can restrict future requests but cannot grant roles or wider access.'}
 
+    def save_helper(self,db,actor,plan,body):
+        from storiesonhand_core.privileges import save_many
+        if (not isinstance(body,dict) or set(body)!={'sourceId','targetId','changes'}
+                or type(body['sourceId']) is not int or len(plan)!=32):
+            raise ValueError('Review one Seerr helper at a time.')
+        source,target=body['sourceId'],body['targetId']
+
+        def verify_match():
+            # Check the encrypted preview under the same write lock as the grant.
+            row=db.execute("SELECT payload FROM history_plan WHERE id=? AND actor=? AND status='ready' AND expires>?",
+                           (plan,actor.id,time.time())).fetchone()
+            if not row:raise ValueError('Preview Seerr again before changing helper permissions.')
+            data=json.loads(self.cipher.decrypt(row[0]))
+            matches=[u for u in data['users'] if match_account(db,u['identities'])==target]
+            if (target==1 or data.get('suggestions',{}).get(str(source))!=target or len(matches)!=1
+                    or matches[0]['id']!=source or not matches[0].get('helpers')):
+                raise ValueError('Account match changed. Preview Seerr again.')
+
+        return save_many(db,actor,[target],body['changes'],before_save=verify_match)
+
     def status(self,actor,plan):
         with closing(self.connect()) as db:row=db.execute('SELECT * FROM history_plan WHERE id=? AND actor=?',(plan,actor)).fetchone()
         if not row:raise ValueError('This import preview is not available for your account.')

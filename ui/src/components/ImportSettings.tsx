@@ -87,6 +87,7 @@ export function HistoryImport({data,csrf}:Props){
  <label><input type="checkbox" name="notifications" onChange={clear}/> Read notification choices for linked Seerr users. Only supported event categories are retained.</label>
  <button type="submit" disabled={running}>Preview history</button></form>}
  {plan&&<section>
+ <p>Helper changes require a unique account match. Save them before starting the import.</p>
  <p>{plan.matchedRequests} matched requests · {plan.unmatchedRequests} unmatched</p>
  <details className="review-item">
   <summary>Blocklist review · {plan.blocklist||0} manual · {plan.tagReview?.matches?.total??'Unknown'} tag matches</summary>
@@ -104,9 +105,9 @@ export function HistoryImport({data,csrf}:Props){
  {row.sourceName} → {row.matched?row.targetName:'No verified account'}</label>
  <small>{row.requests} requests · {row.watchlist} watchlist titles</small>
  {row.helperReview&&<DelegatedAccess key={plan.planId+':'+row.helperReview.targetId} id={row.helperReview.targetId} name={row.targetName} busy={busy}
- suggestions={row.helperReview.suggestions} act={async(path,body)=>{
+ suggestions={row.helperReview.suggestions} act={async(_path,body)=>{
    lock(true);fail('');
-   try{if(data.readOnly)return {};return await api('admin/'+path,undefined,{csrf,body})}
+   try{if(data.readOnly)return {};return await api(root+'/'+encodeURIComponent(plan.planId)+'/helper',undefined,{csrf,body:{sourceId:row.sourceId,targetId:row.helperReview.targetId,changes:body.changes}})}
    catch(e){fail((e as Error).message);return {}}
    finally{lock(false)}
  }}/>}
