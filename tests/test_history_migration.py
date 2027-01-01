@@ -491,9 +491,24 @@ class MigrationWebTests(unittest.TestCase):
                 self.assertEqual(data.get('channels'),[],(user,data.get('message')))
                 self.assertEqual(data.get('eventDrafts'),{'email':['approval','ready'],'telegram':['issue']} if user==2 and save else None)
 
+    def test_helper_suggestions_skip_shared_target_even_without_second_history(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            for remote in ('first','second'):
+                db.execute("INSERT INTO media_identity VALUES('plex', 'fixture', ?, 2)",(remote,))
+        users=[dict(id=i,name=remote,identities=[dict(provider='plex',server_id='fixture',remote_id=remote)])
+               for i,remote in enumerate(('first','second'),start=9)]
+        users[0]['helpers']=['requests.view']
+        data=dict(source='fixture',users=users,rows=[],watchlist=[],blocklist=[])
+        with patch.object(SeerrSource,'snapshot',return_value=data):
+            preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20))
+        self.assertTrue(preview['accounts'][0]['matched'])
+        self.assertNotIn('helperReview',preview['accounts'][0])
+        self.assertIn('Multiple Seerr accounts',str(preview['warnings']))
+
     def test_helper_suggestions_never_grant_access(self):
         from storiesonhand_web.migration import helper_suggestions
-        for flags in (True, -1, '16', 18, 20, 24, 2**31, 32, 4194304):
+        for flags in (True, -1, '16', 17, 18, 20, 24, (1<<29)|16, 2**31, 32, 4194304):
             self.assertEqual(helper_suggestions(flags),[])
         self.assertEqual(helper_suggestions(16384|2097152),['requests.view','issues.view'])
         self.assertEqual(helper_suggestions(1048576),['issues.view','issues.reply','issues.resolve'])

@@ -146,6 +146,8 @@ Direct indexers keep their own results and retry schedules during catalog outage
 
 Seerr previews skip inconsistent manual blocklists while keeping request history available for review.
 
+Helper permission suggestions require a unique member match and recognized Seerr permissions.
+
 ## Quick start
 
 > [!IMPORTANT]
