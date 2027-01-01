@@ -228,7 +228,7 @@ def register(app,engine,db,account,admin,catalog_item):
         from .embedded_subtitles import MAX_VIDEO
         from .speech_subtitles import audio_clip,audio_tracks,transcribe
         title_context(identity)
-        settings=engine.config.get('services',{}).get('speech',{})
+        settings=dict(engine.config.get('services',{}).get('speech',{}) or {})
         if not settings.get('url'):
             return jsonify(configured=False,tracks=[])
         body=request.get_json(silent=True)
@@ -237,9 +237,11 @@ def register(app,engine,db,account,admin,catalog_item):
                 or not isinstance(body.get('video'),str) or not re.fullmatch('[a-f0-9]{64}',body['video'])
                 or type(body.get('offset')) is not int or not 0<=body['offset']<=100000):
             raise ValueError('Choose a verified video file.')
+        # Inspection is specific to this title, file version, and page.
+        inspection=translator_proof(settings,account(),['speech',identity,body['video'],body['offset']])
         if 'track' in body and (not isinstance(body['connection'],str)
                 or not re.fullmatch('[a-f0-9]{64}',body['connection'])
-                or not hmac.compare_digest(body['connection'],translator_proof(settings,account(),'speech'))
+                or not hmac.compare_digest(body['connection'],inspection)
                 or type(body['track']) is not int or not 0<=body['track']<1024
                 or type(body['start']) is not int or not 0<=body['start']<=43199
                 or type(body['seconds']) is not int or not 1<=body['seconds']<=120
@@ -269,7 +271,7 @@ def register(app,engine,db,account,admin,catalog_item):
             if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:
                 raise ValueError('The video or speech connection changed. Review the clip again.')
             if 'track' not in body:
-                return jsonify(configured=True,tracks=tracks,connection=translator_proof(settings,account(),'speech'))
+                return jsonify(configured=True,tracks=tracks,connection=inspection)
             result=transcribe(settings,clip,body['start'],body['seconds'],body['language'])
             _,current,_=embedded_videos(identity,body['offset'])
             if body['video'] not in current or engine.config.get('services',{}).get('speech',{})!=settings:

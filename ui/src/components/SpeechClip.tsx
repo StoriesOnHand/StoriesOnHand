@@ -2,7 +2,11 @@ import {useState} from 'react';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
 
-export default function SpeechClip({root,csrf,video,offset,save}:{root:string;csrf:string;video:string;offset:number;save:(result:Row)=>void}){
+type ClipProps={root:string;csrf:string;video:string;offset:number;save:(result:Row)=>void};
+export default function SpeechClip(props:ClipProps){
+ return <ClipForm key={JSON.stringify([props.root,props.video,props.offset])} {...props}/>;
+}
+function ClipForm({root,csrf,video,offset,save}:ClipProps){
  const [info,setInfo]=useState<Row>(),[result,setResult]=useState<Row>();
  const [busy,setBusy]=useState(false),[message,say]=useState('');
  const [track,pick]=useState(''),[start,from]=useState('0'),[seconds,length]=useState('30'),[language,choose]=useState('');
@@ -36,6 +40,7 @@ export default function SpeechClip({root,csrf,video,offset,save}:{root:string;cs
    <label>Start in seconds (0–43199)<input className={field} inputMode="numeric" value={start} onChange={e=>{reset();from(e.target.value)}}/></label>
    <label>Clip length (1–120 seconds)<input className={field} inputMode="numeric" value={seconds} onChange={e=>{reset();length(e.target.value)}}/></label>
    </div>
+   {valid&&<p className="text-on-surface-variant">Track {track} · {Number(start)}–{Number(start)+Number(seconds)} seconds · {language||'Detect language'}</p>}
    <label className="block"><input type="checkbox" disabled={!valid} checked={approved} onChange={e=>approve(e.target.checked)}/> {info.demo?'Simulate sending fictional audio. No upload.':'Allow this audio clip to be sent to the configured speech provider. Audio may leave your server and charges may apply.'}</label>
    <button className="text-primary disabled:opacity-50" disabled={!valid||!approved} onClick={()=>review(true)}>{info.demo?'Simulate transcription':'Send clip and transcribe'}</button>
    {result&&<><pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{result.content}</pre>

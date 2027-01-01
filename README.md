@@ -156,6 +156,8 @@ Subtitle check history records release skips and provider or track resets withou
 
 SRT translation keeps cue timing local and removes formatting before submitting caption text.
 
+Speech previews show the selected track, clip range and language. Each file requires its own inspection and approval.
+
 ## Quick start
 
 > [!IMPORTANT]

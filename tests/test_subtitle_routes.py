@@ -184,6 +184,11 @@ class SubtitleRouteTests(unittest.TestCase):
         action=dict(selection,track=picked['index'],start=2,seconds=2,language='en',connection=reply.json['connection'])
         raw=b'1\n00:00:00,200 --> 00:00:01,100\nFictional speech output\n'
         with patch('storiesonhand_web.speech_subtitles.request',return_value=raw) as provider:
+            with patch('storiesonhand_web.speech_subtitles.audio_tracks') as probe:
+                for changed in (dict(video='f'*64),dict(offset=1)):
+                    self.assertEqual(self.post(base+'/speech',dict(action,**changed)).status_code,400)
+                probe.assert_not_called()
+                provider.assert_not_called()
             result=self.post(base+'/speech',action)
             self.assertEqual(result.status_code,200,result.json)
             self.assertIn('00:00:02,200 --> 00:00:03,100',result.json['content'])
