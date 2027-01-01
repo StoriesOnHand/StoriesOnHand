@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.131",
+      "title": "Keep the import picker closed after cancellation",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Closing the file picker cancels pending folder lookups. A late response can no longer reopen it.",
+        "Wanted now opens folders correctly instead of treating them as files. Try the read-only sample folders in the demo."
+      ]
+    },
+    {
       "version": "0.9.130",
       "title": "Keep keyboard focus inside search",
       "date": "2027-01-01",

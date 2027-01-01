@@ -226,6 +226,8 @@ The packaged video hub suite runs on each native Linux release builder. Its isol
 
 ## Keyboard navigation
 
+Run tests/check_import_keyboard.cjs on fresh GET-only demo pages with delay false and true. Verify read-only sample navigation, Escape, focus return and dismissal while a folder is still loading.
+
 Run the exported function in tests/check_search_keyboard.cjs with a fresh Playwright page and the origin of a GET-only fictional demo at phone, tablet and desktop widths. Check both modes for initial focus, reverse tabbing, Escape, focus return, shortcut reopening and an accessible close button.
 
 ## Final release gate

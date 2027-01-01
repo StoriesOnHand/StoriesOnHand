@@ -10,6 +10,8 @@ Find a movie or show in **Discover**. Open the title to check the year, release 
 
 Setting up the server? Start with the [administrator checklist](#administrator-setup-checklist). Already made a request? [Check what’s holding it up](#request-status-and-troubleshooting).
 
+In **Pro → Wanted → Import file**, open a folder with Enter. Use **Up a folder** or **Downloads** to go back. Escape or Cancel closes the picker even while a folder loads. An import you already confirmed must finish before closing. If confirmation fails, check the request before retrying.
+
 Press **Ctrl+K** on Windows or **⌘K** on Mac to search. Use **Tab** and **Shift+Tab** to move through results, **Enter** to select and **Escape** to return. Finish an open request or file dialog before opening search.
 
 Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.

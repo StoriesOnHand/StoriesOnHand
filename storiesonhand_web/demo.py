@@ -335,6 +335,15 @@ def create_demo():
         rows=[row for row in rows if not kind or row['kind']==kind];offset=(page-1)*size
         return {'items':rows[offset:offset+size],'total':len(rows),'page':page,'perPage':size,'hasMore':offset+size<len(rows),'readOnly':True}
 
+    @app.get('/api/admin/manual-import')
+    def sample_import():
+        path=request.args.get('path','')
+        if path=='':
+            return jsonify(readOnly=True,path='',parent=None,items=[dict(name='Samples',type='folder',path='Samples')])
+        if path=='Samples':
+            return jsonify(readOnly=True,path='Samples',parent='.',items=[dict(name='Fictional Harbor.mkv',type='file',path='Samples/Fictional Harbor.mkv')])
+        return jsonify(message='Unknown sample folder.'),404
+
     @app.get('/api/wanted/missing')
     @app.get('/api/wanted/cutoff')
     def wanted():
