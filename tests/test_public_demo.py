@@ -15,6 +15,17 @@ class DemoTests(unittest.TestCase):
         self.assertEqual([(t['client'],t['secondsLeft']) for t in samples],[('qBittorrent',480),('SABnzbd',1140)])
         self.assertNotEqual(self.client.post(url).status_code,200)
 
+    def test_sample_import_only_lists_fictional_folders(self):
+        url='/api/admin/manual-import'
+        root=self.client.get(url).json
+        self.assertTrue(root['readOnly'])
+        self.assertEqual(root['items'][0]['type'],'folder')
+        sample=self.client.get(url,query_string={'path':root['items'][0]['path']}).json
+        self.assertEqual(sample['items'][0]['type'],'file')
+        self.assertEqual(sample['items'][0]['name'],'Fictional Harbor.mkv')
+        self.assertEqual(self.client.get(url+'?path=other').status_code,404)
+        self.assertEqual(self.client.post(url,json={}).status_code,403)
+
     def test_watchlist_search(self):
         for kind,count in [('movie',1),('tv',0)]:
             data=self.client.get('/api/watchlist?q=pines&kind='+kind).json

@@ -270,6 +270,8 @@ Full and forced tracks have separate jobs. SubDL can supply a full track but can
 
 **Search queue** · An interrupted search can retry after the cooldown if a restart closes the search pool or the database is busy saving results. Eligible requests take turns, even while a large series has episodes left to search. System diagnostics separates detached history from pending searches.
 
+**Manual imports** · Open Wanted → Import file to browse downloads. You can close the picker while a folder loads. The demo provides read-only sample folders.
+
 **Keyboard search** · Open search with Ctrl+K or ⌘K. Escape returns focus to the previous control.
 
 **Guide compatibility** · Review a preset to see which custom formats prevent activation. A score of zero cannot bypass an unsupported condition.

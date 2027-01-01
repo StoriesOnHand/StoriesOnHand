@@ -1,4 +1,4 @@
-import { FocusDialog } from './components/FocusDialog';
+import { ImportDialog } from './components/ImportDialog';
 import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
 import {ChevronDown,ListFilter} from 'lucide-react';
@@ -100,7 +100,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const [matches,setMatches] = useState<Row[]>();
   const [saved,setSaved] = useState(false);
   const [saving,setSaving] = useState(false);
-  const [source,setSource] = useState<{wanted:WantedItem;folder:Row}>();
+  const [source,setSource] = useState<WantedItem>();
   const saveTimer = useRef<number>(0);
   const sequence = useRef(0);
   const pending = useRef(new Set<string>());
@@ -346,11 +346,6 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
       await change('wanted/search',{jobIds,upgrades:true},'Upgrade check scheduled.');
     } catch(e) {toast(message(e),'warning');}
   };
-  const handleImportWantedFile = async (wanted:WantedItem,path='')=>{
-    if (!user.admin) return;
-    try {setSource({wanted,folder:await api(`admin/manual-import?mount=downloads&path=${encodeURIComponent(path)}`)});}
-    catch(e) {toast(message(e),'warning');}
-  };
   const signOut = async ()=>{
     try {await post('logout',{}); sessionStorage.removeItem('simple-view'); location.replace('/login');} catch(e) {toast(message(e),'warning');}
   };
@@ -511,7 +506,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
             wanted={state.wanted}
             canSearch={allowed(user,'requests.manage')}
             onSearchItems={handleSearchWanted}
-            onImportFile={user.admin ? handleImportWantedFile : undefined}
+            onImportFile={user.admin ? item=>setSource(item) : undefined}
             onSelectMedia={handleSelectMedia}
           />
         )}
@@ -572,17 +567,13 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : activeView==='calendar' ? 'Check more tracked titles' : 'Load more'}</button>
         </div>}
         </ViewLoader>}
-        {source && <FocusDialog label="Import file" dismiss={()=>setSource(undefined)}><div className="fixed inset-0 z-[100] bg-black/60 grid place-items-center p-4">
-          <section className="glass-panel rounded-3xl p-6 space-y-3 max-h-[80vh] overflow-y-auto w-full max-w-xl">
-            <h2 className="font-display text-lg">Import into {source.wanted.title}</h2>
-            <div className="flex gap-4"><button className={actionStyle} onClick={()=>setSource(undefined)}>Cancel</button>
-            {typeof source.folder.parent==='string' && <button className={actionStyle} onClick={()=>handleImportWantedFile(source.wanted,source.folder.parent)}>Up a folder</button>}</div>
-            {rows(source.folder.items).map(entry=><button key={entry.path} className="block w-full text-left break-words p-3 rounded-xl glass-well" onClick={async()=>{
-              if (entry.directory) return handleImportWantedFile(source.wanted,entry.path);
-              if (confirm(`Import ${entry.name} for ${source.wanted.title}?`) && await change('admin/manual-import',{jobId:Number(source.wanted.id),mount:'downloads',path:entry.path},'File imported.')) setSource(undefined);
-            }}>{entry.name}{entry.directory ? '/' : ''}</button>)}
-          </section>
-        </div></FocusDialog>}
+        {source && user.admin && <ImportDialog title={source.title} demo={!!session.demo}
+          close={()=>setSource(undefined)}
+          save={async path=>{
+            const done=await change('admin/manual-import',{jobId:Number(source.id),mount:'downloads',path},'File imported.');
+            if(done)setSource(current=>current===source?undefined:current);
+            return done;
+          }}/>}
       </AppShell>
       </MissingRequests.Provider>
 
