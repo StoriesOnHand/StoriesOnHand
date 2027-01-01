@@ -25,11 +25,30 @@ class SubtitleProviderError(ServiceError):
         super().__init__(message);self.retry_after=retry_after
 
 
+def retry_delay(response, minimum):
+    # Bound provider-specified delays and never shorten the local cooldown.
+    import math
+    from email.utils import parsedate_to_datetime
+    value=getattr(response,'headers',{}).get('Retry-After')
+    if not isinstance(value,str) or len(value)>100:return minimum
+    value=value.strip()
+    try:
+        if re.fullmatch(r'[0-9]+',value):
+            delay=int(value)
+        else:
+            date=parsedate_to_datetime(value)
+            if date.tzinfo is None:return minimum
+            delay=math.ceil(date.timestamp()-time.time())
+    except (ValueError,TypeError,OverflowError,OSError,IndexError):
+        return minimum
+    return min(604800,max(minimum,delay))
+
+
 def response_bytes(response,limit):
     try:
-        if response.status_code in (423,429):raise SubtitleProviderError('The subtitle provider is busy or rate-limited. A later retry is scheduled.',retry_after=3600)
+        if response.status_code in (423,429):raise SubtitleProviderError('The subtitle provider is busy or rate-limited. A later retry is scheduled.',retry_after=retry_delay(response,3600))
         if response.status_code in (401,403):raise SubtitleProviderError('The subtitle provider rejected access. Check its connection and download allowance.',retry_after=86400)
-        if response.status_code!=200:raise SubtitleProviderError('The subtitle provider is unavailable. Existing files were kept.')
+        if response.status_code!=200:raise SubtitleProviderError('The subtitle provider is unavailable. Existing files were kept.',retry_after=retry_delay(response,900))
         chunks=[];size=0;started=time.monotonic()
         for chunk in response.iter_content(65536):
             size+=len(chunk)
@@ -172,18 +191,21 @@ class SubtitleProviders:
             try:results.extend(self.opensubtitles(identity,language,settings,hearing=hearing,forced=forced));responded=True
             except SubtitleProviderError as error:errors.append(error)
         subdl=self.config.get('services',{}).get('subdl',{})
-        if subdl.get('api_key') and language in LANGUAGES:
+        # SubDL cannot identify forced tracks. A skipped adapter must not
+        # count as a successful response from a capable provider.
+        if not forced and subdl.get('api_key') and language in LANGUAGES:
             from .subdl import search
             try:results.extend(search(identity,language,subdl,hearing=hearing,forced=forced));responded=True
             except SubtitleProviderError as error:errors.append(error)
         if identity.get('tvdbId') and not forced and language in LANGUAGES:
             try:results.extend(self.gestdown(identity,language,hearing=hearing));responded=True
             except SubtitleProviderError as error:errors.append(error)
-        if not responded and errors:raise errors[0]
+        longest=max(errors,key=lambda error:error.retry_after,default=None)
+        if not responded and longest:raise longest
         if forced and not responded:raise SubtitleProviderError('Connect OpenSubtitles to search for missing forced tracks.',retry_after=86400)
         if not responded:raise SubtitleProviderError('Connect OpenSubtitles or SubDL for movie subtitles, or use a show with a verified TVDB identity.',retry_after=86400)
         rank_matches(results, identity, hearing)
-        return results,bool(errors)
+        return results,longest.retry_after if longest else 0
 
     @staticmethod
     def opensubtitles(identity,language,settings,*,hearing,forced):
