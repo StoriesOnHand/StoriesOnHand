@@ -317,6 +317,10 @@ A quality profile controls which releases qualify. Start with a resolution your 
 
 If searches return results but none qualify, compare resolution, size and language requirements before changing a shared profile.
 
+In Pro, open **Settings → Quality → Updates**. Manual only is the default. Choose daily, weekly or every 30 days and save to check immediately and repeat at that interval. Use **Check now** for a single refresh. Checks contact GitHub and keep the previous presets on failure. Choose Manual only and save to stop recurring checks.
+
+Open **Guide presets**, select Movies, TV shows or Anime, and compare a preset with your saved profile. Review scores and limits before applying changes. **My profiles** controls which profile each category uses. A refresh never changes active profiles or downloads. The demo simulates the schedule without network access.
+
 ## Languages and editions
 
 Check the audio language and edition in the release details. A subtitle track does not change the audio language. When a specific edition matters, review the release manually before confirming.

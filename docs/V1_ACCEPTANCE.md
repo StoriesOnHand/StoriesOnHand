@@ -252,3 +252,5 @@ retry, destination bytes, preservation of the download links and database integr
 A child process exits after recovery commits but before staging cleanup. Two restarts must preserve the download and destination, remove the verified staging link and retain a healthy database. The subtitle check builds a short MKV and checks English dialogue, forced, SDH and French
 track detection, including external sidecars. These checks do not measure live
 provider availability, player preferences or physical power loss.
+
+Quality checks cover administrator access, stale reviews, scheduled refresh, disabled schedules and last-good catalog retention in test_guide_api.

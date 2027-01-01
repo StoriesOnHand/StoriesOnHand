@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.121",
+      "title": "Quality profiles and scheduled updates",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Switch between saved profiles, guide presets and updates in Quality.",
+        "Refresh TRaSH Guides on demand, daily, weekly or every 30 days. Review changes before activation."
+      ]
+    },
+    {
       "version": "0.9.120",
       "title": "Follow downloads and find upgrades faster",
       "date": "2027-01-01",
