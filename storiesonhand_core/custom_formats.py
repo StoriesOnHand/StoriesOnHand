@@ -190,7 +190,7 @@ def condition(rule, release, item, quality, application, deadline, facts=None):
     return not matched if rule['negate'] else matched
 
 
-def evaluate(definition, release, item, *, seconds=.08):
+def evaluate(definition, release, item, *, seconds=.08, explain=False):
     application=definition['application'];profile=definition['profile'];formats=definition['formats']
     quality=media_quality(str(release.get('title','')),application)
     rank=0;group=None
@@ -199,13 +199,21 @@ def evaluate(definition, release, item, *, seconds=.08):
             rank=len(profile['items'])-index;group=tier['name'];break
     facts = {}  # Shared only by rules evaluating this release.
     deadline=time.monotonic()+seconds;matched=[];score=0
+    explanations=[]
     for item_format in formats:
         groups=defaultdict(list)
         for rule in item_format['specifications']:
             groups[rule['implementation']].append((rule,condition(rule,release,item,quality,application,deadline,facts)))
+        if explain:
+            failures=[]
+            for implementation,checks in groups.items():
+                missing=[str(rule.get('name') or 'Unnamed rule')[:100] for rule,value in checks if rule['required'] and not value]
+                if missing or not any(value for _,value in checks):
+                    failures.append(dict(condition=implementation.removesuffix('Specification'),required=missing))
+            explanations.append(dict(name=item_format['name'],points=item_format['score'],failures=failures))
         if all(any(value for _,value in matches) and all(value for rule,value in matches if rule['required']) for matches in groups.values()):
             score+=item_format['score'];matched.append({'name':item_format['name'],'score':item_format['score']})
-    return {'quality':quality['name'],'qualityRank':rank,'qualityGroup':group,'customFormatScore':score,
+    return {**({'formatReview':explanations} if explain else {}),'quality':quality['name'],'qualityRank':rank,'qualityGroup':group,'customFormatScore':score,
             'customFormats':matched,'minFormatScore':profile.get('minFormatScore',0),
             'meetsMinimum':score>=profile.get('minFormatScore',0),
             'maximumSizeGB':definition['maxSizeGB']}

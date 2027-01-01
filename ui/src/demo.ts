@@ -51,6 +51,16 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    if(path==='admin/guides/sample' && body.demo){
+      const hd=/\b1080p\b/i.test(body.title);
+      const formatReview=[
+        {name:'Full HD',points:50,failures:hd?[]:[{condition:'Resolution',required:['1080p']}]},
+        {name:'Freeleech',points:10,failures:body.indexerFlags.includes('freeleech')?[]:[{condition:'IndexerFlag',required:['Freeleech']}]}
+      ];
+      const customFormats=formatReview.filter(r=>!r.failures.length).map(r=>({name:r.name,score:r.points}));
+      const customFormatScore=customFormats.reduce((total,r)=>total+r.score,0);
+      return {message:'Fictional sample only',result:{quality:hd?'1080p':'Other',qualityRank:hd?1:0,customFormatScore,minFormatScore:50,meetsMinimum:customFormatScore>=50,customFormats,formatReview}};
+    }
     if(path==='admin/subtitles/translation')return {cues:['El faro sigue encendido.']};
     if(/^admin\/catalog\/\d+\/subtitles\/speech$/.test(path)&&body.video==='demo-video'){
       if(body.track===0)return {content:'Fictional transcript · The lighthouse is still on.'};

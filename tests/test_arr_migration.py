@@ -153,7 +153,15 @@ class ArrMigrationTests(unittest.TestCase):
                 incoming,view,warnings=preview_rows(self.db,source,[raw],formats)
                 self.assertFalse(warnings)
                 self.assertEqual(view[0]['ready'],flag==known)
-                if flag!=known:
+                if flag==known:
+                    definition=incoming[0]['definition']
+                    sample=dict(title='Fiction.1080p.WEB-DL',indexerFlags=['internal'],size=1024**3)
+                    result=evaluate(definition,sample,{},explain=True)
+                    self.assertIn('IndexerFlag',[f['condition'] for row in result['formatReview'] for f in row['failures']])
+                    sample['indexerFlags']=[]
+                    clean=evaluate(definition,sample,{},explain=True)
+                    self.assertNotIn('IndexerFlag',[f['condition'] for row in clean['formatReview'] for f in row['failures']])
+                else:
                     self.assertEqual(incoming[0]['definition']['formats'],[])
                     self.assertIn('Condition 1',view[0]['issues'][0])
                     self.assertEqual([s['score'] for s in view[0]['scores']],[35,-13,0])

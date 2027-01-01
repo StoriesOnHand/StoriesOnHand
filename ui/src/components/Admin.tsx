@@ -145,7 +145,8 @@ function Policy({profile,act,reload,busy}:{profile:Row;act:Action;reload:()=>voi
  </fieldset></article>
 }
 function SampleScore({act,profile}:{act:Action;profile:Row}){
- const [fields,setFields]=useState({title:'',sizeGB:'4',audio:'en',original:'en'});
+ const [flags,setFlags]=useState<string[]>([]);
+ const [fields,setFields]=useState({title:profile.demo?'Fictional.Harbor.1080p.WEB-DL':'',sizeGB:'4',audio:'en',original:'en'});
  const [result,setResult]=useState<Row>();
  function field(key:keyof typeof fields,label:string){
    return <label>{label}<input value={fields[key]} maxLength={key==='title'?300:key==='sizeGB'?10:2}
@@ -153,22 +154,32 @@ function SampleScore({act,profile}:{act:Action;profile:Row}){
  }
  async function test(){
    setResult(undefined);
-   const sample=await act('guides/sample',{...profile,...fields,sizeGB:Number(fields.sizeGB),
+   const sample=await act('guides/sample',{...profile,...fields,indexerFlags:flags,sizeGB:Number(fields.sizeGB),
      audio:fields.audio.toLowerCase(),original:fields.original.toLowerCase()});
    setResult(sample.result);
  }
  return <details>
    <summary>Test a release name</summary>
-   <p>Preview quality and format points without searching or downloading. Assumes no indexer flags. Other request rules still apply.</p>
+   <p>Preview quality and format points without searching or downloading. Select any flags reported by your indexer. Other request rules still apply.</p>
    {field('title','Release name')}
    {field('sizeGB','File size (GB)')}
    {field('audio','Audio language (two letters)')}
    {field('original','Original language (two letters)')}
+   <fieldset><legend>Sample indexer flags</legend>
+    <div className="flex flex-wrap gap-3">{Object.entries({freeleech:'Freeleech',halfleech:'Half leech',doubleupload:'Double upload',internal:'Internal',scene:'Scene'}).map(([id,label])=>
+      <label key={id}><input type="checkbox" checked={flags.includes(id)} onChange={e=>{setFlags(e.target.checked?[...flags,id]:flags.filter(v=>v!==id));setResult(undefined)}}/> {label}</label>)}</div>
+   </fieldset>
    <button type="button" disabled={!fields.title.trim()} onClick={test}>Score sample</button>
    {result&&<div role="status">
      <strong>{result.quality} · {result.qualityRank?'Enabled':'Disabled'}</strong>
      <p>Format score {result.customFormatScore} · Minimum {result.minFormatScore} · {result.meetsMinimum?'Meets minimum':'Below minimum'}</p>
      {result.customFormats.map((match:Row,i:number)=><p key={i}>{match.name} · {match.score>0?'+':''}{match.score}</p>)}
+     {result.formatReview?.some((r:Row)=>r.failures.length>0)&&<details>
+       <summary>Why other formats did not match</summary>
+       <ul className="max-h-72 overflow-auto">{result.formatReview.filter((r:Row)=>r.failures.length).map((r:Row,i:number)=>
+        <li key={i} className="py-2 border-t border-white/10 break-words"><strong>{r.name}</strong>
+         {r.failures.map((f:Row,j:number)=><p key={j}>{f.condition.replace(/([a-z])([A-Z])/g,'$1 $2')} · {f.required.length?'Unmet required rules: '+f.required.join(', '):'No matching rule'}</p>)}</li>)}</ul>
+     </details>}
    </div>}
  </details>
 }
@@ -189,6 +200,7 @@ function Quality({data,act,busy,reload}:Props){
  }
  return <>
  <div className="profile-head"><div><small>Quality studio · TRaSH Guides</small><h2>Quality profiles</h2></div><span>{guide.length} presets</span></div>
+ {data.guides.fictional&&<article><h3>Practice scoring · fictional rules</h3><SampleScore act={act} profile={{demo:true}}/></article>}
  <div className="profile-grid">{profiles.map(p=><button key={p.id} aria-pressed={p.id===active} onClick={()=>setDefault(p.id)}><ShieldCheck size={18}/><strong>{p.name}</strong><small>{p.id===data.defaults[kind]?'Default':p.id===active?'Selected':'Select'}</small></button>)}</div>
  <fieldset disabled={busy}><div className="actions">{video.map((k,i)=>{const Icon=[Clapperboard,Tv,Sparkles][i];return <button key={k} aria-pressed={kind===k} onClick={()=>{choose(k);setDefault(undefined);pick(undefined);show(undefined);filter('')}}><Icon size={16}/>{labels[k]}</button>})}</div>
  <div className="actions"><label className="grow">Default profile<select value={active??''} onChange={e=>setDefault(Number(e.target.value))}><option disabled value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>

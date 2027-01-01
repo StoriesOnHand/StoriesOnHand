@@ -42,6 +42,10 @@ class GuideAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.json)
         self.assertTrue(response.json['previewOnly'])
         self.assertIn('customFormatScore', response.json['result'])
+        self.assertTrue(response.json['result']['formatReview'])
+        self.assertEqual(self.post(path,dict(body,indexerFlags=['internal','scene'])).status_code,200)
+        for bad in (1, None, ['unknown'], ['internal','internal'], [{}]):
+            self.assertEqual(self.post(path,dict(body,indexerFlags=bad)).status_code,400)
         for change in [dict(digest='expired'), dict(sizeGB=-1), dict(title=''), dict(audio=5)]:
             self.assertEqual(self.post(path, dict(body, **change)).status_code, 400)
         self.assertEqual(self.get('/api/admin/profiles').json, before)
