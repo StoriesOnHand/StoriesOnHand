@@ -158,6 +158,8 @@ SRT translation keeps cue timing local and removes formatting before submitting 
 
 Speech previews show the selected track, clip range and language. Each file requires its own inspection and approval.
 
+Offline Python upgrades preserve the automatic request cutoff or set a missing cutoff after the last existing request. See the [upgrade and rollback guide](docs/PYTHON_UPGRADE.md).
+
 ## Quick start
 
 > [!IMPORTANT]

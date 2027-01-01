@@ -73,7 +73,7 @@ check_python --prepare
 
 ## Verify before enabling downloads
 
-The command creates `upgrade/candidate/data` and `upgrade/candidate/config`. It refuses to overwrite an existing candidate. It verifies file contents, checks SQLite integrity and pauses acquisition and the release feed in the copy. The previous request cutoff is preserved. Treat the candidate as private because it contains account and connection settings.
+The command creates `upgrade/candidate/data` and `upgrade/candidate/config`. It refuses to overwrite an existing candidate. It verifies file contents, checks SQLite integrity and pauses acquisition and the release feed in the copy. The previous request cutoff is preserved. When no cutoff exists, only requests created after the copy qualify for automatic downloads. This applies even when video mode is set explicitly. Treat the candidate as private because it contains account and connection settings.
 
 Run the tested image against those two new directories. Keep the same paths inside the container, environment and video-only setting. Review any paths embedded in your configuration. Test privately with external services isolated before giving the app network access or writable media mounts. Check sign-in, users, requests, library paths, profile names, indexers and download clients. The video build does not display reading features. A legacy Prowlarr connection alone does not configure the built-in indexers.
 

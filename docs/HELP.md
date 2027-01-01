@@ -251,6 +251,8 @@ Regional drama categories cover China, Japan, South Korea, India, Taiwan and Tha
 
 ## Installation and updates
 
+An offline upgrade leaves downloads and release feeds paused in the prepared copy. Verify the request list, folders and clients before enabling them. If the old database had no automatic download cutoff, earlier requests remain on hold.
+
 For a new installation, download the starter Compose file from the project homepage. Save it as `compose.yaml` in its own directory. Add the media mounts you need, then run the following in that directory.
 
 ```sh
