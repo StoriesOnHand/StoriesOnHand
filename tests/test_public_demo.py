@@ -14,6 +14,10 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(result.json['items'][0]['seedMinimumMinutes'],43200)
         self.assertTrue(result.json['items'][0]['seedReview'])
         self.assertNotIn(b'gather-29',result.data)
+        self.assertFalse(result.json['items'][0]['canCheckSeed'])
+        active=self.client.get('/api/admin/activity/history?q=%2328')
+        self.assertTrue(active.json['items'][0]['canCheckSeed'])
+        self.assertIn('Stalled',self.client.get('/api/admin/activity/history/28/seed-status').json['message'])
 
     def test_only_versioned_bundles_get_long_lived_cache(self):
         from flask import Response

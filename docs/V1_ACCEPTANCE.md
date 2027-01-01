@@ -145,6 +145,8 @@ React Inspect tracks exposes bounded local PGS recognition. Route tests reject t
 
 ## Managed seeding after worker restart
 
+Pro history exposes a read-only status check for imported managed transfers. Isolated tests cover stalled and stopped states, extended limits, missing or conflicting receipts and detachment during a lookup. The public demo uses a fictional stalled transfer.
+
 An isolated qBittorrent 5.2.4 instance opened a pre-existing nine-byte fictional file without networking. A second process reopened its state with the original completion timestamp and one-minute limit. The client showed 29 seconds while stalled, even after the minimum elapsed. Stopping the temporary fixture via the client updated the counter to 81 seconds. Only the one-minute check passed, and the thirty-day check stayed closed. No transfer was removed. This verifies timer continuity, not automatic stop timing. Regression tests also require a longer positive client limit to pass both time checks.
 
 Run `python -B -m unittest discover -s tests -p test_video_workflows.py` with the test dependencies. A fresh worker reopens a temporary database with a shorter default. The fictional transfer must still satisfy the original duration, stopped state and complete hard-link checks. Detached jobs, duplicate tags and shared receipts added during a client read prevent cleanup. A mocked client receives one cleanup request across consecutive restarts. This fixture simulates elapsed time and does not verify real tracker behavior.

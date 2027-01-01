@@ -289,7 +289,7 @@ def create_demo():
 
     @app.get('/api/admin/video-system')
     def system():
-        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True,minutes=42,dbMB=18,freeGB=240,journal="WAL",jobs=4,seedMinutes=43200,retryMinutes=360,managedSeeds=True)
+        return jsonify(version=os.getenv('STORIESONHAND_VERSION','Demo'),requests=4,members=1,direct=1,worker=False,downloads=False,readOnly=True,minutes=42,dbMB=18,freeGB=240,journal="WAL",jobs=5,seedMinutes=43200,retryMinutes=360,managedSeeds=True)
 
     @app.get('/api/admin/flaresolverr')
     def demo_service_health():return jsonify(address='',readOnly=True)
@@ -451,6 +451,10 @@ def create_demo():
         return jsonify(automaticFolderId=folder.get('id'),defaultProfileId=1,kind=found['kind'],variants=[{'id':'standard','name':'HD'},{'id':'4k','name':'4K'}],profiles=[{'id':1,'name':'Fictional balanced profile','preferred':1080},{'id':2,'name':'Ultra HD','preferred':2160}],folders=[folder] if folder else [],
                        options={'variant':'standard','profileId':None,'folderId':None} if identity else None,canConfigure=True,readOnly=True)
 
+    @app.get('/api/admin/activity/history/28/seed-status')
+    def demo_seed_status():
+        return jsonify(message="Demo. Stalled in qBittorrent. Its timer can lag. Cleanup waits for a stopped transfer.")
+
     @app.get('/api/admin/activity/history/29/seed-review')
     def demo_seed_review():
         return jsonify(status="present",readOnly=True)
@@ -469,7 +473,7 @@ def create_demo():
                     state,progress,updated,detached DEFAULT 0,selected_release,client_id,message,unit DEFAULT '{}');
             ''')
             install(db)
-            for job, state, percent in [(29,'available',100),(30,'downloading',62),(31,'blocked',100),(32,'blocked',48)]:
+            for job, state, percent in [(28,'available',100),(29,'available',100),(30,'downloading',62),(31,'blocked',100),(32,'blocked',48)]:
                 db.execute("INSERT INTO acquisition_job(id,catalog_id,unit_key,state,progress) VALUES(?,1,?,'queued',?)",
                            (job,'s01e0'+str(job-27),percent))
                 steps=['searching','submitting','downloading']
@@ -482,6 +486,8 @@ def create_demo():
                                (step,None if step=='searching' else 1,job))
                 db.execute("UPDATE video_job_event SET occurred=strftime('%Y-%m-%dT%H:%M:%SZ','2026-01-15 15:00:00',id||' minutes')")
                 db.execute('UPDATE acquisition_job SET updated=(SELECT max(occurred) FROM video_job_event WHERE job_id=?) WHERE id=?',(job,job))
+            db.execute("UPDATE acquisition_job SET unit=?,client_id='qbittorrent:gather-28-1' WHERE id=28",
+                       ('{"_managedSeed":{"minutes":43200,"release":1,"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}',))
             db.execute("UPDATE acquisition_job SET unit=?,client_id='qbittorrent:gather-29-1' WHERE id=29",
                        ('{"_managedSeed":{"cleanupAttempt":1,"minutes":43200,"release":1}}',))
             from storiesonhand_core.client_observation import MISSING

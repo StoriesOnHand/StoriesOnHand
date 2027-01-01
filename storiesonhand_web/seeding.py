@@ -127,11 +127,92 @@ def still_safe(engine,db,job,digest,folder,content,root,manifest):
         return False
 
 
+def verified_slots(services, digest, tag):
+    from .services import ServiceError
+    try:
+        session,base=services.qb()
+        with session:
+            rows=services.qb_submission_lookup(session,base,{"hashes":digest})
+            tagged=services.qb_submission_lookup(session,base,{"tag":tag})
+    except (ServiceError,requests.RequestException,KeyError,ValueError):
+        raise ValueError("Cannot confirm the transfer. Check the qBittorrent connection.") from None
+    if len(rows)!=len(tagged) or any(
+            len(matches)!=1 or not services.matches_torrent(matches[0],digest,shared=True)
+            or matches[0].get("tags")!=tag or matches[0].get("category")!="gather"
+            for matches in (rows,tagged) if matches):
+        raise ValueError("The client identity conflicts with this job. Review qBittorrent manually.")
+    return rows
+
+
+def seed_status(db, services, identity, catalog_item, config):
+    """One read-only observation. Never access files or submit cleanup."""
+    import re
+    stale = "Refresh history and select an imported managed torrent."
+    if identity >= 2**63:
+        raise ValueError(stale)
+
+    def current():
+        return db.execute("""SELECT * FROM acquisition_job WHERE id=? AND detached=0
+            AND state IN ('available','expanded') AND json_valid(unit)""", (identity,)).fetchone()
+
+    job = current()
+    if not job or catalog_item(job["catalog_id"]).get("kind") not in ("movie", "tv", "anime"):
+        raise ValueError(stale)
+    unit = json.loads(job["unit"])
+    policy = unit.get("_managedSeed") if isinstance(unit, dict) else None
+    tag = f"gather-{identity}-{job['selected_release']}"
+    if (not isinstance(policy, dict) or {"cleanupAttempt", "removed", "reviewedAt"}.intersection(policy)
+            or type(policy.get("release")) is not int or not job["selected_release"]
+            or policy["release"] != job["selected_release"] or job["client_id"] != "qbittorrent:" + tag
+            or type(policy.get("minutes")) is not int or not 1 <= policy["minutes"] <= 525600
+            or not isinstance(policy.get("hash"), str)
+            or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", policy["hash"])):
+        raise ValueError(stale)
+    digest = policy["hash"]
+
+    def hold():
+        if not config.get("_managed_seeds"):
+            return "Managed seeding is turned off."
+        if shared_receipt(db, job, digest):
+            return "Another job shares this transfer. Automatic cleanup is blocked."
+
+    reason = hold()
+    if reason:
+        return dict(message=reason)
+    rows = verified_slots(services, digest, tag)
+    if current() != job:
+        raise ValueError(stale)
+    reason = hold()
+    if reason:
+        return dict(message=reason)
+    if not rows:
+        return dict(message="The original transfer is missing. Check qBittorrent and the library copy.")
+    slot = rows[0]
+    limit = slot.get("seeding_time_limit", -2)
+    elapsed = slot.get("seeding_time")
+    completed = slot.get("completion_on")
+    if slot.get("state") == "stalledUP":
+        message = "Stalled in qBittorrent. Its timer can lag. Cleanup waits for a stopped transfer."
+    elif slot.get("state") not in ("pausedUP", "stoppedUP"):
+        message = "Waiting for qBittorrent to report a stopped, completed transfer."
+    elif (type(limit) is not int or limit < -2 or type(elapsed) is not int or elapsed < 0
+          or type(completed) is not int or not 0 < completed <= time.time()):
+        message = "Cannot verify seeding time. Check the client timer and completion date."
+    elif ready(slot, tag, policy):
+        message = "Time checks passed. Cleanup still requires verified library links for every file."
+    elif slot.get("progress") != 1 or type(slot.get("progress")) not in (int, float):
+        message = "The client has not confirmed completion."
+    elif elapsed < max(policy["minutes"], limit) * 60:
+        message = f"Client reports {elapsed // 60:,} of {max(policy['minutes'], limit):,} required seeding minutes."
+    else:
+        message = "The minimum time since completion has not elapsed."
+    return dict(message=message)
+
+
 def review_cleanup(db,services,identity,actor,catalog_item,secret,audit):
     """Read the original client receipt. Acknowledgment never rearms cleanup."""
     from flask import request
     from itsdangerous import URLSafeTimedSerializer, BadSignature
-    from .services import ServiceError
     from hashlib import sha256
     import re
 
@@ -159,18 +240,7 @@ def review_cleanup(db,services,identity,actor,catalog_item,secret,audit):
     if request.method=="GET":
         unit,tag,key=current()
         digest=unit["_managedSeed"]["hash"]
-        try:
-            session,base=services.qb()
-            with session:
-                rows=services.qb_submission_lookup(session,base,{"hashes":digest})
-                tagged=services.qb_submission_lookup(session,base,{"tag":tag})
-        except (ServiceError,requests.RequestException,KeyError,ValueError):
-            raise ValueError("Cannot confirm the transfer. Check the qBittorrent connection.") from None
-        if len(rows)!=len(tagged) or any(
-                len(matches)!=1 or not services.matches_torrent(matches[0],digest,shared=True)
-                or matches[0].get("tags")!=tag or matches[0].get("category")!="gather"
-                for matches in (rows,tagged) if matches):
-            raise ValueError("The client identity conflicts with this job. Review qBittorrent manually.")
+        rows = verified_slots(services, digest, tag)
         if current()[2]!=key:
             raise ValueError(stale)
         status="present" if rows else "absent"

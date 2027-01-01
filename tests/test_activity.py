@@ -198,6 +198,59 @@ class ActivityEndpointTests(unittest.TestCase):
     tearDown=fixture.VisibilityTests.tearDown
     get=fixture.VisibilityTests.get
 
+    def test_seed_status_requires_owner_receipt_and_only_reads(self):
+        import json
+        from unittest.mock import patch,MagicMock
+        from storiesonhand_core.library import Library
+        from storiesonhand_core.job_history import install
+        from storiesonhand_web.services import ServiceError
+        item=dict(kind='movie',title='Fixture',ref='tmdb:movie:111',provider='tmdb',providerId='111')
+        cid=Library(self.db).catalog(kind='movie',provider='tmdb',provider_id='111',title='Fixture',metadata=item)
+        Jobs(self.db)
+        install(self.db)
+        unit=dict(_managedSeed=dict(release=5,hash='a'*40,minutes=30))
+        with self.db:
+            self.db.execute("""INSERT INTO acquisition_job(id,catalog_id,unit_key,unit,state,selected_release,
+                client_id,updated) VALUES(22,?,'title',?,'available',5,'qbittorrent:gather-22-5','fixture')""",
+                (cid,json.dumps(unit)))
+        url='/api/admin/activity/history/22/seed-status'
+        engine=self.app.extensions['engine']
+        session=MagicMock()
+        qb=self.enterContext(patch.object(engine.services,'qb',return_value=(session,'https://fixture.invalid')))
+        self.assertEqual(self.get(url).status_code,403)
+        engine.config['_managed_seeds']=False
+        self.assertIn('turned off',self.get(url,True).json['message'])
+        qb.assert_not_called()
+        engine.config['_managed_seeds']=True
+        response=session.get.return_value
+        response.status_code=200
+        row=dict(hash='a'*40,category='gather',tags='gather-22-5',state='stalledUP',completion_on=100,
+                 seeding_time=1800,progress=1,save_path='private')
+        response.json.return_value=[row]
+        for edits,expected in [({},'Stalled'),(dict(state='uploading'),'Waiting'),
+                (dict(state='stoppedUP'),'Time checks passed'),(dict(seeding_time_limit=60),'30 of 60'),
+                (dict(completion_on=0),'Cannot verify')]:
+            row.update(edits)
+            result=self.get(url,True)
+            self.assertIn(expected,result.json['message'])
+            for secret in ('private','a'*40,'gather-22'):
+                self.assertNotIn(secret,result.text)
+        response.json.return_value=[row,row]
+        self.assertEqual(self.get(url,True).status_code,400)
+        response.json.return_value=[]
+        self.assertIn('missing',self.get(url,True).json['message'])
+        with patch.object(engine.services,'qb',side_effect=ServiceError('private')):
+            self.assertEqual(self.get(url,True).status_code,400)
+        def change():
+            with self.db:self.db.execute("UPDATE acquisition_job SET detached=1 WHERE id=22")
+            return [row]
+        response.json.side_effect=change
+        self.assertEqual(self.get(url,True).status_code,400)
+        qb.reset_mock()
+        self.assertEqual(self.get(url,True).status_code,400)
+        qb.assert_not_called()
+        session.post.assert_not_called()
+
     def test_seed_review_is_scoped_read_only_and_never_rearms_cleanup(self):
         import json
         from unittest.mock import patch,MagicMock
