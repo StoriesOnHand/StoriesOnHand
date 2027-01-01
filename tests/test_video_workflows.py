@@ -784,6 +784,36 @@ class VideoWorkflowTests(unittest.TestCase):
                 self.assertEqual(self.db.execute('SELECT state FROM acquisition_job WHERE id=?',(identity,)).fetchone()[0],'waiting');search.assert_called_once();self.assertTrue(source.exists())
                 with self.db:self.db.execute('DELETE FROM job_subscription WHERE request_id=?',(request,));self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(identity,))
 
+    def interrupted_search(self,search,error=None):
+        _,identity=self.native_file();self.jobs.set_enabled(True);self.inventory.matches.return_value=[]
+        self.jobs.update(identity,state='queued',selected_release=None)
+        def current():return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(identity,)).fetchone()
+        with patch.object(self.engine.services,'search',side_effect=search) as lookup,patch.object(self.engine.services,'submit') as submit,patch.object(Jobs,'record_release',side_effect=error):
+            self.engine.process(self.db,current())
+            lookup.assert_called_once();submit.assert_not_called()
+        return current()
+
+    def test_closed_search_pool_waits_for_normal_retry(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(1) as pool:pass
+        row=self.interrupted_search(lambda *a,**kw:list(pool.map(str,[1])))
+        self.assertEqual(row['state'],'waiting');self.assertIn('shutdown',row['message'])
+
+    def test_busy_search_write_rolls_back_before_waiting(self):
+        def busy(*args):
+            self.db.execute("UPDATE acquisition_job SET state='manual'")
+            error=sqlite3.OperationalError('fixture');error.sqlite_errorcode=sqlite3.SQLITE_BUSY_SNAPSHOT
+            raise error
+        row=self.interrupted_search(lambda *a,**kw:([{}],True),busy)
+        self.assertEqual(row['state'],'waiting');self.assertIn('database was busy',row['message'])
+
+    def test_unrelated_search_failure_still_blocks(self):
+        self.assertEqual(self.interrupted_search(RuntimeError('unexpected'))['state'],'blocked')
+
+    def test_unrelated_database_failure_still_blocks(self):
+        row=self.interrupted_search(lambda *a,**kw:([{}],True),sqlite3.OperationalError('unrelated'))
+        self.assertEqual(row['state'],'blocked')
+
     def test_inflight_search_does_not_undo_adoption_or_remain_stuck_during_file_hold(self):
         from storiesonhand_web.video_library_action_routes import SCHEMA
         source,identity=self.native_file();self.jobs.set_enabled(True);self.db.execute(SCHEMA);self.inventory.matches.return_value=[]
