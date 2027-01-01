@@ -55,7 +55,7 @@ def save(db, actor, user_id, body):
     return save_many(db,actor,[user_id],body)[user_id]
 
 
-def save_many(db,actor,users,changes):
+def save_many(db,actor,users,changes,*,before_save=None):
     if (not isinstance(users,list) or not 1<=len(users)<=50 or
             any(type(identity) is not int or not 0<identity<2**63 for identity in users) or
             len(set(users))!=len(users)):
@@ -69,6 +69,7 @@ def save_many(db,actor,users,changes):
         live=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(actor.id,)).fetchone()
         if not live or not live[0] or live[1] or live[2] is not None:
             raise PermissionError('Only active administrators can delegate access.')
+        if before_save is not None:before_save()
         for identity in users:
             user=db.execute('SELECT is_admin,disabled,merged_into FROM gather_user WHERE id=?',(identity,)).fetchone()
             if not user or user[0] or user[1] or user[2] is not None:

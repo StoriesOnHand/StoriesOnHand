@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.112",
+      "title": "Check Seerr helper matches again at save",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Saving helper permissions now verifies the selected member against the original preview under a database lock.",
+        "Expired, started or ambiguous previews require a fresh review. Household permissions remain editable separately."
+      ]
+    },
+    {
       "version": "0.9.111",
       "title": "Separate forced subtitle outages from missing results",
       "date": "2027-01-01",
