@@ -227,6 +227,43 @@ class ReleaseFeedTests(unittest.TestCase):
             with patch('storiesonhand_web.release_feed.sources') as discover:self.engine.release_feed.tick()
             self.assertFalse(discover.called)
 
+    def test_catalog_outage_preserves_independent_direct_checks_and_poll_interval(self):
+        feed=self.engine.release_feed
+        self.engine.config['_direct']=[dict(id='local1',name='Sample',type='newznab',enabled=True),
+                                      dict(id='local2',name='Other',type='newznab',enabled=True)]
+        with patch('storiesonhand_web.release_feed.sources',side_effect=[[],ServiceError('offline'),[]]), \
+                patch('storiesonhand_web.release_feed.direct_page',side_effect=[[],ServiceError('offline'),[]]) as fetch:
+            feed.tick()
+            feed.tick()
+            feed.last_discovery=0
+            feed.tick()
+            self.assertTrue(feed.discovery_failed)
+            self.assertEqual(feed.cache,{-1:[]})
+            self.assertEqual(feed.failed_sources,{-2})
+            self.assertEqual(fetch.call_count,2)
+            feed.checked[-2]-=901
+            feed.last_discovery=0
+            feed.tick()
+            self.assertFalse(feed.discovery_failed)
+            self.assertEqual(feed.failed_sources,set())
+            self.assertEqual(set(feed.cache),{-1,-2})
+            self.assertEqual(fetch.call_count,3)
+
+    def test_changed_seeder_cutoff_discards_stale_candidates_without_early_poll(self):
+        feed=self.engine.release_feed
+        source=dict(self.source,protocol='torrent')
+        with patch('storiesonhand_web.release_feed.sources',side_effect=[[source],[dict(source,minimumSeeders=20)]]), \
+                patch('storiesonhand_web.release_feed.bounded_get',return_value=self.feed_xml(title='Other 2024')) as fetch:
+            feed.tick()
+            self.assertTrue(feed.cache[1])
+            feed.last_discovery=0
+            feed.tick()
+            self.assertNotIn(1,feed.cache)
+            fetch.assert_called_once()
+            feed.checked[1]-=901
+            feed.tick()
+            self.assertEqual(feed.cache[1],[])
+
     def test_feed_discovery_outage_stays_visible_until_a_successful_refresh(self):
         feed=self.engine.release_feed
         def status():

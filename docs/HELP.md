@@ -50,6 +50,10 @@ Check the moved count and both folders. A video may have moved while its subtitl
 
 If only subtitles remain, select the same source and destination, preview the filenames and confirm the move. Check that the subtitle and video now share a folder. The library refreshes after recovery without a manual scan.
 
+## When a feed goes offline
+
+A catalog discovery failure affects catalog sources. Direct indexers keep their own status and polling schedule. If a catalog profile changes, earlier results are discarded when the change is detected. Allow up to 15 minutes for the next scheduled poll.
+
 ## Checking an interrupted Usenet transfer
 
 If SABnzbd reports a different job count than it returns, Stories on Hand waits for a consistent response. Check the queue and history in SABnzbd and let the next status check run before submitting another copy.

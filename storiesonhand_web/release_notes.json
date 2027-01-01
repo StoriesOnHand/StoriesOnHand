@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.96",
+      "title": "Independent indexer recovery",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "A catalog outage no longer clears the last check for each direct indexer.",
+        "Changing a feed\u2019s minimum seeder count retires older results until the next scheduled check."
+      ]
+    },
+    {
       "version": "0.9.95",
       "title": "Safer download recovery",
       "date": "2026-12-31",

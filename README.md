@@ -142,6 +142,8 @@ Interrupted folder moves leave unexpected replacements in place for review.
 
 SABnzbd recovery checks queue and history counts before deciding whether a job is missing or ready to import.
 
+Direct indexers keep their own results and retry schedules during catalog outages.
+
 ## Quick start
 
 > [!IMPORTANT]

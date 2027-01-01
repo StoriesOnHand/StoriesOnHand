@@ -177,18 +177,22 @@ class ReleaseFeed:
                 self.discovery_failed=False;self.failed_sources.clear()
             stamp=time.time()
             if stamp-self.last_discovery>=900:
+                previous={s["id"]:s for s in self.sources}
                 self.last_discovery=stamp
                 try:
                     self.sources=sources(connector) if connector else []
                     self.discovery_failed=False
                 except ServiceError as error:
                     self.engine.events.record('feed.failed',error,component='prowlarr',action='search')
-                    self.sources=[];self.cache.clear();self.failed_sources.clear();self.discovery_failed=True
+                    self.sources=[];self.discovery_failed=True
                 for number,row in enumerate(direct,1):
                     self.sources.append(dict(id=-number,name=row['name'],direct=row['id'],minimumSeeders=1,
                         protocol='torrent' if row['type']=='torznab' else 'usenet'))
                 allowed={source['id'] for source in self.sources}
-                self.cache={k:v for k,v in self.cache.items() if k in allowed}
+                # A catalog outage must not discard independent direct sources.
+                # Changed profiles must requalify rows on their next scheduled poll.
+                unchanged={s['id'] for s in self.sources if previous.get(s['id'])==s}
+                self.cache={k:v for k,v in self.cache.items() if k in unchanged}
                 self.checked={k:v for k,v in self.checked.items() if k in allowed}
                 self.failed_sources.intersection_update(allowed)
             if self.discovery_failed and not direct:
