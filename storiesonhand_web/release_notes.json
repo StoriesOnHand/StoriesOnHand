@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.100",
+      "title": "Personal notification checks",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Delivery rechecks the member and selected events before sending queued notices.",
+        "Changing a destination while another member receives a notice no longer skips the first new event for that destination."
+      ]
+    },
+    {
       "version": "0.9.99",
       "title": "Private notification drafts",
       "date": "2026-12-31",

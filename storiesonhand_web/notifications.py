@@ -56,20 +56,26 @@ class Notifications:
         if not self.tick_lock.acquire(blocking=False):return
         try:
             with closing(self.connection()) as push_db:self.browser_push.tick(push_db,self.permitted)
-            with self.settings.lock:channels=json.loads(json.dumps(self.settings.value['channels']))
-            keys=list(channels)
+            with self.settings.lock:keys=list(self.settings.value['channels'])
             if not keys:return
             offset=self.cursor%len(keys);self.cursor+=1;keys=keys[offset:]+keys[:offset];delivered=0
             with closing(self.connection()) as db:
                 for identity in keys:
                     if delivered>=4:break
-                    channel=channels[identity]
-                    if not channel['enabled'] or not channel['events']:continue
+                    # Another member can edit a destination while an earlier send is in flight.
+                    with self.settings.lock:
+                        channel=self.settings.value['channels'].get(identity)
+                        if not channel or not channel['enabled'] or not channel['events']:continue
+                        channel=json.loads(json.dumps(channel))
                     placeholders=','.join('?' for _ in channel['events'])
                     rows=db.execute('''SELECT e.* FROM notification_event e WHERE e.owner_id=? AND e.created>=?
                         AND e.category IN ('''+placeholders+''') AND NOT EXISTS(SELECT 1 FROM notification_delivery d
                         WHERE d.event_id=e.id AND d.channel_id=?) ORDER BY e.id LIMIT 4''',
                         (channel['owner'],channel['created'],*channel['events'],identity)).fetchall()
+                    # Never claim events created after a concurrent channel edit.
+                    with self.settings.lock:
+                        current=self.settings.value['channels'].get(identity)
+                        if not current or current['revision']!=channel['revision']:continue
                     with db:
                         for event in rows:db.execute('INSERT OR IGNORE INTO notification_delivery(event_id,channel_id,revision) VALUES(?,?,?)',(event['id'],identity,channel['revision']))
                     pending=db.execute('''SELECT e.*,d.attempts,d.revision FROM notification_delivery d JOIN notification_event e ON e.id=d.event_id
@@ -78,7 +84,11 @@ class Notifications:
                         if delivered>=4:break
                         event=dict(encoded)
                         with self.settings.lock:current=self.settings.value['channels'].get(identity)
-                        if not current or not current['enabled'] or current['revision']!=event['revision'] or not self.permitted(db,channel['owner'],event):
+                        if (not current or not current['enabled']
+                                or current['revision']!=channel['revision'] or channel['revision']!=event['revision']
+                                or current['owner']!=event['owner_id'] or channel['owner']!=event['owner_id']
+                                or event['category'] not in current['events'] or event['created']<current['created']
+                                or not self.permitted(db,event['owner_id'],event)):
                             with db:db.execute("UPDATE notification_delivery SET state='canceled' WHERE event_id=? AND channel_id=?",(event['id'],identity))
                             continue
                         with db:

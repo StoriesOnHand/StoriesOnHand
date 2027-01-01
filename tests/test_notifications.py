@@ -82,6 +82,34 @@ class NotificationTests(unittest.TestCase):
             with self.db:self.db.execute('UPDATE gather_user SET disabled=1 WHERE id=2')
             self.worker.tick();self.assertEqual(transport.call_count,1)
 
+    def test_member_changes_destination_during_other_delivery(self):
+        self.channel()
+        second=self.channel(self.bob)
+        self.event()
+        self.event(3,'before-change')
+        sent=[]
+        def collect(settings,channel,event,base):
+            sent.append((channel['owner'],event['owner_id'],event['event_key']))
+            if len(sent)==1:
+                self.channel(self.bob,id=second)
+                self.event(3,'after-change')
+        with patch('storiesonhand_web.notifications.send',side_effect=collect):
+            self.worker.tick()
+            self.worker.tick()
+        self.assertEqual(sent,[(2,2,'event'),(3,3,'after-change')])
+
+    def test_queued_delivery_rechecks_owner_and_event_selection(self):
+        channel=self.channel()
+        revision=self.settings.value['channels'][channel]['revision']
+        self.event(3,'wrong-owner')
+        with self.db:
+            emit(self.db,2,'issue','Example','Example',key='unselected')
+            self.db.execute('INSERT INTO notification_delivery(event_id,channel_id,revision) SELECT id,?,? FROM notification_event',(channel,revision))
+        with patch('storiesonhand_web.notifications.send') as transport:
+            self.worker.tick()
+            transport.assert_not_called()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM notification_delivery WHERE state='canceled'").fetchone()[0],2)
+
     def test_uncertain_delivery_never_retries_but_explicit_rejection_is_bounded(self):
         self.channel();self.event()
         with patch('storiesonhand_web.notifications.send',side_effect=DeliveryUncertain()) as transport:
