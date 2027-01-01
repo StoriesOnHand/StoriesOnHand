@@ -187,6 +187,26 @@ availability. A provisional local target is under 250 ms for continued pages
 in this fixture. Network storage, concurrent users, client rendering, restricted
 accounts with uncached metadata and ARM hosts need separate measurements.
 
+## Concurrent paging during refresh
+
+Run `PYTHONPATH=. python -B tests/check_concurrent_pages.py` with the server dependencies installed.
+Four separate sessions of one fictional owner each follow 94 pages. Three
+manifest refreshes run alongside them. The fixture uses 5,000 distinct tiny
+movie files and blocks every tenth title. Every page must return the expected
+IDs in order with the correct continuation. SQLite integrity must pass.
+Both native Linux builders check correctness before staging. Timing is reported
+separately because runner speed varies.
+
+| Local fixture on 0.9.107 | Pages overlapping a refresh | Median | p95 | Slowest | Refresh range |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Windows | 376 of 376 | 86 ms | 97 ms | 144 ms | 2.91–3.13 s |
+| Linux amd64, two CPUs, 512 MiB limit, tmpfs | 296 of 376 | 72 ms | 99 ms | 138 ms | 1.80–1.91 s |
+
+These are single runs including Flask response parsing and excluding setup,
+network and browser rendering. Both met a provisional p95 target of 250 ms.
+The manifest stayed constant. This does not measure user-specific policies,
+changing membership, real network storage or metadata fetches.
+
 ## Video upgrade rehearsal
 
 The packaged video hub suite runs on each native Linux release builder. Its isolated fixture signs in to a fresh install, adds an existing request, removes the startup marker and cutoff to simulate the older layout, runs preflight and stages a copy. Two candidate starts check request visibility, paused automation, retry settings, job count and SQLite integrity. The test compares original database bytes and returns to the original store. This uses the candidate binary for both stores. Before staging each native image, run `bash scripts/rehearse_video_upgrade.sh --pull-baseline` and `bash scripts/rehearse_video_upgrade.sh candidate`. This starts version 0.9.105 with fictional data, simulates a missing cutoff, stages a copy with the candidate, reopens that copy in another container and returns to the old image and original database. Each application container runs offline. A second disposable Docker volume holds the library and downloads. The original image indexes a fictional movie linked to a seed file plus two subtitle sidecars. Each boot must find only the library path without reindexing, reject the download path and preserve the files, contents, hard links, ownership and modes. This covers Docker volumes on native Linux runners. Network filesystems and physical power loss require separate verification.

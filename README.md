@@ -237,3 +237,7 @@ In Pro, hover over a poster or row, or use Tab to reach the trash button. On a t
 Before publication, Linux builds check an upgrade from 0.9.105, restart the prepared copy and reopen the original store with the previous image. These checks use fictional data. Keep your original image, configuration and database together for rollback. See the [upgrade guide](docs/PYTHON_UPGRADE.md).
 
 The upgrade check also verifies a separate media volume with a seeding hard link and English subtitle files. Keep the same container paths for your library and downloads when switching images. After restarting, confirm an existing title still appears in My Library before enabling automation.
+
+### Browsing during library refresh
+
+You can keep browsing My Library during a refresh. Reload after it finishes to see newly indexed titles. The release checks verify four sessions browsing 5,000 fictional movies during three refreshes. See the [benchmark and limitations](https://github.com/StoriesOnHand/StoriesOnHand/blob/main/docs/V1_ACCEPTANCE.md#concurrent-paging-during-refresh).
