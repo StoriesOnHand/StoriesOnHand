@@ -232,6 +232,10 @@ jobs:
           docker build --build-arg APP_REVISION="$GITHUB_SHA" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t candidate .
           test "$(docker inspect -f '{{.Architecture}}' candidate)" = "$ARCH"
           docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 -e STORIESONHAND_VIDEO_ONLY=1 candidate python -B -m unittest discover -s tests -p test_video_hub.py
+      - name: Rehearse the upgrade and rollback with isolated data
+        run: |
+          bash scripts/rehearse_video_upgrade.sh --pull-baseline
+          bash scripts/rehearse_video_upgrade.sh candidate
       - name: Stage tested image
         env:
           GH_TOKEN: ${{ github.token }}
