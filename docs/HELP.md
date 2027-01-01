@@ -18,7 +18,7 @@ Choose a sign-in method offered by your administrator. If your usual provider is
 
 ## Seerr blocklist review
 
-Expand **Blocklist review** in a Seerr history preview. Review the number of manual blocks and up to 20 recent tag matches by media type and TMDB ID. Unknown means the source did not provide reliable results. Check Seerr before switching. Import selects manual titles only. Dynamic rules and matches stay in Seerr. Mixed responses are skipped to avoid converting conditional matches into permanent blocks.
+Expand **Blocklist review** in a Seerr history preview. Review the number of manual blocks and up to 20 recent tag matches by media type and TMDB ID. Unknown means the source did not provide reliable results. Check Seerr before switching. Import selects manual titles only. Dynamic rules and matches stay in Seerr. Mixed responses, repeated manual titles or conflicts with the tag sample skip the manual list. Refresh the preview after checking the source. Movies and shows with the same number remain distinct.
 
 ## Seerr notification drafts
 

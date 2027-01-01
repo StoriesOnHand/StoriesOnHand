@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.97",
+      "title": "Safer Seerr blocklist previews",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Repeated manual titles across pages now stop the manual block import.",
+        "If a manual title also appears in the tag sample, the preview warns you and skips manual blocks."
+      ]
+    },
+    {
       "version": "0.9.96",
       "title": "Independent indexer recovery",
       "date": "2026-12-31",

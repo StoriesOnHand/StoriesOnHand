@@ -136,7 +136,10 @@ class SeerrSource:
                 if offset==total:break
             if any(isinstance(row,dict) and row.get('blocklistedTags') is not None for row in rows):
                 raise ValueError('Mixed tag and manual results.')
-            blocks=[entry for row in rows if (entry:=self.list_entry(row))]
+            candidates=[entry for row in rows if (entry:=self.list_entry(row))]
+            if len({(entry['type'],entry['tmdbId']) for entry in candidates})!=len(candidates):
+                raise ValueError('Repeated manual blocks across pages.')
+            blocks=candidates
             if len(blocks)!=len(rows):warnings.append('Some blocklist rows lacked a supported TMDB identity.')
         except (ServiceError,ValueError,AttributeError):warnings.append('Seerr did not return a complete manual blocklist.')
         unavailable=invalid=0
@@ -220,7 +223,13 @@ class SeerrSource:
         # for the same server. The API credential itself is never persisted.
         lists=self.optional_lists(users)
         if tags is not None:
-            lists['tagReview']={'configured':tags,'matches':self.tag_preview()}
+            matches=self.tag_preview()
+            lists['tagReview']={'configured':tags,'matches':matches}
+            if matches:
+                tagged={(entry['kind'],entry['tmdbId']) for entry in matches['sample']}
+                if any((entry['type'],entry['tmdbId']) in tagged for entry in lists['blocklist']):
+                    lists['blocklist']=[]
+                    lists['warnings'].append('Seerr returned the same title as manual and tag-based. Manual blocks were skipped. Refresh the preview.')
         deadline=time.monotonic()+25
         skipped=0
         for user,flags in permission_candidates:

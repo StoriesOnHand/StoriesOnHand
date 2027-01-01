@@ -154,6 +154,30 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(client.tag_preview()['total'],100)
             get.assert_called_once_with('blocklist',take=20,skip=0,filter='blocklistedTags')
 
+    def test_repeated_manual_pages_skip_blocks_but_keep_distinct_media_types(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        def page(kind):
+            return dict(pageInfo=dict(results=2),results=[dict(mediaType=kind,tmdbId=72,blocklistedTags=None)])
+        for kind,expected in [('movie',0),('tv',2)]:
+            with patch.object(client,'get',side_effect=[page('movie'),page(kind)]):
+                result=client.optional_lists([])
+            self.assertEqual(len(result['blocklist']),expected)
+            self.assertEqual(bool(result['warnings']),not expected)
+
+    def test_conflicting_tag_and_manual_preview_skips_manual_import(self):
+        client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
+        def read(path,**opts):
+            if path=='blocklist':
+                tag=None if opts['filter']=='manual' else 'private-fixture'
+                return dict(pageInfo=dict(results=1),results=[dict(mediaType='tv',tmdbId=72,blocklistedTags=tag)])
+            return {'auth/me':{'permissions':2},'settings/main':{'blocklistedTags':'private-fixture'}}.get(path,{})
+        with patch.object(client,'get',side_effect=read),patch.object(client,'pages',return_value=[]):
+            result=client.snapshot()
+        self.assertEqual(result['blocklist'],[])
+        self.assertEqual(result['tagReview']['matches']['total'],1)
+        self.assertIn('Manual blocks were skipped',str(result['warnings']))
+        self.assertNotIn('private-fixture',json.dumps(result))
+
     def test_current_emby_identity_and_list_payload_contract(self):
         client=SeerrSource('https://old.example.invalid',secrets.token_urlsafe(20))
         documents={
