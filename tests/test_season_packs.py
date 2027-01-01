@@ -135,6 +135,36 @@ class SeasonPackTests(unittest.TestCase):
             copy_rows[-1]['scene']=invalid
             self.assertFalse(pack_identity(query,dict(unit,_pack=copy_rows)))
 
+    def test_parallel_anime_ranges_require_exact_order_and_verified_numbers(self):
+        from storiesonhand_core.custom_formats import release_type
+        from storiesonhand_core.season_packs import strip_release_scope
+        rows=[dict(season=i//2+1,episode=i%2+1,absolute=13+i,absoluteVerified=True,
+                   _numberingScheme='alternate',scene=dict(season=i//2+4,episode=i%2+3))
+              for i in range(4)]
+        unit=dict(self.unit,_pack=rows,_anime=True)
+        name='Cloud Story S04E03-E04 + S05E03-E04 [Episodes 013-016] 1080p'
+        self.assertTrue(pack_identity(name,unit))
+        self.assertTrue(assess(dict(title=name,protocol='usenet',size=2**30),
+                               dict(kind='anime',title='Cloud Story'),unit)['identityMatches'])
+        self.assertEqual(release_type(name),4)
+        self.assertEqual(strip_release_scope(name).split(),['Cloud','Story','1080p'])
+        self.assertTrue(pack_identity(name,dict(unit,_pack=rows[::-1])))
+        self.assertFalse(pack_identity(name,dict(unit,_anime=False)))
+        for bad in ('012-015','013-017','016-013','013-016] [Episodes 013-016'):
+            self.assertFalse(pack_identity(name.replace('013-016',bad),unit))
+        for bad in (' S03', ' E17', ' [19-20]', ' + Specials'):
+            self.assertFalse(pack_identity(name+bad,unit))
+        for changed in (dict(absoluteVerified=False),dict(scene=None),dict(absolute=11)):
+            self.assertFalse(pack_identity(name,dict(unit,_pack=[dict(rows[0],**changed),*rows[1:]])))
+        rows[0]['absolute'],rows[1]['absolute']=14,13
+        self.assertFalse(pack_identity(name,unit))
+        rows[0]['absolute'],rows[1]['absolute']=13,14
+        first=dict(unit,_pack=rows[:2])
+        with self.assertRaises(ValueError):
+            reconcile([Path('S04E03-E04 [Episodes 15-16].mkv')],first)
+        self.assertTrue(pack_identity('Cloud Story S04E03-E04 [EP 13~14]',first))
+        self.assertFalse(pack_identity('Cloud Story S04E03-E04 [Episodes 14-15]',first))
+
     def test_boundary_singletons_use_verified_release_scope(self):
         from storiesonhand_core.custom_formats import release_type
         from storiesonhand_core.season_packs import search_range

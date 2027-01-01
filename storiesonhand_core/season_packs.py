@@ -83,10 +83,38 @@ def explicit_season_ranges(title):
     return tuple(spans)
 
 
+_ABSOLUTE_TAG = re.compile(
+    r'(?i)\[\s*(?:episodes?|eps?)[ ._]+(\d{1,4})\s*[-~–—]\s*(\d{1,4})\s*\]'
+)
+
+
+def dual_scope(title):
+    """Return season ranges and a parallel, explicitly labeled absolute range."""
+    from .episode_identity import combined
+    tags=list(_ABSOLUTE_TAG.finditer(title))
+    if len(tags)!=1:return None
+    tag=tags[0]
+    first,last=map(int,tag.groups())
+    if not 0<first<last<=first+299:return None
+    rest=title[:tag.start()]+' '+title[tag.end():]
+    if re.search(r'(?i)\b(?:episodes?|eps?)\b|(?<!\d)\d{1,4}\s*[-~–—]\s*\d{1,4}(?![\dp])',rest):
+        return None
+    spans=explicit_season_ranges(rest)
+    if not spans:
+        span=combined(rest)
+        if not span:return None
+        spans=(span,)
+    if sum(end-start+1 for _,start,end in spans)!=last-first+1:return None
+    return spans,(first,last)
+
+
 def strip_release_scope(title):
     from .episode_identity import combined
+    if dual_scope(title):
+        title=_ABSOLUTE_TAG.sub(' ', title)
     if explicit_season_ranges(title):
-        return _PACK_PART.sub(' ',title)
+        parts=list(_PACK_PART.finditer(title))
+        return title[:parts[0].start()]+' '+title[parts[-1].end():]
     return _RANGE.sub(' ',title) if combined(title) else title
 
 
@@ -165,6 +193,15 @@ def pack_identity(title,unit):
     name=re.sub(r'[._]+',' ',title.casefold())
     if re.search(r'\b(?:all seasons|complete series)\b',name):return False
     if _ADDED_SPECIALS.search(title):return False
+    if _ABSOLUTE_TAG.search(title) and _PACK_PART.search(title):
+        dual=dual_scope(title)
+        if not dual or absolute_bounds(unit)!=dual[1]:return False
+        spans,(first,_)=dual
+        pairs=release_pairs(rows)
+        if len(pairs)!=len(rows):return False
+        ordered=[pairs.get((s,n)) for s,start,end in spans for n in range(start,end+1)]
+        return all(group and len(group)==1 and group[0]['absolute']==first+i
+                   for i,group in enumerate(ordered))
     spans=explicit_season_ranges(title)
     if spans:
         pairs=release_pairs(rows)
@@ -206,6 +243,8 @@ def reconcile(files,unit):
     for file in files:
         if _ADDED_SPECIALS.search(file.stem):
             raise ValueError('Regular season packs cannot include added specials.')
+        if _ABSOLUTE_TAG.search(file.stem):
+            raise ValueError('Use separately labeled files for absolute episode ranges.')
         if explicit_season_ranges(file.stem):
             raise ValueError('A multi-season release needs separately identifiable files.')
         span=combined(file.stem)

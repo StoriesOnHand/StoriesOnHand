@@ -382,6 +382,8 @@ In **Settings → System → Torrent seeding**, open **After a torrent finishes*
 
 When **Search season packs** is enabled, a release can list two to five ranges such as **S01E01-E08 + S02E01-E06**. Use one explicit range per season in ascending order. The episode list must match exactly, including any reviewed alternate numbering. A single video spanning different library seasons cannot be imported as a combined file.
 
+An anime release labeled **S04E03-E04 + S05E03-E04 [Episodes 013-016]** must map to episodes 13 through 16 in that order. Check the verified episode numbers if the pack is skipped. Use a separate file for each absolute episode.
+
 For multi-season releases, a range such as **Seasons 1 through 3** includes season 2. Select every season in the range. Anime packs labeled with absolute episode numbers need verified numbering for every episode. A file named **013.mkv** can map to season 2, episode 1 if the reviewed mapping says so. If the file also has a conflicting season and episode label, check the entire pack before retrying. Check the episode order in title details when the release and library use different numbering.
 
 Usenet imports do not wait for torrent seeding. Import permissions and path checks still apply.
