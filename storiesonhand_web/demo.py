@@ -283,7 +283,11 @@ def create_demo():
     @app.get('/api/library')
     @app.get('/api/watchlist')
     def library():
-        flag='watchlisted' if request.path.endswith('watchlist') else 'inLibrary'
+        if request.path.endswith('watchlist'):
+            from .watchlist_search import matches
+            return jsonify(**listing([i for i in ITEMS if i.get('watchlisted') and matches(
+                i,request.args.get('q','').strip(),request.args.get('kind',''))]),collections=[])
+        flag='inLibrary'
         q=request.args.get('q','').strip().casefold()
         return jsonify(**listing([i for i in ITEMS if i['kind'] in VIDEO and i.get(flag) and q in i['title'].casefold()]),collections=[])
 

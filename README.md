@@ -93,6 +93,8 @@ Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simu
 
 ## From watchlist to movie night
 
+Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.
+
 | Browse | Choose | Track |
 | :--- | :--- | :--- |
 | ![Mobile Discover](storiesonhand_web/site/mobile.jpg) | ![Admin destination and quality options](storiesonhand_web/site/options.jpg) | ![Mobile request queue](storiesonhand_web/site/requests.jpg) |

@@ -43,6 +43,10 @@ export function createDemo() {
     if(route==='watchlist'){
       items=items.filter(i=>i.watchlisted);
       for(const [id,on] of watches)if(on&&!items.some(i=>i.catalogId===id))items.unshift(decorate(titles.get(id)!));
+      const kind=params.get('kind'),q=(params.get('q')||'').toLowerCase();
+      const key=(s:string)=>s.toLowerCase().replace(/['‘’ʼ＇]/gu,'').replace(/[.\s]+/gu,' ').trim();
+      items=items.filter(i=>(!kind||kind==='all'||i.kind===kind)&&(!q||
+        [i.title,i.network,i.studio,...(i.genres||[])].some(v=>key(q)?key(String(v?.name||v||'')).includes(key(q)):String(v||'').includes(q))));
     }
     if(route==='requests' && ['all','waiting'].includes(params.get('status')||'all')){
       const kind=params.get('kind');

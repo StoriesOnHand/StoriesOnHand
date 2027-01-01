@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.119",
+      "title": "Search your whole watchlist",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Find saved titles by name, genre, studio or network across pages. Search links keep your media type.",
+        "Restricted titles no longer leave blank watchlist pages or extra Load more prompts."
+      ]
+    },
+    {
       "version": "0.9.118",
       "title": "Check why a torrent is still seeding",
       "date": "2027-01-01",

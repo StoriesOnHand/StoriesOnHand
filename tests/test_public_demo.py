@@ -9,6 +9,11 @@ from storiesonhand_web.public_site import create_site
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=create_demo().test_client()
 
+    def test_watchlist_search(self):
+        for kind,count in [('movie',1),('tv',0)]:
+            data=self.client.get('/api/watchlist?q=pines&kind='+kind).json
+            self.assertEqual(len(data['items']),count)
+
     def test_seed_example_shows_original_duration_without_client_details(self):
         result=self.client.get('/api/admin/activity/history?q=%2329')
         self.assertEqual(result.json['items'][0]['seedMinimumMinutes'],43200)

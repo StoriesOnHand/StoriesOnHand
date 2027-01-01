@@ -22,6 +22,34 @@ class VisibilityTests(unittest.TestCase):
   self.owner_request=Library(self.db).request(Principal(1,True),self.identity);self.member_request=Library(self.db).request(Principal(self.member_id,True),self.identity)
  def tearDown(self):self.db.close();self.temp.cleanup()
  def get(self,path,admin=False):return (self.admin if admin else self.member).get(path,base_url='https://gather.test')
+ def test_watchlist_filters_before_pages_and_searches_beyond_first_page(self):
+  import time
+  ContentPolicies(self.db).save(self.member_id,{'age':10})
+  for n in range(114):
+   item=dict(kind='movie',provider='tmdb',providerId=str(n+1),ref=f'tmdb:movie:{n+1}',
+             title="Wolf’s Trail" if n==0 else f'Fixture {n}',genres=[dict(name='Adventure')],
+             certification='PG' if n<49 else 'R',usRatingChecked=True,usRatingCheckedAt=time.time())
+   cid=Library(self.db).catalog(kind='movie',provider='tmdb',provider_id=str(n+1),title=item['title'],metadata=item)
+   with self.db:self.db.execute("INSERT INTO watchlist VALUES(?,?,'same')",(self.member_id,cid))
+  first=self.get('/api/watchlist').json
+  self.assertTrue(first['hasMore'])
+  self.assertEqual([r['title'] for r in first['items']],[f'Fixture {n}' for n in range(48,0,-1)])
+  for path in ('?page=2','?q=wolf%27s&kind=movie','?q=Adventure&page=2'):
+   result=self.get('/api/watchlist'+path).json
+   self.assertFalse(result['hasMore'])
+   self.assertEqual([r['title'] for r in result['items']],["Wolf’s Trail"])
+  for path in ('?q=Fixture','?kind=tv','?q=Fixture+113'):
+   result=self.get('/api/watchlist'+path).json
+   self.assertFalse(result['hasMore'])
+   self.assertEqual(len(result['items']),48 if path=='?q=Fixture' else 0)
+  self.assertFalse(self.get('/api/watchlist',True).json['items'])
+  for suffix in ('','/cover'):
+   self.assertEqual(self.get(f'/api/catalog/{cid}'+suffix).status_code,403)
+  with patch.object(FakeCatalog,'discover',return_value=[item]):
+   discovered=self.get('/api/discover?kind=movie')
+   self.assertEqual(discovered.status_code,200)
+   self.assertNotIn('Fixture 113',discovered.text)
+
  def test_request_disappears_while_loading(self):
   stale=Library(self.db).requests(Principal(self.member_id,False))
   self.assertTrue(stale)

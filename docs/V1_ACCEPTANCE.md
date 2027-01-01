@@ -79,6 +79,9 @@ without copying another application's implementation.
 
 ## Audience and permissions release gate
 
+Watchlist fixtures put 65 hidden movies ahead of 49 permitted movies with identical save timestamps. Check both pages, search across pages, direct detail and cover access, and separate account ownership.
+
+
 - Known external playback limitation from isolated Jellyfin 12.4.0 testing. A fictional restricted
   account showed just the allowed fixture after policy read-back, but playback
   isolation for the unrated fixture failed. The repeat test also failed for an over-limit title. The handoff now requires acknowledgment of its catalog-only scope. Keep the warning visible and never infer playback protection from catalog results. No production
