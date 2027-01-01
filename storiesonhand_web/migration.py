@@ -36,7 +36,8 @@ def event_drafts(response):
 def helper_suggestions(flags):
     # https://github.com/seerr-team/seerr/blob/develop/server/lib/permissions.ts
     # Show explicit review suggestions only. Never translate a privileged role.
-    if type(flags) is not int or not 0<=flags<2**31 or flags & (2|4|8):
+    # Bits 0 and 29 have no defined meaning in the verified Seerr 3.5.2 mask.
+    if type(flags) is not int or not 0<=flags<2**31 or flags & (1|2|4|8|(1<<29)):
         return []
     return [key for key,mask in (
         ('requests.view',16384|16),('requests.approve',16),('requests.manage',16),
@@ -292,12 +293,15 @@ class HistoryMigration:
         watches=Counter(row['userId'] for row in data.get('watchlist',[]))
         with closing(self.connect()) as db:
             mappings={};eligible_policies=[]
-            for source_user in data['users']:
+            # Count even linked accounts that have no history to show in the preview.
+            targets=[match_account(db,u['identities']) for u in data['users']]
+            counts=Counter(targets)
+            hidden_helpers=False
+            for source_user,target in zip(data['users'],targets):
                 source_id=source_user['id']
                 count=requests[source_id];watch_count=watches[source_id]
                 policy=source_user.get('videoPolicy')
                 if not count and not watch_count and policy is None and not source_user.get('helpers') and not source_user.get('eventDrafts'):continue
-                target=match_account(db,source_user['identities'])
                 name=db.execute('SELECT display_name,is_admin FROM gather_user WHERE id=?',(target,)).fetchone() if target else None
                 users.append({'sourceId':source_id,'sourceName':source_user['name'],'matched':bool(target),
                               'targetName':name[0] if name else None,'requests':count,'watchlist':watch_count,
@@ -306,9 +310,14 @@ class HistoryMigration:
                               'videoPolicy':imported_video_policy.preview(policy) if name and not name[1] and not imported_video_policy.read(db,target) else None})
                 if target and source_user.get('eventDrafts'):users[-1]['hasEvents']=True
                 if name and not name[1] and target!=1 and source_user.get('helpers'):
-                    users[-1]['helperReview']={'targetId':target,'suggestions':source_user['helpers']}
+                    if counts[target]==1:
+                        users[-1]['helperReview']={'targetId':target,'suggestions':source_user['helpers']}
+                    else:
+                        hidden_helpers=True
                 if users[-1]['videoPolicy'] is not None:eligible_policies.append(source_id)
                 if target:mappings[str(source_id)]=target;matched+=count
+            if hidden_helpers:
+                data.setdefault('warnings',[]).append('Multiple Seerr accounts match one member. Helper suggestions are hidden for shared matches. Review permissions manually.')
             if requires_review:data.update(suggestions=mappings,eligiblePolicies=eligible_policies)
             with db:
                 db.execute("DELETE FROM history_plan WHERE status<>'running' AND expires<?",(time.time(),))
