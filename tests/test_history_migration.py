@@ -459,6 +459,36 @@ class MigrationWebTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT 1 FROM request').fetchone())
             self.assertIsNone(db.execute('SELECT 1 FROM watchlist').fetchone())
 
+    def test_seerr_server_defaults_are_not_personal_choices(self):
+        from storiesonhand_web.migration import event_drafts
+        self.assertEqual(event_drafts(dict(notificationTypes=dict(email=8190,webpush=8190,
+            pushbullet=2,pushover=16,telegram=9))),{'pushbullet':['request'],'pushover':['problem']})
+        self.assertEqual(event_drafts(dict(notificationTypes={})),{})
+
+    def test_shared_notification_matches_are_skipped_before_read_and_at_save(self):
+        service=HistoryMigration(self.config,Catalog(self.config))
+        with closing(service.connect()) as db,db:
+            db.execute("INSERT INTO media_identity VALUES('plex','fixture','first',2)")
+        users=[dict(id=i,name=remote,identities=[dict(provider='plex',server_id='fixture',remote_id=remote)])
+               for i,remote in enumerate(('first','second'),start=9)]
+        fixture=dict(source='fixture',users=users,rows=[],watchlist=[],blocklist=[])
+        with patch.object(SeerrSource,'snapshot',side_effect=lambda:json.loads(json.dumps(fixture))), \
+                patch.object(SeerrSource,'get',return_value={'notificationTypes':{'email':12}}) as get:
+            preview=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20),True)
+            get.assert_called_once_with('user/9/settings/notifications')
+            with closing(service.connect()) as db,db:
+                db.execute("INSERT INTO media_identity VALUES('plex','fixture','second',2)")
+            with patch('storiesonhand_web.migration.threading.Thread'):
+                service.start(1,preview['planId'],dict(sourceAccounts=[9],watchlist=False,blocklist=False,notifications=True))
+            service.run(preview['planId'])
+            self.assertEqual(service.status(1,preview['planId'])['status'],'completed')
+            with closing(service.connect()) as db:
+                self.assertFalse(db.execute("SELECT 1 FROM user_preferences WHERE user_id=2 AND settings LIKE '%seerrEventDrafts%'").fetchone())
+            get.reset_mock()
+            second=service.preview(1,'https://old.example.invalid',secrets.token_urlsafe(20),True)
+            get.assert_not_called()
+            self.assertIn('shared account matches',str(second['warnings']))
+
     def test_seerr_event_drafts_are_opt_in_and_owner_only(self):
         service=HistoryMigration(self.config,Catalog(self.config))
         with closing(service.connect()) as db,db:

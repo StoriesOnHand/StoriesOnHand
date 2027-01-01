@@ -26,7 +26,10 @@ def event_drafts(response):
     result={}
     for channel in ('email','pushbullet','pushover','telegram'):
         flags=types.get(channel)
-        if type(flags) is not int or not 0<=flags<8192:continue
+        if type(flags) is not int or not 0<=flags<8192 or flags&1:continue
+        # Seerr 3.5.2 fills missing email choices with all events. The API
+        # cannot distinguish that default from a deliberate all-events choice.
+        if channel=='email' and flags==8190:continue
         events=[name for name,mask in [('request',2|4096),('approval',4|64|128),
                 ('ready',8),('problem',16),('issue',256|512|1024|2048)] if flags&mask]
         if events:result[channel]=events
@@ -274,7 +277,11 @@ class HistoryMigration:
             deadline=time.monotonic()+20
             skipped=0
             with closing(self.connect()) as db:
-                matched_ids={u['id'] for u in data['users'] if u['identities'] and match_account(db,u['identities'])}
+                linked={u['id']:match_account(db,u['identities']) for u in data['users']}
+                counts=Counter(linked.values())
+                matched_ids={uid for uid,target in linked.items() if target and counts[target]==1}
+                if any(target and count>1 for target,count in counts.items()):
+                    data.setdefault('warnings',[]).append('Notification preferences were skipped for shared account matches.')
             for member in data['users']:
                 if member['id'] not in matched_ids:continue
                 if time.monotonic()>=deadline:
@@ -437,7 +444,8 @@ class HistoryMigration:
                     db.execute('BEGIN IMMEDIATE')
                     if not reviewed.is_admin(db,actor):raise PermissionError()
                     if review and review.get('notifications'):
-                        targets=Counter(review['owners'].values())
+                        # Include unselected accounts and recheck links inside the transaction.
+                        targets=Counter(match_account(db,u['identities']) for u in data['users'])
                         result['notificationDraftsAdded']=0
                         for src,target in review['owners'].items():
                             draft=by_id[int(src)].get('eventDrafts')

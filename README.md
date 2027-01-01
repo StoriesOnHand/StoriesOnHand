@@ -148,6 +148,8 @@ Seerr previews skip inconsistent manual blocklists while keeping request history
 
 Helper permission suggestions require a unique member match and recognized Seerr permissions.
 
+Notification drafts require a unique Seerr match at preview and save. The all-events email default is skipped.
+
 ## Quick start
 
 > [!IMPORTANT]
