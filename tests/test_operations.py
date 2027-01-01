@@ -178,6 +178,27 @@ class OperationsTests(unittest.TestCase):
         states = dict(self.db.execute('SELECT id,state FROM acquisition_job').fetchall())
         self.assertEqual(states[waiting], 'queued'); self.assertEqual(states[manual], 'manual')
 
+    def test_cutoff_reader_while_another_connection_writes(self):
+        from storiesonhand_web.operations import Wanted
+        from storiesonhand_core.library import Principal
+        from storiesonhand_core.profiles import Profiles
+        Profiles(self.db)
+        identity = self.job('movie', 'title', 'available')
+        payload = dict(title='Fictional.Harbor.2026.720p.WEB-DL',protocol='usenet',provider='x',guid='g',size=2*1024**3,fetched=time.time())
+        with self.db:
+            release = self.db.execute('INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?)',
+                                      (identity,'fictional',json.dumps(payload))).lastrowid
+            self.db.execute('UPDATE acquisition_job SET selected_release=?,imported=? WHERE id=?',
+                            (release,json.dumps({'files':['Movies/x.mkv']}),identity))
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3',timeout=0)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute('PRAGMA query_only=ON')
+            with self.db, patch('storiesonhand_core.quality_policy.can_improve',return_value=True):
+                self.db.execute('BEGIN IMMEDIATE')
+                result = Wanted(self.app.extensions['engine']).cutoff(reader, Principal(1,is_admin=True))
+                self.assertEqual(result['total'],1)
+                self.assertEqual(reader.total_changes,0)
+
     def test_cutoff_lists_only_copies_the_profile_would_upgrade(self):
         identity = self.job('movie', 'title', 'available')
         release = self.db.execute("INSERT INTO acquisition_release(job_id,fingerprint,payload) VALUES(?,?,?)",

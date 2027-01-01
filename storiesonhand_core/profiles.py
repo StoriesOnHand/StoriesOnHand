@@ -84,8 +84,10 @@ def library_folder(db,item):
 
 
 class Profiles:
-    def __init__(self, connection):
+    def __init__(self, connection, *, initialize=True):
         self.db=connection
+        if not initialize:
+            return
         self.db.executescript(PROFILE_SCHEMA)
         with self.db:
             if not any(row[1]=='routing_tags' for row in self.db.execute('PRAGMA table_info(library_folder)')):

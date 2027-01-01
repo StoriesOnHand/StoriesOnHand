@@ -45,6 +45,8 @@ class LanguageTests(unittest.TestCase):
   a=assess(self.release('Japanese.English.English.Subs'),self.item,unit)
   b=assess(self.release('Japanese.English.Subs'),self.item,unit)
   self.assertTrue(a['eligible']);self.assertTrue(b['eligible']);self.assertGreater(a['score'],b['score'])
+  unknown=assess(self.release('Japanese.English'),self.item,unit)
+  self.assertGreater(b['score'],unknown['score'])
  def test_provider_tracks_override_title_claims_and_separate_captions(self):
   from storiesonhand_core.languages import release_languages
   release=dict(self.release('Japanese.English.Subs'),languages=['fr'],subtitleLanguages=['de'])
@@ -75,6 +77,14 @@ class LanguageTests(unittest.TestCase):
   with self.assertRaises(ValueError):verify_streams(streams[:2],item)
   with self.assertRaises(ValueError):verify_streams(streams[1:],item)
   verify_streams(streams[:1],dict(item,_externalSubtitles=['en']))
+ def test_chinese_audio_with_english_dialogue_needs_no_dub(self):
+  item=dict(self.item,kind='tv',language='zh',_language={'language':'en','foreignAudio':'dual'})
+  audio={'codec_type':'audio','tags':{'language':'cmn'}}
+  sub={'codec_type':'subtitle','tags':{'language':'eng'}}
+  verify_streams([audio,sub],item)
+  verify_streams([audio,dict(sub,tags={'language':'und','title':'English (SDH)'})],item)
+  for invalid in (dict(sub,disposition={'forced':1}),dict(sub,tags={'language':'eng','title':'Forced'}),dict(sub,tags={'language':'fr','title':'English'})):
+   with self.assertRaisesRegex(ValueError,'Subtitles'):verify_streams([audio,invalid],item)
  def test_sidecar_subtitles_are_language_tagged_and_bounded(self):
   with tempfile.TemporaryDirectory() as folder:
    file=Path(folder)/'Film.mkv';file.write_bytes(b'example')
