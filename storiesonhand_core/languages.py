@@ -110,7 +110,7 @@ def assess_language(release,item,unit):
    if subs and preferred not in subs:reasons.append('Subtitles do not match the request language')
    if preferred in subs:score+=35
    if original in audio:score+=20
-   if mode=='dual' and original in audio and preferred in audio:score+=70
+   if mode=='dual' and original in audio and preferred in audio and preferred in subs:score+=70
    if mode=='dubbed' and preferred in audio:score+=70
   elif preferred in audio:score+=40
  else:
@@ -119,12 +119,25 @@ def assess_language(release,item,unit):
   if preferred in audio:score+=60
  return reasons,score,{'preferred':preferred,'foreignAudio':policy['foreignAudio'],'audio':sorted(audio),'subtitles':sorted(subs),'verified':False}
 
+def dialogue_language(stream):
+ tags=stream.get('tags') or {}
+ title=str(tags.get('title','')).strip().casefold()
+ if (stream.get('disposition') or {}).get('forced') or re.search(r'\b(forced|signs(?:\s*(?:&|and|/)\s*songs)?|songs only|commentary)\b',title):
+  return None
+ code=language(tags.get('language'))
+ if code:return code
+ # Only accept explicit language names on untagged dialogue tracks.
+ if tags.get('language','').lower() not in ('','und'):return None
+ label=re.sub(r'[\s\[(]+(?:full|sdh|cc|dialogue|subtitles)[\])]?$','',title)
+ return language(label) if label in {v.casefold() for v in LANGUAGES.values()} else None
+
+
 def verify_streams(streams,item):
  policy=item.get('_language')
  if not policy:return
  preferred=policy['language'];original=language(item.get('language'));foreign=bool(original and original!=preferred)
  audio={language(s.get('tags',{}).get('language')) for s in streams if s.get('codec_type')=='audio'}-{None}
- subs={language(s.get('tags',{}).get('language')) for s in streams if s.get('codec_type')=='subtitle'}-{None}
+ subs={dialogue_language(s) for s in streams if s.get('codec_type')=='subtitle'}-{None}
  required=original if foreign and policy['foreignAudio']!='dubbed' and item['kind'] in ('movie','tv','anime') else preferred
  if audio and required not in audio:raise ValueError('Downloaded audio is in a different language')
  subs.update(item.get('_externalSubtitles',[]))

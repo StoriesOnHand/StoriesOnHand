@@ -126,6 +126,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         connection.executescript(LOCAL_ACCOUNTS_SCHEMA)
         initialize_privileges(connection)
         Jobs(connection)
+        Profiles(connection)
         from storiesonhand_core import job_history
         job_history.install(connection)
         connection.executescript(COMMUNITY_SCHEMA)

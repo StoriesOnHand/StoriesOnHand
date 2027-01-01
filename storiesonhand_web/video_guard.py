@@ -110,8 +110,15 @@ def retry_details(db, request_id):
     for _, unit, message, last in retry_rows(db, request_id):
         if last is None:
             continue
-        reason = 'Retry cooldown' if message.startswith('This request is cooling down.') else (
-            'Incomplete Usenet copy' if message.startswith('SABnzbd could not complete') else 'Copy failed')
+        reason = next((label for prefix,label in (
+            ('This request is cooling down.', 'Retry cooldown'),
+            ('SABnzbd could not complete', 'Incomplete Usenet copy'),
+            ('This copy does not provide the requested audio or subtitle language.', 'Audio or subtitle language mismatch'),
+            ('Full subtitles in the requested language', 'Full subtitles missing or unverified'),
+            ('The requested audio track was missing.', 'Requested audio track missing'),
+            ('The audio language could not be verified.', 'Unverified audio language'),
+            ('The downloaded file did not match or failed validation.', 'File validation failed'),
+        ) if message.startswith(prefix)), 'Copy failed')
         details.append(dict(unit=unit.upper(), reason=reason, retryAt=math.ceil(last + delay)))
     return details
 

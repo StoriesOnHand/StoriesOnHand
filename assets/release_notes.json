@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.124",
+      "title": "Reliable upgrade checks and clearer retry reasons",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Opening Requests or Wanted now reads quality profiles without writing defaults during upgrade checks.",
+        "Original audio with requested subtitles outranks dual audio with unconfirmed captions. Retry details distinguish missing subtitles from audio failures."
+      ]
+    },
+    {
       "version": "0.9.123",
       "title": "Episode retries and queue diagnostics",
       "date": "2027-01-01",

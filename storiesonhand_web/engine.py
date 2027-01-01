@@ -631,7 +631,7 @@ class Engine:
             if not self.current_job(db,job,item,states=states,allow_blocked=allow_blocked,require_enabled=require_enabled):raise JobChanged('This request or its permissions changed. The source was kept.')
             yield
 
-    def with_profile(self,db,item):
+    def with_profile(self,db,item,*,profile_reader=None):
         from storiesonhand_core.release_timing import read
         item = dict(item, _releaseDelays=read(db))
         if item['kind'] in ('book','audiobook'):
@@ -641,7 +641,7 @@ class Engine:
             return dict(item,_readingProfile=ReadingProfiles(db).all()[item['kind']],_profileSignature=self.profile_signature(db,item),aliases=list(dict.fromkeys([*item.get('aliases',[]),*titles]))[:12])
         if item['kind'] not in ('movie','tv','anime'):return item
         from storiesonhand_core.profiles import Profiles,library_folder,has_routing_rules
-        profiles=Profiles(db);selected=profiles.defaults()[item['kind']]
+        profiles=profile_reader or Profiles(db);selected=profiles.defaults()[item['kind']]
         options=item.get('_requestOptions',{})
         folder=library_folder(db,item)
         if not folder and self.config.get('engine',{}).get('import_mode')=='shared-library' and has_routing_rules(db,item['kind']):
@@ -1550,7 +1550,13 @@ class Engine:
                 except JobChanged:raise
                 except InvalidDownload as error:
                     self.events.record('import.rejected',error,action='import',job_id=job['id'],db=db)
-                    message='This copy does not provide the requested audio or subtitle language.' if isinstance(error,DownloadLanguageMismatch) else 'The downloaded file did not match or failed validation.'
+                    message='The downloaded file did not match or failed validation.'
+                    if isinstance(error, DownloadLanguageMismatch):
+                        message = {
+                            'Subtitles in the request language could not be verified': 'Full subtitles in the requested language could not be verified.',
+                            'Downloaded audio is in a different language': 'The requested audio track was missing.',
+                            'The requested audio language could not be verified': 'The audio language could not be verified.',
+                        }.get(str(error), 'This copy does not provide the requested audio or subtitle language.')
                     if retry_import:jobs.update(job['id'],state='blocked',message=message+' Existing files were kept; choose another version explicitly.')
                     else:self.retry_failure(db,job,message)
                     return
@@ -1902,7 +1908,7 @@ class Engine:
                 if not f.read(8).startswith(b'%PDF-'):raise InvalidDownload('Not a valid PDF.')
         else:
             r=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-format_whitelist','mov,matroska,webm,avi,mp3,flac,aac,ogg,wav',
-                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,color_transfer,bits_per_raw_sample,channels,channel_layout:stream_tags=language','-of','json',str(file)],capture_output=True,text=True,timeout=30,
+                '-probesize','5000000','-analyzeduration','5000000','-show_entries','format=duration:format_tags=album,artist,album_artist,track,disc,title:stream=codec_type,codec_name,width,height,color_transfer,bits_per_raw_sample,channels,channel_layout:stream_tags=language,title:stream_disposition=forced','-of','json',str(file)],capture_output=True,text=True,timeout=30,
                 **({'pass_fds':inherit_fds} if inherit_fds else {}))
             if r.returncode:raise InvalidDownload('Media validation failed.')
             data=json.loads(r.stdout)
@@ -1916,7 +1922,7 @@ class Engine:
                 if not width or not height or ((width>=3200 or height>=1800)!=(variant=='4k')):
                     raise InvalidDownload('The measured video resolution does not match the requested HD/4K variant.')
             checked=dict(item or {})
-            if kind in ('movie','tv','anime'):checked['_externalSubtitles']=[code for path,code in Engine.subtitle_files(file)]
+            if kind in ('movie','tv','anime'):checked['_externalSubtitles']=[code for path,code in Engine.subtitle_files(file) if 'forced' not in path.stem[len(file.stem):].casefold().split('.')]
             try:verify_streams(data.get('streams',[]),checked)
             except ValueError as error:raise DownloadLanguageMismatch(str(error)) from None
             resolution=(item or {}).get('_expectedResolution')

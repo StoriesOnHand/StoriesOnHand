@@ -73,6 +73,10 @@ class Wanted:
     def cutoff(self, db, principal, page=1, size=50, kind=None, catalog_id=None):
         """Available copies the active profile would still upgrade (same rule the upgrade worker uses)."""
         from storiesonhand_core.quality_policy import baseline, can_improve
+        from storiesonhand_core.profiles import Profiles
+        # Schema and defaults are installed at startup. Never promote an open
+        # cutoff cursor to a writer while another connection imports a file.
+        reader = Profiles(db, initialize=False)
         rows = db.execute('''SELECT j.*,c.title,c.kind,c.metadata,r.payload FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
             JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
             WHERE j.detached=0 AND j.state='available' AND c.kind IN ('movie','tv','anime')''' + (' AND c.kind=?' if kind else '') +
@@ -87,7 +91,7 @@ class Wanted:
                 imported = json.loads(row['imported'] or '{}')
                 if not isinstance(imported,dict) or imported.get('existing') or not imported.get('files'):continue
                 if not visible(db, principal, row['metadata']):continue
-                item = self.engine.with_profile(db, self.engine.item(db, row))
+                item = self.engine.with_profile(db, self.engine.item(db, row), profile_reader=reader)
                 definition = item.get('_quality', {})
                 current = baseline(definition, assess(json.loads(row['payload']), item, json.loads(row['unit'])))
                 if not can_improve(definition, current):continue

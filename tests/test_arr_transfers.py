@@ -65,3 +65,6 @@ class Transfers(unittest.TestCase):
         """)
         self.assertEqual(retry_details(db,8),[])
         self.assertEqual(retry_details(db,9),[dict(unit='S01E01',reason='Incomplete Usenet copy',retryAt=22600)])
+        db.execute("UPDATE acquisition_job SET message='This copy does not provide the requested audio or subtitle language. Waiting 30 minutes before retrying.'")
+        self.assertEqual(retry_details(db,9),[dict(unit='S01E01',reason='Audio or subtitle language mismatch',retryAt=22600)])
+        self.assertEqual(retry_details(db,8),[])
