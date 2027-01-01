@@ -136,6 +136,8 @@ Language scoring prioritizes provider track lists and checks audio separately fr
 
 Automatic subtitle downloads can switch to another exact provider match after an outage.
 
+Automatic subtitle upgrades check for an existing verified alternate before contacting providers.
+
 ## Quick start
 
 > [!IMPORTANT]

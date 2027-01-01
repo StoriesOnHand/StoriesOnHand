@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.93",
+      "title": "Safer subtitle upgrades",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Automatic upgrades skip occupied alternate paths before searching and again before downloading.",
+        "Invalid scores and unconfirmed track types cannot authorize an upgrade. Edited originals are checked even when the provider returns identical content."
+      ]
+    },
+    {
       "version": "0.9.92",
       "title": "Subtitle download fallback",
       "date": "2026-12-31",
