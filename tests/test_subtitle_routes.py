@@ -274,6 +274,7 @@ class SubtitleRouteTests(unittest.TestCase):
         self.assertEqual(self.post(route+'/exclude',{'candidateId':'transient'}).status_code,200)
         row=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]
         self.assertEqual(row['excludedCount'],1)
+        self.assertEqual(row['history'][0]['state'],'release skipped')
         self.assertEqual([c['id'] for c in row['candidates']],['another'])
         self.assertIn('matchScore',row['candidates'][0])
         self.assertNotIn('uri',row['candidates'][0])
@@ -301,6 +302,12 @@ class SubtitleRouteTests(unittest.TestCase):
             self.db.execute("UPDATE subtitle_job SET state='missing' WHERE id=?",(identity,))
         self.assertEqual(self.post(route+'/restore-exclusions',{}).status_code,200)
         self.assertEqual(self.db.execute('SELECT count(*) FROM subtitle_exclusion').fetchone()[0],0)
+        history=self.client.get('/api/admin/subtitles',base_url=self.url).json['items'][0]['history']
+        states=[entry['state'] for entry in history]
+        self.assertEqual(states.count('release skipped'),2)
+        self.assertEqual(states.count('provider skips cleared'),1)
+        self.assertEqual(states[:2],['queued','all skips cleared'])
+        self.assertNotIn('transient',str(history))
 
     def test_blocked_title_hides_status_and_exclusions(self):
         identity='e'*32

@@ -315,6 +315,8 @@ Check the audio language and edition in the release details. A subtitle track do
 
 ## Subtitles
 
+Expand **Check history** to see the last 20 changes for that track. Clearing skips makes those releases eligible for a fresh search. It does not restore deleted files or change other tracks.
+
 In **Settings → Connections → OpenSubtitles**, enter your API consumer key, test the connection and choose **Verify & save**. The test checks access without downloading subtitles. An account password is not an API key.
 
 Automatic scans check recent imports first, then matched library titles. Each scan verifies the file and its permissions again before scheduling work.

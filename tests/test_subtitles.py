@@ -257,6 +257,13 @@ class SubtitleWorkTests(unittest.TestCase):
         caption=SRT.replace(b'fictional',b'forced')
         self.run_job(track(True),candidates=[wrong,full,forced],download=lambda _:caption)
         self.assertEqual(self.path.with_suffix('.en.forced.srt').read_bytes(),caption)
+        def history(forced):
+            return [r[0] for r in self.db.execute('SELECT state FROM subtitle_transition WHERE job_id=? ORDER BY seq',(track(forced)['id'],))]
+        self.assertIn('release skipped',history(True))
+        self.assertIn('all skips cleared',history(True))
+        self.assertEqual(history(True)[-1],'available')
+        self.assertNotIn('release skipped',history(False))
+        self.assertNotIn('all skips cleared',history(False))
         self.assertEqual(self.path.with_suffix('.en.sdh.srt').read_bytes(),SRT)
         self.assertEqual(self.work.scan(self.db,self.admin,self.identity,automatic=True)['queued'],0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM subtitle_job WHERE state='available'").fetchone()[0],2)

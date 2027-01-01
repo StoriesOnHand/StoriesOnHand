@@ -108,6 +108,18 @@ class Subtitles:
     def release_key(candidate):
         return candidate['provider'], str(candidate['fileId'])
 
+    @staticmethod
+    def record_choice(db, job_id, action):
+        # The worker trigger only records state changes. A skip can leave a job in review.
+        db.execute('''INSERT INTO subtitle_transition(job_id,state,changed)
+                      SELECT id,state,updated FROM subtitle_job WHERE id=? AND NOT EXISTS
+                      (SELECT 1 FROM subtitle_transition WHERE job_id=?)''',(job_id,job_id))
+        db.execute('INSERT INTO subtitle_transition(job_id,state,changed) VALUES(?,?,?)',
+                   (job_id,action,time.time()))
+        db.execute('''DELETE FROM subtitle_transition WHERE job_id=? AND seq<=(
+                      SELECT seq FROM subtitle_transition WHERE job_id=? ORDER BY seq DESC LIMIT 1 OFFSET 20)''',
+                   (job_id,job_id))
+
     def exclude(self, db, row, choice):
         if row['state'] not in ('review','failed') or time.time()-row['updated']>3600:
             raise ValueError('Search again before skipping a subtitle release.')
@@ -129,8 +141,11 @@ class Subtitles:
         media.pop('timingConfirmed',None)
         db.execute('DELETE FROM subtitle_preview WHERE job_id=?',(row['id'],))
         message='Release skipped. Choose another subtitle.' if remaining else 'All matching releases were skipped. A later search is scheduled.'
-        db.execute('UPDATE subtitle_job SET identity=?,state=?,message=?,selected=NULL,candidates=?,due=? WHERE id=?',
-                   (json.dumps(media),'review' if remaining else 'missing',message,json.dumps(remaining),time.time()+21600,row['id']))
+        if not remaining:self.record_choice(db,row['id'],'release skipped')
+        # Keep the original choice expiry while other results are still selectable.
+        db.execute('UPDATE subtitle_job SET identity=?,state=?,message=?,selected=NULL,candidates=?,due=?,updated=? WHERE id=?',
+                   (json.dumps(media),'review' if remaining else 'missing',message,json.dumps(remaining),time.time()+21600,row['updated'] if remaining else time.time(),row['id']))
+        if remaining:self.record_choice(db,row['id'],'release skipped')
 
     def settings(self,db,catalog_id=None,path=None):
         if catalog_id is not None:
