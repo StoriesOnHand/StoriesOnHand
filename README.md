@@ -150,6 +150,8 @@ Helper permission suggestions require a unique member match and recognized Seerr
 
 Notification drafts require a unique Seerr match at preview and save. The all-events email default is skipped.
 
+Notification delivery checks the intended member, event selection and destination revision before sending queued notices.
+
 ## Quick start
 
 > [!IMPORTANT]

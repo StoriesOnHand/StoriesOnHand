@@ -191,6 +191,8 @@ Use **Library** to check what the server has already matched. Confirm the title,
 
 ## Notifications and profile menu
 
+Changing a notification destination starts a fresh delivery window. Earlier queued notices remain in your inbox and are not forwarded to the new destination.
+
 Open your profile to check the signed-in account. Check **Issues** for problems that need attention. If a request belongs to a different household member, ask the administrator to check its status.
 
 ## Rename or move existing videos
