@@ -1,6 +1,6 @@
 import {CategoryPicker} from './CategoryPicker';
 import {chosenShelves,preferenceUpdate} from '../hub';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Admin} from './Admin';
 import {api} from '../api';
 import type {Row} from '../hub';
@@ -66,26 +66,41 @@ export function Setup({csrf,user,preferences}:{csrf:string;user:Row;preferences:
  {step>=0&&step<4&&<Admin key={tab} csrf={csrf} tab={tab} user={user}/>}</main>
 }
 
-export function Removal({id,csrf,refresh}:{id:string;csrf:string;refresh:()=>void}){
+export function Removal({id,csrf,refresh,dismiss}:{id:string;csrf:string;refresh:(message:string)=>void;dismiss?:()=>void}){
+ const dialog=useRef<HTMLDialogElement>(null);
+ const started=useRef(false);
+ useEffect(()=>{
+   if(!dialog.current)return;
+   const node=dialog.current;
+   node.showModal();
+   if(!started.current){started.current=true;void run(false)}
+   return ()=>node.close();
+ },[]);
  const [plan,set]=useState<Row>(),[busy,wait]=useState(false),[msg,say]=useState('');
  async function run(remove:boolean){
   wait(true);say('');
   try{
    const body=remove?{planId:plan!.planId,confirmation:plan!.title,requestRevision:plan!.requestRevision,removeRequests:Boolean(plan!.removeRequests)}:{};
    const v=await api('admin/catalog/'+id+(remove?'/remove-library':'/removal-preview'),undefined,{csrf,body});
-   if(!remove)set(v);else{set(undefined);say(v.message);refresh()}
+   if(!remove)set(v);else{set(undefined);say(v.message);refresh(v.message)}
   }catch(e){say((e as Error).message);set(undefined)}finally{wait(false)}
  }
- return <section className="studio"><article><fieldset disabled={busy}>
- {!plan?<button onClick={()=>run(false)}>Review library removal</button>:<>
+ const content=<section className="studio"><article><fieldset disabled={busy}>
+ {busy?<p role="status">{plan?"Removing files…":"Checking files…"}</p>:!plan?<button onClick={()=>run(false)}>Review library removal</button>:<>
  <h2>Remove {plan.title}?</h2>
  <p>{plan.fileCount} matched files · {plan.retentionDays?'Recoverable for '+plan.retentionDays+' days':'Permanent deletion. The recycle bin is disabled.'} Monitoring stops for this title.</p>
  <details><summary>Review files</summary>{plan.files.map((f:Row)=><p key={f.name} className="break-all">{f.name}</p>)}</details>
  {plan.requestCount>0&&<label><input type="checkbox" checked={!!plan.removeRequests} onChange={e=>set({...plan,removeRequests:e.target.checked})}/> Also permanently remove {plan.requestCount} matching household requests. Restoring files will not restore requests.</label>}
  {!plan.canDelete&&<p>{plan.activeDownloads?'Wait for the active transfer to finish.':'No verified files to remove.'}</p>}
- <button onClick={()=>set(undefined)}>Cancel</button>
+ <button onClick={()=>dismiss?dismiss():set(undefined)}>Cancel</button>
  <button disabled={!plan.canDelete} onClick={()=>run(true)}>{plan.retentionDays?'Move to recycle bin':'Permanently delete files'}</button></>}
- </fieldset><p role="status">{msg}</p></article></section>
+ </fieldset><p role="status">{msg}</p></article></section>;
+ if(!dismiss)return content;
+ return <dialog ref={dialog} aria-label="Review library removal" onCancel={e=>{e.preventDefault();if(!busy)dismiss()}}
+   className="m-auto w-[min(32rem,94vw)] max-h-[85dvh] overflow-auto rounded-2xl bg-[#101820] p-4 text-white backdrop:bg-black/70">
+   <button type="button" className="p-2 text-sm underline" disabled={busy} onClick={dismiss}>Close</button>
+   {content}
+ </dialog>
 }
 
 export function Recycle({act,busy}:{act:(path:string,body:Row)=>Promise<Row>;busy:boolean}){

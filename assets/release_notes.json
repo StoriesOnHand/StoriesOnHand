@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.105",
+      "title": "Review removals from My Library",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Pro administrators can open the file review directly from a library poster or list row.",
+        "Check the affected files, recycle bin and matching requests before confirming."
+      ]
+    },
+    {
       "version": "0.9.104",
       "title": "Keep existing requests on hold during upgrades",
       "date": "2027-01-01",

@@ -105,6 +105,8 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const pending = useRef(new Set<string>());
   const popup = useRef<AbortController | null>(null);
   const key = routePath(route);
+  const [removal, setRemoval] = useState<{key:string;item:MediaItem}>();
+  React.useEffect(()=>setRemoval(undefined),[key, user.admin]);
   const baseData = snapshot?.key === key ? snapshot.data : undefined;
   const [charts,showCharts]=useState<{snapshot:typeof snapshot;lists:Record<string,MediaItem[]>;local:boolean}>();
   const currentCharts=charts?.snapshot===snapshot?charts:undefined;
@@ -411,6 +413,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
 
         {(activeView === 'library' || activeView === 'watchlist') && (
           <LibraryView key={key}
+            onRemove={user.admin && !session.demo ? item=>setRemoval({key,item}) : undefined}
             initialSearch={term}
             onSearch={q=>navigate({...route,term:q.trim().slice(0,150)})}
             mode={activeView === 'watchlist' ? 'watchlist' : 'library'}
@@ -439,6 +442,9 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           />
         )}
 
+        {activeView==='library' && user.admin && !session.demo && removal?.key===key &&
+          <Removal key={removal.item.id} id={removal.item.id} csrf={session.csrf}
+            dismiss={()=>setRemoval(undefined)} refresh={msg=>{setRemoval(undefined);toast(msg || 'Library updated');refresh()}}/>}
         {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={'Removal:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}
         {activeView==='detail'&&user.admin&&selectedMedia&&['tv','anime'].includes(selectedMedia.kind)&&<EpisodeOrder key={'EpisodeOrder:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id}/>}
         {activeView==='detail'&&user.admin&&selectedMedia&&<LocalSubtitles key={'LocalSubtitles:'+selectedMedia.id} id={selectedMedia.id} csrf={session.csrf}/>}
