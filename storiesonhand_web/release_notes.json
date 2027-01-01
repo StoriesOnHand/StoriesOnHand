@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.99",
+      "title": "Private notification drafts",
+      "date": "2026-12-31",
+      "severity": "normal",
+      "changes": [
+        "Seerr migration skips shared member matches before reading preferences and checks account links again before saving.",
+        "All-events email defaults are skipped because Seerr also returns them for members who made no email choice."
+      ]
+    },
+    {
       "version": "0.9.98",
       "title": "Clearer Seerr permission reviews",
       "date": "2026-12-31",

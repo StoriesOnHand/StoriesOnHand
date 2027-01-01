@@ -22,7 +22,7 @@ Expand **Blocklist review** in a Seerr history preview. Review the number of man
 
 ## Seerr notification drafts
 
-Before previewing Seerr history, check **Read notification choices** to look up explicit event settings for matched accounts. Select members and check **Offer selected members their notification preferences** before importing. Existing drafts are preserved. Unavailable, unsupported and ambiguous matches are skipped.
+Before previewing Seerr history, check **Read notification choices** to look up explicit event settings for matched accounts. Select members and check **Offer selected members their notification preferences** before importing. Existing drafts are preserved. Shared matches are skipped even when you select only one account. Seerr can return all email events by default, so anyone who deliberately chose every email event must select them again here.
 
 Open **Personal delivery**, choose email, Telegram, Pushbullet or Pushover, and select **Use Seerr events in draft**. Review the broader local categories before saving. For example, approvals and declines share one category. Addresses, keys and channel IDs do not transfer. Importing a draft leaves existing delivery settings unchanged.
 
