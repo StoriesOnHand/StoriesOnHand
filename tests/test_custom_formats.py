@@ -15,6 +15,26 @@ def rule(value,required=False,negate=False,implementation='ReleaseTitleSpecifica
 
 
 class CustomFormatTests(unittest.TestCase):
+    def test_guide_preview_identifies_each_blocked_format_without_rule_payloads(self):
+        from storiesonhand_web.guides import plan,definition
+        path='docs/json/radarr/quality-profiles/example.json'
+        actor=Principal(1,True,True)
+        files={path:dict(trash_id='a'*32,name='Example',cutoff='HD',items=[dict(name='HD',allowed=True)],
+                         formatItems={'Video size':'b'*32,'Edition':'c'*32})}
+        for key,implementation,value in [('b','ResolutionSpecification',900),('c','ReleaseTitleSpecification','(?private-pattern)')]:
+            files['docs/json/radarr/cf/'+key+'.json']=dict(trash_id=key*32,trash_scores={'default':10},
+                specifications=[dict(implementation=implementation,fields=dict(value=value),required=True,negate=False)])
+        data=dict(revision='d'*40,files=files)
+        result=plan(actor,path,data['revision'],scores={'b'*32:0},data=data)
+        self.assertFalse(result.ready)
+        self.assertEqual(len(result.blockers),2)
+        self.assertIn('Video size · Condition 1',result.blockers[0])
+        self.assertIn('Edition · Condition 1',result.blockers[1])
+        self.assertNotIn('private-pattern',str(result.blockers))
+        with self.assertRaises(ValueError):definition(actor,result,result.digest)
+        files['docs/json/radarr/cf/b.json']['specifications'][0]['implementation']=[]
+        self.assertIn('Unsupported rule in Video size',plan(actor,path,data['revision'],data=data).blockers)
+
     def test_release_type_uses_import_numbering(self):
         from storiesonhand_core.custom_formats import release_type
         examples = {

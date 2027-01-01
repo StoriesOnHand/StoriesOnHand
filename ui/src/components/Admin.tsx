@@ -209,6 +209,17 @@ function GuideUpdates({data,act,busy,reload}:Omit<Props,'user'>){
  {info.nextCheck&&!pending&&<p>Next check · {when(info.nextCheck)}</p>}
  <small>Catalog · {data.guides.snapshotDate} · {data.guides.revision.slice(0,8)}</small></article>
 }
+function GuideIssues({issues}:{issues:string[]}) {
+ if(!issues?.length)return null;
+ return <details open className="my-3 rounded-xl border border-amber-300/30 bg-amber-300/5 p-3 text-sm">
+  <summary className="cursor-pointer font-semibold text-amber-200">Activation paused · {issues.length} {issues.length===1?'issue':'issues'}</summary>
+  <ul className="my-2 max-h-52 overflow-auto break-words divide-y divide-white/10">
+   {issues.map((reason,i)=><li key={i} className="py-2">{reason}</li>)}
+  </ul>
+  <p>Fill in missing scores and review again. Unsupported conditions need a compatible preset. A zero score still requires a valid rule.</p>
+ </details>
+}
+
 function Quality({data,act,busy,reload}:Props){
  const [section,openSection]=useState('My profiles');
  const [scoreQuery,find]=useState(''),[changed,only]=useState(false);
@@ -220,7 +231,8 @@ function Quality({data,act,busy,reload}:Props){
  const profile=profiles.find(p=>p.id===active);
  const payload=(g:Row)=>({path:g.path,revision:data.guides.revision,maxSizeGB:max?Number(max):null,scores});
  async function preview(g:Row,fresh=false){
-   if(fresh){pick(g);limit('');score({});show(undefined)}
+   if(fresh){pick(g);limit('');score({});show(undefined);find('');only(false);mark(false)}
+   if(data.guides.fictional)return;
    const result=await act('guides/preview',fresh?{path:g.path,revision:data.guides.revision}:payload(g));
    if(result.digest){show(result);mark(false);score(result.scores??{});limit(String(result.maxSizeGB??''))}
  }
@@ -243,7 +255,8 @@ function Quality({data,act,busy,reload}:Props){
  <input aria-label="Search presets" placeholder="Search profiles" value={query} onChange={e=>filter(e.target.value)}/>
  <div className="picker">{guide.map(g=><button key={g.path} disabled={busy} aria-pressed={g.path===selected?.path} onClick={()=>preview(g,true)}><span>{g.name}<small>{g.formatCount} formats · {g.cutoff}</small></span></button>)}{!guide.length&&<p>No matching presets</p>}</div></aside>
  <article>{selected?<><small>Profile review</small><h2>{selected.name}</h2><p>{selected.description}</p>
- <fieldset disabled={busy}>{review&&<>
+ <GuideIssues issues={data.guides.fictional?selected.exampleIssues:review?.blockers}/>
+ <fieldset disabled={busy||data.guides.fictional}>{review&&<>
  {review.sync?.profileId&&<div className="rounded-xl bg-primary/5 p-3 space-y-2">
  <strong>Update existing profile · {review.sync.changes.length} format changes</strong>
  <p>Default and folder assignments stay in place. {review.sync.keepsPolicy?'Local upgrade and size rules are preserved.':''}</p>
@@ -267,7 +280,7 @@ function Quality({data,act,busy,reload}:Props){
    }}>Set missing scores to zero</button>}
  <div className="scores">{review.customFormats.filter((f:Row)=>f.name.toLowerCase().includes(scoreQuery.toLowerCase())&&(!changed||(scores[f.id]??f.guideScore)!==f.guideScore)).map((f:Row)=><label key={f.id}><span>{f.name}<small>Guide {f.guideScore}</small></span><input type="number" value={scores[f.id]??f.guideScore??''} onChange={e=>{score({...scores,[f.id]:Number(e.target.value)});mark(true)}}/></label>)}</div></details>
  {review.ready&&!dirty&&<SampleScore key={review.digest} act={act} profile={{...payload(selected),digest:review.digest}}/>}
- {review.blockers?.map((b:unknown,i:number)=><p key={i}>{String(b)}</p>)}
+
  </>}
  <div className="actions"><button onClick={()=>preview(selected)}>Review changes</button>
  <button className="primary" disabled={!review?.ready||dirty} onClick={async()=>{const r=await act('profiles/import',{...payload(selected),digest:review?.digest});if(r.id){setDefault(r.id);reload();mark(true)}}}>{review?.sync?.profileId?'Apply reviewed update':'Activate profile'}</button></div>
