@@ -52,7 +52,11 @@ export function createDemo() {
   }
   function change(path:string,body:Row) {
     if(path==='admin/guides/sample' && body.demo){
-      const hd=/\b1080p\b/i.test(body.title);
+      const title=String(body.title).replace(/[._]/g,' ');
+      const heights=new Set(Array.from(title.matchAll(/\b(?:4k|(1080|2160|720|576|480)[pi]|(?:1920|3840|1280)\s*[x×]\s*(1080|2160|720))\b/gi),
+        match=>match[1]||match[2]||'2160'));
+      if(heights.size>1)return {message:'Conflicting resolution labels'};
+      const hd=heights.has('1080');
       const formatReview=[
         {name:'Full HD',points:50,failures:hd?[]:[{condition:'Resolution',required:['1080p']}]},
         {name:'Freeleech',points:10,failures:body.indexerFlags.includes('freeleech')?[]:[{condition:'IndexerFlag',required:['Freeleech']}]}

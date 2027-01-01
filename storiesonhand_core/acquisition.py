@@ -121,7 +121,16 @@ def assess(release,item,unit,*,verified_pack_span=None,pack_title=None,pack_file
     if re.search(r'\b(?:cam|hdcam|telesync|hdts|workprint|password|exe)\b',name):reasons.append('Unsafe or low-quality release')
     safe=not bool(re.search(r'\b(?:cam|hdcam|telesync|hdts|workprint|password|exe)\b',name))
     if re.search(r'\b(?:password|exe)\b',name):identity=False
-    size=int(release.get('size') or 0);resolution=next((n for n in (2160,1080,720,480) if re.search(r'\b'+str(n)+r'p?\b',name)),None)
+    size=int(release.get('size') or 0)
+    if video:
+        from .custom_formats import video_resolution
+        height=video_resolution(release['title'])
+        if height is None:
+            reasons.append('Conflicting resolution labels')
+            identity=False
+        resolution=height or None
+    else:
+        resolution=next((n for n in (2160,1080,720,480) if re.search(r'\b'+str(n)+r'p?\b',name)),None)
     score=0
     variant=unit.get('_requestOptions',item.get('_requestOptions',{})).get('variant') if video else None
     if variant and (resolution!=2160 if variant=='4k' else resolution not in (480,720,1080)):

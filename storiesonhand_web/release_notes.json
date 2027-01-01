@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.116",
+      "title": "Align quality previews and release selection",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Profile scoring recognizes standard pixel dimensions, 4K labels and hyphenated Blu-ray sources.",
+        "Conflicting resolution labels stop selection. Episode numbers no longer set a guide profile resolution."
+      ]
+    },
+    {
       "version": "0.9.115",
       "title": "Match anime packs with two numbering systems",
       "date": "2027-01-01",

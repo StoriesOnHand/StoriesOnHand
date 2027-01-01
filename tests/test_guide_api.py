@@ -43,6 +43,11 @@ class GuideAPITests(unittest.TestCase):
         self.assertTrue(response.json['previewOnly'])
         self.assertIn('customFormatScore', response.json['result'])
         self.assertTrue(response.json['result']['formatReview'])
+        for label in ('1080p','1920x1080'):
+            sample=self.post(path,dict(body,title='Fictional Harbor 2024 '+label+' Blu-ray'))
+            self.assertEqual(sample.status_code,200)
+            self.assertEqual(sample.json['result']['quality'],'Bluray-1080p')
+        self.assertEqual(self.post(path,dict(body,title='Fictional Harbor 4K 1080p WEB-DL')).status_code,400)
         self.assertEqual(self.post(path,dict(body,indexerFlags=['internal','scene'])).status_code,200)
         for bad in (1, None, ['unknown'], ['internal','internal'], [{}]):
             self.assertEqual(self.post(path,dict(body,indexerFlags=bad)).status_code,400)
