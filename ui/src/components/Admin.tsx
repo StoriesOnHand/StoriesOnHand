@@ -105,6 +105,7 @@ function Member({current:c,user,act,busy,reload}:Omit<Props,'data'>&{current:Row
  useEffect(()=>{document.getElementById('member-edit')?.scrollIntoView({block:'nearest'})},[]);
  return <article id="member-edit"><h2>{c.display_name||c.username}</h2>
  <fieldset disabled={busy||protectedUser}><legend>Access</legend>
+ {access.disabled&&<p>Disabled profiles stay separate during account linking. Re-enabling sign-in lets previously approved links apply on the next sync.</p>}
  {(['isAdmin','canRequest','disabled'] as const).map((k,i)=><label key={k}><input type="checkbox" checked={access[k]} onChange={e=>set({...access,[k]:e.target.checked})}/>{['Administrator','Can request titles','Disable sign-in'][i]}</label>)}
  {protectedUser?<p>Owner and current administrator access is protected.</p>:<button className="primary" onClick={async()=>{if((access.isAdmin&&!c.is_admin||access.disabled&&!c.disabled)&&!confirm('Apply this access change to '+c.display_name+'?'))return;if((await act('users/'+c.id+'/access',access)).ok)reload()}}>Save access</button>}</fieldset>
  {!protectedUser&&!c.disabled&&!c.is_admin&&!access.isAdmin&&!access.disabled&&<DelegatedAccess id={c.id} name={c.display_name||c.username} act={act} busy={busy}/>}

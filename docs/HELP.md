@@ -394,6 +394,8 @@ Use **Select matching household requests for removal by default** if you usually
 
 ## Accounts, privacy and content access
 
+In **Household**, check access before linking two profiles for the same person. Linking combines their requests, imported history and issue conversations. The old session ends and the primary profile keeps its permissions. A disabled profile blocks the whole link group, including during scheduled directory sync. Other groups can still sync. Review previously approved groups before re-enabling sign-in because the next sync can apply them.
+
 **Viewing limits** filter what a member sees in Stories on Hand. Other players enforce their own rules. A saved policy or a hidden title alone cannot confirm that playback is blocked. Check the member’s actual player with harmless examples of allowed, restricted and unrated titles before relying on those limits.
 
 Open **Settings → General → Notifications** to review the last 90 days of updates. Choose **Open title** for details or **Mark as read** to clear one unread indicator. Use **Personal delivery** to choose a destination and events. Delivery starts off. For email, save the address, request a code and verify it before enabling delivery. Simple shows personal notices. Pro also shows administrator notices.

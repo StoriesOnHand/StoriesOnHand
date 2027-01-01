@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.113",
+      "title": "Keep disabled profiles separate",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Account linking stops if any selected profile has sign-in disabled.",
+        "Scheduled sync skips that group and continues with other approved links. Household explains what happens when access returns."
+      ]
+    },
+    {
       "version": "0.9.112",
       "title": "Check Seerr helper matches again at save",
       "date": "2027-01-01",

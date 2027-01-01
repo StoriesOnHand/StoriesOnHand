@@ -3,6 +3,10 @@ import json
 from datetime import datetime,timezone
 
 
+class DisabledAccountLink(ValueError):
+    '''Linking must not restore access through a different profile.'''
+
+
 class Accounts:
     def __init__(self,connection,owner):
         self.db=connection
@@ -127,6 +131,8 @@ class Accounts:
                 raise PermissionError('Active administrator access required')
             target=self.get(target_id);sources=[self.get(i) for i in source_ids]
             if not target or any(u is None for u in sources):raise ValueError('An account is no longer available')
+            if target['disabled'] or any(u['disabled'] for u in sources):
+                raise DisabledAccountLink('Disabled profiles cannot be linked. Review sign-in access in Household.')
             content_policies.merge(target_id,source_ids)
             tables={r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if target['is_admin'] and 'local_identity' in tables and any(
