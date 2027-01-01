@@ -549,7 +549,7 @@ def create_demo():
                 'qualities':qualities,'cutoff':qualities[0],'formatCount':2,'available':False,'ready':False,
                 'sizeEstimate':{'items':[{'label':'Example movie' if application=='radarr' else 'Example episode','minutes':minutes,'minimumGB':minimum,'maximumGB':maximum}],
                     'note':'Illustrative fictional sizes; actual releases vary.'}})
-        return jsonify(revision='fictional-demo',snapshotDate='2026-01-15',profiles=rows,readOnly=True,fictional=True)
+        return jsonify(revision='fictional-demo',updates={'interval':7},snapshotDate='2026-01-15',profiles=rows,readOnly=True,fictional=True)
 
     @app.get('/api/admin/library/inventory')
     def inventory():return jsonify(items=[],running=False)

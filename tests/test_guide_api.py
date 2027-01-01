@@ -68,8 +68,44 @@ class GuideAPITests(unittest.TestCase):
         signed=self.post('/api/auth/media/emby',{'username':'Fictional Member','password':'fixture-only'})
         self.assertEqual(signed.status_code,200);self.csrf=signed.json['csrf']
         self.assertEqual(self.get('/api/admin/guides').status_code,403)
+        self.assertEqual(self.post('/api/admin/guides/schedule',{'interval':1}).status_code,403)
         self.assertEqual(self.post('/api/admin/guides/preview',{}).status_code,403)
         self.assertEqual(self.post('/api/admin/profiles/import',{}).status_code,403)
+
+    def test_scheduled_refresh(self):
+        import sqlite3
+        from pathlib import Path
+        from contextlib import closing
+        from storiesonhand_web import guide_updates as updates
+        self.login()
+        route='/api/admin/guides/schedule'
+        old=self.reviewed()
+        before=self.get('/api/admin/profiles').json['profiles']
+        self.assertEqual(self.post(route,{'interval':7},csrf=False).status_code,403)
+        self.assertEqual(self.post(route,{'interval':2}).status_code,400)
+        with closing(sqlite3.connect(Path(self.temp.name)/'gather.sqlite3')) as db:
+            data=dict(updates.catalog(db),revision='a'*40)
+            with patch.object(updates,'pull',return_value=data) as fetch:
+                updates.tick(db)
+                fetch.assert_not_called()
+                self.assertEqual(self.post(route,{'interval':7}).status_code,200)
+                updates.tick(db)
+                updates.tick(db)
+                fetch.assert_called_once()
+            info=self.get('/api/admin/guides').json
+            self.assertEqual(info['revision'],data['revision'])
+            self.assertEqual(info['updates']['nextCheck']-info['updates']['checked'],604800)
+            self.assertEqual(self.post('/api/admin/profiles/import',old).status_code,400)
+            self.assertEqual(self.reviewed()['revision'],data['revision'])
+            self.assertEqual(self.post(route,{'interval':1}).status_code,200)
+            with patch.object(updates,'time') as clock, patch.object(updates,'pull',side_effect=OSError):
+                clock.time.return_value=info['updates']['checked']+61
+                updates.tick(db)
+            self.assertTrue(updates.status(db)['failed'])
+            self.assertEqual(updates.catalog(db),data)
+            self.assertEqual(self.post(route,{'interval':0}).status_code,200)
+            self.assertIsNone(updates.status(db)['nextCheck'])
+        self.assertEqual(self.get('/api/admin/profiles').json['profiles'],before)
 
     def test_activation_requires_current_review_and_csrf(self):
         self.login();body=self.reviewed()

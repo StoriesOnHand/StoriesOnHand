@@ -2824,23 +2824,34 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         preferences.save(identity,settings)
         return jsonify(ok=True,message='Your preferences have been saved.')
 
+    from . import guide_updates
+    if video_only and catalog is None:
+        guide_updates.start(database)
+
+    @app.post('/api/admin/guides/schedule')
+    @administrator
+    def guide_schedule():
+        guide_updates.configure(db(), account(), request.get_json(silent=True))
+        return jsonify(ok=True, message='Guide settings saved. Active profiles stay unchanged.')
+
     @app.get('/api/admin/guides')
     @administrator
     def guide_profiles():
         from storiesonhand_core.profile_sizes import size_estimate
-        from .guides import profiles as installed_profiles,plan as guide_plan,snapshot
+        from .guides import profiles as installed_profiles,plan as guide_plan
+        source=guide_updates.catalog(db())
         def load():
-            revision,entries=installed_profiles();result=[]
+            revision,entries=installed_profiles(source);result=[]
             for path,profile in entries:
-                review=guide_plan(account(),path,revision);resolved=json.loads(review.payload_json)
+                review=guide_plan(account(),path,revision,data=source);resolved=json.loads(review.payload_json)
                 qualities=[item['name'] for item in profile['items'] if item['allowed']]
                 result.append({'path':path,'application':path.split('/')[2],'name':profile['name'],
                     'description':plain(profile.get('trash_description'))[:260] or 'Prioritizes '+', '.join(qualities[:3])+'.',
                     'qualities':qualities,'cutoff':profile['cutoff'],'sizeEstimate':size_estimate(profile,path.split('/')[2]),
                     'formatCount':len(resolved['formats']),'available':True,'ready':review.ready})
-            return {'revision':revision,'snapshotDate':snapshot()['retrieved'],
+            return {'revision':revision,'snapshotDate':source['retrieved'],
                     'profiles':sorted(result,key=lambda item:(item['application'],item['name']))}
-        return jsonify(catalogs.cached('guide-list-v4-native',load,ttl=3600))
+        return jsonify(**catalogs.cached('guide-list-v5-'+source['revision'],load,ttl=3600), updates=guide_updates.status(db()))
 
     @app.post('/api/admin/guides/preview')
     @administrator
@@ -2850,7 +2861,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         body = request.get_json(silent=True) or {}
         if not isinstance(body,dict) or set(body)-{'path','revision','maxSizeGB','scores'}:raise ValueError('Check the guide review fields.')
         path, revision = body.get('path', ''), body.get('revision', '')
-        plan,sync=synchronize(db(),account(),body);resolved=json.loads(plan.payload_json);profile=resolved['profile']
+        plan,sync=synchronize(db(),account(),body,data=guide_updates.catalog(db()));resolved=json.loads(plan.payload_json);profile=resolved['profile']
         return jsonify(name=profile['name'], qualities=profile['items'], cutoff=profile['cutoff'],sizeEstimate=size_estimate(profile,path.split('/')[2]),
                        upgradeAllowed=profile.get('upgradeAllowed'), minFormatScore=profile.get('minFormatScore'),
                        customFormats=[{'id':row['id'],'name':row['name'],'score':row['score'],'guideScore':row['guideScore'],'scoreSet':row['scoreSet']} for row in resolved['formats']],
@@ -2875,7 +2886,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if any(not isinstance(body.get(k), str) or not re.fullmatch('[a-z]{2}', body[k])
                for k in ('audio', 'original')):
             raise ValueError('Use two-letter language codes.')
-        review, sync = synchronize(db(), account(), body)
+        review, sync = synchronize(db(), account(), body,data=guide_updates.catalog(db()))
         if not review.ready or body.get('digest') != sync['digest']:
             raise ValueError('Review the profile again before testing a sample.')
         from storiesonhand_core.indexer_flags import COMMON
@@ -3135,7 +3146,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         profiles=Profiles(db())
         with db():
             db().execute('BEGIN IMMEDIATE')
-            review,sync=synchronize(db(),account(),body)
+            review,sync=synchronize(db(),account(),body,data=guide_updates.catalog(db()))
             definition=guide_definition(account(),review,review.digest)
             identity=sync['profileId']
             if identity is not None:

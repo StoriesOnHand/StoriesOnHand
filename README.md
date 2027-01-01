@@ -259,3 +259,5 @@ In Pro, open Settings → Quality and review a guide preset. Expand **Test a rel
 ### When only the full subtitle arrives
 
 Full and forced tracks have separate jobs. SubDL can supply a full track but cannot verify forced dialogue. Check the OpenSubtitles connection for forced tracks. A provider outage now reports the failure separately from a search with no matches. Automatic retries for that job respect longer provider delays up to seven days.
+
+**Quality profiles** · In Pro, open Settings → Quality → Updates to refresh TRaSH Guides manually or on a schedule. Review preset changes before applying them.

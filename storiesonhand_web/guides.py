@@ -20,15 +20,15 @@ def snapshot():
     return data
 
 
-def profiles():
-    data=snapshot()
+def profiles(data=None):
+    data=data or snapshot()
     # Return independent objects: request handlers must not mutate the cached source.
     return data['revision'],[(path,json.loads(json.dumps(value))) for path,value in data['files'].items()
                              if PROFILE_PATH.fullmatch(path) and value.get('visible',True)]
 
 
-def plan(actor,path,revision,max_size_gb=None,scores=None):
-    data=snapshot();match=PROFILE_PATH.fullmatch(path) if isinstance(path,str) else None
+def plan(actor,path,revision,max_size_gb=None,scores=None,*,data=None):
+    data=data or snapshot();match=PROFILE_PATH.fullmatch(path) if isinstance(path,str) else None
     if not match or revision!=data['revision'] or path not in data['files']:
         raise ValueError('Choose a profile from the installed official guide snapshot and review it again.')
     application=match[1];profile=json.loads(json.dumps(data['files'][path]))
@@ -57,7 +57,7 @@ def definition(actor,review,approved_digest):
     validate_formats(result['formats'],result['application'])
     return dict(result,acquisitionReady=True,implementationStatus='custom-formats-v1')
 
-def synchronize(db, actor, body):
+def synchronize(db, actor, body, *, data=None):
     """Resolve one installed preset and bind the review to its local baseline."""
     import hashlib
     path = body.get('path')
@@ -72,7 +72,7 @@ def synchronize(db, actor, body):
     identity = rows[0][0] if rows else None
     scores = body.get('scores',old.get('scoreOverrides'))
     maximum = body.get('maxSizeGB',old.get('maxSizeGB'))
-    review = plan(actor,path,body.get('revision'),maximum,scores)
+    review = plan(actor,path,body.get('revision'),maximum,scores,data=data)
     new = json.loads(review.payload_json)
     before = {f['id']:f for f in old.get('formats',[])}
     after = {f['id']:f for f in new['formats']}

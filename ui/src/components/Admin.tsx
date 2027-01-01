@@ -35,7 +35,7 @@ export function Admin({tab,csrf,user}:{tab:string;csrf:string;user:Row}){
  const props={data:data||{},act,busy,reload,user};
  return <section className="studio">
  {msg&&<div role="status" className={failed?'notice bad':'notice'}>{msg}<button onClick={()=>say('')} aria-label="Dismiss">×</button></div>}
- {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props} csrf={csrf}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<><Libraries {...props}/><Recycle act={act} busy={busy}/></>:tab==='quality'?<Quality {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
+ {!data? failed?<button onClick={reload}>Retry</button>:<p>Loading {tab}…</p>:tab==='system'?<System {...props} csrf={csrf}/>:tab==='indexers'?<Indexers {...props}/>:tab==='libraries'?<><Libraries {...props}/><Recycle act={act} busy={busy}/></>:tab==='quality'?<Quality key={data.guides.revision} {...props}/>:tab==='connections'?<Connections {...props}/>:<Household {...props}/>}
  </section>
 }
 function Connections({data,act,busy,reload}:Props){
@@ -185,7 +185,32 @@ function SampleScore({act,profile}:{act:Action;profile:Row}){
  </details>
 }
 
+function GuideUpdates({data,act,busy,reload}:Omit<Props,'user'>){
+ const info=data.guides.updates||{};
+ const [interval,setIntervalDays]=useState<number>(info.interval??0);
+ const pending=info.checking;
+ useEffect(()=>{
+   if(!pending||data.guides.fictional)return;
+   const timer=window.setTimeout(reload,5000);
+   return ()=>window.clearTimeout(timer);
+ },[pending,reload,data.guides.fictional]);
+ async function save(check:boolean){
+   if((await act('guides/schedule',{interval,check})).ok)reload();
+ }
+ const when=(s:number)=>new Date(s*1000).toLocaleString();
+ return <article className="guide-updates"><h2>TRaSH Guides</h2>
+ <p>Refresh movie and TV presets together. Review differences in Guide presets before applying them to a profile.</p>
+ <div className="actions"><label className="grow">Check for updates<select value={interval} onChange={e=>setIntervalDays(Number(e.target.value))}>
+ <option value={0}>Manual only</option><option value={1}>Daily</option><option value={7}>Weekly</option><option value={30}>Every 30 days</option>
+ </select></label>
+ <button disabled={busy||data.guides.fictional||interval===info.interval} onClick={()=>save(false)}>Save schedule</button>
+ <button disabled={busy||data.guides.fictional||!!pending||interval!==info.interval} onClick={()=>save(true)}>Check now</button></div>
+ <p role="status">{data.guides.fictional?'Demo only. No external checks.':pending?'Checking for updates…':info.failed?'Check failed. Previous presets retained.':info.checked?'Last checked '+when(info.checked):'No checks yet'}</p>
+ {info.nextCheck&&!pending&&<p>Next check · {when(info.nextCheck)}</p>}
+ <small>Catalog · {data.guides.snapshotDate} · {data.guides.revision.slice(0,8)}</small></article>
+}
 function Quality({data,act,busy,reload}:Props){
+ const [section,openSection]=useState('My profiles');
  const [scoreQuery,find]=useState(''),[changed,only]=useState(false);
  const [kind,choose]=useState('movie'),[query,filter]=useState(''),[selected,pick]=useState<Row>(),[review,show]=useState<Row>(),[max,limit]=useState(''),[scores,score]=useState<Row>({}),[dirty,mark]=useState(false);
  const profiles:Row[]=data.profiles.filter((x:Row)=>x.mediaTypes.includes(kind));
@@ -200,13 +225,20 @@ function Quality({data,act,busy,reload}:Props){
    if(result.digest){show(result);mark(false);score(result.scores??{});limit(String(result.maxSizeGB??''))}
  }
  return <>
- <div className="profile-head"><div><small>Quality studio · TRaSH Guides</small><h2>Quality profiles</h2></div><span>{guide.length} presets</span></div>
- {data.guides.fictional&&<article><h3>Practice scoring · fictional rules</h3><SampleScore act={act} profile={{demo:true}}/></article>}
- <div className="profile-grid">{profiles.map(p=><button key={p.id} aria-pressed={p.id===active} onClick={()=>setDefault(p.id)}><ShieldCheck size={18}/><strong>{p.name}</strong><small>{p.id===data.defaults[kind]?'Default':p.id===active?'Selected':'Select'}</small></button>)}</div>
- <fieldset disabled={busy}><div className="actions">{video.map((k,i)=>{const Icon=[Clapperboard,Tv,Sparkles][i];return <button key={k} aria-pressed={kind===k} onClick={()=>{choose(k);setDefault(undefined);pick(undefined);show(undefined);filter('')}}><Icon size={16}/>{labels[k]}</button>})}</div>
+ <div className="actions quality-sections">{['My profiles','Guide presets','Updates'].map(name=><button key={name} aria-pressed={section===name} onClick={()=>openSection(name)}>{name}</button>)}</div>
+ {section==='Updates'&&<GuideUpdates {...{data,act,busy,reload}}/>}
+ <div hidden={section==='Updates'}>
+  <fieldset disabled={busy}><div className="actions">{video.map((k,i)=>{const Icon=[Clapperboard,Tv,Sparkles][i];return <button key={k} aria-pressed={kind===k} onClick={()=>{choose(k);setDefault(undefined);pick(undefined);show(undefined);filter('')}}><Icon size={16}/>{labels[k]}</button>})}</div>
+</fieldset>
+ <div hidden={section!=='My profiles'}>
+ <h2>Quality profiles</h2>
+  <div className="profile-grid">{profiles.map(p=><button key={p.id} aria-pressed={p.id===active} onClick={()=>setDefault(p.id)}><ShieldCheck size={18}/><strong>{p.name}</strong><small>{p.id===data.defaults[kind]?'Default':p.id===active?'Selected':'Select'}</small></button>)}</div>
+<fieldset disabled={busy}>
  <div className="actions"><label className="grow">Default profile<select value={active??''} onChange={e=>setDefault(Number(e.target.value))}><option disabled value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
  <button className="primary" disabled={!active||active===data.defaults[kind]} onClick={async()=>{if((await act('profiles/defaults',{kind,profileId:active})).ok)reload()}}>Set default</button></div></fieldset>
  {profile&&<Policy key={profile.id} {...{profile,act,reload,busy}}/>}
+ </div><div hidden={section!=='Guide presets'}>
+ {data.guides.fictional&&<article><h3>Practice scoring · fictional rules</h3><SampleScore act={act} profile={{demo:true}}/></article>}
  <div className="split"><aside><small>TRaSH Guides · {data.guides.snapshotDate}</small><h2>{kind==='movie'?'Radarr':'Sonarr'} presets</h2>
  <input aria-label="Search presets" placeholder="Search profiles" value={query} onChange={e=>filter(e.target.value)}/>
  <div className="picker">{guide.map(g=><button key={g.path} disabled={busy} aria-pressed={g.path===selected?.path} onClick={()=>preview(g,true)}><span>{g.name}<small>{g.formatCount} formats · {g.cutoff}</small></span></button>)}{!guide.length&&<p>No matching presets</p>}</div></aside>
@@ -240,7 +272,7 @@ function Quality({data,act,busy,reload}:Props){
  <div className="actions"><button onClick={()=>preview(selected)}>Review changes</button>
  <button className="primary" disabled={!review?.ready||dirty} onClick={async()=>{const r=await act('profiles/import',{...payload(selected),digest:review?.digest});if(r.id){setDefault(r.id);reload();mark(true)}}}>{review?.sync?.profileId?'Apply reviewed update':'Activate profile'}</button></div>
  <p>Activation adds or updates the preset. Set it as default above to use it.</p>
- </fieldset></>:<><SlidersHorizontal/><h2>{profiles.find(p=>p.id===active)?.name||'Select a preset'}</h2><p>{profiles.find(p=>p.id===active)?.description}</p><p>Select a guide to inspect its qualities, score rules and size limit.</p></>}</article></div></>
+ </fieldset></>:<><SlidersHorizontal/><h2>{profiles.find(p=>p.id===active)?.name||'Select a preset'}</h2><p>{profiles.find(p=>p.id===active)?.description}</p><p>Select a guide to inspect its qualities, score rules and size limit.</p></>}</article></div></div></div></>
 }
 function ServiceHealth({act,busy}:Pick<Props,'act'|'busy'>){
  const [address,edit]=useState(''),[saved,remember]=useState(''),[result,show]=useState(''),[ready,enable]=useState(false);
