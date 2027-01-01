@@ -264,6 +264,8 @@ Full and forced tracks have separate jobs. SubDL can supply a full track but can
 
 **Subtitle checks** · Import, inspection and provider searches use the same embedded caption labels. Commentary and forced tracks leave the full dialogue search open.
 
+**Episode review** · In Choose release, jump directly to blocked episodes and see why they stopped. Searching a blocked episode respects the retry timer and leaves the download decision with you.
+
 **Search queue** · An interrupted search can retry after the cooldown if a restart closes the search pool or the database is busy saving results. Eligible requests take turns, even while a large series has episodes left to search. System diagnostics separates detached history from pending searches.
 
 **Quality profiles** · In Pro, open Settings → Quality → Updates to refresh TRaSH Guides manually or on a schedule. Review preset changes before applying them.

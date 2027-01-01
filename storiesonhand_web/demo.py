@@ -265,6 +265,9 @@ def create_demo():
     def demo_releases(identity):
         if identity not in (1,3,13,36):return jsonify(message='Fictional request not found.'),404
         jobs=[{'id':11,'unit_key':'title','label':'Full title','state':'waiting'}]
+        if identity==13:
+            jobs=[dict(id=11,unit_key='s01e04',label='S01E04',state='waiting'),
+                  dict(id=12,unit_key='s01e05',label='S01E05',state='blocked',message='Check the indexer connection before searching again.')]
         if identity==36:
             jobs=[{'id':11,'unit_key':'s01e01','label':'S01E01','state':'waiting'},
                   {'id':12,'unit_key':'s01e02','label':'S01E02','state':'waiting'}]

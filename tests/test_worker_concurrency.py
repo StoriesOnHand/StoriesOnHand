@@ -16,6 +16,18 @@ class Catalog:
 
 
 class WorkerConcurrencyTests(unittest.TestCase):
+    def test_blocked_search_respects_timer_and_leaves_job_for_review(self):
+        from storiesonhand_web import video_guard
+        self.engine.config['_video_only']=True
+        self.jobs.update(self.identity,state='blocked')
+        def current():return self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(self.identity,)).fetchone()
+        with patch.object(self.engine.services,'search',return_value=([],1)) as search,patch.object(self.engine.services,'submit') as submit:
+            self.engine.search(self.identity,actor=1)
+            with self.assertRaisesRegex(video_guard.ServiceError,'cooling down'):
+                self.engine.search(self.identity,actor=1)
+            self.assertEqual(current()['state'],'blocked')
+            search.assert_called_once();submit.assert_not_called()
+
     def test_search_response_rechecks_privilege_after_final_rating_lookup(self):
         from storiesonhand_core.content_policy import ContentPolicies
         ContentPolicies(self.db).save(1,{'movieRating':'PG'})

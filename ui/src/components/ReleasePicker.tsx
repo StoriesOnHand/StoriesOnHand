@@ -15,6 +15,8 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
   const jobs=rows(page.jobs);
   const job=jobs.find(j=>j.id===page.selectedJob);
   const locked=(j:Row)=>!!j.pendingRelease || !['queued','manual','waiting','retrying','blocked','failed'].includes(j.state);
+  const blocked=jobs.filter(j=>j.state==='blocked'&&!locked(j));
+  const nextBlocked=blocked[(blocked.findIndex(j=>j.id===job?.id)+1)%Math.max(1,blocked.length)];
   const releases=rows(page.items).filter(r=>validId(r.id) && text(r.title).toLowerCase().includes(query.trim().toLowerCase()));
   const post=(path:string,body:Row)=>api(path,undefined,{csrf,body});
   async function load(id?:number, signal?:AbortSignal) {
@@ -76,10 +78,17 @@ export function ReleasePicker({req,csrf,close}:{req:HouseholdRequest;csrf:string
         <button className={button} disabled={busy||!job||locked(job)||!page.searchConfigured||!page.acquisitionEnabled}
           onClick={()=>void run(async()=>{await post(`admin/jobs/${job!.id}/search`,{force:true});await load(job!.id)})}>Search now</button>
       </div>}
+      {!!blocked.length && <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-300/10 p-3">
+        <span className="text-amber-200">{blocked.length} blocked</span>
+        {nextBlocked?.id!==job?.id && <button type="button" disabled={busy}
+          className="rounded-lg px-3 py-2 text-primary font-semibold disabled:opacity-50"
+          onClick={()=>void run(()=>load(nextBlocked.id))}>Review {nextBlocked.label || nextBlocked.unit_key}</button>}
+        {job?.state==='blocked' && <p className="w-full break-words">{job.message || 'Check this request before choosing a release.'}</p>}
+      </div>}
       {busy && <p role="status">Checking releases…</p>}
       {error && <p role="alert" className="text-error">{error}</p>}
       {/digital or physical release|home.release date/i.test(error||'')&&<a href="/settings?tab=system&panel=server" className="text-xs text-primary underline">Review release country and optional fallback</a>}
-      {job && <p className="text-xs text-on-surface-variant">{locked(job)?'This job is active, complete or awaiting review.':!page.acquisitionEnabled?'Downloads are paused.':!page.searchConfigured?'Enable an indexer first.':'Search now refreshes results without starting a download. Force download skips the retry timer once. Release dates still apply.'}</p>}
+      {job && <p className="text-xs text-on-surface-variant">{locked(job)?'This job is active, complete or awaiting review.':page.readOnly?'Demo only. Search and download actions are disabled.':!page.acquisitionEnabled?'Downloads are paused.':job.state==='blocked'?'Search now respects the retry timer and only refreshes results. Choose a release to start a download. Force download skips the timer once.':!page.searchConfigured?'Enable an indexer first.':'Search now refreshes results without starting a download. Force download skips the retry timer once. Release dates still apply.'}</p>}
       {!!page.items?.length && <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Filter releases" aria-label="Filter releases" className="rounded-xl px-3 py-2 w-full text-base bg-surface"/>}
     </div>
     <div className="p-4 space-y-3 text-sm">
