@@ -54,6 +54,8 @@ Synthetic scheduled upgrade searches cover a pending manual release, new block, 
 
 Isolated client recovery checks used a preexisting fictional file with qBittorrent 5.2.4 and a paused fictional submission with SABnzbd 5.2.0. Recovery found the same submission after restart. Filtered SABnzbd counts matched the returned rows. Regression tests reject inconsistent counts in queue and history. Live downloads were excluded.
 
+Isolated mixed-feed tests cover catalog outages, direct feed recovery and minimum seeder changes between polls. Quality policy tests check upgrade cutoffs and minimum scores separately.
+
 ## Open acceptance work by replacement
 
 Use the [manager-by-manager review](../REPLACEMENT_REVIEW.md) for the current

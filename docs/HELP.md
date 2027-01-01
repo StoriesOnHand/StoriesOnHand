@@ -273,6 +273,10 @@ Test the connection, save it, then reopen it to verify the settings. Some provid
 
 ## Indexers
 
+**When a feed goes offline**
+
+A catalog discovery failure affects catalog sources. Direct indexers keep their own status and polling schedule. If a catalog profile changes, earlier results are discarded when the change is detected. Allow up to 15 minutes for the next scheduled poll.
+
 Open **Settings → Indexers**. Use **Catalog** for built-in providers, **Direct indexers** for an API endpoint, or **Migration** to review Prowlarr sources. **FlareSolverr** checks service health only.
 
 Choose **Test** and wait for **Test passed** or **Test failed** beside the button. Editing a field clears the result. A test does not save your changes. Use **Save indexer** or **Verify & save** when ready.
