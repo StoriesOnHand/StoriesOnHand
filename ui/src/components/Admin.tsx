@@ -403,7 +403,10 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  <button className="primary" disabled={minutes!==''&&(!Number.isInteger(+minutes)||+minutes<1||+minutes>525600)} onClick={async()=>{if((await act('video-system',{seedMinutes:minutes===''?null:Number(minutes)})).ok)reload()}}>Save seeding limit</button></fieldset></>}
  </article>}
  {(id==='backups'||id==='diagnostics')&&<article><h2>Database & storage</h2><p>SQLite · {data.journal} · {data.dbMB} MB · {data.freeGB} GB free on the data drive</p>
- <p>Server process up for {data.minutes} min · {data.jobs} jobs · {data.backups.items.length} backups</p>
+ <p>Server process up for {data.minutes} min ·  {data.backups.items.length} backups</p>
+ {data.queueCounts&&<details><summary>Search queue · {data.queueCounts.queued} queued · {data.queueCounts.searching} searching</summary>
+ <p>{data.queueCounts.waiting} waiting for a retry or release. Eligible requests take turns. Within the same priority, older work goes first.</p>
+ <small>{data.jobs} total records · {data.queueCounts.detached} detached records excluded from the queue</small></details>}
  <div className="actions"><button disabled={busy} onClick={async()=>{if(confirm('Create one application backup using your existing retention policy?')&&(await act('backups',{})).ok)reload()}}>Back up now</button></div>
  <a className="task-link" href="/settings?tab=logs">Errors &amp; Logs · {data.problems?.open??0} open · Build {data.revision?.slice(0,8)} <ChevronRight size={16}/></a></article>}</>
 }

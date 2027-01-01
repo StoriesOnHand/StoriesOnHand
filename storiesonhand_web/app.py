@@ -3242,13 +3242,18 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     def video_system():
         import shutil
         from . import video_guard
-        return jsonify(retryMinutes=video_guard.minutes(db()),version=os.getenv('STORIESONHAND_VERSION'),revision=os.getenv('STORIESONHAND_REVISION'),
-                       minutes=int((time.monotonic()-boot_time)/60),jobs=db().execute('SELECT count(*) FROM acquisition_job').fetchone()[0],
+        totals = db().execute("""SELECT count(*), count(*) FILTER (WHERE detached=1),
+            count(*) FILTER (WHERE detached=0 AND state IN ('queued','retrying')),
+            count(*) FILTER (WHERE detached=0 AND state='searching'),
+            count(*) FILTER (WHERE detached=0 AND state='waiting') FROM acquisition_job""").fetchone()
+        counts = dict(zip(('detached','queued','searching','waiting'), totals[1:]))
+        return jsonify(queueCounts=counts,retryMinutes=video_guard.minutes(db()),version=os.getenv('STORIESONHAND_VERSION'),revision=os.getenv('STORIESONHAND_REVISION'),
+                       minutes=int((time.monotonic()-boot_time)/60),jobs=totals[0],
                        journal=db().execute('PRAGMA journal_mode').fetchone()[0].upper(),freeGB=round(shutil.disk_usage(data).free/1e9,1),dbMB=round(database.stat().st_size/1e6,1),
                        downloads=downloads_enabled(),holdMinutes=config['_torrent_hold'],seedMinutes=config['_seed_minutes'],managedSeeds=config['_managed_seeds'],
                        requests=db().execute('SELECT count(*) FROM request').fetchone()[0],
                        members=db().execute('SELECT count(*) FROM gather_user WHERE merged_into IS NULL').fetchone()[0],
-                       direct=sum(x['enabled'] for x in config['_direct']),
+                       direct=sum(x['enabled'] for x in config.get('_direct',())),
                        worker=bool(config.get('engine',{}).get('configured') and (not config.get('disable_background') or config.get('_video_worker'))))
     @app.post('/api/admin/video-system')
     @administrator

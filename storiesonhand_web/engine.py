@@ -460,7 +460,9 @@ class Engine:
                         CASE WHEN j.unit_key='title' AND json_extract(j.unit,'$.manual')=1 THEN -2
                         WHEN j.unit_key='title' AND json_array_length(j.unit,'$.seasons')>0 THEN -1 WHEN j.unit_key LIKE 'season-pack:%' THEN 0 ELSE 1 END,
                         CASE WHEN j.unit_key LIKE 'season-pack:%' THEN json_array_length(j.unit,'$._pack') ELSE 0 END DESC,
-                        coalesce(a.slots,0),j.id LIMIT 20""",(count,*held,video_queue,video_queue,previous,video_queue)).fetchall()
+                        coalesce(a.slots,0),
+                        CASE WHEN ? THEN julianday(j.updated) END, j.id LIMIT 20""",
+                        (count,*held,video_queue,video_queue,previous,video_queue,video_queue)).fetchall()
                     job=next((candidate for candidate in pending if not self.video_operation_busy(db,candidate['catalog_id'])),None)
                     if job:
                         if video_queue:
