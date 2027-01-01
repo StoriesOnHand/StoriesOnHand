@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.130",
+      "title": "Keep keyboard focus inside search",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Tab and Shift+Tab stay within search or the import dialog. Escape returns focus to the previous control.",
+        "Search has a named close button and respects other open dialogs in Simple and Pro."
+      ]
+    },
+    {
       "version": "0.9.129",
       "title": "See why a guide preset cannot activate",
       "date": "2027-01-01",

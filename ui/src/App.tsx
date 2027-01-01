@@ -1,3 +1,4 @@
+import { FocusDialog } from './components/FocusDialog';
 import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
 import {ChevronDown,ListFilter} from 'lucide-react';
@@ -179,12 +180,13 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (e.repeat || (!commandOpen && document.querySelector('dialog[open]'))) return;
         setCommandOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [commandOpen]);
 
   useEffect(()=>{
     const onHistory = () => {setRoute(currentRoute());setDepth(history.state?.depth ?? 1);setCommandOpen(false);setSource(undefined);};
@@ -392,7 +394,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
 
         {session.demo && <aside className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-4 text-xs text-on-surface-variant">
           <strong className="text-primary">Demo · {interfaceMode==='pro'?'Pro':'Simple'}</strong>
-          <span>Use fictional data only.</span>
+          <span>Use fictional data only. Try Ctrl+K or ⌘K to search.</span>
           <button className="ml-auto underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
         </aside>}
         {activeView==='discover'&&!term&&!session.demo&&preferences.videoShelves==null&&<WelcomeCategories save={save} busy={saving}/>}
@@ -570,8 +572,8 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           <button className={actionStyle} disabled={loading} onClick={()=>setDepth(n=>n+1)}>{loading ? 'Loading…' : activeView==='calendar' ? 'Check more tracked titles' : 'Load more'}</button>
         </div>}
         </ViewLoader>}
-        {source && <div className="fixed inset-0 z-[100] bg-black/60 grid place-items-center p-4">
-          <section role="dialog" aria-modal="true" aria-label="Import file" className="glass-panel rounded-3xl p-6 space-y-3 max-h-[80vh] overflow-y-auto w-full max-w-xl">
+        {source && <FocusDialog label="Import file" dismiss={()=>setSource(undefined)}><div className="fixed inset-0 z-[100] bg-black/60 grid place-items-center p-4">
+          <section className="glass-panel rounded-3xl p-6 space-y-3 max-h-[80vh] overflow-y-auto w-full max-w-xl">
             <h2 className="font-display text-lg">Import into {source.wanted.title}</h2>
             <div className="flex gap-4"><button className={actionStyle} onClick={()=>setSource(undefined)}>Cancel</button>
             {typeof source.folder.parent==='string' && <button className={actionStyle} onClick={()=>handleImportWantedFile(source.wanted,source.folder.parent)}>Up a folder</button>}</div>
@@ -580,7 +582,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
               if (confirm(`Import ${entry.name} for ${source.wanted.title}?`) && await change('admin/manual-import',{jobId:Number(source.wanted.id),mount:'downloads',path:entry.path},'File imported.')) setSource(undefined);
             }}>{entry.name}{entry.directory ? '/' : ''}</button>)}
           </section>
-        </div>}
+        </div></FocusDialog>}
       </AppShell>
       </MissingRequests.Provider>
 

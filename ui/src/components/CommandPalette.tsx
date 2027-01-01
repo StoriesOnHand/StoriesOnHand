@@ -1,5 +1,6 @@
+import { FocusDialog } from './FocusDialog';
 import { matchesTitle } from '../titleSearch';
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Search,
   X,
@@ -58,23 +59,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onNavigate, onSearch, onFullSearch,remoteQuery,
 }) => {
   const [query, setQuery] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setTimeout(() => inputRef.current?.focus(), 30);
-    }
+    if (open) setQuery('');
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
 
   const q = query.trim().toLowerCase();
 
@@ -140,8 +127,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     matchedNav.length > 0;
 
   return (
+    <FocusDialog label="Search" dismiss={onClose}>
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 bg-[#070A0D]/75 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[min(10vh,5rem)] overflow-y-auto px-4 bg-[#070A0D]/75 backdrop-blur-md"
       onClick={onClose}
     >
       <div
@@ -151,7 +139,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="flex items-center gap-3 px-5 py-4 border-b border-outline-variant/30">
           <Search className="w-5 h-5 text-primary shrink-0" />
           <input
-            ref={inputRef}
+            aria-label="Search titles and settings"
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -161,10 +149,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 }
               }}
             placeholder="Jump to a title, release, or setting…"
-            maxLength={150} enterKeyHint="search" className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none"
+            maxLength={150} enterKeyHint="search" className="min-w-0 flex-1 bg-transparent text-base text-on-surface placeholder:text-on-surface-variant/70 rounded-md"
           />
           <button
             type="button"
+            aria-label="Close search"
             onClick={onClose}
             className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest/60"
           >
@@ -312,5 +301,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
       </div>
     </div>
+    </FocusDialog>
   );
 };

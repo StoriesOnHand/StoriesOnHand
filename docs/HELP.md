@@ -10,6 +10,8 @@ Find a movie or show in **Discover**. Open the title to check the year, release 
 
 Setting up the server? Start with the [administrator checklist](#administrator-setup-checklist). Already made a request? [Check what’s holding it up](#request-status-and-troubleshooting).
 
+Press **Ctrl+K** on Windows or **⌘K** on Mac to search. Use **Tab** and **Shift+Tab** to move through results, **Enter** to select and **Escape** to return. Finish an open request or file dialog before opening search.
+
 Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.
 
 During a download, open **Live queue** for progress and the time remaining reported by your downloader. Estimates may be unavailable while queued, stalled, checking or unpacking. For foreign shows and movies, original audio with full subtitles in the requested language works without a dub in Original and Dual modes. Forced-only subtitles do not cover dialogue. Inspect tracks to check embedded captions. A forced, signs-only or commentary label keeps that track from suppressing the search for full dialogue. If an earlier scan counted such a track as full, rescan the title manually. Existing files remain in place. An **Audio or subtitle language mismatch** means a copy did not meet the requested language policy. Check the request language and the release tracks. The next attempt time is the earliest allowed retry.
