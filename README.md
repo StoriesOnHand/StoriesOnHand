@@ -154,6 +154,8 @@ Notification delivery checks the intended member, event selection and destinatio
 
 Subtitle check history records release skips and provider or track resets without storing captions in the timeline.
 
+SRT translation keeps cue timing local and removes formatting before submitting caption text.
+
 ## Quick start
 
 > [!IMPORTANT]
