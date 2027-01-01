@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.115",
+      "title": "Match anime packs with two numbering systems",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Anime releases can include both season ranges and a labeled absolute range such as [Episodes 013-016].",
+        "Every episode must match the verified order. Conflicting files stop the import before anything is published."
+      ]
+    },
+    {
       "version": "0.9.114",
       "title": "Resume interrupted folder cleanup",
       "date": "2027-01-01",

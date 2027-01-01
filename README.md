@@ -126,7 +126,7 @@ Import lists count each movie or show once per sync and report unverified matche
 
 Plex watchlist sync reports unverified titles and continues with verified entries.
 
-Verified multi-season packs can include a single episode at a season boundary.
+Verified multi-season packs can include a single episode at a season boundary. Anime releases can list both season ranges and an absolute episode range when the verified numbers agree in order.
 
 Anime searches and pack imports check mixed episode numbers against verified mappings.
 

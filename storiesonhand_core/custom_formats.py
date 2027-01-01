@@ -118,7 +118,9 @@ def release_type(title):
     """Use the same episode evidence as import, including alternate scene ranges."""
     from .episode_identity import combined, evidence
     name=title.casefold().replace('–','-')
-    from .season_packs import explicit_season_ranges
+    from .season_packs import dual_scope, explicit_season_ranges
+    dual=dual_scope(title)
+    if dual:return 4 if len(dual[0])>1 else 2
     if explicit_season_ranges(title):return 4
     span=combined(name)
     if span:return 2
