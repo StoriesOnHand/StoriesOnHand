@@ -33,14 +33,17 @@ You can use it alongside the media server and download client you already run. B
 
 ## Screenshots
 
-[![Discover on desktop with a featured movie, watchlist and library shelf](storiesonhand_web/site/discover.jpg)](storiesonhand_web/site/discover.jpg)
+[![Discover with a featured movie, active requests and this week’s releases](docs/images/1.0.11/discover-desktop.png)](docs/images/1.0.11/discover-desktop.png)
 
-| Browse | Choose | Track |
+**Track a request** from approval to playback. Each row shows where the title is in the process and what happens next.
+
+[![Requests with five progress markers, episode availability and next steps](docs/images/1.0.11/requests-desktop.png)](docs/images/1.0.11/requests-desktop.png)
+
+| Discover | My Library | System |
 | :---: | :---: | :---: |
-| <a href="storiesonhand_web/site/mobile.jpg"><img src="storiesonhand_web/site/mobile.jpg" width="220" alt="Mobile Discover"></a> | <a href="storiesonhand_web/site/options.jpg"><img src="storiesonhand_web/site/options.jpg" width="220" alt="Admin destination and quality options"></a> | <a href="storiesonhand_web/site/requests.jpg"><img src="storiesonhand_web/site/requests.jpg" width="220" alt="Mobile request queue"></a> |
-| Find Calendar under Discover and request missing episodes by season. | Keep automatic routing, choose HD or 4K, or compare release scores as an admin. | Find a waiting episode, check a transfer or retry an import. |
+| <a href="docs/images/1.0.11/discover-phone.png"><img src="docs/images/1.0.11/discover-phone.png" width="220" alt="Discover on a phone with filters and calendar access"></a> | <a href="docs/images/1.0.11/library-phone.png"><img src="docs/images/1.0.11/library-phone.png" width="220" alt="Library on a phone with availability filters and posters"></a> | <a href="docs/images/1.0.11/system-phone.png"><img src="docs/images/1.0.11/system-phone.png" width="220" alt="Pro system settings on a phone with grouped download controls"></a> |
 
-*Screenshots show the React app with sample data. More desktop screenshots: [Discover](docs/images/discover-desktop.png) · [Requests](docs/images/requests-desktop.png) · [System settings](docs/settings-overview.png).*
+*Captured in the [live demo](https://demo.storiesonhand.com) with fictional data. Select a screenshot to view it full size.*
 
 ## Quick start
 
@@ -203,7 +206,7 @@ Choose a section in **Settings** or search for a task by name. **General** keeps
 Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.
 
 <div align="center">
-<a href="https://demo.storiesonhand.com/settings?tab=system"><img src="docs/settings-overview.png" alt="System overview organized by downloads, library and server tasks"></a>
+<a href="docs/images/1.0.11/system-desktop.png"><img src="docs/images/1.0.11/system-desktop.png" alt="System overview organized by downloads, library and server tasks"></a>
 </div>
 
 </details>
