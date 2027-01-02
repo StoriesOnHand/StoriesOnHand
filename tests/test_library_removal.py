@@ -41,6 +41,79 @@ class LibraryRemovalTests(unittest.TestCase):
     def plan(self):return self.service.preview(self.owner,self.identity,self.item)
     def execute(self,plan):return self.service.execute(self.owner,self.identity,self.item,plan['planId'],'Example')
 
+    def series_fixture(self):
+        self.item.update(kind='tv',ref='tmdb:tv:10')
+        self.db.execute("UPDATE catalog SET kind='tv',metadata=? WHERE id=?",(json.dumps(self.item),self.identity))
+        self.db.execute("UPDATE acquisition_job SET imported=NULL WHERE id=?",(self.job,))
+        self.db.commit()
+        self.episodes=[]
+        for number in range(1,4):
+            video=self.folder/f'Example S{number:02}E01.mkv'
+            video.write_bytes(b'episode')
+            job=Jobs(self.db).enqueue(self.request,self.identity,{'key':f's{number:02}e01','season':number,'episode':1})
+            Jobs(self.db).update(job,state='available',imported=json.dumps({'root':'library','files':[str(video.relative_to(self.root))]}))
+            self.episodes.append(video)
+        self.inventory.matches=lambda item:[str(p) for p in self.episodes+[self.video] if p.exists()]
+
+    def test_remove_two_seasons_and_restore(self):
+        from storiesonhand_core.seasons import SeasonRequests,includes
+        from storiesonhand_web.recycle_bin import RecycleBin
+        self.series_fixture()
+        bin=RecycleBin(self.service)
+        bin.set_policy(self.owner,{'retentionDays':7})
+        subtitle=self.episodes[1].with_suffix('.en.srt')
+        subtitle.write_text('paired')
+        plan=self.plan()
+        self.assertTrue(plan['series'])
+        result=self.service.execute(self.owner,self.identity,self.item,plan['planId'],'Example',seasons=[1,2])
+        self.assertEqual(result['removedFiles'],3)
+        self.assertFalse(subtitle.exists())
+        self.assertEqual([v.exists() for v in self.episodes],[False,False,True])
+        self.assertTrue(self.video.exists() and self.sub.exists() and self.seed.exists())
+        self.assertFalse(retired(self.db,self.item['ref']))
+        policy=SeasonRequests(self.db).get(self.request)
+        self.assertEqual([includes(policy,n,1) for n in (1,2,3,4)],[False,False,True,True])
+        self.assertEqual([r[0] for r in self.db.execute("SELECT state FROM acquisition_job WHERE unit_key!='title' ORDER BY unit_key")],['removed','removed','available'])
+        bin.restore(self.owner,result['recycleId'],'Example')
+        self.assertTrue(all(p.exists() for p in self.episodes+[subtitle]))
+
+    def test_season_removal_preserves_partial_request_and_blocks_reacquisition(self):
+        from storiesonhand_core.seasons import SeasonRequests,includes
+        self.series_fixture()
+        scopes=SeasonRequests(self.db)
+        with self.db:
+            scopes.store(self.request,{'mode':'selected','knownMax':3,'seasons':[2],
+                'futureSeasons':False,'episodes':{'1':[1],'3':[2]}})
+        plan=self.plan()
+        self.service.execute(self.owner,self.identity,self.item,plan['planId'],'Example',seasons=[1,2])
+        policy=scopes.get(self.request)
+        self.assertFalse(includes(policy,1,1))
+        self.assertFalse(includes(policy,2,1))
+        self.assertTrue(includes(policy,3,2))
+        self.assertFalse(includes(policy,3,1))
+        self.assertFalse(includes(policy,4,1))
+        with self.assertRaises(ValueError):
+            Jobs(self.db).enqueue(self.request,self.identity,{'key':'s02e01','season':2,'episode':1})
+
+    def test_invalid_or_changed_season_keeps_files(self):
+        self.series_fixture()
+        plan=self.plan()
+        for selection in ([],[True],[1,1],[1,9],'1'):
+            with self.assertRaises(ValueError):
+                self.service.execute(self.owner,self.identity,self.item,plan['planId'],'Example',seasons=selection)
+        self.episodes[1].write_bytes(b'changed')
+        with self.assertRaises(ServiceError):
+            self.service.execute(self.owner,self.identity,self.item,plan['planId'],'Example',seasons=[1,2])
+        self.assertTrue(all(p.exists() for p in self.episodes))
+        self.assertFalse(retired(self.db,self.item['ref']))
+
+    def test_season_evidence(self):
+        from storiesonhand_web.library_removal import file_season
+        for path in ('Season 2/Show S01E02.mkv','Show S01E03-S02E01.mkv','Show 2026.mkv'):
+            self.assertIsNone(file_season(path))
+        self.assertEqual(file_season('Show 2x03.mkv'),2)
+        self.assertEqual(file_season('Show S00E01.en.srt'),0)
+
     def test_preview_changes_no_files_and_lists_only_matched_media_and_sidecars(self):
         plan=self.plan()
         self.assertEqual(plan['fileCount'],2);self.assertTrue(plan['canDelete'])

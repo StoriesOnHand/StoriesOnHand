@@ -77,23 +77,48 @@ export function Removal({id,csrf,refresh,dismiss}:{id:string;csrf:string;refresh
    return ()=>node.close();
  },[]);
  const [plan,set]=useState<Row>(),[busy,wait]=useState(false),[msg,say]=useState('');
+ const [selected,choose]=useState<number[]>([]);
+ const [entire,setEntire]=useState(false);
+ const scoped=plan?.series===true && !entire;
+ const files:Row[]=plan?.files??[];
+ const groups=new Map<number,number>();
+ for(const file of files)if(Number.isInteger(file.season))groups.set(file.season,(groups.get(file.season)??0)+1);
+ const matched=scoped?files.filter(f=>selected.includes(f.season)):files;
+ const unknown=files.filter(f=>!Number.isInteger(f.season)).length;
  async function run(remove:boolean){
   wait(true);say('');
   try{
-   const body=remove?{planId:plan!.planId,confirmation:plan!.title,requestRevision:plan!.requestRevision,removeRequests:Boolean(plan!.removeRequests)}:{};
+   const body=remove?{planId:plan!.planId,confirmation:plan!.title,...(scoped?{seasons:selected}:{entireSeries:entire,requestRevision:plan!.requestRevision,removeRequests:Boolean(plan!.removeRequests)})}:{};
    const v=await api('admin/catalog/'+id+(remove?'/remove-library':'/removal-preview'),undefined,{csrf,body});
-   if(!remove)set(v);else{set(undefined);say(v.message);refresh(v.message)}
+   if(!remove){choose([]);setEntire(false);set(v)}else{set(undefined);say(v.message);refresh(v.message)}
   }catch(e){say((e as Error).message);set(undefined)}finally{wait(false)}
  }
  const content=<section className="studio"><article><fieldset disabled={busy}>
  {busy?<p role="status">{plan?"Removing files…":"Checking files…"}</p>:!plan?<button onClick={()=>run(false)}>Review library removal</button>:<>
  <h2>Remove {plan.title}?</h2>
- <p>{plan.fileCount} matched files · {plan.retentionDays?'Recoverable for '+plan.retentionDays+' days':'Permanent deletion. The recycle bin is disabled.'} Monitoring stops for this title.</p>
- <details><summary>Review files</summary>{plan.files.map((f:Row)=><p key={f.name} className="break-all">{f.name}</p>)}</details>
- {plan.requestCount>0&&<label><input type="checkbox" checked={!!plan.removeRequests} onChange={e=>set({...plan,removeRequests:e.target.checked})}/> Also permanently remove {plan.requestCount} matching household requests. Restoring files will not restore requests.</label>}
+ {plan.demo&&<p>Demo only. This preview uses sample files and won’t change your library.</p>}
+ {plan.series&&<fieldset className="my-3 grid gap-2">
+   <legend className="font-semibold">Choose what to remove</legend>
+   <label><input type="radio" name="removal-scope" checked={scoped} onChange={()=>setEntire(false)}/> Selected seasons</label>
+   {scoped&&<>
+    <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto">
+     {[...groups.keys()].sort((a,b)=>a-b).map(n=><label key={n} className="flex items-center gap-2 p-2 rounded-xl border border-white/15 min-h-11">
+      <input type="checkbox" checked={selected.includes(n)} onChange={e=>choose(e.target.checked?[...selected,n]:selected.filter(i=>i!==n))}/>
+      <span>{n===0?'Specials':'Season '+n} <small>({groups.get(n)})</small></span>
+     </label>)}
+    </div>
+    {unknown>0&&<p>{unknown} files without a clear season will be kept.</p>}
+    <p>Monitoring stops for the selected seasons only. Household requests stay in place.</p>
+   </>}
+   <label><input type="radio" name="removal-scope" checked={entire} onChange={()=>{setEntire(true);choose([])}}/> Entire series</label>
+ </fieldset>}
+ {scoped&&selected.length>0&&<p role="status">Selected: {[...selected].sort((a,b)=>a-b).map(n=>n===0?'Specials':'Season '+n).join(', ')}</p>}
+ <p>{matched.length} matched files · {plan.retentionDays?'Recoverable for '+plan.retentionDays+' days':'Permanent deletion. The recycle bin is disabled.'} {!scoped&&'Monitoring stops for this title.'}</p>
+ <details><summary>Review files</summary>{matched.map((f:Row)=><p key={f.name} className="break-all">{f.name}</p>)}</details>
+ {!scoped&&plan.requestCount>0&&<label><input type="checkbox" checked={!!plan.removeRequests} onChange={e=>set({...plan,removeRequests:e.target.checked})}/> Also permanently remove {plan.requestCount} matching household requests. Restoring files will not restore requests.</label>}
  {!plan.canDelete&&<p>{plan.activeDownloads?'Wait for the active transfer to finish.':'No verified files to remove.'}</p>}
  <button onClick={()=>dismiss?dismiss():set(undefined)}>Cancel</button>
- <button disabled={!plan.canDelete} onClick={()=>run(true)}>{plan.retentionDays?'Move to recycle bin':'Permanently delete files'}</button></>}
+ <button disabled={!plan.canDelete||!matched.length} onClick={()=>run(true)}>{plan.demo?'Simulate removal':plan.retentionDays?'Move to recycle bin':'Permanently delete files'}</button></>}
  </fieldset><p role="status">{msg}</p></article></section>;
  if(!dismiss)return content;
  return <dialog ref={dialog} aria-label="Review library removal" onCancel={e=>{e.preventDefault();if(!busy)dismiss()}}

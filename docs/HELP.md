@@ -434,6 +434,8 @@ Usenet imports do not wait for torrent seeding. Import permissions and path chec
 
 ## Deletion and blocking
 
+To remove individual seasons, open **My Library** in Pro and use the trash button on the show. Check one or more seasons, expand **Review files**, then confirm. The counts include subtitles and metadata. Files without a clear season stay in place. Monitoring stops for those seasons across the household. Other seasons, requests and seeding sources stay intact. Choose **Entire series** only to remove all matched files.
+
 Open **Recycle bin** and set retention from 1 to 30 days to keep removed files temporarily. **Zero disables recovery and immediately expires retained files.** Shortening retention also affects existing items.
 
 Use **Select matching household requests for removal by default** if you usually want to remove the request with its file. Save the preference and check the selection at confirmation. Removing a request and deleting media are separate actions.
