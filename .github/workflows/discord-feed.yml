@@ -1,0 +1,180 @@
+name: Discord GitHub feed
+
+on:
+  pull_request_target:
+    types: [closed]
+  issues:
+    types: [opened, closed, reopened]
+  watch:
+    types: [started]
+  fork:
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: github.repository == 'StoriesOnHand/StoriesOnHand'
+    concurrency:
+      group: discord-feed-${{ github.event.pull_request.html_url || github.event.issue.html_url || github.run_id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Build one compact Discord embed
+        id: pick
+        shell: python
+        run: |
+          import json, os, re
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          name = os.environ['GITHUB_EVENT_NAME']
+          repo_url = 'https://github.com/StoriesOnHand/StoriesOnHand'
+          footer = dict(text='github.com/StoriesOnHand/StoriesOnHand')
+
+          def skip(reason):
+              print('No feed post:', reason)
+              raise SystemExit(0)
+
+          def clip(text, limit):
+              text = ' '.join((text or '').split())
+              if len(text) <= limit:
+                  return text
+              cut = text[:limit].rsplit(' ', 1)[0].rstrip('.,;: ')
+              return (cut or text[:limit]) + '…'
+
+          def short_description(body):
+              text = re.sub(r'<!--.*?-->', '', body or '', flags=re.S)
+              text = re.sub(r'<[^>]+>', ' ', text).replace('\r', '')
+              for block in re.split(r'\n\s*\n', text):
+                  para = ' '.join(block.split())
+                  if not para or re.fullmatch(r'#{1,6}(?: .*)?', para):
+                      continue
+                  return clip(para, 300)
+              return ''
+
+          def event_time(*candidates):
+              for value in candidates:
+                  if value:
+                      return value
+              return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+          def card(**fields):
+              fields.setdefault('footer', footer)
+              return fields
+
+          if name == 'pull_request_target':
+              pr = event.get('pull_request') or {}
+              if event.get('action') != 'closed' or not pr.get('merged'):
+                  skip('pull request closed without merge')
+              if (pr.get('base') or {}).get('ref') != 'main':
+                  skip('pull request was not merged into main')
+              number, title = pr['number'], pr.get('title') or ''
+              additions, deletions = int(pr.get('additions') or 0), int(pr.get('deletions') or 0)
+              files = int(pr.get('changed_files') or 0)
+              embed = card(
+                  title=clip(f'✅ Merged #{number}: {title}', 256),
+                  url=pr.get('html_url') or f'{repo_url}/pull/{number}',
+                  color=5763719,
+                  fields=[
+                      dict(name='Author', value=(pr.get('user') or {}).get('login') or 'unknown', inline=True),
+                      dict(name='Changes', value=f'+{additions}/−{deletions}', inline=True),
+                      dict(name='Files', value=str(files), inline=True),
+                  ],
+                  timestamp=event_time(pr.get('merged_at'), pr.get('closed_at')),
+              )
+              description = short_description(pr.get('body'))
+              if description:
+                  embed['description'] = description
+          elif name == 'issues':
+              issue = event.get('issue') or {}
+              action = event.get('action')
+              if issue.get('pull_request'):
+                  skip('pull request activity is posted only on merge')
+              if (issue.get('user') or {}).get('type') == 'Bot':
+                  skip('issue author is a bot')
+              labels = {'opened': 'opened', 'closed': 'closed', 'reopened': 'reopened'}
+              if action not in labels:
+                  skip('unsupported issue action')
+              number, title = issue['number'], issue.get('title') or ''
+              embed = card(
+                  title=clip(f'🐛 Issue {labels[action]} #{number}: {title}', 256),
+                  url=issue.get('html_url') or f'{repo_url}/issues/{number}',
+                  color=9807270 if action == 'closed' else 15105570,
+                  fields=[dict(name='Author', value=(issue.get('user') or {}).get('login') or 'unknown')],
+                  timestamp=event_time(
+                      issue.get('closed_at') if action == 'closed' else None,
+                      issue.get('updated_at') if action == 'reopened' else None,
+                      issue.get('created_at'),
+                      issue.get('updated_at'),
+                  ),
+              )
+              if action == 'opened':
+                  description = short_description(issue.get('body'))
+                  if description:
+                      embed['description'] = description
+          elif name == 'watch':
+              if event.get('action') != 'started':
+                  skip('not a new star')
+              login = (event.get('sender') or {}).get('login') or 'someone'
+              stars = int((event.get('repository') or {}).get('stargazers_count') or 0)
+              noun = 'star' if stars == 1 else 'stars'
+              embed = card(
+                  title=clip(f'⭐ {login} starred Stories on Hand', 256),
+                  url=f'{repo_url}/stargazers',
+                  color=15844367,
+                  description=f'{stars} {noun}',
+                  timestamp=event_time(),
+              )
+          elif name == 'fork':
+              login = (event.get('sender') or {}).get('login') or 'someone'
+              forks = int((event.get('repository') or {}).get('forks_count') or 0)
+              noun = 'fork' if forks == 1 else 'forks'
+              forkee = event.get('forkee') or {}
+              embed = card(
+                  title=clip(f'🍴 {login} forked Stories on Hand', 256),
+                  url=forkee.get('html_url') or f'{repo_url}/forks',
+                  color=5793266,
+                  description=f'{forks} {noun}',
+                  timestamp=event_time(forkee.get('created_at'), (event.get('repository') or {}).get('updated_at')),
+              )
+          else:
+              skip('unsupported event')
+
+          Path('payload.json').write_text(json.dumps(dict(
+              username='Stories on Hand', allowed_mentions={'parse': []}, embeds=[embed])))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('post=true', file=output)
+          print('Selected', embed['title'])
+
+      - name: Send once and verify the Discord receipt
+        if: steps.pick.outputs.post == 'true'
+        shell: python
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_FEED_WEBHOOK }}
+        run: |
+          import json, os, urllib.request, urllib.parse
+          from pathlib import Path
+          raw = (os.environ.get('WEBHOOK') or '').strip()
+          if not raw:
+              print('Skipping Discord feed: DISCORD_FEED_WEBHOOK is empty or missing.')
+              raise SystemExit(0)
+          hook = urllib.parse.urlsplit(raw)
+          if hook.scheme != 'https' or hook.hostname != 'discord.com' or not hook.path.startswith('/api/webhooks/'):
+              raise SystemExit('Check DISCORD_FEED_WEBHOOK in repository secrets.')
+          params = dict(urllib.parse.parse_qsl(hook.query), wait='true')
+          payload = Path('payload.json').read_bytes()
+          try:
+              req = urllib.request.Request(hook._replace(query=urllib.parse.urlencode(params)).geturl(),
+                                           data=payload, headers={'Content-Type': 'application/json',
+                                           'User-Agent': 'StoriesOnHand/1.0'})
+              with urllib.request.urlopen(req, timeout=25) as response:
+                  message = json.load(response)
+          except Exception:
+              raise SystemExit('Delivery unconfirmed. Check #github-feed before a manual repost.') from None
+          card = json.loads(payload)['embeds'][0]
+          if not message.get('id') or not any(e.get('url') == card['url'] for e in message.get('embeds', [])):
+              raise SystemExit('Unconfirmed receipt. Check #github-feed before a manual repost.')
+          print('Discord confirmed:', card['title'])
