@@ -1,8 +1,9 @@
 name: Discord GitHub feed
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
+    branches: [main]
   issues:
     types: [opened, closed, reopened]
   watch:
@@ -62,7 +63,7 @@ jobs:
               fields.setdefault('footer', footer)
               return fields
 
-          if name == 'pull_request_target':
+          if name == 'pull_request':
               pr = event.get('pull_request') or {}
               if event.get('action') != 'closed' or not pr.get('merged'):
                   skip('pull request closed without merge')
