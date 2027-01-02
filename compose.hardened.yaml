@@ -2,15 +2,12 @@
 name: storiesonhand
 services:
   storiesonhand:
-    environment:
-      STORIESONHAND_VIDEO_ONLY: "1"
     image: ghcr.io/storiesonhand/storiesonhand:latest
-    pull_policy: always
     ports:
       - "127.0.0.1:18187:8080" # Local browser or HTTPS reverse proxy
     volumes:
-      - data:/data
-      - testing:/testing
+      - ./data:/data
+      - ./testing:/testing # Managed imports before a library is connected
       # Uncomment and replace these paths to connect your media.
       # - /path/to/downloads:/downloads:ro
       # - /path/to/library:/library:rw
@@ -27,6 +24,3 @@ services:
         max-size: "10m"
         max-file: "3"
       driver: json-file
-volumes:
-  data:
-  testing:

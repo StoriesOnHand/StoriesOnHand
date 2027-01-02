@@ -15,13 +15,13 @@ docker compose pull && docker compose up -d storiesonhand
 
 3. Check the startup logs, sign in, and check users, requests, folders and clients. Review old jobs before enabling downloads and the release feed. Resume only what you want.
 
-On the original stock layout (native v13, no explicit video flag), the container checks the database before starting workers, saves the database, settings and encrypted connection files in a private `/data/before-video-*` folder and switches to video mode. It keeps an existing request cutoff or sets it after the last old request. Downloads and the release feed pause once. The app records completion in SQLite so later restarts preserve your choices. Explicit video settings and converted databases keep their existing startup path.
+On the original stock layout (native v13, no explicit video flag), the container checks the database before starting workers, saves the database, settings and encrypted connection files in a private `/data/before-video-*` folder and switches to video mode. It keeps an existing request cutoff or sets it after the last old request. Downloads and the release feed pause once. The app records completion in SQLite so later restarts preserve your choices. Already migrated video databases retain their request cutoff and download policy. Converted databases keep their existing startup path.
 
 If startup refuses the database, do not initialize a new one. Keep the logs private. Stop the new stack, restore the verified pre-update backup and run the previous image on both services. A backup stored inside the same data volume cannot protect against volume loss.
 
 ## Optional offline rehearsal for custom deployments
 
-Compare these settings with the old Python stack. Keep the existing ports, networks, reverse proxy, media paths and client mappings. For Forgejo image references, change the image on both the app and any setup service. Merge the video-only setting into the existing environment. After preparing the copy, point both services at the candidate private directories. Keep media mounts off the setup service.
+Compare these settings with the old Python stack. Keep the existing ports, networks, reverse proxy, media paths and client mappings. For Forgejo image references, change the image on both the app and any setup service. Video mode is now the image default. Existing video flags can stay in place. After preparing the copy, point both services at the candidate private directories. Keep media mounts off the setup service.
 
 For an existing installation with prepared folders, one service is enough. This standalone example assumes the candidate directories described below already exist and UID 1000 can write data and testing. Use the same reviewed image for the check and the launch. Confirm the local tag still has the tested image ID before starting with `docker compose up -d --pull never storiesonhand`. Do not replace your existing custom mounts with these examples.
 
@@ -30,8 +30,6 @@ services:
   storiesonhand:
     image: ghcr.io/storiesonhand/storiesonhand:latest
     restart: unless-stopped
-    environment:
-      STORIESONHAND_VIDEO_ONLY: "1"
     ports:
       - "127.0.0.1:18187:8080"
     volumes:

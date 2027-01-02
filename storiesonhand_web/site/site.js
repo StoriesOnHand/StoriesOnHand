@@ -29,13 +29,3 @@ function bindCopy(buttonId,targetId,label,name){
   });
 }
 bindCopy('copy-commands','install-commands','Copy commands','Commands');
-bindCopy('copy-compose','compose-file','Copy Compose','Compose');
-for(const detail of document.querySelectorAll('.questions details'))detail.addEventListener('toggle',()=>{if(detail.open)for(const other of document.querySelectorAll('.questions details'))if(other!==detail)other.open=false;});
-for(const step of document.querySelectorAll('[data-shot]')){
-  step.addEventListener('toggle',()=>{
-    if (!step.open) return;
-    const phone=document.querySelector('#phone');
-    phone.src='/site-assets/'+step.dataset.shot+'.jpg';
-    phone.alt=step.querySelector('strong').textContent+' on a phone';
-  });
-}

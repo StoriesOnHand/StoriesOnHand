@@ -24,7 +24,7 @@ export function CategoryPicker({compact=false,selected,change,busy}:Props){
       const options = (
         <div className="category-options grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))]">
           {visible.map(k=><label key={k} className="flex items-center gap-2 text-sm min-h-11 cursor-pointer">
-            <input type="checkbox" checked={selected.includes(k)} className="size-4 shrink-0 accent-sky-400"
+            <input type="checkbox" checked={selected.includes(k)} className="size-4 shrink-0 accent-[#5082FD]"
               onChange={e=>change(e.target.checked?[...selected,k]:selected.filter(v=>v!==k))}/>{items[k]}
           </label>)}
         </div>
@@ -34,7 +34,7 @@ export function CategoryPicker({compact=false,selected,change,busy}:Props){
         {options}
       </div>;
       const all = Object.keys(items);
-      return <details key={group} className="border-t border-white/10">
+      return <details key={group} open className="border-t border-white/10">
         <summary className="cursor-pointer py-3 text-sm font-medium">
           {group}
           <span className="float-right text-on-surface-variant tabular-nums">

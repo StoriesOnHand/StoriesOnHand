@@ -1,0 +1,121 @@
+name: Bug report
+description: Report something that isn't working as expected.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please report one bug per issue and [search existing issues](https://github.com/StoriesOnHand/StoriesOnHand/issues) first.
+
+        **Keep private information out of this report.** GitHub issues are public. Remove passwords, API keys, tokens, private addresses and personal library details from all text, screenshots and logs.
+
+        If you found a security vulnerability, follow the [security policy](https://github.com/StoriesOnHand/StoriesOnHand/blob/main/SECURITY.md) instead.
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched existing issues and couldn't find this bug.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Stories on Hand version
+      description: Your Stories on Hand version, or the Docker image tag and digest you're running.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install-type
+    attributes:
+      label: Install type
+      options:
+        - Docker Compose with starter setup
+        - Docker Compose with host folders
+        - Dockge
+        - Other Docker setup
+        - Built from source
+        - Older Python installation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and environment
+      description: Include your operating system and, if relevant, the browser or device you used.
+      placeholder: Ubuntu Server, Firefox
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Install and setup
+        - Discover and requests
+        - Downloads and imports
+        - Library
+        - TV and anime
+        - Subtitles
+        - Household and permissions
+        - Plex, Jellyfin or Emby
+        - Migration
+        - Other or not sure
+    validations:
+      required: true
+  - type: input
+    id: error-code
+    attributes:
+      label: Error code
+      description: If the app shows an error code, use its copy button and paste the code here. Leave blank if there wasn't one.
+      placeholder: SOH-...
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps in order. Use fictional examples where possible.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      render: text
+      label: Logs and diagnostic report
+      description: "WARNING: Remove passwords, API keys, tokens, private addresses, account details and personal library paths before posting. Check any copied report from Settings → Errors & Logs before sharing it. Paste only the relevant excerpt."
+    validations:
+      required: false
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots and additional details
+      description: Drag and drop screenshots here or add any other details. Hide passwords, API keys, private addresses and personal information in screenshots too.
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed secrets, private addresses and personal information from this report and its attachments.
+          required: true

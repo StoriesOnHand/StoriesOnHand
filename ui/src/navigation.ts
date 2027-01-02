@@ -1,10 +1,10 @@
 import type { AppView, MediaKind, SettingsTab } from './types/glassarr';
 import { kinds, mergePages, rows, validId, type Row } from './hub.ts';
 
-const views: AppView[] = ['discover','library','watchlist','requests','calendar','wanted','releases','issues','settings'];
+const views: AppView[] = ['discover','library','watchlist','requests','calendar','dashboard','wanted','releases','issues','settings'];
 const tabs: SettingsTab[] = ['general','updates','connections','indexers','libraries','quality','household','system','logs'];
 export type Filter = MediaKind | 'all';
-export type Route = { view: AppView; tab: SettingsTab; kind: Filter; term: string; month?: string; household?: boolean; requestTitle?: string; requestStatus?: string; selected?: string; shelf?:string; report?: string };
+export type Route = { removed?:boolean; view: AppView; tab: SettingsTab; kind: Filter; term: string; month?: string; household?: boolean; requestTitle?: string; requestStatus?: string; selected?: string; shelf?:string; report?: string };
 export function readRoute(url: URL): Route {
   const params = url.searchParams;
   const requested = url.pathname.slice(1) as AppView;
@@ -25,7 +25,7 @@ export function readRoute(url: URL): Route {
   const status=params.get('status');
   const requestFilter=view==='requests' && status && ['pending','saved','waiting','searching','downloading','importing','attention','ready'].includes(status)
     ? {requestStatus:status} : {};
-  return {view,...calendar,...requestFilter,...(view==='requests' && params.get('q') ? {requestTitle:params.get('q')!.trim().slice(0,150)} : {}),...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
+  return {view,...(view==='wanted'&&params.get('removed')==='1'?{removed:true}:{}),...calendar,...requestFilter,...(view==='requests' && params.get('q') ? {requestTitle:params.get('q')!.trim().slice(0,150)} : {}),...(view==='discover'&&shelf?{shelf}:{}), selected, tab: view === 'settings' && tabs.includes(tab) ? tab : 'general',
     kind: kinds.includes(kind) ? kind : 'all', report: view === 'issues' ? localId('report') : undefined,
     term: view==='library' || view==='watchlist' || url.pathname === '/search' ? (params.get('q') ?? '').trim().slice(0,150) : ''};
 }
@@ -38,6 +38,7 @@ export function routePath(route: Route): string {
   if(route.shelf)params.set('shelf',route.shelf);
   if (route.view === 'requests' && route.requestStatus) params.set('status',route.requestStatus);
   if (route.view === 'requests' && route.requestTitle) params.set('q',route.requestTitle);
+  if (route.view==='wanted'&&route.removed) params.set('removed','1');
   if (route.term) params.set('q',route.term);
   if (route.kind !== 'all') params.set('kind',route.kind);
   if (route.view === 'detail' && route.selected) params.set('title',route.selected);

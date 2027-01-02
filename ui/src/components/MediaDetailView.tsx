@@ -1,4 +1,4 @@
-import { cardLabel } from '../status';
+import { libraryLabel } from '../status';
 import React from 'react';
 import { SeasonBrowser } from './SeasonBrowser';
 
@@ -121,8 +121,8 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
             <div className="rounded-2xl p-3.5 glass-well flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="text-xs text-on-surface-variant">{item.releaseNote || item.qualityLabel}</span>
               {item.canRequest ? (
-                <button type="button" onClick={() => onRequest(item.id)} className="bg-primary text-on-primary rounded-xl px-4 py-2 min-h-11 text-sm font-semibold">Request</button>
-              ) : <span className="rounded-lg border border-primary/35 bg-primary/15 px-2.5 py-1 text-xs text-primary" role="status">{(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}</span>}
+                <button type="button" onClick={() => onRequest(item.id)} className="btn-primary">Request</button>
+              ) : <span className="status-badge blue" role="status">{libraryLabel(item)}</span>}
             </div>
 
             {activity && <RequestActivity req={activity} stale={stale}/>}

@@ -7,7 +7,21 @@ export function RequestDialog({id,title,close,submit,admin,series}:{admin:boolea
   const dialog=useRef<HTMLDialogElement>(null);
   const [choices,setChoices]=useState<Row>();
   const [seasons,setSeasons]=useState<number[]>();
-  const [limited,limit]=useState(false);
+  const [scopeMode,mode]=useState<'all'|'season'|'episode'>('all');
+  const limited=scopeMode==='season', individual=scopeMode==='episode';
+  const [season,setSeason]=useState(1),[page,setPage]=useState(1);
+  const [selection,choose]=useState<number[]>([]);
+  const [listing,list]=useState<Row>();
+  function browse(n:number,p=1){setSeason(n);setPage(p);choose([]);list(undefined)}
+  useEffect(()=>{
+    if(!individual)return;
+    const controller=new AbortController();
+    api(`catalog/${id}/episodes?season=${season}&page=${page}`,controller.signal).then(data=>{
+      if(controller.signal.aborted)return;
+      list(data.season===season&&data.page===page?data:{failed:true});
+    }).catch(()=>{if(!controller.signal.aborted)list({failed:true})});
+    return ()=>controller.abort();
+  },[individual,season,page,id]);
   const [picked,pick]=useState<number[]>([]);
   const [future,follow]=useState(false);
   const [folder,setFolder]=useState('');
@@ -40,28 +54,46 @@ export function RequestDialog({id,title,close,submit,admin,series}:{admin:boolea
   const active=profile?profiles.find(p=>p.id===Number(profile)):suggested;
   const select='w-full bg-surface border border-outline-variant/40 rounded-xl p-3 text-base mt-1';
   return <dialog ref={dialog} aria-labelledby="request-dialog-title" onCancel={e=>{e.preventDefault();if(!busy)close()}}
-    className="m-auto w-[min(94vw,30rem)] max-h-[90dvh] rounded-3xl bg-surface-container border border-outline-variant/40 text-on-surface p-5 backdrop:bg-black/70">
+    className="request-dialog m-auto w-[min(94vw,30rem)] max-h-[90dvh] rounded-3xl bg-surface-container border border-outline-variant/40 text-on-surface p-5 backdrop:bg-black/70">
     <form className="space-y-4 text-sm" onSubmit={async e=>{
       e.preventDefault();
-      if(!choices||busy||(series&&!seasons)||(limited&&!picked.length))return;
+      if(!choices||busy||(series&&!seasons)||(limited&&!picked.length)||(individual&&(!listing||!selection.length)))return;
       setBusy(true);
       const options={...(folder?{folderId:Number(folder)}:{}),...(profile?{profileId:Number(profile)}:{})};
-      const scope=limited?{seasonSelection:{seasons:picked,futureSeasons:future}}:{};
+      const scope=individual?{seasonSelection:{seasons:[],episodeSelection:{season,page,numbers:selection}}}:limited?{seasonSelection:{seasons:picked,futureSeasons:future}}:{};
       const ok=await submit(!admin?scope:{...scope,manual,...(quality==='auto'?
         (folder||profile?{options:{...options,useProfileQuality:true}}:{}):{variant:quality,options})});
       if(!ok){setError('Request could not be saved. Check your choices and existing requests.');setBusy(false)}
     }}>
       <div className="flex justify-between items-start gap-2">
-        <h2 id="request-dialog-title" className="font-display text-xl font-semibold break-words min-w-0">{title}</h2>
+        <h2 id="request-dialog-title" className="font-display text-xl font-semibold break-words min-w-0">Request {title}</h2>
         <button type="button" disabled={busy} aria-label="Cancel request" className="p-1" onClick={close}><X size={20}/></button>
       </div>
       {!choices&&!error&&<p role="status">Checking your library settings…</p>}
       {series&&seasons===undefined&&<p role="status">Checking listed seasons…</p>}
       {series&&seasons&&<fieldset disabled={busy} className="space-y-3">
-        <legend className="mb-2 font-semibold">Seasons to request</legend>
-        <label className="flex items-center gap-2"><input type="radio" name="scope" checked={!limited} onChange={()=>limit(false)}/>All regular seasons, including future seasons</label>
-        {seasons.length>0?<label className="flex items-center gap-2"><input type="radio" name="scope" checked={limited} onChange={()=>limit(true)}/>Choose seasons</label>:
+        <legend className="mb-2 font-semibold">Seasons to request</legend><div className="opts">
+        <label className="opt"><input type="radio" name="scope" checked={scopeMode==='all'} onChange={()=>mode('all')}/>All regular seasons, including future seasons</label>
+        {seasons.length>0?<label className="opt"><input type="radio" name="scope" checked={limited} onChange={()=>mode('season')}/>Choose seasons</label>:
           <p>Season details unavailable. You can request the whole series or cancel and try again later.</p>}
+        {seasons.length>0&&<label className="opt"><input type="radio" name="scope" checked={individual} onChange={()=>{browse(seasons.find(n=>n>0)??seasons[0]);mode('episode')}}/>Choose episodes</label>}</div>
+        {individual&&<>
+          <select className={select} aria-label="Episode season" value={season} onChange={e=>browse(Number(e.target.value))}>
+            {seasons.map(n=><option key={n} value={n}>{n?'Season '+n:'Specials'}</option>)}
+          </select>
+          <p role="status">{!listing?'Loading episodes…':listing.failed?'Episodes unavailable. Try another season.':'Select up to 50 episodes on this page. Changing page or season clears your selection.'}</p>
+          <div className="max-h-60 overflow-auto">{rows(listing?.items).filter(ep=>ep.season===season&&Number.isInteger(ep.number)&&ep.number>0).map(ep=>{
+            const label=ep.inLibrary?'In library':ep.requestedByYou?'Requested':'';
+            const selected=selection.includes(ep.number);
+            return <label key={ep.number} className="flex gap-3 items-center py-3 border-b border-white/10">
+              <input type="checkbox" disabled={!!label||(!selected&&selection.length>=50)} checked={selected}
+                onChange={e=>choose(e.target.checked?[...selection,ep.number]:selection.filter(n=>n!==ep.number))}/>
+              <span className="grow">E{ep.number} · {ep.name||'Episode'}</span><small>{label}</small>
+            </label>
+          })}</div>
+          {page>1&&<button type="button" onClick={()=>browse(season,page-1)}>Previous episodes</button>}
+          {listing?.hasMore&&page<200&&<button type="button" onClick={()=>browse(season,page+1)}>Next episodes</button>}
+        </>}
         {limited&&<>
           <div className="grid grid-cols-2 max-h-44 overflow-auto gap-2">
            {seasons.map(n=><label key={n} className="flex items-center gap-2 rounded-xl bg-surface p-3">
@@ -98,7 +130,7 @@ export function RequestDialog({id,title,close,submit,admin,series}:{admin:boolea
         <label className="flex items-center gap-3 py-1"><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>Choose the release myself</label>
       </>}
       {error&&<p role="alert" className="text-error">{error}</p>}
-      <button disabled={!choices||busy||(series&&!seasons)||(limited&&!picked.length)} className="w-full rounded-xl p-3 bg-primary text-on-primary font-semibold disabled:opacity-50">{busy?'Saving…':manual?'Save for manual selection':'Request title'}</button>
+      <button disabled={!choices||busy||(series&&!seasons)||(limited&&!picked.length)||(individual&&(!listing||!selection.length))} className="w-full rounded-xl p-3 bg-primary text-on-primary font-semibold disabled:opacity-50">{busy?'Saving…':manual?'Save for manual selection':individual?'Request '+selection.length+' episode'+(selection.length===1?'':'s'):'Request title'}</button>
     </form>
   </dialog>
 }

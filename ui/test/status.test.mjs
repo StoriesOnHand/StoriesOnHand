@@ -30,3 +30,9 @@ test('distinguishes request availability from library playback',async()=>{
   assert.equal(cardLabel.available,'In Library');
   assert.equal(cardLabel.requested,'Requested');
 });
+
+test('library labels reconcile movies and incomplete series', async () => {
+  const { libraryLabel, libraryState } = await import('../src/status.ts');
+  assert.equal(libraryState({ catalogId: 3, kind: 'movie', inLibrary: true, availability: 'partial' }), 'available');
+  assert.equal(libraryLabel({ catalogId: 101, kind: 'tv', inLibrary: true, availability: 'available', unitsHave: 3, unitsTotal: 30 }), 'Partially available');
+});

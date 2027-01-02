@@ -3,6 +3,8 @@ import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
 import {ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
+import './components/Redesign.css';
+import {Dashboard} from './components/Dashboard';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
@@ -17,18 +19,32 @@ import {MissingRequests} from './missingRequests';
 import { ToastContainer } from './components/Toast';
 
 
-const SettingsView = React.lazy(() => import('./components/SettingsView').then(m => ({default: m.SettingsView})));
+// Start the route module and its data together. Only cache code, never household data.
+function page<Props extends object>(load:()=>Promise<React.ComponentType<Props>>){
+  let component:React.ComponentType<Props>|undefined;
+  let pending:Promise<void>|undefined;
+  const preload=()=>pending??=load().then(value=>{component=value}).catch(error=>{pending=undefined;throw error});
+  function Page(props:Props){
+    const Component=component;
+    if(!Component)throw preload();
+    return <Component {...props}/>;
+  }
+  return Object.assign(Page,{preload});
+}
+const SettingsView = page(() => import('./components/SettingsView').then(m => m.SettingsView));
 const Removal = React.lazy(() => import('./components/Setup').then(m => ({default: m.Removal})));
 const Setup = React.lazy(() => import('./components/Setup').then(m => ({default: m.Setup})));
 const LocalSubtitles = React.lazy(() => import('./components/LocalSubtitles').then(m => ({default: m.LocalSubtitles})));
 const EpisodeOrder = React.lazy(() => import('./components/EpisodeOrder').then(m => ({default: m.EpisodeOrder})));
-const MediaDetailView = React.lazy(() => import('./components/MediaDetailView').then(m => ({default: m.MediaDetailView})));
-const WantedView = React.lazy(() => import('./components/WantedView').then(m => ({default: m.WantedView})));
-const IssuesView = React.lazy(() => import('./components/IssuesView').then(m => ({default: m.IssuesView})));
-const RequestsView = React.lazy(() => import('./components/RequestsView').then(m => ({default: m.RequestsView})));
-const ReleasesView = React.lazy(() => import('./components/ReleasesView').then(m => ({default: m.ReleasesView})));
-const CalendarView = React.lazy(() => import('./components/CalendarView').then(m => ({default: m.CalendarView})));
-const LibraryView = React.lazy(() => import('./components/LibraryView').then(m => ({default: m.LibraryView})));
+const MediaDetailView = page(() => import('./components/MediaDetailView').then(m => m.MediaDetailView));
+const WantedView = page(() => import('./components/WantedView').then(m => m.WantedView));
+const IssuesView = page(() => import('./components/IssuesView').then(m => m.IssuesView));
+const RequestsView = page(() => import('./components/RequestsView').then(m => m.RequestsView));
+const ReleasesView = page(() => import('./components/ReleasesView').then(m => m.ReleasesView));
+const CalendarView = page(() => import('./components/CalendarView').then(m => m.CalendarView));
+const LibraryView = page(() => import('./components/LibraryView').then(m => m.LibraryView));
+
+const screens:Record<string,{preload:()=>Promise<void>}|undefined>={requests:RequestsView,library:LibraryView,watchlist:LibraryView,calendar:CalendarView,settings:SettingsView,wanted:WantedView,issues:IssuesView,detail:MediaDetailView,releases:ReleasesView};
 
 class ViewLoader extends React.Component<React.PropsWithChildren, {failed:boolean}> {
   state = {failed:false};
@@ -55,9 +71,9 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     async function start() {
-      const active = await api('session',controller.signal);
+      const active = await api('session?include=preferences',controller.signal);
       if (!active.user) { location.replace('/login'); return; }
-      const prefs = await api('preferences',controller.signal);
+      const prefs = active.preferences ?? await api('preferences',controller.signal);
       if (!controller.signal.aborted) { setSimple(active.user.admin===true && sessionStorage.getItem('simple-view')===String(active.user.id)); setSession(active); setPreferences(prefs); }
     }
     start().catch(e=>{if (!controller.signal.aborted) setError(message(e));});
@@ -80,7 +96,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const user = session.user;
   const [requestedRoute,setRoute] = useState(currentRoute);
   const route:Route = React.useMemo(():Route=>user.admin ? requestedRoute :
-    ['wanted','releases'].includes(requestedRoute.view) ? {...requestedRoute,view:'discover',tab:'general'} :
+    ['dashboard','wanted','releases'].includes(requestedRoute.view) ? {...requestedRoute,view:'discover',tab:'general'} :
     {...requestedRoute,tab:requestedRoute.tab==='updates'?'updates':'general'},[user.admin,requestedRoute]);
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = route.tab;
@@ -95,6 +111,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const [loading,setLoading] = useState(true);
   const [failure,setFailure] = useState('');
   const [commandOpen, setCommandOpen] = useState(false);
+  const [demoRemoved,setDemoRemoved]=useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [matchedQuery,doneSearching]=useState('');
   const [matches,setMatches] = useState<Row[]>();
@@ -170,9 +187,9 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},busy||route.requestStatus==='searching'?8000:30000);
     return ()=>window.clearTimeout(timer);
   },[activeView,loading,baseData,refresh,route.requestStatus]);
-  const toast = useCallback((message:string,tone:ToastMessage['tone']='success')=>{
+  const toast = useCallback((message:string,tone:ToastMessage['tone']='success',undo?:()=>void)=>{
     const id = ++sequence.current;
-    setToasts(prev=>[...prev.slice(-2),{id,message,tone}]);
+    setToasts(prev=>[...prev.slice(-2),{id,message,tone,undo}]);
     setTimeout(()=>setToasts(prev=>prev.filter(t=>t.id!==id)),5000);
   },[]);
   // Global Cmd+K / Ctrl+K shortcut for Command Palette
@@ -207,7 +224,10 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     const last=libraryPage.current;
     const resume=last&&last.session===session&&last.route===route&&last.revision===revision&&last.depth+1===depth?last.continuation:undefined;
     libraryPage.current=null;
-    loadView(session,route,depth,controller.signal,selectedJob,resume).then(data=>{
+    Promise.all([
+      loadView(session,route,depth,controller.signal,selectedJob,resume),
+      screens[activeView]?.preload()
+    ]).then(([data])=>{
       if (!controller.signal.aborted){
         if(data.continuation)libraryPage.current={session,route,revision,depth,continuation:data.continuation};
         setSnapshot({key,data});
@@ -215,7 +235,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     }).catch(e=>{if (!controller.signal.aborted) setFailure(message(e));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
-  },[session,route,depth,revision,key,selectedJob]);
+  },[session,route,depth,revision,key,selectedJob,activeView]);
 
   useEffect(()=>{
     if(activeView!=='discover'||!data||term)return;
@@ -260,13 +280,13 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   },[toast]);
 
   const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
-  async function change(path:string,body:Row,success:string,method:'POST'|'DELETE'='POST') {
+  async function change(path:string,body:Row,success:string,method:'POST'|'DELETE'='POST',undo?:()=>void) {
     const id = `${method}:${path}:${JSON.stringify(body)}`;
     if (pending.current.has(id)) return false;
     pending.current.add(id);
     try {
       const result = await api(path,undefined,{csrf:session.csrf,body,method});
-      toast(text(result.message) || success);return true;
+      toast(text(result.message) || success,"success",undo);return true;
     } catch(e) {toast(message(e),'warning');return false;}
     finally {pending.current.delete(id);refresh();}
   }
@@ -285,7 +305,8 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   };
   const handleToggleWatchlist = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
-    if (item) void change(`catalog/${id}/watchlist`,{enabled:!item.watchlisted},'Watchlist updated.');
+    if (item) void change(`catalog/${id}/watchlist`,{enabled:!item.watchlisted},item.watchlisted?'Removed from watchlist':'Added to watchlist','POST',
+      ()=>void change(`catalog/${id}/watchlist`,{enabled:item.watchlisted},'Watchlist restored.'));
   };
   const handleRequestMedia = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
@@ -387,11 +408,13 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
-        {session.demo && <aside className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-4 text-xs text-on-surface-variant">
+        {session.demo && <aside className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 text-xs text-on-surface-variant">
           <strong className="text-primary">Demo · {interfaceMode==='pro'?'Pro':'Simple'}</strong>
-          <span>Use fictional data only. Try Ctrl+K or ⌘K to search.</span>
+          <span className="hidden sm:inline">Use fictional data only. Try Ctrl+K or ⌘K to search.</span>
           <button className="ml-auto underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
         </aside>}
+        {user.admin&&activeView==='settings'&&<button className="text-primary mb-3 lg:hidden" onClick={()=>handleNavigate('dashboard')}>Open dashboard →</button>}
+        {user.admin&&activeView==='dashboard'&&<Dashboard requests={state.requests} approve={handleApproveRequest} decline={handleDeclineRequest} stale={!!failure||loading} demo={!!session.demo}/>}
         {activeView==='discover'&&!term&&!session.demo&&preferences.videoShelves==null&&<WelcomeCategories save={save} busy={saving}/>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}
@@ -503,8 +526,19 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         )}
         {activeView === 'wanted' && allowed(user,'requests.view') && (
           <WantedView
-            wanted={state.wanted}
+            wanted={session.demo?state.wanted.filter(item=>demoRemoved.includes(item.tab+':'+item.id)===!!route.removed):state.wanted}
             canSearch={allowed(user,'requests.manage')}
+            key={key}
+            removed={!!route.removed}
+            onShowRemoved={()=>navigate({...route,removed:!route.removed})}
+            onRemoval={async(jobIds,tab)=>{
+              if(session.demo){
+                const ids=jobIds.map(id=>tab+':'+id);
+                setDemoRemoved(old=>route.removed?old.filter(id=>!ids.includes(id)):[...old,...ids]);
+                return true;
+              }
+              return change('wanted/removal',{jobIds:jobIds.map(Number),tab,removed:!route.removed},
+              route.removed?'Restored to Wanted.':'Removed from Wanted.')}}
             onSearchItems={handleSearchWanted}
             onImportFile={user.admin ? item=>setSource(item) : undefined}
             onSelectMedia={handleSelectMedia}

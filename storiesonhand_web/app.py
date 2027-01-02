@@ -333,17 +333,36 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             return bool(active & states[status])
         return [row for row in rows if matches(row['id'])]
 
+    def delivery_labels():
+        # Reuse naming settings for this response only. File checks still run per item.
+        if 'delivery_labels' not in g:
+            g.delivery_labels = LibraryDelivery(config)
+        return g.delivery_labels
+
     def page_requests(rows,principal,kind,owner_filter=None):
         if 'page' not in request.args:return rows,{},None
         page=int(request.args.get('page',1));size=int(request.args.get('per_page',40))
         if not 1<=page<=10000 or not 1<=size<=100:raise ValueError('Choose a valid request page.')
+        status = request.args.get('status', 'all')
+        if rows and status=='pending':
+            pending={r[0] for r in db().execute("SELECT request_id FROM request_approval WHERE state='pending'")}
+            rows=[r for r in rows if r['id'] in pending]
+        elif status in ('downloading','importing'):
+            # Narrow before decoding catalog JSON. Include indirect episode subscribers
+            # for season packs, then apply the normal policy and selected-job checks.
+            candidates={r[0] for r in db().execute('''
+                SELECT s.request_id FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
+                WHERE j.detached=0 AND j.state=?1
+                UNION SELECT r.id FROM acquisition_job j JOIN request r ON r.catalog_id=j.catalog_id
+                WHERE j.detached=0 AND j.state=?1 AND j.unit_key LIKE 'season-pack:%'
+            ''',(status,))}
+            rows=[r for r in rows if r['id'] in candidates]
         metadata={}
         for start in range(0,len(rows),900):
             ids=[row['id'] for row in rows[start:start+900]]
             for row in db().execute('SELECT r.id,c.metadata FROM request r JOIN catalog c ON c.id=r.catalog_id WHERE r.id IN ('+','.join('?' for _ in ids)+')',ids):metadata[row['id']]=json.loads(row['metadata'])
         allowed_refs={item['ref'] for item in filter_content(list(metadata.values()))}
         rows=[row for row in rows if row['id'] in metadata and metadata[row['id']]['ref'] in allowed_refs]
-        status = request.args.get('status', 'all')
         if status != 'all':
             rows = filter_request_status(rows, metadata, status)
         by_id={row['id']:row for row in rows};grouped=set();units=[]
@@ -683,6 +702,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/blocklist')
     @app.get('/settings/instance')
     @app.get('/calendar')
+    @app.get('/dashboard')
     @app.get('/wanted')
     @app.get('/releases')
     @app.get('/backups')
@@ -711,7 +731,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             response.headers['Cache-Control']='private, no-store'
             return response
         if request.path.rstrip('/') in ('', '/login', '/search', '/discover', '/library', '/watchlist', '/requests',
-                                        '/calendar', '/wanted', '/releases', '/issues', '/settings') and load_user():
+                                        '/calendar', '/dashboard', '/wanted', '/releases', '/issues', '/settings') and load_user():
             try:
                 response = app.send_static_file('hub/index.html')
             except NotFound:
@@ -767,7 +787,9 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         user=load_user()
         if 'csrf' not in session:
             session['csrf'] = secrets.token_urlsafe(24)
-        return jsonify(user={'id':user['id'],'name':user['display_name'],'username':user['username'],'admin':bool(user['is_admin']),
+        # Combine initial reads only for a signed-in browser booting the hub.
+        extra={'preferences':preference_payload()} if user and request.args.get('include')=='preferences' else {}
+        return jsonify(**extra,user={'id':user['id'],'name':user['display_name'],'username':user['username'],'admin':bool(user['is_admin']),
                             'canRequest':bool(user['can_request']), 'capabilities':capabilities(db(),account())}
                        if user else None, providers=media.enabled(),csrf=session['csrf'],testing=False,downloadsEnabled=downloads_enabled(),
                        setupRequired=bool(user and user['is_admin'] and onboarding_required(db(),config)),sharedLibrary=config.get('engine',{}).get('import_mode')=='shared-library',readingLibraries=public_readers(config) if user else [],nativeReadingSources=config.get('native_reading_sources',[]) if user else [],contentPolicy=g.content_policies.get(user['id']) if user else None,visibleMediaKinds=MediaTypes(db()).get() if user else None,instance=instance_settings.public())
@@ -1730,9 +1752,15 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             owner_filter=int(owner_filter)
         if (request.args.get('scope')=='all' or owner_filter) and privilege(db(),principal,'requests.view'):
             if kind and kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+            # Approval badges need no full household scan. Only append a fixed SQL
+            # clause, and keep the same per-account visibility checks in page_requests.
+            approval_clause = (
+                "r.id IN (SELECT request_id FROM request_approval WHERE state='pending') AND "
+                if 'page' in request.args and request.args.get('status')=='pending' else ''
+            )
             rows=[dict(row) for row in db().execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,r.edition,c.kind,c.title,c.provider,c.provider_id,
                 u.display_name AS owner FROM request r JOIN catalog c ON c.id=r.catalog_id LEFT JOIN gather_user u ON u.id=r.owner_id
-                WHERE (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
+                WHERE '''+approval_clause+'''(? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
         else:rows = g.library.requests(account(), kind=kind)
         if owner_filter:rows=[row for row in rows if row['owner_id']==owner_filter]
         query = request.args.get('q', '').strip()
@@ -1753,7 +1781,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             item = json.loads(metadata[0])
             if not filter_content([item]):continue
             lazy_artwork=item.get('provider')=='suwayomi' or item.get('kind') in ('book','audiobook') and not item.get('cover')
-            row.update(cover=f'/api/catalog/{metadata[1]}/cover' if lazy_artwork else item.get('cover'), destination=LibraryDelivery(config).request_library(db(),row['id'],item),authors=item.get('authors', []),**request_summary(row['id'],item))
+            row.update(cover=f'/api/catalog/{metadata[1]}/cover' if lazy_artwork else item.get('cover'), destination=delivery_labels().request_library(db(),row['id'],item),authors=item.get('authors', []),**request_summary(row['id'],item))
             if row.get('edition','any')!='any':
                 from storiesonhand_core.video_editions import EDITIONS
                 row['editionName']=EDITIONS.get(row['edition'])
@@ -1834,7 +1862,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             if not own and 'downloading' in states:
                 summary['transfers']=job_service().transfers(catalog_id=row['id'])
             actual_request=own['id'] if own else db().execute('SELECT id FROM request WHERE catalog_id=? ORDER BY id DESC LIMIT 1',(row['id'],)).fetchone()[0]
-            items.append({'id':own['id'] if own else None,'catalogId':row['id'],'kind':item['kind'],'title':item['title'],'destination':LibraryDelivery(config).request_library(db(),actual_request,item),
+            items.append({'id':own['id'] if own else None,'catalogId':row['id'],'kind':item['kind'],'title':item['title'],'destination':delivery_labels().request_library(db(),actual_request,item),
                           'cover':displayed.get('cover'),'created_at':row['created_at'],'canManage':bool(own),'requestedGlobally':True,**(request_dates(own['id'],row['created_at']) if own else {}),**summary})
         return jsonify(items=items,collections=[],downloadsEnabled=downloads_enabled(),**page_info)
 
@@ -2780,10 +2808,13 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/api/preferences')
     @authenticated
     def get_preferences():
+        return jsonify(preference_payload())
+
+    def preference_payload():
         preferences=LanguagePreferences(db());identity=account().id
         settings = preferences.settings(identity)
         settings.setdefault('interfaceMode', 'pro')
-        return jsonify(**settings,requestLanguage=preferences.policy(identity),languages=LANGUAGES)
+        return dict(**settings,requestLanguage=preferences.policy(identity),languages=LANGUAGES)
 
     @app.get('/api/media-types')
     @authenticated

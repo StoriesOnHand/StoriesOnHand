@@ -3,7 +3,7 @@ from pathlib import Path
 import tarfile
 
 ROOT=Path(__file__).resolve().parents[1]
-FILES=('assets/release_notes.json','Dockerfile','compose.yaml','compose.starter.yaml','compose.build.yaml','compose.public.example.yaml','compose.libraries.example.yaml','.env.example','.dockerignore',
+FILES=('assets/release_notes.json','Dockerfile','compose.yaml','compose.hardened.yaml','compose.build.yaml','compose.public.example.yaml','compose.libraries.example.yaml','.env.example','.dockerignore',
        'requirements.txt','requirements-server.txt','README.md','LICENSE','NOTICE.md','THIRD_PARTY_NOTICES.md','DISCLAIMER.md','AI_DISCLOSURE.md',
        'SECURITY.md','CONTRIBUTING.md','PUBLIC_RELEASE.md','REPLACEMENT_REVIEW.md','DEVELOPMENT_STATUS.md','source-provenance.json')
 DIRS=('storiesonhand_core','storiesonhand_web','scripts','tests','docs','licenses','ui')

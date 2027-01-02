@@ -223,6 +223,7 @@ class ReleaseFeed:
                 if time.monotonic()>deadline:break
                 if job['state']=='available':self.upgrade_cursor=job['id']
                 else:self.cursor=job['id']
+                if video_guard.removed(db,job):continue
                 unit=json.loads(job['unit'])
                 if unit.get('manual') or unit.get('_pickedManually') or unit.get('chapterId'):continue
                 try:item=self.engine.item(db,job)

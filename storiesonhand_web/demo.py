@@ -81,7 +81,7 @@ def create_demo():
     @app.get('/api/session')
     def session():
         return jsonify(user={'id':1,'name':'Demo Visitor','username':'demo','admin':True,'canRequest':True},visibleMediaKinds=list(VIDEO),
-          demo=True,csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
+          demo=True,preferences=preferences().get_json(),csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
           contentPolicy={'visibleKinds':list(KINDS),'allowedKinds':list(KINDS),'matureSources':False})
 
     @app.get('/api/media-types')
@@ -349,6 +349,7 @@ def create_demo():
     @app.get('/api/wanted/missing')
     @app.get('/api/wanted/cutoff')
     def wanted():
+        if request.args.get('removed')=='1':return jsonify(items=[],total=0,page=1,hasMore=False)
         cutoff=request.path.endswith('/cutoff');rows=[]
         for index,kind in enumerate(VIDEO):
             if cutoff and kind=='anime':continue

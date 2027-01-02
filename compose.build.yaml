@@ -5,7 +5,3 @@ services:
     image: storiesonhand:local
     build: .
     pull_policy: never
-  setup:
-    image: storiesonhand:local
-    build: .
-    pull_policy: never

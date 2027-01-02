@@ -193,7 +193,15 @@ Force download skips the retry cooldown once. Release dates, permissions and dup
 
 ## Request status and troubleshooting
 
-Find the last step the request reached before changing anything.
+Read the five markers on a request from left to right. A check means the step finished. The outlined marker shows the current step.
+
+- **Requested** (Sent on a narrow screen) means Stories on Hand has the request. Use **Waiting** to find requests that need approval.
+- **Approved** means the request can move forward when a release meets your rules. Check the status message for any delay.
+- **Downloading** (Download) shows the transfer stage. Look below the markers for each file’s progress and the download client’s ETA when available.
+- **Importing** (Import) means the app is adding files to your library.
+- **Available** (Ready) means the title is in your library. For **Partially available** shows, use **Show episodes** to see which episodes are missing.
+
+Use **Needs attention** to find problems. If an error code appears, choose **Copy** and include the code when asking for help. Check the status message before retrying.
 
 - **Missing from Requests** — Clear the search and media filters. Check the requesting account and whether the title is already in Library.
 - **Waiting for release** — Check the home release or episode date in the [calendar](#release-calendar).
@@ -239,7 +247,7 @@ Use **Refresh** to check progress. This view cannot start a search or retry a do
 
 ## Find a setting
 
-Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. Choose a section next to or above the search field. Under **General**, expand **Discover categories** to search across groups and select shortcuts. Open **Discovery preferences** to adjust recommendations and region. In **System**, expand a group to see its tools. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
+Open **Help** in Settings or **Sign-in help** on the login page to reach this guide. Use **Find a setting** to jump to a task. On desktop, choose a section from the list on the left. On a phone, tap a section in the grouped list to open it. Under **General**, expand **Discover categories** to search across groups and select shortcuts. Open **Discovery preferences** to adjust recommendations and region. In **System**, expand a group to see its tools. Administrators can switch between **Pro** and **Simple** at the top. Simple shows General and What’s New. Return to Pro for server controls.
 
 Open **Settings → System** and choose a task. Use the task selector to switch or **System overview** to return.
 
@@ -269,15 +277,31 @@ Regional drama categories cover China, Japan, South Korea, India, Taiwan and Tha
 
 An offline upgrade leaves downloads and release feeds paused in the prepared copy. Verify the request list, folders and clients before enabling them. If the old database had no automatic download cutoff, earlier requests remain on hold.
 
-For a new installation, download the starter Compose file from the project homepage. Save it as `compose.yaml` in its own directory. Add the media mounts you need, then run the following in that directory.
+For a new installation, download the starter Compose file from the project homepage. Save it as `compose.yaml` in its own directory. Use an empty directory on Linux. The first command prepares private folders for the container user (1000). On Docker Desktop, create empty data and testing folders with write access instead. Back up both folders together. The testing folder holds managed imports until you connect a library.
 
 ```sh
+sudo install -d -m 700 -o 1000 -g 1000 data testing
 docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt
 ```
+
+Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run `docker compose pull` and `docker compose up -d storiesonhand` in the original directory.
+
+For a trusted LAN, remove `127.0.0.1:` from the port mapping, restrict access with your firewall and use HTTPS for remote sign-in.
 
 Open `http://127.0.0.1:18187` on the Docker host. The starter binds to that host. For phone access, use your household’s configured HTTPS address. Keep private configuration, data and testing storage separate from media.
 
 Already using Stories on Hand? Follow [version and updates](#version-and-updates) instead.
+
+### Removing items from Wanted
+
+Select one or more rows under Missing or Cutoff, then use **Remove selected** at the top. Future searches stop for these items until restored. Files, requests and active transfers are unchanged. Open **Removed**, select the same tab and choose **Restore selected** to bring items back. Requires permission to manage requests.
+
+### Finding your way around
+
+In Discover, **Continue your requests** shows recent active titles. Open Requests to check the current stage, download progress and any available error code. For a series, choose the whole show, selected seasons or individual episodes from one page. Use Watchlist to save a title without requesting it. Undo is available briefly after a change.
+
+In Pro, open **Dashboard** for approvals, recent requests, configured services and free space on the app data drive. On phones, open Settings and choose **Open dashboard**. A configured connection still needs a successful connection test.
 
 ## Guided first launch
 
@@ -425,6 +449,8 @@ Open **Settings → General → Notifications** to review the last 90 days of up
 Open **Reported Issues → Discussion** to read replies. Reporters and authorized helpers can send replies. Demo replies last for this visit only.
 
 In **Settings → Household**, select an active member and open **Help with requests and issues**. Enable viewing for the queue or issues first, then select any additional actions. Choose **Save permissions** and review the member and changes before confirming. Removing viewing also removes the related actions. These permissions do not give access to administrator settings.
+
+Administrators can select **Simple** at the top to see the member layout and **Pro** to return to administration. This keeps you signed in to your own account.
 
 Use **Household** to manage members. Give each person a separate account. **Simple** keeps ordinary tasks easy to find. **Pro** exposes additional controls for administrators. Administrators can use the top bar switch to see the Simple layout while helping a member. Switch back to Pro in the same place. This choice lasts for the tab. You keep your own account, library access and requests. Any actions you take are real.
 

@@ -83,12 +83,12 @@ export function SeasonBrowser({id,onToggle,refreshKey}:Props){
       </fieldset>)}
     {status && <p role="status" className="text-sm text-on-surface-variant">{status}
       {!status.includes('…') && <button type="button" className="ml-3 text-primary" onClick={()=>retry(n=>n+1)}>Retry</button>}</p>}
-    {seasons.map(s=><SeasonPanel key={id+':'+s.number} id={id} season={s} onToggle={onToggle}/>)}
+    {seasons.map((s,index)=><SeasonPanel defaultOpen={!!onToggle&&index===0&&Number(s.total)<=50} key={id+':'+s.number} id={id} season={s} onToggle={onToggle}/>)}
   </section>;
 }
 
-function SeasonPanel({id,season:s,onToggle}:Props & {season:Season}){
-  const [open,setOpen]=useState(false);
+function SeasonPanel({id,season:s,onToggle,defaultOpen}:Props & {season:Season;defaultOpen:boolean}){
+  const [open,setOpen]=useState(defaultOpen);
   const [entries,setEntries]=useState<Episode[]>([]);
   const [status,setStatus]=useState('');
   const [reload,retry]=useState(0);
@@ -139,6 +139,7 @@ function SeasonPanel({id,season:s,onToggle}:Props & {season:Season}){
       className="w-full py-4 flex items-center gap-3 text-left hover:text-primary">
       <ChevronDown size={17} className={open?'rotate-180':''}/>
       <span className="font-medium">{label}</span>
+      {!!total&&<progress max={total} value={count} aria-label={label+" in library"}/>}
       <span className={`ml-auto text-xs font-mono ${total===count?'text-success':'text-on-surface-variant'}`}>
         {count}{total?` / ${total}`:''} in library
       </span>

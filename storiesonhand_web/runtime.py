@@ -7,9 +7,9 @@ from .state_bridge import DB, mode, preflight, require, routing
 
 
 def create_app():
-    default_video = 'STORIESONHAND_VIDEO_ONLY' not in os.environ
     os.environ.setdefault('STORIESONHAND_VIDEO_ONLY', '1')
-    if default_video and mode() == 'native':
+    # Native preflight must also run with the image default set explicitly.
+    if os.environ['STORIESONHAND_VIDEO_ONLY'] == '1' and mode() == 'native':
         root = Path(os.getenv('STORIESONHAND_DATA_DIR', '/data'))
         settings = Path(os.getenv('STORIESONHAND_CONFIG', '/config/settings.json'))
         routing(settings, root)

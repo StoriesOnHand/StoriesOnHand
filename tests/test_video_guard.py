@@ -10,7 +10,7 @@ class VideoGuard(unittest.TestCase):
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
         self.db.execute('CREATE TABLE engine_setting(key TEXT PRIMARY KEY,value TEXT)')
-        self.job = dict(catalog_id=4, unit_key='title', unit='{}')
+        self.job = dict(id=1,catalog_id=4, unit_key='title', unit='{}')
         self.movie = dict(kind='movie',regionalReleaseDates={'US':{'cinema':'2000-01-01'}})
 
     @patch.object(guard,'today',return_value=date(2026,1,2))

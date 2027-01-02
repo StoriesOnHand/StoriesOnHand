@@ -1,8 +1,7 @@
 import { matchesTitle } from '../titleSearch';
-import { cardLabel } from '../status';
+import { libraryLabel } from '../status';
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Play,
   Bookmark,
   Download,
   Sparkles,
@@ -208,7 +207,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       {/* Full-Width Rotating Cinematic Hero Carousel */}
       {spotlight && (
         <section
-          className="spotlight-panel group/hero relative rounded-3xl overflow-hidden glass-hero bg-[#090D11] min-h-[380px] sm:min-h-[430px] lg:min-h-[470px] flex items-end"
+          className="spotlight-panel group/hero relative rounded-[22px] overflow-hidden glass-hero bg-[#060D24] min-h-[240px] sm:min-h-[300px] lg:min-h-[340px] flex items-end"
           onMouseEnter={() => setHeroPaused(true)}
           onMouseLeave={() => setHeroPaused(false)}
           onFocus={() => setHeroPaused(true)}
@@ -247,8 +246,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           })}
 
           {/* Multi-layer scrim for crisp text legibility across any artwork */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#080C10]/95 via-[#080C10]/72 to-[#080C10]/18 pointer-events-none" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#080C10]/95 via-[#080C10]/30 to-[#080C10]/20 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#060D24]/95 via-[#060D24]/72 to-[#060D24]/12 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#060D24]/92 via-[#060D24]/28 to-[#12225A]/25 pointer-events-none" />
 
           {/* Hovering Left / Right Carousel Arrows */}
           {slides.length > 1 && (
@@ -287,8 +286,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   <Star className="w-3 h-3 fill-tertiary text-tertiary" />
                   {spotlight.score.toFixed(1)}
                 </span>)}
-                {spotlight.cardState !== 'unknown' && (<span className="px-2.5 py-1 rounded-lg bg-success/15 border border-success/35 text-success font-mono backdrop-blur-md">
-                  {spotlight.cardState === 'requestable' && !spotlight.canRequest ? 'Not in Library' : cardLabel[spotlight.cardState]}
+                  {spotlight.cardState !== 'unknown' && (<span className="status-badge green">
+                  {libraryLabel(spotlight)}
                 </span>)}
               </div>
 
@@ -337,39 +336,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
                 <div className="spotlight-actions flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onSelectMedia(spotlight.id)}
-                    className="px-5 py-2.5 rounded-xl bg-primary text-[#07131C] font-semibold text-sm inline-flex items-center gap-2 hover:brightness-110 hover:-translate-y-0.5 transition-all shadow-[0_0_26px_rgba(137,206,255,0.3)]"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    Open Details
+                  {spotlight.canRequest ? (
+                    <button type="button" onClick={() => onRequestMedia(spotlight.id)} className="btn-primary !h-10">
+                      Request
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => onSelectMedia(spotlight.id)} className="btn-secondary !h-10">
+                    Details
                   </button>
                   <button
                     type="button"
                     aria-pressed={spotlight.watchlisted}
                     aria-label={spotlight.watchlisted?'Remove from Watchlist':'Add to Watchlist'}
                     onClick={() => onToggleWatchlist(spotlight.id)}
-                    className={`px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center gap-2 backdrop-blur-md transition-all ${
+                    className={`w-10 h-10 rounded-xl border grid place-items-center ${
                       spotlight.watchlisted
                         ? 'bg-primary/20 border-primary/45 text-primary'
                         : 'bg-black/40 border-white/15 text-on-surface hover:border-primary/45'
                     }`}
                   >
-                    <Bookmark
-                      className={`w-4 h-4 ${spotlight.watchlisted ? 'fill-primary' : ''}`}
-                    />
-                    <span className="hidden sm:inline">{spotlight.watchlisted ? 'In Watchlist' : 'Watchlist'}</span>
+                    <Bookmark className={`w-4 h-4 ${spotlight.watchlisted ? 'fill-primary' : ''}`} />
                   </button>
-                  {spotlight.canRequest ? (
-                    <button
-                      type="button"
-                      onClick={() => onRequestMedia(spotlight.id)}
-                      className="px-4 py-2.5 rounded-xl bg-tertiary/20 border border-tertiary/40 text-sm font-medium text-tertiary hover:bg-tertiary hover:text-[#181007] transition-colors backdrop-blur-md"
-                    >
-                      Request Title
-                    </button>
-                  ) : null}
                 </div>
               </div>
             </div>
@@ -402,6 +389,34 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </span>
               </div>
             )}
+          </div>
+        </section>
+      )}
+
+      {requests.filter(r => r.status !== 'ready' && r.status !== 'declined').length > 0 && (
+        <section aria-label="Continue your requests" className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[20px] font-semibold tracking-tight">Continue your requests <span className="text-sm font-medium text-on-surface-variant">{requests.filter(r => r.status !== 'ready' && r.status !== 'declined').length} active</span></h2>
+            <button type="button" onClick={() => onNavigate('requests')} className="text-sm font-medium text-[var(--blue-300)]">All requests</button>
+          </div>
+          <div className="continue-grid">
+            {requests.filter(r => r.status !== 'ready' && r.status !== 'declined').slice(0, 3).map(req => (
+              <button key={req.id} type="button" onClick={() => onNavigate('requests')} className="continue-card glass-panel text-left">
+                <span className="w-10 h-[58px] rounded-lg overflow-hidden shrink-0 border border-white/10">
+                  <MediaPoster src={req.posterUrl} alt="" className="w-full h-full object-cover" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <b className="block truncate">{req.title}</b>
+                  <span className="block text-xs text-on-surface-variant mt-0.5">{KIND_SINGULAR[req.kind]} · {req.status === 'downloading' ? 'Downloading' : req.status === 'pending' ? 'Waiting for approval' : req.status === 'waiting' ? 'Approved' : 'In progress'}</span>
+                  {req.transfers[0]?.progress != null && (
+                    <span className="mt-2 flex items-center gap-2">
+                      <span className="bar flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden"><i className="block h-full bg-primary" style={{width: req.transfers[0].progress + '%'}} /></span>
+                      <span className="text-xs tabular-nums">{req.transfers[0].progress}%</span>
+                    </span>
+                  )}
+                </span>
+              </button>
+            ))}
           </div>
         </section>
       )}
@@ -787,8 +802,7 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
       ? Math.round(((item.unitsHave ?? 0) / item.unitsTotal) * 100)
       : null;
 
-  const status = item.cardState === 'requestable' && !item.canRequest
-    ? 'Not in Library' : cardLabel[item.cardState];
+  const status = libraryLabel(item);
   const watchAction = item.watchlisted ? 'Remove from Watchlist' : 'Add to Watchlist';
   const meta = [KIND_SINGULAR[item.kind], item.year, item.qualityLabel, item.fileSize].filter(Boolean).join(' · ');
 

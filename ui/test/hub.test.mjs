@@ -75,6 +75,9 @@ test('personal requests do not prefetch restricted household queues', async t =>
   for (const viewQueue of [false,true]) {
     calls.length = 0;
     await loadView({user:{capabilities:{'requests.view':viewQueue}}}, {view:'requests'}, 1, new AbortController().signal);
+    assert.equal(calls.filter(path => path.startsWith('/api/wanted/')).length, 0);
+    calls.length = 0;
+    await loadView({user:{capabilities:{'requests.view':viewQueue}}}, {view:'wanted'}, 1, new AbortController().signal);
     assert.equal(calls.filter(path => path.startsWith('/api/wanted/')).length, viewQueue ? 2 : 0);
   }
 });
@@ -225,4 +228,18 @@ test('partial series keep active searches and separate download measurements', (
   assert.deepEqual(result.transfers.map(t=>t.progress),[34,80,undefined]);
   for(const state of ['waiting','queued','monitoring','saved','retrying'])
     assert.equal(requestItem({kind:'movie',state},true).searchingCount,0);
+});
+
+test('admin navigation uses only pending approvals outside request-driven screens', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path);
+    return Response.json({items:[]});
+  });
+  for (const view of ['library','watchlist','wanted','settings','calendar','issues','dashboard','requests']) {
+    calls.length = 0;
+    await loadView({user:{admin:true}}, {view}, 1, new AbortController().signal);
+    const path = calls.find(p => p.startsWith('/api/requests?'));
+    assert.equal(path.includes('status=pending'), !['dashboard','requests'].includes(view));
+  }
 });

@@ -5,7 +5,7 @@ import {validId,type Row} from '../hub';
 
 const labels:Record<string,string>={ready:'Ready',approval:'Approval',request:'Request',problem:'Needs attention',issue:'Issue'};
 export function Inbox({csrf,admin}:{csrf:string;admin:boolean}){
- const [open,toggle]=useState(()=>new URLSearchParams(location.search).get('inbox')==='1');
+ const [open,toggle]=useState(true);
  const [page,go]=useState(1),[revision,retry]=useState(0),[busy,wait]=useState(false);
  const [data,set]=useState<Row>(),[error,fail]=useState('');
  useEffect(()=>{
@@ -59,7 +59,7 @@ export function Inbox({csrf,admin}:{csrf:string;admin:boolean}){
 function Delivery({csrf,admin}:{csrf:string;admin:boolean}){
  const [data,set]=useState<Row>(),[draft,edit]=useState<Row>(),[code,setCode]=useState('');
  const [busy,wait]=useState(false),[message,say]=useState('');
- const [visible,show]=useState(false);
+ const [visible,show]=useState(true);
  useEffect(()=>{
   if(!visible)return;
   const ctrl=new AbortController();
@@ -90,7 +90,7 @@ function Delivery({csrf,admin}:{csrf:string;admin:boolean}){
  const actionStyle="rounded-xl px-4 py-3 glass-well text-primary disabled:opacity-50";
  const email=draft?.kind==='email';
  const canEnable=!email||(data?.emailAvailable&&draft?.verified&&draft.original===draft.fields.address);
- return <details onToggle={e=>{show(e.currentTarget.open);if(!e.currentTarget.open){choose();say('');set(undefined)}}}>
+ return <details open onToggle={e=>{show(e.currentTarget.open);if(!e.currentTarget.open){choose();say('');set(undefined)}}}>
   <summary className="cursor-pointer py-3 font-semibold">Personal delivery</summary>
   {message&&<p role="status" className="py-2">{message}</p>}
   {data&&<fieldset disabled={busy} className="space-y-3 min-w-0">

@@ -55,8 +55,48 @@ class Wanted:
     def __init__(self, engine):
         self.engine = engine
 
-    def missing(self, db, principal, page=1, size=50, kind=None):
+    def set_removed(self, db, principal, ids, tab, removed):
+        if (tab not in ('missing','cutoff') or type(removed) is not bool or
+                not isinstance(ids,list) or not 1<=len(ids)<=500 or
+                any(type(i) is not int or not 0<i<2**63 for i in ids) or len(set(ids))!=len(ids)):
+            raise ValueError('Choose between 1 and 500 distinct items from one tab.')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            if not all(privilege(db, principal, p) for p in ('requests.manage','requests.view')):
+                raise PermissionError('Managing household requests is required.')
+            marks=','.join('?' for _ in ids)
+            selected=db.execute(f'''SELECT j.id,j.state,c.metadata FROM acquisition_job j
+                JOIN catalog c ON c.id=j.catalog_id WHERE j.id IN ({marks})
+                AND j.detached=0 AND j.unit_key NOT LIKE 'season-pack:%' ''',ids).fetchall()
+            states=MISSING if tab=='missing' else ('available',)
+            if len(selected)!=len(ids) or any((removed and row['state'] not in states) or not visible(db,principal,row['metadata']) for row in selected):
+                raise ValueError('Your selection has changed. Refresh Wanted and try again.')
+            keys=[(f'wanted-removed:{tab}:{i}',) for i in ids]
+            if removed:
+                db.executemany("INSERT OR IGNORE INTO engine_setting(key,value) VALUES(?,'true')",keys)
+            else:
+                db.executemany("DELETE FROM engine_setting WHERE key=?",keys)
+        return len(ids)
+
+    def held(self, db, principal, tab, page, size, kind):
+        # A file may arrive while an item is held. Keep Restore available
+        # even when the job no longer matches its original list.
+        items=[]
+        total=0
+        start=(page-1)*size
+        for row in db.execute('''SELECT j.*,c.title,c.kind,c.metadata FROM acquisition_job j
+                JOIN catalog c ON c.id=j.catalog_id JOIN engine_setting h ON h.key=?||j.id
+                WHERE j.detached=0 ORDER BY j.updated DESC,j.id DESC''',(f'wanted-removed:{tab}:',)):
+            if (kind and row['kind']!=kind) or not visible(db,principal,row['metadata']):continue
+            if start<=total<start+size:
+                items.append(dict(self.row(row),message='Automatic searches paused until restored.',state='removed'))
+            total+=1
+        return dict(items=items,total=total,page=page,perPage=size,hasMore=start+size<total)
+
+    def missing(self, db, principal, page=1, size=50, kind=None, *, removed=False):
+        if removed:return self.held(db,principal,'missing',page,size,kind)
         where = "j.detached=0 AND j.state IN (%s) AND j.unit_key NOT LIKE 'season-pack:%%'" % ','.join('?' * len(MISSING))
+        where += " AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))"
         params = [*MISSING]
         if kind:where += ' AND c.kind=?';params.append(kind)
         rows = db.execute("""SELECT j.id,j.catalog_id,j.unit_key,j.state,j.message,j.updated,c.title,c.kind,c.metadata
@@ -70,16 +110,19 @@ class Wanted:
             total += 1
         return {'items': items, 'total': total, 'page': page, 'perPage': size, 'hasMore': start + size < total}
 
-    def cutoff(self, db, principal, page=1, size=50, kind=None, catalog_id=None):
+    def cutoff(self, db, principal, page=1, size=50, kind=None, catalog_id=None, *, removed=False):
         """Available copies the active profile would still upgrade (same rule the upgrade worker uses)."""
         from storiesonhand_core.quality_policy import baseline, can_improve
         from storiesonhand_core.profiles import Profiles
+        if removed:return self.held(db,principal,'cutoff',page,size,kind)
         # Schema and defaults are installed at startup. Never promote an open
         # cutoff cursor to a writer while another connection imports a file.
         reader = Profiles(db, initialize=False)
         rows = db.execute('''SELECT j.*,c.title,c.kind,c.metadata,r.payload FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
             JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
-            WHERE j.detached=0 AND j.state='available' AND c.kind IN ('movie','tv','anime')''' + (' AND c.kind=?' if kind else '') +
+            WHERE j.detached=0 AND j.state='available'
+            AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))
+            AND c.kind IN ('movie','tv','anime')''' + (' AND c.kind=?' if kind else '') +
                           (' AND j.catalog_id=?' if catalog_id is not None else '') +
                           ' ORDER BY j.updated DESC,j.id DESC',
                           ((kind,) if kind else ()) + ((catalog_id,) if catalog_id is not None else ()))
@@ -114,7 +157,7 @@ class Wanted:
 
     def search(self, db, principal, job_ids=None, kind=None):
         """Queue a fresh search for missing jobs (all, or the selected ones). Manual holds are kept."""
-        params = [*SEARCHABLE];where = 'detached=0 AND client_id IS NULL AND state IN (%s)' % ','.join('?' * len(SEARCHABLE))
+        params = [*SEARCHABLE];where = "detached=0 AND client_id IS NULL AND state IN (%s) AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||acquisition_job.id,'wanted-removed:cutoff:'||acquisition_job.id))" % ','.join('?' * len(SEARCHABLE))
         if job_ids is not None:
             if not job_ids:return 0
             where += ' AND id IN (%s)' % ','.join('?' * len(job_ids));params += job_ids
@@ -137,7 +180,7 @@ class Wanted:
         with db:
             db.execute('BEGIN IMMEDIATE')
             if not privilege(db, principal, 'requests.manage'):raise PermissionError('This permission is required.')
-            rows = db.execute(f"SELECT * FROM acquisition_job WHERE id IN ({marks}) AND detached=0 AND state='available'", job_ids).fetchall()
+            rows = db.execute(f"SELECT * FROM acquisition_job WHERE id IN ({marks}) AND detached=0 AND state='available' AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||acquisition_job.id,'wanted-removed:cutoff:'||acquisition_job.id))", job_ids).fetchall()
             selected = [row['id'] for row in rows if visible(db, principal, self.engine.item(db, row))]
             from .upgrades import UpgradeMonitor
             UpgradeMonitor.request_checks(db,principal,selected)
@@ -759,7 +802,7 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     @authenticated
     def wanted_missing():
         require('requests.view');page, size, kind = page_args()
-        Jobs(db());return jsonify(wanted.missing(db(), account(), page, size, kind))
+        Jobs(db());return jsonify(wanted.missing(db(), account(), page, size, kind, removed=request.args.get('removed')=='1'))
 
     @app.get('/api/wanted/cutoff')
     @authenticated
@@ -770,7 +813,18 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
             if not re.fullmatch(r'[1-9][0-9]{0,18}', identity) or int(identity) >= 2**63:
                 raise ValueError('Choose a valid catalog title.')
             identity = int(identity)
-        Jobs(db());return jsonify(wanted.cutoff(db(), account(), page, size, kind, identity))
+        Jobs(db());return jsonify(wanted.cutoff(db(), account(), page, size, kind, identity, removed=request.args.get('removed')=='1'))
+
+    @app.post('/api/wanted/removal')
+    @authenticated
+    def wanted_removal():
+        require('requests.manage')
+        require('requests.view')
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict) or set(body)!={'jobIds','tab','removed'}:
+            raise ValueError('Select items and choose Remove or Restore.')
+        count=wanted.set_removed(db(),account(),body['jobIds'],body['tab'],body['removed'])
+        return jsonify(ok=True,count=count)
 
     @app.post('/api/wanted/search')
     @authenticated

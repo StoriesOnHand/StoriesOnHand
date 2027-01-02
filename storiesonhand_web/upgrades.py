@@ -189,7 +189,9 @@ class UpgradeMonitor:
         with db:db.execute("DELETE FROM acquisition_upgrade_check WHERE NOT EXISTS(SELECT 1 FROM acquisition_job j WHERE j.id=job_id AND j.detached=0 AND j.state='available')")
         held=tuple(sorted(self.engine.video_held_catalogs(db)));placeholders=','.join('?' for _ in held) or '-1'
         explicit=db.execute('''SELECT j.*,q.requested_by FROM acquisition_upgrade_check q JOIN acquisition_job j ON j.id=q.job_id
-            WHERE j.catalog_id NOT IN ('''+placeholders+''') ORDER BY q.requested,j.id LIMIT 20''',held).fetchall()
+            WHERE NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN
+                ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))
+            AND j.catalog_id NOT IN ('''+placeholders+''') ORDER BY q.requested,j.id LIMIT 20''',held).fetchall()
         row=next((candidate for candidate in explicit if not self.engine.video_operation_busy(db,candidate['catalog_id'])),None)
         requested_by=row['requested_by'] if row else None
         rss=Jobs(db).feed_enabled();stamp=time.time()
@@ -202,6 +204,8 @@ class UpgradeMonitor:
         if row is None:
             pending=db.execute('''SELECT j.* FROM acquisition_job j LEFT JOIN acquisition_upgrade u ON u.job_id=j.id
                 WHERE j.detached=0 AND j.state='available' AND j.selected_release IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN
+                    ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))
                 AND j.catalog_id NOT IN ('''+placeholders+''')
                 AND coalesce(u.next_check,0)<=? ORDER BY coalesce(u.next_check,0),j.id LIMIT 20''',(*held,time.time())).fetchall()
             row=next((candidate for candidate in pending if not self.engine.video_operation_busy(db,candidate['catalog_id'])),None)

@@ -67,7 +67,7 @@ function Household({data,user,act,busy,reload}:Props){
  const [id,select]=useState(0);
  const items:Row[]=data.items;
  const current=items.find(x=>x.id===id);
- return <div className="roster"><article><h2>Household members</h2><p>{items.length} members · {items.reduce((n,i)=>n+i.accounts.length,0)} linked sign-ins</p>
+ return <div className="roster"><article><h2>Household members</h2><p>{items.length} {items.length===1?'member':'members'} · {(()=>{const n=items.reduce((n,i)=>n+i.accounts.length,0);return n+' linked sign-in'+(n===1?'':'s')})()}</p>
  <div className="members">{items.map(i=>{
  const Icon=i.id===1?Crown:i.is_admin?ShieldCheck:UserRound;
  return <button key={i.id} aria-expanded={i===current} onClick={()=>select(id===i.id?0:i.id)}><span className={'avatar color'+(i.id%4)}>{(i.display_name||i.username).slice(0,1).toUpperCase()}</span>
@@ -377,7 +377,7 @@ function System({data,act,reload,busy,csrf}:Props & {csrf:string}){
  </div>
  <div className="grid gap-4 xl:grid-cols-3">
  {systemTasks.map(([title,tasks])=><article key={title}>
- <details>
+ <details open>
  <summary className="cursor-pointer py-2 font-semibold">{title} <span className="float-right text-sm text-primary">{tasks.length}</span></summary>
  {tasks.map(([panel,label,hint])=><a className="task-link" key={panel} href={taskUrl('system',panel)}>
  <span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={16}/></a>)}</details></article>)}
