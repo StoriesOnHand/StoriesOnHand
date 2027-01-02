@@ -85,20 +85,61 @@ class MaintenanceTests(unittest.TestCase):
         env=dict(GITHUB_SHA=sha,GITHUB_REPOSITORY='StoriesOnHand/StoriesOnHand',
                  GITHUB_REF='refs/heads/main',GITHUB_REF_PROTECTED='true')
         ref=dict(ref='refs/tags/'+name,object=dict(sha=sha))
-        published=dict(draft=False,prerelease=False)
+        published=dict(draft=False,prerelease=False,body=notes(current()))
         with patch.dict(os.environ,env), patch.object(release.subprocess,'check_output') as query, \
                 patch.object(release.subprocess,'run') as create:
             query.side_effect=[json.dumps(v) for v in [dict(commit=dict(sha=sha)),[],published,ref]]
-            release.main()
+            release.publish()
             self.assertEqual(create.call_args.args[0][:4],['gh','release','create',name])
             create.reset_mock()
             query.side_effect=[json.dumps(v) for v in [dict(commit=dict(sha=sha)),[ref],published]]
-            release.main()
+            release.publish()
             create.assert_not_called()
             query.side_effect=[json.dumps(dict(commit=dict(sha='newer')))]
             with self.assertRaises(SystemExit):
-                release.main()
+                release.publish()
             create.assert_not_called()
 
     def test_release_feed(self):
         self.assertIn('docker compose pull',notes(current()))
+
+    def test_numbered_writeups(self):
+        from scripts.github_release import validate_details
+        body=notes(current())
+        for heading in ('What changed','Upgrade notes','How to check'):
+            self.assertIn('## '+heading,body)
+            with self.assertRaises(ValueError):
+                validate_details(body.replace('## '+heading,'## Other'))
+        for bad in ('TODO','TBD',''):
+            with self.assertRaises(ValueError):
+                validate_details(body+'\n## Fixes\n'+bad)
+        with self.assertRaises(ValueError):
+            notes(dict(current(),version='999999.0.0'))
+
+    def test_preserve_custom_release_text(self):
+        from unittest.mock import patch
+        from scripts import github_release as release
+        with patch.object(release.subprocess,'run') as write:
+            release.expand_original_summaries(lambda path:dict(body='Hand-edited',draft=False,prerelease=False),'example')
+            write.assert_not_called()
+
+    def test_backfill_only_changes_the_body_once(self):
+        from unittest.mock import patch
+        from scripts import github_release as release
+        import json
+        old=dict(body='Short summary',draft=False,prerelease=False,id=14)
+        other=dict(old,body='Already edited')
+        def api(path):
+            return old if path.endswith('v1.0.14') else other
+        def update(cmd,*,input,check):
+            self.assertIn('PATCH',cmd)
+            self.assertIn('repos/example/releases/14',cmd)
+            payload=json.loads(input)
+            self.assertEqual(set(payload),{'body'})
+            old.update(payload)
+        expected={'1.0.14':release.hashlib.sha256(old['body'].encode()).hexdigest()}
+        with patch.object(release.subprocess,'run',side_effect=update) as write, patch.object(release,'ORIGINAL_SUMMARIES',expected):
+            release.expand_original_summaries(api,'example')
+            release.expand_original_summaries(api,'example')
+            write.assert_called_once()
+            self.assertIn('Selected seasons',old['body'])

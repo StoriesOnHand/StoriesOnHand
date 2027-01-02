@@ -4,9 +4,15 @@ import {api} from '../api';
 import {rows,type Row} from '../hub';
 
 function Notes({release}:{release:Row}){
- return <ul className="mt-3 space-y-2 list-disc pl-5 marker:text-primary text-sm leading-relaxed">
+ // Builds 1.0.1 through 1.0.12 shipped without individual GitHub tags.
+ const [major,minor,patch]=String(release.version).split('.').map(Number);
+ const published=/^\d+\.\d+\.\d+$/.test(release.version) &&
+   (major>1 || (major===1 && (minor>0 || patch===0 || patch>=13)));
+ return <><ul className="mt-3 space-y-2 list-disc pl-5 marker:text-primary text-sm leading-relaxed">
    {release.changes.map((change:string,i:number)=><li key={i}>{change}</li>)}
  </ul>
+ {published&&<a className="inline-block mt-4 text-sm text-primary underline underline-offset-4" target="_blank" rel="noopener noreferrer"
+   href={`https://github.com/StoriesOnHand/StoriesOnHand/releases/tag/v${release.version}`}>Full release notes for {release.version} on GitHub ↗</a>}</>
 }
 function stamp(r:Row){
  return <time dateTime={r.date} className="text-xs text-on-surface-variant">{new Date(r.date+'T12:00:00Z').toLocaleDateString(undefined,{dateStyle:'medium',timeZone:'UTC'})}</time>

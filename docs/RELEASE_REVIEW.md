@@ -4,6 +4,18 @@ Tests and AI-assisted review reduce known risks, but
 they are not a claim of independent human penetration testing, full feature parity,
 or compatibility with every external provider and version.
 
+## Writing the GitHub release
+
+Keep the in-app summary brief. For each new version add a matching `docs/releases/X.Y.Z.md` in the same commit. The release job publishes that file after the verified multi-platform build and checks the published body.
+
+- **## What changed** — Describe the user impact, who can use it and exactly where to find the controls.
+- **## Fixes** — When applicable, explain the previous symptom, the correction and how to verify it. Do not claim unrelated fixes.
+- **## Limits and recovery** — When relevant, document compatibility, irreversible actions, remaining issues and recovery options.
+- **## Upgrade notes** — State any changes to settings, data or mounts. Say explicitly when no action is needed.
+- **## How to check** — Give a safe example using the demo or test data. Link the comparison with the previous published tag.
+
+Run `python -m unittest discover -s tests -p test_maintenance.py` before opening the release PR. Use public information only. Keep private deployments, credentials and household details out of release text.
+
 ## Version numbers and update channels
 
 Each application update pushed to dev must increment the version. Update both APP_VERSION defaults in Dockerfile and add a dated entry at the top of assets/release_notes.json and storiesonhand_web/release_notes.json. Keep the two histories identical and retain the local archive. The public update feed serves at most 60 entries. Promote the same tested version to main. The latest image tag stays unchanged.
