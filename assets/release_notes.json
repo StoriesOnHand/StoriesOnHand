@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "1.0.15",
+      "title": "Detailed release notes from What’s New",
+      "date": "2027-01-02",
+      "severity": "normal",
+      "changes": [
+        "Open the full GitHub notes from a published version in What’s New.",
+        "Read what changed, which problems were fixed, how to check the update and whether you need to change any settings."
+      ]
+    },
+    {
       "version": "1.0.14",
       "title": "Remove individual seasons from My Library",
       "date": "2027-01-02",
