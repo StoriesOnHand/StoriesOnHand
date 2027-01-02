@@ -55,6 +55,17 @@ export function createDemo() {
     return {...data,items,total:items.length};
   }
   function change(path:string,body:Row) {
+    const removal=/^admin\/catalog\/(\d+)\/(removal-preview|remove-library)$/.exec(path);
+    if(removal){
+      const id=Number(removal[1]), item=titles.get(id);
+      if(!item)throw Error('Open a sample library title first.');
+      if(removal[2]==='remove-library')return {message:'Demo complete. No library files or requests were changed.'};
+      const series=item.kind==='tv'||item.kind==='anime';
+      const files=series?(id===101?[1]:[1,2,3]).flatMap(season=>
+        Array.from({length:id===101?3:10},(_,i)=>({season,name:item.title+' S0'+season+'E'+String(i+1).padStart(2,'0')+'.mkv'}))
+      ):[{name:item.title+'.mkv'}];
+      return {demo:true,title:item.title,series,files,canDelete:true,retentionDays:7,planId:'sample',requestCount:0};
+    }
     if(path==='admin/guides/sample' && body.demo){
       const title=String(body.title).replace(/[._]/g,' ');
       const heights=new Set(Array.from(title.matchAll(/\b(?:4k|(1080|2160|720|576|480)[pi]|(?:1920|3840|1280)\s*[x×]\s*(1080|2160|720))\b/gi),

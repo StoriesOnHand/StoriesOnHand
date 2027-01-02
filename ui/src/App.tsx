@@ -475,7 +475,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
 
         {(activeView === 'library' || activeView === 'watchlist') && (
           <LibraryView key={key}
-            onRemove={user.admin && !session.demo ? item=>setRemoval({key,item}) : undefined}
+            onRemove={user.admin ? item=>setRemoval({key,item}) : undefined}
             initialSearch={term}
             onSearch={q=>navigate({...route,term:q.trim().slice(0,150)})}
             mode={activeView === 'watchlist' ? 'watchlist' : 'library'}
@@ -504,7 +504,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           />
         )}
 
-        {activeView==='library' && user.admin && !session.demo && removal?.key===key &&
+        {activeView==='library' && user.admin && removal?.key===key &&
           <Removal key={removal.item.id} id={removal.item.id} csrf={session.csrf}
             dismiss={()=>setRemoval(undefined)} refresh={msg=>{setRemoval(undefined);toast(msg || 'Library updated');refresh()}}/>}
         {activeView==='detail'&&user.admin&&selectedMedia&&['available','partial'].includes(selectedMedia.cardState)&&<Removal key={'Removal:'+selectedMedia.id} csrf={session.csrf} id={selectedMedia.id} refresh={refresh}/>}

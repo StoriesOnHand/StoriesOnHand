@@ -3063,10 +3063,15 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             try:
                 with actions._exclusive():
                     remove=video_only and body.get('removeRequests') is True
+                    target=removal_item(identity)
+                    if video_only and target.get('kind') in ('tv','anime') and 'seasons' not in body and body.get('entireSeries') is not True:
+                        raise ValueError('Choose seasons or explicitly confirm the entire series.')
+                    if 'seasons' in body and (not video_only or body['seasons'] is None or remove or body.get('entireSeries')):
+                        raise ValueError('Season removal must keep household requests.')
                     matches=removal_requests(identity) if remove else []
                     if remove and body.get('requestRevision')!=removal_revision(matches):
                         raise ValueError('Requests changed. Review the new count before removing files.')
-                    result=actions.guard.execute(account(),identity,removal_item(identity),body.get('planId'),body.get('confirmation'))
+                    result=actions.guard.execute(account(),identity,target,body.get('planId'),body.get('confirmation'),seasons=body.get('seasons'))
                     if matches and result.get('ok'):
                         try:
                             with db():

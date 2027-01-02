@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "1.0.14",
+      "title": "Remove individual seasons from My Library",
+      "date": "2027-01-02",
+      "severity": "normal",
+      "changes": [
+        "Select one or more seasons in Pro and review their files before removal.",
+        "Keep other seasons, household requests and seeding sources. Your recycle bin settings still apply."
+      ]
+    },
+    {
       "version": "1.0.13",
       "title": "Faster pages, lighter request tracking and automatic releases",
       "date": "2027-01-01",

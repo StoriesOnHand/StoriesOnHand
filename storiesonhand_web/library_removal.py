@@ -3,6 +3,8 @@ from pathlib import Path
 import json
 import os
 import secrets
+import re
+from glob import escape
 import stat
 import time
 
@@ -28,6 +30,49 @@ def fingerprint(path):
     s=path.lstat()
     if not stat.S_ISREG(s.st_mode):raise ServiceError('A library file changed. Preview again.')
     return [s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_nlink]
+
+
+def file_season(name):
+    """Only trust explicit episode filenames with consistent folder evidence."""
+    from storiesonhand_core.episode_identity import PAIR
+    path=Path(name)
+    seasons={int(m[1] or m[3]) for m in PAIR.finditer(path.stem)}
+    if len(seasons)!=1:return None
+    season=seasons.pop()
+    if season>999:return None
+    # A filename may also name a second season without an episode marker.
+    if any(int(n)!=season for n in re.findall(r'(?i)(?<![a-z0-9])(?:s|season[ ._-]+)([0-9]{1,3})(?![0-9])',path.stem)):
+        return None
+    folder=re.fullmatch(r'(?i)(?:season[ ._-]*|s)(\d+)',path.parent.name)
+    if folder and int(folder[1])!=season:return None
+    if path.parent.name.casefold()=='specials' and season!=0:return None
+    return season
+
+
+def pause_seasons(db,ids,seasons):
+    """Narrow existing subscriptions without retiring the series or its future seasons."""
+    from storiesonhand_core.seasons import SeasonRequests,whole_season
+    scopes=SeasonRequests(db)
+    slots=','.join('?' for _ in ids)
+    for rid, in db.execute(f'SELECT id FROM request WHERE catalog_id IN ({slots})',ids).fetchall():
+        previous=scopes.get(rid) or {'mode':'all'}
+        maximum=max(max(seasons),previous.get('knownMax',0))
+        keep={n for n in range(maximum+1) if whole_season(previous,n)}
+        keep.update(previous.get('seasons',[]))
+        policy=dict(previous,mode='selected',knownMax=maximum,seasons=sorted(keep-seasons),
+                    futureSeasons=previous['mode']=='all' or previous.get('futureSeasons',False))
+        for field in ('episodes','excludedEpisodes'):
+            for n in seasons:policy.get(field,{}).pop(str(n),None)
+        scopes.store(rid,policy)
+    affected=[]
+    for job_id,encoded in db.execute(f"SELECT id,unit FROM acquisition_job WHERE detached=0 AND catalog_id IN ({slots})",ids):
+        unit=json.loads(encoded or '{}')
+        numbers={row.get('season',unit.get('season')) for row in unit.get('_pack') or [unit]}
+        if numbers & seasons:
+            if numbers-seasons:raise ServiceError('A download covers several seasons. Review that pack first.')
+            affected.append((job_id,))
+    db.executemany("UPDATE acquisition_job SET state='removed',progress=0,message='Season removed by an administrator.' WHERE id=?",affected)
+    db.executemany('DELETE FROM release_selection WHERE job_id=?',affected)
 
 
 class LibraryRemoval:
@@ -91,7 +136,7 @@ class LibraryRemoval:
         paths={self.safe(Path(value)) for value in values}
         # Only exact-stem subtitle/metadata companions; never arbitrary directory contents.
         for path in list(paths):
-            for sibling in path.parent.glob(path.stem+'.*'):
+            for sibling in path.parent.glob(escape(path.stem)+'.*'):
                 if sibling.is_file() and sibling.suffix.lower() in SIDECARS:paths.add(self.safe(sibling))
         if len(paths)>10000:raise ServiceError('This title is too large for one removal. Review its folders first.')
         return sorted(paths,key=str)
@@ -111,6 +156,9 @@ class LibraryRemoval:
         paths=self.paths(identity,item)
         active=self.active(identity,item)
         manifest=[{'path':str(p.relative_to(self.root)),'fingerprint':fingerprint(p)} for p in paths]
+        series=item.get('kind') in ('tv','anime')
+        if series:
+            for entry in manifest:entry['season']=file_season(entry['path'])
         from .recycle_bin import RecycleBin
         days=RecycleBin(self).policy()['retentionDays']
         plan=secrets.token_urlsafe(32)
@@ -118,7 +166,7 @@ class LibraryRemoval:
             self.authorize(principal,item)
             self.db.execute('DELETE FROM media_removal_plan WHERE expires<?',(time.time(),))
             self.db.execute('INSERT INTO media_removal_plan VALUES(?,?,?,?,?,?,?)',(plan,principal.id,identity,item['title'],json.dumps({'files':manifest,'retentionDays':days}),time.time()+600,'preview'))
-        return {'planId':plan,'title':item['title'],'files':[{'name':r['path'],'bytes':r['fingerprint'][2],'sharedLink':r['fingerprint'][5]>1} for r in manifest],
+        return {'planId':plan,'title':item['title'],'series':series,'files':[{'season':r.get('season'),'name':r['path'],'bytes':r['fingerprint'][2],'sharedLink':r['fingerprint'][5]>1} for r in manifest],
                 'fileCount':len(manifest),'bytes':sum(r['fingerprint'][2] for r in manifest),
                 'estimatedReclaimedBytes':sum(r['fingerprint'][2] for r in manifest if r['fingerprint'][5]==1) if days==0 else 0,
                 'retentionDays':days,
@@ -147,7 +195,7 @@ class LibraryRemoval:
             if check:check()
             path.unlink()
 
-    def execute(self,principal,identity,item,plan_id,confirmation):
+    def execute(self,principal,identity,item,plan_id,confirmation,*,seasons=None):
         self.authorize(principal,item)
         if confirmation!=item['title']:raise ValueError('Type the title exactly to confirm library removal.')
         plan=self.db.execute('SELECT actor_id,catalog_id,title,manifest,expires,state FROM media_removal_plan WHERE id=?',(plan_id,)).fetchone()
@@ -165,6 +213,16 @@ class LibraryRemoval:
         from .recycle_bin import RecycleBin
         recycle=RecycleBin(self)
         if days!=recycle.policy()['retentionDays']:raise ServiceError('Recycle-bin retention changed. Preview again before removing files.')
+        if seasons is not None:
+            if (item.get('kind') not in ('tv','anime') or not isinstance(seasons,list) or not seasons
+                    or len(seasons)>1001 or any(type(n) is not int or not 0<=n<=1000 for n in seasons)
+                    or len(set(seasons))!=len(seasons)):
+                raise ValueError('Choose one or more valid seasons.')
+            seasons=set(seasons)
+            manifest=[r for r in manifest if r.get('season') in seasons]
+            if {r['season'] for r in manifest}!=seasons:
+                raise ValueError('Season selection changed. Preview again.')
+        manifest=[{k:v for k,v in row.items() if k!='season'} for row in manifest]
         if not manifest:raise ValueError('No matched files were found for removal.')
         for row in manifest:
             path=self.safe(self.root/row['path'])
@@ -177,12 +235,15 @@ class LibraryRemoval:
             if lease and float(lease[0])>time.time():raise ServiceError('Background work is finishing. Try removal again shortly.')
             if self.active(identity,item):raise ServiceError('This title has an active download or import. Wait for it to finish.')
             if self.db.execute('SELECT state FROM media_removal_plan WHERE id=?',(plan_id,)).fetchone()[0]!='preview':raise ValueError('This removal was already started.')
-            self.db.execute('INSERT INTO media_retirement VALUES(?,?,?,?) ON CONFLICT(ref) DO UPDATE SET actor_id=excluded.actor_id,created=excluded.created',(item['ref'],identity,principal.id,time.time()))
+            if seasons is None:self.db.execute('INSERT INTO media_retirement VALUES(?,?,?,?) ON CONFLICT(ref) DO UPDATE SET actor_id=excluded.actor_id,created=excluded.created',(item['ref'],identity,principal.id,time.time()))
             changed=self.db.execute("UPDATE media_removal_plan SET state='executing' WHERE id=? AND state='preview'",(plan_id,)).rowcount
             if changed!=1:raise ValueError('This removal was already started.')
             ids=self.catalog_ids(identity,item);slots=','.join('?' for _ in ids)
-            self.db.execute("UPDATE acquisition_job SET state='removed',message='Removed from library by an administrator. Automatic acquisition is off.',progress=0 WHERE catalog_id IN ("+slots+") AND detached=0",ids)
-            self.db.execute('DELETE FROM release_selection WHERE job_id IN (SELECT id FROM acquisition_job WHERE catalog_id IN ('+slots+'))',ids)
+            if seasons is not None:
+                pause_seasons(self.db,ids,seasons)
+            else:
+                self.db.execute("UPDATE acquisition_job SET state='removed',message='Removed from library by an administrator. Automatic acquisition is off.',progress=0 WHERE catalog_id IN ("+slots+") AND detached=0",ids)
+                self.db.execute('DELETE FROM release_selection WHERE job_id IN (SELECT id FROM acquisition_job WHERE catalog_id IN ('+slots+'))',ids)
         removed=0;unlinked={};batch=None
         try:
             if days:
@@ -207,7 +268,8 @@ class LibraryRemoval:
             with self.db:self.db.execute("UPDATE media_removal_plan SET state='complete' WHERE id=?",(plan_id,))
         except (OSError,ServiceError,PermissionError):
             with self.db:self.db.execute("UPDATE media_removal_plan SET state='partial' WHERE id=?",(plan_id,))
-            raise ServiceError(str(removed)+' files removed before removal stopped because a file changed or permissions prevented it. Automatic acquisition stays off. Preview again to review the remaining files.') from None
+            scope='these seasons' if seasons is not None else 'this title'
+            raise ServiceError(f'{removed} files removed before a file or permission changed. Monitoring remains off for {scope}. Preview again to review the remaining files.') from None
         finally:
             # Empty directories only. Category folders and mount roots always remain.
             keep={self.root,*self.approved}
@@ -221,5 +283,10 @@ class LibraryRemoval:
                     try:parent.rmdir()
                     except OSError:break
                     parent=parent.parent
+        if seasons is not None:
+            return {'ok':True,'removedFiles':removed,'recycleId':batch,'retentionDays':days,'historyPreserved':True,
+                    'removedSeasons':sorted(seasons),'monitoringPaused':False,
+                    'message':f'{removed} files '+('moved to the recycle bin.' if days else 'permanently deleted.')+
+                    ' Monitoring stopped for the selected seasons. Other seasons and requests were kept.'}
         return {'ok':True,'removedFiles':removed,'recycleId':batch,'retentionDays':days,'historyPreserved':True,'monitoringPaused':True,
-                'message':('Library files moved to the recycle bin for '+str(days)+' days. ' if days else 'Library files permanently deleted. ')+'History and recommendations were kept; automatic acquisition is off for this title.'}
+                'message':('Library files moved to the recycle bin for '+str(days)+' days. ' if days else 'Library files permanently deleted. ')+'History and recommendations were kept. Automatic acquisition is off for this title.'}
