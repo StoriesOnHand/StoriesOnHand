@@ -71,9 +71,9 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     async function start() {
-      const active = await api('session',controller.signal);
+      const active = await api('session?include=preferences',controller.signal);
       if (!active.user) { location.replace('/login'); return; }
-      const prefs = await api('preferences',controller.signal);
+      const prefs = active.preferences ?? await api('preferences',controller.signal);
       if (!controller.signal.aborted) { setSimple(active.user.admin===true && sessionStorage.getItem('simple-view')===String(active.user.id)); setSession(active); setPreferences(prefs); }
     }
     start().catch(e=>{if (!controller.signal.aborted) setError(message(e));});

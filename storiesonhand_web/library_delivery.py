@@ -90,7 +90,7 @@ class LibraryDelivery:
         if not self.enabled or not request_id:return fallback
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_subscription'").fetchone():return fallback
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_folder'").fetchone():return fallback
-        folders=[(name,Path(path).resolve()) for name,path in db.execute('SELECT name,path FROM library_folder WHERE kind=?',(item['kind'],))]
+        folders=None
         labels=set()
         for encoded, in db.execute('''SELECT j.imported FROM acquisition_job j JOIN job_subscription s ON s.job_id=j.id
                 WHERE s.request_id=? AND j.detached=0 AND j.state='available' AND j.imported IS NOT NULL''',(request_id,)):
@@ -103,6 +103,8 @@ class LibraryDelivery:
                 if not isinstance(relative,str):continue
                 path=(root/relative.lstrip('/')).resolve()
                 if not path.is_relative_to(root) or not path.is_file():continue
+                if folders is None:
+                    folders=[(name,Path(path).resolve()) for name,path in db.execute('SELECT name,path FROM library_folder WHERE kind=?',(item['kind'],))]
                 matches=[(name,folder) for name,folder in folders if path.is_relative_to(folder)]
                 if matches:labels.add(max(matches,key=lambda pair:len(pair[1].parts))[0])
         return ' · '.join(sorted(labels)) if labels else fallback

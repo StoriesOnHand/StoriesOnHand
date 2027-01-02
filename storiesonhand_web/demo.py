@@ -95,7 +95,7 @@ def create_demo():
     @app.get('/api/session')
     def session():
         return jsonify(user={'id':1,'name':'Demo Visitor','username':'demo','admin':True,'canRequest':True},visibleMediaKinds=list(VIDEO),
-          demo=True,csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
+          demo=True,preferences=preferences().get_json(),csrf='demo-no-mutations',providers=[],downloadsEnabled=False,sharedLibrary=False,
           contentPolicy={'visibleKinds':list(KINDS),'allowedKinds':list(KINDS),'matureSources':False})
 
     @app.get('/api/media-types')

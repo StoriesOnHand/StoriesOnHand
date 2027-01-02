@@ -17,7 +17,7 @@ class VideoHub(unittest.TestCase):
         self.assertEqual(client.get('/').data.count(b'/site-assets/stories-mark.png'), 1)
         square = (static/'stories-icon.png').read_bytes()
         self.assertIn(b'/soh-39f99e6c.png',client.get('/').data)
-        for path in ('/site-assets/spark.svg','/hub-mark.svg?v=sparkle','/soh-39f99e6c.png','/apple-touch-icon.png','/apple-touch-icon-precomposed.png','/assets/hub/hub-mark.svg'):
+        for path in ('/site-assets/spark.svg','/icons/soh-39f99e6c.png','/hub-mark.svg?v=sparkle','/soh-39f99e6c.png','/apple-touch-icon.png','/apple-touch-icon-precomposed.png','/assets/hub/hub-mark.svg'):
             with client.get(path) as icon:
                 self.assertEqual(icon.data,square)
         self.assertEqual(client.get('/favicon.ico').data[22:],square)
@@ -128,7 +128,7 @@ class VideoHub(unittest.TestCase):
                     self.assertTrue(get(asset).data)
 
             square = get('/assets/stories-icon.png').data
-            for legacy in ('/hub-mark.svg?v=sparkle','/assets/hub/hub-mark.svg','/soh-39f99e6c.png'):
+            for legacy in ('/icons/soh-39f99e6c.png','/hub-mark.svg?v=sparkle','/assets/hub/hub-mark.svg','/soh-39f99e6c.png'):
                 self.assertEqual(get(legacy).data, square)
             self.assertEqual(get('/apple-touch-icon.png').data, square)
             self.assertEqual(get('/favicon.ico').data[22:], square)

@@ -17,6 +17,7 @@ def register_icons(app):
     # artwork there as well as at the browser and home-screen fallback URLs.
     @app.get('/site-assets/spark.svg')
     @app.get('/hub-mark.svg')
+    @app.get('/icons/soh-39f99e6c.png')
     @app.get('/soh-39f99e6c.png')
     @app.get('/assets/hub/hub-mark.svg')
     @app.get('/apple-touch-icon-precomposed.png')

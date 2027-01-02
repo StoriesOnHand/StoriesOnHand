@@ -229,3 +229,17 @@ test('partial series keep active searches and separate download measurements', (
   for(const state of ['waiting','queued','monitoring','saved','retrying'])
     assert.equal(requestItem({kind:'movie',state},true).searchingCount,0);
 });
+
+test('admin navigation uses only pending approvals outside request-driven screens', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path);
+    return Response.json({items:[]});
+  });
+  for (const view of ['library','watchlist','wanted','settings','calendar','issues','dashboard','requests']) {
+    calls.length = 0;
+    await loadView({user:{admin:true}}, {view}, 1, new AbortController().signal);
+    const path = calls.find(p => p.startsWith('/api/requests?'));
+    assert.equal(path.includes('status=pending'), !['dashboard','requests'].includes(view));
+  }
+});

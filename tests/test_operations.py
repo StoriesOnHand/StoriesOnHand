@@ -49,9 +49,44 @@ class OperationsTests(unittest.TestCase):
         self.requests = {kind: self.post('/api/requests', {'catalogId': identity}).json['id'] for kind, identity in self.ids.items()}
         self.db = sqlite3.connect(Path(self.temp.name) / 'gather.sqlite3'); self.db.row_factory = sqlite3.Row; self.addCleanup(self.db.close)
 
+    def test_session_preferences_are_opt_in_and_scoped(self):
+        path='/api/session?include=preferences'
+        self.assertNotIn('preferences',self.app.test_client().get(path,base_url=BASE).json)
+        for client in (self.owner,self.member):
+            self.assertNotIn('preferences',client.get('/api/session',base_url=BASE).json)
+            self.assertEqual(client.get(path,base_url=BASE).json['preferences'],
+                             client.get('/api/preferences',base_url=BASE).json)
+
+    def test_request_labels_read_naming_once_per_nonempty_response(self):
+        from storiesonhand_web.library_delivery import LibraryDelivery
+        with patch('storiesonhand_web.app.LibraryDelivery', wraps=LibraryDelivery) as labels:
+            for path in ('/api/requests?page=1', '/api/requests/shared?page=1'):
+                labels.reset_mock()
+                result=self.owner.get(path,base_url=BASE)
+                self.assertEqual(result.status_code,200)
+                self.assertGreater(len(result.json['items']),1)
+                labels.assert_called_once()
+
     def post(self, path, body, client=None):
         client = client or self.owner
         return client.post(path, json=body, base_url=BASE, headers={'X-CSRF-Token': self.owner_csrf if client is self.owner else self.member_csrf})
+
+    def test_pending_badge_only_includes_visible_approvals(self):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO request_approval(request_id,state) VALUES(?,'pending')",(self.requests['movie'],))
+        url='/api/requests?page=1&scope=all&status=pending'
+        self.assertEqual([r['id'] for r in self.owner.get(url,base_url=BASE).json['items']],[self.requests['movie']])
+        self.assertEqual(self.member.get(url,base_url=BASE).json['items'],[])
+
+    def test_transfer_pages_keep_scope_and_skip_detached_jobs(self):
+        job=self.job('movie','title','downloading')
+        for state in ('downloading','importing'):
+            with self.db:self.db.execute('UPDATE acquisition_job SET state=? WHERE id=?',(state,job))
+            url='/api/requests?page=1&scope=all&status='+state
+            self.assertEqual([r['id'] for r in self.owner.get(url,base_url=BASE).json['items']],[self.requests['movie']])
+            self.assertEqual(self.member.get(url,base_url=BASE).json['items'],[])
+        with self.db:self.db.execute('UPDATE acquisition_job SET detached=1 WHERE id=?',(job,))
+        self.assertEqual(self.owner.get(url,base_url=BASE).json['items'],[])
 
     def job(self, kind, unit_key, state, **extra):
         if unit_key == 'title':identity = Jobs(self.db).enqueue(self.requests[kind], self.ids[kind])

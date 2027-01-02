@@ -16,7 +16,7 @@ export async function api(path: string, signal?: AbortSignal, mutation?: {csrf:s
   }
   const data = response.status === 204 ? {} : await response.json();
   if (!response.ok) throw Error(text(data.message) || `Request failed (${response.status}).`);
-  if(path==='session') demo=data.demo===true ? createDemo() : undefined;
+  if(path==='session'||path==='session?include=preferences') demo=data.demo===true ? createDemo() : undefined;
   return demo ? demo.apply(path,data) : data;
 }
 
@@ -130,10 +130,12 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     const feeds = await Promise.all(selected.map(k => section(`Discover (${k})`,pages(`discover?kind=${k}&per_page=24&quick=1&shelf=${encodeURIComponent(route.shelf||"")}`,depth),empty)));
     return pageRows([],feeds);
   }
+  // These screens only need the approval badge. The live queue polls separately.
+  const approvalsOnly = user.admin && ['library','watchlist','wanted','settings','calendar','issues'].includes(view);
   const [library, watchedPage, requestPage, issuesPage, missing, cutoff, calendar, settings, detail, queue, discovery] = await Promise.all([
     ['library', 'detail','issues'].includes(view) ? section('Library',pages(`library?per_page=48${view==='library' ? `&view=available&q=${encodeURIComponent(term)}` : ''}${view === 'library' && kind !== 'all' ? '&kind='+kind : ''}`,view === 'library' ? depth : 1),empty) : empty,
     ['watchlist', 'detail', 'discover', 'library'].includes(view) ? section('Watchlist',pages(view==='watchlist' ? `watchlist?q=${encodeURIComponent(term)}&kind=${kind}` : 'watchlist',view === 'watchlist' ? depth : 1),empty) : empty,
-    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${view==='requests' && route.requestStatus ? '&status='+encodeURIComponent(route.requestStatus) : ''}${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
+    (user.admin||['requests', 'detail', 'discover', 'releases', 'library', 'wanted'].includes(view)) ? section('Requests',pages(`requests?per_page=100${approvalsOnly ? '&status=pending' : view==='requests' && route.requestStatus ? '&status='+encodeURIComponent(route.requestStatus) : ''}${view==='requests' && kind!=='all' ? '&kind='+kind : ''}${view==='requests' && route.requestTitle ? '&q='+encodeURIComponent(route.requestTitle) : ''}${allowed(user,'requests.view') ? '&scope=all' : ''}`,view === 'requests' || view === 'releases' ? depth : 1),empty) : empty,
     ['issues', 'detail'].includes(view) ? section('Issues',pages('issues?state=all',view === 'issues' ? depth : 1),empty) : empty,
     view==='wanted' && allowed(user,'requests.view') ? section('Wanted',pages('wanted/missing'+(route.removed&&!session.demo?'?removed=1':''),depth),empty) : empty,
     view==='wanted' && allowed(user,'requests.view') ? section('Upgrades',pages('wanted/cutoff'+(route.removed&&!session.demo?'?removed=1':''),depth),empty) : empty,
