@@ -131,7 +131,8 @@ function showLogin() {
 
 function appVersionText() {
   const version=state.release?.version;
-  return version && version!=='development' ? 'Beta · '+version : 'Beta · Development';
+  const label=({stable:'Stable',alpha:'Alpha',beta:'Beta',rc:'Release candidate'})[state.release?.stage] || 'Version';
+  return version && version!=='development' ? label+' · '+version : 'Development';
 }
 function paintAppVersion() {
   document.querySelectorAll('[data-app-version]').forEach(node=>{node.textContent=appVersionText();node.title='Stories on Hand '+appVersionText();});

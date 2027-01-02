@@ -56,12 +56,13 @@ def register(app,config,db,account,authenticated,administrator,instance,catalog)
         return jsonify(settings=value,message='Instance preferences saved. New catalog requests use these preferences.')
 
     def release():
+        from .updates import release_stage
         raw=os.environ.get('STORIESONHAND_VERSION','development')
         revision=os.environ.get('STORIESONHAND_REVISION','unknown')
         import re
         return {'version':raw if re.fullmatch(r'[A-Za-z0-9.+_-]{1,80}',raw) else 'development',
                 'revision':revision if re.fullmatch(r'[a-fA-F0-9]{7,64}',revision) else 'unknown',
-                'stage':'beta','source':'/api/source','license':'/license'}
+                'stage':release_stage(raw),'source':'/api/source','license':'/license'}
 
     @app.get('/api/version')
     @authenticated

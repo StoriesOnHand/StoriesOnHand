@@ -2,11 +2,13 @@
   <img src="storiesonhand_web/static/stories-mark.png" width="52" alt="">
   <h1>Stories on Hand</h1>
   <p><strong>Discover movies, TV and anime. Request a title. Follow it all the way to your library.</strong></p>
-  <p><a href="https://storiesonhand.com">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
+  <p><a href="https://storiesonhand.com">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a></p>
   <a href="https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml"><img alt="Build checks" src="https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="AGPL 3.0 only" src="https://img.shields.io/badge/license-AGPL--3.0-86cfff"></a>
   <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Docker-amd64%20%C2%B7%20arm64-95e3c4">
 </div>
+
+**[Stories on Hand 1.0 is out](https://github.com/StoriesOnHand/StoriesOnHand/releases/tag/v1.0.0)** — [Supported workflows and limits](REPLACEMENT_REVIEW.md) · [Release checks](docs/V1_ACCEPTANCE.md)
 
 [![Discover on desktop with a featured movie, watchlist and library shelf](storiesonhand_web/site/discover.jpg)](storiesonhand_web/site/discover.jpg)
 

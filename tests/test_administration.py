@@ -441,6 +441,11 @@ class RequestOptionApiTests(AdministrationFixture):
         self.assertEqual(self.post(self.member,'/api/requests',{'catalogId':self.catalog}).status_code,201)
         self.assertEqual(self.post(self.member,'/api/requests',{'catalogId':self.catalog,'variant':'4k'}).status_code,400)
 
+    def test_stable_channel_starts_at_one(self):
+        from storiesonhand_web.updates import release_stage
+        for version,stage in [('0.9.132','beta'),('1.0.0-rc.1','rc'),('1.0.0','stable'),('1.0.1','stable'),('development','development')]:
+            self.assertEqual(release_stage(version),stage)
+
     def test_version_is_available_to_members_and_identifies_the_public_beta(self):
         import os
         with patch.dict(os.environ, {'STORIESONHAND_VERSION':'0.2.4-beta.1','STORIESONHAND_REVISION':'a'*40}):

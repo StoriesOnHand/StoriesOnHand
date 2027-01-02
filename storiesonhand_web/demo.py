@@ -441,8 +441,9 @@ def create_demo():
 
     @app.get('/api/version')
     def version():
+        from .updates import release_stage
         value=os.environ.get('STORIESONHAND_VERSION','development')
-        return jsonify(version=value if re.fullmatch(r'[A-Za-z0-9.+_-]{1,80}',value) else 'development',revision='unknown',stage='beta',license='/license')
+        return jsonify(version=value if re.fullmatch(r'[A-Za-z0-9.+_-]{1,80}',value) else 'development',revision='unknown',stage=release_stage(value),license='/license')
 
     @app.get('/api/updates')
     def updates():
