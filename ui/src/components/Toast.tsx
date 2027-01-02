@@ -42,6 +42,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
                 {toast.message}
               </span>
             </div>
+            {toast.undo&&<button className="text-primary" onClick={()=>{onDismiss(toast.id);toast.undo?.()}}>Undo</button>}
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}

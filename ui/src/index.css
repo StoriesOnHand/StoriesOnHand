@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-primary: #89CEFF;
-  --color-on-primary: #00344D;
-  --color-primary-container: #0EA5E9;
+  --color-primary: #8FB0FF;
+  --color-on-primary: #060D24;
+  --color-primary-container: #5082FD;
   --color-on-primary-container: #001E2F;
   --color-secondary: #A5CBE9;
   --color-on-secondary: #04344C;
@@ -22,22 +22,22 @@
   --color-on-error: #690005;
   --color-error-container: #93000A;
   --color-on-error-container: #FFDAD6;
-  --color-background: #0F1418;
-  --color-on-background: #DEE3E9;
-  --color-surface: #0F1418;
-  --color-surface-dim: #0A0F13;
+  --color-background: #080F26;
+  --color-on-background: #F2F5FF;
+  --color-surface: #080F26;
+  --color-surface-dim: #060D24;
   --color-surface-bright: #353A3E;
-  --color-surface-container-lowest: #0A0F13;
-  --color-surface-container-low: #171C20;
-  --color-surface-container: #1B2024;
-  --color-surface-container-high: #252B2F;
-  --color-surface-container-highest: #30353A;
-  --color-on-surface: #DEE3E9;
+  --color-surface-container-lowest: #060D24;
+  --color-surface-container-low: #0A1230;
+  --color-surface-container: #0E1738;
+  --color-surface-container-high: #121C42;
+  --color-surface-container-highest: #182554;
+  --color-on-surface: #F2F5FF;
   --color-surface-variant: #3E4850;
-  --color-on-surface-variant: #BEC8D2;
-  --color-outline: #88929B;
+  --color-on-surface-variant: #B4BEDC;
+  --color-outline: #8A96BA;
   --color-outline-variant: #3E4850;
-  --color-inverse-surface: #DEE3E9;
+  --color-inverse-surface: #F2F5FF;
   --color-inverse-on-surface: #2C3135;
   --color-inverse-primary: #006591;
 
@@ -70,16 +70,16 @@
 
 @layer base {
   html {
-    background-color: #0F1418;
-    color: #DEE3E9;
+    background-color: #080F26;
+    color: #F2F5FF;
     font-family: "Geist", sans-serif;
   }
 
   body {
     margin: 0;
     min-height: 100vh;
-    background-color: #0F1418;
-    color: #DEE3E9;
+    background-color: #080F26;
+    color: #F2F5FF;
     overflow-x: hidden;
   }
 
@@ -90,11 +90,11 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #0A0F13;
+    background: #060D24;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #30353A;
+    background: #182554;
     border-radius: 9999px;
   }
 
@@ -104,8 +104,8 @@
 
   /* Dark select dropdown option styling */
   select option {
-    background-color: #1B2024;
-    color: #DEE3E9;
+    background-color: #0E1738;
+    color: #F2F5FF;
   }
 }
 

@@ -97,6 +97,11 @@ def upgrade_on_start(root, settings):
         db.execute('BEGIN IMMEDIATE')
         if db.execute("SELECT 1 FROM engine_setting WHERE key='video-startup-v1'").fetchone():
             return
+        # Earlier explicit video installations predate video-startup-v1.
+        # Preserve their configured download policy and existing request cutoff.
+        if db.execute("SELECT 1 FROM engine_setting WHERE key='new-video-only' AND value='true'").fetchone() and db.execute(
+                "SELECT 1 FROM engine_setting WHERE key='video-first-id' AND CAST(value AS INTEGER)>0").fetchone():
+            return
         check(not db.execute("SELECT 1 FROM acquisition_job WHERE detached=0 AND state IN ('searching','expanding','submitting','uncertain','downloading','importing') LIMIT 1").fetchone(),
               'Finish active transfers on the previous image before upgrading.')
         check(not db.execute('SELECT 1 FROM release_selection LIMIT 1').fetchone(),

@@ -1,18 +1,124 @@
 <div align="center">
-  <img src="storiesonhand_web/static/stories-mark.png" width="52" alt="">
-  <h1>Stories on Hand</h1>
-  <p><strong>Discover movies, TV and anime. Request a title. Follow it all the way to your library.</strong></p>
-  <p><a href="https://storiesonhand.com">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a></p>
-  <a href="https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml"><img alt="Build checks" src="https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="AGPL 3.0 only" src="https://img.shields.io/badge/license-AGPL--3.0-86cfff"></a>
-  <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Docker-amd64%20%C2%B7%20arm64-95e3c4">
+  <img src="assets/banner.png" width="100%" alt="Stories on Hand — Discover, request and organize your media on your own server.">
+  <p><strong>Discover movies, TV and anime, then follow each request all the way to your library.</strong></p>
+  <p>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/StoriesOnHand/StoriesOnHand?labelColor=060c24&amp;color=5183fd"></a>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/pkgs/container/storiesonhand"><img alt="Docker image on GHCR for AMD64 and ARM64" src="https://img.shields.io/badge/Docker-GHCR-5183fd?labelColor=060c24&amp;logo=docker&amp;logoColor=white"></a>
+    <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5183fd?labelColor=060c24"></a>
+    <a href="https://discord.gg/fdKvVHny85"><img alt="Join the Stories on Hand Discord" src="https://img.shields.io/badge/Discord-Join%20us-5183fd?labelColor=060c24&amp;logo=discord&amp;logoColor=white"></a>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/StoriesOnHand/StoriesOnHand?style=flat&amp;labelColor=060c24&amp;color=5183fd"></a>
+    <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Linux-amd64%20%C2%B7%20arm64-5183fd?labelColor=060c24">
+  </p>
+  <p><a href="https://storiesonhand.com">Website</a> · <a href="https://demo.storiesonhand.com/settings?tab=system">Live demo</a> · <a href="#quick-start">Quick start</a> · <a href="#documentation">Docs</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
 </div>
 
 **[Stories on Hand 1.0 is out](https://github.com/StoriesOnHand/StoriesOnHand/releases/tag/v1.0.0)** — [Supported workflows and limits](REPLACEMENT_REVIEW.md) · [Release checks](docs/V1_ACCEPTANCE.md)
 
-[![Discover on desktop with a featured movie, watchlist and library shelf](storiesonhand_web/site/discover.jpg)](storiesonhand_web/site/discover.jpg)
+## Why Stories on Hand
 
 Stories on Hand is a self-hosted video manager for households. Pick a title from the couch, see what’s available and follow each episode through search, download and import. Your media stays on your server.
+
+You can use it alongside the media server and download client you already run. Bring your own media and sources. If you want to look around before installing, the [demo](https://demo.storiesonhand.com/settings?tab=system) uses fictional data.
+
+<a id="features"></a>
+
+## Features
+
+| Everyday use | Managing your server |
+| --- | --- |
+| **Discovery and requests**<br>Browse movies, TV and anime, keep a watchlist, and follow each request through search, download, import and into your library. | **Household permissions**<br>Set request approvals, give members permission to help with requests and issues, and manage viewing restrictions within the app. |
+| **Simple and Pro views**<br>Switch between Simple for everyday browsing and Pro for administration with the top toggle. | **Library tools**<br>Preview renames and moves before confirming, repair artwork and details, and match files to wanted items. |
+| **TV, anime and season packs**<br>Choose seasons, include specials and follow future seasons separately. Anime packs use verified episode numbering. | **Imports from other apps**<br>Bring over settings from Sonarr or Radarr and request history from Seerr. Review the migration before switching. |
+| **Subtitles**<br>Scan for full dialogue or forced subtitles, preview embedded captions and download subtitles. | **Downloads and monitoring**<br>See live download progress, monitor new releases and check job history when something needs attention. |
+
+## Screenshots
+
+[![Discover on desktop with a featured movie, watchlist and library shelf](storiesonhand_web/site/discover.jpg)](storiesonhand_web/site/discover.jpg)
+
+| Browse | Choose | Track |
+| :---: | :---: | :---: |
+| <a href="storiesonhand_web/site/mobile.jpg"><img src="storiesonhand_web/site/mobile.jpg" width="220" alt="Mobile Discover"></a> | <a href="storiesonhand_web/site/options.jpg"><img src="storiesonhand_web/site/options.jpg" width="220" alt="Admin destination and quality options"></a> | <a href="storiesonhand_web/site/requests.jpg"><img src="storiesonhand_web/site/requests.jpg" width="220" alt="Mobile request queue"></a> |
+| Find Calendar under Discover and request missing episodes by season. | Keep automatic routing, choose HD or 4K, or compare release scores as an admin. | Find a waiting episode, check a transfer or retry an import. |
+
+*Screenshots show the React app with sample data. More desktop screenshots: [Discover](docs/images/discover-desktop.png) · [Requests](docs/images/requests-desktop.png) · [System settings](docs/settings-overview.png).*
+
+## Quick start
+
+> [!IMPORTANT]
+> **Already installed?** Use the [Python upgrade guide](docs/PYTHON_UPGRADE.md) before changing images. Keep the old volumes intact. Rust databases require [separate migration review](docs/STATE.md).
+
+For a **fresh install**, save [compose.yaml](compose.yaml) or [compose.hardened.yaml](compose.hardened.yaml) as `compose.yaml`. The hardened option adds a read-only root, temporary storage, resource limits and log rotation.
+
+Use an empty directory on Linux. The first command prepares private folders for the container user (1000). On Docker Desktop, create empty data and testing folders with write access instead. Back up both folders together. The testing folder holds managed imports until you connect a library.
+
+```sh
+sudo install -d -m 700 -o 1000 -g 1000 data testing
+docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt
+```
+
+Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run `docker compose pull` and `docker compose up -d storiesonhand` in the original directory.
+
+For a trusted LAN, remove `127.0.0.1:` from the port mapping, restrict access with your firewall and use HTTPS for remote sign-in.
+
+Open [localhost:18187](http://localhost:18187), enter the private setup code and create your administrator. Verify your download client and library paths before enabling downloads. Use an HTTPS reverse proxy for remote access.
+
+**Container** · `ghcr.io/storiesonhand/storiesonhand:latest`
+
+[Host folder Compose](compose.yaml) · [Help](https://storiesonhand.com/help) · [Database and rollback](docs/STATE.md)
+
+## Integrations
+
+### What runs where
+
+- **Stories on Hand** handles household requests, approvals, release dates, built-in indexers, quality profiles, folder routing and import tracking.
+- **SABnzbd or qBittorrent** handles transfers. Usenet imports can start on completion. On a shared filesystem, torrents can appear in the library by hard link while the original seeds.
+- **Your media server** handles playback. Keep the same media paths mapped in Plex, Jellyfin or Emby.
+
+| Use | Works with |
+| --- | --- |
+| Playback and existing libraries | Plex, Jellyfin and Emby |
+| Downloads | SABnzbd and qBittorrent |
+| Indexers | Built-in indexers, Newznab and Torznab feeds; Prowlarr migration preview |
+| Metadata | TMDB |
+| Subtitles | SubDL and OpenSubtitles |
+| Moving an existing setup | [Sonarr and Radarr](docs/MIGRATING_FROM_ARR.md), [Seerr](docs/MIGRATING_FROM_SEERR.md) |
+| Notifications | Browser Web Push, email, Discord, Slack, Telegram, Pushover, Pushbullet, ntfy, Gotify and administrator webhooks |
+
+See [installation](docs/INSTALL.md#connect-services), [notifications](docs/NOTIFICATIONS.md) and [supported workflows and limits](REPLACEMENT_REVIEW.md) for setup and known limitations.
+
+## Documentation
+
+| Getting started and maintaining | Using Stories on Hand | Moving from another app |
+| --- | --- | --- |
+| [Installation](docs/INSTALL.md) | [Help](docs/HELP.md) · [Online help](https://storiesonhand.com/help) | [Sonarr and Radarr](docs/MIGRATING_FROM_ARR.md) |
+| [Upgrade from Python](docs/PYTHON_UPGRADE.md) | [Household administration](docs/ADMINISTRATION.md) | [Seerr](docs/MIGRATING_FROM_SEERR.md) |
+| [Wanted, calendar and backups](docs/OPERATIONS.md) | [Request approvals and budgets](docs/REQUEST_POLICIES.md) | [Shelfmark](docs/MIGRATING_FROM_SHELFMARK.md) |
+| [Database and rollback](docs/STATE.md) | [Library folders and existing files](docs/LIBRARY_LAYOUT.md) | [Supported workflows and limits](REPLACEMENT_REVIEW.md) |
+| [Diagnostic codes](docs/ERROR_CODES.md) | [Quality, upgrades and packs](docs/VIDEO_POLICIES.md) | [Development](docs/DEVELOPMENT.md) |
+| [Testing and release validation](docs/RELEASE_REVIEW.md) | [Notifications](docs/NOTIFICATIONS.md) | [Custom formats](docs/CUSTOM_FORMATS.md) |
+
+More guides: [Video discovery and Plex watchlists](docs/VIDEO_DISCOVERY.md) · [Release monitoring](docs/RELEASE_MONITORING.md) · [Media naming](docs/MEDIA_NAMING.md) · [Removing titles](docs/LIBRARY_REMOVAL.md) · [Reader accounts](docs/READER_ACCOUNTS.md) · [Native reading](docs/NATIVE_READING.md) · [Reading engine](docs/READING_ENGINE.md) · [Free books and films](docs/FREE_SOURCES.md).
+
+## Community and support
+
+Join the [Stories on Hand Discord](https://discord.gg/fdKvVHny85) to ask questions, get help installing or share your library.
+
+- **Setup help:** ask in **🤝・help**, or **🔧・install-and-setup** for installation questions.
+- **Bug reports:** search first, then open a post in the Discord **🐛・bug-reports** forum or [open a GitHub issue](https://github.com/StoriesOnHand/StoriesOnHand/issues/new/choose). Read the pinned **📌 How to Report a Bug (read first)** post before posting in the forum.
+- **Error codes:** if the app shows an error code, use its copy button and paste the code into your report. See [diagnostic codes](docs/ERROR_CODES.md) for what each one means.
+- **Feature requests:** use the Discord **💡・feature-requests** channel or [GitHub Issues](https://github.com/StoriesOnHand/StoriesOnHand/issues/new/choose).
+- **Private help:** open a ticket in **🎫・open-a-ticket**.
+- **Security:** report vulnerabilities privately through [the security policy](SECURITY.md).
+
+Please remove passwords, API keys, private addresses and personal library details from anything you post, including screenshots and logs.
+
+## Technical notes
+
+The notes below cover settings, household access, downloads and maintenance. Expand the section you need.
+
+<details>
+<summary><strong>Sharing the workload and household restrictions</strong></summary>
 
 ## Sharing the workload
 
@@ -32,6 +138,11 @@ Library organization protects reported alternate editions and multipart videos d
 **Restricted viewers** — Jellyfin catalog limits alone do not establish playback protection. See [viewing limits](docs/HELP.md#viewing-limits-and-jellyfin) before granting access.
 
 My Library indexes episode references during refresh and checks file availability when a page opens.
+
+</details>
+
+<details>
+<summary><strong>Settings, subtitles and downloads</strong></summary>
 
 ## Try the new settings
 
@@ -89,30 +200,34 @@ After a qBittorrent restart, Pro can resume tracking a shared torrent by its ori
 
 Choose a section in **Settings** or search for a task by name. **General** keeps personal preferences together. **System** groups administrator tools under downloads, library and server maintenance.
 
-[![System overview organized by downloads, library and server tasks](docs/settings-overview.png)](https://demo.storiesonhand.com/settings?tab=system)
-
 Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.
+
+<div align="center">
+<a href="https://demo.storiesonhand.com/settings?tab=system"><img src="docs/settings-overview.png" alt="System overview organized by downloads, library and server tasks"></a>
+</div>
+
+</details>
+
+<details>
+<summary><strong>Live download progress</strong></summary>
 
 ## Live download progress
 
 The queue reads worker samples for qBittorrent and SABnzbd without reloading the whole catalog. Active tabs check about every two seconds during transfers. A missing client estimate appears as ETA unknown. Wanted shows the current quality, target and format scores when available.
 
+</details>
+
+<details>
+<summary><strong>From watchlist to movie night</strong></summary>
+
 ## From watchlist to movie night
 
 Select a media type in Watchlist, then enter a title, genre, studio or network and press Search. Results include saved titles beyond the first page. Household restrictions apply before pages are counted. Clear the search to see the full permitted list.
 
-| Browse | Choose | Track |
-| :--- | :--- | :--- |
-| ![Mobile Discover](storiesonhand_web/site/mobile.jpg) | ![Admin destination and quality options](storiesonhand_web/site/options.jpg) | ![Mobile request queue](storiesonhand_web/site/requests.jpg) |
-| Find Calendar under Discover and request missing episodes by season. | Keep automatic routing, choose HD or 4K, or compare release scores as an admin. | Find a waiting episode, check a transfer or retry an import. |
+</details>
 
-*Screenshots show the React app with sample data.*
-
-### What runs where
-
-- **Stories on Hand** handles household requests, approvals, release dates, built-in indexers, quality profiles, folder routing and import tracking.
-- **SABnzbd or qBittorrent** handles transfers. Usenet imports can start on completion. On a shared filesystem, torrents can appear in the library by hard link while the original seeds.
-- **Your media server** handles playback. Keep the same media paths mapped in Plex, Jellyfin or Emby.
+<details>
+<summary><strong>Library moves, season packs, import and recovery details</strong></summary>
 
 Folder moves retain a staging link until commit so recovery can distinguish a published copy from an unrelated file with identical contents.
 
@@ -170,57 +285,19 @@ Speech previews show the selected track, clip range and language. Each file requ
 
 Offline Python upgrades preserve the automatic request cutoff or set a missing cutoff after the last existing request. See the [upgrade and rollback guide](docs/PYTHON_UPGRADE.md).
 
-## Quick start
+</details>
 
-> [!IMPORTANT]
-> **Already installed?** Use the [Python upgrade guide](docs/PYTHON_UPGRADE.md) before changing images. Keep the old volumes intact. Rust databases require [separate migration review](docs/STATE.md).
-
-For a **fresh install**, save [compose.starter.yaml](compose.starter.yaml) in an empty directory on a machine with Docker Compose. The starter uses private volumes and listens on the local machine.
-
-```sh
-docker compose -f compose.starter.yaml up -d
-docker compose -f compose.starter.yaml exec -T storiesonhand cat /data/setup-code.txt
-```
-
-Open [localhost:18187](http://localhost:18187), enter the private setup code and create your administrator. Verify your download client and library paths before enabling downloads. Use an HTTPS reverse proxy for remote access.
-
-**Container** · `ghcr.io/storiesonhand/storiesonhand:latest`
-
-[Host folder Compose](compose.yaml) · [Help](https://storiesonhand.com/help) · [Database and rollback](docs/STATE.md)
+<details>
+<summary><strong>When a request stalls</strong></summary>
 
 ### When a request stalls
 
 Open **Requests → Waiting** for release dates and retry times. Admins can use **Choose release** to review a specific episode. **Force download** overrides the retry timer for one selection. Home and air dates still apply. If a submission is uncertain, check the client before trying again.
 
-## Development
+</details>
 
-Use Python 3.13, Node 24, FFmpeg and Tesseract with English data.
-
-```sh
-python -m pip install -r requirements-server.txt
-cd ui
-npm ci --ignore-scripts
-npm run lint && npm test && npm run build
-cd ..
-python -m unittest discover -s tests
-```
-
-Found a bug? [Open an issue](https://github.com/StoriesOnHand/StoriesOnHand/issues).
-Use fictional examples and remove credentials, private addresses and personal
-library records. Report security issues through [the security policy](SECURITY.md).
-Development and test instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License and responsible use
-
-**AGPL-3.0-only.** Reused components retain their required licenses and notices:
-[LICENSE](LICENSE) · [NOTICE](NOTICE.md).
-
-Use only media and sources you are legally entitled to access. Stories on Hand
-does not supply media or grant rights to third-party content, and does not endorse
-copyright infringement. It is provided without warranty. [Full disclaimer](DISCLAIMER.md).
-
-AI tools assist with code, documentation, design and some visual assets.
-[AI disclosure](AI_DISCLOSURE.md).
+<details>
+<summary><strong>After upgrading a video server, privacy and maintenance</strong></summary>
 
 ## After upgrading a video server
 
@@ -281,3 +358,43 @@ Full and forced tracks have separate jobs. SubDL can supply a full track but can
 **Quality profiles** · In Pro, open Settings → Quality → Updates to refresh TRaSH Guides manually or on a schedule. Review preset changes before applying them.
 
 Wanted supports paged manual imports. Try both pages of the read-only Samples folder in the demo.
+
+</details>
+
+## Contributing
+
+Discuss substantial changes before opening a pull request. Use fictional test data, and preserve imported license notices. Read the [contributing guide](CONTRIBUTING.md) and [development rules](AGENTS.md) before you start.
+
+### Development
+
+Use Python 3.13, Node 24, FFmpeg and Tesseract with English data.
+
+```sh
+python -m pip install -r requirements-server.txt
+cd ui
+npm ci --ignore-scripts
+npm run lint && npm test && npm run build
+cd ..
+python -m unittest discover -s tests
+```
+
+Found a bug? [Open an issue](https://github.com/StoriesOnHand/StoriesOnHand/issues).
+Use fictional examples and remove credentials, private addresses and personal
+library records. Report security issues through [the security policy](SECURITY.md).
+Development and test instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+[Build checks for main](https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml): [![Build checks](https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/StoriesOnHand/StoriesOnHand/actions/workflows/verify.yml)
+
+## License and responsible use
+
+**AGPL-3.0-only.** Reused components retain their required licenses and notices:
+[LICENSE](LICENSE) · [NOTICE](NOTICE.md).
+
+Use only media and sources you are legally entitled to access. Stories on Hand
+does not supply media or grant rights to third-party content, and does not endorse
+copyright infringement. It is provided without warranty. [Full disclaimer](DISCLAIMER.md).
+
+AI tools assist with code, documentation, design and some visual assets.
+[AI disclosure](AI_DISCLOSURE.md).
+
+[Third-party notices](THIRD_PARTY_NOTICES.md)

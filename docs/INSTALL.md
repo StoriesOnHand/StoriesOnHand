@@ -4,61 +4,33 @@
 
 Use current Docker Compose with Linux containers. The standard installation pulls
 the prebuilt `ghcr.io/storiesonhand/storiesonhand:latest` image.
-The starter runs one service. Docker keeps the app's private data and test
-imports in named volumes. The only optional host folders are completed
-downloads at `/downloads` and your library at `/library`. Pick or create
-category folders inside the app.
 
-No source checkout, local build or registry account is needed. Create an empty
-installation folder and run:
+Use an empty directory on Linux. The first command prepares private folders for the container user (1000). On Docker Desktop, create empty data and testing folders with write access instead. Back up both folders together. The testing folder holds managed imports until you connect a library.
 
 ```sh
-curl -fL https://storiesonhand.com/compose.starter.yaml -o compose.yaml
+curl -fL https://storiesonhand.com/compose.yaml -o compose.yaml
+sudo install -d -m 700 -o 1000 -g 1000 data testing
 docker compose up -d
 docker compose exec -T storiesonhand cat /data/setup-code.txt
 ```
 
-Open `http://localhost:18187` (or your HTTPS address) and enter the one-time
-code to create your administrator. Keep that code private.
-In Dockge, use the starter to create a **new** stack. The same setup code is
-available in the Stories on Hand container terminal at `/data/setup-code.txt`.
-Choose the media types your instance will show: movies and shows, reading, or a
-custom selection. This is an administrator setting for everyone, available later
-under **Settings → Instance & diagnostics → Media types**. Existing requests,
-downloads and files are kept when types are hidden.
+For a read-only root, bounded temporary storage, resource limits and rotated logs, download [compose.hardened.yaml](../compose.hardened.yaml) as `compose.yaml` instead. Both variants drop all capabilities, block privilege escalation and run video mode by default.
 
-The guide continues through services, download paths, library folders, readers,
-language and a final review. Steps can be skipped and resumed in Settings.
-The code is consumed after account creation and is never printed to logs.
-Downloads remain paused until you explicitly enable them.
+Open http://localhost:18187 and enter the private code to create the administrator. Sign in again before connecting services. The code is consumed on setup. For real media, uncomment the optional read-only downloads and writable library mounts and check permissions for UID 1000. Keep these paths separate from the private folders.
 
-The service runs as UID/GID 1000 with a read-only container filesystem.
-Uncomment only the two mount lines you need and replace the host paths. The
-app user needs read access to downloads and write access to the library
-only if you enable imports. Docker keeps private settings in `/data/settings.json`
-inside the data volume. Do not delete that volume when updating.
+For a trusted LAN, remove `127.0.0.1:` from the port mapping, restrict access with your firewall and use HTTPS for remote sign-in.
 
-**Prefer host folders?** Use [the host-folder Compose](../compose.yaml).
-Its short-lived `setup` service prepares fresh `./config`, `./data` and
-`./testing` folders. For that layout, you can also find the setup code in
-`./data/setup-code.txt`. Older and CLI installs may use `./config/settings.json`.
-Preserve the applicable original file for recovery; in-app database backups
-deliberately exclude those keys. Restore it before starting a restored database.
-Keep its mounts away from existing media.
-For an established installation, preserve every existing mount and skip setup;
-changing from old named volumes or custom paths to the starter defaults creates
-a different, empty installation.
+Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run `docker compose pull` and `docker compose up -d storiesonhand` in the original directory. Keep the original settings file with the database backup. For older Python installs, follow [the upgrade guide](PYTHON_UPGRADE.md) first.
 
 The default address is http://localhost:18187 with loopback binding. HTTP is
 supported only on loopback for local setup. For other devices, use HTTPS through
 a reverse proxy, set the actual HTTPS application URL during initialization, and
 expose only the intended private listener. To change the host port, edit `18187`
 in the `ports:` line; keep the container port `8080`. To choose a different
-reviewed prebuilt release, change the `image:` tag (both lines in the host-folder Compose). Use `latest` for
+reviewed prebuilt release, change the `image:` tag. Use `latest` for
 the current stable release. The optional `beta` tag is reserved for experimental previews.
 Use a numbered tag such as `0.2.4-beta.10` to pin an older build.
-`pull_policy: always` checks the selected tag on startup; a
-numbered tag still stays on its immutable build. The starter needs no `.env`
+Run `docker compose pull` to fetch updates. The starter needs no `.env`
 file. Never put credentials in Compose or commit your runtime configuration.
 
 Behind a reverse proxy such as Traefik or Caddy, every visitor arrives from the
@@ -109,11 +81,6 @@ Use [TMDB API settings](https://www.themoviedb.org/settings/api) and
 TMDB recommends a desktop browser for API registration. Accept its terms yourself;
 keep your credential in the connection form, not in shared reports.
 
-Setup cannot silently finish with video search missing. A reading-only setup can
-explicitly choose **Continue without movie, TV & anime search for now** on Review,
-then **Finish without video search**. This keeps video search unavailable until
-TMDB is connected; it does not change acquisition, library permissions or accounts.
-
 ## Existing libraries
 
 The starter includes commented `/downloads` and `/library` mounts. Change the
@@ -122,55 +89,7 @@ read access to completed downloads and write access to the library parent.
 The library guide recognizes existing category folders or previews new ones
 before creating them. It never moves or renames your existing media.
 Keep acquisition paused until category folders and path mappings are reviewed.
-Leave these media mounts out of the one-time setup tool.
-
-For older installations whose configuration already uses `/existing`, the optional
-`compose.libraries.example.yaml` retains their separate library/download mounts
-with existing absolute host directories, read-only and without creating missing
-host folders. It mounts `EXISTING_LIBRARY` at `/existing`, `READING_LIBRARY` at
-`/library/reading` (reading matching can also scan registered folders under `/existing`)
-and `DOWNLOADS_FOLDER` at `/downloads`. Copy `.env.example` to `.env`, set the
-three paths, then combine the two Compose files. Its `/existing` mount requires
-the original `engine.existing_root=/existing` configuration. It is a legacy
-layout example, not a fresh-install shortcut. New installations should use the
-two parent mounts in the starter. Never add host-library mounts to the setup service.
-
-Background matching uses native Plex/Emby/Jellyfin provider IDs and file existence,
-plus EPUB identifiers/title+author and CBZ ComicInfo series metadata. Configure
-folder mappings under **Settings → Library folders → Match existing libraries**
-from each media server's container paths to Stories on Hand's mounted paths.
-Identical approved paths need no translation. Registered reading category folders
-are included in automatic metadata scans; you need not configure them twice.
-Additional reading roots can be supplied in private runtime configuration.
-An optional `manifest_file` can supply bibliographic records exported read-only
-from an existing library manager. Its records contain kind, title, authors, ISBNs,
-provider refs and absolute paths inside the mounted library; unknown fields are
-discarded and outside/missing files are rejected. Never include users or progress.
-Only bibliographic metadata is read; user reading/watching history is not imported
-by the library matcher. Administrator refresh/status is under Settings → Library folders.
-
-Example runtime fragment (no credentials):
-
-```json
-{
-  "library_inventory": {
-    "enabled": true,
-    "interval_seconds": 600,
-    "path_mappings": {"jellyfin": {"/media": "/library/video"}},
-    "reading_roots": [
-      {"kind": "book", "path": "/library/reading/ebooks"},
-      {"kind": "manga", "path": "/library/reading/manga"}
-    ]
-  }
-}
-```
-
-See the [library layout guide](LIBRARY_LAYOUT.md). Path mappings must be verified against the actual mounts. Reading roots must stay
-inside the configured library root. Files without sufficient metadata remain
-unmatched rather than guessing from similar names. Automatic mode scans one
-healthy video server with fallback; select all servers for distinct collections.
-Plex-only installations use the native Plex adapter. Audiobook matching supports adjacent metadata.json records and actual
-audio files; it does not scrape personal listening progress.
+Keep existing folder mappings on upgrade. See the [library layout guide](LIBRARY_LAYOUT.md) and verify each path inside the container. Use your media server connection to match existing titles.
 
 ## Importing new files
 

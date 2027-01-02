@@ -75,6 +75,15 @@ class UpgradeTests(unittest.TestCase):
             os.environ.pop('STORIESONHAND_VIDEO_ONLY',None)
             return runtime.create_app()
 
+    def test_existing_video_install_keeps_download_policy(self):
+        self.sql("DELETE FROM engine_setting WHERE key='video-startup-v1'")
+        self.sql("INSERT OR REPLACE INTO engine_setting VALUES('new-video-only','true'),('enabled','true'),('video-first-id','100')")
+        self.boot()
+        self.assertFalse(list(self.data.glob('before-video-*')))
+        with closing(sqlite3.connect(self.data/DB)) as db:
+            flags=dict(db.execute('SELECT * FROM engine_setting'))
+            self.assertEqual((flags['enabled'],flags['video-first-id']),('true','100'))
+
     def test_legacy_startup_once(self):
         self.sql("DELETE FROM engine_setting WHERE key='video-startup-v1'")
         (self.data/'connections-test.enc').write_bytes(b'opaque')

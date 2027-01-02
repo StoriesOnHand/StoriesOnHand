@@ -3,6 +3,7 @@ export type AppView =
   | 'library'
   | 'requests'
   | 'watchlist'
+  | 'dashboard'
   | 'wanted'
   | 'calendar'
   | 'releases'
@@ -116,6 +117,8 @@ export interface TransferItem {
 }
 
 export interface HouseholdRequest {
+  phase?: string;
+  issueCode?: string;
   scopeLabel?: string;
   id: string;
   mediaId?: string;
@@ -288,6 +291,7 @@ export interface ImportListEntry {
 }
 
 export interface ToastMessage {
+  undo?:()=>void;
   id: number;
   message: string;
   tone: 'success' | 'primary' | 'warning';

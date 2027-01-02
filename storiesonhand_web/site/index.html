@@ -2,60 +2,222 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stories on Hand · Your household’s video library</title>
 <meta name="description" content="Self-hosted discovery, household requests and library management for movies, TV and anime.">
-<meta name="theme-color" content="#091116">
-<link rel="icon" type="image/png" sizes="128x128" href="/soh-39f99e6c.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=39f99e6c">
+<meta name="theme-color" content="#060D24">
+<link rel="icon" href="/site-assets/stories-mark.png">
 <link rel="stylesheet" href="/site-assets/site.css?v={{ asset_revisions['site.css'] }}">
-<script src="/site-assets/site.js?v={{ asset_revisions['site.js'] }}" defer></script>
 </head>
 <body>
-<a href="#main" class="skip">Skip to content</a>
-<header class="wrap"><a class="brand" href="/"><img src="/site-assets/stories-mark.png" alt="">Stories on Hand</a>
-<nav><a href="#inside">Product tour</a><a href="#connections">Connections</a><a href="/help">Help</a><a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}">GitHub ↗</a></nav>
-<a class="button outline" href="#install">Install</a></header>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><img src="/site-assets/stories-mark.png" alt=""><span>Stories on Hand</span></a>
+    <nav aria-label="Primary">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="#docs">Docs</a>
+      <a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}">GitHub</a>
+      <a href="https://discord.gg/fdKvVHny85">Discord</a>
+    </nav>
+    <a class="btn btn-small" href="#install">Install</a>
+  </div>
+</header>
+
 <main id="main">
-<section class="hero"><div class="wrap">
-<p class="tag">Self-hosted &nbsp; / &nbsp; Open source &nbsp; / &nbsp; 1.0</p>
-<h1>What’s on<br><em>tonight?</em></h1>
-<p class="lead">Explore movies, TV and anime together. Request a title from your phone and see when it reaches your library.</p>
-<div class="actions"><a class="button" href="#install">Get started <span>↓</span></a><a class="button outline" href="#inside">Explore the app</a></div>
-</div></section>
-<div class="wrap">
-<figure class="desktop"><a href="/site-assets/discover.jpg" aria-label="Open the full desktop screenshot"><img width="1320" height="870" src="/site-assets/discover.jpg" alt="Stories on Hand desktop showing a featured film and library shelf"></a></figure>
-<section id="inside">
-<p class="tag">Product tour</p>
-<h2>From your couch to your server.</h2>
-<div class="tour">
-<div class="questions">
-<details open data-shot="mobile"><summary>01 <strong>Find your next watch</strong></summary><p>Review automatic downloads for new requests during setup. Pick your categories in General settings, then browse Korean dramas, anime or family films on Discover. Open Calendar under Discover or request missing episodes by season.</p></details>
-<details data-shot="options"><summary>02 <strong>Choose how it arrives</strong></summary><p>One tap for household members. Admins can check the suggested folder, choose a quality profile or select a specific release.</p></details>
-<details data-shot="requests"><summary>03 <strong>Follow every episode</strong></summary><p>See which episodes are downloading, waiting for release or ready to watch. Check retry times and resolve imports without starting over.</p></details>
-<a class="inline" href="https://demo.storiesonhand.com">Explore the demo ↗</a>
-</div>
-<figure><img id="phone" src="/site-assets/mobile.jpg" alt="Discover on a phone" width="780" height="1640" loading="lazy"></figure>
-</div></section>
-<section id="settings"><p class="tag">Inside Pro</p><h2>Find the setting you need.</h2>
-<p>Try requesting one season of a show in Simple or Pro. Preview a rename or folder move with fictional video and subtitle files. Try Library tools in the demo to match a sample video and preview its Plex or Jellyfin filename. Search for Lighthouse under Repair artwork and details to compare a saved title with a sample provider record.</p>
-<div class="columns"><article><h3>Follow a request</h3><p>Check release dates and seeding rules. Scan recent imports first. Choose full and forced subtitle tracks separately or together. Restore skipped subtitle matches by provider. Check individual feed results in Release rules. Open Job history to see where a search, download or import stopped. Reconnect a verified transfer without downloading it again.</p><p>Search Settings by task or expand one group at a time. Personal discovery choices live in General.</p><a href="/help#find-a-setting">Find a setting →</a></article>
-<article><h3>Review your library</h3><p>Compare editions, preview file names and match an import before committing it.</p><a href="https://demo.storiesonhand.com/settings?tab=system">Explore System →</a></article>
-<article><h3>Test an indexer</h3><p>In Pro, test Beacon Index for a simulated denial or Alpine Archive in Catalog for a passing result.</p><a href="https://demo.storiesonhand.com/settings?tab=indexers">Try the examples →</a></article></div></section>
-<section id="connections"><p class="tag">Connections</p><h2>Keep your media server.</h2>
-<div class="columns"><article><h3>Find a release</h3><p>Configure built-in indexers and quality rules. Automatic searches wait for a home release or episode air date.</p></article>
-<article><h3>Send it to your client</h3><p>Connect SABnzbd or qBittorrent. Import completed Usenet files or keep torrents seeding with hard links on a shared filesystem.</p></article>
-<article><h3>Watch where you like</h3><p>Map the folders your Plex, Jellyfin or Emby server already uses. Stories on Hand organizes the files. Your player handles playback.</p></article></div></section>
-<section id="install"><p class="tag">Docker Compose &nbsp; / &nbsp; AMD64 + ARM64</p><h2>Set up Stories on Hand.</h2>
-<div class="install"><div><h3>New installation</h3>
-<p>Save the <a href="/compose.starter.yaml">starter Compose file</a> in an empty directory. Run these commands there, then open <a href="http://localhost:18187">localhost:18187</a> on the Docker host and enter the private setup code.</p>
-<pre><code id="install-commands">docker compose -f compose.starter.yaml up -d
-docker compose -f compose.starter.yaml exec -T storiesonhand cat /data/setup-code.txt</code></pre>
-<button class="button" id="copy-commands">Copy commands</button>
-<details><summary>View starter Compose</summary><pre id="compose-file">{{ compose }}</pre><button class="button outline" id="copy-compose">Copy Compose</button></details>
-<p id="copy-status" role="status"></p></div>
-<aside><h3>Already running it?</h3><p>Keep your original data and configuration. Check older Python databases offline and prepare a separate copy before switching. Rust stores need a separate migration.</p>
-<a class="inline" href="https://github.com/StoriesOnHand/StoriesOnHand/blob/main/docs/PYTHON_UPGRADE.md">Read the upgrade guide ↗</a></aside></div>
-</section>
-</div></main>
-<footer class="wrap"><strong>Stories on Hand</strong><a href="/help">Help</a><a href="/license">License</a><a href="/disclaimer">Disclaimer</a><a href="/ai-disclosure">AI disclosure</a><p>App screenshots use sample data. No media is included. Use only sources you have permission to access.</p></footer>
-</body></html>
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">Self-hosted · Open source · 1.0</p>
+        <h1>What’s on <em>tonight?</em></h1>
+        <p class="lead">Explore movies, TV and anime together. Request a title from your phone and see when it reaches your library.</p>
+        <div class="actions">
+          <a class="btn" href="#install">Install</a>
+          <a class="btn btn-ghost" href="https://demo.storiesonhand.com">Live demo</a>
+          <a class="btn btn-ghost" href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}">GitHub</a>
+        </div>
+        <p class="hero-note">Your media stays on your server. Bring your own media and sources.</p>
+      </div>
+      <figure class="shot hero-shot">
+        <img src="/site-assets/discover.jpg" width="1320" height="870" alt="Stories on Hand desktop showing a featured film and library shelf">
+      </figure>
+    </div>
+  </section>
+
+  <section class="section" id="how">
+    <div class="wrap">
+      <p class="eyebrow">How it works</p>
+      <h2>From your couch to your server.</h2>
+      <ol class="steps">
+        <li>
+          <span class="num">01</span>
+          <h3>Find</h3>
+          <p>Browse movies, TV and anime on Discover. Open Calendar to see what’s coming, or request missing episodes by season.</p>
+          <img src="/site-assets/mobile.jpg" width="780" height="1640" alt="Discover on a phone">
+        </li>
+        <li>
+          <span class="num">02</span>
+          <h3>Request</h3>
+          <p>One tap for household members. Admins can check the suggested folder, choose a quality profile or select a specific release.</p>
+          <img src="/site-assets/options.jpg" width="780" height="1640" alt="Destination and quality choices when requesting a title">
+        </li>
+        <li>
+          <span class="num">03</span>
+          <h3>Watch in your own player</h3>
+          <p>Follow each request until it’s ready, then watch in Plex, Jellyfin or Emby. Stories on Hand organizes the files. Your player handles playback.</p>
+          <img src="/site-assets/requests.jpg" width="780" height="1640" alt="Household requests and download progress on a phone">
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section alt" id="modes">
+    <div class="wrap">
+      <p class="eyebrow">Simple vs Pro</p>
+      <h2>Two views of the same app.</h2>
+      <p class="section-lead">Household members always get Simple. Administrators can switch to Pro with the top toggle.</p>
+      <div class="modes">
+        <article class="card">
+          <p class="mode-label">Simple</p>
+          <h3>Everyday browsing</h3>
+          <p>Simple keeps ordinary tasks easy to find. Members use it to discover titles, request them and follow their requests.</p>
+          <ul>
+            <li>Discover, request and follow along</li>
+            <li>Choose seasons for TV and anime</li>
+            <li>Personal settings in General</li>
+          </ul>
+        </article>
+        <article class="card card-pro">
+          <p class="mode-label">Pro</p>
+          <h3>Administration</h3>
+          <p>Pro exposes additional controls for administrators: household, downloads, library tools and server maintenance.</p>
+          <ul>
+            <li>Approvals and household permissions</li>
+            <li>Library tools, quality and indexers</li>
+            <li>Switch back to Simple from the same toggle</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <p class="eyebrow">Features</p>
+      <h2>What Stories on Hand does.</h2>
+      <div class="features">
+        <article class="card"><h3>Discovery and requests</h3><p>Browse movies, TV and anime, keep a watchlist, and follow each request through search, download, import and into your library.</p></article>
+        <article class="card"><h3>Household permissions</h3><p>Set request approvals, let members help with requests and issues, and manage viewing restrictions inside the app.</p></article>
+        <article class="card"><h3>TV, anime and season packs</h3><p>Choose seasons, include specials when listed, and follow future seasons separately. Anime packs use verified episode numbering.</p></article>
+        <article class="card"><h3>Subtitles</h3><p>Scan for full dialogue or forced subtitles, preview embedded captions and download subtitle files.</p></article>
+        <article class="card"><h3>Library tools</h3><p>Preview renames and moves before confirming, repair artwork and details, and match files to wanted items.</p></article>
+        <article class="card"><h3>Imports from other apps</h3><p>Bring over settings from Sonarr or Radarr and request history from Seerr. Review the migration before switching.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt" id="works-with">
+    <div class="wrap">
+      <p class="eyebrow">Connections</p>
+      <h2>Works with what you already run.</h2>
+      <p class="section-lead">Keep your media server and download client. Stories on Hand handles requests and organization.</p>
+      <div class="integrations">
+        <div><h3>Playback</h3><p>Plex, Jellyfin and Emby</p></div>
+        <div><h3>Downloads</h3><p>SABnzbd and qBittorrent</p></div>
+        <div><h3>Import from</h3><p>Sonarr, Radarr and Seerr</p></div>
+      </div>
+      <p class="fine">Map the folders your media server already uses. Connect SABnzbd or qBittorrent for transfers. Review a Sonarr, Radarr or Seerr import before you switch.</p>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="wrap install-grid">
+      <div>
+        <p class="eyebrow">Docker Compose · AMD64 + ARM64</p>
+        <h2>Set up Stories on Hand.</h2>
+        <p>Save the <a href="/compose.yaml">starter Compose file</a> as compose.yaml in an empty directory. The first command prepares private folders for the container user (1000). On Docker Desktop, create empty data and testing folders with write access instead. Back up both folders together. The testing folder holds managed imports until you connect a library. Run these commands on Linux, then open <a href="http://localhost:18187">localhost:18187</a> on the Docker host and enter the private setup code.</p>
+        <div class="codebox">
+          <pre><code id="install-commands">sudo install -d -m 700 -o 1000 -g 1000 data testing
+docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt</code></pre>
+          <button class="btn btn-small" type="button" id="copy-commands">Copy commands</button>
+        </div>
+        <p class="fine"><a href="/compose.hardened.yaml">Hardened Compose</a> (save as compose.yaml) · For a trusted LAN, remove 127.0.0.1: from the port mapping, restrict access with your firewall and use HTTPS for remote sign-in.<br> · <a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}/blob/main/docs/INSTALL.md">Installation guide</a></p>
+        <p id="copy-status" class="fine" role="status"></p>
+      </div>
+      <aside class="card">
+        <h3>Already running it?</h3>
+        <p>Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run docker compose pull and docker compose up -d storiesonhand in the original directory. Check older Python databases offline and prepare a separate copy before switching. Rust stores need a separate migration.</p>
+        <a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}/blob/main/docs/PYTHON_UPGRADE.md">Read the upgrade guide</a>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section alt" id="community">
+    <div class="wrap community">
+      <div>
+        <p class="eyebrow">Community</p>
+        <h2>Come hang out on Discord.</h2>
+        <p>Ask questions, get help installing, share your library or suggest a feature. If the app shows an error code, use its copy button and include the code when you report a bug.</p>
+      </div>
+      <a class="btn" href="https://discord.gg/fdKvVHny85">Join the Discord</a>
+    </div>
+  </section>
+
+  <section class="section" id="docs">
+    <div class="wrap">
+      <p class="eyebrow">Docs</p>
+      <h2>Guides and settings tips.</h2>
+      <p class="section-lead">Open the help guide, or expand the settings tips below.</p>
+      <div class="doc-links">
+        <a href="/help">Help guide</a>
+        <a href="/help#find-a-setting">Find a setting</a>
+        <a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}/blob/main/docs/INSTALL.md">Installation</a>
+        <a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}">GitHub</a>
+      </div>
+      <details class="tips">
+        <summary>Inside Pro: find the setting you need</summary>
+        <p>Try requesting one season of a show in Simple or Pro. Preview a rename or folder move with fictional video and subtitle files. Try Library tools in the demo to match a sample video and preview its Plex or Jellyfin filename. Search for Lighthouse under Repair artwork and details to compare a saved title with a sample provider record.</p>
+        <div class="tips-grid">
+          <article>
+            <h3>Follow a request</h3>
+            <p>Check release dates and seeding rules. Scan recent imports first. Choose full and forced subtitle tracks separately or together. Restore skipped subtitle matches by provider. Check individual feed results in Release rules. Open Job history to see where a search, download or import stopped. Reconnect a verified transfer without downloading it again.</p>
+            <p>Search Settings by task or expand one group at a time. Personal discovery choices live in General.</p>
+            <a href="/help#find-a-setting">Find a setting</a>
+          </article>
+          <article>
+            <h3>Review your library</h3>
+            <p>Compare editions, preview file names and match an import before committing it.</p>
+            <a href="https://demo.storiesonhand.com/settings?tab=system">Explore System</a>
+          </article>
+          <article>
+            <h3>Test an indexer</h3>
+            <p>In Pro, test Beacon Index for a simulated denial or Alpine Archive in Catalog for a passing result.</p>
+            <a href="https://demo.storiesonhand.com/settings?tab=indexers">Try the examples</a>
+          </article>
+        </div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <div class="brand"><img src="/site-assets/stories-mark.png" alt=""><strong>Stories on Hand</strong></div>
+    <nav aria-label="Footer">
+      <a href="/help">Help</a>
+      <a href="/license">License</a>
+      <a href="/disclaimer">Disclaimer</a>
+      <a href="/ai-disclosure">AI disclosure</a>
+      <a href="{{ repository or 'https://github.com/StoriesOnHand/StoriesOnHand' }}">GitHub</a>
+      <a href="https://discord.gg/fdKvVHny85">Discord</a>
+    </nav>
+    <p>AGPL-3.0. Bring your own media. App screenshots use sample data. No media is included. Use only sources you have permission to access.</p>
+  </div>
+</footer>
+
+<script defer src="/site-assets/site.js?v={{ asset_revisions['site.js'] }}"></script>
+</body>
+</html>

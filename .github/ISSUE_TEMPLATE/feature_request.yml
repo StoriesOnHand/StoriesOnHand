@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest an improvement or a new feature for Stories on Hand.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search existing issues](https://github.com/StoriesOnHand/StoriesOnHand/issues) first and add to an existing request if you find the same idea. This is a public issue, so don't include passwords, API keys, private addresses or personal library details.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem or the thing that's harder than it should be.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe how you'd like Stories on Hand to work.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: How do you handle this now? Have you considered another approach?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add any examples or screenshots. Remove private information before uploading.
+    validations:
+      required: false

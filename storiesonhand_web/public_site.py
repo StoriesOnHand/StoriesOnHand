@@ -32,7 +32,7 @@ def create_site():
     @app.get('/')
     def home():
         return render_template_string((ROOT/'site/index.html').read_text(encoding='utf-8'),repository=repository,
-          readme='/help',compose=(ROOT.parent/'compose.starter.yaml').read_text(encoding='utf-8'),asset_revisions=asset_revisions)
+          readme='/help',compose=(ROOT.parent/'compose.yaml').read_text(encoding='utf-8'),asset_revisions=asset_revisions)
 
     @app.get('/health')
     def health():return jsonify(ok=True,mode='public-project-site')
@@ -57,9 +57,13 @@ def create_site():
     def compose():
         return send_file(ROOT.parent/'compose.yaml',mimetype='application/yaml',as_attachment=True,download_name='compose.yaml')
 
+    @app.get('/compose.hardened.yaml')
+    def hardened():
+        return send_file(ROOT.parent/'compose.hardened.yaml',mimetype='application/yaml',as_attachment=True,download_name='compose.hardened.yaml')
+
     @app.get('/compose.starter.yaml')
     def compose_starter():
-        return send_file(ROOT.parent/'compose.starter.yaml',mimetype='application/yaml',as_attachment=True,download_name='compose.yaml')
+        return send_file(ROOT.parent/'compose.yaml',mimetype='application/yaml',as_attachment=True,download_name='compose.yaml')
 
     @app.get('/site-assets/stories-mark.png')
     def mark():return send_file(ROOT/'static/stories-mark.png',mimetype='image/png',max_age=86400)

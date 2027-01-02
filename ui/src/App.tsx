@@ -3,6 +3,8 @@ import {WelcomeCategories} from './components/CategoryPicker';
 import React from 'react';
 import {ChevronDown,ListFilter} from 'lucide-react';
 import './components/Discover.css';
+import './components/Redesign.css';
+import {Dashboard} from './components/Dashboard';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppView, InterfaceMode, IssueItem, MediaItem, MediaKind, SettingsTab, ToastMessage, WantedItem } from './types/glassarr';
 import { viewSessionFor, allowed, api, loadView, search, toMedia, visible } from './api';
@@ -80,7 +82,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const user = session.user;
   const [requestedRoute,setRoute] = useState(currentRoute);
   const route:Route = React.useMemo(():Route=>user.admin ? requestedRoute :
-    ['wanted','releases'].includes(requestedRoute.view) ? {...requestedRoute,view:'discover',tab:'general'} :
+    ['dashboard','wanted','releases'].includes(requestedRoute.view) ? {...requestedRoute,view:'discover',tab:'general'} :
     {...requestedRoute,tab:requestedRoute.tab==='updates'?'updates':'general'},[user.admin,requestedRoute]);
   const {view:activeView,kind:kindFilter,term} = route;
   const activeSettingsTab = route.tab;
@@ -170,9 +172,9 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     const timer=window.setTimeout(()=>{if(!document.hidden)refresh()},busy||route.requestStatus==='searching'?8000:30000);
     return ()=>window.clearTimeout(timer);
   },[activeView,loading,baseData,refresh,route.requestStatus]);
-  const toast = useCallback((message:string,tone:ToastMessage['tone']='success')=>{
+  const toast = useCallback((message:string,tone:ToastMessage['tone']='success',undo?:()=>void)=>{
     const id = ++sequence.current;
-    setToasts(prev=>[...prev.slice(-2),{id,message,tone}]);
+    setToasts(prev=>[...prev.slice(-2),{id,message,tone,undo}]);
     setTimeout(()=>setToasts(prev=>prev.filter(t=>t.id!==id)),5000);
   },[]);
   // Global Cmd+K / Ctrl+K shortcut for Command Palette
@@ -260,13 +262,13 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   },[toast]);
 
   const post = (path:string,body:Row) => api(path,undefined,{csrf:session.csrf,body});
-  async function change(path:string,body:Row,success:string,method:'POST'|'DELETE'='POST') {
+  async function change(path:string,body:Row,success:string,method:'POST'|'DELETE'='POST',undo?:()=>void) {
     const id = `${method}:${path}:${JSON.stringify(body)}`;
     if (pending.current.has(id)) return false;
     pending.current.add(id);
     try {
       const result = await api(path,undefined,{csrf:session.csrf,body,method});
-      toast(text(result.message) || success);return true;
+      toast(text(result.message) || success,"success",undo);return true;
     } catch(e) {toast(message(e),'warning');return false;}
     finally {pending.current.delete(id);refresh();}
   }
@@ -285,7 +287,8 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   };
   const handleToggleWatchlist = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
-    if (item) void change(`catalog/${id}/watchlist`,{enabled:!item.watchlisted},'Watchlist updated.');
+    if (item) void change(`catalog/${id}/watchlist`,{enabled:!item.watchlisted},item.watchlisted?'Removed from watchlist':'Added to watchlist','POST',
+      ()=>void change(`catalog/${id}/watchlist`,{enabled:item.watchlisted},'Watchlist restored.'));
   };
   const handleRequestMedia = (id:string) => {
     const item = data?.media.find(i=>i.id===id);
@@ -392,6 +395,8 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           <span>Use fictional data only. Try Ctrl+K or ⌘K to search.</span>
           <button className="ml-auto underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
         </aside>}
+        {user.admin&&activeView==='settings'&&<button className="text-primary mb-3 lg:hidden" onClick={()=>handleNavigate('dashboard')}>Open dashboard →</button>}
+        {user.admin&&activeView==='dashboard'&&<Dashboard requests={state.requests} approve={handleApproveRequest} decline={handleDeclineRequest} stale={!!failure||loading} demo={!!session.demo}/>}
         {activeView==='discover'&&!term&&!session.demo&&preferences.videoShelves==null&&<WelcomeCategories save={save} busy={saving}/>}
         {failure && <p role="alert" className="glass-panel p-4 mb-5 rounded-2xl text-error">{failure} <button className={actionStyle} onClick={refresh}>Try again</button></p>}
         {data?.warnings.map(w=><p role="alert" className="text-sm text-tertiary my-2" key={w}>{w}</p>)}

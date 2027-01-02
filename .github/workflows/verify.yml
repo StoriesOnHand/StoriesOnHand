@@ -185,20 +185,26 @@ jobs:
           COMPOSE_PROJECT_NAME: soh-ci
         run: |
           docker build --build-arg APP_REVISION="$GITHUB_SHA" -t soh-ci:candidate .
-          docker compose -f compose.starter.yaml -f - up -d --wait --wait-timeout 120 <<'YAML'
+          install_dir=$(mktemp -d)
+          echo "SOH_INSTALL=$install_dir" >> "$GITHUB_ENV"
+          cp compose.yaml "$install_dir/"
+          sudo install -d -o 1000 -g 1000 -m 700 "$install_dir/data" "$install_dir/testing"
+          docker compose -f "$install_dir/compose.yaml" -f - up -d --wait --wait-timeout 120 <<'YAML'
           services:
             storiesonhand:
               image: soh-ci:candidate
               pull_policy: never
           YAML
           curl -fsS http://127.0.0.1:18187/health | python -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["setupRequired"]'
-          docker compose -f compose.starter.yaml exec -T storiesonhand test -s /app/storiesonhand_web/static/hub/index.html
+          docker compose -f "$install_dir/compose.yaml" exec -T storiesonhand test -s /app/storiesonhand_web/static/hub/index.html
+          docker compose -f "$install_dir/compose.yaml" exec -T storiesonhand cat /data/setup-code.txt | python scripts/smoke_install.py 18187
+          docker compose -f "$install_dir/compose.yaml" exec -T storiesonhand test ! -e /data/setup-code.txt
           docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 soh-ci:candidate python -B -m unittest discover -s tests -p test_video_hub.py
       - name: Remove only this runner's synthetic installation
         if: always()
         env:
           COMPOSE_PROJECT_NAME: soh-ci
-        run: docker compose -f compose.starter.yaml down --volumes
+        run: if [ -n "$SOH_INSTALL" ]; then docker compose -f "$SOH_INSTALL/compose.yaml" down; fi
 
   build-latest:
     needs: [boundary, verify]

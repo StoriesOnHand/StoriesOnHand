@@ -1,3 +1,4 @@
+import {Journey} from './Journey';
 import {RequestActivity} from './RequestActivity';
 import { RequestEpisodes } from './SeasonBrowser';
 import { ReleasePicker } from './ReleasePicker';
@@ -82,6 +83,8 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
         </select>
       </label>
       </div>
+      <nav className="request-filters" aria-label="Filter requests">{filters.map(([value,label])=>
+        <button key={value} aria-pressed={status===value} onClick={()=>onStatus(value)}>{label}</button>)}</nav>
       {/* Requests List */}
       <div className="space-y-3">
         {requests.length === 0 ? (
@@ -132,6 +135,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     <a className="text-xs text-primary underline" href="/settings?tab=system&panel=server">Review release country and optional fallback</a>}
                   {adminCsrf&&/Requires (?:4K|[0-9]+p)|GB movie limit|outside the selected profile/i.test(req.statusText||'')&&
                     <a className="text-xs text-primary underline" href="/settings?tab=quality">Review resolution and size limits</a>}
+                  <Journey item={req}/>
                   <RequestActivity req={req} stale={stale}/>
                   {req.retryDetails?.map(d=><div key={d.unit} className="mt-1 text-xs text-on-surface-variant">
                     {d.unit==='TITLE'?'Movie':d.unit} · {d.reason} · Next attempt after {new Date(d.retryAt*1000).toLocaleString()}

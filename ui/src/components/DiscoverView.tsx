@@ -240,15 +240,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   }`}
                 />
                 <div
-                  className={`absolute inset-0 bg-gradient-to-br ${slide.accentGradient} opacity-45 mix-blend-multiply`}
+                  className={`absolute inset-0 bg-gradient-to-br ${slide.accentGradient} opacity-15 mix-blend-multiply`}
                 />
               </div>
             );
           })}
 
           {/* Multi-layer scrim for crisp text legibility across any artwork */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#080C10]/95 via-[#080C10]/72 to-[#080C10]/18 pointer-events-none" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#080C10]/95 via-[#080C10]/30 to-[#080C10]/20 pointer-events-none" />
+          <div className="hero-shade absolute inset-0 pointer-events-none" />
 
           {/* Hovering Left / Right Carousel Arrows */}
           {slides.length > 1 && (
@@ -340,7 +339,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectMedia(spotlight.id)}
-                    className="px-5 py-2.5 rounded-xl bg-primary text-[#07131C] font-semibold text-sm inline-flex items-center gap-2 hover:brightness-110 hover:-translate-y-0.5 transition-all shadow-[0_0_26px_rgba(137,206,255,0.3)]"
+                    className="hero-detail px-5 py-2.5 rounded-xl bg-primary text-[#07131C] font-semibold text-sm inline-flex items-center gap-2 hover:brightness-110 hover:-translate-y-0.5 transition-all shadow-[0_0_26px_rgba(137,206,255,0.3)]"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     Open Details
@@ -365,7 +364,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onRequestMedia(spotlight.id)}
-                      className="px-4 py-2.5 rounded-xl bg-tertiary/20 border border-tertiary/40 text-sm font-medium text-tertiary hover:bg-tertiary hover:text-[#181007] transition-colors backdrop-blur-md"
+                      className="hero-request px-4 py-2.5 rounded-xl bg-tertiary/20 border border-tertiary/40 text-sm font-medium text-tertiary hover:bg-tertiary hover:text-[#181007] transition-colors backdrop-blur-md"
                     >
                       Request Title
                     </button>
@@ -406,6 +405,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </section>
       )}
 
+      <ContinueRequests requests={requests} open={()=>onNavigate('requests')} select={onSelectMedia}/>
       {/* Horizontal This week Strip with Hovering Scroll Arrows */}
       <section aria-label="This week" className="space-y-3">
           <div className="flex items-center justify-between gap-3">
@@ -821,3 +821,16 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
     </article>
   );
 };
+
+function ContinueRequests({requests,open,select}:{requests:HouseholdRequest[];open:()=>void;select:(id:string)=>void}){
+ const current=requests.filter(r=>!['ready','declined'].includes(r.status)).sort((a,b)=>b.transfers.length-a.transfers.length).slice(0,6);
+ if(!current.length)return null;
+ return <section className="continue"><header><h2>Continue your requests</h2><button onClick={open}>All requests →</button></header>
+ <div>{current.map(r=>{
+ const t=r.transfers[0];
+ return <button key={r.id} onClick={()=>r.mediaId?select(r.mediaId):open()}>
+ {r.posterUrl&&<img src={r.posterUrl} alt="" loading="lazy"/>}
+ <span><strong>{r.title}</strong><small>{t?[t.client,t.progress==null?'Downloading':t.progress+'%',t.eta].join(' · '):r.statusText}</small>
+ {t&&<progress max={100} value={t.progress} aria-label={r.title}/>}</span>
+ </button>})}</div></section>
+}

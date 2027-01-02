@@ -2,6 +2,17 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "1.0.1",
+      "title": "Simpler installs and a clearer request journey",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Choose compose.yaml or compose.hardened.yaml for fresh installs. Both use private data and testing folders, localhost and video mode by default.",
+        "Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run docker compose pull and docker compose up -d storiesonhand in the original directory.",
+        "Follow active requests from Discover and see each stage on Requests."
+      ]
+    },
+    {
       "version": "1.0.0",
       "title": "Stories on Hand 1.0 for movies, TV and anime",
       "date": "2027-01-01",

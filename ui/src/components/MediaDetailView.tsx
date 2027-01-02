@@ -58,13 +58,13 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
         Back
       </button>
 
-      {/* Frosted Detail Banner with Full-Bleed Blurred Poster Backdrop */}
+      {/* Title artwork */}
       <section className="relative rounded-3xl overflow-hidden glass-hero bg-surface-container/60">
         <img
-          src={item.posterUrl}
+          src={item.backdrop || item.posterUrl}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-35 saturate-150 pointer-events-none"
+          className="absolute inset-0 w-full h-full object-cover detail-cover pointer-events-none"
         />
         <div className={`absolute inset-0 bg-gradient-to-br ${item.accentGradient} opacity-70`} />
         <div className="absolute inset-0 bg-gradient-to-t from-[#090D11]/95 via-[#090D11]/78 to-[#090D11]/40" />
@@ -175,7 +175,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
         </div>
       </section>
 
-      {item.kind !== 'movie' && <SeasonBrowser id={item.id} refreshKey={item} onToggle={ep=>onToggleEpisodeMonitor(item.id,ep)} />}
+      {item.kind !== 'movie' && <div className="episode-board"><SeasonBrowser id={item.id} refreshKey={item} onToggle={ep=>onToggleEpisodeMonitor(item.id,ep)} /></div>}
 
       {matchingReleases.length>0 && <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
         <h2 className="font-display text-lg font-semibold">Indexed Releases · {matchingReleases.length}</h2>

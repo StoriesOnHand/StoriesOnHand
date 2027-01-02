@@ -139,6 +139,7 @@ function SeasonPanel({id,season:s,onToggle}:Props & {season:Season}){
       className="w-full py-4 flex items-center gap-3 text-left hover:text-primary">
       <ChevronDown size={17} className={open?'rotate-180':''}/>
       <span className="font-medium">{label}</span>
+      {!!total&&<progress max={total} value={count} aria-label={label+" in library"}/>}
       <span className={`ml-auto text-xs font-mono ${total===count?'text-success':'text-on-surface-variant'}`}>
         {count}{total?` / ${total}`:''} in library
       </span>

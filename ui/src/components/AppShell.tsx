@@ -205,6 +205,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               Manage
             </div>
             <div className="mt-1 space-y-1">
+              {interfaceMode==='pro'&&<SidebarButton icon={Activity} label="Dashboard" active={isNavActive('dashboard')} onClick={()=>onNavigate('dashboard')}/>}
               {interfaceMode==='pro' && <SidebarButton
                 icon={ListChecks}
                 label="Wanted"
@@ -474,13 +475,14 @@ export const AppShell: React.FC<AppShellProps> = ({
             { view: 'requests', label: 'Requests', icon: Inbox, badge: pendingRequestsCount },
             { view: 'wanted', label: 'Wanted', icon: ListChecks, badge: wantedCount },
             { view: 'settings', label: 'Settings', icon: Settings },
+            { view: 'watchlist', label: 'Watchlist', icon: Bookmark },
           ] as {
             view: AppView;
             label: string;
             icon: React.ComponentType<{ className?: string }>;
             badge?: number;
           }[]
-        ).filter(i=>interfaceMode==='pro'||i.view!=='wanted').map(({ view, label, icon: Icon, badge }) => {
+        ).filter(i=>interfaceMode==='pro'?i.view!=='watchlist':!['wanted','settings'].includes(i.view)).map(({ view, label, icon: Icon, badge }) => {
           const active =
             activeView === view || (view === 'discover' && activeView === 'calendar');
           return (

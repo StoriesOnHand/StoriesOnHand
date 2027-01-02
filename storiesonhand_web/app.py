@@ -683,6 +683,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
     @app.get('/settings/blocklist')
     @app.get('/settings/instance')
     @app.get('/calendar')
+    @app.get('/dashboard')
     @app.get('/wanted')
     @app.get('/releases')
     @app.get('/backups')
@@ -711,7 +712,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             response.headers['Cache-Control']='private, no-store'
             return response
         if request.path.rstrip('/') in ('', '/login', '/search', '/discover', '/library', '/watchlist', '/requests',
-                                        '/calendar', '/wanted', '/releases', '/issues', '/settings') and load_user():
+                                        '/calendar', '/dashboard', '/wanted', '/releases', '/issues', '/settings') and load_user():
             try:
                 response = app.send_static_file('hub/index.html')
             except NotFound:

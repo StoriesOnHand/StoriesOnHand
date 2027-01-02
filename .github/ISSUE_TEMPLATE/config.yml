@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discord bug-reports forum
+    url: https://discord.gg/fdKvVHny85
+    about: Join the server, then open the 🐛・bug-reports forum under 🛟 SUPPORT. Read the pinned guide and search before posting.
+  - name: Stories on Hand Discord
+    url: https://discord.gg/fdKvVHny85
+    about: Ask for help with installation and setup, share your library or discuss the project.
+  - name: Documentation and help
+    url: https://github.com/StoriesOnHand/StoriesOnHand/blob/main/docs/HELP.md
+    about: Read the Stories on Hand help guide.
+  - name: Report a security vulnerability
+    url: https://github.com/StoriesOnHand/StoriesOnHand/blob/main/SECURITY.md
+    about: Report security vulnerabilities privately. Don't post details in a public issue.

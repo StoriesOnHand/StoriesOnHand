@@ -172,13 +172,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {filtered.length === 0 ? (
         <div className="glass-panel rounded-3xl p-12 text-center">
           <div className="font-display text-lg font-semibold text-on-surface">
-            No matching titles
+            {mode==='watchlist'&&!initialSearch&&kindFilter==='all'&&statusFilter==='all'?<>
+                <Bookmark className="mx-auto mb-4 size-14 text-primary"/>Your watchlist is empty
+              </>:'No matching titles'}
           </div>
           <p className="text-sm text-on-surface-variant mt-1">
             {mode === 'watchlist' && !initialSearch && kindFilter==='all' && statusFilter==='all'
               ? 'Bookmark titles from Discover or My Library to track them here.'
               : initialSearch || statusFilter!=='all' || kindFilter!=='all' ? 'Clear your search or filters to see more titles.' : 'No matched video files yet. Check the media server connection and library paths in Settings.'}
           </p>
+          {mode==='watchlist'&&<a href="/discover" className="inline-block mt-5 primary-action">Browse Discover</a>}
         </div>
       ) : layout === 'grid' ? (
         /* Poster Wall Grid */

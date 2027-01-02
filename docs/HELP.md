@@ -269,15 +269,27 @@ Regional drama categories cover China, Japan, South Korea, India, Taiwan and Tha
 
 An offline upgrade leaves downloads and release feeds paused in the prepared copy. Verify the request list, folders and clients before enabling them. If the old database had no automatic download cutoff, earlier requests remain on hold.
 
-For a new installation, download the starter Compose file from the project homepage. Save it as `compose.yaml` in its own directory. Add the media mounts you need, then run the following in that directory.
+For a new installation, download the starter Compose file from the project homepage. Save it as `compose.yaml` in its own directory. Use an empty directory on Linux. The first command prepares private folders for the container user (1000). On Docker Desktop, create empty data and testing folders with write access instead. Back up both folders together. The testing folder holds managed imports until you connect a library.
 
 ```sh
+sudo install -d -m 700 -o 1000 -g 1000 data testing
 docker compose up -d
+docker compose exec -T storiesonhand cat /data/setup-code.txt
 ```
+
+Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run `docker compose pull` and `docker compose up -d storiesonhand` in the original directory.
+
+For a trusted LAN, remove `127.0.0.1:` from the port mapping, restrict access with your firewall and use HTTPS for remote sign-in.
 
 Open `http://127.0.0.1:18187` on the Docker host. The starter binds to that host. For phone access, use your household’s configured HTTPS address. Keep private configuration, data and testing storage separate from media.
 
 Already using Stories on Hand? Follow [version and updates](#version-and-updates) instead.
+
+### Finding your way around
+
+In Discover, **Continue your requests** shows recent active titles. Open Requests to check the current stage, download progress and any available error code. For a series, choose the whole show, selected seasons or individual episodes from one page. Use Watchlist to save a title without requesting it. Undo is available briefly after a change.
+
+In Pro, open **Dashboard** for approvals, recent requests, configured services and free space on the app data drive. On phones, open Settings and choose **Open dashboard**. A configured connection still needs a successful connection test.
 
 ## Guided first launch
 
