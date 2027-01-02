@@ -1,0 +1,134 @@
+name: Discord release post
+
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published stable tag to deliberately repost, e.g. v1.0.15'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: >-
+      github.repository == 'StoriesOnHand/StoriesOnHand' &&
+      github.run_attempt == 1 &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'success') ||
+       (github.event_name == 'release' && github.event.release.author.login != 'github-actions[bot]') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    concurrency:
+      group: discord-release-${{ github.event.workflow_run.head_sha || github.event.release.tag_name || inputs.tag }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Select a published release and build the changelog card
+        id: pick
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json, os, re, subprocess
+          from pathlib import Path
+          from datetime import datetime
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          def api(path):
+              return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/{path}']))
+
+          def skip(reason):
+              print('No announcement:', reason)
+              raise SystemExit(0)
+
+          # Verify publishes with GITHUB_TOKEN. Manual releases use the release event instead.
+          if 'workflow_run' in event:
+              run = event['workflow_run']
+              sha = run['head_sha']
+              release = api('releases/latest')
+              # One-time launch test only for the merge adding this workflow to the v1.0.15 base.
+              base = '5673bb244b765856ce67714610811be43b0fa7c5'
+              if release['tag_name'] == 'v1.0.15':
+                  commit = api('commits/' + sha)
+                  if not (commit['parents'][0]['sha'] == base and
+                          any(f['filename'] == '.github/workflows/discord-release.yml' and
+                              f['status'] == 'added' for f in commit['files']) and
+                          run['run_attempt'] == 1):
+                      skip('launch test does not apply')
+                  expected = base
+              else:
+                  expected = sha
+                  if not (datetime.fromisoformat(run['run_started_at'].replace('Z', '+00:00')) <=
+                          datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')) <=
+                          datetime.fromisoformat(run['updated_at'].replace('Z', '+00:00'))):
+                      skip('release outside this Verify attempt')
+              if release['author']['login'] != 'github-actions[bot]' or release['target_commitish'] != expected:
+                  skip('different publisher or commit')
+          else:
+              expected = None
+              tag = event['release']['tag_name'] if 'release' in event else event['inputs']['tag']
+              if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+                  skip('not a stable version tag')
+              release = api('releases/tags/' + tag)
+              if 'release' in event and release['id'] != event['release']['id']:
+                  skip('release replaced')
+
+          tag = release['tag_name']
+          if release['draft'] or release['prerelease'] or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag):
+              skip('not a public stable version')
+          if expected and api('git/ref/tags/' + tag)['object']['sha'] != expected:
+              skip('tag points elsewhere')
+          url = release['html_url']
+          notes = re.sub(r'<!--.*?-->', '', release['body'] or '', flags=re.S).strip().replace('\r', '')
+          if len(notes.encode('utf-16-le')) > 7600:
+              notes = notes.encode('utf-16-le')[:7500].decode('utf-16-le', 'ignore').rsplit('\n', 1)[0]
+              notes += f'…\n\n[Read the full notes]({url})'
+          card = dict(title=f'Stories on Hand {tag} is out', url=url, color=5276413,
+                      description=notes or 'See the release page for details.',
+                      fields=[dict(name='Update', value='`docker compose pull && docker compose up -d`')],
+                      footer=dict(text='ghcr.io/storiesonhand/storiesonhand:latest'),
+                      timestamp=release['published_at'])
+          Path('payload.json').write_text(json.dumps(dict(username='Stories on Hand',
+              allowed_mentions={'parse': []}, embeds=[card])))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('post=true', file=output)
+          print('Selected', tag)
+
+      - name: Send once and verify the Discord receipt
+        if: steps.pick.outputs.post == 'true'
+        shell: python
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_CHANGELOG_WEBHOOK }}
+        run: |
+          import json, os, urllib.request, urllib.parse
+          from pathlib import Path
+          hook = urllib.parse.urlsplit(os.environ.get('WEBHOOK', ''))
+          if hook.scheme != 'https' or hook.hostname != 'discord.com' or not hook.path.startswith('/api/webhooks/'):
+              raise SystemExit('Check DISCORD_CHANGELOG_WEBHOOK in repository secrets.')
+          params = dict(urllib.parse.parse_qsl(hook.query), wait='true')
+          payload = Path('payload.json').read_bytes()
+          try:
+              req = urllib.request.Request(hook._replace(query=urllib.parse.urlencode(params)).geturl(),
+                                           data=payload, headers={'Content-Type': 'application/json',
+                                           'User-Agent': 'StoriesOnHand/1.0'})
+              with urllib.request.urlopen(req, timeout=25) as response:
+                  message = json.load(response)
+          except Exception:
+              raise SystemExit('Delivery unconfirmed. Check #changelog before a manual repost.') from None
+          card = json.loads(payload)['embeds'][0]
+          if not message.get('id') or not any(e.get('url') == card['url'] for e in message.get('embeds', [])):
+              raise SystemExit('Unconfirmed receipt. Check #changelog before a manual repost.')
+          print('Discord confirmed:', card['title'])
