@@ -344,7 +344,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         page=int(request.args.get('page',1));size=int(request.args.get('per_page',40))
         if not 1<=page<=10000 or not 1<=size<=100:raise ValueError('Choose a valid request page.')
         status = request.args.get('status', 'all')
-        if status=='pending':
+        if rows and status=='pending':
             pending={r[0] for r in db().execute("SELECT request_id FROM request_approval WHERE state='pending'")}
             rows=[r for r in rows if r['id'] in pending]
         elif status in ('downloading','importing'):
@@ -1752,9 +1752,15 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             owner_filter=int(owner_filter)
         if (request.args.get('scope')=='all' or owner_filter) and privilege(db(),principal,'requests.view'):
             if kind and kind not in ALL_KINDS:raise ValueError('Choose a media type.')
+            # Approval badges need no full household scan. Only append a fixed SQL
+            # clause, and keep the same per-account visibility checks in page_requests.
+            approval_clause = (
+                "r.id IN (SELECT request_id FROM request_approval WHERE state='pending') AND "
+                if 'page' in request.args and request.args.get('status')=='pending' else ''
+            )
             rows=[dict(row) for row in db().execute('''SELECT r.id,r.owner_id,r.created_at,r.variant,r.edition,c.kind,c.title,c.provider,c.provider_id,
                 u.display_name AS owner FROM request r JOIN catalog c ON c.id=r.catalog_id LEFT JOIN gather_user u ON u.id=r.owner_id
-                WHERE (? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
+                WHERE '''+approval_clause+'''(? IS NULL OR c.kind=? OR EXISTS(SELECT 1 FROM json_each(c.metadata,'$.categories') WHERE value=?)) ORDER BY r.created_at DESC,r.id DESC''',(kind,kind,kind))]
         else:rows = g.library.requests(account(), kind=kind)
         if owner_filter:rows=[row for row in rows if row['owner_id']==owner_filter]
         query = request.args.get('q', '').strip()

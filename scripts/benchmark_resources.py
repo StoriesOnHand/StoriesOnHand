@@ -61,7 +61,7 @@ def main():
         match_seconds=time.perf_counter()-stamp
         feed=engine.release_feed;published=time.time()
         feed.cache={source:[{'title':f'Fictional Feature {source*200+index} 2024 1080p WEB-DL',
-            'guid':f'fictional-{source}-{index}','fetched':published} for index in range(200)] for source in range(16)}
+            'provider':f'fictional-{source}','guid':f'fictional-{source}-{index}','fetched':published} for index in range(200)] for source in range(16)}
         stamp=time.perf_counter();feed.candidates(['fictional feature 42'],published);feed_index_seconds=time.perf_counter()-stamp
         stamp=time.perf_counter()
         for _ in range(1000):
