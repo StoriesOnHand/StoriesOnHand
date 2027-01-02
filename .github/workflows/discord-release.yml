@@ -93,9 +93,48 @@ jobs:
               skip('tag points elsewhere')
           url = release['html_url']
           notes = re.sub(r'<!--.*?-->', '', release['body'] or '', flags=re.S).strip().replace('\r', '')
+          # Discord ignores tilde fences, so ~~~ renders as strikethrough. Convert them to backticks.
+          def convert_tilde_fences(text):
+              lines, converted, tilde_open, backtick_open = text.split('\n'), [], None, None
+              for line in lines:
+                  if tilde_open is None and backtick_open is None:
+                      tilde = re.match(r'^( {0,3})(~{3,})(.*)$', line)
+                      ticks = re.match(r'^( {0,3})(`{3,})(.*)$', line)
+                      if tilde:
+                          tilde_open = len(tilde.group(2))
+                          converted.append(tilde.group(1) + '```' + tilde.group(3))
+                          continue
+                      if ticks:
+                          backtick_open = len(ticks.group(2))
+                  elif tilde_open is not None:
+                      close = re.match(r'^( {0,3})(~{' + str(tilde_open) + r',})[ \t]*$', line)
+                      if close:
+                          converted.append(close.group(1) + '```')
+                          tilde_open = None
+                          continue
+                  else:
+                      close = re.match(r'^( {0,3})(`{' + str(backtick_open) + r',})[ \t]*$', line)
+                      if close:
+                          backtick_open = None
+                  converted.append(line)
+              return '\n'.join(converted)
+          def close_open_fence(text):
+              open_len = None
+              for line in text.split('\n'):
+                  if open_len is None:
+                      opening = re.match(r'^( {0,3})(`{3,})(.*)$', line)
+                      if opening:
+                          open_len = len(opening.group(2))
+                  elif re.match(r'^( {0,3})(`{' + str(open_len) + r',})[ \t]*$', line):
+                      open_len = None
+              return text + '\n```' if open_len is not None else text
+          notes = convert_tilde_fences(notes)
           if len(notes.encode('utf-16-le')) > 7600:
               notes = notes.encode('utf-16-le')[:7500].decode('utf-16-le', 'ignore').rsplit('\n', 1)[0]
+              notes = close_open_fence(notes)
               notes += f'…\n\n[Read the full notes]({url})'
+          else:
+              notes = close_open_fence(notes)
           card = dict(title=f'Stories on Hand {tag} is out', url=url, color=5276413,
                       description=notes or 'See the release page for details.',
                       fields=[dict(name='Update', value='`docker compose pull && docker compose up -d`')],
