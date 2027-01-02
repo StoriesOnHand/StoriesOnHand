@@ -15,9 +15,6 @@ permissions:
 jobs:
   post:
     if: github.repository == 'StoriesOnHand/StoriesOnHand'
-    concurrency:
-      group: discord-feed-${{ github.event.pull_request.html_url || github.event.issue.html_url || github.run_id }}
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
