@@ -1,8 +1,9 @@
 name: Discord GitHub feed
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
+    branches: [main]
   issues:
     types: [opened, closed, reopened]
   watch:
@@ -15,9 +16,6 @@ permissions:
 jobs:
   post:
     if: github.repository == 'StoriesOnHand/StoriesOnHand'
-    concurrency:
-      group: discord-feed-${{ github.event.pull_request.html_url || github.event.issue.html_url || github.run_id }}
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -65,7 +63,7 @@ jobs:
               fields.setdefault('footer', footer)
               return fields
 
-          if name == 'pull_request_target':
+          if name == 'pull_request':
               pr = event.get('pull_request') or {}
               if event.get('action') != 'closed' or not pr.get('merged'):
                   skip('pull request closed without merge')
