@@ -112,7 +112,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
           const plain = [counts,plainRequestStatus(req)].filter(Boolean).join(' · ');
           return (
             <article key={req.id} className={`request-card rounded-2xl p-4 border space-y-3 ${pipe.failed ? 'border-[rgba(255,107,122,.35)]' : 'border-[var(--line)]'}`}>
-              <div className="flex flex-col lg:flex-row lg:items-center gap-4">
+              <div className="request-overview">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
                   <button type="button" disabled={!req.mediaId} onClick={() => req.mediaId && onSelectMedia(req.mediaId)}
                     className="w-12 h-16 rounded-xl overflow-hidden border border-[var(--line)] shrink-0">
@@ -126,12 +126,12 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                       {req.scopeLabel && <span className="status-badge violet">{req.scopeLabel}</span>}
                     </div>
                     <div className="text-xs text-on-surface-variant mt-1">
-                      Requested by <span className="text-on-surface font-medium">{req.requestedBy}</span> · {req.requestedAt}
+                      Requested by <span className="text-on-surface font-medium">{req.requestedBy}</span>{req.requestedAt && ' · '+req.requestedAt}
                     </div>
                   </div>
                 </div>
 
-                <div className="pipeline flex-1 min-w-[280px]" aria-label={`${req.title} progress`}>
+                <div className="pipeline" aria-label={`${req.title} progress`}>
                   {PIPELINE_STEPS.map((step, index) => {
                     const done = !pipe.failed && index < pipe.current || pipe.current === 4 && index <= 4;
                     const current = index === pipe.current && pipe.current < 4;
@@ -140,12 +140,13 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                       <div key={step} className={`step ${done && !failed ? 'done' : ''} ${current ? 'current' : ''} ${failed ? 'failed' : ''}`}>
                         <span className="knob">{(done && !failed) || (pipe.current === 4 && index === 4) ? <Check className="w-3 h-3" /> : null}</span>
                         <span className="label">{step}</span>
+                        <span className="short-label">{['Sent','Approved','Download','Import','Ready'][index]}</span>
                       </div>
                     );
                   })}
                 </div>
 
-                <div className="flex flex-col items-start lg:items-end gap-2 shrink-0">
+                <div className="request-outcome">
                   <span className={`status-badge ${pipe.tone}`}><span className="w-1.5 h-1.5 rounded-full bg-current" />{pipe.label}</span>
                   <span className="text-xs text-on-surface-variant">{plain}</span>
                 </div>
