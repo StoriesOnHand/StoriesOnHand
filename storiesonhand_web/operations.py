@@ -253,20 +253,33 @@ class ManualImport:
             raise ValueError('Choose an entry inside the mounted import source.')
         return root,path
 
-    def browse(self, relative='', mount='downloads'):
-        from itertools import islice
+    def browse(self, relative='', mount='downloads', page=1):
         from .download_paths import manual_source_mounts
+        if type(page) is not int or page<1:raise ValueError('Choose a positive folder page.')
         root,folder=self.resolve(relative,mount)
         if not folder.is_dir():raise ValueError('Choose a folder.')
+        # Sort all visible names consistently, fetching sizes only for this page.
+        names=[]
+        with os.scandir(folder) as children:
+            for child in children:
+                if child.name.startswith('.') or child.is_symlink():continue
+                directory=child.is_dir(follow_symlinks=False)
+                if directory or (Path(child.name).suffix.lower() in SUPPORTED and child.is_file(follow_symlinks=False)):
+                    names.append((not directory,child.name))
+        names.sort(key=lambda pair:(pair[0],pair[1].casefold(),pair[1]))
+        total=len(names);pages=max(1,(total+499)//500);page=min(page,pages)
         entries=[]
-        for child in sorted(islice(folder.iterdir(),1000),key=lambda p:(not p.is_dir(),p.name.casefold())):
-            if len(entries)>=500:break
-            if child.is_symlink() or child.name.startswith('.'):continue
-            if child.is_dir():entries.append({'name':child.name,'path':str(child.relative_to(root)),'type':'folder'})
-            elif child.is_file() and child.suffix.lower() in SUPPORTED:
-                entries.append({'name':child.name,'path':str(child.relative_to(root)),'type':'file','size':child.stat().st_size})
+        for file,name in names[(page-1)*500:page*500]:
+            child=folder/name
+            entry=dict(name=name,path=str(child.relative_to(root)),type='file' if file else 'folder')
+            try:
+                if child.is_symlink():continue
+                if file:entry['size']=child.stat(follow_symlinks=False).st_size
+            except FileNotFoundError:continue
+            entries.append(entry)
         parent=None if folder==root else str(folder.parent.relative_to(root))
         return {'path':'' if folder==root else str(folder.relative_to(root)), 'parent':parent, 'items':entries,
+                'page':page,'totalPages':pages,'total':total,
                 'mount':mount,'mounts':list(manual_source_mounts(self.engine.config))}
 
     @staticmethod
@@ -817,7 +830,7 @@ def register(app, config, db, account, authenticated, administrator, engine, cat
     @app.get('/api/admin/manual-import')
     @administrator
     def manual_browse():
-        return jsonify(manual.browse(request.args.get('path',''),request.args.get('mount','downloads')))
+        return jsonify(manual.browse(request.args.get('path',''),request.args.get('mount','downloads'),int(request.args.get('page','1'))))
 
     @app.post('/api/admin/manual-import')
     @administrator
