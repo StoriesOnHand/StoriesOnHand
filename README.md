@@ -277,3 +277,5 @@ Full and forced tracks have separate jobs. SubDL can supply a full track but can
 **Guide compatibility** · Review a preset to see which custom formats prevent activation. A score of zero cannot bypass an unsupported condition.
 
 **Quality profiles** · In Pro, open Settings → Quality → Updates to refresh TRaSH Guides manually or on a schedule. Review preset changes before applying them.
+
+Wanted supports paged manual imports. Try both pages of the read-only Samples folder in the demo.

@@ -362,6 +362,18 @@ class ManualImportTests(unittest.TestCase):
     def post(self, body):
         return self.client.post('/api/admin/manual-import', json=body, base_url=BASE, headers={'X-CSRF-Token': self.csrf})
 
+    def test_import_pages_include_all_supported_files_beyond_first_thousand(self):
+        folder=self.good.parent/'Many'
+        folder.mkdir()
+        expected=[f'Fictional {n:04}.mkv' for n in range(1003)]
+        for name in [*reversed(expected),'.hidden.mkv','ignore.tmp']:(folder/name).touch()
+        base='/api/admin/manual-import?path=Drop/Many&page='
+        pages=[self.client.get(base+str(n),base_url=BASE).json for n in (1,2,3)]
+        self.assertEqual([len(p['items']) for p in pages],[500,500,3])
+        self.assertTrue(all(p['total']==1003 and p['totalPages']==3 for p in pages))
+        self.assertEqual([e['name'] for p in pages for e in p['items']],expected)
+        self.assertEqual(self.client.get(base+'0',base_url=BASE).status_code,400)
+
     def test_browse_import_and_guards(self):
         listing = self.client.get('/api/admin/manual-import?path=Drop', base_url=BASE).json
         self.assertEqual(sorted(entry['name'] for entry in listing['items']), ['The Fictional Lighthouse - Ada Example.epub', 'broken.epub'])

@@ -341,7 +341,9 @@ def create_demo():
         if path=='':
             return jsonify(readOnly=True,path='',parent=None,items=[dict(name='Samples',type='folder',path='Samples')])
         if path=='Samples':
-            return jsonify(readOnly=True,path='Samples',parent='.',items=[dict(name='Fictional Harbor.mkv',type='file',path='Samples/Fictional Harbor.mkv')])
+            page=2 if request.args.get('page')=='2' else 1
+            name='Fictional Harbor.mkv' if page==1 else 'Fictional Valley.mkv'
+            return jsonify(readOnly=True,path='Samples',parent='.',page=page,total=2,totalPages=2,items=[dict(name=name,type='file',path='Samples/'+name)])
         return jsonify(message='Unknown sample folder.'),404
 
     @app.get('/api/wanted/missing')

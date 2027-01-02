@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "0.9.132",
+      "title": "Browse the entire import folder",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Use Previous and Next in Wanted to reach files beyond the first 500.",
+        "Keyboard focus stays on the quality preset you preview."
+      ]
+    },
+    {
       "version": "0.9.131",
       "title": "Keep the import picker closed after cancellation",
       "date": "2027-01-01",

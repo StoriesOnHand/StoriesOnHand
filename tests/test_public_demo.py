@@ -23,6 +23,8 @@ class DemoTests(unittest.TestCase):
         sample=self.client.get(url,query_string={'path':root['items'][0]['path']}).json
         self.assertEqual(sample['items'][0]['type'],'file')
         self.assertEqual(sample['items'][0]['name'],'Fictional Harbor.mkv')
+        self.assertEqual(sample['totalPages'],2)
+        self.assertEqual(self.client.get(url+'?path=Samples&page=2').json['items'][0]['name'],'Fictional Valley.mkv')
         self.assertEqual(self.client.get(url+'?path=other').status_code,404)
         self.assertEqual(self.client.post(url,json={}).status_code,403)
 

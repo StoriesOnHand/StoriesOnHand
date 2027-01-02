@@ -268,3 +268,5 @@ Upgrade checks must succeed on a read-only connection while another writer holds
 Episode checks distinguish first searches from newly eligible retries and verify detached history stays outside the pending counts. Blocked episode review checks confirm a second lookup respects the retry timer and neither lookup submits a download. Search interruption checks cover closed pools, busy result rollback and unexpected failures before submission. Queue rotation checks a new movie alongside 174 fictional episodes without submitting a download.
 
 Guide compatibility checks flag unknown conditions, source or resolution values outside supported ranges, unsupported pattern syntax and unsupported indexer flags. Zero-point overrides never bypass these checks. Quality checks cover administrator access, stale reviews, scheduled refresh, disabled schedules and last-good catalog retention in test_guide_api.
+
+Check manual import with 1,003 files across three pages. Verify keyboard focus stays on the selected preset when its preview loads.

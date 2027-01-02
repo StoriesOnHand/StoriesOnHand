@@ -7,6 +7,7 @@ type Props={title:string; demo:boolean; close:()=>void; save:(path:string)=>Prom
 
 export function ImportDialog({title,demo,close,save}:Props) {
   const [path,go]=useState('');
+  const [page,turn]=useState(1);
   const [revision,retry]=useState(0);
   const [folder,show]=useState<Row>();
   const [error,fail]=useState(false);
@@ -15,15 +16,16 @@ export function ImportDialog({title,demo,close,save}:Props) {
   const cancel=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
     const controller=new AbortController();
-    api('admin/manual-import?mount=downloads&path='+encodeURIComponent(path),controller.signal)
+    api('admin/manual-import?mount=downloads&path='+encodeURIComponent(path)+'&page='+page,controller.signal)
       .then(result=>{if(!controller.signal.aborted)show(result)})
       .catch(()=>{if(!controller.signal.aborted)fail(true)});
     return ()=>controller.abort();
-  },[path,revision]);
+  },[path,page,revision]);
 
-  function browse(next:string) {
+  function browse(next:string,target=1) {
     cancel.current?.focus();
     fail(false);setFailed(false);show(undefined);
+    turn(target);
     if(next===path)retry(n=>n+1);
     else go(next);
   }
@@ -46,9 +48,14 @@ export function ImportDialog({title,demo,close,save}:Props) {
           {path&&<button className={button} disabled={saving} onClick={()=>browse(folder?.parent==='.'?'':folder?.parent??'')}>{folder?.parent&&folder.parent!=='.'?'Up a folder':'Downloads'}</button>}
         </div>
         <p role="status">{saving?'Importing…':error?'Could not open this folder.':!folder?'Loading folder…':
-          (path||'Downloads')+' · '+(rows(folder.items).length===1?'1 item':rows(folder.items).length+' items')}</p>
+          (path||'Downloads')+' · '+(folder.total===1?'1 item':(folder.total??rows(folder.items).length)+' items')}</p>
+        {folder&&folder.totalPages>1&&<nav aria-label="Folder pages" className="flex flex-wrap items-center gap-2">
+          <button className={button} disabled={saving||folder.page<=1} onClick={()=>browse(path,folder.page-1)}>Previous</button>
+          <span>Page {folder.page} of {folder.totalPages}</span>
+          <button className={button} disabled={saving||folder.page>=folder.totalPages} onClick={()=>browse(path,folder.page+1)}>Next</button>
+        </nav>}
         {failed&&!saving&&<p role="alert">Import was not confirmed. Check the request before trying again.</p>}
-        {error&&<button className={button} onClick={()=>browse(path)}>Try again</button>}
+        {error&&<button className={button} onClick={()=>browse(path,page)}>Try again</button>}
         {rows(folder?.items).filter(entry=>entry.type==='file'||entry.type==='folder').map(entry=><button key={entry.path} disabled={saving||(entry.type==='file'&&(demo||folder?.readOnly))}
           className="block w-full text-left break-all p-3 rounded-xl glass-well disabled:opacity-60"
           onClick={()=>select(entry)}>{entry.name}{entry.type==='folder'?'/':''}</button>)}

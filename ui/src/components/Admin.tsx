@@ -253,7 +253,7 @@ function Quality({data,act,busy,reload}:Props){
  {data.guides.fictional&&<article><h3>Practice scoring · fictional rules</h3><SampleScore act={act} profile={{demo:true}}/></article>}
  <div className="split"><aside><small>TRaSH Guides · {data.guides.snapshotDate}</small><h2>{kind==='movie'?'Radarr':'Sonarr'} presets</h2>
  <input aria-label="Search presets" placeholder="Search profiles" value={query} onChange={e=>filter(e.target.value)}/>
- <div className="picker">{guide.map(g=><button key={g.path} disabled={busy} aria-pressed={g.path===selected?.path} onClick={()=>preview(g,true)}><span>{g.name}<small>{g.formatCount} formats · {g.cutoff}</small></span></button>)}{!guide.length&&<p>No matching presets</p>}</div></aside>
+ <div className="picker">{guide.map(g=><button key={g.path} aria-disabled={busy} aria-pressed={g.path===selected?.path} onClick={()=>{if(!busy)void preview(g,true)}}><span>{g.name}<small>{g.formatCount} formats · {g.cutoff}</small></span></button>)}{!guide.length&&<p>No matching presets</p>}</div></aside>
  <article>{selected?<><small>Profile review</small><h2>{selected.name}</h2><p>{selected.description}</p>
  <GuideIssues issues={data.guides.fictional?selected.exampleIssues:review?.blockers}/>
  <fieldset disabled={busy||data.guides.fictional}>{review&&<>
