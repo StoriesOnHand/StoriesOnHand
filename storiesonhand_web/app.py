@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
-from .static_cache import cache_bundle
+from .static_cache import cache_bundle, install_bundles
 import secrets
 import sqlite3
 import threading
@@ -101,6 +101,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         config['services']={k:v for k,v in config.get('services',{}).items() if k not in ('audiobookshelf','grimmory','kavita','suwayomi','hardcover')}
     instance_settings=InstanceSettings(config)
     app = Flask(__name__, static_folder=str(ROOT / 'static'), static_url_path='/assets')
+    install_bundles(app)
     public_origins = {value.rstrip('/') for value in [config['public_url'], *config.get('public_url_aliases', [])]}
     public_hosts = {urlsplit(value).hostname for value in public_origins}
     public_https = urlsplit(config['public_url']).scheme == 'https'

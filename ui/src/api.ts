@@ -93,7 +93,7 @@ async function releaseResults(requests:HouseholdRequest[], user:Row, signal:Abor
 
 // Re-read all visible pages together after a write or a return to this tab.
 // A superseded request is aborted, never allowed to overwrite newer evidence.
-export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal, selectedJob=0, previous?:{items:Row[];cursor:string}) {
+export async function loadView(session: Row, route: Route, depth:number, signal:AbortSignal, selectedJob=0, previous?:{items:Row[];cursor:string},hasLiveQueue=false) {
   const {user} = session;
   const {view,term,kind,tab} = route;
   const enabled = visible(session);
@@ -142,7 +142,7 @@ export async function loadView(session: Row, route: Route, depth:number, signal:
     view === 'calendar' ? section('Calendar',pages(`calendar?start=${month.key}-01&days=${month.days}${scope}`,depth),empty) : empty,
     [] as Row[],
     route.selected || route.report ? get(`catalog/${route.selected ?? route.report}`) : undefined,
-    view==='requests' ? section('Live queue',pages(`requests?per_page=100&status=downloading${allowed(user,'requests.view') ? '&scope=all' : ''}`),empty) : undefined,
+    view==='requests' && !hasLiveQueue ? section('Live queue',pages(`requests?per_page=100&status=downloading${allowed(user,'requests.view') ? '&scope=all' : ''}`),empty) : undefined,
     view==='discover' ? discover() : undefined,
   ]);
   const watched = new Set<number>(watchedPage.items.filter(video).map(r=>r.catalogId));

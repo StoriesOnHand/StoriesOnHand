@@ -27,6 +27,14 @@ test('manual picker requires an actionable request', () => {
   assert.equal(requestItem({...row,state:'saved',canStart:true},true).canPick,true);
 });
 
+test('a live queue avoids loading a second page of requests', async t => {
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async path=>{calls.push(path);return Response.json({items:[]})});
+  await loadView({user:{admin:true},visibleMediaKinds:['movie']},{view:'requests',kind:'all'},1,new AbortController().signal,0,undefined,true);
+  assert.equal(calls.length,1);
+  assert.match(calls[0],/requests\?per_page=100&scope=all/);
+});
+
 test('request filters leave the personal live queue intact', async t => {
   t.mock.method(globalThis,'fetch',async path=>{
     assert.ok(!path.includes('scope=all'));

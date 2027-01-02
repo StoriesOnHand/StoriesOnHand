@@ -2,6 +2,16 @@
   "channel": "latest",
   "releases": [
     {
+      "version": "1.0.12",
+      "title": "Faster page loads and lighter request tracking",
+      "date": "2027-01-01",
+      "severity": "normal",
+      "changes": [
+        "Download smaller scripts and styles in supported browsers.",
+        "Open page code alongside the sign-in check and reuse live transfer information on Requests."
+      ]
+    },
+    {
       "version": "1.0.11",
       "title": "Redesigned React app, faster navigation and simpler installs",
       "date": "2027-01-01",
