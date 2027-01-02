@@ -136,6 +136,11 @@ class VideoHub(unittest.TestCase):
             self.assertEqual(wordmark.mimetype, 'image/png')
             self.assertTrue(wordmark.data.startswith(b'\x89PNG'))
             if video_only:
+                for retired in ('/offline-audiobooks/', '/offline-audiobooks/worker.js',
+                                '/assets/audiobookshelf-ui.js', '/assets/vendor/pdfjs/pdf.min.mjs',
+                                '/api/account/reading-devices','/api/opds'):
+                    with client.get(retired,base_url=origin) as response:
+                        self.assertEqual(response.status_code,404,retired)
                 with client.get('/assets/brand.css', base_url=origin) as unrelated:
                     self.assertEqual(unrelated.status_code, 404)
             csrf = get('/api/session').json['csrf']
