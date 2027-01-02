@@ -1,5 +1,6 @@
 import { cardLabel } from '../status';
 import React from 'react';
+import {Journey} from './Journey';
 import { SeasonBrowser } from './SeasonBrowser';
 
 import type { Episode } from '../types/glassarr';
@@ -59,7 +60,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
       </button>
 
       {/* Title artwork */}
-      <section className="relative rounded-3xl overflow-hidden glass-hero bg-surface-container/60">
+      <section className="detail-heading relative rounded-3xl overflow-hidden glass-hero bg-surface-container/60">
         <img
           src={item.backdrop || item.posterUrl}
           alt=""
@@ -125,7 +126,7 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
               ) : <span className="rounded-lg border border-primary/35 bg-primary/15 px-2.5 py-1 text-xs text-primary" role="status">{(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}</span>}
             </div>
 
-            {activity && <RequestActivity req={activity} stale={stale}/>}
+            {activity && item.kind==='movie' && <RequestActivity req={activity} stale={stale}/>}
             {(item.qualityProfile || item.formatCodec || item.fileSize || item.unitsTotal!==undefined) &&
               <div className="flex flex-wrap gap-x-6 gap-y-3">
                 {item.qualityProfile && <SpecCard label="Profile" value={item.qualityProfile} />}
@@ -175,7 +176,20 @@ export const MediaDetailView: React.FC<MediaDetailViewProps> = ({
         </div>
       </section>
 
-      {item.kind !== 'movie' && <div className="episode-board"><SeasonBrowser id={item.id} refreshKey={item} onToggle={ep=>onToggleEpisodeMonitor(item.id,ep)} /></div>}
+      {item.kind !== 'movie' && <div className="episode-board"><SeasonBrowser id={item.id} refreshKey={item} onToggle={ep=>onToggleEpisodeMonitor(item.id,ep)} />
+        <aside className="space-y-4">
+          <section className="glass-panel p-5 rounded-2xl">
+            <h2 className="font-semibold mb-3">Availability</h2>
+            <p className="text-sm text-primary">{cardLabel[item.cardState]}</p>
+            {item.seasonsCount!=null&&<p className="text-sm mt-2">{item.seasonsCount} seasons</p>}
+            {item.qualityLabel&&<p className="text-sm mt-2">{item.qualityLabel}</p>}
+          </section>
+          {activity&&<section className="glass-panel p-5 rounded-2xl">
+            <h2 className="font-semibold">Request progress</h2>
+            <Journey item={activity}/><p className="text-sm">{activity.statusText}</p>
+            <RequestActivity req={activity} stale={stale}/>
+          </section>}
+        </aside></div>}
 
       {matchingReleases.length>0 && <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
         <h2 className="font-display text-lg font-semibold">Indexed Releases · {matchingReleases.length}</h2>

@@ -2,7 +2,7 @@
   "channel": "latest",
   "releases": [
     {
-      "version": "1.0.3",
+      "version": "1.0.4",
       "title": "Simpler installs and a clearer request journey",
       "date": "2027-01-01",
       "severity": "normal",
@@ -10,7 +10,7 @@
         "Choose compose.yaml or compose.hardened.yaml for fresh installs. Both use private data and testing folders, localhost and video mode by default.",
         "Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run docker compose pull and docker compose up -d storiesonhand in the original directory.",
         "Remove selected Wanted items to stop future searches until restored. Files, requests and active downloads are kept.",
-        "Follow active requests from Discover and see each stage on Requests."
+        "Explore the redesigned Discover gallery, follow active requests and track each stage on Requests. Try the same layout with fictional titles in the demo."
       ]
     },
     {

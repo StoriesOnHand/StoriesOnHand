@@ -391,7 +391,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
 
-        {session.demo && <aside className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-4 text-xs text-on-surface-variant">
+        {session.demo && <aside className="demo-caption flex flex-wrap items-center gap-x-3 gap-y-1 mb-4 text-xs text-on-surface-variant">
           <strong className="text-primary">Demo · {interfaceMode==='pro'?'Pro':'Simple'}</strong>
           <span>Use fictional data only. Try Ctrl+K or ⌘K to search.</span>
           <button className="ml-auto underline" onClick={()=>location.assign('/discover')}>Reset demo</button>
@@ -430,7 +430,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
           </label>}
             </>}
             key={key}
-            charts={currentCharts?.lists}
+            demo={!!session.demo} charts={currentCharts?.lists}
             local={currentCharts?.local}
             media={baseData?.media??[]}
             releases={user.admin?state.releases:[]}

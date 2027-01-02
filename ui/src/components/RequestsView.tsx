@@ -62,6 +62,11 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
         </button>
       </div>
 
+      {requests.length>0&&<dl aria-label="Requests shown" className="request-totals">
+        {['Pending','Approved','Downloading','Importing','Ready'].map((label,i)=>
+          <div key={label}><dt>{label}</dt><dd>{requests.filter(r=>
+            (r.phase==='importing'?3:r.status==='ready'?4:r.transfers.length||r.status==='downloading'?2:r.status==='pending'?0:r.status==='declined'||r.phase==='saved'?-1:1)===i).length}</dd></div>)}
+      </dl>}
       <div className="flex flex-wrap items-center gap-3">
       <form role="search" key={query} className="glass-well flex flex-1 min-w-0 items-center gap-1 rounded-xl p-1"
         onSubmit={event=>{

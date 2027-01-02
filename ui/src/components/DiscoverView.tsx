@@ -31,6 +31,7 @@ import { KIND_LABELS, KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
 
 interface DiscoverViewProps {
+  demo?:boolean;
   categories?: React.ReactNode;
   charts?:Record<string,MediaItem[]>;
   local?:boolean;
@@ -52,7 +53,7 @@ interface DiscoverViewProps {
 }
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
-  categories,media,charts={},local=false,
+  demo,categories,media,charts={},local=false,
   releases,
   transfers,
   requests,
@@ -106,12 +107,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const clear=()=>{setYear(0);setRating(0);setStatus('');setGenre('')};
   const results=all.filter(match).sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0)||b.score-a.score);
   const recent=charts.recent??[];
-  const trends=charts.trending||[];
+  const demoGroup=(ids:number[])=>ids.flatMap(id=>all.filter(m=>Number(m.id)===id));
+  const gallery=demo&&kindFilter==='all'&&all.some(m=>m.id==='8');
+  const trends=gallery?demoGroup([2,102,7,4,104,9,106,1,5,6]):charts.trending||[];
   const top=charts.top||[];
+  const animePicks=all.filter(m=>m.kind==='anime'&&m.score>0).sort((a,b)=>b.score-a.score).slice(0,14);
   const featuredIds=new Set([...trends,...recent,...top].map(i=>i.id));
   const more=visibleMedia.filter(i=>!featuredIds.has(i.id));
   const fresh=visibleMedia.filter(i=>Number(i.year)>=now-1);
-  const slides = (filtering?results:trends.length?trends:recent.length?recent:fresh.length?fresh:visibleMedia).slice(0,8);
+  const slides = (filtering?results:gallery?demoGroup([8,2,102,7,4]):trends.length?trends:recent.length?recent:fresh.length?fresh:visibleMedia).slice(0,8);
   const safeHeroIndex = slides.length ? heroIndex % slides.length : 0;
   const spotlight = slides[safeHeroIndex];
 
@@ -179,7 +183,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     kindFilter === 'all' ? 'Movies, TV Shows & Anime' : KIND_LABELS[kindFilter];
 
   return (
-    <div className="space-y-8">
+    <div className={demo?'discovery-layout sample-catalog':'discovery-layout'}>
       <nav aria-label="Discovery categories" className="discover-tools">
         {categories}
         <button className="calendar-shortcut" onClick={()=>onNavigate('calendar')} aria-label="Release calendar"><CalendarIcon size={16}/>Calendar</button>
@@ -247,7 +251,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           })}
 
           {/* Multi-layer scrim for crisp text legibility across any artwork */}
-          <div className="hero-shade absolute inset-0 pointer-events-none" />
+          {demo&&spotlight.title==='The Lantern Coast'?
+            <div className="coast absolute inset-0 pointer-events-none" aria-hidden="true">
+              {['bg','stars','moon','beam','hill','tower','shade'].map(layer=><div className={layer} key={layer}/>)}
+            </div>:<div className="hero-shade absolute inset-0 pointer-events-none" />}
 
           {/* Hovering Left / Right Carousel Arrows */}
           {slides.length > 1 && (
@@ -279,13 +286,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   Featured
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-on-surface/90 font-mono backdrop-blur-md">
-                  {[KIND_SINGULAR[spotlight.kind], spotlight.year, spotlight.rating, spotlight.runtime].filter(Boolean).join(' · ')}
-                </span>
-                {spotlight.score > 0 && (<span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-tertiary font-mono inline-flex items-center gap-1 backdrop-blur-md">
-                  <Star className="w-3 h-3 fill-tertiary text-tertiary" />
-                  {spotlight.score.toFixed(1)}
-                </span>)}
                 {spotlight.cardState !== 'unknown' && (<span className="px-2.5 py-1 rounded-lg bg-success/15 border border-success/35 text-success font-mono backdrop-blur-md">
                   {spotlight.cardState === 'requestable' && !spotlight.canRequest ? 'Not in Library' : cardLabel[spotlight.cardState]}
                 </span>)}
@@ -294,30 +294,19 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-white leading-[1.04] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
                 {spotlight.title}
               </h1>
+              <div className="hero-facts"><span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-on-surface/90 font-mono backdrop-blur-md">
+                  {[KIND_SINGULAR[spotlight.kind], spotlight.year, spotlight.rating, spotlight.runtime].filter(Boolean).join(' · ')}
+                </span>
+                {spotlight.score > 0 && (<span className="px-2.5 py-1 rounded-lg bg-black/45 border border-white/10 text-tertiary font-mono inline-flex items-center gap-1 backdrop-blur-md">
+                  <Star className="w-3 h-3 fill-tertiary text-tertiary" />
+                  {spotlight.score.toFixed(1)}
+                </span>)}
+                {spotlight.genres.slice(0,2).map(g=><span key={g}>{g}</span>)}</div>
 
               <p className="text-sm sm:text-base text-on-surface/90 max-w-xl leading-relaxed line-clamp-3 drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
                 {spotlight.releaseNote && <span className="block font-medium">{spotlight.releaseNote}</span>}
                 {spotlight.synopsis}
               </p>
-
-              <div className="hidden sm:flex flex-wrap items-center gap-2 text-sm text-on-surface-variant">
-                {spotlight.genres.map((g) => (
-                  <span
-                    key={g}
-                    className="px-2 py-0.5 rounded-md bg-white/[0.08] border border-white/[0.1] backdrop-blur-sm"
-                  >
-                    {g}
-                  </span>
-                ))}
-                {spotlight.creatorOrNetwork && (
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-on-surface/85 backdrop-blur-sm">
-                    {spotlight.creatorOrNetwork}
-                  </span>
-                )}
-                <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-primary/90 backdrop-blur-sm">
-                  {[spotlight.formatCodec, spotlight.fileSize].filter(Boolean).join(' · ')}
-                </span>
-              </div>
 
               {spotlight.status === 'downloading' && spotlight.progress!=null && (
                 <div className="max-w-sm space-y-1">
@@ -342,7 +331,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     className="hero-detail px-5 py-2.5 rounded-xl bg-primary text-[#07131C] font-semibold text-sm inline-flex items-center gap-2 hover:brightness-110 hover:-translate-y-0.5 transition-all shadow-[0_0_26px_rgba(137,206,255,0.3)]"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    Open Details
+                    Details
                   </button>
                   <button
                     type="button"
@@ -358,7 +347,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <Bookmark
                       className={`w-4 h-4 ${spotlight.watchlisted ? 'fill-primary' : ''}`}
                     />
-                    <span className="hidden sm:inline">{spotlight.watchlisted ? 'In Watchlist' : 'Watchlist'}</span>
+                    <span className="sr-only">{spotlight.watchlisted ? 'In Watchlist' : 'Watchlist'}</span>
                   </button>
                   {spotlight.canRequest ? (
                     <button
@@ -366,7 +355,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       onClick={() => onRequestMedia(spotlight.id)}
                       className="hero-request px-4 py-2.5 rounded-xl bg-tertiary/20 border border-tertiary/40 text-sm font-medium text-tertiary hover:bg-tertiary hover:text-[#181007] transition-colors backdrop-blur-md"
                     >
-                      Request Title
+                      ＋ Request
                     </button>
                   ) : null}
                 </div>
@@ -375,7 +364,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
             {/* Slide Indicator Dots & Counter */}
             {slides.length > 1 && (
-              <div className="flex items-center justify-between gap-4 pt-1 border-t border-white/[0.08]">
+              <div className="slide-position flex items-center justify-between gap-4 pt-1 border-t border-white/[0.08]">
                 <div className="flex items-center gap-1.5" role="tablist" aria-label="Featured slides">
                   {slides.map((slide, idx) => {
                     const active = idx === safeHeroIndex;
@@ -406,6 +395,17 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       )}
 
       <ContinueRequests requests={requests} open={()=>onNavigate('requests')} select={onSelectMedia}/>
+      {(filtering?[{title:'Filtered titles',items:results}]:[
+        {title:local?'Popular now':'Trending Now',items:local&&top.length?[]:trends},
+        ...(kindFilter==='all'&&animePicks.length?[{title:gallery?'Popular anime':'Top rated anime',items:gallery?demoGroup([212,202,204,205,206,207,209,201,203]):animePicks}]:[]),
+        {title:local?'This year':'Recent premieres',items:recent},
+        {title:top.length===50?'Top 50':'Popular picks',items:top,ranked:true}
+      ]).map(row=>row.items.length>0&&<PosterRail key={row.title} title={row.title} ranked={'ranked' in row&&!!row.ranked}>
+        {row.items.map((item,index)=><div key={item.id}>
+          {'ranked' in row&&row.ranked&&<b aria-label={'Rank '+(index+1)}>{index+1}</b>}
+          <MediaShelfCard demoCard={demo?(row.title==='Popular anime'?[5,2,6,4,3,8,1,7]:[6,2,8,4,1,7,5,3])[index%8]:undefined} item={item} onSelect={()=>onSelectMedia(item.id)} onToggleWatchlist={()=>onToggleWatchlist(item.id)} onRequest={()=>onRequestMedia(item.id)}/>
+        </div>)}
+      </PosterRail>)}
       {/* Horizontal This week Strip with Hovering Scroll Arrows */}
       <section aria-label="This week" className="space-y-3">
           <div className="flex items-center justify-between gap-3">
@@ -521,16 +521,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </div>}
         </section>
 
-      {(filtering?[{title:'Filtered titles',items:results}]:[
-        {title:local?'Popular now':'Trending Now',items:local&&top.length?[]:trends},
-        {title:local?'This year':'Recent premieres',items:recent},
-        {title:top.length===50?'Top 50':'Popular picks',items:top,ranked:true}
-      ]).map(row=>row.items.length>0&&<PosterRail key={row.title} title={row.title} ranked={'ranked' in row&&!!row.ranked}>
-        {row.items.map((item,index)=><div key={item.id}>
-          {'ranked' in row&&row.ranked&&<b aria-label={'Rank '+(index+1)}>{index+1}</b>}
-          <MediaShelfCard item={item} onSelect={()=>onSelectMedia(item.id)} onToggleWatchlist={()=>onToggleWatchlist(item.id)} onRequest={()=>onRequestMedia(item.id)}/>
-        </div>)}
-      </PosterRail>)}
       {/* Media Shelf */}
       {!filtering&&more.length > 0 && (
         <section className="space-y-4">
@@ -755,6 +745,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 };
 
 function PosterRail({title,ranked,children}:{title:string;ranked:boolean;children:React.ReactNode}){
+  const [expanded,expand]=useState(false);
   const ref=useRef<HTMLDivElement>(null);
   function scroll(direction:number){
     const el=ref.current;
@@ -762,14 +753,16 @@ function PosterRail({title,ranked,children}:{title:string;ranked:boolean;childre
   }
   return <section aria-label={title} className="poster-rail">
     <header><h2>{title}</h2>
+      <button className="rail-expand" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Show less':'View all ›'}</button>
       <button aria-label={'Previous '+title} onClick={()=>scroll(-1)}><ChevronLeft size={18}/></button>
       <button aria-label={'Next '+title} onClick={()=>scroll(1)}><ChevronRight size={18}/></button>
     </header>
-    <div ref={ref} className={ranked?'numbered':''}>{children}</div>
+    <div ref={ref} className={(ranked?'numbered ':'')+(expanded?'expanded':'')}>{children}</div>
   </section>
 }
 
 interface MediaShelfCardProps {
+  demoCard?:number;
   item: MediaItem;
   onSelect: () => void;
   onToggleWatchlist: () => void;
@@ -777,6 +770,7 @@ interface MediaShelfCardProps {
 }
 
 const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
+  demoCard,
   item,
   onSelect,
   onToggleWatchlist,
@@ -797,6 +791,8 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
       <button type="button" className="shelf-details" onClick={onSelect}
         aria-label={`Details for ${item.title}`} title={item.title}>
         <span className="shelf-art">
+          {demoCard&&<span className={'sample-art p'+demoCard} aria-hidden="true"/>}
+          {item.score>0&&<span className="poster-rating">★ {item.score.toFixed(1)}</span>}
           <MediaPoster src={item.posterUrl} alt="" gradient={item.accentGradient}
             className="w-full h-full object-cover" />
         </span>
@@ -825,7 +821,7 @@ const MediaShelfCard: React.FC<MediaShelfCardProps> = ({
 function ContinueRequests({requests,open,select}:{requests:HouseholdRequest[];open:()=>void;select:(id:string)=>void}){
  const current=requests.filter(r=>!['ready','declined'].includes(r.status)).sort((a,b)=>b.transfers.length-a.transfers.length).slice(0,6);
  if(!current.length)return null;
- return <section className="continue"><header><h2>Continue your requests</h2><button onClick={open}>All requests →</button></header>
+ return <section className="continue"><header><h2>Continue your requests <small className="hidden sm:inline text-xs font-normal text-on-surface-variant">{current.length} active</small></h2><button onClick={open}>All requests →</button></header>
  <div>{current.map(r=>{
  const t=r.transfers[0];
  return <button key={r.id} onClick={()=>r.mediaId?select(r.mediaId):open()}>

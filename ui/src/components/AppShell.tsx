@@ -126,7 +126,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 Stories on Hand
               </div>
               <div className="text-[11px] text-on-surface-variant/80 tracking-wide uppercase font-mono">
-                Video Hub
+                Your household library
               </div>
             </div>
           </button>
@@ -136,13 +136,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
           {/* Primary Section */}
           <div className="space-y-1">
-            <SidebarButton
+          <SidebarButton
               icon={Compass}
               label="Discover"
               active={isNavActive('discover')}
               onClick={() => onNavigate('discover', { kind: 'all' })}
             />
-              <SidebarButton
+            <SidebarButton
                 icon={Calendar}
                 label="Release calendar"
                 active={isNavActive('calendar')}
@@ -168,7 +168,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               active={isNavActive('watchlist')}
               onClick={() => onNavigate('watchlist')}
             />
-          </div>
+              </div>
 
           {/* Collapsible Browse All Section */}
           <div>

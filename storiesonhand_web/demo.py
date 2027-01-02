@@ -40,6 +40,20 @@ for record in ITEMS:
     if cid==1:record['description']='A lighthouse keeper hears a distress call from a ship that disappeared thirty years ago. This time, she recognizes the voice.'
 
 
+# Fictional, addressable records for the design gallery and all demo routes.
+for record in ITEMS:
+    cid=record['catalogId']
+    if cid==8:
+        record.update(title='The Lantern Coast',year=2026,rating=8.2,runtime=112,genres=['Mystery','Drama'],
+                      description='A retired mapmaker returns to the island where her sister vanished, and finds the lighthouse lit for the first time in thirty years.')
+    gallery={2:('The Quiet Atlas',7.9),102:('Glass Harbor',8.4),7:('The Silver Orchard',7.4),
+             4:('Midnight Maps',8.0),104:('Signal from Alder',7.6),9:('Velvet Comet',7.1),
+             106:('Northwind Letters',8.1),202:('Moonlit Courier',8.3),204:('Starfall Academy',7.8),
+             205:('Paper Crane Club',8.0),206:('Tidal Spirits',7.5),207:('Lantern Fox',8.7),209:('Cloud Garden',7.2)}
+    if cid in gallery:
+        record.update(title=gallery[cid][0],rating=gallery[cid][1])
+
+
 def create_demo():
     app=Flask(__name__,static_folder=str(ROOT/'static'),static_url_path='/assets')
     app.config['MAX_CONTENT_LENGTH']=16384
@@ -147,7 +161,12 @@ def create_demo():
             rows.append(rows.pop(0))
         if request.path == '/api/discover/spotlight':
             start = {'trending':0, 'recent':5, 'top':10}.get(request.args.get('chart'), 0)
-            rows = (rows[start:]+rows[:start])[:5]
+            if kind=='all' and not query and not shelf:
+                order=[8,2,102,7,4,104,9,106,212,202,204,205,206,207,209]
+                by_id={i['catalogId']:i for i in rows}
+                rows=[by_id[n] for n in order[start:start+5] if n in by_id]
+            else:
+                rows = (rows[start:]+rows[:start])[:5]
         result=listing(rows)
         result.update(title='Demo selections',source='Fictional demonstration catalog',period='week',
                       region='world',note='Illustrative rankings, not real viewing or sales statistics.',regions=[{'code':'world','name':'Worldwide'}])
@@ -167,7 +186,7 @@ def create_demo():
         found=item(identity)
         if not found:return '',404
         colors=['#325b7a','#956947','#675c86','#47776d','#885666','#676d42']
-        n=TITLES.index(found['title'].split(' — ')[0])
+        n=next(i for i,r in enumerate(ITEMS) if r['catalogId']==identity)%len(TITLES)
         color=colors[n%len(colors)];words=found['title'].split(' — ')[0].split();lines=[' '.join(words[:2]),' '.join(words[2:])]
         artwork=[
           '<path d="M177 119L195 119 218 349H153Z" fill="#efe3bb"/><path d="M166 115H207V139H166Z" fill="#e3b45c"/><path d="M187 124L25 65V182Z" fill="#f3d28b" opacity=".3"/><path d="M0 310Q90 270 180 315T360 310V370H0Z" fill="#193e52"/><path d="M0 335Q90 295 180 340T360 335V375H0Z" fill="#467e8c"/>',
