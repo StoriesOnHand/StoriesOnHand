@@ -40,7 +40,7 @@ class MaintenanceTests(unittest.TestCase):
             self.pair(n)
         self.assertEqual(self.eligible(pinned),[])
         orphan = self.add('ci-100-1-arm64')
-        self.assertEqual(self.eligible(pinned),[orphan])
+        self.assertEqual(self.eligible(pinned),[])
 
     def test_retire_parents_before_leaves(self):
         for n in range(10,20):
@@ -49,7 +49,24 @@ class MaintenanceTests(unittest.TestCase):
         children = [x['digest'] for x in self.manifests[old]['manifests']]
         self.assertEqual(self.eligible(),[old,*children])
         self.add('rollback',children=children)
-        self.assertEqual(self.eligible(),[old])
+        self.assertEqual(self.eligible(),[])
+
+    def test_real_buildkit_shape_and_shared_attestation(self):
+        for n in range(10,20):
+            self.pair(n)
+        image, proof = self.add(), self.add()
+        stage = self.add('ci-89-1-amd64',children=[image,proof])
+        entries = self.manifests[stage]['manifests']
+        entries[0]['platform'] = {'os':'linux','architecture':'amd64'}
+        entries[1]['annotations'] = {'vnd.docker.reference.type':'attestation-manifest',
+                                     'vnd.docker.reference.digest':image}
+        arm = self.add('ci-89-1-arm64')
+        parent = self.add(children=[image,proof,arm])
+        self.assertEqual(self.eligible(),[parent,stage,image,proof,arm])
+        for pin in (proof,image,parent,arm,stage):
+            self.assertEqual(self.eligible(pin),[])
+        entries[1]['annotations']['vnd.docker.reference.digest'] = arm
+        self.assertEqual(self.eligible(),[])
 
     def test_fail_closed(self):
         with self.assertRaises(ValueError):
@@ -57,6 +74,31 @@ class MaintenanceTests(unittest.TestCase):
         self.add(children=['missing'])
         with self.assertRaises(ValueError):
             self.eligible()
+
+    def test_publish_once_after_verified_main(self):
+        import os
+        import json
+        from unittest.mock import patch
+        from scripts import github_release as release
+        sha='a'*40
+        name='v'+current()['version']
+        env=dict(GITHUB_SHA=sha,GITHUB_REPOSITORY='StoriesOnHand/StoriesOnHand',
+                 GITHUB_REF='refs/heads/main',GITHUB_REF_PROTECTED='true')
+        ref=dict(ref='refs/tags/'+name,object=dict(sha=sha))
+        published=dict(draft=False,prerelease=False)
+        with patch.dict(os.environ,env), patch.object(release.subprocess,'check_output') as query, \
+                patch.object(release.subprocess,'run') as create:
+            query.side_effect=[json.dumps(v) for v in [dict(commit=dict(sha=sha)),[],published,ref]]
+            release.main()
+            self.assertEqual(create.call_args.args[0][:4],['gh','release','create',name])
+            create.reset_mock()
+            query.side_effect=[json.dumps(v) for v in [dict(commit=dict(sha=sha)),[ref],published]]
+            release.main()
+            create.assert_not_called()
+            query.side_effect=[json.dumps(dict(commit=dict(sha='newer')))]
+            with self.assertRaises(SystemExit):
+                release.main()
+            create.assert_not_called()
 
     def test_release_feed(self):
         self.assertIn('docker compose pull',notes(current()))

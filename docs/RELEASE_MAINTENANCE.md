@@ -28,7 +28,7 @@ After release, the protected workflow checks all package versions and their mani
 references. It keeps numbered and custom tags, latest, configured digest pins,
 the ten newest additional untagged CI image pairs, all builds younger than 30 days
 and every child referenced by anything kept. Unknown untagged content is left alone.
-Only retired untagged two-platform CI indexes and unreferenced single CI tags qualify.
+Only complete staging pairs from the same run and attempt qualify. BuildKit provenance, both platforms and their retired untagged index are handled together. Incomplete pairs are kept.
 At most 100 versions are removed per run, parent before child. A missing pin,
 incomplete manifest or changing inventory stops cleanup. Check the Actions log
 before retrying. Add a permanent digest to PINS before relying on an old untagged build.

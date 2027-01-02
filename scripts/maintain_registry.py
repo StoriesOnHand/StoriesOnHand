@@ -36,7 +36,7 @@ def plan(rows, manifests, now, pins=PINS):
     versions = index(rows)
     if versions.keys() != manifests.keys() or not pins <= versions.keys():
         raise ValueError('Missing protected version or manifest')
-    edges, leaves, retired = {}, {}, set()
+    edges, groups = {}, {}
     for digest, v in versions.items():
         m = manifests[digest]
         if m.get('schemaVersion') != 2:
@@ -47,32 +47,66 @@ def plan(rows, manifests, now, pins=PINS):
         if not set(refs) <= versions.keys():
             raise ValueError('Unresolved child manifest')
         edges[digest] = refs
-        if 'manifests' not in m and 'config' in m and 'layers' in m and 'subject' not in m:
-            if len(tags(v)) == 1 and (match := CI.fullmatch(tags(v)[0])):
-                leaves[digest] = match.groups()
-    # An untagged object is not necessarily disposable. Retire only the exact
-    # two-platform shape created by this workflow, never arbitrary untagged data.
-    pairs = []
-    for d, refs in edges.items():
-        if len(refs) != 2 or not all(r in leaves for r in refs):
-            continue
-        a, b = (leaves[r] for r in refs)
-        if (a[:2] == b[:2] and {a[2], b[2]} == {'amd64', 'arm64'}
-                and 'subject' not in manifests[d] and not tags(versions[d])):
-            pairs.append(d)
+        if len(tags(v)) == 1 and (match := CI.fullmatch(tags(v)[0])):
+            run, attempt, arch = match.groups()
+            groups.setdefault((run,attempt), {})[arch] = digest
+
+    def platform_set(root, arch):
+        # A staging tag can point directly at a platform or at a BuildKit
+        # index with the platform and its provenance attestation.
+        m = manifests[root]
+        if 'subject' in m:
+            return set()
+        if 'manifests' not in m:
+            return {root} if 'config' in m and 'layers' in m else set()
+        items = m['manifests']
+        images = [i['digest'] for i in items if i.get('platform',{}).get('os') == 'linux'
+                  and i['platform'].get('architecture') == arch]
+        if len(images) != 1:
+            return set()
+        for item in items:
+            if item['digest'] == images[0]:
+                continue
+            ann = item.get('annotations', {})
+            if (ann.get('vnd.docker.reference.type') != 'attestation-manifest'
+                    or ann.get('vnd.docker.reference.digest') != images[0]):
+                return set()
+        return set(edges[root])
+
     def stamp(d):
         return datetime.fromisoformat(versions[d]['updated_at'].replace('Z', '+00:00'))
-    cutoff = now - timedelta(days=30)
-    candidates = set(sorted((d for d in pairs if d not in pins), key=stamp, reverse=True)[10:]) | set(leaves)
-    retired = {d for d in candidates - pins if stamp(d) < cutoff}
-    keep = list(versions.keys() - retired)
-    while keep:
-        for ref in edges[keep.pop()]:
-            if ref in retired:
-                retired.remove(ref)
-                keep.append(ref)
-    # Always remove parents first. Cap each run, including orphaned CI tags.
-    return sorted(retired, key=lambda d: (d in leaves, stamp(d), d))[:100]
+
+    families = {}
+    for group in groups.values():
+        if set(group) != {'amd64','arm64'}:
+            continue
+        a, b = (platform_set(group[arch],arch) for arch in ('amd64','arm64'))
+        if not a or not b or a & b or any(edges[x] for x in a | b):
+            continue
+        children = a | b
+        # Match only full indexes built from this exact run and attempt.
+        parents = {d for d,refs in edges.items() if set(refs) == children
+                   and 'subject' not in manifests[d]}
+        roots = set(group.values())
+        family = parents | roots | children
+        if (pins & family or any(tags(versions[d]) for d in family - roots)
+                or any(stamp(d) >= now - timedelta(days=30) for d in family)):
+            continue
+        families[frozenset(family)] = (parents,roots,children)
+    # Also retain ten additional *old* complete sets. Never select a staging
+    # fragment with no matching peer, or a set referenced from outside it.
+    ordered = sorted(families, key=lambda f:max(map(stamp,f)),reverse=True)
+    result = []
+    for family in ordered[10:]:
+        if any(family.intersection(refs) for d,refs in edges.items() if d not in family):
+            continue
+        if set(result) & family or len(result)+len(family)>100:
+            continue
+        parents, roots, children = families[family]
+        result.extend(sorted(parents))
+        result.extend(sorted(roots - children))
+        result.extend(sorted(children))
+    return result
 
 
 def inventory():
@@ -94,6 +128,12 @@ def main():
                        or os.getenv('GITHUB_REF_PROTECTED') != 'true'):
         raise SystemExit('Cleanup requires protected main')
     versions = inventory()
+    now = datetime.now(timezone.utc)
+    if not any(any(CI.fullmatch(t) for t in tags(v))
+               and datetime.fromisoformat(v['updated_at'].replace('Z','+00:00')) < now - timedelta(days=30)
+               for v in versions.values()):
+        print('No retired staging tags older than 30 days.')
+        return
     manifests = {}
     for d in versions:
         manifests[d] = json.loads(subprocess.check_output(
