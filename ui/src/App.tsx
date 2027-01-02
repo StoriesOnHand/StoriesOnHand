@@ -97,6 +97,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const [loading,setLoading] = useState(true);
   const [failure,setFailure] = useState('');
   const [commandOpen, setCommandOpen] = useState(false);
+  const [demoRemoved,setDemoRemoved]=useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [matchedQuery,doneSearching]=useState('');
   const [matches,setMatches] = useState<Row[]>();
@@ -508,8 +509,19 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         )}
         {activeView === 'wanted' && allowed(user,'requests.view') && (
           <WantedView
-            wanted={state.wanted}
+            wanted={session.demo?state.wanted.filter(item=>demoRemoved.includes(item.tab+':'+item.id)===!!route.removed):state.wanted}
             canSearch={allowed(user,'requests.manage')}
+            key={key}
+            removed={!!route.removed}
+            onShowRemoved={()=>navigate({...route,removed:!route.removed})}
+            onRemoval={async(jobIds,tab)=>{
+              if(session.demo){
+                const ids=jobIds.map(id=>tab+':'+id);
+                setDemoRemoved(old=>route.removed?old.filter(id=>!ids.includes(id)):[...old,...ids]);
+                return true;
+              }
+              return change('wanted/removal',{jobIds:jobIds.map(Number),tab,removed:!route.removed},
+              route.removed?'Restored to Wanted.':'Removed from Wanted.')}}
             onSearchItems={handleSearchWanted}
             onImportFile={user.admin ? item=>setSource(item) : undefined}
             onSelectMedia={handleSelectMedia}

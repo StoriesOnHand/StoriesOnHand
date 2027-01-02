@@ -349,6 +349,7 @@ def create_demo():
     @app.get('/api/wanted/missing')
     @app.get('/api/wanted/cutoff')
     def wanted():
+        if request.args.get('removed')=='1':return jsonify(items=[],total=0,page=1,hasMore=False)
         cutoff=request.path.endswith('/cutoff');rows=[]
         for index,kind in enumerate(VIDEO):
             if cutoff and kind=='anime':continue

@@ -168,6 +168,26 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(self.owner.get('/api/wanted/missing?kind=movie', base_url=BASE).json['total'], 1)
         self.assertEqual(self.member.get('/api/wanted/missing', base_url=BASE).status_code, 403)
 
+    def test_wanted_bulk_remove_and_restore(self):
+        first=self.job('movie','title','waiting')
+        second=self.job('tv','s01e03','failed')
+        body=dict(jobIds=[first,second],tab='missing',removed=True)
+        post=lambda **kw:self.post('/api/wanted/removal',dict(body,**kw))
+        listing=lambda suffix='':self.owner.get('/api/wanted/missing'+suffix,base_url=BASE).json['total']
+        self.assertEqual(self.post('/api/wanted/removal',body,self.member).status_code,403)
+        for ids in ([],[True],[first,first],[first,999999],list(range(1,502))):
+            self.assertEqual(post(jobIds=ids).status_code,400)
+        self.assertEqual(listing(),2)
+        self.assertEqual(post().json['count'],2)
+        self.assertEqual(listing(),0)
+        self.assertEqual(listing('?removed=1'),2)
+        self.assertEqual(post(jobIds=[second],removed=False).json['count'],1)
+        self.assertEqual(listing(),1)
+        self.assertEqual(listing('?removed=1'),1)
+        self.assertEqual(post(removed=False).status_code,200)
+        self.assertEqual(listing(),2)
+        self.assertEqual(dict(self.db.execute('SELECT id,state FROM acquisition_job')),{first:'waiting',second:'failed'})
+
     def test_search_requeues_searchable_jobs_but_keeps_manual_holds(self):
         waiting = self.job('movie', 'title', 'waiting'); manual = self.job('tv', 's01e01', 'manual')
         self.assertEqual(self.post('/api/wanted/search', {'all': True}).status_code, 400)  # downloads paused

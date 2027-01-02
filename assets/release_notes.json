@@ -9,6 +9,7 @@
       "changes": [
         "Choose compose.yaml or compose.hardened.yaml for fresh installs. Both use private data and testing folders, localhost and video mode by default.",
         "Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run docker compose pull and docker compose up -d storiesonhand in the original directory.",
+        "Remove selected items from Wanted and restore them later without deleting files or requests.",
         "Follow active requests from Discover and see each stage on Requests."
       ]
     },

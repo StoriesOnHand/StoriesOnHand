@@ -16,6 +16,9 @@ import { MediaPoster } from './MediaPoster';
 interface WantedViewProps {
   wanted: WantedItem[];
   canSearch: boolean;
+  removed:boolean;
+  onShowRemoved:()=>void;
+  onRemoval:(ids:string[],tab:WantedItem['tab'])=>Promise<boolean>;
   onSearchItems: (ids: string[]) => void;
   onImportFile?: (item: WantedItem) => void;
   onSelectMedia: (mediaId: string) => void;
@@ -23,11 +26,12 @@ interface WantedViewProps {
 
 export const WantedView: React.FC<WantedViewProps> = ({
   wanted,
-  canSearch,
+  canSearch, removed, onShowRemoved, onRemoval,
   onSearchItems,
   onImportFile,
   onSelectMedia,
 }) => {
+  const [busy,setBusy]=useState(false);
   const [activeTab, setActiveTab] = useState<'missing' | 'cutoff'>('missing');
   const [kindFilter, setKindFilter] = useState<MediaKind | 'all'>('all');
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
@@ -67,7 +71,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
-            Wanted
+            {removed?'Removed from Wanted':'Wanted'}
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
             Track missing monitored titles and files waiting to meet your quality profile cutoff
@@ -75,6 +79,17 @@ export const WantedView: React.FC<WantedViewProps> = ({
         </div>
 
         {canSearch && <div className="flex flex-wrap items-center gap-2">
+          {checkedIds.length>0&&<button type="button" className="px-4 py-3 rounded-xl bg-surface-container-high text-primary font-semibold text-sm disabled:opacity-40"
+            disabled={busy||checkedIds.length>500}
+            onClick={async()=>{
+              const count=checkedIds.length;
+              const label=count===1?'1 item':count+' items';
+              if(!confirm(removed?'Restore '+label+' to Wanted?':'Remove '+label+' from household Wanted? Requests, files and automatic searches stay unchanged. You can restore these items under Removed.'))return;
+              setBusy(true);
+              try{if(await onRemoval(checkedIds,activeTab))setSelectedIds({})}finally{setBusy(false)}
+            }}>{removed?'Restore':'Remove'} selected ({checkedIds.length})</button>}
+          <button type="button" disabled={busy} onClick={onShowRemoved} className="px-3 py-3 rounded-xl glass-panel text-sm">{removed?'Back to Wanted':'Removed'}</button>
+          {!removed&&<>
           <button
             type="button"
             disabled={checkedIds.length === 0 || checkedIds.length>500}
@@ -95,7 +110,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Search visible ({visible.length})
-          </button>
+          </button></>}
         </div>}
       </div>
 
@@ -292,7 +307,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0">
-                    {canSearch && <button
+                    {canSearch && !removed && <button
                       type="button"
                       aria-label={['Search for',item.title,item.unit].filter(Boolean).join(' ')}
                       onClick={() => onSearchItems([item.id])}
@@ -301,7 +316,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
                       <Search className="w-3.5 h-3.5" />
                       Search
                     </button>}
-                    {onImportFile && <button
+                    {onImportFile && !removed && <button
                       type="button"
                       aria-label={['Import file for',item.title,item.unit].filter(Boolean).join(' ')}
                       onClick={() => onImportFile(item)}

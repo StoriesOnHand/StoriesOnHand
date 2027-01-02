@@ -285,6 +285,10 @@ Open `http://127.0.0.1:18187` on the Docker host. The starter binds to that host
 
 Already using Stories on Hand? Follow [version and updates](#version-and-updates) instead.
 
+### Removing items from Wanted
+
+Select one or more rows under Missing or Cutoff, then use **Remove selected** at the top. This clears the household list only. Files, requests, active transfers and automatic searches are unchanged. Open **Removed**, select the same tab and choose **Restore selected** to bring items back. Requires permission to manage requests.
+
 ### Finding your way around
 
 In Discover, **Continue your requests** shows recent active titles. Open Requests to check the current stage, download progress and any available error code. For a series, choose the whole show, selected seasons or individual episodes from one page. Use Watchlist to save a title without requesting it. Undo is available briefly after a change.
