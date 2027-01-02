@@ -1,18 +1,18 @@
 <div align="center">
   <img src="assets/banner.png" width="100%" alt="Stories on Hand — Discover, request and organize your media on your own server.">
-  <p><strong>Discover movies, TV and anime, then follow each request all the way to your library.</strong></p>
-  <p>
-    <a href="https://github.com/StoriesOnHand/StoriesOnHand/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/StoriesOnHand/StoriesOnHand?labelColor=060c24&amp;color=5183fd"></a>
-    <a href="https://github.com/StoriesOnHand/StoriesOnHand/pkgs/container/storiesonhand"><img alt="Docker image on GHCR for AMD64 and ARM64" src="https://img.shields.io/badge/Docker-GHCR-5183fd?labelColor=060c24&amp;logo=docker&amp;logoColor=white"></a>
-    <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5183fd?labelColor=060c24"></a>
-    <a href="https://discord.gg/fdKvVHny85"><img alt="Join the Stories on Hand Discord" src="https://img.shields.io/badge/Discord-Join%20us-5183fd?labelColor=060c24&amp;logo=discord&amp;logoColor=white"></a>
-    <a href="https://github.com/StoriesOnHand/StoriesOnHand/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/StoriesOnHand/StoriesOnHand?style=flat&amp;labelColor=060c24&amp;color=5183fd"></a>
-    <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Linux-amd64%20%C2%B7%20arm64-5183fd?labelColor=060c24">
+  <p align="center"><strong>Discover movies, TV and anime, then follow each request all the way to your library.</strong></p>
+  <p align="center">
+    <a href="https://demo.storiesonhand.com/settings?tab=updates"><img height="20" alt="Published app version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fstoriesonhand.com%2Fupdates.json&amp;query=%24.releases%5B0%5D.version&amp;prefix=v&amp;label=release&amp;labelColor=060c24&amp;color=5183fd&amp;cacheSeconds=300"></a>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/pkgs/container/storiesonhand"><img height="20" alt="Docker image on GHCR for AMD64 and ARM64" src="https://img.shields.io/badge/Docker-GHCR-5183fd?labelColor=060c24&amp;logo=docker&amp;logoColor=white"></a>
+    <a href="LICENSE"><img height="20" alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5183fd?labelColor=060c24"></a>
+    <a href="https://discord.gg/fdKvVHny85"><img height="20" alt="Join the Stories on Hand Discord" src="https://img.shields.io/badge/Discord-Join%20us-5183fd?labelColor=060c24&amp;logo=discord&amp;logoColor=white"></a>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/stargazers"><img height="20" alt="GitHub stars" src="https://img.shields.io/github/stars/StoriesOnHand/StoriesOnHand?style=flat&amp;labelColor=060c24&amp;color=5183fd"></a>
+    <img height="20" alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Linux-amd64%20%C2%B7%20arm64-5183fd?labelColor=060c24">
   </p>
-  <p><a href="https://storiesonhand.com">Website</a> · <a href="https://demo.storiesonhand.com/settings?tab=system">Live demo</a> · <a href="#quick-start">Quick start</a> · <a href="#documentation">Docs</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
+  <p align="center"><a href="https://storiesonhand.com">Website</a> · <a href="https://demo.storiesonhand.com/settings?tab=system">Live demo</a> · <a href="#quick-start">Quick start</a> · <a href="#documentation">Docs</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
 </div>
 
-**[Stories on Hand 1.0 is out](https://github.com/StoriesOnHand/StoriesOnHand/releases/tag/v1.0.0)** — [Supported workflows and limits](REPLACEMENT_REVIEW.md) · [Release checks](docs/V1_ACCEPTANCE.md)
+<p align="center"><a href="https://demo.storiesonhand.com/settings?tab=updates"><strong>What’s new</strong></a> · <a href="REPLACEMENT_REVIEW.md">Supported workflows and limits</a> · <a href="docs/V1_ACCEPTANCE.md">Release checks</a></p>
 
 ## Why Stories on Hand
 
