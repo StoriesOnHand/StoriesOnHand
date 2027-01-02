@@ -2,8 +2,8 @@
   "channel": "latest",
   "releases": [
     {
-      "version": "1.0.12",
-      "title": "Faster page loads and lighter request tracking",
+      "version": "1.0.13",
+      "title": "Faster pages, lighter request tracking and automatic releases",
       "date": "2027-01-01",
       "severity": "normal",
       "changes": [

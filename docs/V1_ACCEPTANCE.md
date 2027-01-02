@@ -16,7 +16,7 @@ unit test alone is not parity. Each workflow needs a reproducible test, verified
 behavior on supported versions, and a documented path from the existing setup.
 Maintain a versioned, feature-by-feature inventory as upstream apps change.
 
-| Replacement target | Workflows that must pass before 1.0 |
+| Replacement target | Workflows covered by the 1.0 acceptance checks |
 | --- | --- |
 | Sonarr, Radarr | Full import and monitoring lifecycle for single titles, episodes, seasons, packs, anime and collections. Alternate ordering, specials, editions, corrections and upgrades. Complete quality, custom-format and size policies, list intake, calendar, queue and client recovery. Match, rename, move and reclaim existing libraries safely, including hardlinks and cross-volume files. |
 | Seerr | All request, approval, quota, blocklist, issue, discovery, watchlist and notification workflows, with delegated administration and privacy. Retain matched identities, request history and per-user entitlements on migration. Verify linked identity access and app availability using fixture accounts within the scope above. |

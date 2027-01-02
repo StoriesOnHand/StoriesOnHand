@@ -1,7 +1,9 @@
 # Development
 
-Stories on Hand is a Python application with a browser interface. Download clients,
-Prowlarr, playback servers and readers remain independent connected services.
+Stories on Hand uses Python, React and SQLite for movies, TV and anime.
+The container always starts in video mode. Legacy database adapters and test
+fixtures support upgrade and recovery checks. Keep existing media and data
+intact when migrating.
 
 ## Layout
 
