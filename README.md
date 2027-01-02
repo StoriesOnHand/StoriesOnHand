@@ -33,15 +33,15 @@ You can use it alongside the media server and download client you already run. B
 
 ## Screenshots
 
-[![Discover with a featured movie, active requests and this week’s releases](docs/images/1.0.11/discover-desktop.png)](docs/images/1.0.11/discover-desktop.png)
+[![Discover with a featured movie, active requests and this week’s releases](docs/images/discover-desktop.png)](docs/images/discover-desktop.png)
 
 **Track a request** from approval to playback. Each row shows where the title is in the process and what happens next.
 
-[![Requests with five progress markers, episode availability and next steps](docs/images/1.0.11/requests-desktop.png)](docs/images/1.0.11/requests-desktop.png)
+[![Requests with five progress markers, episode availability and next steps](docs/images/requests-desktop.png)](docs/images/requests-desktop.png)
 
 | Discover | My Library | System |
 | :---: | :---: | :---: |
-| <a href="docs/images/1.0.11/discover-phone.png"><img src="docs/images/1.0.11/discover-phone.png" width="220" alt="Discover on a phone with filters and calendar access"></a> | <a href="docs/images/1.0.11/library-phone.png"><img src="docs/images/1.0.11/library-phone.png" width="220" alt="Library on a phone with availability filters and posters"></a> | <a href="docs/images/1.0.11/system-phone.png"><img src="docs/images/1.0.11/system-phone.png" width="220" alt="Pro system settings on a phone with grouped download controls"></a> |
+| <a href="docs/images/discover-phone.png"><img src="docs/images/discover-phone.png" width="220" alt="Discover on a phone with filters and calendar access"></a> | <a href="docs/images/library-phone.png"><img src="docs/images/library-phone.png" width="220" alt="Library on a phone with availability filters and posters"></a> | <a href="docs/images/system-phone.png"><img src="docs/images/system-phone.png" width="220" alt="Pro system settings on a phone with grouped download controls"></a> |
 
 *Captured in the [live demo](https://demo.storiesonhand.com) with fictional data. Select a screenshot to view it full size.*
 
@@ -206,7 +206,7 @@ Choose a section in **Settings** or search for a task by name. **General** keeps
 Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.
 
 <div align="center">
-<a href="docs/images/1.0.11/system-desktop.png"><img src="docs/images/1.0.11/system-desktop.png" alt="System overview organized by downloads, library and server tasks"></a>
+<a href="docs/images/system-desktop.png"><img src="docs/images/system-desktop.png" alt="System overview organized by downloads, library and server tasks"></a>
 </div>
 
 </details>
@@ -323,6 +323,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB. The [TM
 In Pro, hover over a poster or row, or use Tab to reach the trash button. On a touchscreen, tap the trash button directly. Review the files and any matching requests before confirming. Check the recovery period carefully. If the recycle bin is off, deletion is permanent. Simple mode and the public demo hide this action.
 
 ### Upgrade checks
+
+[Release automation and image retention](docs/RELEASE_MAINTENANCE.md)
 
 Before publication, Linux builds check an upgrade from 0.9.105, restart the prepared copy and reopen the original store with the previous image. These checks use fictional data. Keep your original image, configuration and database together for rollback. See the [upgrade guide](docs/PYTHON_UPGRADE.md).
 

@@ -90,16 +90,10 @@ class NativeAudioTests(unittest.TestCase):
                 (self.identity,json.dumps({'files':[second.name,self.parts[0].name],'existing':True})))
         self.assertNotIn('parts',self.get(self.endpoint+'/position').json)
 
-    def test_offline_shell_is_public_but_audio_and_progress_are_account_bound(self):
+    def test_retired_offline_shell_and_legacy_account_isolation(self):
         visitor=self.app.test_client()
-        with visitor.get('/offline-audiobooks/',base_url=self.url) as shell:
-            self.assertEqual(shell.status_code,200)
-            self.assertIn(b'Offline audiobooks',shell.data)
-            self.assertIn("media-src 'self' blob:",shell.headers['Content-Security-Policy'])
-        with visitor.get('/offline-audiobooks/worker.js',base_url=self.url) as worker:
-            self.assertEqual(worker.status_code,200)
-            self.assertRegex(worker.data,rb'storiesonhand-offline-player-[a-f0-9]{16}')
-            self.assertNotIn(b'ASSET_REVISION',worker.data)
+        for url in ('/offline-audiobooks/', '/offline-audiobooks/worker.js'):
+            self.assertEqual(visitor.get(url,base_url=self.url).status_code,404)
         self.assertEqual(visitor.get(self.endpoint+'/stream?offline=1',base_url=self.url).status_code,401)
         with self.get(self.endpoint+'/stream?offline=1') as data:
             self.assertEqual(data.headers['X-SOH-Audio-Owner'],'1')
@@ -192,11 +186,3 @@ class NativeAudioTests(unittest.TestCase):
         result=self.get(f'/api/catalog/{self.identity}/audio/{media}/chapters')
         self.assertEqual(result.status_code,200,result.json)
         self.assertEqual(result.json['items'],[{'start':0.0,'title':'Fictional opening'},{'start':0.4,'title':'Fictional closing'}])
-
-
-@unittest.skipUnless(shutil.which('node'),'Node is required for browser playback tests')
-class AudioBrowserTests(unittest.TestCase):
-    def test_resume_and_lifecycle(self):
-        result=subprocess.run(['node','--test',str(Path(__file__).with_name('browser_audio_player.cjs'))],
-                              text=True,capture_output=True,timeout=15)
-        self.assertEqual(result.returncode,0,result.stdout+result.stderr)

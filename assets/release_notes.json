@@ -7,6 +7,7 @@
       "date": "2027-01-01",
       "severity": "normal",
       "changes": [
+        "See the current app version and release notes from GitHub. The server now always opens the video interface, including on older installations.",
         "Download smaller scripts and styles in supported browsers.",
         "Open page code alongside the sign-in check and reuse live transfer information on Requests."
       ]
