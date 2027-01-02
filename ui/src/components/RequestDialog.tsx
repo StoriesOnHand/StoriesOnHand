@@ -66,17 +66,17 @@ export function RequestDialog({id,title,close,submit,admin,series}:{admin:boolea
       if(!ok){setError('Request could not be saved. Check your choices and existing requests.');setBusy(false)}
     }}>
       <div className="flex justify-between items-start gap-2">
-        <h2 id="request-dialog-title" className="font-display text-xl font-semibold break-words min-w-0">{title}</h2>
+        <h2 id="request-dialog-title" className="font-display text-xl font-semibold break-words min-w-0">Request {title}</h2>
         <button type="button" disabled={busy} aria-label="Cancel request" className="p-1" onClick={close}><X size={20}/></button>
       </div>
       {!choices&&!error&&<p role="status">Checking your library settings…</p>}
       {series&&seasons===undefined&&<p role="status">Checking listed seasons…</p>}
       {series&&seasons&&<fieldset disabled={busy} className="space-y-3">
-        <legend className="mb-2 font-semibold">Seasons to request</legend>
-        <label className="flex items-center gap-2"><input type="radio" name="scope" checked={scopeMode==='all'} onChange={()=>mode('all')}/>All regular seasons, including future seasons</label>
-        {seasons.length>0?<label className="flex items-center gap-2"><input type="radio" name="scope" checked={limited} onChange={()=>mode('season')}/>Choose seasons</label>:
+        <legend className="mb-2 font-semibold">Seasons to request</legend><div className="opts">
+        <label className="opt"><input type="radio" name="scope" checked={scopeMode==='all'} onChange={()=>mode('all')}/>All regular seasons, including future seasons</label>
+        {seasons.length>0?<label className="opt"><input type="radio" name="scope" checked={limited} onChange={()=>mode('season')}/>Choose seasons</label>:
           <p>Season details unavailable. You can request the whole series or cancel and try again later.</p>}
-        {seasons.length>0&&<label className="flex items-center gap-2"><input type="radio" name="scope" checked={individual} onChange={()=>{browse(seasons.find(n=>n>0)??seasons[0]);mode('episode')}}/>Choose episodes</label>}
+        {seasons.length>0&&<label className="opt"><input type="radio" name="scope" checked={individual} onChange={()=>{browse(seasons.find(n=>n>0)??seasons[0]);mode('episode')}}/>Choose episodes</label>}</div>
         {individual&&<>
           <select className={select} aria-label="Episode season" value={season} onChange={e=>browse(Number(e.target.value))}>
             {seasons.map(n=><option key={n} value={n}>{n?'Season '+n:'Specials'}</option>)}

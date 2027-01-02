@@ -3,7 +3,7 @@ import {RequestActivity} from './RequestActivity';
 import { RequestEpisodes } from './SeasonBrowser';
 import { ReleasePicker } from './ReleasePicker';
 import React from 'react';
-import { Check, X, Plus, Clock, CheckCircle2, Inbox, Ban } from 'lucide-react';
+import { Download, Library, FolderInput, Check, X, Plus, Clock, CheckCircle2, Inbox, Ban } from 'lucide-react';
 import { HouseholdRequest, MediaKind } from '../types/glassarr';
 import { KIND_SINGULAR } from '../data/labels';
 import { MediaPoster } from './MediaPoster';
@@ -50,6 +50,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
             Requests
           </h1>
+          <p className="text-sm text-on-surface-variant">Follow every request from approval to your library.</p>
         </div>
 
         <button
@@ -62,10 +63,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
         </button>
       </div>
 
-      {requests.length>0&&<dl aria-label="Requests shown" className="request-totals">
-        {['Pending','Approved','Downloading','Importing','Ready'].map((label,i)=>
-          <div key={label}><dt>{label}</dt><dd>{requests.filter(r=>
-            (r.phase==='importing'?3:r.status==='ready'?4:r.transfers.length||r.status==='downloading'?2:r.status==='pending'?0:r.status==='declined'||r.phase==='saved'?-1:1)===i).length}</dd></div>)}
+      {requests.length>0&&<dl aria-label="Requests shown" className="pipe">
+        {['Pending','Approved','Downloading','Importing','Ready'].map((label,i)=>{const Icon=[Clock,Check,Download,FolderInput,Library][i];return <div key={label} className={'stg '+['amber','blue','blue','blue','green'][i]}><dt><span className="n"><Icon size={19}/></span><span className="l">{label}</span></dt><dd><b>{requests.filter(r=>
+            (r.phase==='importing'?3:r.status==='ready'?4:r.transfers.length||r.status==='downloading'?2:r.status==='pending'?0:r.status==='declined'||r.phase==='saved'?-1:1)===i).length}</b></dd></div>})}
       </dl>}
       <div className="flex flex-wrap items-center gap-3">
       <form role="search" key={query} className="glass-well flex flex-1 min-w-0 items-center gap-1 rounded-xl p-1"
@@ -103,13 +103,13 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
               key={req.id}
               className="request-card rounded-2xl p-4 bg-surface-container/65 backdrop-blur-xl border border-outline-variant/35 space-y-3"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0 flex-1">
+              <div className="rq flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="rq-group flex items-center gap-4 min-w-0 flex-1">
                 <button
                   type="button"
                   disabled={!req.mediaId}
                   onClick={() => req.mediaId && onSelectMedia(req.mediaId)}
-                  className="w-12 h-16 rounded-xl overflow-hidden border border-outline-variant/35 shrink-0"
+                  className="th w-12 h-16 rounded-xl overflow-hidden border border-outline-variant/35 shrink-0"
                 >
                   <MediaPoster
                     src={req.posterUrl}
@@ -117,7 +117,8 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     className="w-full h-full object-cover"
                   />
                 </button>
-                <div className="min-w-0 space-y-1 flex-1">
+                <div className="rq-content min-w-0 space-y-1 flex-1">
+                  <div className="who">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-display font-semibold text-base text-on-surface truncate">
                       {req.title}
@@ -135,12 +136,14 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     {req.note ? ` · ${req.note}` : ''}
                   </div>
                   {req.scopeLabel&&<p className="text-xs mt-1 break-words">{req.scopeLabel}</p>}
+                  </div>
+                  <Journey item={req}/>
+                  <div className="rq-state">
                   <div className="text-xs text-primary break-words mt-1">{req.statusText}</div>
                   {adminCsrf&&/digital or physical release|home.release date/i.test(req.statusText||'')&&
                     <a className="text-xs text-primary underline" href="/settings?tab=system&panel=server">Review release country and optional fallback</a>}
                   {adminCsrf&&/Requires (?:4K|[0-9]+p)|GB movie limit|outside the selected profile/i.test(req.statusText||'')&&
                     <a className="text-xs text-primary underline" href="/settings?tab=quality">Review resolution and size limits</a>}
-                  <Journey item={req}/>
                   <RequestActivity req={req} stale={stale}/>
                   {req.retryDetails?.map(d=><div key={d.unit} className="mt-1 text-xs text-on-surface-variant">
                     {d.unit==='TITLE'?'Movie':d.unit} · {d.reason} · Next attempt after {new Date(d.retryAt*1000).toLocaleString()}
@@ -166,10 +169,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                   {req.nextCheck && <div className="text-xs text-on-surface-variant">Next metadata check: {req.nextCheck}</div>}
 
 
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
+                  <div className="rq-actions flex items-center gap-2 shrink-0">
                 {req.status === 'pending' && req.canManage && (
                   <>
                     <button
@@ -209,6 +209,11 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                   </span>
                 )}
               </div>
+                </div>
+                </div>
+              </div>
+
+
               </div>
               {req.kind!=='movie' && req.mediaId && <RequestEpisodes id={req.mediaId} />}
             </div>

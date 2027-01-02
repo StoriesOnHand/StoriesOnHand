@@ -75,6 +75,9 @@ test('personal requests do not prefetch restricted household queues', async t =>
   for (const viewQueue of [false,true]) {
     calls.length = 0;
     await loadView({user:{capabilities:{'requests.view':viewQueue}}}, {view:'requests'}, 1, new AbortController().signal);
+    assert.equal(calls.filter(path => path.startsWith('/api/wanted/')).length, 0);
+    calls.length = 0;
+    await loadView({user:{capabilities:{'requests.view':viewQueue}}}, {view:'wanted'}, 1, new AbortController().signal);
     assert.equal(calls.filter(path => path.startsWith('/api/wanted/')).length, viewQueue ? 2 : 0);
   }
 });

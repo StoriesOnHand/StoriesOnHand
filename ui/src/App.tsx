@@ -19,18 +19,32 @@ import {MissingRequests} from './missingRequests';
 import { ToastContainer } from './components/Toast';
 
 
-const SettingsView = React.lazy(() => import('./components/SettingsView').then(m => ({default: m.SettingsView})));
+// Start the route module and its data together. Only cache code, never household data.
+function page<Props extends object>(load:()=>Promise<React.ComponentType<Props>>){
+  let component:React.ComponentType<Props>|undefined;
+  let pending:Promise<void>|undefined;
+  const preload=()=>pending??=load().then(value=>{component=value}).catch(error=>{pending=undefined;throw error});
+  function Page(props:Props){
+    const Component=component;
+    if(!Component)throw preload();
+    return <Component {...props}/>;
+  }
+  return Object.assign(Page,{preload});
+}
+const SettingsView = page(() => import('./components/SettingsView').then(m => m.SettingsView));
 const Removal = React.lazy(() => import('./components/Setup').then(m => ({default: m.Removal})));
 const Setup = React.lazy(() => import('./components/Setup').then(m => ({default: m.Setup})));
 const LocalSubtitles = React.lazy(() => import('./components/LocalSubtitles').then(m => ({default: m.LocalSubtitles})));
 const EpisodeOrder = React.lazy(() => import('./components/EpisodeOrder').then(m => ({default: m.EpisodeOrder})));
-const MediaDetailView = React.lazy(() => import('./components/MediaDetailView').then(m => ({default: m.MediaDetailView})));
-const WantedView = React.lazy(() => import('./components/WantedView').then(m => ({default: m.WantedView})));
-const IssuesView = React.lazy(() => import('./components/IssuesView').then(m => ({default: m.IssuesView})));
-const RequestsView = React.lazy(() => import('./components/RequestsView').then(m => ({default: m.RequestsView})));
-const ReleasesView = React.lazy(() => import('./components/ReleasesView').then(m => ({default: m.ReleasesView})));
-const CalendarView = React.lazy(() => import('./components/CalendarView').then(m => ({default: m.CalendarView})));
-const LibraryView = React.lazy(() => import('./components/LibraryView').then(m => ({default: m.LibraryView})));
+const MediaDetailView = page(() => import('./components/MediaDetailView').then(m => m.MediaDetailView));
+const WantedView = page(() => import('./components/WantedView').then(m => m.WantedView));
+const IssuesView = page(() => import('./components/IssuesView').then(m => m.IssuesView));
+const RequestsView = page(() => import('./components/RequestsView').then(m => m.RequestsView));
+const ReleasesView = page(() => import('./components/ReleasesView').then(m => m.ReleasesView));
+const CalendarView = page(() => import('./components/CalendarView').then(m => m.CalendarView));
+const LibraryView = page(() => import('./components/LibraryView').then(m => m.LibraryView));
+
+const screens:Record<string,{preload:()=>Promise<void>}|undefined>={requests:RequestsView,library:LibraryView,watchlist:LibraryView,calendar:CalendarView,settings:SettingsView,wanted:WantedView,issues:IssuesView,detail:MediaDetailView,releases:ReleasesView};
 
 class ViewLoader extends React.Component<React.PropsWithChildren, {failed:boolean}> {
   state = {failed:false};
@@ -210,7 +224,10 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     const last=libraryPage.current;
     const resume=last&&last.session===session&&last.route===route&&last.revision===revision&&last.depth+1===depth?last.continuation:undefined;
     libraryPage.current=null;
-    loadView(session,route,depth,controller.signal,selectedJob,resume).then(data=>{
+    Promise.all([
+      loadView(session,route,depth,controller.signal,selectedJob,resume),
+      screens[activeView]?.preload()
+    ]).then(([data])=>{
       if (!controller.signal.aborted){
         if(data.continuation)libraryPage.current={session,route,revision,depth,continuation:data.continuation};
         setSnapshot({key,data});
@@ -218,7 +235,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     }).catch(e=>{if (!controller.signal.aborted) setFailure(message(e));})
       .finally(()=>{if (!controller.signal.aborted) setLoading(false);});
     return ()=>controller.abort();
-  },[session,route,depth,revision,key,selectedJob]);
+  },[session,route,depth,revision,key,selectedJob,activeView]);
 
   useEffect(()=>{
     if(activeView!=='discover'||!data||term)return;

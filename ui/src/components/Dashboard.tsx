@@ -1,3 +1,4 @@
+import {Inbox,Search,Clock,Users} from 'lucide-react';
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import {rows,type Row} from '../hub';
@@ -21,9 +22,8 @@ export function Dashboard({requests,approve,decline,stale,demo}:Props){
   return <section className="dashboard">
     <header><h1>Dashboard</h1><a href="/requests">Review requests →</a></header>
     {error&&<p role="alert">Some details could not load. Refresh to try again.</p>}
-    <dl>{Object.entries({'Requests':system?.requests,'Searching':system?.queueCounts?.searching,
-      'Queued':system?.queueCounts?.queued,'Household members':system?.members}).map(([label,n])=>
-      <div key={label}><dt>{label}</dt><dd>{n??'—'}</dd></div>)}</dl>
+    <dl className="kpis">{Object.entries({'Requests':system?.requests,'Searching':system?.queueCounts?.searching,
+      'Queued':system?.queueCounts?.queued,'Household members':system?.members}).map(([label,n],i)=>{const Icon=[Inbox,Search,Clock,Users][i];return <div key={label} className="kpi"><dt><span className={'n '+['b','a','g','v'][i]}><Icon size={22}/></span><span className="l">{label}</span></dt><dd><b>{n??'—'}</b></dd></div>})}</dl>
     <article><h2>Approvals</h2>
       {!pending.length&&<p>No pending approvals in recent requests.</p>}
       {pending.slice(0,5).map(r=><div key={r.id}>
