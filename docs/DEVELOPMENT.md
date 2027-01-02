@@ -1,7 +1,9 @@
 # Development
 
-Stories on Hand is a Python application with a browser interface. Download clients,
-Prowlarr, playback servers and readers remain independent connected services.
+Stories on Hand uses Python, React and SQLite for movies, TV and anime.
+The container always starts in video mode. Legacy database adapters and test
+fixtures support upgrade and recovery checks. Keep existing media and data
+intact when migrating.
 
 ## Layout
 
@@ -17,11 +19,12 @@ application trees are excluded. Required license notices and provenance are kept
 
 ## Run and verify
 
-Support target: Linux containers only, amd64 (x86_64) and arm64 (aarch64),
-both on the Dockerfile's pinned Debian 13 glibc Python 3.13 base. This matches
-publish.yml and scripts/registry_tag.py; neither target is dropped. Ubuntu CI
-hosts are not an additional runtime promise. No native Windows, macOS, musl,
-32-bit or minimum-manylinux claim. For a source checkout first install the
+The published image targets Linux amd64 and arm64. The Dockerfile pins Python 3.13
+on Alpine Linux. Both architectures must pass the native checks in
+[Verify](../.github/workflows/verify.yml) before promotion. See
+[release maintenance](RELEASE_MAINTENANCE.md) for versioning and retention.
+
+For a source checkout first install the
 Dockerfile native build prerequisites, run `sh scripts/build-vips.sh "$PWD/.venv/vips"`
 after creating the environment and export `LD_LIBRARY_PATH="$PWD/.venv/vips/lib"`.
 See THIRD_PARTY_NOTICES.md for library replacement and source access.

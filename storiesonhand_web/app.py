@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
-from .static_cache import cache_bundle
+from .static_cache import cache_bundle, install_bundles
 import secrets
 import sqlite3
 import threading
@@ -101,6 +101,7 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         config['services']={k:v for k,v in config.get('services',{}).items() if k not in ('audiobookshelf','grimmory','kavita','suwayomi','hardcover')}
     instance_settings=InstanceSettings(config)
     app = Flask(__name__, static_folder=str(ROOT / 'static'), static_url_path='/assets')
+    install_bundles(app)
     public_origins = {value.rstrip('/') for value in [config['public_url'], *config.get('public_url_aliases', [])]}
     public_hosts = {urlsplit(value).hostname for value in public_origins}
     public_https = urlsplit(config['public_url']).scheme == 'https'
@@ -610,8 +611,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
         if public_https:
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
-        if request.endpoint=='offline_audiobooks':
-            response.headers['Content-Security-Policy']+="; media-src 'self' blob:"
         cover_response=bool(re.fullmatch(r'/api/catalog/\d+/cover',request.path) and response.status_code in (200,304))
         response.headers['Cache-Control'] = 'private, no-cache' if cover_response else 'private, no-store' if request.path.startswith('/api/') or response.cache_control.no_store else 'no-cache'
         if cover_response:response.vary.add('Cookie')
@@ -742,23 +741,6 @@ def create_app(configuration=None, *, catalog=None, media_auth=None):
             response.headers['Cache-Control'] = 'private, no-store'
             return response
         return app.send_static_file('index.html')
-
-    if not video_only:
-        @app.get('/offline-audiobooks/')
-        def offline_audiobooks():
-            return app.send_static_file('offline-audio.html')
-
-        offline_assets=('offline-audio-worker.js','offline-audio.html','offline-audio-store.js',
-                        'offline-audio-player.js','offline-audio.css')
-        offline_revision=hashlib.sha256()
-        for name in offline_assets:
-            offline_revision.update((ROOT/'static'/name).read_bytes())
-        offline_worker=(ROOT/'static'/'offline-audio-worker.js').read_text(encoding='utf-8').replace(
-            'ASSET_REVISION',offline_revision.hexdigest()[:16])
-
-        @app.get('/offline-audiobooks/worker.js')
-        def offline_audiobooks_worker():
-            return app.response_class(offline_worker,mimetype='text/javascript',headers={'Cache-Control':'no-cache'})
 
     @app.get('/health')
     def health():

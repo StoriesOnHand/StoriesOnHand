@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 from datetime import date,timedelta
 import json,os,re,time
-from .static_cache import cache_bundle
+from .static_cache import cache_bundle, install_bundles
 
 from flask import Flask, Response, jsonify, request, send_file
 
@@ -42,6 +42,7 @@ for record in ITEMS:
 
 def create_demo():
     app=Flask(__name__,static_folder=str(ROOT/'static'),static_url_path='/assets')
+    install_bundles(app)
     app.config['MAX_CONTENT_LENGTH']=16384
 
     @app.before_request

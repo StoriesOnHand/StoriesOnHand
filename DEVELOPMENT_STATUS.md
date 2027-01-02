@@ -1,9 +1,11 @@
 # Development status
 
-Stories on Hand is an early public release with native discovery, requests,
-acquisition and explicitly configured library delivery.
+The [latest release](https://github.com/StoriesOnHand/StoriesOnHand/releases/latest)
+covers movies, TV and anime. See [What’s New](https://demo.storiesonhand.com/settings?tab=updates)
+for the deployed version and [release maintenance](docs/RELEASE_MAINTENANCE.md)
+for the build and retention process.
 
-## Completion work
+## Supported workflows
 
 - Plain-language administrator problem reports, grouped repeated errors,
   filterable history, matching on-screen/container-log references, optional
@@ -27,6 +29,7 @@ acquisition and explicitly configured library delivery.
   advanced routing and other users’ history deletion stay administrator-only.
 - Private browser Web Push, encrypted instance preferences, catalog defaults and
   proxy settings, bounded diagnostics and installed-version information.
+
 ## Deferred work and external constraints
 
 Verify provider coverage, alternate episode ordering, real transfer recovery and

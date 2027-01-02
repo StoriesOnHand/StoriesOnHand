@@ -43,6 +43,34 @@ class DemoTests(unittest.TestCase):
         self.assertTrue(active.json['items'][0]['canCheckSeed'])
         self.assertIn('Stalled',self.client.get('/api/admin/activity/history/28/seed-status').json['message'])
 
+    def test_precompressed_hub_files(self):
+        import gzip
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            self.client.application.static_folder=folder
+            path=Path(folder)/'hub/static/index-abcdefgh.js'
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'hello '*400)
+            url='/assets/hub/static/'+path.name
+            headers={'Accept-Encoding':'gzip, br'}
+            with self.client.get(url, headers=headers) as fallback:
+                self.assertEqual(fallback.data,path.read_bytes())
+            path.with_suffix('.js.gz').write_bytes(gzip.compress(path.read_bytes()))
+            with self.client.get(url,headers=headers) as compressed:
+                self.assertEqual(compressed.headers['Content-Encoding'],'gzip')
+                self.assertIn('Accept-Encoding',compressed.vary)
+                self.assertEqual(gzip.decompress(compressed.data),path.read_bytes())
+                self.assertIn('immutable',compressed.headers['Cache-Control'])
+                etag=compressed.headers['ETag']
+            with self.client.get(url,headers={**headers,'If-None-Match':etag}) as cached:
+                self.assertEqual(cached.status_code,304)
+            with self.client.get(url,headers={'Accept-Encoding':'gzip;q=0','If-None-Match':etag}) as plain:
+                self.assertEqual(plain.data,path.read_bytes())
+                self.assertNotIn('Content-Encoding',plain.headers)
+                self.assertIn('Accept-Encoding',plain.vary)
+            with self.client.get(url,headers={**headers,'Range':'bytes=0-4'}) as partial:
+                self.assertEqual(partial.data,b'hello')
+
     def test_only_versioned_bundles_get_long_lived_cache(self):
         from flask import Response
         app = self.client.application

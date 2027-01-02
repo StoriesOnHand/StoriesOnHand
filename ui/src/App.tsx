@@ -71,6 +71,8 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     async function start() {
+      // Only fetch public component code here. Account data waits for the session.
+      void screens[currentRoute().view]?.preload().catch(()=>undefined);
       const active = await api('session?include=preferences',controller.signal);
       if (!active.user) { location.replace('/login'); return; }
       const prefs = active.preferences ?? await api('preferences',controller.signal);
@@ -129,12 +131,16 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
   const [charts,showCharts]=useState<{snapshot:typeof snapshot;lists:Record<string,MediaItem[]>;local:boolean}>();
   const currentCharts=charts?.snapshot===snapshot?charts:undefined;
   const [samples,setSamples]=useState<{session:Row;list:ReturnType<typeof requestItem>[]}>();
-  const merged=baseData&&currentCharts?{...baseData,media:[...new Map([...baseData.media,...Object.values(currentCharts.lists).flat()].map(item=>[item.id,item])).values()]}:baseData;
-  const live=samples?.session===session?samples.list:undefined;
-  const byRequest=new Map(live?.map(r=>[r.id,r.transfers]));
-  const updateTransfer=(r:ReturnType<typeof requestItem>)=>live?{...r,transfers:byRequest.get(r.id)??[]}:r;
-  const data=merged&&live?{...merged,transfers:transferQueue(live),
-    requests:merged.requests.map(updateTransfer),activity:merged.activity&&updateTransfer(merged.activity)}:merged;
+  const data=React.useMemo(()=>{
+    const merged=baseData&&currentCharts?{...baseData,media:[...new Map([...baseData.media,...Object.values(currentCharts.lists).flat()].map(item=>[item.id,item])).values()]}:baseData;
+    const live=samples?.session===session?samples.list:undefined;
+    const byRequest=new Map(live?.map(r=>[r.id,r.transfers]));
+    const updateTransfer=(r:ReturnType<typeof requestItem>)=>live?{...r,transfers:byRequest.get(r.id)??[]}:r;
+    return merged&&live?{...merged,transfers:transferQueue(live),
+      requests:merged.requests.map(updateTransfer),activity:merged.activity&&updateTransfer(merged.activity)}:merged;
+  },[baseData,currentCharts,samples,session]);
+  // The live poll owns the queue from mount. Only fall back to request history after a poll failure.
+  const queueFallback=useRef(false);
   useEffect(()=>{
     const controller=new AbortController();
     let timer=0,running=false;
@@ -147,9 +153,10 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
         const response=await api('requests/transfers'+(allowed(user,'requests.view')?'?scope=all':''),controller.signal);
         if(controller.signal.aborted)return;
         const list=rows(response.items).map(r=>requestItem(r,false));
+        queueFallback.current=false;
         setSamples({session,list});
         if(list.length)delay=2000;
-      }catch{if(!controller.signal.aborted)setSamples(undefined)}
+      }catch{if(!controller.signal.aborted){queueFallback.current=true;setSamples(undefined)}}
       running=false;
       if(!document.hidden&&!controller.signal.aborted)timer=window.setTimeout(poll,delay);
     }
@@ -225,7 +232,7 @@ function Hub({session,preferences,onPreferences,onChangeView}:{onChangeView?:(mo
     const resume=last&&last.session===session&&last.route===route&&last.revision===revision&&last.depth+1===depth?last.continuation:undefined;
     libraryPage.current=null;
     Promise.all([
-      loadView(session,route,depth,controller.signal,selectedJob,resume),
+      loadView(session,route,depth,controller.signal,selectedJob,resume,!queueFallback.current),
       screens[activeView]?.preload()
     ]).then(([data])=>{
       if (!controller.signal.aborted){

@@ -163,12 +163,8 @@ jobs:
           docker compose version
           python -B scripts/test_publish.py
           python -B -m unittest discover -s tests -p 'test_distribution.py'
-      - name: Offline audiobook browser playback and recovery
-        timeout-minutes: 2
-        run: |
-          export SOH_CHROMIUM_PATH="$(command -v google-chrome)"
-          "$SOH_CHROMIUM_PATH" --version
-          node tests/check_offline_audio.cjs
+      - name: Release metadata and retention safeguards
+        run: python -B -m unittest discover -s tests -p test_maintenance.py
       - name: Application and browser behavior
         run: python -m unittest discover -s tests -q
       - name: Browser script syntax
@@ -278,3 +274,36 @@ jobs:
           docker buildx imagetools create -t "$IMAGE:latest" "${refs[@]}"
           docker buildx imagetools inspect --raw "$IMAGE:latest" |
             jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | sort == ["amd64","arm64"]'
+
+  release:
+    needs: publish-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Publish verified app notes without moving older release tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/github_release.py
+
+  maintain-packages:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Remove retired staging builds only after verified publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 -B scripts/maintain_registry.py --apply

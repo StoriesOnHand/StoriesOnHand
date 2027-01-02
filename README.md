@@ -1,18 +1,18 @@
 <div align="center">
   <img src="assets/banner.png" width="100%" alt="Stories on Hand — Discover, request and organize your media on your own server.">
-  <p><strong>Discover movies, TV and anime, then follow each request all the way to your library.</strong></p>
-  <p>
-    <a href="https://github.com/StoriesOnHand/StoriesOnHand/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/StoriesOnHand/StoriesOnHand?labelColor=060c24&amp;color=5183fd"></a>
-    <a href="https://github.com/StoriesOnHand/StoriesOnHand/pkgs/container/storiesonhand"><img alt="Docker image on GHCR for AMD64 and ARM64" src="https://img.shields.io/badge/Docker-GHCR-5183fd?labelColor=060c24&amp;logo=docker&amp;logoColor=white"></a>
-    <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5183fd?labelColor=060c24"></a>
-    <a href="https://discord.gg/fdKvVHny85"><img alt="Join the Stories on Hand Discord" src="https://img.shields.io/badge/Discord-Join%20us-5183fd?labelColor=060c24&amp;logo=discord&amp;logoColor=white"></a>
-    <a href="https://github.com/StoriesOnHand/StoriesOnHand/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/StoriesOnHand/StoriesOnHand?style=flat&amp;labelColor=060c24&amp;color=5183fd"></a>
-    <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Linux-amd64%20%C2%B7%20arm64-5183fd?labelColor=060c24">
+  <p align="center"><strong>Discover movies, TV and anime, then follow each request all the way to your library.</strong></p>
+  <p align="center">
+    <a href="https://demo.storiesonhand.com/settings?tab=updates"><img height="20" alt="Published app version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fstoriesonhand.com%2Fupdates.json&amp;query=%24.releases%5B0%5D.version&amp;prefix=v&amp;label=release&amp;labelColor=060c24&amp;color=5183fd&amp;cacheSeconds=300"></a>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/pkgs/container/storiesonhand"><img height="20" alt="Docker image on GHCR for AMD64 and ARM64" src="https://img.shields.io/badge/Docker-GHCR-5183fd?labelColor=060c24&amp;logo=docker&amp;logoColor=white"></a>
+    <a href="LICENSE"><img height="20" alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5183fd?labelColor=060c24"></a>
+    <a href="https://discord.gg/fdKvVHny85"><img height="20" alt="Join the Stories on Hand Discord" src="https://img.shields.io/badge/Discord-Join%20us-5183fd?labelColor=060c24&amp;logo=discord&amp;logoColor=white"></a>
+    <a href="https://github.com/StoriesOnHand/StoriesOnHand/stargazers"><img height="20" alt="GitHub stars" src="https://img.shields.io/github/stars/StoriesOnHand/StoriesOnHand?style=flat&amp;labelColor=060c24&amp;color=5183fd"></a>
+    <img height="20" alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Linux-amd64%20%C2%B7%20arm64-5183fd?labelColor=060c24">
   </p>
-  <p><a href="https://storiesonhand.com">Website</a> · <a href="https://demo.storiesonhand.com/settings?tab=system">Live demo</a> · <a href="#quick-start">Quick start</a> · <a href="#documentation">Docs</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
+  <p align="center"><a href="https://storiesonhand.com">Website</a> · <a href="https://demo.storiesonhand.com/settings?tab=system">Live demo</a> · <a href="#quick-start">Quick start</a> · <a href="#documentation">Docs</a> · <a href="docs/PYTHON_UPGRADE.md">Upgrade from Python</a> · <a href="https://discord.gg/fdKvVHny85">Join Discord</a> · <a href="https://github.com/StoriesOnHand/StoriesOnHand/issues">Issues</a></p>
 </div>
 
-**[Stories on Hand 1.0 is out](https://github.com/StoriesOnHand/StoriesOnHand/releases/tag/v1.0.0)** — [Supported workflows and limits](REPLACEMENT_REVIEW.md) · [Release checks](docs/V1_ACCEPTANCE.md)
+<p align="center"><a href="https://demo.storiesonhand.com/settings?tab=updates"><strong>What’s new</strong></a> · <a href="REPLACEMENT_REVIEW.md">Supported workflows and limits</a> · <a href="docs/V1_ACCEPTANCE.md">Release checks</a></p>
 
 ## Why Stories on Hand
 
@@ -33,15 +33,15 @@ You can use it alongside the media server and download client you already run. B
 
 ## Screenshots
 
-[![Discover with a featured movie, active requests and this week’s releases](docs/images/1.0.11/discover-desktop.png)](docs/images/1.0.11/discover-desktop.png)
+[![Discover with a featured movie, active requests and this week’s releases](docs/images/discover-desktop.png)](docs/images/discover-desktop.png)
 
 **Track a request** from approval to playback. Each row shows where the title is in the process and what happens next.
 
-[![Requests with five progress markers, episode availability and next steps](docs/images/1.0.11/requests-desktop.png)](docs/images/1.0.11/requests-desktop.png)
+[![Requests with five progress markers, episode availability and next steps](docs/images/requests-desktop.png)](docs/images/requests-desktop.png)
 
 | Discover | My Library | System |
 | :---: | :---: | :---: |
-| <a href="docs/images/1.0.11/discover-phone.png"><img src="docs/images/1.0.11/discover-phone.png" width="220" alt="Discover on a phone with filters and calendar access"></a> | <a href="docs/images/1.0.11/library-phone.png"><img src="docs/images/1.0.11/library-phone.png" width="220" alt="Library on a phone with availability filters and posters"></a> | <a href="docs/images/1.0.11/system-phone.png"><img src="docs/images/1.0.11/system-phone.png" width="220" alt="Pro system settings on a phone with grouped download controls"></a> |
+| <a href="docs/images/discover-phone.png"><img src="docs/images/discover-phone.png" width="220" alt="Discover on a phone with filters and calendar access"></a> | <a href="docs/images/library-phone.png"><img src="docs/images/library-phone.png" width="220" alt="Library on a phone with availability filters and posters"></a> | <a href="docs/images/system-phone.png"><img src="docs/images/system-phone.png" width="220" alt="Pro system settings on a phone with grouped download controls"></a> |
 
 *Captured in the [live demo](https://demo.storiesonhand.com) with fictional data. Select a screenshot to view it full size.*
 
@@ -206,7 +206,7 @@ Choose a section in **Settings** or search for a task by name. **General** keeps
 Try **Settings → Indexers → Catalog → Alpine Archive → Test** for a simulated success. Choose **Direct indexers → Beacon Index → Test** to see how an access denial appears. Both examples run in your browser. Leave real credentials out of the demo.
 
 <div align="center">
-<a href="docs/images/1.0.11/system-desktop.png"><img src="docs/images/1.0.11/system-desktop.png" alt="System overview organized by downloads, library and server tasks"></a>
+<a href="docs/images/system-desktop.png"><img src="docs/images/system-desktop.png" alt="System overview organized by downloads, library and server tasks"></a>
 </div>
 
 </details>
@@ -323,6 +323,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB. The [TM
 In Pro, hover over a poster or row, or use Tab to reach the trash button. On a touchscreen, tap the trash button directly. Review the files and any matching requests before confirming. Check the recovery period carefully. If the recycle bin is off, deletion is permanent. Simple mode and the public demo hide this action.
 
 ### Upgrade checks
+
+[Release automation and image retention](docs/RELEASE_MAINTENANCE.md)
 
 Before publication, Linux builds check an upgrade from 0.9.105, restart the prepared copy and reopen the original store with the previous image. These checks use fictional data. Keep your original image, configuration and database together for rollback. See the [upgrade guide](docs/PYTHON_UPGRADE.md).
 
